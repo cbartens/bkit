@@ -248,7 +248,7 @@ Verb names are indicative; the plan fixes them, named for what each does (decisi
 | 10 | Push in batches | `manage push`: foreign-commit check, `ci min-push`, the bookkeeping landing, `branches push` under a tests slot, flaky re-run once (D40), then the close of each child issue in the batch. | When to push (Q12). |
 | 11 | Tracker true | `manage mention`, `manage file` (refuses without `manage-permission`; never adds `bkit:auto`), `issues comment`. | Wording of comments. |
 | 12 | Word ceiling | `land-check` runs the ceiling check when the repo declares the script; `pnpm bkit:text:ceiling raise` stays the owner's alone, and the guard tier refuses it in every agent session during a run. | None. |
-| 13 | Talk to the owner | `manage report`: report text from the records, with the health line; `manage progress`: progress line and estimate. | The plain-English framing of each question. |
+| 13 | Talk to the owner | `manage report`: report text from the records, with the health line and pending plan-review counts read from `bkit plans unreviewed` (structured output / global `--json`); `manage progress`: progress line and estimate. | The plain-English framing of each question. |
 | 14 | Close | `manage close`: closing tasks, the final report, parent close only when every child is closed, counters, cleanup (§ Run lifecycle); refuses a green close while an open fix task is owed. `manage end`: ends or abandons an open run (§ Run lifecycle). | Which deferrals were unjustified. |
 
 ### Hosts (D15, D57, D59)

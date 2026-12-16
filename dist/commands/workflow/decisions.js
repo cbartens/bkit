@@ -36,7 +36,7 @@ import { CommandError, EXIT, git } from "../lib.js";
 import { askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loops.js";
-import { checkProblem, decisionFileHeader, decisionItems, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, } from "./open-decision.js";
+import { checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, } from "./open-decision.js";
 import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
 import { nextChallengeState, resolveDecisionTarget, resumePoint, WORKFLOW_STEPS, recoveryTarget, } from "./step-table.js";
@@ -112,7 +112,7 @@ function readBaseCheck(file) {
 /** Exit code: `check` refused the orchestrator's decision file. */
 export const EXIT_BAD_DECISION = 6;
 /** The `From` headers `decisions route` routes; any other exits 2. */
-const ROUTE_FROMS = ["verify", "holistic", "challenge", "tests", "summary"];
+const ROUTE_FROMS = ["verify", "holistic", "challenge", "tests", "summary", "plan"];
 /** A decision file's text, or null when the path is missing. */
 const readIf = (file) => fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
 /** The effect a bare fixed option name gets. */
@@ -237,9 +237,14 @@ function appendStatusRows(status, rows) {
 }
 /** Appends one engine row to the sibling status log; exit 3 leaves a missing or malformed log alone. */
 function appendRow(file, cwd, row) {
-    const top = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
-    appendStatusRows(path.join(path.dirname(file), "status.jsonl"), [
-        { workflow: "build", at: statusTimestamp(), file: path.relative(top, file), ...row },
+    const abs = path.resolve(cwd, file);
+    const gitTop = git(path.dirname(abs), ["rev-parse", "--show-toplevel"]) ??
+        git(cwd, ["rev-parse", "--show-toplevel"]) ??
+        cwd;
+    const top = checkoutOf(abs, gitTop);
+    const rel = path.relative(top, abs).replace(/\\/g, "/");
+    appendStatusRows(path.join(path.dirname(abs), "status.jsonl"), [
+        { workflow: "build", at: statusTimestamp(), file: rel, ...row },
     ]);
 }
 /**
@@ -959,10 +964,14 @@ export const decisionsCommand = {
                             throw new CommandError(EXIT.USAGE, `--fix-task=${f}: Q${q} is not answered Fix now in this call`);
                         tasks.set(q, task);
                     }
-                    for (const [q, option] of picked)
+                    for (const [q, option] of picked) {
+                        const prev = pause.items.find((i) => i.n === q);
+                        const rejectedAssumed = prev?.assumed === true && !/^(?:Accept|Fix now)(?:$|[ \t]+—)/.test(option);
                         answerRow(file, ctx.cwd, q, `${option} \u2014 the owner's choice (owner, ${today()})`, "owner", {
                             ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
+                            ...(rejectedAssumed ? { assumed: true, rejected: true } : {}),
                         });
+                    }
                     ctx.emit({ status: statusNow(), decisionKey: null });
                     return EXIT.OK;
                 }
@@ -1338,7 +1347,7 @@ export const decisionsCommand = {
                     route = "retry";
                 else if (skipOk && live === false)
                     route = "continue";
-                else if (from === "holistic" || from === "verify" || from === "summary")
+                else if (from === "holistic" || from === "verify" || from === "summary" || from === "plan")
                     route = from;
                 else
                     route = "tests";
@@ -1450,13 +1459,17 @@ export const decisionsCommand = {
                 const top = root(ctx.cwd, ctx.flags.root);
                 const { month, fid } = monthAndFid(ctx);
                 const logDir = path.join(top, "docs", "plans", month, "logs", fid);
+                const files = decisionFiles(logDir);
+                const suppressedPlan = suppressedPlanReviewFiles(readIf, path.join(logDir, "status.jsonl"), files);
                 const items = [];
                 const rows = [];
-                for (const abs of decisionFiles(logDir)) {
+                for (const abs of files) {
                     const rel = path.relative(top, abs);
                     const merged = decisionItems(readIf, abs);
                     for (const it of merged) {
                         if (!it.assumed || it.deferred)
+                            continue;
+                        if (it.n === 1 && suppressedPlan.has(abs))
                             continue;
                         items.push({
                             file: rel,

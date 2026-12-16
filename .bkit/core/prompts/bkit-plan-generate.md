@@ -106,9 +106,9 @@ maxTurns: 400
    - Mark an irrelevant topic not applicable, with the reason.
    - Record each topic's recommended path, whether it applies, the source used (path and section), coverage, and the gap, alternative evidence and action in the plan's `Documentation Consultation`.
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
-   - Write each section group before reading for the next. Do not defer writing to a final pass.
+   - Write each section group before reading for the next, not in a final pass.
    - **If** a section has nothing to hold → `None`.
-5. Fill the template sections in the dependency order below, not template order.
+5. Fill template sections in dependency order, not template order.
    - Take each section's shape from `docs/templates/bkit-plan.md` and every rule from this prompt.
    - Leave the human-confirmation boxes unchecked.
 6. Foundation — testable contract:
@@ -116,7 +116,7 @@ maxTurns: 400
    - `Acceptance Scenario`.
    - `Derived Test Matrix`.
 7. Investigation & prerequisites:
-   - `Open Questions & Assumptions`.
+   - `Open Questions & Assumptions`: mark up to two risky assumptions or names with `[check this first]`.
    - `Pre-Flight / Dependencies`.
    - `Documentation Consultation`, from the docs assessment above.
 8. Design:
@@ -127,14 +127,14 @@ maxTurns: 400
    - `Architecture & Component Changes`, derived from `Reuse Inventory`.
      - As each decision is made, append one row per design `Decisions` item and per new architecture or technology decision to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step`, and `--goal` at `Decision order` step 6.
      - **If** a decision changed → write a new row with the same `key`.
-     - Find an existing entry before reusing its `key` with `bkit ledgers query --ledger=decisions --key=<key>`; never fold the ledger by hand.
+     - Find an existing entry before reusing its `key` with `bkit ledgers query --ledger=decisions --key=<key>`. Never fold the ledger by hand.
      - **If** your Context names an invocation id:
        - Pass it as `--invocation` with a fresh `--operation` on each `bkit ledgers append`, and retry a lost response with the same `--operation`; `receipt.replayed: true` means the rows are already on disk.
        - The engine fills `by` and the model fields from the invocation; never write `by` or a model name into a row.
 9. Derived from design:
-   - `Breaking Changes & Naming Review` from Architecture, with its `Sensitive-file changes` list filled from the runbook's file references.
+   - `Breaking Changes & Naming Review` from Architecture, filling `Sensitive-file changes` from the runbook's file references.
    - `Supersession Inventory` from Architecture `[DELETE]` rows.
-   - `Security & Privacy` from Architecture, per `docs/security.md` when it is present. Tick each row that applies, or justify `None`.
+   - `Security & Privacy` from Architecture, per `docs/security.md` when present. Tick applicable rows or justify `None`.
    - `Documentation Updates`: the docs the changes touch.
    - `Rollback Strategy` from Data schema / Architecture.
 10. Scope hygiene:
@@ -146,8 +146,8 @@ maxTurns: 400
     - `Agent Execution Runbook`, as groups of task blocks (template § `Agent Execution Runbook`):
       - Keep each group and task within the plan caps your Context names (`bkit.workflows.tasks`).
       - Put the groups in build order: `DEPENDS ON` names only tasks in earlier or the same group.
-      - `READ` / `UPDATE` / `DELETE` name only symbols and files you opened this session. Open an unopened one first, or leave it out.
-      - Give each task touching an assessed topic a `READ` line for its recommended document (or indexed equivalent) and an `UPDATE` line for each changed document.
+      - `READ` / `UPDATE` / `DELETE` name only opened symbols and files. Open an unopened one first, or omit it.
+      - Give each task touching an assessed topic a `READ` line for its doc (or indexed equivalent) and an `UPDATE` line per changed doc.
       - NEVER write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an input writes into its task, word for word.
     - `Verification Plan` from Test Matrix and Execution Runbook.
 

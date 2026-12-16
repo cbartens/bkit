@@ -1259,7 +1259,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:505`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:506`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:210`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -10656,7 +10656,6 @@ Route on `status resume`:
 **If** `counted` = false → run step 2's `decisions counts` block, `{COUNT_FLAGS}` empty.
 On success → **Decision Pause** step 2's final hold, then step 3.
 **Owner decisions:** A subagent learns the owner's answers by running `bkit decisions answers --file=<decision file>` on each decision file in its `Read`, plus that file's `Owner:` lines, and a `Fix now` direction from its task block. NEVER restate, summarise or paraphrase an owner's answer in a subagent's `Context`.
-Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tests|summary}`, `Pause step: {PAUSE_STEP}`, `Plan: docs/plans/{YYYYMM}/{FID}-plan.md`, plus `Group: {GROUP}` and `Verify attempt: {VERIFY_ATTEMPT}` (verify), `Holistic attempt: {HOLISTIC_ATTEMPT}` (holistic) or `Test attempt: {TEST_ATTEMPT}` (tests), then a blank line. NEVER write a `Source changed`, `Gate`, `Status`, `Decision:`, `Fix task:`, `Rejected:` or `Deferred:` line.
 **If** the loop question **or** every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` **or** `Skip check` → step 6.
 On a loop pause, items need no decision.
 **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
@@ -10668,7 +10667,6 @@ Apply each decision:
 Give the field one sub-bullet per test, in `TEST FIRST` form, each ending `— {human's reason} (owner, {YYYY-MM-DD})`.
 **If** the task has no `TEST FIRST` → the field holds `{human's reason} (owner, {YYYY-MM-DD})` alone.
 The field replaces the task's existing `TEST EXCEPTION` field; NEVER add a second one.
-**Else**:
 **If** the item is a challenge task → also tick it `[x]` in the plan and end its title with ` — accepted by owner`.
 **Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship asks the owner to confirm it later.
 **If** the item is a challenge task → tick it `[x]` and end its title with ` — accepted (assumed)`.
@@ -10730,19 +10728,15 @@ Merge `origin/dev` when the feature branch's `docs/` is behind it. The command r
 Docs synced (`branches sync`)
 Check that the plan is in task-block form and within the group caps:
 **If** exit 0 **and** `CONVERTED` is not held **and** `NEWER_COMMENTS` = 0 → sub-step 4.
-**If** exit 0 **and** `CONVERTED` is held → Step 5.
 **If** `CONVERTED` is not held **and** (exit 0 with `NEWER_COMMENTS` > 0, **or** exit 2 with no `docs/plans/{YYYYMM}/{FID}-plan.md`, **or** exit 1 with `markers`, `packing`, `matrix` or `supersession` problems) → sub-step 2.
 **If** exit 1 **and** `CONVERTED` is held **and** `CONVERT_RETRY` is not held → `CONVERT_RETRY` = the printed `problems` → sub-step 2.
 **Else** → **Failure Path** naming each problem in the report.
 Finish, then re-run sub-step 1 with `CONVERTED` = true:
-Plan already in task-block form: finish the step with no agent and no artifact, its comment naming the skip:
-Every outcome → Step 5.
 Plan checked (`tests plan-check`)
 Converted plan checked again (`tests plan-check`)
 Skip recorded (`steps finish`) when the plan needed no conversion
 Resolve the plan's base and the code landed since:
 **If** exit 12 → sub-step 2.
-The plan has no anchor. Finish the step with no agent and no artifact, and let its comment name the skip:
 Every outcome → Step 6.
 **If** `verdict` = CONCERNS **or** FAIL → emit the plan-currency advisory `[bkit-build] plan currency {verdict} — {fields.Affected} affected task(s); build continues, findings carried into Step 7`.
 Every verdict → Step 6.
@@ -10751,13 +10745,9 @@ Plan not revised
 Plan-currency advisory emitted where needed
 New skills installed
 Run Steps 7-9 for each open group: brief, red tests, code, verification, then fixes. Budgets use `--group`, files `{step}-{GROUP}-{ATTEMPT}.md`. No open group → Step 10.
-Brief the first group with an open task. An open task is one neither ticked `[x]` nor logged `DONE` in a `build-plan-tasks-*-log.md`.
-Once per run, first: **If** the session prompt (`{SESSION_DIR}/prompt.md`) carries run instructions beyond naming the issue, such as a redo, a resume or a constraint → write them word for word to `{SESSION_DIR}/brief-note.md`.
 Hold `artifact` as `BRIEF`, `group` as `GROUP` and `tasks` as `GROUP_TASKS`. **If** `GROUP` = null → Step 10.
 Record the group's start commit, once per group:
 **If** `parentSha` = null → record the start:
-Brief the group's planned tests:
-Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT`. The brief leaves out every test a `build-tests-red` row of the group already proved red. **If** `WRITE_LEFT` = 0 → step 7.
 **If** exit 15 → the diff changes a file no `TEST FIRST` line of the group names (`source`): invoke `@bkit-build-plan-tests` again with `"<problem> Undo your edits to each file in <source>: restore it to its committed content, or delete it when you created it. Write no source code."` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** `WRITE_RESUMED` is not held for `GROUP` **and** `WRITE_VERDICT` = HANDOVER → the agent stopped at its turn cap. This is a handover, not a failed attempt: `WRITE_RESUMED` = `GROUP`, then re-run from step 3. Its brief leaves out the tests the log records `WROTE`.
 Record the reds, before any task code exists:
@@ -10877,17 +10867,14 @@ Open-PR probe ran
 Before creating the PR, probe for an open PR that already exists on `{BRANCH}`:
 Scan everything the push publishes for migrations, measured from `origin/dev`:
 **If** exit 1 → `FORCE_BUILD` = false → sub-step 3.
-[commits] Re-read the labels, then close the run once with the block below. The block mirrors the roadmap row to `dev`, closes the run (telemetry, report, artifact links) and commits it. Its commit subject carries ` bkit [auto route]` when the re-read labels hold `bkit:auto`. Retain its outputs before the push so a push retry preserves the original final return. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
 [prs] Call `create_pull_request` with the printed `title`, `base` and `head`, and the content of the printed `bodyFile` as `body`.
 Hold its URL as `PR_URL` and its number as `PR_NUMBER`.
 **If** its base != dev → **Failure Path**.
 **If** exit 80 → append ` bkit [force build]` to the title with `update_pull_request`, then re-run the block with `--title-set`.
 Record `build-create-pr`:
-[mcp-fallback] Run the CI-Dispatch Gate. It records `build-close-workflow` with its `ciDispatch` verdict, cross-checks the transport and records the close transport.
 **If** exit 80 **or** 81 → **CI wait turn-loop** → re-run this block.
 Re-read the issue's labels after the push, to report a removed `bkit:auto`:
 **If** `PUBLISH` = true → also run:
-**If** `PUBLISH` = false → tick only the items for the close commit, the lock, the final return, the issue update and the artifact links, because the held close commits to the local branch and pushes nothing.
 **Else** → tick every item.
 Labels re-read before the close commit
 Lock released
@@ -10903,10 +10890,8 @@ Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, 
 Read the takeover group whose tests are not recorded yet:
 **If** `pending` != null → record the group's tests now:
 Hold `GROUP` as `TAKEOVER_RETURN`, then set `GROUP` = `pending.group`.
-Run Step 7 sub-steps 3-6 for that group. Where they route to step 7, come back here instead: the Group Loop writes the group's code later.
 Set `GROUP` = `TAKEOVER_RETURN`.
 Re-run from step 1.
-Go back to where this section was run from.
 **If** `verificationRecovery` != null → go to Step `number` at sub-step 1: the full group or whole-build verification runs again for the commit that is missing, and Step 7 runs first while a takeover task is unticked. Leave the old pause unanswered and unfinished; the newly recorded verification result routes the run.
 Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT` and `testAttempt` as `TEST_ATTEMPT`.
 Set `PAUSE_POINT`: `UNSETTLED` → `build.challenge`, `UNPROVEN` → `build.verify`, else `build.{from}`.
@@ -10920,6 +10905,24 @@ Hold `record` as `DECISION_ROUTE`, `number` as `ROUTE_NUMBER`, `subStep` as `ROU
 **Else** → the printed step and sub-step; a printed Step 7 runs a takeover group's code first.
 Answers routed by the engine once (`decisions route`): accepted tasks checked off and a used-up verify, holistic or tests loop given its allowance by that call alone, and a missing verification commit sent to full verification at sub-step 1
 A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → write a hard blocker titled `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when untasked. State `{change}` on `{file}` in plain English, with options `Accept` and `Fix now` (where `Fix now` approves that change) and `Recommended: none — only you can approve a sensitive-file change`.
+Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tests|summary|plan}`, `Pause step: {PAUSE_STEP}`, `Plan: docs/plans/{YYYYMM}/{FID}-plan.md`, plus `Group: {GROUP}` and `Verify attempt: {VERIFY_ATTEMPT}` (verify), `Holistic attempt: {HOLISTIC_ATTEMPT}` (holistic) or `Test attempt: {TEST_ATTEMPT}` (tests), then a blank line. NEVER write a `Source changed`, `Gate`, `Status`, `Decision:`, `Fix task:`, `Rejected:` or `Deferred:` line.
+**If** `PAUSE_QUESTION` = `PLAN_REVIEW` → write one `Plan review` item naming `{CHECK_FIRST}`, or the plan narrative when empty, with options `Accept` and `Stop` and `Recommended: A) Accept — step 5: the plan is ready to build and stays unblocked`.
+**Else if** `From:` is not `plan`:
+**If** exit 0 **and** `CONVERTED` is held → sub-step 5.
+Plan already in task-block form: finish without an agent or artifact, naming the skip:
+Every outcome → sub-step 5.
+Build and post the plan summary:
+**If** `tracker.done` = false → post its printed payload via the tracker MCP.
+**If** `PLAN_REVIEWED` = false → `PAUSE_STEP` = 4, `PAUSE_POINT` = `build.plan`, `PAUSE_QUESTION` = `PLAN_REVIEW` → **Decision Pause**.
+The plan has no anchor: finish without an agent or artifact, naming the skip:
+Run Step 7 sub-steps 3-6 for that group, returning here where they route to step 7.
+Return to the caller.
+Brief the first group with an open task (neither ticked `[x]` nor logged `DONE` in `build-plan-tasks-*-log.md`).
+Once per run: **If** `{SESSION_DIR}/prompt.md` carries run instructions beyond the issue (redo, resume, constraint) → copy them verbatim to `{SESSION_DIR}/brief-note.md`.
+Brief the group's planned tests, and drop `--note-file` when `{SESSION_DIR}/brief-note.md` does not exist:
+Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (tests already proved red are omitted). **If** `WRITE_LEFT` = 0 → step 7.
+Run the CI-Dispatch Gate and hold `invocation` as `INVOCATION`:
+**If** `PUBLISH` = false → tick only the local close-commit, lock, final-return, issue-update and artifact-link items.
 ```
 
 #### bkit-debug
@@ -11265,7 +11268,7 @@ Run **Confirm Assumed Items** → Step 3.
 Mechanical checks passed (`steps gate`, `steps finish`)
 PR found or opened
 Entry head read, PR CI checked
-List the build's assumed Accepts nobody has confirmed, and read the runtime:
+List the build's unreviewed plans and other assumed Accepts nobody has confirmed, and read the runtime:
 **If** `ASSUMED_COUNT` = 0 → return to Step 2.
 **If** `RUNTIME_HEADLESS` = true → step 4, since there is no one to ask.
 For each entry of `ASSUMED_ITEMS`, in order, numbered from 1: `**Q{n} — {title}:** accepted without you during build ({reason}). Confirm it?`, then the option lines, each on its own line:
@@ -11600,19 +11603,20 @@ Write the **Create** output in the Output format.
 **Matrix shape:** The plan's `Derived Test Matrix` has exactly the header `Test description | Type | Target file | Task`, in that order, with no extra columns. Each `Task` cell in it names the one runbook task that lands that row's test.
 Read `docs/templates/bkit-plan.md` § `Agent Execution Runbook` for the shape of a group and of a task block, and fill them by the clauses above.
 Set up the plan file:
-In both cases, carry over every end state and test that the inputs name, in their order. You may tighten them, but never weaken them.
+Carry over every input end state and test in order. You may tighten them, never weaken them.
 Split the work into tasks, each one a testable change, and group the tasks in build order:
-Keep each group within the per-group plan caps that your Context names (`bkit.workflows.tasks`: tasks, and `TEST FIRST` tests in all).
-In each group, `DEPENDS ON` names only tasks in earlier groups or in the same group.
+Keep each group within the Context plan caps (`bkit.workflows.tasks`: tasks and total `TEST FIRST` tests).
+In each group, `DEPENDS ON` names only earlier or same-group tasks.
 Number the tasks from 1 across the whole plan.
-For each `CREATE` file, add one `NEW` row to `Reuse Inventory` that records the search you ran and why nothing existing fits.
+For each `CREATE` file, add a `NEW` `Reuse Inventory` row recording your search and why nothing existing fits.
 **If** it exits 0 → stop.
 **If** it exits non-zero on the third run → stop, and leave the plan as it stands.
-**If** it exits non-zero → fix each problem its report lists, and run it again.
 Put each `READ` / `UPDATE` line for these documents in the task that needs it.
 **If** the plan file exists → keep non-runbook sections as written, add or refresh `Documentation Consultation` from the docs assessment above, reset `Sensitive-file changes` to `None` unless `Breaking Changes confirmed` is ticked, and rewrite the runbook.
 **Else** → create the plan with `# {title} Implementation Plan`, `## Context` (1-3 lines), `## Narrative`, `## Success Criteria`, `## Out of Scope` (verbatim from inputs), `## Breaking Changes & Naming Review` (`**Sensitive-file changes:** None`), `## Alternative Approaches & Recommendations`, `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
-**If** an input carries `Smallest fix`, `How it was found` or an earlier owner choice that the first `Alternative Approaches & Recommendations` entry lacks → add it there word for word, as a suggestion: the plan keeps the issue as written unless an owner choice picked it, never leaving out a safeguard, test or observability part.
+**If** an input carries `Smallest fix`, `How it was found` or an owner choice missing from the first `Alternative Approaches & Recommendations` entry → copy it verbatim as a suggestion. Keep the issue as written unless an owner choice picked it, keeping every safeguard, test and observability part.
+Mark up to two risky assumptions, names or revision `Dropped` items inline with `[check this first]`, and omit missing sections.
+**If** it exits non-zero → fix each reported problem and rerun.
 ```
 
 #### bkit-build-plan-current
@@ -12189,16 +12193,15 @@ Treat the rest of the report as context only, not backlog.
 **Pre-Flight:** Every Core item applies; a Conditional item applies when triggered. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run `bkit:deps:outdated` and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend mismatch often shows as an infra error). Confirm access to needed files, and record missing user details as an open question, per **Open questions** above. List the prerequisite plans that must finish first. New credentials → check the secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when present; new logs, audit tables or traces → `docs/observability.md` when present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Cron Jobs:** Each entry in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row in the project's cron doc when present (via `.agents/docs.md`).
 **Integration Shape:** Suggest PRs, commits or sequencing as advice, never as a gate. One PR for all tasks is fine, and name no merge method.
-Write each section group before reading for the next. Do not defer writing to a final pass.
+Write each section group before reading for the next, not in a final pass.
 **If** a section has nothing to hold → `None`.
-Fill the template sections in the dependency order below, not template order.
-Leave the human-confirmation boxes unchecked.
+Fill template sections in dependency order, not template order.
+[major-changes] Leave the human-confirmation boxes unchecked.
 Foundation — testable contract:
 `Context`.
 `Acceptance Scenario`.
 `Derived Test Matrix`.
 Investigation & prerequisites:
-`Open Questions & Assumptions`.
 `Pre-Flight / Dependencies`.
 Design:
 `Alternative Approaches & Recommendations`, each recommendation naming its `Decision order` step and goal.
@@ -12208,9 +12211,9 @@ A choice against a goal stays open.
 `Architecture & Component Changes`, derived from `Reuse Inventory`.
 **If** a decision changed → write a new row with the same `key`.
 Derived from design:
-`Breaking Changes & Naming Review` from Architecture, with its `Sensitive-file changes` list filled from the runbook's file references.
+`Breaking Changes & Naming Review` from Architecture, filling `Sensitive-file changes` from the runbook's file references.
 `Supersession Inventory` from Architecture `[DELETE]` rows.
-`Security & Privacy` from Architecture, per `docs/security.md` when it is present. Tick each row that applies, or justify `None`.
+`Security & Privacy` from Architecture, per `docs/security.md` when present. Tick applicable rows or justify `None`.
 `Documentation Updates`: the docs the changes touch.
 `Rollback Strategy` from Data schema / Architecture.
 Scope hygiene:
@@ -12219,11 +12222,12 @@ Execution:
 `Agent Execution Runbook`, as groups of task blocks (template § `Agent Execution Runbook`):
 Keep each group and task within the plan caps your Context names (`bkit.workflows.tasks`).
 Put the groups in build order: `DEPENDS ON` names only tasks in earlier or the same group.
-`READ` / `UPDATE` / `DELETE` name only symbols and files you opened this session. Open an unopened one first, or leave it out.
+`READ` / `UPDATE` / `DELETE` name only opened symbols and files. Open an unopened one first, or omit it.
 `Verification Plan` from Test Matrix and Execution Runbook.
 `Documentation Consultation`, from the docs assessment above.
-Give each task touching an assessed topic a `READ` line for its recommended document (or indexed equivalent) and an `UPDATE` line for each changed document.
-Find an existing entry before reusing its `key` with `bkit ledgers query --ledger=decisions --key=<key>`; never fold the ledger by hand.
+`Open Questions & Assumptions`: mark up to two risky assumptions or names with `[check this first]`.
+Find an existing entry before reusing its `key` with `bkit ledgers query --ledger=decisions --key=<key>`. Never fold the ledger by hand.
+Give each task touching an assessed topic a `READ` line for its doc (or indexed equivalent) and an `UPDATE` line per changed doc.
 ```
 
 #### bkit-plan-review-1
@@ -12332,6 +12336,7 @@ Remove the answered question from `Open Questions & Assumptions`.
 **If** the answer carries `Decision: {key}` → add that `key` to the plan's `**Ledger rows:**` line.
 **If** a finding changes a topic the plan covers (architecture, technology, security, testing, data schema, UI, logging, release or setup) → re-consult its recommended document or indexed equivalent, update that topic's source, coverage, gap and action, and carry any new `READ` / `UPDATE` line into the task it touches.
 **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step`, `--goal` at `Decision order` step 6, and `--invocation` from your Context.
+Preserve existing `[check this first]` markers.
 ```
 
 #### bkit-ship-conflict-resolve
@@ -15692,6 +15697,7 @@ User [does X] → System [responds with Y]
 …
 **Outcome:** [The end state the user sees that proves success]
 **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+**Acceptance Scenario confirmed:** the `👤 ⚠️ Acceptance Scenario` box records owner review and does not stop the build.
 [Each proposed name (page, file, database table, route, API contract) and each breaking change (database structure, global layout). **If** none → `None`. Initially set to `PENDING`.]
 **Sensitive-file changes:** [One line per sensitive file the plan changes (`.agents/rules.md` § Sensitive files) and what changes in it. **If** none → `None`. Initially set to `PENDING`.]
 **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
@@ -15726,9 +15732,8 @@ Default if unanswered: [the plan assumes A | the plan stops at Gate 1 until you 
 **Architecture & UI:** the topology is checked against `docs/architecture.md`, and any UI against `docs/design.md`.
 **Observability:** logs, audit tables and traces follow `docs/observability.md`.
 **Notifications:** the alert or toast tier follows the notifications doc.
-**Acceptance Scenario confirmed:** the `👤 ⚠️ Acceptance Scenario` checkbox is `[x]`, ticked by a human.
-**Breaking Changes confirmed:** the `👤 ⚠️ Breaking Changes & Naming Review` checkbox is `[x]`, ticked by a human.
-**Open Questions confirmed:** the `👤 ⚠️ Open Questions & Assumptions` checkbox is `[x]`, ticked by a human.
+**Breaking Changes confirmed:** the `👤 ⚠️ Breaking Changes & Naming Review` box records owner review and does not stop the build.
+**Open Questions confirmed:** the `👤 ⚠️ Open Questions & Assumptions` box records owner review and does not stop the build.
 **Security & Privacy checked:** every applicable row is verified, or `None` is justified.
 **Reuse Inventory complete:** every capability has a row with `Search performed` and `Decision` filled in.
 **Reuse reasons:** every `NEW` row cites its reason.

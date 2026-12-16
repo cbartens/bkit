@@ -3661,6 +3661,24 @@ describe("decision rows: decided provenance", () => {
   });
 });
 
+describe("outcome rows: build.planReviewed", () => {
+  it("validate accepts boolean build.planReviewed, rejects non-boolean values, and accepts legacy rows omitting planReviewed", () => {
+    expect(validate(outcomeEvent({ build: { planReviewed: true } }))).toEqual({ ok: true });
+    expect(validate(outcomeEvent({ build: { planReviewed: false } }))).toEqual({ ok: true });
+    expect(validate(outcomeEvent({ build: { redTests: 2 } }))).toEqual({ ok: true });
+    expect(validate(outcomeEvent({}))).toEqual({ ok: true });
+
+    for (const bad of ["true", 1, 0, null, {}]) {
+      const r = validate(outcomeEvent({ build: { planReviewed: bad } }));
+      expect(r.ok, JSON.stringify(bad)).toBe(false);
+      expect(r.reason, JSON.stringify(bad)).toContain("planReviewed");
+    }
+
+    const normalized = normalize(outcomeEvent({ build: { planReviewed: false } }));
+    expect((normalized as { build?: { planReviewed?: unknown } }).build?.planReviewed).toBe(false);
+  });
+});
+
 describe("failed outcome rows", () => {
   it("validates failed outcome cause against FAILURE_CAUSES", () => {
     const expectedCauses = [

@@ -73,18 +73,19 @@ autoCompactWindow: 300000
 3. Set up the plan file:
    - **If** the plan file exists → keep non-runbook sections as written, add or refresh `Documentation Consultation` from the docs assessment above, reset `Sensitive-file changes` to `None` unless `Breaking Changes confirmed` is ticked, and rewrite the runbook.
    - **Else** → create the plan with `# {title} Implementation Plan`, `## Context` (1-3 lines), `## Narrative`, `## Success Criteria`, `## Out of Scope` (verbatim from inputs), `## Breaking Changes & Naming Review` (`**Sensitive-file changes:** None`), `## Alternative Approaches & Recommendations`, `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
-   - **If** an input carries `Smallest fix`, `How it was found` or an earlier owner choice that the first `Alternative Approaches & Recommendations` entry lacks → add it there word for word, as a suggestion: the plan keeps the issue as written unless an owner choice picked it, never leaving out a safeguard, test or observability part.
-   - In both cases, carry over every end state and test that the inputs name, in their order. You may tighten them, but never weaken them.
+   - **If** an input carries `Smallest fix`, `How it was found` or an owner choice missing from the first `Alternative Approaches & Recommendations` entry → copy it verbatim as a suggestion. Keep the issue as written unless an owner choice picked it, keeping every safeguard, test and observability part.
+   - Carry over every input end state and test in order. You may tighten them, never weaken them.
+   - Mark up to two risky assumptions, names or revision `Dropped` items inline with `[check this first]`, and omit missing sections.
 4. Split the work into tasks, each one a testable change, and group the tasks in build order:
-   - Keep each group within the per-group plan caps that your Context names (`bkit.workflows.tasks`: tasks, and `TEST FIRST` tests in all).
-   - In each group, `DEPENDS ON` names only tasks in earlier groups or in the same group.
+   - Keep each group within the Context plan caps (`bkit.workflows.tasks`: tasks and total `TEST FIRST` tests).
+   - In each group, `DEPENDS ON` names only earlier or same-group tasks.
    - Number the tasks from 1 across the whole plan.
-5. Per task, the fields as sub-bullets: `CREATE` / `READ` / `UPDATE` / `DELETE` name only files you opened this session, one field line per reference; a symbol you did not find → name the file alone (`` `{file}`: {what} ``). `DONE WHEN` = a codebase-verifiable end state. `TEST FIRST` = one or more tests, within the per-task plan caps your Context names (tests, test files), or `n/a — {reason}` for no behaviour change. NEVER write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an input writes into its task, word for word.
-6. For each `CREATE` file, add one `NEW` row to `Reuse Inventory` that records the search you ran and why nothing existing fits.
+5. In each task's sub-bullets, `CREATE` / `READ` / `UPDATE` / `DELETE` name only files you opened this session. If a symbol is unknown, name the file alone: `{file}`: {what}. NEVER write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an input writes into its task, word for word.
+6. For each `CREATE` file, add a `NEW` `Reuse Inventory` row recording your search and why nothing existing fits.
 7. Run the supplied check command, at most 3 times in all. Route each run — first match wins:
    - **If** it exits 0 → stop.
    - **If** it exits non-zero on the third run → stop, and leave the plan as it stands.
-   - **If** it exits non-zero → fix each problem its report lists, and run it again.
+   - **If** it exits non-zero → fix each reported problem and rerun.
 
 **Output format:**
 

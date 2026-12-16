@@ -641,6 +641,7 @@ export interface BuildBlock {
     };
   } | null;
   redTests?: number;
+  planReviewed?: boolean;
 }
 
 /**
@@ -1368,7 +1369,9 @@ function oldRun(r: Obj): Obj {
   const parts = steps.map(([, st]) => st);
   const isBuild =
     r["workflow"] === "build" ||
-    ["verify", "gapsRemediate", "holistic", "challenge", "redTests"].some((k) => k in r);
+    ["verify", "gapsRemediate", "holistic", "challenge", "redTests", "planReviewed"].some(
+      (k) => k in r,
+    );
   const ch = isObj(r["challenge"]) ? r["challenge"] : undefined;
   const f = isObj(ch?.["findings"]) ? (ch!["findings"] as Obj) : undefined;
   const lines = objOf(r["lines"]);
@@ -1441,6 +1444,7 @@ function oldRun(r: Obj): Obj {
               }
             : undefined,
           redTests: numOr(r["redTests"]),
+          planReviewed: typeof r["planReviewed"] === "boolean" ? r["planReviewed"] : undefined,
         })
       : undefined,
     scan: defined({ rows: r["sourceRows"], afterEnd: r["afterEnd"], settled: r["settled"] }),
@@ -2124,6 +2128,18 @@ export function validate(event: unknown): ValidationResult {
         ok: false,
         reason: `outcome plan.source must be file|converted (got: ${String(source)})`,
       };
+    }
+    const buildObj = e["build"];
+    if (buildObj !== undefined) {
+      if (!isObj(buildObj)) {
+        return { ok: false, reason: "outcome build must be an object when present" };
+      }
+      if (buildObj["planReviewed"] !== undefined && typeof buildObj["planReviewed"] !== "boolean") {
+        return {
+          ok: false,
+          reason: `outcome build.planReviewed must be a boolean when present (got: ${String(buildObj["planReviewed"])})`,
+        };
+      }
     }
     const context = e["context"];
     if (context !== undefined) {

@@ -135,6 +135,10 @@ function runFigureSections(f, source) {
         out.push(`Small changes (under ${CHALLENGE_SMALL.lines} lines and ${CHALLENGE_SMALL.files} files) run the security reviewer alone.`, "");
         out.push(...table(["Runs", "Small (challenge-1 skipped)", "Large"], [[challengeGate.runs, challengeGate.small, challengeGate.large]]));
     }
+    if (f.planReview.total > 0) {
+        out.push("### Plan review", "");
+        out.push(`Builds built without your review: ${f.planReview.unreviewed} of ${f.planReview.total}.`, "");
+    }
     const context = f.agentContext;
     out.push("### Agent context peaks", "");
     if (context.recorded === 0) {
@@ -195,7 +199,7 @@ function runFigureSections(f, source) {
  * The report as markdown sections under `## ` headings. `title` is the `# ` heading;
  * `header` the block under it: which rows were read, and the rules for reading the file.
  */
-export function renderStatsMarkdown(report, title, header) {
+export function renderStatsMarkdown(report, title = "bkit stats", header = "") {
     const { counts, runs, deferralDiscipline } = report;
     const out = [`# ${title}`, "", header, ""];
     out.push("## Rows", "");

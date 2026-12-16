@@ -16,6 +16,7 @@ import {
   computeCounts,
   computeDeferralDiscipline,
   computeElapsedStats,
+  computePlanReviewStats,
   computeRegression,
   computeRunFigures,
   computeTestsLockBusy,
@@ -1178,6 +1179,27 @@ describe("runAnalysis — full report (WS4-T3)", () => {
     expect(byRunReport.reportLines.join("\n")).toContain(
       "[bkit-analysis] (workflow) Post-compaction rules re-reads: 4/6 (66.7%)",
     );
+  });
+});
+
+describe("computePlanReviewStats", () => {
+  it("computePlanReviewStats counts unreviewed builds out of total builds recording planReviewed and excludes legacy rows", () => {
+    const buildOutcome = (ts: number, extra: Record<string, unknown> = {}): OutcomeRow => ({
+      ...outcomeRow(ts, 10, 1),
+      by: { workflow: "build", step: "build-close-workflow" },
+      ...extra,
+    });
+    const rows: OutcomeRow[] = [
+      buildOutcome(1_700_000_001_000, { build: { planReviewed: false } }),
+      buildOutcome(1_700_000_002_000, { build: { planReviewed: false } }),
+      buildOutcome(1_700_000_003_000, { build: { planReviewed: true } }),
+      buildOutcome(1_700_000_004_000, { build: { redTests: 2 } }),
+      buildOutcome(1_700_000_005_000),
+      outcomeRow(1_700_000_006_000, 10, 1),
+    ];
+
+    expect(computePlanReviewStats(rows)).toEqual({ unreviewed: 2, total: 3 });
+    expect(computePlanReviewStats([])).toEqual({ unreviewed: 0, total: 0 });
   });
 });
 

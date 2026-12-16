@@ -112,6 +112,19 @@ export function computeChallengeGate(rows) {
     }
     return out;
 }
+/** Over the outcome rows whose `build.planReviewed` is a boolean. */
+export function computePlanReviewStats(rows) {
+    const out = { unreviewed: 0, total: 0 };
+    for (const r of rows) {
+        const reviewed = r.build?.planReviewed;
+        if (typeof reviewed !== "boolean")
+            continue;
+        out.total++;
+        if (!reviewed)
+            out.unreviewed++;
+    }
+    return out;
+}
 /** Each agent type's context peak over the outcome rows' `context` blocks, against `cap`. */
 export function computeAgentContext(rows, cap = AGENT_CONTEXT_CAP) {
     const by = {};
@@ -645,6 +658,7 @@ export function computeRunFigures(outcomeRows, counterRows, complianceRows, chat
         complianceRates: computeComplianceRates(complianceRows),
         versionCompliance: computeVersionCompliance(complianceRows),
         challengeGate: computeChallengeGate(outcomeRows),
+        planReview: computePlanReviewStats(outcomeRows),
         agentContext: computeAgentContext(outcomeRows),
         compactionAdvice: computeCompactionAdvice(outcomeRows),
         compactionRereads: computeCompactionRereads(outcomeRows, chatRows),

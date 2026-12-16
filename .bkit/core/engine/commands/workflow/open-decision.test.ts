@@ -9,6 +9,7 @@ import {
   decisionHeader,
   decisionItems,
   gateRerun,
+  hasOwnerPlanReview,
   isPauseSettled,
   openDecision,
   optionAnswer,
@@ -19,6 +20,7 @@ import {
   skipProblem,
   sourceChangedSinceVerify,
   statusOf,
+  suppressedPlanReviewFiles,
   undecidedBesidesLoop,
 } from "./open-decision.js";
 
@@ -1036,5 +1038,151 @@ describe("pause settlement and live source change", () => {
     gitRoot("add", "status.jsonl");
     gitRoot("commit", "-q", "-m", "root");
     expect(resolveGroupStartSha(rootStatus, rootRow, "f".repeat(40))).toBe("f".repeat(40));
+  });
+});
+
+describe("hasOwnerPlanReview", () => {
+  const PLAN_REVIEW_FILE = [
+    "Question: PLAN_REVIEW",
+    "From: plan",
+    "",
+    "**Q1 — Plan review:** Review the plan summary before proceeding?",
+    "A) Accept — I have reviewed the plan",
+    "B) Stop — pause and adjust the plan",
+    "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+  ].join("\n");
+
+  const planCountsRow = () =>
+    statusRow("decision-counts", {
+      provenance: 1,
+    });
+
+  it("hasOwnerPlanReview returns false for ticked plan boxes with no owner decision-answer row and tolerates malformed status.jsonl", () => {
+    const { tree, logDir, read, rel } = rowDir(PLAN_REVIEW_FILE, [startRow(true), planCountsRow()]);
+    fs.writeFileSync(
+      path.join(tree, "plan.md"),
+      [
+        "### 👤 ✅ Human Confirmation",
+        "- [x] **Acceptance Scenario confirmed:** ticked by hand",
+        "- [x] **Breaking Changes confirmed:** ticked by hand",
+        "- [x] **Open Questions & Assumptions confirmed:** ticked by hand",
+      ].join("\n"),
+    );
+
+    expect(hasOwnerPlanReview(read, "logs/status.jsonl", [rel])).toBe(false);
+
+    fs.writeFileSync(
+      path.join(logDir, "status.jsonl"),
+      [startRow(true), planCountsRow(), answerRow(1, "A", { by: "headless", assumed: true })]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    expect(hasOwnerPlanReview(read, "logs/status.jsonl", [rel])).toBe(false);
+
+    fs.appendFileSync(path.join(logDir, "status.jsonl"), "{not-valid-json\n");
+    expect(() => hasOwnerPlanReview(read, "logs/status.jsonl", [rel])).not.toThrow();
+    expect(hasOwnerPlanReview(read, "logs/status.jsonl", [rel])).toBe(false);
+  });
+
+  it("hasOwnerPlanReview returns true after owner records a decision-answer row from build or ship even if an earlier headless row was assumed", () => {
+    const buildDir = rowDir(PLAN_REVIEW_FILE, [
+      startRow(true),
+      planCountsRow(),
+      answerRow(1, "A", { by: "headless", assumed: true }),
+      answerRow(1, "A", { workflow: "build", by: "owner", assumed: false }),
+    ]);
+    expect(hasOwnerPlanReview(buildDir.read, "logs/status.jsonl", [buildDir.rel])).toBe(true);
+
+    const shipDir = rowDir(PLAN_REVIEW_FILE, [
+      startRow(true),
+      planCountsRow(),
+      answerRow(1, "A", { by: "headless", assumed: true }),
+      answerRow(1, "A", { workflow: "ship", by: "owner", assumed: false }),
+    ]);
+    expect(hasOwnerPlanReview(shipDir.read, "logs/status.jsonl", [shipDir.rel])).toBe(true);
+  });
+
+  it("hasOwnerPlanReview returns false when owner picks a non-Accept option on Q1", () => {
+    const rejectPlanFile = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      "",
+      "**Q1 — Plan review:** Review the plan summary before proceeding?",
+      "A) Accept — I have reviewed the plan",
+      "B) Reject — revise the plan before building",
+      "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+    ].join("\n");
+    const { read, rel } = rowDir(rejectPlanFile, [
+      startRow(true),
+      planCountsRow(),
+      answerRow(1, "B", { workflow: "build", by: "owner", assumed: false }),
+    ]);
+    expect(hasOwnerPlanReview(read, "logs/status.jsonl", [rel])).toBe(false);
+  });
+
+  it("hasOwnerPlanReview returns false for mismatched headers such as From verify with Question PLAN_REVIEW", () => {
+    const verifyMismatch = [
+      "Question: PLAN_REVIEW",
+      "From: verify",
+      "",
+      "**Q1 — Plan review:** Continue?",
+      "A) Accept — proceed",
+      "B) Stop — halt",
+      "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const first = rowDir(verifyMismatch, [
+      startRow(true),
+      planCountsRow(),
+      answerRow(1, "A", { workflow: "build", by: "owner", assumed: false }),
+    ]);
+    expect(hasOwnerPlanReview(first.read, "logs/status.jsonl", [first.rel])).toBe(false);
+
+    const questionMismatch = [
+      "Question: CHALLENGE",
+      "From: plan",
+      "",
+      "**Q1 — Plan review:** Continue?",
+      "A) Accept — proceed",
+      "B) Stop — halt",
+      "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const second = rowDir(questionMismatch, [
+      startRow(true),
+      planCountsRow(),
+      answerRow(1, "A", { workflow: "build", by: "owner", assumed: false }),
+    ]);
+    expect(hasOwnerPlanReview(second.read, "logs/status.jsonl", [second.rel])).toBe(false);
+  });
+
+  const makeDiskReader =
+    (tree: string, calls: string[]) =>
+    (target: string): string | null => {
+      calls.push(target);
+      const abs = path.join(tree, target);
+      return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+    };
+
+  it("suppressedPlanReviewFiles and hasOwnerPlanReview do not call read with empty string when statusRel is empty", () => {
+    const { tree, rel } = rowDir(PLAN_REVIEW_FILE, [
+      startRow(true),
+      planCountsRow(),
+      answerRow(1, "A", { workflow: "build", by: "owner", assumed: false }),
+    ]);
+    const calls: string[] = [];
+    const diskRead = makeDiskReader(tree, calls);
+
+    expect(() => hasOwnerPlanReview(diskRead, "", [rel])).not.toThrow();
+    expect(hasOwnerPlanReview(diskRead, "", [rel])).toBe(true);
+    expect(() => suppressedPlanReviewFiles(diskRead, "", [rel])).not.toThrow();
+    expect(suppressedPlanReviewFiles(diskRead, "", [rel])).toEqual(new Set([rel]));
+    expect(calls).not.toContain("");
   });
 });

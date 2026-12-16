@@ -43,7 +43,7 @@ import { agentContextBlock, buildBlock, chatFingerprint, ciList, claudeChatTimes
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
 import { EXIT_LOCK_BUSY, EXIT_REMOVE_FAILED, EXIT_SPLIT_BUCKET, acquireWorkflowLock, owns, readHolder, readRunsLenient, releaseLock, resolveMonth, workflowLockPath, } from "./locks.js";
-import { DECISION_LAYOUT, openDecision } from "./open-decision.js";
+import { DECISION_LAYOUT, hasOwnerPlanReview, openDecision } from "./open-decision.js";
 import { highestVersion } from "./plan-versions.js";
 import { mergePr, probePr } from "./prs.js";
 import { FEATURE_STATUS } from "./roadmap.js";
@@ -1536,7 +1536,27 @@ export function closeWorkflow(cwd, o, log) {
         ...(plan === undefined ? {} : { plan }),
         ...(workflow === "build"
             ? {
-                build: buildBlock(runRowsOf, planFiles(where.tree, where.month, o.fid), runDeferrals(), path.dirname(where.status), where.tree),
+                build: buildBlock(runRowsOf, planFiles(where.tree, where.month, o.fid), runDeferrals(), path.dirname(where.status), where.tree, (() => {
+                    const logDir = path.join(where.tree, logDirRel(where.month, o.fid));
+                    const statusRel = path
+                        .join(logDirRel(where.month, o.fid), "status.jsonl")
+                        .split(path.sep)
+                        .join("/");
+                    const decFiles = fs.existsSync(logDir)
+                        ? fs
+                            .readdirSync(logDir)
+                            .filter((f) => /^build-decision-.*\.md$/.test(f))
+                            .sort()
+                            .map((f) => path.join(logDirRel(where.month, o.fid), f).split(path.sep).join("/"))
+                        : [];
+                    const readFile = (r) => {
+                        const abs = path.resolve(where.tree, r);
+                        return fs.existsSync(abs) && fs.statSync(abs).isFile()
+                            ? fs.readFileSync(abs, "utf-8")
+                            : null;
+                    };
+                    return hasOwnerPlanReview(readFile, statusRel, decFiles);
+                })()),
             }
             : {}),
         testsLock: testsLockBlock(runRowsOf),
@@ -2122,6 +2142,14 @@ function summaryVerb(ctx) {
     const ignoreMissing = isAdvisorySuppressed(tree, "project-docs-missing", "advisory");
     const ignoreUnpopulated = isAdvisorySuppressed(tree, "project-docs-unpopulated", "advisory");
     const unfilledDocs = listUnfilledProjectDocs(tree).filter((doc) => doc.state === "missing" ? !ignoreMissing : !ignoreUnpopulated);
+    const decisionFiles = (workflow === "build" || workflow === "ship") && fs.existsSync(logDir)
+        ? fs
+            .readdirSync(logDir)
+            .filter((f) => /^build-decision-.*\.md$/.test(f))
+            .sort()
+            .map((f) => rel(path.join(logDir, f)))
+        : [];
+    const planReviewed = workflow === "build" ? hasOwnerPlanReview(read, rel(file), decisionFiles) : undefined;
     const summary = buildSummary({
         root: tree,
         publish: publishFlag === undefined ? undefined : publishFlag === "true",
@@ -2134,13 +2162,8 @@ function summaryVerb(ctx) {
         agentDecisions: agentDecisions,
         unlinkedAgentDecisions,
         deferralsAdded: deferrals.filter((r) => r.status !== "CLOSED").length,
-        decisionFiles: (workflow === "build" || workflow === "ship") && fs.existsSync(logDir)
-            ? fs
-                .readdirSync(logDir)
-                .filter((f) => /^build-decision-.*\.md$/.test(f))
-                .sort()
-                .map((f) => rel(path.join(logDir, f)))
-            : [],
+        decisionFiles,
+        planReviewed,
         read,
         featureRows: workflow === "ship"
             ? events

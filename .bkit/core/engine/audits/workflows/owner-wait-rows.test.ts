@@ -132,6 +132,10 @@ describe("every ask point records the choice it takes without asking", () => {
    */
   const RECORD_LINE: Record<(typeof ASK_POINTS)[number], { file: string; line: RegExp } | null> = {
     "design.grill": { file: "bkit-design.md", line: /decisions record .*--from-grill=/ },
+    "build.plan": {
+      file: "bkit-build.md",
+      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+    },
     "build.verify": {
       file: "bkit-build.md",
       line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,

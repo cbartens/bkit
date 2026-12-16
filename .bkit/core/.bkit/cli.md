@@ -264,6 +264,8 @@ Parse the organised design's suggested plans and workstreams and build the advis
 | --- | --- | --- | --- |
 | `parse` | by hand | **`--artifact`** | List each P-{N} with its name, Covers and Requires; one plan per workstream when the design has no Suggested Plans. |
 | `comment` | workflow | **`--artifact`** **`--fid`** **`--month`** **`--owner-repo`** | The Step 11 comment body for the feature's own issue (posted via MCP by the workflow). |
+| `summary` | workflow | **`--plan`** **`--status`** `--decision-file` | Build a concise plan summary comment body (unstamped) highlighting up to two `[check this first]` points. |
+| `unreviewed` | by hand | — | List built plans waiting for the owner's review across checkout and worktrees. |
 
 ### `prs`
 

@@ -6210,3 +6210,366 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
     expect(readAllowances(status)).toHaveLength(0);
   });
 });
+
+describe("From: plan Decision Pause routing and deferral", () => {
+  function planReviewPause() {
+    const { root, logs } = checkout();
+    const out = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      out,
+      [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        "",
+        "**Q1 — Plan review:** Review the implementation plan before building?",
+        "A) Accept — build from this plan",
+        "B) Stop — pause so you can edit the plan first",
+        "Recommended: A) Accept — step 5: build never blocks on a plan review",
+        "Default if unanswered: Accept (assumed) and continue",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    seedStatus(logs);
+    return { root, logs, out };
+  }
+
+  it("routes a settled From: plan pause to build-plan-current", async () => {
+    const { root, out } = planReviewPause();
+    expect((await run(["decisions", "counts", `--decision=${out}`], root)).code).toBe(0);
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+
+    const routed = await run(["decisions", "route", `--file=${out}`], root);
+    expect(routed.code).toBe(0);
+    expect(routed.json).toMatchObject({
+      route: "plan",
+      record: "plan",
+      step: "build-plan-current",
+      number: 5,
+      subStep: 1,
+    });
+  });
+
+  it("decisions pending --defer defers an unconfirmed From: plan assumed accept as needs-decision", async () => {
+    const { root, out } = planReviewPause();
+    expect((await run(["decisions", "counts", `--decision=${out}`], root)).code).toBe(0);
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+
+    const before = await run(["decisions", "pending", "--fid=7-x", "--month=202610"], root);
+    expect(before.code).toBe(0);
+    expect(before.json.count).toBe(1);
+    expect(before.json.items[0]).toMatchObject({
+      q: 1,
+      title: "Plan review",
+      state: "pending",
+    });
+
+    const deferred = await run(
+      ["decisions", "pending", "--fid=7-x", "--month=202610", "--defer"],
+      root,
+    );
+    expect(deferred.code).toBe(0);
+    expect(deferred.json.deferred).toHaveLength(1);
+    const rows = fs
+      .readFileSync(path.join(root, "docs/deferrals.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { kind: string; reason: string; status: string });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "deferral",
+      reason: "needs-decision",
+      status: "OPEN",
+    });
+
+    const after = await run(["decisions", "pending", "--fid=7-x", "--month=202610"], root);
+    expect(after.code).toBe(0);
+    expect(after.json.count).toBe(0);
+  });
+
+  it("refuses to route a From: plan pause answered Stop", async () => {
+    const { root, out } = planReviewPause();
+    expect((await run(["decisions", "counts", `--decision=${out}`], root)).code).toBe(0);
+    expect(
+      (await run(["decisions", "apply", "--by=owner", `--file=${out}`, "--answer=Q1=B"], root))
+        .code,
+    ).toBe(0);
+
+    const routed = await run(["decisions", "route", `--file=${out}`], root);
+    expect(routed.code).toBe(6);
+    expect(routed.json.route).toBeNull();
+    expect(routed.json.problem).toMatch(/stop/i);
+  });
+
+  it("decisions pending clears earlier assumed PLAN_REVIEW pauses once owner confirms the latest PLAN_REVIEW pause", async () => {
+    const { root, logs, out: firstOut } = planReviewPause();
+    expect((await run(["decisions", "counts", `--decision=${firstOut}`], root)).code).toBe(0);
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${firstOut}`],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+
+    const secondOut = path.join(logs, "build-decision-2-1.md");
+    fs.writeFileSync(secondOut, fs.readFileSync(firstOut, "utf-8"), "utf-8");
+    expect((await run(["decisions", "counts", `--decision=${secondOut}`], root)).code).toBe(0);
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=owner", `--file=${secondOut}`, "--answer=Q1=A"],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+
+    const pending = await run(["decisions", "pending", "--fid=7-x", "--month=202610"], root);
+    expect(pending.code).toBe(0);
+    expect(pending.json.count).toBe(0);
+    expect(pending.json.items).toEqual([]);
+
+    const deferred = await run(
+      ["decisions", "pending", "--fid=7-x", "--month=202610", "--defer"],
+      root,
+    );
+    expect(deferred.code).toBe(0);
+    expect(deferred.json.deferred).toEqual([]);
+    expect(fs.existsSync(path.join(root, "docs/deferrals.jsonl"))).toBe(false);
+  });
+
+  it("decisions apply --by=owner from main checkout on an external worktree decision file records a worktree-relative file path in status.jsonl", async () => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-decisions-wt-")));
+    dirs.push(base);
+    const repo = path.join(base, "main-repo");
+    const wt = path.join(base, "external-wt");
+    fs.mkdirSync(repo, { recursive: true });
+    const gitExec = (args: string[], cwd = repo) => {
+      const r = spawnSync("git", args, { cwd, encoding: "utf-8" });
+      expect(r.status).toBe(0);
+    };
+    gitExec(["init", "-q", "-b", "main"]);
+    gitExec(["config", "user.email", "test@example.com"]);
+    gitExec(["config", "user.name", "Test"]);
+    fs.writeFileSync(path.join(repo, "README.md"), "# repo\n");
+    gitExec(["add", "README.md"]);
+    gitExec(["commit", "-q", "-m", "init"]);
+    gitExec(["worktree", "add", "-q", "-b", "feat/ext-wt", wt]);
+
+    const relDir = "docs/plans/202612/logs/909-ext-wt";
+    const wtLogs = path.join(wt, relDir);
+    fs.mkdirSync(wtLogs, { recursive: true });
+    const wtDecision = path.join(wtLogs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      wtDecision,
+      [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        "",
+        "**Q1 — Plan review:** Review the implementation plan before building?",
+        "A) Accept — build from this plan",
+        "B) Stop — pause so you can edit the plan first",
+        "Recommended: A) Accept — step 5: build never blocks on a plan review",
+        "Default if unanswered: Accept (assumed) and continue",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    seedStatus(wtLogs);
+    expect((await run(["decisions", "counts", `--decision=${wtDecision}`], wt)).code).toBe(0);
+
+    // Run from the main checkout targeting the external worktree decision file.
+    const applied = await run(
+      ["decisions", "apply", "--by=owner", `--file=${wtDecision}`, "--answer=Q1=A"],
+      repo,
+    );
+    expect(applied.code).toBe(0);
+
+    const rows = fs
+      .readFileSync(path.join(wtLogs, "status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; by?: string; file?: string });
+    const ownerRow = rows.at(-1);
+    expect(ownerRow).toMatchObject({
+      type: "decision-answer",
+      by: "owner",
+      file: `${relDir}/build-decision-1-1.md`,
+    });
+    expect(ownerRow?.file).not.toContain("..");
+    expect(ownerRow?.file).not.toContain("external-wt");
+  });
+
+  it("decisions pending keeps an assumed PLAN_REVIEW item listed after owner answers Q1=B Stop", async () => {
+    const { root, out } = planReviewPause();
+    expect((await run(["decisions", "counts", `--decision=${out}`], root)).code).toBe(0);
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+    expect(
+      (await run(["decisions", "apply", "--by=owner", `--file=${out}`, "--answer=Q1=B"], root))
+        .code,
+    ).toBe(0);
+
+    const pending = await run(["decisions", "pending", "--fid=7-x", "--month=202610"], root);
+    expect(pending.code).toBe(0);
+    expect(pending.json.count).toBe(1);
+    expect(pending.json.items[0]).toMatchObject({
+      q: 1,
+      title: "Plan review",
+    });
+
+    const deferred = await run(
+      ["decisions", "pending", "--fid=7-x", "--month=202610", "--defer"],
+      root,
+    );
+    expect(deferred.code).toBe(0);
+    expect(deferred.json.deferred).toHaveLength(1);
+    const rows = fs
+      .readFileSync(path.join(root, "docs/deferrals.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { kind: string; reason: string; status: string });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "deferral",
+      reason: "needs-decision",
+      status: "OPEN",
+    });
+  });
+
+  it("refuses to route a From: plan pause answered Reject or marked rejected", async () => {
+    // 1. Q1 answered B) Reject (non-Accept, non-Stop)
+    {
+      const { root, logs } = checkout();
+      const out = path.join(logs, "build-decision-1-1.md");
+      fs.writeFileSync(
+        out,
+        [
+          "Question: PLAN_REVIEW",
+          "From: plan",
+          "",
+          "**Q1 — Plan review:** Review the implementation plan before building?",
+          "A) Accept — build from this plan",
+          "B) Reject — do not build from this plan",
+          "Recommended: A) Accept — step 5: build never blocks on a plan review",
+          "Default if unanswered: Accept (assumed) and continue",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      seedStatus(logs);
+      expect((await run(["decisions", "counts", `--decision=${out}`], root)).code).toBe(0);
+      expect(
+        (await run(["decisions", "apply", "--by=owner", `--file=${out}`, "--answer=Q1=B"], root))
+          .code,
+      ).toBe(0);
+
+      const routed = await run(["decisions", "route", `--file=${out}`], root);
+      expect(routed.code).toBe(EXIT_BAD_DECISION);
+    }
+
+    // 2. Q1 marked rejected: true via --reject over an assumed Accept
+    {
+      const { root, out } = planReviewPause();
+      expect((await run(["decisions", "counts", `--decision=${out}`], root)).code).toBe(0);
+      expect(
+        (
+          await run(
+            ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+            root,
+          )
+        ).code,
+      ).toBe(0);
+      const reasonFile = path.join(path.dirname(out), "reject-reason.md");
+      fs.writeFileSync(reasonFile, "plan needs rework\n");
+      expect(
+        (
+          await run(
+            [
+              "decisions",
+              "apply",
+              "--by=owner",
+              `--file=${out}`,
+              "--q=1",
+              "--reject",
+              `--reason-file=${reasonFile}`,
+            ],
+            root,
+          )
+        ).code,
+      ).toBe(0);
+
+      const routed = await run(["decisions", "route", `--file=${out}`], root);
+      expect(routed.code).toBe(EXIT_BAD_DECISION);
+    }
+  });
+
+  it("owner --answer=Fix now over an assumed Accept clears assumed without setting rejected: true", async () => {
+    const { root, logs } = checkout();
+    const out = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      out,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "",
+        "**Q1 — Task 9 [src/a.ts:10]:** Accept or fix now?",
+        "A) Accept — record accepted and move on",
+        "B) Fix now — run a fix round",
+        "Recommended: A) Accept — step 5: low risk",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    seedStatus(logs);
+    expect((await run(["decisions", "counts", `--decision=${out}`], root)).code).toBe(0);
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", "--point=build.challenge", `--file=${out}`],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+
+    const applied = await run(
+      ["decisions", "apply", "--by=owner", `--file=${out}`, "--answer=Q1=B"],
+      root,
+    );
+    expect(applied.code, applied.err).toBe(0);
+
+    const answers = await run(["decisions", "answers", `--file=${out}`], root);
+    expect(answers.code, answers.err).toBe(0);
+    const items = answers.json.items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      q: 1,
+      by: "owner",
+      assumed: false,
+      rejected: false,
+    });
+    expect(String(items[0]!.answer)).toMatch(/^Fix now/);
+  });
+});

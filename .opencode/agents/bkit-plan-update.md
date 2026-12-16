@@ -89,6 +89,7 @@ tools:
    - A critique may edit the task text around them.
    - A critique may change `DONE WHEN` and `TEST FIRST` only to make them more testable or more checkable in the codebase (`n/a` → named tests included). Never remove or weaken them.
 6. Keep each human-confirmation checkbox as you found it. NEVER tick or clear one.
+   - Preserve existing `[check this first]` markers.
 7. Apply every `CRITICAL` item. No consensus is required. **If** findings conflict → prefer the stricter wording.
 8. Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
 9. **If** an input carries `Suggested Scope Expansion` candidates → write them into the plan's `Suggested Scope Expansion`, per **Suggested Scope Expansion** above.

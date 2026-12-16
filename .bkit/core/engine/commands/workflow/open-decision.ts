@@ -739,7 +739,17 @@ export function routeProblem(read: ReadText, rel: string): string | null {
   if (bare !== undefined) return `Q${bare.n} has no lettered options`;
   if (items.length === 0) return "the file holds no question";
   const status = foldedStatus(read, rel);
-  return status === "OPEN" ? "the pause still has unanswered questions" : null;
+  if (status === "OPEN") return "the pause still has unanswered questions";
+  if (decisionFileHeader(read, rel).From === "plan") {
+    const stopped = items.find((i) => /^Stop\b/i.test((i.decision ?? "").trim()));
+    if (stopped !== undefined) return `Q${stopped.n} was answered Stop`;
+    const q1 = items.find((i) => i.n === 1);
+    if (q1 === undefined) return "plan review pause has no Q1";
+    if (q1.rejected) return "Q1 is rejected, not Accept";
+    if (q1.decision === null || !ACCEPTED.test(q1.decision))
+      return `Q1 is ${q1.decision === null ? "undecided" : `"${q1.decision}"`}, not Accept`;
+  }
+  return null;
 }
 
 /** Paths a code change is judged on: everything but plan logs and ledgers. */
@@ -1176,7 +1186,89 @@ export const BARE_COUNT_QUESTIONS = [
   "UNPROVEN",
   "UNSETTLED",
   "CHECK_HARM",
+  "PLAN_REVIEW",
 ];
+
+/** Whether a decision file header belongs to a `PLAN_REVIEW` pause. */
+export const isPlanReviewHeader = (header: Record<string, string>): boolean =>
+  header.From === "plan" && header.Question === "PLAN_REVIEW";
+
+/** Drops malformed JSONL lines from `status.jsonl` text so read-only checks never throw. */
+function sanitizeStatusText(text: string): string {
+  const valid: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+    const parsed = parseStatusLines(trimmed, "status.jsonl");
+    if (!("line" in parsed)) valid.push(trimmed);
+  }
+  return valid.length > 0 ? `${valid.join("\n")}\n` : "";
+}
+
+/**
+ * Whether any `From: plan` / `Question: PLAN_REVIEW` decision file in `decisionFiles` has a
+ * folded `Q1` `decision-answer` row recorded by the owner (`by === "owner"`, `assumed === false`,
+ * not `Stop`, not rejected). Reads answers across all workflows (so `/bkit-ship` confirmations
+ * count), ignores `[x]` checkboxes in the plan file, and tolerates malformed `status.jsonl` lines.
+ */
+export function hasOwnerPlanReview(
+  read: ReadText,
+  statusRel: string,
+  decisionFiles: readonly string[],
+): boolean {
+  for (const rel of decisionFiles) {
+    const text = read(rel);
+    if (text === null) continue;
+    const header = decisionHeader(text);
+    if (!isPlanReviewHeader(header)) continue;
+    const besideRel = path.join(path.dirname(rel), "status.jsonl");
+    const safeRead: ReadText = (target) => {
+      if (target === besideRel || (statusRel !== "" && target === statusRel)) {
+        const raw = (statusRel !== "" ? read(statusRel) : null) ?? read(target);
+        return raw === null ? null : sanitizeStatusText(raw);
+      }
+      return read(target);
+    };
+    const items = decisionItems(safeRead, rel);
+    const q1 = items.find((i) => i.n === 1);
+    if (
+      q1 !== undefined &&
+      q1.decision !== null &&
+      /^Accept(?:$|[ \t]+—)/.test(q1.decision) &&
+      q1.by === "owner" &&
+      !q1.assumed &&
+      !q1.rejected &&
+      !q1.deferred
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `PLAN_REVIEW` decision files whose `Q1` should be suppressed from pending / unconfirmed lists:
+ * all of them once `hasOwnerPlanReview` holds, else every assumed `PLAN_REVIEW` file before the
+ * latest assumed one so at most the latest unreviewed `PLAN_REVIEW` pause is emitted.
+ */
+export function suppressedPlanReviewFiles(
+  read: ReadText,
+  statusRel: string,
+  files: readonly string[],
+): Set<string> {
+  const planFiles = files
+    .filter((f) => {
+      const text = read(f);
+      return text !== null && isPlanReviewHeader(decisionHeader(text));
+    })
+    .sort((a, b) => path.basename(a).localeCompare(path.basename(b), undefined, { numeric: true }));
+  if (planFiles.length === 0) return new Set();
+  if (hasOwnerPlanReview(read, statusRel, planFiles)) return new Set(planFiles);
+  const assumedPlanFiles = planFiles.filter((f) =>
+    decisionItems(read, f).some((i) => i.n === 1 && i.assumed),
+  );
+  return new Set(assumedPlanFiles.slice(0, -1));
+}
 
 /**
  * Whether the pause file `rel` reads as never written: no `decision-counts` row names it, it

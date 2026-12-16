@@ -143,7 +143,7 @@ These blocks have the same name and the same shape on `outcome` and `run`:
 | `steps` | `{total:{n,totalMinutes,activeMinutes?,split?}, byStep:{<step>:{n,totalMinutes,activeMinutes?,split?}}}`; minutes since the previous status row, `session` / `owner-pause` / `owner-answer` / `test-span` rows skipped (they mark a chat, an owner wait or a test span, not a step); time before the first step only in `time.totalMinutes`; `split` uses the five-way `time.split` shape (`total.split` sums `byStep[*].split` within 0.1 min per part). `activeMinutes` on `run` only. |
 | `ci` | `[{status,reason,attempts}]`, one per close-step CI dispatch (`status` e.g. `dispatched` / `unresolved`). |
 | `plan` | `{source:"file"\|"converted", total:{tasks,kb}, groups:[{tasks:[{tests,testFiles}]}]}`. `converted` = the build rewrote its input into `{FID}-plan.md` (a `build-plan-convert` status row). `total.tasks` = the sum over `groups`; `tests` / `testFiles` `null` = task has no `TEST FIRST`. `schema: 2` rows hold `source:"file"\|"brief"` (`brief` = no plan file, carries only `source`), `subPlans:[{kb, tasks}]` in place of `groups` and `complexity:{verdict,tasksChecked,reasons?}` — read as stored; the `workflowTelemetry` baseline counts `brief` as `converted`. |
-| `build` | `{verify:[{group,attempt,verdict,failures}], gapsRemediate:[{group,attempt,verdict}], holistic:{verdict,failures}\|null, challenge:{verdict, findings:{total,CRITICAL,HIGH,MEDIUM,LOW}\|null, gate?:{size,linesChanged,filesChanged,skipped}}\|null, redTests}`; `gate` = the run's latest `challenge-gate` status row (`bkit challenge gate`; `skipped` = challenge-1 left out on a small change), absent when the run has none; `findings` = plan tasks `bkit challenge merge` appended (by `**Severity:**`) plus its `LOW` deferral rows this run (`by.step` `build-challenge`); `redTests` = `build-tests-red` step rows. Historical `gapsRemediate` rows may also carry `strategy`. |
+| `build` | `{verify:[{group,attempt,verdict,failures}], gapsRemediate:[{group,attempt,verdict}], holistic:{verdict,failures}\|null, challenge:{verdict, findings:{total,CRITICAL,HIGH,MEDIUM,LOW}\|null, gate?:{size,linesChanged,filesChanged,skipped}}\|null, redTests, planReviewed?:boolean}`; `gate` = the run's latest `challenge-gate` status row (`bkit challenge gate`; `skipped` = challenge-1 left out on a small change), absent when the run has none; `findings` = plan tasks `bkit challenge merge` appended (by `**Severity:**`) plus its `LOW` deferral rows this run (`by.step` `build-challenge`); `redTests` = `build-tests-red` step rows; `planReviewed` = whether the run has an owner-confirmed `From: plan` / `Question: PLAN_REVIEW` decision row (omitted on legacy rows). Historical `gapsRemediate` rows may also carry `strategy`. |
 
 ## Per-Kind Fields
 
@@ -461,6 +461,7 @@ These are hand-written rows in a run's `status.jsonl` recording work the owner o
 
 - `decision-answer.by` also takes `headless` and `rerun`, which record how the answer was taken rather than who gave it.
 - `decision-answer.why` holds a fixed set (`ask:false|headless`).
+- Plan-review pauses use `From: plan` decision files and `decision-answer` rows with `point: "build.plan"`; only a folded row with `by: "owner"` and `assumed: false` counts as reviewed.
 - `ship-gate-override.assertedBy` names a source, not a person.
 
 **Checks in `bkit status row`:**

@@ -4,7 +4,7 @@
 // disk and passes `read` for the log files.
 import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
-import { decisionFileHeader, decisionItems, gateRerunAtCounts, settledPause, unwrittenPause, } from "./open-decision.js";
+import { decisionFileHeader, decisionHeader, decisionItems, decisionRows, gateRerunAtCounts, hasOwnerPlanReview, isPlanReviewHeader, settledPause, suppressedPlanReviewFiles, unwrittenPause, } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
 import { oneLine } from "../../shared/text.js";
 import { challengeResolution, challengeRowVerdict, taskVerified, } from "./summary-findings.js";
@@ -290,9 +290,32 @@ function choiceRowsOf(rows) {
         return true;
     });
 }
+/** Whether a folded decision item carries an owner Accept confirmation. */
+const isOwnerAccepted = (item) => !item.assumed &&
+    !item.rejected &&
+    !item.deferred &&
+    item.by === "owner" &&
+    item.decision !== null &&
+    /^Accept(?:$|[ \t]+—)/.test(item.decision);
 /** The state a rolled-up build row's item reached at ship, from the decision file's folded rows. */
-function stateAtShip(row, read) {
+function stateAtShip(row, read, planReview) {
     const file = str(row.file) ?? str(row.artifact) ?? "";
+    if (row.point === "build.plan" && row.q === 1 && planReview.suppressed.has(file)) {
+        if (planReview.ownerConfirmed)
+            return "Confirmed by you in a later plan review.";
+        if (planReview.latestAssumedFile !== undefined && planReview.latestAssumedFile !== file) {
+            const latest = decisionItems(read, planReview.latestAssumedFile).find((i) => i.n === 1);
+            if (latest !== undefined) {
+                if (latest.rejected)
+                    return latest.deferred
+                        ? "Rejected by you at ship, written as a needs-decision deferral."
+                        : "Rejected by you at ship.";
+                return latest.deferred
+                    ? "Not confirmed at ship, written as a needs-decision deferral."
+                    : "Not confirmed at ship.";
+            }
+        }
+    }
     if (read(file) === null)
         return `state unknown (${file} not found)`;
     const item = decisionItems(read, file).find((i) => i.n === row.q);
@@ -304,8 +327,12 @@ function stateAtShip(row, read) {
             : "Rejected by you at ship.";
     if (item.decision === null)
         return `state unknown (no answer settles Q${String(row.q)} in ${file})`;
-    if (!item.assumed && item.by === "owner")
+    if (isOwnerAccepted(item))
         return "Confirmed by you at ship.";
+    if (!item.assumed && item.by === "owner")
+        return item.deferred
+            ? "Not confirmed at ship, written as a needs-decision deferral."
+            : `Not confirmed at ship (owner answered ${item.decision}).`;
     if (!item.assumed)
         return `state unknown (Q${String(row.q)} in ${file} has no owner answer)`;
     return item.deferred
@@ -319,8 +346,26 @@ function decidedBy(row) {
     const goal = str(row.goal);
     return `step ${row.step}${goal === undefined ? "" : `, goal: ${goal}`}`;
 }
+/** Confirmation status for an assumed `build.*` choice row when `build-summary.md` is built. */
+function stateAtBuild(row, read, planReview) {
+    const file = str(row.file) ?? str(row.artifact) ?? "";
+    if (file === "" || read(file) === null)
+        return "Needs your confirmation: ship asks.";
+    const item = decisionItems(read, file).find((i) => i.n === row.q);
+    if (item === undefined)
+        return "Needs your confirmation: ship asks.";
+    if (isOwnerAccepted(item))
+        return "Confirmed by you.";
+    if (row.point === "build.plan" && row.q === 1 && planReview.ownerConfirmed)
+        return "Confirmed by you in a later plan review.";
+    if (item.rejected)
+        return "Rejected by you.";
+    if (!item.assumed && item.by === "owner" && item.decision !== null)
+        return `Answered by you (${item.decision}); not confirmed.`;
+    return "Needs your confirmation: ship asks.";
+}
 /** One line of `## Decisions Taken Without You` for a choice row. */
-function choiceLine(row, workflow, read) {
+function choiceLine(row, workflow, read, planReview) {
     const point = String(row.point);
     const artifact = str(row.artifact) ?? str(row.file);
     const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
@@ -336,7 +381,12 @@ function choiceLine(row, workflow, read) {
     const base = `${head} taken as ${String(row.chose)}${reason} ${who}.${note}`;
     if (row.assumed !== true || !point.startsWith("build."))
         return `${base}${tail}`;
-    return `${base} ${workflow === "ship" ? stateAtShip(row, read) : "Needs your confirmation: ship asks."}${tail}`;
+    const state = workflow === "ship"
+        ? stateAtShip(row, read, planReview)
+        : workflow === "build"
+            ? stateAtBuild(row, read, planReview)
+            : "Needs your confirmation: ship asks.";
+    return `${base} ${state}${tail}`;
 }
 export function buildSummary(input) {
     const { workflow } = input;
@@ -548,16 +598,19 @@ export function buildSummary(input) {
     const decided = groups
         .filter((g) => g.step === "build-decision")
         .flatMap((g) => g.rows.flatMap(({ row }) => artifactsOf(row)));
-    const acceptItems = decided.flatMap((rel) => decisionItems(read, rel, "build")
-        .filter((i) => /^Accept\b/.test(i.decision ?? ""))
-        .map((i) => ({
-        assumed: i.assumed,
-        line: `${rel}: Decision: ${i.decision}`,
-        rel,
-        n: i.n,
-        title: i.title,
-        decision: i.decision ?? "",
-    })));
+    const acceptItems = decided.flatMap((rel) => {
+        const isPlanReview = isPlanReviewHeader(decisionHeader(read(rel) ?? ""));
+        return decisionItems(read, rel, "build")
+            .filter((i) => !(isPlanReview && i.n === 1) && /^Accept\b/.test(i.decision ?? ""))
+            .map((i) => ({
+            assumed: i.assumed,
+            line: `${rel}: Decision: ${i.decision}`,
+            rel,
+            n: i.n,
+            title: i.title,
+            decision: i.decision ?? "",
+        }));
+    });
     // `Accept (assumed)`: taken without the owner (`ask: false` or headless); ship asks to confirm.
     const assumedItems = acceptItems.filter((a) => a.assumed);
     const assumed = assumedItems.map((a) => a.line);
@@ -567,10 +620,40 @@ export function buildSummary(input) {
     if (assumed.length > 0)
         concerns.push(`${assumed.length} item(s) accepted without the owner (assumed; ship asks to confirm)`);
     // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
+    const suppressedPlan = workflow === "ship" || workflow === "build"
+        ? suppressedPlanReviewFiles(read, "", input.decisionFiles)
+        : new Set();
+    const ownerConfirmedPlan = input.planReviewed === true ||
+        ((workflow === "ship" || workflow === "build") &&
+            hasOwnerPlanReview(read, "", input.decisionFiles));
+    const latestAssumedPlanFile = workflow === "ship" && !ownerConfirmedPlan
+        ? input.decisionFiles
+            .filter((f) => {
+            const text = read(f);
+            return (text !== null &&
+                isPlanReviewHeader(decisionHeader(text)) &&
+                decisionItems(read, f).some((i) => i.n === 1 && i.assumed));
+        })
+            .sort((a, b) => a
+            .slice(a.lastIndexOf("/") + 1)
+            .localeCompare(b.slice(b.lastIndexOf("/") + 1), undefined, { numeric: true }))
+            .at(-1)
+        : undefined;
+    const planReviewState = {
+        ownerConfirmed: ownerConfirmedPlan,
+        suppressed: suppressedPlan,
+        ...(latestAssumedPlanFile === undefined ? {} : { latestAssumedFile: latestAssumedPlanFile }),
+    };
     const unconfirmedItems = workflow === "ship"
-        ? input.decisionFiles.flatMap((rel) => decisionItems(read, rel)
-            .filter((i) => i.assumed)
-            .map((i) => ({ rel, item: i })))
+        ? input.decisionFiles.flatMap((rel) => {
+            const hadAssumed = new Set(decisionRows(read, rel)
+                .filter((r) => r.type === "decision-answer" && r.assumed === true)
+                .map((r) => Number(r.q)));
+            return decisionItems(read, rel)
+                .filter((i) => (i.assumed || (hadAssumed.has(i.n) && !isOwnerAccepted(i))) &&
+                !(i.n === 1 && suppressedPlan.has(rel)))
+                .map((i) => ({ rel, item: i }));
+        })
         : [];
     if (unconfirmedItems.length > 0)
         concerns.push(`shipped with ${unconfirmedItems.length} assumed item(s) the owner did not confirm`);
@@ -579,6 +662,9 @@ export function buildSummary(input) {
         concerns.push(`${grillAssumed.length} grill answer(s) assumed without the owner`);
     if (input.deferralsAdded > 0)
         concerns.push(`${input.deferralsAdded} deferral(s) from this run remain open`);
+    const unreviewedPlan = workflow === "build" && input.planReviewed === false;
+    if (unreviewedPlan)
+        concerns.unshift("Built from a plan you haven't reviewed");
     const verdict = fails.length > 0 ? "FAIL" : concerns.length > 0 ? "CONCERNS" : "PASS";
     const reasons = [...fails, ...concerns];
     // Next step.
@@ -639,8 +725,12 @@ export function buildSummary(input) {
             `- ${unlinked} agent-written ledger row${unlinked === 1 ? "" : "s"} since this run began ${unlinked === 1 ? "has" : "have"} no run link (written before run linking or by another run), so linkage is unavailable and ${unlinked === 1 ? "it is" : "they are"} not listed here.`,
         ]
         : [];
+    const planReviewLines = unreviewedPlan && !choices.some((r) => r.point === "build.plan")
+        ? ["- Plan review: Built from a plan you haven't reviewed (no owner review recorded)."]
+        : [];
     const taken = [
-        ...choices.map((r) => choiceLine(r, workflow, read)),
+        ...planReviewLines,
+        ...choices.map((r) => choiceLine(r, workflow, read, planReviewState)),
         ...agentLines,
         ...unlinkedLines,
         ...legacy,

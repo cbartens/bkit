@@ -324,6 +324,47 @@ describe("bkit stats", () => {
     expect(md).toContain("> - Generated — do not edit. `bkit stats` rewrites this file.");
   });
 
+  it("renderStatsMarkdown renders built without your review N of M trend and omits section when M is zero", () => {
+    const withReviewPath = path.join(root, ".bkit", "stats.jsonl");
+    fs.writeFileSync(
+      withReviewPath,
+      [
+        row(1_700_000_000_001, "outcome", {
+          run: { parentSha: "a".repeat(40) },
+          build: { planReviewed: false },
+        }),
+        row(1_700_000_000_002, "outcome", {
+          run: { parentSha: "b".repeat(40) },
+          build: { planReviewed: false },
+        }),
+        row(1_700_000_000_003, "outcome", {
+          run: { parentSha: "c".repeat(40) },
+          build: { planReviewed: true },
+        }),
+        row(1_700_000_000_004, "outcome", {
+          run: { parentSha: "d".repeat(40) },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const mdWith = renderStatsMarkdown(runAnalysis([withReviewPath]));
+    expect(mdWith).toContain("### Plan review");
+    expect(mdWith).toContain("built without your review: 2 of 3");
+
+    fs.writeFileSync(
+      withReviewPath,
+      [
+        row(1_700_000_000_005, "outcome", {
+          run: { parentSha: "e".repeat(40) },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const mdWithout = renderStatsMarkdown(runAnalysis([withReviewPath]));
+    expect(mdWithout).not.toContain("### Plan review");
+    expect(mdWithout).not.toContain("built without your review:");
+  });
+
   it("renders Failed runs rate and cause table in .bkit/stats.md", () => {
     fs.writeFileSync(
       path.join(root, ".bkit", "stats.jsonl"),

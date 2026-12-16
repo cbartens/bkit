@@ -219,6 +219,10 @@
         "publish": {
           "remote": true,
           "local": false
+        },
+        "plan": {
+          "ask": true,
+          "maxAttempts": 1
         }
       },
       "debug": {

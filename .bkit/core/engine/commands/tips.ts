@@ -7,13 +7,26 @@
 // for the person to decide (`bkit disk prune` notes) comes first, outside the tip cap.
 
 import type { TipsContext } from "../cli.js";
-import { collectTips, formatTips } from "../checks/tips/index.js";
+import { collectTips, formatTips, tipsBase } from "../checks/tips/index.js";
 import { formatNotes, readNotes } from "./workflow/disk.js";
+import { pendingPlanReviews } from "./workflow/plans.js";
 
-/** What `bkit tips` prints: disk-prune notes, then the tips; "" when nothing applies. */
+function pendingPlanReviewNote(cwd: string): string {
+  const base = tipsBase(cwd);
+  const items = base === null ? pendingPlanReviews(cwd) : pendingPlanReviews(base, [cwd]);
+  return items.length > 0
+    ? `Plans waiting for your review: ${items.length} — run \`bkit plans unreviewed\` to see them.`
+    : "";
+}
+
+/** What `bkit tips` prints: pending plan reviews, disk-prune notes, then the tips; "" when nothing applies. */
 export function tipsText(all: boolean, workflow: TipsContext | null, cwd: string): string {
   const { tips, star } = collectTips(cwd);
-  return [formatNotes(readNotes(cwd)), formatTips(tips, { all, workflow, star })]
+  return [
+    pendingPlanReviewNote(cwd),
+    formatNotes(readNotes(cwd)),
+    formatTips(tips, { all, workflow, star }),
+  ]
     .filter((part) => part !== "")
     .join("\n\n");
 }

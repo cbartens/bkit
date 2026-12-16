@@ -1327,7 +1327,7 @@ describe("build", () => {
     expect(step4).toContain(
       "**If** exit 0 **and** `CONVERTED` is not held **and** `NEWER_COMMENTS` = 0 → sub-step 4.",
     );
-    expect(step4).toContain("**If** exit 0 **and** `CONVERTED` is held → Step 5.");
+    expect(step4).toContain("**If** exit 0 **and** `CONVERTED` is held → sub-step 5.");
     expect(step4).toMatch(
       /`CONVERTED` is not held \*\*and\*\* \(exit 0 with `NEWER_COMMENTS` > 0,/,
     );
@@ -1786,7 +1786,7 @@ describe("plan convert skip row", () => {
     expect(step4.body).toMatch(
       /exit 0 \*\*and\*\* `CONVERTED` is not held \*\*and\*\* `NEWER_COMMENTS` = 0 → sub-step 4/,
     );
-    expect(step4.body).toMatch(/exit 0 \*\*and\*\* `CONVERTED` is held → Step 5/);
+    expect(step4.body).toMatch(/exit 0 \*\*and\*\* `CONVERTED` is held → sub-step 5/);
   });
 });
 
@@ -3814,6 +3814,7 @@ describe("Decision Pause routing and Debug loop questions live in the engine", (
       "continue",
       "fix",
       "holistic",
+      "plan",
       "retry",
       "summary",
       "tests",
@@ -4382,6 +4383,40 @@ describe("owner Stop writes full handover", () => {
     );
     expect(afterHandover).not.toContain("**Failure Path**");
     expect(merge).toContain("NEVER run `workflows fail`");
+  });
+});
+
+describe("Plan review workflow wiring", () => {
+  const bashBlocks = (text: string): string[] =>
+    [...text.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]!);
+
+  it("bkit-build wires plans summary and PLAN_REVIEW Decision Pause matching step-table routes", () => {
+    const build = workflow("build");
+    const step4 = stepBody(build, /Step 4 — Plan Convert/);
+    const pause = section(build, /Decision Pause/);
+    const step4Blocks = bashBlocks(step4);
+
+    expect(step4).toMatch(/`PAUSE_POINT`\s*=\s*`build\.plan`/);
+    expect(bashBlocks(pause).some((b) => b.includes("counters max --point={PAUSE_POINT}"))).toBe(
+      true,
+    );
+    expect(step4Blocks.some((b) => b.includes("plans summary"))).toBe(true);
+    expect(step4Blocks.some((b) => /issues comment[^\n]*--purpose=attention/.test(b))).toBe(true);
+    expect(step4).toContain("PLAN_REVIEW");
+
+    expect(pause).toContain("PLAN_REVIEW");
+    expect(pause).toMatch(/From:[^\n]*\bplan\b/);
+    expect(DECISION_ROUTES.build?.routes.plan).toBe("build-plan-current");
+    expect(WORKFLOW_STEPS.build.some((s) => s.step === "build-plan-current")).toBe(true);
+  });
+
+  it("bkit-ship Confirm Assumed Items covers unreviewed plans alongside other assumed items", () => {
+    const confirm = section(workflow("ship"), /Confirm Assumed Items/);
+    expect(confirm).toContain("decisions pending");
+    expect(confirm).toContain("decisions apply --by=owner");
+    expect(confirm).toMatch(/decisions pending[^\n]*--defer/);
+    expect(confirm).toMatch(/merges either way/i);
+    expect(confirm).toMatch(/unreviewed plans?|plan reviews?/i);
   });
 });
 

@@ -346,7 +346,7 @@ const str = (v) => (typeof v === "string" ? v : null);
  * `plans`, LOW from its `build-challenge` rows among `deferrals` (the run's rows). The
  * challenge block carries the latest `challenge-gate` row's size as `gate`, when one exists.
  */
-export function buildBlock(rows, plans, deferrals, decisionDir, cwd) {
+export function buildBlock(rows, plans, deferrals, decisionDir, cwd, planReviewed) {
     const steps = rows.filter((r) => r.type === "step-done");
     const verify = steps
         .filter((r) => r.step === "build-plan-verify")
@@ -504,6 +504,7 @@ export function buildBlock(rows, plans, deferrals, decisionDir, cwd) {
             }
             : null,
         redTests: steps.filter((r) => r.step === "build-tests-red").length,
+        ...(planReviewed === undefined ? {} : { planReviewed }),
     };
 }
 /**

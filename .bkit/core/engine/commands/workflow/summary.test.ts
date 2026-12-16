@@ -2976,6 +2976,576 @@ describe("buildSummary", () => {
     });
   }
 
+  describe("plan review verdict and Decisions Taken Without You", () => {
+    const PLAN_LOG = "docs/plans/202612/logs/909-demo";
+    const PLAN_DEC = `${PLAN_LOG}/build-decision-1-1.md`;
+    const PLAN_DEC_TEXT = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      "",
+      "**Q1 — Plan review:** Review the plan summary before proceeding?",
+      "A) Accept — I have reviewed the plan",
+      "B) Stop — pause and adjust the plan",
+      "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+    ].join("\n");
+
+    const planStatusReader = (answer: Record<string, unknown> | null) => {
+      const rows: object[] = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-15T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+      ];
+      if (answer !== null) {
+        rows.push({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-15T00:02:00Z",
+          file: PLAN_DEC,
+          q: 1,
+          answer: "A",
+          ...answer,
+        });
+      }
+      return reader({
+        [PLAN_DEC]: PLAN_DEC_TEXT,
+        [`${PLAN_LOG}/status.jsonl`]: rows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+      });
+    };
+
+    const decisionStepRow = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-decision",
+      at: "2026-12-15T00:03:00Z",
+      artifacts: [PLAN_DEC],
+    };
+
+    const decisionsSection = (md: string) =>
+      md.split("## Decisions Taken Without You\n")[1]?.split("\n## ")[0] ?? "";
+
+    it("holds build verdict at CONCERNS and leads with Built from a plan you haven't reviewed when no owner answer exists", () => {
+      const s = buildSummary(
+        input({
+          planReviewed: false,
+          rows: [decisionStepRow],
+          decisionFiles: [PLAN_DEC],
+          read: planStatusReader({ by: "headless", assumed: true }),
+        }),
+      );
+      expect(s.verdict).toBe("CONCERNS");
+      expect(s.reasons[0]).toContain("Built from a plan you haven't reviewed");
+      expect(s.reasons.join("\n")).not.toContain("item(s) accepted without the owner");
+      expect(s.markdown).toContain("Built from a plan you haven't reviewed");
+    });
+
+    it("allows build verdict PASS when a real From: plan build-decision artifact has an owner decision-answer row", () => {
+      const s = buildSummary(
+        input({
+          planReviewed: true,
+          rows: [decisionStepRow],
+          decisionFiles: [PLAN_DEC],
+          read: planStatusReader({ by: "owner", assumed: false }),
+        }),
+      );
+      expect(s.verdict).toBe("PASS");
+      expect(s.reasons).toEqual([]);
+      expect(s.markdown).not.toContain("item(s) accepted at the Decision Pause");
+    });
+
+    it("lists unreviewed plan under Decisions Taken Without You even when boxes in the plan are ticked", () => {
+      const tickedPlan = [
+        donePlan,
+        "",
+        "### 👤 ✅ Human Confirmation",
+        "- [x] **Acceptance Scenario confirmed:** hand-ticked",
+        "- [x] **Breaking Changes confirmed:** hand-ticked",
+        "- [x] **Open Questions & Assumptions confirmed:** hand-ticked",
+      ].join("\n");
+      const s = buildSummary(
+        input({
+          planReviewed: false,
+          plans: [{ path: "docs/plans/p-plan.md", text: tickedPlan }],
+        }),
+      );
+      const section = decisionsSection(s.markdown);
+      expect(section.trim()).not.toBe("None");
+      expect(section).toMatch(/haven't reviewed|unreviewed|plan review/i);
+    });
+
+    it("ship summary does not flag an earlier assumed PLAN_REVIEW pause when a later PLAN_REVIEW pause is owner-confirmed", () => {
+      const secondDec = `${PLAN_LOG}/build-decision-2-1.md`;
+      const rows = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-15T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-15T00:02:00Z",
+          file: PLAN_DEC,
+          q: 1,
+          answer: "A",
+          by: "headless",
+          assumed: true,
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-15T00:03:00Z",
+          file: secondDec,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-15T00:04:00Z",
+          file: secondDec,
+          q: 1,
+          answer: "A",
+          by: "owner",
+          assumed: false,
+        },
+      ];
+      const s = buildSummary(
+        input({
+          workflow: "ship",
+          decisionFiles: [PLAN_DEC, secondDec],
+          read: reader({
+            [PLAN_DEC]: PLAN_DEC_TEXT,
+            [secondDec]: PLAN_DEC_TEXT,
+            [`${PLAN_LOG}/status.jsonl`]: rows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+          }),
+        }),
+      );
+      expect(s.verdict).toBe("PASS");
+      expect(s.reasons).toEqual([]);
+      expect(s.markdown).not.toContain("assumed item(s) the owner did not confirm");
+    });
+
+    it("does not claim ship asks for confirmation in build summary once owner confirmed an assumed build.plan review", () => {
+      const headlessChoice = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-15T00:02:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "Accept (assumed)",
+        by: "headless",
+        assumed: true,
+        runtime: "GITHUB_ACTION",
+        point: "build.plan",
+        why: "headless",
+        question: "Plan review",
+        chose: "A) Accept",
+        reason: "build never blocks on a plan review",
+      };
+      const ownerConfirm = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-15T00:05:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "A",
+        by: "owner",
+        assumed: false,
+      };
+      const statusRows = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-15T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+        headlessChoice,
+        ownerConfirm,
+      ];
+      const s = buildSummary(
+        input({
+          planReviewed: true,
+          rows: [decisionStepRow, headlessChoice, ownerConfirm],
+          decisionFiles: [PLAN_DEC],
+          read: reader({
+            [PLAN_DEC]: PLAN_DEC_TEXT,
+            [`${PLAN_LOG}/status.jsonl`]:
+              statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+          }),
+        }),
+      );
+      const section = decisionsSection(s.markdown);
+      expect(section).not.toContain("Needs your confirmation: ship asks.");
+      expect(section).toMatch(/confirmed/i);
+    });
+
+    it("buildSummary preserves Q2 assumed or accepted items on a PLAN_REVIEW decision file", () => {
+      const multiQDec = [
+        PLAN_DEC_TEXT.trimEnd(),
+        "",
+        "**Q2 — Remaining gap:** Accept the remaining gap before shipping?",
+        "A) Accept — ship with the gap",
+        "B) Fix now — address the gap first",
+        "Recommended: A) Accept — step 5: low risk",
+        "Default if unanswered: taken as A when nobody can be asked",
+        "",
+      ].join("\n");
+      const statusRows = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-15T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-15T00:02:00Z",
+          file: PLAN_DEC,
+          q: 1,
+          answer: "A",
+          by: "owner",
+          assumed: false,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-15T00:02:00Z",
+          file: PLAN_DEC,
+          q: 2,
+          answer: "A",
+          by: "headless",
+          assumed: true,
+        },
+      ];
+      const s = buildSummary(
+        input({
+          planReviewed: true,
+          rows: [decisionStepRow],
+          decisionFiles: [PLAN_DEC],
+          read: reader({
+            [PLAN_DEC]: multiQDec,
+            [`${PLAN_LOG}/status.jsonl`]:
+              statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+          }),
+        }),
+      );
+      expect(s.verdict).toBe("CONCERNS");
+      expect(s.reasons.join("\n")).toContain("1 item(s) accepted without the owner");
+      const section = decisionsSection(s.markdown);
+      expect(section).toContain("Remaining gap");
+    });
+
+    it("stateAtBuild and stateAtShip do not claim owner confirmation when owner answered Stop over an assumed PLAN_REVIEW", () => {
+      const headlessChoice = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-16T00:02:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "Accept (assumed)",
+        by: "headless",
+        assumed: true,
+        runtime: "GITHUB_ACTION",
+        point: "build.plan",
+        why: "headless",
+        question: "Plan review",
+        chose: "A) Accept",
+        reason: "build never blocks on a plan review",
+      };
+      const ownerStop = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-16T00:05:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "Stop — the owner's choice (owner, 2026-12-16)",
+        by: "owner",
+        assumed: false,
+      };
+      const statusRows = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-16T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-16T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+        headlessChoice,
+        ownerStop,
+      ];
+      const read = reader({
+        [PLAN_DEC]: PLAN_DEC_TEXT,
+        [`${PLAN_LOG}/status.jsonl`]: statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+      });
+
+      const buildRes = buildSummary(
+        input({
+          planReviewed: false,
+          rows: [decisionStepRow, headlessChoice, ownerStop],
+          decisionFiles: [PLAN_DEC],
+          read,
+        }),
+      );
+      expect(buildRes.verdict).toBe("CONCERNS");
+      expect(buildRes.reasons[0]).toContain("Built from a plan you haven't reviewed");
+      const buildSection = decisionsSection(buildRes.markdown);
+      expect(buildSection).not.toContain("Confirmed by you.");
+
+      const shipRes = buildSummary(
+        input({
+          workflow: "ship",
+          featureRows: [headlessChoice],
+          decisionFiles: [PLAN_DEC],
+          read,
+        }),
+      );
+      expect(shipRes.verdict).toBe("CONCERNS");
+      const shipSection = decisionsSection(shipRes.markdown);
+      expect(shipSection).not.toContain("Confirmed by you at ship.");
+    });
+
+    it("ship summary does not print Not confirmed at ship for an earlier suppressed PLAN_REVIEW choice row when a later PLAN_REVIEW is owner-confirmed", () => {
+      const secondDec = `${PLAN_LOG}/build-decision-2-1.md`;
+      const headlessChoice = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-16T00:02:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "Accept (assumed)",
+        by: "headless",
+        assumed: true,
+        runtime: "GITHUB_ACTION",
+        point: "build.plan",
+        why: "headless",
+        question: "Plan review",
+        chose: "A) Accept",
+        reason: "build never blocks on a plan review",
+      };
+      const statusRows = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-16T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-16T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+        headlessChoice,
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-16T00:03:00Z",
+          file: secondDec,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-16T00:04:00Z",
+          file: secondDec,
+          q: 1,
+          answer: "A",
+          by: "owner",
+          assumed: false,
+        },
+      ];
+      const s = buildSummary(
+        input({
+          workflow: "ship",
+          featureRows: [headlessChoice],
+          decisionFiles: [PLAN_DEC, secondDec],
+          read: reader({
+            [PLAN_DEC]: PLAN_DEC_TEXT,
+            [secondDec]: PLAN_DEC_TEXT,
+            [`${PLAN_LOG}/status.jsonl`]:
+              statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+          }),
+        }),
+      );
+      expect(s.verdict).toBe("PASS");
+      expect(s.reasons).toEqual([]);
+      const section = decisionsSection(s.markdown);
+      expect(section).not.toContain("Not confirmed at ship.");
+    });
+
+    it("build summary does not print ship asks for an earlier assumed PLAN_REVIEW choice row when a later PLAN_REVIEW pause is owner-confirmed", () => {
+      const secondDec = `${PLAN_LOG}/build-decision-2-1.md`;
+      const headlessChoice = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-16T00:02:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "Accept (assumed)",
+        by: "headless",
+        assumed: true,
+        runtime: "GITHUB_ACTION",
+        point: "build.plan",
+        why: "headless",
+        question: "Plan review",
+        chose: "A) Accept",
+        reason: "build never blocks on a plan review",
+      };
+      const ownerConfirm = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-16T00:04:00Z",
+        file: secondDec,
+        q: 1,
+        answer: "A",
+        by: "owner",
+        assumed: false,
+      };
+      const statusRows = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-16T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-16T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+        headlessChoice,
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-16T00:03:00Z",
+          file: secondDec,
+          provenance: 1,
+        },
+        ownerConfirm,
+      ];
+      const s = buildSummary(
+        input({
+          planReviewed: true,
+          rows: [decisionStepRow, headlessChoice, ownerConfirm],
+          decisionFiles: [PLAN_DEC, secondDec],
+          read: reader({
+            [PLAN_DEC]: PLAN_DEC_TEXT,
+            [secondDec]: PLAN_DEC_TEXT,
+            [`${PLAN_LOG}/status.jsonl`]:
+              statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+          }),
+        }),
+      );
+      expect(s.verdict).toBe("PASS");
+      const section = decisionsSection(s.markdown);
+      expect(section).not.toContain("Needs your confirmation: ship asks.");
+    });
+
+    it("stateAtBuild does not report Confirmed by you when owner answers Stop on an assumed build.plan pause", () => {
+      const headlessChoice = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-16T00:02:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "Accept (assumed)",
+        by: "headless",
+        assumed: true,
+        runtime: "GITHUB_ACTION",
+        point: "build.plan",
+        why: "headless",
+        question: "Plan review",
+        chose: "A) Accept",
+        reason: "build never blocks on a plan review",
+      };
+      const ownerStop = {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-16T00:05:00Z",
+        file: PLAN_DEC,
+        q: 1,
+        answer: "B",
+        by: "owner",
+        assumed: false,
+      };
+      const statusRows = [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-16T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-16T00:01:00Z",
+          file: PLAN_DEC,
+          provenance: 1,
+        },
+        headlessChoice,
+        ownerStop,
+      ];
+      const s = buildSummary(
+        input({
+          planReviewed: false,
+          rows: [decisionStepRow, headlessChoice, ownerStop],
+          decisionFiles: [PLAN_DEC],
+          read: reader({
+            [PLAN_DEC]: PLAN_DEC_TEXT,
+            [`${PLAN_LOG}/status.jsonl`]:
+              statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+          }),
+        }),
+      );
+      expect(s.verdict).toBe("CONCERNS");
+      const section = decisionsSection(s.markdown);
+      expect(section).not.toContain("Confirmed by you.");
+    });
+  });
+
   it("buildSummary floors a raw PASS build-challenge row via reviewVerdict when unchecked or unsettled findings remain", () => {
     const started = {
       type: "workflow-started",

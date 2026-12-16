@@ -860,6 +860,6 @@ process.exit(1);
     runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" workflows summary'));
     const md = summaryOf("build");
     expect(md).toContain(SECTION);
-    expect(sectionOf(md)).toBe("None");
+    expect(sectionOf(md)).toContain("Built from a plan you haven't reviewed");
   });
 });

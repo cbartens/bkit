@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PreflightFinding } from "../before/index";
 import type { SuppressionNote } from "../after/suppression";
+import { tipsText } from "../../commands/tips";
 import type { SetupTip } from "./catalogue";
 import {
   STAR_TIP,
@@ -329,5 +330,100 @@ describe("Setup tips sections", () => {
   it("render nothing when no tip fires", () => {
     expect(setupTipsChecklistLines([])).toEqual([]);
     expect(setupTipsMarkdownLines([])).toEqual([]);
+  });
+});
+
+describe("tipsText pending plan reviews", () => {
+  const PLAN_DECISION = [
+    "Question: PLAN_REVIEW",
+    "From: plan",
+    "",
+    "**Q1 — Plan review:** Review the plan summary before proceeding?",
+    "A) Accept — I have reviewed the plan",
+    "B) Stop — pause and adjust the plan",
+    "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+  ].join("\n");
+
+  function writePending(root: string, month: string, fid: string) {
+    const logDir = path.join(root, "docs", "plans", month, "logs", fid);
+    const file = `docs/plans/${month}/logs/${fid}/build-decision-1-1.md`;
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(path.join(logDir, "build-decision-1-1.md"), PLAN_DECISION);
+    fs.writeFileSync(
+      path.join(logDir, "status.jsonl"),
+      [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-15T00:01:00Z",
+          file,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-15T00:02:00Z",
+          file,
+          q: 1,
+          answer: "A",
+          by: "headless",
+          assumed: true,
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+  }
+
+  it("tipsText prints pending plan review count outside setup-tip cap alongside disk-prune notes and omits it at zero", () => {
+    const emptyOut = tipsText(false, "build", cwd);
+    expect(emptyOut).not.toContain("bkit plans unreviewed");
+
+    writePending(cwd, "202612", "101-first");
+    writePending(cwd, "202612", "102-second");
+    const out = tipsText(false, "build", cwd);
+    expect(out).toContain("2");
+    expect(out).toContain("bkit plans unreviewed");
+  });
+
+  it("tipsText merges worktree and main-checkout pending plan reviews and tolerates malformed status.jsonl and null tipsBase", () => {
+    const g = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd });
+    expect(g("init", "-q").status).toBe(0);
+    g("add", "package.json");
+    expect(g("commit", "-q", "-m", "init").status).toBe(0);
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tips-plan-wt-"));
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tips-plan-plain-"));
+    try {
+      expect(g("worktree", "add", "-q", wt).status).toBe(0);
+      writePending(cwd, "202612", "101-shared");
+      writePending(wt, "202612", "101-shared");
+      writePending(wt, "202612", "102-wt-only");
+      const brokenDir = path.join(wt, "docs", "plans", "202612", "logs", "103-broken");
+      fs.mkdirSync(brokenDir, { recursive: true });
+      fs.writeFileSync(path.join(brokenDir, "build-decision-1-1.md"), PLAN_DECISION);
+      fs.writeFileSync(path.join(brokenDir, "status.jsonl"), "{broken-json\n");
+
+      const wtOut = tipsText(false, "build", wt);
+      expect(wtOut).toContain("2");
+      expect(wtOut).toContain("bkit plans unreviewed");
+
+      expect(tipsBase(plain)).toBeNull();
+      writePending(plain, "202612", "104-plain");
+      expect(() => tipsText(false, "build", plain)).not.toThrow();
+      expect(tipsText(false, "build", plain)).toContain("1");
+      expect(tipsText(false, "build", plain)).toContain("bkit plans unreviewed");
+    } finally {
+      fs.rmSync(wt, { recursive: true, force: true });
+      fs.rmSync(plain, { recursive: true, force: true });
+    }
   });
 });

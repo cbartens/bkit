@@ -17,6 +17,7 @@ export function parseGithubBoardUrl(url) {
 /** Every point a workflow can stop and ask the owner at, as `<workflow>.<point>`. */
 export const ASK_POINTS = [
     "design.grill",
+    "build.plan",
     "build.verify",
     "build.holistic",
     "build.challenge",
@@ -69,6 +70,7 @@ export const CONFIG_DEFAULTS = {
     // `.bkit/workflows.md` § Ask points.
     asks: {
         "design.grill": { ask: true, max: 6 },
+        "build.plan": { ask: true, max: 1 },
         "build.verify": { ask: false, max: 2 },
         "build.holistic": { ask: false, max: 2 },
         "build.challenge": { ask: false, max: 2 },

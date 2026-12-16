@@ -5,8 +5,11 @@ import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
+
+const CLI = path.resolve(".bkit/core/engine/cli.ts");
 
 const FID = "864-doc-warnings";
 const MONTH = "202611";
@@ -242,5 +245,387 @@ describe("workflows summary documentation warnings", () => {
     const ignoreBoth = await summarize(cwd);
     expect(ignoreBoth.code).toBe(0);
     expect(read(cwd, SUMMARY)).not.toContain("## Documentation Warnings");
+  });
+});
+
+function cliEnv(home: string): NodeJS.ProcessEnv {
+  return {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
+    HOME: home,
+    BKIT_ENGINE_JOURNAL: "off",
+  };
+}
+
+function runCli(cwd: string, home: string, args: string[]) {
+  const res = spawnSync(requireTsx(), [CLI, ...args], {
+    cwd,
+    env: cliEnv(home),
+    encoding: "utf-8",
+  });
+  return {
+    code: res.status ?? -1,
+    stdout: res.stdout,
+    stderr: res.stderr,
+  };
+}
+
+function runCliJson(cwd: string, home: string, args: string[]) {
+  const res = runCli(cwd, home, [...args, "--json"]);
+  return {
+    ...res,
+    json: res.stdout.trim() ? (JSON.parse(res.stdout) as Record<string, unknown>) : null,
+  };
+}
+
+function gitRepo(prefix: string) {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}home-`)));
+  dirs.push(cwd, home);
+  const env = cliEnv(home);
+  const git = (...args: string[]) => {
+    const res = spawnSync(
+      "git",
+      ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, env, encoding: "utf-8" },
+    );
+    if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+  };
+  git("init", "-q", "-b", "dev");
+  write(
+    cwd,
+    "package.json",
+    JSON.stringify({
+      name: "plan-review-fixture",
+      private: true,
+      bkit: { tracker: { default: "none" } },
+    }),
+  );
+  git("add", "package.json");
+  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
+  return { cwd, home, git };
+}
+
+function planReviewPauseMarkdown(): string {
+  return [
+    "Question: PLAN_REVIEW",
+    "From: plan",
+    "",
+    "**Q1 — Plan review:** Review the implementation plan before building?",
+    "A) Accept — build from this plan",
+    "B) Stop — pause so you can edit the plan first",
+    "Recommended: A) Accept — step 5: build never blocks on a plan review",
+    "Default if unanswered: Accept (assumed) and continue",
+    "",
+  ].join("\n");
+}
+
+describe("plan review reminders real-CLI integration", () => {
+  it("bkit plans summary on a converted plan with missing sections emits not in this plan and review command", () => {
+    const { cwd, home } = gitRepo("bkit-plans-summary-");
+    const fid = "909-converted";
+    const month = "202612";
+    const planFile = `docs/plans/${month}/${fid}-plan.md`;
+    const logDir = `docs/plans/${month}/logs/${fid}`;
+    const statusFile = `${logDir}/status.jsonl`;
+    const decisionFile = `${logDir}/build-decision-1-1.md`;
+
+    write(
+      cwd,
+      planFile,
+      [
+        "# Converted Feature Plan",
+        "",
+        "### Narrative",
+        "Adds a small helper for converted plans.",
+        "- [check this first] Assumes converted plans omit review sections.",
+        "",
+        "## Agent Execution Runbook",
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: Core",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Add helper",
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      statusFile,
+      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+    );
+    write(cwd, decisionFile, planReviewPauseMarkdown());
+
+    const res = runCliJson(cwd, home, [
+      "plans",
+      "summary",
+      `--plan=${planFile}`,
+      `--status=${statusFile}`,
+      `--decision-file=${decisionFile}`,
+    ]);
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.json?.reviewed).toBe(false);
+    expect(res.json?.checkFirst).toEqual(["Assumes converted plans omit review sections."]);
+    expect(res.json?.comment).toContain("not in this plan");
+    expect(res.json?.comment).toContain(`bkit decisions apply --by=owner --file="${decisionFile}"`);
+  });
+
+  it("headless PLAN_REVIEW pause appears in decisions pending and tips and clears after owner apply", () => {
+    const { cwd, home } = gitRepo("bkit-plans-headless-");
+    const fid = "909-headless";
+    const month = "202612";
+    const logDir = `docs/plans/${month}/logs/${fid}`;
+    const statusFile = `${logDir}/status.jsonl`;
+    const decisionFile = `${logDir}/build-decision-1-1.md`;
+    const reasonFile = `${logDir}/owner-reason.md`;
+
+    write(
+      cwd,
+      statusFile,
+      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+    );
+    write(cwd, decisionFile, planReviewPauseMarkdown());
+
+    const counted = runCliJson(cwd, home, ["decisions", "counts", `--decision=${decisionFile}`]);
+    expect(counted.code, counted.stderr).toBe(0);
+
+    const applied = runCliJson(cwd, home, [
+      "decisions",
+      "apply",
+      "--by=headless",
+      "--point=build.plan",
+      `--file=${decisionFile}`,
+    ]);
+    expect(applied.code, applied.stderr).toBe(0);
+    expect(applied.json?.status).toBe("ASSUMED");
+
+    const pendingBefore = runCliJson(cwd, home, [
+      "decisions",
+      "pending",
+      `--fid=${fid}`,
+      `--month=${month}`,
+    ]);
+    expect(pendingBefore.code, pendingBefore.stderr).toBe(0);
+    expect(pendingBefore.json?.count).toBe(1);
+
+    const tipsBefore = runCli(cwd, home, ["tips"]);
+    expect(tipsBefore.code, tipsBefore.stderr).toBe(0);
+    expect(tipsBefore.stdout).toContain("Plans waiting for your review: 1");
+    expect(tipsBefore.stdout).toContain("bkit plans unreviewed");
+
+    write(cwd, reasonFile, "Reviewed and confirmed by owner.\n");
+    const confirmed = runCliJson(cwd, home, [
+      "decisions",
+      "apply",
+      "--by=owner",
+      `--file=${decisionFile}`,
+      "--q=1",
+      "--confirm",
+      `--reason-file=${reasonFile}`,
+    ]);
+    expect(confirmed.code, confirmed.stderr).toBe(0);
+
+    const pendingAfter = runCliJson(cwd, home, [
+      "decisions",
+      "pending",
+      `--fid=${fid}`,
+      `--month=${month}`,
+    ]);
+    expect(pendingAfter.code, pendingAfter.stderr).toBe(0);
+    expect(pendingAfter.json?.count).toBe(0);
+
+    const tipsAfter = runCli(cwd, home, ["tips"]);
+    expect(tipsAfter.code, tipsAfter.stderr).toBe(0);
+    expect(tipsAfter.stdout).not.toContain("Plans waiting for your review:");
+  });
+
+  it("workflows summary holds at CONCERNS when plan checkboxes are hand-ticked without an owner row", () => {
+    const { cwd, home } = gitRepo("bkit-plans-handtick-");
+    const fid = "909-handtick";
+    const month = "202612";
+    const planFile = `docs/plans/${month}/${fid}-plan.md`;
+    const logDir = `docs/plans/${month}/logs/${fid}`;
+    const statusFile = `${logDir}/status.jsonl`;
+    const summaryFile = `${logDir}/build-summary.md`;
+
+    write(
+      cwd,
+      planFile,
+      [
+        "# Hand-Ticked Plan",
+        "",
+        "## 👤 ⚠️ Acceptance Scenario",
+        "### 👤 ✅ Human Confirmation",
+        "- [x] **Acceptance Scenario confirmed**",
+        "",
+        "## 👤 ⚠️ Breaking Changes & Naming Review",
+        "### 👤 ✅ Human Confirmation",
+        "- [x] **Breaking Changes confirmed**",
+        "",
+        "## 👤 ⚠️ Open Questions & Assumptions",
+        "### 👤 ✅ Human Confirmation",
+        "- [x] **Open Questions confirmed**",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      statusFile,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: at(), limits: {} },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-convert",
+          status: "DONE",
+          verdict: "PASS",
+          at: at(),
+          artifacts: [planFile],
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-run-tests",
+          status: "DONE",
+          verdict: "PASS",
+          at: at(),
+          artifacts: [],
+        },
+      ]),
+    );
+
+    const summarized = runCliJson(cwd, home, [
+      "workflows",
+      "summary",
+      "--workflow=build",
+      `--file=${statusFile}`,
+    ]);
+    expect(summarized.code, summarized.stderr).toBe(0);
+    expect(summarized.json?.verdict).toBe("CONCERNS");
+
+    const markdown = read(cwd, summaryFile);
+    expect(markdown).toContain("Verdict: CONCERNS");
+    expect(markdown).toContain("Built from a plan you haven't reviewed");
+    expect(markdown).toContain("## Decisions Taken Without You");
+  });
+
+  it("worktree build pending plan review surfaces in bkit tips and bkit plans unreviewed and clears after owner apply", () => {
+    const { cwd, home, git } = gitRepo("bkit-plans-wt-");
+    const wtRel = ".worktrees/909-wt";
+    const wtAbs = path.join(cwd, wtRel);
+    git("worktree", "add", "-q", "-b", "feat/909-wt", wtRel);
+
+    const fid = "909-wt";
+    const month = "202612";
+    const logDir = `docs/plans/${month}/logs/${fid}`;
+    const statusFile = `${logDir}/status.jsonl`;
+    const decisionFile = `${logDir}/build-decision-1-1.md`;
+    const reasonFile = `${logDir}/owner-reason.md`;
+
+    write(
+      wtAbs,
+      statusFile,
+      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+    );
+    write(wtAbs, decisionFile, planReviewPauseMarkdown());
+
+    const counted = runCliJson(wtAbs, home, ["decisions", "counts", `--decision=${decisionFile}`]);
+    expect(counted.code, counted.stderr).toBe(0);
+
+    const applied = runCliJson(wtAbs, home, [
+      "decisions",
+      "apply",
+      "--by=headless",
+      "--point=build.plan",
+      `--file=${decisionFile}`,
+    ]);
+    expect(applied.code, applied.stderr).toBe(0);
+
+    const unreviewedBefore = runCliJson(cwd, home, ["plans", "unreviewed"]);
+    expect(unreviewedBefore.code, unreviewedBefore.stderr).toBe(0);
+    expect(unreviewedBefore.json?.count).toBe(1);
+    const listed = unreviewedBefore.json?.plans as Array<{ fid: string; worktree: string | null }>;
+    expect(listed[0]?.fid).toBe(fid);
+
+    const tipsBefore = runCli(cwd, home, ["tips"]);
+    expect(tipsBefore.code, tipsBefore.stderr).toBe(0);
+    expect(tipsBefore.stdout).toContain("Plans waiting for your review: 1");
+
+    write(wtAbs, reasonFile, "Owner reviewed in worktree.\n");
+    const confirmed = runCliJson(wtAbs, home, [
+      "decisions",
+      "apply",
+      "--by=owner",
+      `--file=${decisionFile}`,
+      "--q=1",
+      "--confirm",
+      `--reason-file=${reasonFile}`,
+    ]);
+    expect(confirmed.code, confirmed.stderr).toBe(0);
+
+    const unreviewedAfter = runCliJson(cwd, home, ["plans", "unreviewed"]);
+    expect(unreviewedAfter.code, unreviewedAfter.stderr).toBe(0);
+    expect(unreviewedAfter.json?.count).toBe(0);
+
+    const tipsAfter = runCli(cwd, home, ["tips"]);
+    expect(tipsAfter.code, tipsAfter.stderr).toBe(0);
+    expect(tipsAfter.stdout).not.toContain("Plans waiting for your review:");
+  });
+
+  it("running the worktree command from bkit plans unreviewed in the main checkout records a checkout-relative file path in status.jsonl", () => {
+    const { cwd, home, git } = gitRepo("bkit-plans-wt-rel-");
+    const wtRel = ".worktrees/909-wt";
+    const wtAbs = path.join(cwd, wtRel);
+    git("worktree", "add", "-q", "-b", "feat/909-wt-rel", wtRel);
+
+    const fid = "909-wt";
+    const month = "202612";
+    const logDir = `docs/plans/${month}/logs/${fid}`;
+    const statusFile = `${logDir}/status.jsonl`;
+    const decisionFile = `${logDir}/build-decision-1-1.md`;
+
+    write(
+      wtAbs,
+      statusFile,
+      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+    );
+    write(wtAbs, decisionFile, planReviewPauseMarkdown());
+
+    const counted = runCliJson(wtAbs, home, ["decisions", "counts", `--decision=${decisionFile}`]);
+    expect(counted.code, counted.stderr).toBe(0);
+
+    const applied = runCliJson(wtAbs, home, [
+      "decisions",
+      "apply",
+      "--by=headless",
+      "--point=build.plan",
+      `--file=${decisionFile}`,
+    ]);
+    expect(applied.code, applied.stderr).toBe(0);
+
+    const unreviewed = runCliJson(cwd, home, ["plans", "unreviewed"]);
+    expect(unreviewed.code, unreviewed.stderr).toBe(0);
+    const listed = unreviewed.json?.plans as Array<{ fid: string; command: string }>;
+    expect(listed).toHaveLength(1);
+
+    const parsed = spawnSync("sh", ["-c", `set -- ${listed[0]!.command}; printf '%s\\n' "$@"`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.trimEnd().split("\n");
+    expect(argv[0]).toBe("bkit");
+
+    const confirmed = runCliJson(cwd, home, argv.slice(1));
+    expect(confirmed.code, confirmed.stderr).toBe(0);
+
+    const rows = read(wtAbs, statusFile)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type?: string; by?: string; file?: string });
+    expect(rows.at(-1)).toMatchObject({
+      type: "decision-answer",
+      by: "owner",
+      file: decisionFile,
+    });
   });
 });

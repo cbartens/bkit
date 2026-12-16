@@ -151,7 +151,7 @@ import {
   resolveMonth,
   workflowLockPath,
 } from "./locks.js";
-import { DECISION_LAYOUT, openDecision } from "./open-decision.js";
+import { DECISION_LAYOUT, hasOwnerPlanReview, openDecision } from "./open-decision.js";
 import { highestVersion } from "./plan-versions.js";
 import { mergePr, probePr } from "./prs.js";
 import { FEATURE_STATUS } from "./roadmap.js";
@@ -1960,6 +1960,29 @@ export function closeWorkflow(
             runDeferrals(),
             path.dirname(where.status),
             where.tree,
+            (() => {
+              const logDir = path.join(where.tree, logDirRel(where.month, o.fid));
+              const statusRel = path
+                .join(logDirRel(where.month, o.fid), "status.jsonl")
+                .split(path.sep)
+                .join("/");
+              const decFiles = fs.existsSync(logDir)
+                ? fs
+                    .readdirSync(logDir)
+                    .filter((f) => /^build-decision-.*\.md$/.test(f))
+                    .sort()
+                    .map((f) =>
+                      path.join(logDirRel(where.month, o.fid), f).split(path.sep).join("/"),
+                    )
+                : [];
+              const readFile = (r: string) => {
+                const abs = path.resolve(where.tree, r);
+                return fs.existsSync(abs) && fs.statSync(abs).isFile()
+                  ? fs.readFileSync(abs, "utf-8")
+                  : null;
+              };
+              return hasOwnerPlanReview(readFile, statusRel, decFiles);
+            })(),
           ),
         }
       : {}),
@@ -2635,6 +2658,17 @@ function summaryVerb(ctx: RunContext): number {
     doc.state === "missing" ? !ignoreMissing : !ignoreUnpopulated,
   );
 
+  const decisionFiles =
+    (workflow === "build" || workflow === "ship") && fs.existsSync(logDir)
+      ? fs
+          .readdirSync(logDir)
+          .filter((f) => /^build-decision-.*\.md$/.test(f))
+          .sort()
+          .map((f) => rel(path.join(logDir, f)))
+      : [];
+  const planReviewed =
+    workflow === "build" ? hasOwnerPlanReview(read, rel(file), decisionFiles) : undefined;
+
   const summary = buildSummary({
     root: tree,
     publish: publishFlag === undefined ? undefined : publishFlag === "true",
@@ -2647,14 +2681,8 @@ function summaryVerb(ctx: RunContext): number {
     agentDecisions: agentDecisions as Array<Record<string, unknown>>,
     unlinkedAgentDecisions,
     deferralsAdded: deferrals.filter((r) => r.status !== "CLOSED").length,
-    decisionFiles:
-      (workflow === "build" || workflow === "ship") && fs.existsSync(logDir)
-        ? fs
-            .readdirSync(logDir)
-            .filter((f) => /^build-decision-.*\.md$/.test(f))
-            .sort()
-            .map((f) => rel(path.join(logDir, f)))
-        : [],
+    decisionFiles,
+    planReviewed,
     read,
     featureRows:
       workflow === "ship"

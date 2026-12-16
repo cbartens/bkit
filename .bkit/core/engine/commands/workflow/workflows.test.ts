@@ -316,6 +316,7 @@ describe("bkit workflows start", () => {
           "build.holistic": { ask: false, max: 2 },
           "build.challenge": { ask: false, max: 2 },
           "build.tests": { ask: false, max: 2 },
+          "build.plan": { ask: true, max: 1 },
         },
       },
     ]);
@@ -327,6 +328,7 @@ describe("bkit workflows start", () => {
       "build.holistic": { ask: false, max: 2 },
       "build.challenge": { ask: false, max: 2 },
       "build.tests": { ask: false, max: 2 },
+      "build.plan": { ask: true, max: 1 },
     });
     expect((await run(repo(), wf("start", "debug"))).json.row.limits).toEqual({
       "debug.fix": { ask: false, max: 2 },
@@ -6508,8 +6510,50 @@ describe("bkit workflows summary", () => {
     expect(r.json.failures).toBe(0);
   });
 
+  const withOwnerPlanReview = (cwd: string) => {
+    const decRel = `${SREL}/build-decision-1-1.md`;
+    write(
+      cwd,
+      decRel,
+      [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        "",
+        "**Q1 — Plan review:** Review the plan summary before proceeding?",
+        "A) Accept — I have reviewed the plan",
+        "B) Stop — pause and adjust the plan",
+        "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      path.join(cwd, SREL, "status.jsonl"),
+      jsonl([
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2020-01-01T00:00:10Z",
+          file: decRel,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2020-01-01T00:00:20Z",
+          file: decRel,
+          q: 1,
+          answer: "A",
+          by: "owner",
+          assumed: false,
+        },
+      ]),
+    );
+  };
+
   it("a deferral closed later no longer lowers the verdict, while its history stays on disk", async () => {
     const cwd = tree([], planOf(task(1, true)));
+    withOwnerPlanReview(cwd);
     const ledger = jsonl([
       {
         kind: "deferral",
@@ -6541,6 +6585,7 @@ describe("bkit workflows summary", () => {
       ],
       planOf(task(1, true)),
     );
+    withOwnerPlanReview(cwd);
     const before = fs.readFileSync(path.join(cwd, SREL, "status.jsonl"), "utf-8");
     const r = await summarize(cwd);
     expect(r.json.verdict).toBe("PASS");
@@ -6642,6 +6687,7 @@ describe("bkit workflows summary", () => {
       [done("build-run-tests", "2020-01-01T00:10:00Z", { verdict: "PASS", failures: 0 })],
       planOf(task(1, true)),
     );
+    withOwnerPlanReview(passed);
     const p = await summarize(passed);
     expect(p.json.verdict).toBe("PASS");
     expect(p.json.nextStep).toBe("/bkit-ship #682");
@@ -6780,6 +6826,18 @@ describe("bkit workflows summary", () => {
     expect((await summarize(cwd)).code).toBe(3);
     expect((await summarize(cwd, "release")).code).toBe(2);
   });
+
+  it("workflows summary marks a build from an unreviewed plan as CONCERNS", async () => {
+    const cwd = tree(
+      [done("build-run-tests", "2020-01-01T00:10:00Z", { verdict: "PASS", failures: 0 })],
+      planOf(task(1, true)),
+    );
+    const r = await summarize(cwd);
+    expect(r.code).toBe(0);
+    expect(r.json.verdict).toBe("CONCERNS");
+    const md = fs.readFileSync(path.join(cwd, SREL, "build-summary.md"), "utf-8");
+    expect(md).toContain("Built from a plan you haven't reviewed");
+  });
 });
 
 describe("bkit workflows start — the run's progress link", () => {
@@ -6827,5 +6885,85 @@ describe("bkit workflows start — the run's progress link", () => {
     expect(r.err).toContain("invocation association unavailable");
     const friction = fs.readFileSync(path.join(cwd, ".bkit/friction.jsonl"), "utf-8");
     expect(friction).toContain("comment-association");
+  });
+});
+
+describe("bkit workflows close — build.planReviewed", () => {
+  const PLAN_DEC_TEXT = [
+    "Question: PLAN_REVIEW",
+    "From: plan",
+    "",
+    "**Q1 — Plan review:** Review the plan summary before proceeding?",
+    "A) Accept — I have reviewed the plan",
+    "B) Stop — pause and adjust the plan",
+    "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+  ].join("\n");
+
+  function closablePlanReview(answer: Record<string, unknown>) {
+    const cwd = repo();
+    const base = git(cwd, "rev-parse", "HEAD");
+    const decRel = `${REL}/build-decision-1-1.md`;
+    write(cwd, decRel, PLAN_DEC_TEXT);
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2020-01-01T00:00:00Z",
+          parentSha: base,
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2020-01-01T00:00:10Z",
+          file: decRel,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2020-01-01T00:00:20Z",
+          file: decRel,
+          q: 1,
+          answer: "A",
+          ...answer,
+        },
+      ]),
+    );
+    write(cwd, "a.txt", "work\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "work");
+    return cwd;
+  }
+
+  it("workflows close records build planReviewed false when assumed and true when owner reviewed", async () => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wf-close-home-")));
+    dirs.push(home);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+    vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
+
+    const assumedCwd = closablePlanReview({ by: "headless", assumed: true });
+    expect((await run(assumedCwd, wf("close", "build"))).code).toBe(0);
+    const assumedOutcome = rows(path.join(assumedCwd, ".bkit/stats.jsonl")).find(
+      (x) => x.kind === "outcome",
+    );
+    expect((assumedOutcome?.build as { planReviewed?: unknown } | undefined)?.planReviewed).toBe(
+      false,
+    );
+
+    const ownerCwd = closablePlanReview({ by: "owner", assumed: false });
+    expect((await run(ownerCwd, wf("close", "build"))).code).toBe(0);
+    const ownerOutcome = rows(path.join(ownerCwd, ".bkit/stats.jsonl")).find(
+      (x) => x.kind === "outcome",
+    );
+    expect((ownerOutcome?.build as { planReviewed?: unknown } | undefined)?.planReviewed).toBe(
+      true,
+    );
   });
 });

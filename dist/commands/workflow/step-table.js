@@ -197,6 +197,7 @@ export const DECISION_ROUTES = {
     build: {
         step: "build-decision",
         routes: {
+            plan: "build-plan-current",
             challenge: "build-challenge",
             fix: "build-plan-tasks",
             verify: "build-plan-verify",

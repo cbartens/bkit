@@ -437,6 +437,7 @@ export function buildBlock(
   deferrals: Array<Record<string, unknown>>,
   decisionDir?: string,
   cwd?: string,
+  planReviewed?: boolean,
 ): BuildBlock {
   const steps = rows.filter((r) => r.type === "step-done");
   const verify = steps
@@ -599,6 +600,7 @@ export function buildBlock(
         }
       : null,
     redTests: steps.filter((r) => r.step === "build-tests-red").length,
+    ...(planReviewed === undefined ? {} : { planReviewed }),
   };
 }
 

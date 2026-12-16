@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 85009,
+    "ceiling": 84952,
     "reason": "1237: shared findings engine challenge prompts and build workflow validation"
   },
   "workflows": {
-    "ceiling": 56550,
+    "ceiling": 56541,
     "reason": "1237: shared findings engine challenge prompts and build workflow validation"
   }
 }

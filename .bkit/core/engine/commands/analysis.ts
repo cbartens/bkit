@@ -208,6 +208,25 @@ export function computeChallengeGate(rows: OutcomeRow[]): ChallengeGateCounts {
   return out;
 }
 
+export interface PlanReviewStats {
+  /** Build runs recording `build.planReviewed === false`. */
+  unreviewed: number;
+  /** Build runs recording a boolean `build.planReviewed` (excludes legacy rows omitting it). */
+  total: number;
+}
+
+/** Over the outcome rows whose `build.planReviewed` is a boolean. */
+export function computePlanReviewStats(rows: OutcomeRow[]): PlanReviewStats {
+  const out: PlanReviewStats = { unreviewed: 0, total: 0 };
+  for (const r of rows) {
+    const reviewed = r.build?.planReviewed;
+    if (typeof reviewed !== "boolean") continue;
+    out.total++;
+    if (!reviewed) out.unreviewed++;
+  }
+  return out;
+}
+
 export interface AgentContextEntry {
   agent: string;
   /** Subagents of this type, over every run. */
@@ -798,6 +817,7 @@ export interface RunFigures {
   complianceRates: ComplianceRuleRate[];
   versionCompliance: VersionComplianceEntry[];
   challengeGate: ChallengeGateCounts;
+  planReview: PlanReviewStats;
   agentContext: AgentContextReport;
   compactionAdvice: CompactionAdviceReport;
   compactionRereads: CompactionRereadStats;
@@ -994,6 +1014,7 @@ export function computeRunFigures(
     complianceRates: computeComplianceRates(complianceRows),
     versionCompliance: computeVersionCompliance(complianceRows),
     challengeGate: computeChallengeGate(outcomeRows),
+    planReview: computePlanReviewStats(outcomeRows),
     agentContext: computeAgentContext(outcomeRows),
     compactionAdvice: computeCompactionAdvice(outcomeRows),
     compactionRereads: computeCompactionRereads(outcomeRows, chatRows),

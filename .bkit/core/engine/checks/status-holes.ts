@@ -385,6 +385,7 @@ export function deriveContract(
   const windowStart = starts.length > 0 ? Math.min(...starts) : -1;
   const windowEnd = closes.length > 0 ? Math.max(...closes) : Number.POSITIVE_INFINITY;
   const outsideWindow: WorkflowCall[] = [];
+  const pause = (DECISION_ROUTES as Record<string, { step: string } | undefined>)[workflow]?.step;
   const steps: ContractStep[] = sections.map((s) => {
     const inside: RequiredCall[] = [];
     for (const { line, ...c } of sectionCalls(s.body)) {
@@ -394,11 +395,14 @@ export function deriveContract(
       if (isStart || at < windowStart || at > windowEnd) outsideWindow.push(c);
       else inside.push(c);
     }
+    const writes = stepWrites(s.body);
     return {
       number: s.number,
       title: s.title,
-      keys: stepKeys(s.body).filter((k) => !VERB_ROW_KEYS.has(k)),
-      writes: stepWrites(s.body),
+      keys: stepKeys(s.body).filter(
+        (k) => !VERB_ROW_KEYS.has(k) && (k !== pause || writes.includes(k)),
+      ),
+      writes,
       calls: inside,
       conditional: isConditionalSection(s.body),
     };
@@ -420,7 +424,6 @@ export function deriveContract(
   const outsideKeys = stepKeys(outside).filter(
     (k) => k.startsWith(`${workflow}-`) && !universe.includes(k),
   );
-  const pause = (DECISION_ROUTES as Record<string, { step: string } | undefined>)[workflow]?.step;
   const pauseRows = pause !== undefined && outsideKeys.includes(pause) ? [pause] : [];
   const named = new Set(sections.flatMap((s) => sectionCalls(s.body)).map(callKey));
   const contractBlock =

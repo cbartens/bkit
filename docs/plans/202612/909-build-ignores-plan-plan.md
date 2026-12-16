@@ -123,6 +123,29 @@ Build never stops for a plan review. Every report says plainly which plans the o
 | Real CLI headless `PLAN_REVIEW` pause records `Accept (assumed)`, appears in `bkit decisions pending` and `bkit tips`, and clears from both after `bkit decisions apply --by=owner` | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
 | Real CLI `bkit workflows summary` holds at `CONCERNS` when plan checkboxes are hand-ticked without an owner `decision-answer` row | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
 | Real CLI worktree build pending plan review surfaces in `bkit tips` and `bkit plans unreviewed` from main checkout and clears after owner `decisions apply --by=owner` | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
+| refuses to route a From: plan pause answered Stop | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
+| decisions pending clears earlier assumed PLAN_REVIEW pauses once owner confirms the latest PLAN_REVIEW pause | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 10 |
+| ship summary does not flag an earlier assumed PLAN_REVIEW pause when a later PLAN_REVIEW pause is owner-confirmed | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 10 |
+| pendingPlanReviews skips non-slug fid directories and safely quotes shell metacharacters in worktree command paths | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 11 |
+| extractPlanSummary safely quotes shell metacharacters and markdown backticks in decisionFile | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 11 |
+| hasOwnerPlanReview returns false when owner picks a non-Accept option on Q1 | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 12 |
+| hasOwnerPlanReview returns false for mismatched headers such as From verify with Question PLAN_REVIEW | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 12 |
+| running the worktree command from bkit plans unreviewed in the main checkout records a checkout-relative file path in status.jsonl | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 13 |
+| extractPlanSummary ignores headings and check-this-first tags inside fenced code blocks, HTML comments, and inline code spans, and skips nested subheadings | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 14 |
+| does not claim ship asks for confirmation in build summary once owner confirmed an assumed build.plan review | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 15 |
+| buildSummary preserves Q2 assumed or accepted items on a PLAN_REVIEW decision file | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 16 |
+| decisions apply --by=owner from main checkout on an external worktree decision file records a worktree-relative file path in status.jsonl | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 17 |
+| bkit plans summary normalizes an absolute --decision-file path to repo-relative in the summary comment | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 17 |
+| stateAtBuild and stateAtShip do not claim owner confirmation when owner answered Stop over an assumed PLAN_REVIEW | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 18 |
+| decisions pending keeps an assumed PLAN_REVIEW item listed after owner answers Q1=B Stop | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 18 |
+| ship summary does not print Not confirmed at ship for an earlier suppressed PLAN_REVIEW choice row when a later PLAN_REVIEW is owner-confirmed | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 19 |
+| build summary does not print ship asks for an earlier assumed PLAN_REVIEW choice row when a later PLAN_REVIEW pause is owner-confirmed | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 19 |
+| suppressedPlanReviewFiles and hasOwnerPlanReview do not call read with empty string when statusRel is empty | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 20 |
+| plans summary normalizes external worktree, symlinked uncreated logDir, and subdirectory-relative --decision-file paths to repo-relative | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 21 |
+| pendingPlanReviews prefers a worktree's newer unreviewed PLAN_REVIEW pause over an older pause in the main checkout | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 22 |
+| bkit plans summary rejects out-of-repo or traversal --decision-file paths and normalizes uncreated-parent symlinked paths | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 23 |
+| stateAtBuild does not report Confirmed by you when owner answers Stop on an assumed build.plan pause | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 24 |
+| refuses to route a From: plan pause answered Reject or marked rejected | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 25 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -439,7 +462,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add owner plan-review predicate, `PLAN_REVIEW` resume safety, plan summary/unreviewed CLI, and sync `cli.md`
+- [x] **TASK 1:** Add owner plan-review predicate, `PLAN_REVIEW` resume safety, plan summary/unreviewed CLI, and sync `cli.md`
   - **READ:** `docs/security.md`: CLI input validation and untrusted plan text handling
   - **READ:** `docs/testing.md`: unit test tier and naming conventions
   - **UPDATE:** `.bkit/core/engine/commands/workflow/open-decision.ts`: add `"PLAN_REVIEW"` to `BARE_COUNT_QUESTIONS` (`:1058`), and export `hasOwnerPlanReview` reading `decisionItems(read, rel)` without restricting `answersOf` to `"build"` (so ship confirmations count), returning `true` only when a `From: plan` / `Question: PLAN_REVIEW` `decision-answer` row has `by === "owner"` and `assumed === false`, ignoring `[x]` checkboxes in the plan file, and tolerating malformed `status.jsonl` lines
@@ -459,7 +482,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Hold unreviewed builds at `CONCERNS` in `build-summary.md` and record/validate `build.planReviewed` on build outcome rows
+- [x] **TASK 2:** Hold unreviewed builds at `CONCERNS` in `build-summary.md` and record/validate `build.planReviewed` on build outcome rows
   - **READ:** `docs/data-schema.md`: checkout JSONL records and `.bkit/stats.jsonl` outcome rows
   - **READ:** `docs/testing.md`: unit test tier and naming conventions
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: accept `planReviewed?: boolean` on `SummaryInput`; exclude `From: plan` / `Question: PLAN_REVIEW` from generic `acceptItems` (`accepted` and `assumed` in `summary.ts:770-794`) so owner-accepted plans reach `PASS` and unreviewed builds avoid duplicate concerns; when `false` for `workflow === "build"`, lead verdict reasons with `"Built from a plan you haven't reviewed"`, hold verdict at `CONCERNS`, and list the unreviewed plan under `## Decisions Taken Without You`
@@ -481,7 +504,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Surface pending plan reviews in `bkit tips` (across worktrees) and unreviewed build trend in `bkit stats`
+- [x] **TASK 3:** Surface pending plan reviews in `bkit tips` (across worktrees) and unreviewed build trend in `bkit stats`
   - **READ:** `docs/testing.md`: unit test tier and naming conventions
   - **UPDATE:** `tipsText` in `.bkit/core/engine/commands/tips.ts`: merge `pendingPlanReviews(base)` (when `base = tipsBase(cwd)` is non-null) and `pendingPlanReviews(cwd)` (when `cwd !== base`), deduplicated by `(month, fid)`, and prepend the pending plan-review count line outside the setup-tip cap alongside disk-prune notes when count > 0, never crashing on malformed `status.jsonl` or `base === null`
   - **UPDATE:** `RunFigures` in `.bkit/core/engine/commands/analysis.ts`: add `computePlanReviewStats` counting unreviewed builds out of total builds recording `build.planReviewed` (excluding legacy rows omitting `planReviewed`)
@@ -504,7 +527,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Add `build.plan` ask point and `From: plan` Decision Pause routing, update affected tests, and sync `cli.md`
+- [x] **TASK 4:** Add `build.plan` ask point and `From: plan` Decision Pause routing, update affected tests, and sync `cli.md`
   - **READ:** `docs/architecture.md`: package boundaries and engine file placement
   - **READ:** `docs/testing.md`: unit test tier and naming conventions
   - **UPDATE:** `ASK_POINTS` in `.bkit/core/engine/shared/settings.ts`: add `"build.plan"` and default `{ ask: true, max: 1 }` in `CONFIG_DEFAULTS` (explicit carve-out from `1136-non-grill-ask-defaults-false`, confirmed via `Q3`; `core.ts:655-663` seeds `bkit.workflows.build.plan`)
@@ -528,7 +551,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Update plan template Gate 1 wording, plan-writer prompts for `[check this first]` markers, and `.bkit/instructions.md`
+- [x] **TASK 5:** Update plan template Gate 1 wording, plan-writer prompts for `[check this first]` markers, and `.bkit/instructions.md`
   - **READ:** `docs/testing.md`: rule-pinning vs prose-pinning guard guidelines
   - **UPDATE:** `.bkit/core/docs/templates/bkit-plan.md`: update `🔒 Gate 1: Prerequisites Check` (`:179-181`) in lowercase (no forbidden uppercase `NEVER`/`ALWAYS`/`MUST`/`ONLY` per `template-shape.test.ts:67, 172-177`) so the three confirmation items state that boxes record owner review, do not stop the build, and only a recorded owner `decision-answer` row counts as reviewed
   - **UPDATE:** `.bkit/core/prompts/bkit-plan-generate.md`: instruct the plan writer to mark up to two riskiest assumptions or names with `[check this first]`
@@ -544,7 +567,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Wire `PLAN_REVIEW` pause and summary comment into `bkit-build.md`, confirm `bkit-ship.md`, update `workflows.md`, `.bkit/instructions.md`, and render snapshots
+- [x] **TASK 6:** Wire `PLAN_REVIEW` pause and summary comment into `bkit-build.md`, confirm `bkit-ship.md`, update `workflows.md`, `.bkit/instructions.md`, and render snapshots
   - **READ:** `docs/architecture.md`: canonical workflow sources vs rendered host mirrors
   - **READ:** `docs/testing.md`: workflow-shape audit tests
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: after Step 4's `steps finish --step=build-plan-convert` (with `PAUSE_STEP = 4`, keeping `conditionLines(pause) < 72` per `workflow-shape.test.ts:3576` and preserving or updating `workflow-shape.test.ts:1319`): when unreviewed, run a fenced bash command carrying literal `--point=build.plan` (`bkit counters max --point=build.plan`, satisfying `counter-prose-audit.test.ts:240-251`), create `build-decision-{RUN}-{DECISION}.md` (`From: plan`, `Question: PLAN_REVIEW`) and run `bkit decisions counts`, then run `bkit plans summary --plan="{PLAN_FILE}" --status="{STATUS}" --decision-file="{DECISION_FILE}"`, post the unstamped body via `bkit issues comment --post --purpose=attention --workflow=build --step-number=4 --step-title="Plan Summary" --file="{STATUS}" --issue="{ISSUE_ID}" --body-file="{PLAN_SUMMARY_FILE}"` (skipped when `ISSUE_ID` is empty, with `tracker.done = false` MCP fallback), and resolve Decision Pause (naming `[check this first]` points; headless runs `bkit decisions apply --by=headless` and continues). In § Decision Pause, add `plan` to `From:`, specify `PLAN_REVIEW` item composition (`A) Accept` / `B) Stop`, `Recommended: A) Accept — step 5: ...`), and exclude `From: plan` from step 5's `bkit ledgers append --ledger=decisions` (`status invocation --workflow=build --step={FROM_STEP}`) call
@@ -563,7 +586,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Add end-to-end CLI integration tests for plan summary, headless-to-owner confirmation, worktree discovery, tips, and summary verdict
+- [x] **TASK 7:** Add end-to-end CLI integration tests for plan summary, headless-to-owner confirmation, worktree discovery, tips, and summary verdict
   - **READ:** `docs/testing.md`: integration test tier and temporary consumer fixture helpers
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: add four real-CLI integration tests on temporary checkouts (including a git worktree checkout)
   - **DEPENDS ON:** 1, 2, 3, 4
@@ -578,7 +601,7 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Update schema and `#260` design docs, refresh `docs/capabilities.md`, rebuild `dist/`, re-render all host mirrors, and run scratch-consumer dogfood verification
+- [x] **TASK 8:** Update schema and `#260` design docs, refresh `docs/capabilities.md`, rebuild `dist/`, re-render all host mirrors, and run scratch-consumer dogfood verification
   - **READ:** `docs/data-schema.md`: checkout records schema conventions
   - **READ:** `docs/architecture.md`: consumer integration model and host mirror locations
   - **READ:** `docs/technology.md`: build output (`dist/`) and `bkit:check:dist`
@@ -600,6 +623,189 @@ Code-only — `git revert` sufficient. All schema additions (`OutcomePayload.bui
 <!-- bkit:task 8 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** `bkit decisions route` routes a `From: plan` pause answered `B) Stop` forward to Step 5 (`build-plan-current`) instead of refusing
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1528` · **Round:** 1
+  - **DONE WHEN:** `routeProblem` in `.bkit/core/engine/commands/workflow/open-decision.ts:716` (and therefore `bkit decisions route` at `.bkit/core/engine/commands/workflow/decisions.ts:1528`) refuses with exit 6 (`EXIT_BAD_DECISION`) whenever a folded pause item is answered `Stop` (including `From: plan` `Q1=B`), instead of routing forward to `build-plan-current` (`.bkit/core/.bkit/workflows.md` § Decision Pause).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `refuses to route a From: plan pause answered Stop` fails on `decisions route` returning exit 0 with `route: "plan"` and `step: "build-plan-current"` when `Q1` is answered `B` (`Stop`)
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** `bkit decisions pending` and ship's `buildSummary` still report an earlier build run's assumed `PLAN_REVIEW` pause as unconfirmed after the owner confirms the latest `PLAN_REVIEW` pause
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1653` · **Round:** 1
+  - **DONE WHEN:** `bkit decisions pending` (`.bkit/core/engine/commands/workflow/decisions.ts:1653`) and `buildSummary` `unconfirmedItems` (`.bkit/core/engine/commands/workflow/summary.ts:679`) suppress `From: plan` / `Question: PLAN_REVIEW` items whenever `hasOwnerPlanReview` is `true` for the feature's decision files (and emit at most the latest unreviewed `PLAN_REVIEW` pause when unreviewed), matching `bkit plans unreviewed` and `.bkit/core/.bkit/workflows.md` § Confirm Assumed Items so confirming the printed command clears `decisions pending`, `--defer`, and `ship-summary.md`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions pending clears earlier assumed PLAN_REVIEW pauses once owner confirms the latest PLAN_REVIEW pause` fails on `decisions pending` returning `count: 1` (and `--defer` writing a `needs-decision` deferral) for `build-decision-1-1.md` after `build-decision-2-1.md` is confirmed by the owner
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `ship summary does not flag an earlier assumed PLAN_REVIEW pause when a later PLAN_REVIEW pause is owner-confirmed` fails on `buildSummary` (`workflow: "ship"`) returning `CONCERNS` with `shipped with 1 assumed item(s) the owner did not confirm`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Unvalidated `fid` directories and unescaped double-quoted paths inject shell commands and break Markdown spans in owner review commands
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:446` · **Round:** 1
+  - **DONE WHEN:** `pendingPlanReviews` (`plans.ts:378, 439, 446`) skips `logs/` directory names that fail `FID_PATTERNS.none` (`docs/security.md` § FID slug allowlist), and both `pendingPlanReviews` and `extractPlanSummary` (`plans.ts:302`) reject control characters/newlines and shell-safely quote `--file` arguments (neutralizing `$()`, backticks, `"`, `\`, and `!`, per `docs/security.md` § Shell Injection) plus use backtick-safe Markdown code spans in `extractPlanSummary` so untrusted branch/PR directory names or worktree/flag paths cannot inject shell commands or break out of the posted issue comment's code span (with takeover updates for any planned test whose expected quote style changes)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `pendingPlanReviews skips non-slug fid directories and safely quotes shell metacharacters in worktree command paths` fails on `pendingPlanReviews` accepting a `logs/909-$(id)` directory and interpolating shell-active characters unescaped inside double quotes in `command`
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `extractPlanSummary safely quotes shell metacharacters and markdown backticks in decisionFile` fails on `extractPlanSummary` interpolating raw `decisionFile` into double quotes inside a single-backtick Markdown code span without escaping shell expansions or backticks
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Denylist decision check and OR header match in `hasOwnerPlanReview` certify non-`Accept` owner rejections and mismatched pauses as owner-reviewed plans
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1159` · **Round:** 1
+  - **DONE WHEN:** `isPlanReviewHeader` (`open-decision.ts:1159`) requires both `header.From === "plan"` and `header.Question === "PLAN_REVIEW"`, and `hasOwnerPlanReview` (`open-decision.ts:1203`) allowlists an explicit acceptance (`/^Accept(?:$|[ \t]+—)/`) with `!q1.deferred` instead of only denying `/^Stop\b/i`, matching `docs/data-schema.md` § Checkout records and `.bkit/core/.bkit/jsonl.md` so an owner answer such as `Reject`/`Revise` or a mismatched-header loop answer (`Decide`/`Try again`) never certifies an unreviewed plan as reviewed
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `hasOwnerPlanReview returns false when owner picks a non-Accept option on Q1` fails on `hasOwnerPlanReview` returning `true` when the owner answers `Q1` with a non-`Stop`, non-`Accept` option such as `Reject`
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `hasOwnerPlanReview returns false for mismatched headers such as From verify with Question PLAN_REVIEW` fails on `isPlanReviewHeader` matching via `||` and certifying a `From: verify` pause with `Question: PLAN_REVIEW` as an owner plan review
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Running the cross-worktree review command printed by `bkit plans unreviewed` from the main checkout writes a worktree-escaped or host-local `file` path into the worktree's tracked `status.jsonl`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:356` · **Round:** 1
+  - **DONE WHEN:** `appendRow` in `.bkit/core/engine/commands/workflow/decisions.ts:356` resolves the decision file's owning checkout root (via `checkoutOf(file, cwd)` from `open-decision.ts`) and normalizes separators to `/`, so running `bkit plans unreviewed`'s cross-worktree `bkit decisions apply --by=owner --file="<worktree>/docs/plans/..." --answer=Q1=A` command from the main checkout (or outside git) records a checkout-relative `docs/plans/...` path in `status.jsonl` per `docs/data-schema.md` § Checkout records and `docs/security.md` § PII.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `running the worktree command from bkit plans unreviewed in the main checkout records a checkout-relative file path in status.jsonl` fails on `decisions apply` writing `.worktrees/909-wt/docs/plans/...` instead of `docs/plans/...` into the worktree's `status.jsonl`
+
+<!-- bkit:task 13 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `extractPlanSummary` matches headings and `[check this first]` tags inside fenced code blocks, HTML comments, and inline code spans, and leaks raw `###` subheadings into summary bullets
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:226` · **Round:** 1
+  - **DONE WHEN:** `extractSectionSnippet` (`.bkit/core/engine/commands/workflow/plans.ts:226`) and `extractPlanSummary` (`:273`) track and skip fenced code blocks (` ``` ` / `~~~`), HTML comments (`<!-- ... -->`), and inline code spans when scanning for headings and `[check this first]` markers, and `extractSectionSnippet` skips nested subheadings (`h !== null`) so fake fenced content, comments, backticked prose, and raw `###` lines never corrupt summary bullets or consume the 2-item `[check this first]` cap (`docs/security.md` § Untrusted Content & Prompt Injection).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `extractPlanSummary ignores headings and check-this-first tags inside fenced code blocks, HTML comments, and inline code spans, and skips nested subheadings` fails on fenced headings overriding real sections, fenced/comment/backticked tags consuming the 2-item cap, and `###` subheadings leaking into snippet lines
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** `buildSummary` still prints `"Needs your confirmation: ship asks."` under `## Decisions Taken Without You` in `build-summary.md` after the owner confirms an assumed `build.plan` review before summary runs
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:456` · **Round:** 1
+  - **DONE WHEN:** `choiceLine` in `.bkit/core/engine/commands/workflow/summary.ts:456` checks the folded `decisionItems(read, file)` state (matching `stateAtShip`) when rendering assumed `build.*` choice rows for `workflow === "build"`, so a `build.plan` review already confirmed via `bkit decisions apply --by=owner` before `bkit workflows summary` runs is reported as confirmed rather than `"Needs your confirmation: ship asks."`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `does not claim ship asks for confirmation in build summary once owner confirmed an assumed build.plan review` fails on `buildSummary` printing `Needs your confirmation: ship asks.` under `## Decisions Taken Without You` when `status.jsonl` has a later `by: "owner"` answer superseding the headless `build.plan` row
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** Whole-file exclusion of `isPlanReviewHeader` pauses in `buildSummary` suppresses `Q2+` and mismatched-header accepted or assumed findings from `build-summary.md`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:653` · **Round:** 1
+  - **DONE WHEN:** `buildSummary` (`summary.ts:653`) excludes only `Q1` of a genuine `From: plan` + `Question: PLAN_REVIEW` decision file from `acceptItems` instead of dropping the entire file, so `Q2+` accepted or assumed items (or any non-plan pause) always hold `build-summary.md` at `CONCERNS` and surface under `## Decisions Taken Without You`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `buildSummary preserves Q2 assumed or accepted items on a PLAN_REVIEW decision file` fails on `buildSummary` returning `PASS` instead of `CONCERNS` when a `From: plan` / `Question: PLAN_REVIEW` file has owner-accepted `Q1` alongside an assumed `Q2` item
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** Worktree review command from `bkit plans unreviewed` and absolute `--decision-file` in `bkit plans summary` leak host filesystem paths into tracked `status.jsonl` and public issue comments
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:439` · **Round:** 1
+  - **DONE WHEN:** `appendRow` in `.bkit/core/engine/commands/workflow/decisions.ts:356` resolves the git top-level from `path.dirname(file)` (the worktree holding `--file`, not `cwd`) so running the worktree command emitted by `pendingPlanReviews` (`plans.ts:439`) from the main checkout records a canonical worktree-relative `docs/plans/...` path in tracked `status.jsonl` without `..` or host directory names, and `plans summary` (`plans.ts:583`) normalizes an in-repo absolute `--decision-file` to a repo-relative path before passing it to `extractPlanSummary` (`docs/security.md` § PII and § Public repo content)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions apply --by=owner from main checkout on an external worktree decision file records a worktree-relative file path in status.jsonl` fails on `appendRow` writing a `../...` path containing host parent directory names into tracked `status.jsonl` when run from the main checkout
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `bkit plans summary normalizes an absolute --decision-file path to repo-relative in the summary comment` fails on `plans summary` embedding the raw absolute local checkout path into the issue comment body
+
+<!-- bkit:task 17 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** Owner answering `Stop` (`--answer=Q1=B`) after a headless `PLAN_REVIEW` `Accept (assumed)` clears `assumed` without setting `rejected`, causing `bkit decisions pending` to drop the unreviewed plan, `ship-summary.md` to pass with `"Confirmed by you at ship."`, and `build-summary.md` to print `"Confirmed by you."` alongside `CONCERNS` `"Built from a plan you haven't reviewed"`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:440` · **Round:** 2
+  - **DONE WHEN:** `stateAtBuild` (`.bkit/core/engine/commands/workflow/summary.ts:440`) and `stateAtShip` (`.bkit/core/engine/commands/workflow/summary.ts:419`) report `"Confirmed by you."` / `"Confirmed by you at ship."` only when the folded owner answer actually accepts the item (`/^Accept(?:$|[ \t]+—)/.test(item.decision)` and `!item.deferred`), reporting non-`Accept` owner answers such as `Stop` honestly instead of claiming confirmation; and `decisions apply --by=owner --answer=Q{n}={letter}` (`.bkit/core/engine/commands/workflow/decisions.ts:1215-1225`) preserves `assumed: true, rejected: true` when a non-`Accept` `Stop` answer overrides an already-`assumed` item (or `decisions pending` and `summary.ts` `unconfirmedItems` continue surfacing assumed items whose owner answer is not `Accept`) so `/bkit-ship` still prompts/defers the unconfirmed `PLAN_REVIEW` and never emits `Verdict: PASS` (`.bkit/core/.bkit/workflows.md` § Confirm Assumed Items, `.bkit/core/.bkit/jsonl.md`, `docs/data-schema.md`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `stateAtBuild and stateAtShip do not claim owner confirmation when owner answered Stop over an assumed PLAN_REVIEW` fails on `summary.ts:440` and `summary.ts:419` printing `"Confirmed by you."` / `"Confirmed by you at ship."` (and `ship` returning `Verdict: PASS`) when Q1's folded owner answer is `"Stop — the owner's choice (owner, 2026-12-16)"`.
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions pending keeps an assumed PLAN_REVIEW item listed after owner answers Q1=B Stop` fails on `decisions.ts:1216` clearing `assumed` without `rejected` so `decisions pending` returns `count: 0` and `--defer` writes no `needs-decision` deferral.
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** `buildSummary` prints `"Not confirmed at ship."` / `"Needs your confirmation: ship asks."` for earlier suppressed `PLAN_REVIEW` choice rows in multi-run features even when a later `PLAN_REVIEW` pause was owner-confirmed (`Verdict: PASS`) or deferred at ship
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:470` · **Round:** 2
+  - **DONE WHEN:** `buildSummary` passes plan-review suppression / confirmation state (`suppressedPlan` / `hasOwnerPlanReview` or the superseding latest `PLAN_REVIEW` pause) into `choiceLine` / `stateAtShip` / `stateAtBuild` (`.bkit/core/engine/commands/workflow/summary.ts:408-475, 694-697, 804`) so earlier suppressed `build.plan` choice rows never print `"Not confirmed at ship."` alongside `Verdict: PASS` (or omit deferral status when the latest `PLAN_REVIEW` was deferred at ship) and never print `"Needs your confirmation: ship asks."` in `build-summary.md` once a later `PLAN_REVIEW` pause has an owner review (`.bkit/core/.bkit/workflows.md` § Confirm Assumed Items).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `ship summary does not print Not confirmed at ship for an earlier suppressed PLAN_REVIEW choice row when a later PLAN_REVIEW is owner-confirmed` fails on `summary.ts:470` and `summary.ts:804` printing `"Not confirmed at ship."` under `## Decisions Taken Without You` on a `Verdict: PASS` ship summary when `featureRows` carries Run 1's headless `build.plan` row (`build-decision-1-1.md`) and Run 2 (`build-decision-2-1.md`) is owner-confirmed.
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `build summary does not print ship asks for an earlier assumed PLAN_REVIEW choice row when a later PLAN_REVIEW pause is owner-confirmed` fails on `summary.ts:473` and `summary.ts:441` printing `"Needs your confirmation: ship asks."` when `planReviewed` is `true` via a later `PLAN_REVIEW` pause.
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** `buildSummary` passes empty `statusRel` (`""`) to `suppressedPlanReviewFiles`, causing `hasOwnerPlanReview` to call `read("")` and throw `EISDIR` on standard filesystem `ReadText` callbacks
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1195` · **Round:** 2
+  - **DONE WHEN:** `hasOwnerPlanReview` (`.bkit/core/engine/commands/workflow/open-decision.ts:1194-1196`) skips `read(statusRel)` when `statusRel === ""` (`(statusRel !== "" ? read(statusRel) : null) ?? read(target)`), so `buildSummary({ workflow: "ship", ... })` (`.bkit/core/engine/commands/workflow/summary.ts:696`), `suppressedPlanReviewFiles(read, "", files)`, and `hasOwnerPlanReview(read, "", files)` never invoke `read("")` and never throw `EISDIR` against standard `fs.existsSync` / `fs.readFileSync` `ReadText` callbacks (`docs/data-schema.md`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `suppressedPlanReviewFiles and hasOwnerPlanReview do not call read with empty string when statusRel is empty` fails with `EISDIR` when called with `statusRel = ""` (matching `summary.ts:696`) and a disk-backed `ReadText` callback (`fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null`).
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** `bkit plans summary` leaks raw absolute host paths or broken subdirectory-relative `..` paths into public issue comments when `--decision-file` targets an external git worktree, an uncreated log directory under a symlinked checkout, or a relative path from a subdirectory
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:731` · **Round:** 2
+  - **DONE WHEN:** `plans summary` (`.bkit/core/engine/commands/workflow/plans.ts:728-744`) canonicalizes `decisionAbs` by resolving its nearest existing ancestor with `fs.realpathSync` (matching `canonicalPath` in `.bkit/core/engine/commands/workflow/tracker.ts:1985`), resolves the target's checkout root via `checkoutOf` / `git rev-parse --show-toplevel` on that ancestor (falling back to `ctx.cwd`), and normalizes both absolute and subdirectory-relative (`..`) `--decision-file` paths to checkout-relative POSIX paths so public issue comments never leak raw host paths or broken relative paths (`docs/security.md`, `.bkit/core/.bkit/cli.md`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary normalizes external worktree, symlinked uncreated logDir, and subdirectory-relative --decision-file paths to repo-relative` fails on `plans.ts:731-743` leaking the raw absolute host path for an external worktree or symlinked uncreated log directory and emitting `../docs/plans/...` when invoked from a subdirectory.
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** `pendingPlanReviews` lets an older unreviewed `PLAN_REVIEW` pause in the main checkout shadow a newer unreviewed `PLAN_REVIEW` pause in an active worktree, directing the owner to mutate the wrong checkout's `status.jsonl`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:594` · **Round:** 2
+  - **DONE WHEN:** `pendingPlanReviews` (`.bkit/core/engine/commands/workflow/plans.ts:594-607`) replaces an existing pending entry for the same `(month, fid)` key when a later scanned worktree holds a strictly newer counted `PLAN_REVIEW` pause by `decisionSortKey` (`(run, decision)`), so `bkit plans unreviewed` emits the active worktree's latest decision file and command rather than mutating a stale pause on the main checkout (`.bkit/core/.bkit/cli.md`, `.bkit/core/.bkit/workflows.md`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `pendingPlanReviews prefers a worktree's newer unreviewed PLAN_REVIEW pause over an older pause in the main checkout` fails on `plans.ts:594` skipping the worktree's `build-decision-2-1.md` because `pendingByKey.has(key)` already holds the main checkout's `build-decision-1-1.md`.
+
+<!-- bkit:task 22 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 2 findings
+
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** Out-of-repo, `..`-traversing, and uncreated-parent symlinked `--decision-file` paths leak host filesystem paths into public issue comments via `bkit plans summary`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:731` · **Round:** 2
+  - **DONE WHEN:** `plans summary` (`.bkit/core/engine/commands/workflow/plans.ts:727-744`) canonicalizes every `--decision-file` (both absolute and relative, resolving symlinks through the nearest existing ancestor as in `tracker.ts:1985` `canonicalPath`) against the resolved `repoRoot`, normalizes in-repo paths to repo-relative POSIX paths even from subdirectories or before the parent log directory exists, and throws `CommandError(EXIT.USAGE, ...)` when `--decision-file` resolves outside `repoRoot` instead of silently falling back to embedding raw absolute or `..`-traversing host paths in the posted issue comment (`docs/security.md` § PII, § Public repo content, and § Input validation).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `bkit plans summary rejects out-of-repo or traversal --decision-file paths and normalizes uncreated-parent symlinked paths` fails on `plans summary` exiting 0 and embedding raw absolute out-of-repo paths, `../`-traversing relative paths, or uncreated-parent symlinked absolute paths into `json.comment`
+
+<!-- bkit:task 23 end -->
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** `stateAtBuild` reports an owner's `Stop`, `Reject`, or other non-`Accept` answer on an assumed `build.*` pause as `"Confirmed by you."` in `build-summary.md`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:440` · **Round:** 2
+  - **DONE WHEN:** `stateAtBuild` (`.bkit/core/engine/commands/workflow/summary.ts:434-442`) returns `"Confirmed by you."` only when `!item.assumed && item.by === "owner" && !item.deferred && /^Accept(?:$|[ \t]+—)/.test(item.decision ?? "")` (matching `hasOwnerPlanReview` in `open-decision.ts:1203-1210`, `docs/data-schema.md` § Checkout records, and `docs/security.md` § Trust boundaries), so an owner overriding a headless `Accept (assumed)` row via `bkit decisions apply --by=owner ... --answer=Q1=B` (`Stop` / `Reject` / `Fix now`) is never misattributed as `"Confirmed by you."` under `## Decisions Taken Without You`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `stateAtBuild does not report Confirmed by you when owner answers Stop on an assumed build.plan pause` fails on `buildSummary` printing `Confirmed by you.` under `## Decisions Taken Without You` when `status.jsonl` records `by: "owner"` answering `B` (`Stop`) after a headless `build.plan` row
+
+<!-- bkit:task 24 end -->
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** `routeProblem` denylist routes non-`Accept` and `--reject`-marked `From: plan` pauses forward to Step 5 (`build-plan-current`) instead of refusing
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:726` · **Round:** 2
+  - **DONE WHEN:** `routeProblem` (`.bkit/core/engine/commands/workflow/open-decision.ts:716-728`) requires `Q1` on a `From: plan` pause to match `ACCEPTED` (`/^Accept(?: \(assumed\))?(?:$|[ \t]+—)/`) with `!q1.rejected` (rather than only denying `/^Stop\b/i`), so `bkit decisions route` exits 6 (`EXIT_BAD_DECISION`) when the owner answered a non-`Accept` option such as `Reject` or previously marked `Q1` with `--reject` (`docs/data-schema.md` § Checkout records, `docs/security.md` § Input validation, and `.bkit/core/.bkit/workflows.md` § Decision Pause).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `refuses to route a From: plan pause answered Reject or marked rejected` fails on `decisions route` exiting 0 with `route: "plan"` and `step: "build-plan-current"` when `Q1` is answered `B` (`Reject`) or marked `rejected: true` via `--reject`
+
+<!-- bkit:task 25 end -->
+<!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

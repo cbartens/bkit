@@ -320,4 +320,31 @@ describe("template shape", () => {
     const report = block.slice(block.indexOf("\n## Report\n"));
     expect(report).toMatch(/^### Bloat$/m);
   });
+
+  it("plan template Gate 1 states confirmation boxes record owner review and do not stop the build", () => {
+    const block = planTemplate();
+    const gateStart = block.indexOf("### 🔒 Gate 1: Prerequisites Check");
+    expect(gateStart, "Gate 1 heading").toBeGreaterThan(-1);
+    const gate = block.slice(gateStart).split(/\n## /)[0]!;
+    expect(gate).toContain("**Acceptance Scenario confirmed:**");
+    expect(gate).toContain("**Breaking Changes confirmed:**");
+    expect(gate).toContain("**Open Questions confirmed:**");
+    expect(gate).not.toMatch(/ticked by a human/i);
+    expect(gate).toMatch(/record.*owner review|owner review/i);
+    expect(gate).toMatch(/do not stop|does not stop|not stop the build/i);
+    expect(gate).toMatch(/decision-answer/);
+    expect(standingLines(gate)).toEqual([]);
+  });
+
+  it("plan-generate, plan-update, and build-plan-convert prompts include [check this first] marker guidance", () => {
+    const generate = fs.readFileSync(path.join(promptsDir(), "bkit-plan-generate.md"), "utf-8");
+    const update = fs.readFileSync(path.join(promptsDir(), "bkit-plan-update.md"), "utf-8");
+    const convert = fs.readFileSync(path.join(promptsDir(), "bkit-build-plan-convert.md"), "utf-8");
+    expect(generate).toContain("[check this first]");
+    expect(generate).toMatch(/\b(two|2)\b/i);
+    expect(update).toContain("[check this first]");
+    expect(update).toMatch(/preserve|keep/i);
+    expect(convert).toContain("[check this first]");
+    expect(convert).toMatch(/\b(two|2)\b/i);
+  });
 });

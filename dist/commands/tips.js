@@ -5,12 +5,24 @@
 // output unless `bkit-star` is in `bkit.advisories.ignore`. Local checks only, no network; prints
 // nothing when no tip fires and no star line shows; exits 0. What the last disk clean-up left
 // for the person to decide (`bkit disk prune` notes) comes first, outside the tip cap.
-import { collectTips, formatTips } from "../checks/tips/index.js";
+import { collectTips, formatTips, tipsBase } from "../checks/tips/index.js";
 import { formatNotes, readNotes } from "./workflow/disk.js";
-/** What `bkit tips` prints: disk-prune notes, then the tips; "" when nothing applies. */
+import { pendingPlanReviews } from "./workflow/plans.js";
+function pendingPlanReviewNote(cwd) {
+    const base = tipsBase(cwd);
+    const items = base === null ? pendingPlanReviews(cwd) : pendingPlanReviews(base, [cwd]);
+    return items.length > 0
+        ? `Plans waiting for your review: ${items.length} — run \`bkit plans unreviewed\` to see them.`
+        : "";
+}
+/** What `bkit tips` prints: pending plan reviews, disk-prune notes, then the tips; "" when nothing applies. */
 export function tipsText(all, workflow, cwd) {
     const { tips, star } = collectTips(cwd);
-    return [formatNotes(readNotes(cwd)), formatTips(tips, { all, workflow, star })]
+    return [
+        pendingPlanReviewNote(cwd),
+        formatNotes(readNotes(cwd)),
+        formatTips(tips, { all, workflow, star }),
+    ]
         .filter((part) => part !== "")
         .join("\n\n");
 }

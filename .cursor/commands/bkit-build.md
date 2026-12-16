@@ -177,7 +177,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    The original red gate retains its routing after diagnostic success. Keep assertion, elapsed-bound, subprocess-timeout and lock-wait evidence. Cause remains unknown.
 
    Write the decision file `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md` with the file tool:
-   - Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tests|summary}`, `Pause step: {PAUSE_STEP}`, `Plan: docs/plans/{YYYYMM}/{FID}-plan.md`, plus `Group: {GROUP}` and `Verify attempt: {VERIFY_ATTEMPT}` (verify), `Holistic attempt: {HOLISTIC_ATTEMPT}` (holistic) or `Test attempt: {TEST_ATTEMPT}` (tests), then a blank line. NEVER write a `Source changed`, `Gate`, `Status`, `Decision:`, `Fix task:`, `Rejected:` or `Deferred:` line.
+   - Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tests|summary|plan}`, `Pause step: {PAUSE_STEP}`, `Plan: docs/plans/{YYYYMM}/{FID}-plan.md`, plus `Group: {GROUP}` and `Verify attempt: {VERIFY_ATTEMPT}` (verify), `Holistic attempt: {HOLISTIC_ATTEMPT}` (holistic) or `Test attempt: {TEST_ATTEMPT}` (tests), then a blank line. NEVER write a `Source changed`, `Gate`, `Status`, `Decision:`, `Fix task:`, `Rejected:` or `Deferred:` line.
    - One question per item, in item order, from `Q2` when the pause has a loop (`PAUSE_LOOP` set, or `TESTS_LOOP`), else from `Q1`:
      ```
      **Q{n} — {title}:** {question}
@@ -207,6 +207,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
      - **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
    - **If** `PAUSE_QUESTION` = `TESTS_LOOP` → write one untasked `Sensitive files` item plus option `Stop` for each unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, where `Fix now` approves the change for Step 14. **If** none exist → write no items.
    - **If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
+   - **If** `PAUSE_QUESTION` = `PLAN_REVIEW` → write one `Plan review` item naming `{CHECK_FIRST}`, or the plan narrative when empty, with options `Accept` and `Stop` and `Recommended: A) Accept — step 5: the plan is ready to build and stays unblocked`.
    - **If** `PAUSE_QUESTION` = `CHECK_HARM` → write one hard-blocker item naming the finding's id, location and command, with options `Run check`, `Skip check` and `Stop`.
    - **If** `PAUSE_QUESTION` = `UNSETTLED` → write one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]`, listing its checks, results and unknowns, with options `Try again` and `Stop` and no `Accept`.
 
@@ -269,7 +270,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
        - Give the field one sub-bullet per test, in `TEST FIRST` form, each ending `— {human's reason} (owner, {YYYY-MM-DD})`.
        - **If** the task has no `TEST FIRST` → the field holds `{human's reason} (owner, {YYYY-MM-DD})` alone.
        - The field replaces the task's existing `TEST EXCEPTION` field; NEVER add a second one.
-     - **Else**:
+     - **Else if** `From:` is not `plan`:
        - Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`) and no `by`. Name `{FID}`, step `{PAUSE_STEP}` and the gap or finding in `summary`, with `rationale` = `accepted by owner: {human's reason}`.
        - **If** the item is a challenge task → also tick it `[x]` in the plan and end its title with ` — accepted by owner`.
    - **Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship asks the owner to confirm it later.
@@ -536,7 +537,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    ```
    Route:
    - **If** exit 0 **and** `CONVERTED` is not held **and** `NEWER_COMMENTS` = 0 → sub-step 4.
-   - **If** exit 0 **and** `CONVERTED` is held → Step 5.
+   - **If** exit 0 **and** `CONVERTED` is held → sub-step 5.
    - **If** `CONVERTED` is not held **and** (exit 0 with `NEWER_COMMENTS` > 0, **or** exit 2 with no `docs/plans/{YYYYMM}/{FID}-plan.md`, **or** exit 1 with `markers`, `packing`, `matrix` or `supersession` problems) → sub-step 2.
    - **If** exit 1 **and** `CONVERTED` is held **and** `CONVERT_RETRY` is not held → `CONVERT_RETRY` = the printed `problems` → sub-step 2.
    - **Else** → **Failure Path** naming each problem in the report.
@@ -548,11 +549,28 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-plan-convert --file="{STATUS}" --attempt-of=build-plan-convert:next --artifact=docs/plans/{YYYYMM}/{FID}-plan.md --optional-artifact=docs/plans/{YYYYMM}/logs/{FID}/build-plan-check.md --number=4 --post --title="Plan Convert" --message="chore({FID}): plan-convert attempt <attempt>"
    ```
-4. Plan already in task-block form: finish the step with no agent and no artifact, its comment naming the skip:
+4. Plan already in task-block form: finish without an agent or artifact, naming the skip:
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-plan-convert --file="{STATUS}" --attempt=1 --number=4 --post --title="Plan Convert" --comment-field="Status=skipped (plan already in task-block form)" --message="chore({FID}): plan-convert skipped"
    ```
-   Every outcome → Step 5.
+   Every outcome → sub-step 5.
+5. Build and post the plan summary:
+   ```bash
+   "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-decision --position=next
+   ```
+   Hold `value` as `DECISION`.
+   ```bash
+   "{BKIT}" plans summary --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --status="{STATUS}" --decision-file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md"
+   ```
+   Hold `commentFile` as `PLAN_SUMMARY_FILE`, `reviewed` as `PLAN_REVIEWED` and `checkFirst` as `CHECK_FIRST`.
+   **Skip if** `ISSUE_ID` empty. Post the summary:
+   ```bash
+   "{BKIT}" issues comment --post --purpose=attention --workflow=build --step-number=4 --step-title="Plan Summary" --file="{STATUS}" --issue="{ISSUE_ID}" --body-file="{PLAN_SUMMARY_FILE}"
+   ```
+   **If** `tracker.done` = false → post its printed payload via the tracker MCP.
+   Route:
+   - **If** `PLAN_REVIEWED` = false → `PAUSE_STEP` = 4, `PAUSE_POINT` = `build.plan`, `PAUSE_QUESTION` = `PLAN_REVIEW` → **Decision Pause**.
+   - **Else** → Step 5.
 
 ### 🔒 Gate 4 — Plan Convert
 
@@ -574,7 +592,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    - **If** exit 12 → sub-step 2.
    - **If** exit 0 → hold `value` as `BASE_SHA`, `against` as `CURRENT_AGAINST` → sub-step 3.
    - **Else** → **Failure Path**.
-2. The plan has no anchor. Finish the step with no agent and no artifact, and let its comment name the skip:
+2. The plan has no anchor: finish without an agent or artifact, naming the skip:
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-plan-current --file="{STATUS}" --attempt=1 --number=5 --post --title="Plan Current" --comment-field="Status=skipped (no plan anchor)" --message="chore({FID}): plan-current skipped"
    ```
@@ -623,7 +641,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
 
 ## Pending takeovers
 
-A takeover task rewrites an earlier task's planned test that a later change contradicts. A code step's `steps finish` adds the task and its group to the plan on refusal. Step 8 and resumed gate re-runs run this section first, so each takeover group's tests are recorded before a verify or a gate reads the plan; Step 7 writes the group's code when the Group Loop reaches it.
+A takeover task rewrites an earlier planned test contradicted by a later change. `steps finish` adds the task and group on refusal. Step 8 and resumed gate re-runs run this section first to record takeover tests before verification. Step 7 writes their code in the Group Loop.
 
 1. Read the takeover group whose tests are not recorded yet:
    ```bash
@@ -631,10 +649,10 @@ A takeover task rewrites an earlier task's planned test that a later change cont
    ```
 2. **If** `pending` != null → record the group's tests now:
    - Hold `GROUP` as `TAKEOVER_RETURN`, then set `GROUP` = `pending.group`.
-   - Run Step 7 sub-steps 3-6 for that group. Where they route to step 7, come back here instead: the Group Loop writes the group's code later.
+   - Run Step 7 sub-steps 3-6 for that group, returning here where they route to step 7.
    - Set `GROUP` = `TAKEOVER_RETURN`.
    - Re-run from step 1.
-3. Go back to where this section was run from.
+3. Return to the caller.
 
 ---
 
@@ -648,9 +666,9 @@ Run Steps 7-9 for each open group: brief, red tests, code, verification, then fi
 
 Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
-1. Brief the first group with an open task. An open task is one neither ticked `[x]` nor logged `DONE` in a `build-plan-tasks-*-log.md`.
-   Once per run, first: **If** the session prompt (`{SESSION_DIR}/prompt.md`) carries run instructions beyond naming the issue, such as a redo, a resume or a constraint → write them word for word to `{SESSION_DIR}/brief-note.md`.
-   Run the block below, and drop `--note-file` when `{SESSION_DIR}/brief-note.md` does not exist:
+1. Brief the first group with an open task (neither ticked `[x]` nor logged `DONE` in `build-plan-tasks-*-log.md`).
+   Once per run: **If** `{SESSION_DIR}/prompt.md` carries run instructions beyond the issue (redo, resume, constraint) → copy them verbatim to `{SESSION_DIR}/brief-note.md`.
+   Drop `--note-file` when `{SESSION_DIR}/brief-note.md` is absent:
    ```bash
    "{BKIT}" context brief --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --next --dir="docs/plans/{YYYYMM}/logs/{FID}" --file="{STATUS}" --note-file="{SESSION_DIR}/brief-note.md"
    ```
@@ -663,12 +681,11 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```bash
    "{BKIT}" steps done --workflow=build --step=build-group-start --file="{STATUS}" --group={GROUP} --commit=none >/dev/null || exit 1
    ```
-3. Brief the group's planned tests:
-   Run the block below, and drop `--note-file` when `{SESSION_DIR}/brief-note.md` does not exist:
+3. Brief the group's planned tests, and drop `--note-file` when `{SESSION_DIR}/brief-note.md` does not exist:
    ```bash
    "{BKIT}" context brief --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --group={GROUP} --tests-only --dir="docs/plans/{YYYYMM}/logs/{FID}" --file="{STATUS}" --note-file="{SESSION_DIR}/brief-note.md"
    ```
-   Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT`. The brief leaves out every test a `build-tests-red` row of the group already proved red. **If** `WRITE_LEFT` = 0 → step 7.
+   Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (tests already proved red are omitted). **If** `WRITE_LEFT` = 0 → step 7.
 4. **Subagent:** Invoke `/bkit-build-plan-tests` using `Task` tool:
    Context: You are a subagent in the Build phase. Write the planned tests of group `{GROUP}` from the brief `{WRITE_BRIEF}`; append to the existing log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `RED_REPORT` is held → add `Your tests were run: read '{RED_REPORT}' and rewrite only the tests it lists as vacuous, missing, no-report or lint.`
    Read: `{WRITE_BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when writing tests; do not revise plan), `{RED_REPORT}` (if held), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
@@ -1358,7 +1375,7 @@ Hold `labels` as `LABELS`; exit 80 → read it via the tracker MCP.
    - **If** exit 0 → `FORCE_BUILD` = true → sub-step 3.
    - **If** exit 1 → `FORCE_BUILD` = false → sub-step 3.
    - **Else** → **Failure Path**.
-3. Re-read the labels, then close the run once with the block below. The block mirrors the roadmap row to `dev`, closes the run (telemetry, report, artifact links) and commits it. Its commit subject carries ` bkit [auto route]` when the re-read labels hold `bkit:auto`. Retain its outputs before the push so a push retry preserves the original final return. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired or `ISSUE_ID` is empty:
+3. Re-read the labels, then run the block below once to mirror the roadmap row, close the run and commit it. Its commit carries ` bkit [auto route]` when `bkit:auto` is set. Keep outputs before pushing so retries preserve the final return. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry, empty without a tracker or `ISSUE_ID`:
 
    **If** the no-issue warning was emitted → add `--warning="<that warning>"`.
 
@@ -1379,7 +1396,7 @@ Hold `labels` as `LABELS`; exit 80 → read it via the tracker MCP.
    - **If** exit 0 → continue with the next instruction.
    - **Else** → **Failure Path**.
 
-   Hold the close's `commentFile` as `CLOSE_COMMENT_FILE` and `finalReturn` as `FINAL_RETURN`. The close prepares its report for the single completion comment in sub-step 7.
+   Hold `commentFile` as `CLOSE_COMMENT_FILE` and `finalReturn` as `FINAL_RETURN`.
 
    Push with the HEAD-Subject Assertion:
 
@@ -1431,8 +1448,7 @@ Hold `labels` as `LABELS`; exit 80 → read it via the tracker MCP.
    ```bash
    "{BKIT}" steps done --workflow=build --step=build-create-pr --file="{STATUS}" --artifact={PR_URL} --commit=none
    ```
-6. Run the CI-Dispatch Gate. It records `build-close-workflow` with its `ciDispatch` verdict, cross-checks the transport and records the close transport.
-   Issue the invocation once and hold its `invocation` as `INVOCATION`:
+6. Run the CI-Dispatch Gate and hold `invocation` as `INVOCATION`:
    ```bash
    "{BKIT}" status invocation --workflow=build --step=build-close-workflow --file="{STATUS}"
    ```
@@ -1483,7 +1499,7 @@ Both paths:
 "{BKIT}" steps gate --workflow=build --step=build-create-pr --file="{STATUS}" --artifact={PR_URL}
 ```
 
-**If** `PUBLISH` = false → tick only the items for the close commit, the lock, the final return, the issue update and the artifact links, because the held close commits to the local branch and pushes nothing.
+**If** `PUBLISH` = false → tick only the local close-commit, lock, final-return, issue-update and artifact-link items.
 **Else** → tick every item.
 
 - [ ] Mechanical checks passed (`steps gate`)

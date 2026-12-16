@@ -332,7 +332,7 @@ $ARGUMENTS
 
 ## 🤖 Confirm Assumed Items
 
-1. List the build's assumed Accepts nobody has confirmed, and read the runtime:
+1. List the build's unreviewed plans and other assumed Accepts nobody has confirmed, and read the runtime:
    ```bash
    "{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --root="{WORKTREE_PATH}"
    "{BKIT}" runtime assert --file="{STATUS}" --workflow=ship

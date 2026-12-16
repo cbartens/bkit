@@ -1282,6 +1282,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         },
         design: { grill: { ask: true, maxTurns: 6 } },
         build: {
+          plan: { ask: true, maxAttempts: 1 },
           verify: { ask: false, maxAttempts: 2 },
           challenge: { ask: false, maxAttempts: 2 },
           tests: { ask: false, maxAttempts: 2 },
@@ -1376,6 +1377,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({});
     run();
     expect(JSON.parse(read()).bkit.workflows.build).toEqual({
+      plan: { ask: true, maxAttempts: 1 },
       verify: { ask: false, maxAttempts: 2 },
       challenge: { ask: false, maxAttempts: 2 },
       tests: { ask: false, maxAttempts: 2 },
@@ -1683,6 +1685,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     const workflows = bkitKey().workflows as Record<string, Record<string, unknown>>;
     expect(bkitKey()).not.toHaveProperty("loopPause");
     expect(workflows.build).toEqual({
+      plan: { ask: false },
       verify: { ask: true, maxAttempts: 3 },
       holistic: { ask: false },
       challenge: { ask: false },

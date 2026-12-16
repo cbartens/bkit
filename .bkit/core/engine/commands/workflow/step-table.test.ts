@@ -796,4 +796,14 @@ describe("Decision Pause routing table", () => {
     });
     expect(point("continue", false)).toMatchObject({ step: "build-challenge", number: 11 });
   });
+
+  it("resolves build decision route plan to build-plan-current", () => {
+    expect(DECISION_ROUTES.build?.routes.plan).toBe("build-plan-current");
+    expect(resolveDecisionTarget("build", "plan", undefined)).toBe("build-plan-current");
+    expect(resolveDecisionTarget("build", "plan", "build-plan-convert")).toBe("build-plan-current");
+    expect(resumePoint(stepsOf("plan", "build-plan-convert"), "build")).toMatchObject({
+      step: "build-plan-current",
+      number: 5,
+    });
+  });
 });

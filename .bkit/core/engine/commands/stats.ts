@@ -200,6 +200,14 @@ function runFigureSections(f: RunFigures, source: RowSource): string[] {
     );
   }
 
+  if (f.planReview.total > 0) {
+    out.push("### Plan review", "");
+    out.push(
+      `Builds built without your review: ${f.planReview.unreviewed} of ${f.planReview.total}.`,
+      "",
+    );
+  }
+
   const context = f.agentContext;
   out.push("### Agent context peaks", "");
   if (context.recorded === 0) {
@@ -305,7 +313,11 @@ function runFigureSections(f: RunFigures, source: RowSource): string[] {
  * The report as markdown sections under `## ` headings. `title` is the `# ` heading;
  * `header` the block under it: which rows were read, and the rules for reading the file.
  */
-export function renderStatsMarkdown(report: AnalysisReport, title: string, header: string): string {
+export function renderStatsMarkdown(
+  report: AnalysisReport,
+  title = "bkit stats",
+  header = "",
+): string {
   const { counts, runs, deferralDiscipline } = report;
   const out: string[] = [`# ${title}`, "", header, ""];
 
