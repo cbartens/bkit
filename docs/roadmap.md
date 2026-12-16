@@ -34,6 +34,7 @@ _(refreshed 2026-12-15T18:36:37Z)_
 _(refreshed 2026-12-15T09:11:58Z)_
 _(refreshed 2026-12-15T09:40:05Z)_
 _(refreshed 2026-12-16T23:42:02Z)_
+_(refreshed 2026-12-16T22:59:31Z)_
 
 ### Design
 
@@ -53,6 +54,7 @@ _(refreshed 2026-12-16T23:42:02Z)_
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
 | 1156-update-step-engine | Feature 1156-update-step-engine reached PLANNED after plan close. | 1797462631040 |
+| 1168-stop-copying-docs | Feature 1168-stop-copying-docs reached PLANNED after plan close. | 1797461971726 |
 | 504-example-project | 504-example-project | 1791870640742 |
 | 546-knowledge-store-ledger | 546-knowledge-store-ledger | 1793687664562 |
 | 651-sops-env-backup | 651-sops-env-backup | 1792633642892 |
