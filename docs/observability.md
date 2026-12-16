@@ -138,7 +138,7 @@ Compliance grader stderr. Canonical grep patterns:
 
 ### `[bkit-telemetry]` prefix
 
-`bkit workflows close` writes the `counter` + `outcome` rows via `bkit ledgers append --ledger=stats`; a failed append is logged (`telemetryWritten` false), the close continues. `bkit runs dispatch` re-appends the outcome with its CI dispatch, fail-open too. Grep patterns:
+`bkit workflows close` writes the `counter` + `outcome` rows via `bkit ledgers append --ledger=stats`; a failed append is logged (`telemetryWritten` false), the close continues. `bkit workflows fail` also appends a best-effort `ending: "failed"` `outcome` row (with `cause`, `failedStep`, five-way time `split`, and `testsLock`) when the run holds its lock token and status log. `bkit runs dispatch` re-appends the outcome with its CI dispatch, fail-open too. Grep patterns:
 
 - `[bkit-telemetry] stats rows not written: {reason}` — close append failed (row refused or file write failed).
 - `[bkit-telemetry] stats.jsonl not found — no telemetry rows yet` — in the close `report` when the ledger is absent.
@@ -361,7 +361,7 @@ Every phase workflow header (`bkit-{design,plan,build,debug,ship}.md`) carries a
 
 1. **Ledgers** (`ledgers.ts`): copies `.bkit/stats.jsonl` and `.bkit/friction.jsonl` of bkit and of every repo in `harvest/consumers.md` (one absolute path per line) into `harvest/` (a row without `repo` gets the repo's `owner/repo`); then prunes every friction row and every `chat` / `run` row from the repos (§ `[bkit-harvest]` prefix; `.bkit/jsonl.md` § Friction Is a Drained Queue). `docs/deferrals.jsonl` / `docs/failures.jsonl` counted only.
 2. **Scan** (`bkit-harvest.mjs`): every chat on this machine (any repo, any host) and the run logs of every repo they ran in → `chat` and `run` rows appended to `harvest/stats.jsonl`.
-3. **Run check:** each repo's workflow `outcome` rows against `run` rows, joined on `run.parentSha`; mismatches listed. `utility` (direct-chat) `outcome` rows have no run log and are left out.
+3. **Run check:** each repo's workflow `outcome` rows against `run` rows, joined on `run.parentSha` (or `(repo, workflow, time.start)` for `ending: "failed"` rows); mismatches listed. `utility` (direct-chat) `outcome` rows have no run log and are left out.
 4. **Report:** `harvest/stats.md` = chat / run report + run check + the `bkit stats` sections over every repo's ledger rows, workflow rows and `utility` rows in separate sections (`.bkit/jsonl.md` § Ledgers & Writers).
 
 `harvest/` is gitignored and not backed up by bkit: after a prune it is the sole copy of those rows. Run by hand at least every few weeks: hosts delete old chats. Each repo's own report is `bkit stats` → `.bkit/stats.md` (committed).
@@ -407,8 +407,8 @@ pnpm harvest --rescan    # after a change to how the scan counts: re-read every 
 - Row shape: `.bkit/jsonl.md` § Generic Fields, § Shared Blocks, § Per-Kind Fields — every total computed from its parts at write and checked; a row that fails is not written (`[bkit-telemetry] … not written: <reason>` on stderr).
 - `run` rows: one per run in `docs/plans/<YYYYMM>/logs/<FID>/status.jsonl`, main checkout and `.worktrees/*` (largest copy wins); new row when the log grows, its counted chats change or it settles. Fields → `.bkit/jsonl.md` § Per-Kind Fields.
   - `ending`: last end row (a close after it writes its own). `close-failed` = work done, close failed (CI never started, or a failed row), until a later close starts CI → `done`. No end row → `decision-pause` (`build-decision-*.md` `Status: OPEN`), else `stopped`. `held` = the last `workflow-done` row says `ending: held`, which marks a local build that published nothing. That row and the `outcome` row also carry `publish: false`. `ci` = each close's CI dispatch.
-  - Active minutes: chat spans (main + subagents) split at gaps over 5 min; a run's = overlap with the spans of counted chats naming its issue (command or summary); per step too. A tool call over 5 min counts as idle.
-  - Steps: count, total minutes (since the previous status row; `session` / `owner-pause` / `owner-answer` rows skipped), active minutes; `steps.total` beside `steps.byStep`.
+  - Active minutes: chat spans (main + subagents) split at gaps over 5 min; a run's = overlap with the spans of counted chats naming its issue (command or summary), excluding recorded `ownerWait` pauses and keeping recorded `tests` and `lockWait` intervals immune to 5-minute idle gaps; per step too.
+  - Steps: count, total minutes (since the previous status row; `session` / `owner-pause` / `owner-answer` / `test-span` rows skipped), active minutes; `steps.total` beside `steps.byStep`.
   - Owner waits (`owner`): each stop from an `owner-pause` row to the next `owner-answer`, with its reason; open stops marked; minutes since the same log's previous run.
   - Lines (build, debug): git first → last `run.parentShas`, first-parent, cut at merges (dev syncs out); `lines.total` beside code / tests / docs; `docs/plans/**` and jsonl ledgers out.
   - Build: verify rounds (verdict, failures, test-order gaps in the `` `kind` `` and older `` `kind` xN `` formats), gaps-remediate strategy, holistic verdict, challenge findings by severity (the tasks `bkit challenge merge` appended, plus its LOW deferral rows), the challenge size gate (small skips challenge-1; `bkit stats` counts runs by size), task reds. An earlier build's report counts only if written before the next build started, else `null`.

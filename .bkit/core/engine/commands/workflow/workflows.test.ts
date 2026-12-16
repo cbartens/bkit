@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 
 import { contractUnits, deriveContract } from "../../checks/status-holes";
-import { validate } from "../../ledgers/telemetry";
+import { foldFrom, validate } from "../../ledgers/telemetry";
 import { substituteWorkflow } from "../../render/trackers";
 import { runCommand } from "../lib";
 import { tipsText } from "../tips";
@@ -2007,6 +2007,352 @@ describe("bkit workflows fail", () => {
     const r = await run(cwd, wf("fail", "debug", `--month=${M}`, "--token=t"));
     expect(r.json.handoverNeeded).toBe(true);
   });
+
+  it("workflows fail writes cause and step on workflow-failed and appends a failed outcome row", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", `feat/${FID}`);
+    const started = await run(cwd, wf("start", "build"));
+    fs.appendFileSync(
+      statusOf(cwd),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tests",
+        at: new Date().toISOString(),
+      })}\n`,
+    );
+    const head = git(cwd, "rev-parse", "HEAD");
+
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${started.json.lock.token}`,
+        "--step-number=3",
+        "--step-title=Verify",
+        "--sub-step=build-verify",
+        "--error=verify failed",
+      ),
+    );
+    expect(r.code).toBe(0);
+    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({
+      type: "workflow-failed",
+      workflow: "build",
+      parentSha: head,
+      cause: "step-error",
+      stepNumber: "3",
+      stepTitle: "Verify",
+      subStep: "build-verify",
+      lastStep: "build-plan-tests",
+    });
+
+    const statsPath = path.join(cwd, ".bkit", "stats.jsonl");
+    expect(fs.existsSync(statsPath)).toBe(true);
+    const statsRows = rows(statsPath);
+    const outcome = statsRows.at(-1)!;
+    expect(outcome).toMatchObject({
+      kind: "outcome",
+      ending: "failed",
+      cause: "step-error",
+      failedStep: "build-verify",
+      run: { parentSha: head },
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(validate(outcome)).toEqual({ ok: true });
+
+    const stray = await run(cwd, wf("handover", "build", `--month=${M}`, "--list-stray"));
+    expect(stray.code).toBe(0);
+    expect(stray.json.modified).not.toContain(".bkit/stats.jsonl");
+    expect(stray.json.untracked).not.toContain(".bkit/stats.jsonl");
+
+    // Pre-lock call (without --token) writes neither workflow-failed nor a failed outcome row.
+    const preLock = repo();
+    write(
+      preLock,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-started", workflow: "build", at: "2026-07-01T00:00:00Z" }]),
+    );
+    const skipped = await run(
+      preLock,
+      wf("fail", "build", `--month=${M}`, "--step-number=1", "--error=pre-lock error"),
+    );
+    expect(skipped.code).toBe(0);
+    expect(skipped.json.row).toBeNull();
+    expect(rows(statusOf(preLock)).some((e) => e.type === "workflow-failed")).toBe(false);
+    expect(fs.existsSync(path.join(preLock, ".bkit", "stats.jsonl"))).toBe(false);
+  });
+
+  it("workflows fail after a prior finished run does not inherit its workflow-started timestamp or overwrite its failed outcome row", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", `feat/${FID}`);
+    const started = await run(cwd, wf("start", "build"));
+    expect(started.code).toBe(0);
+    const now = Date.now();
+    const sAt = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+    fs.appendFileSync(
+      statusOf(cwd),
+      jsonl([
+        {
+          type: "test-span",
+          workflow: "build",
+          step: "build-plan-tests",
+          at: sAt(65_000),
+          startedAt: sAt(5_000),
+          endedAt: sAt(65_000),
+          lockWaitMs: 10_000,
+          testMs: 50_000,
+          outcome: "acquired",
+          slots: 1,
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          at: sAt(70_000),
+        },
+      ]),
+    );
+
+    const firstFail = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${started.json.lock.token}`,
+        "--step-number=3",
+        "--step-title=Verify",
+        "--sub-step=build-verify",
+        "--error=verify failed",
+      ),
+    );
+    expect(firstFail.code).toBe(0);
+
+    const statsPath = path.join(cwd, ".bkit", "stats.jsonl");
+    const firstStats = rows(statsPath);
+    expect(firstStats).toHaveLength(1);
+    const firstOutcome = firstStats[0]!;
+    expect(firstOutcome.time).not.toBeNull();
+    expect((firstOutcome.time as { start?: number }).start).toBeTypeOf("number");
+
+    // Retry fails after acquiring a fresh workflow lock and before calling `workflows start`.
+    const retryLock = await run(cwd, [
+      "locks",
+      "acquire",
+      "--kind=workflow",
+      "--workflow=build",
+      `--fid=${FID}`,
+    ]);
+    expect(retryLock.code).toBe(0);
+
+    const secondFail = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${retryLock.json.token}`,
+        "--step-number=1",
+        "--step-title=Setup",
+        "--error=setup failed",
+      ),
+    );
+    expect(secondFail.code).toBe(0);
+
+    const secondStatusRow = rows(statusOf(cwd)).at(-1)!;
+    expect(secondStatusRow).toMatchObject({
+      type: "workflow-failed",
+      workflow: "build",
+      stepNumber: "1",
+      stepTitle: "Setup",
+    });
+    expect(secondStatusRow.lastStep).toBeUndefined();
+
+    const allStats = rows(statsPath);
+    expect(allStats).toHaveLength(2);
+    const secondOutcome = allStats[1]!;
+    expect(secondOutcome).toMatchObject({
+      kind: "outcome",
+      ending: "failed",
+      time: null,
+      testsLock: {
+        slots: null,
+        heldMinutes: 0,
+        waitMinutes: 0,
+        giveUps: 0,
+      },
+    });
+    expect(secondOutcome.steps).toBeUndefined();
+    expect(validate(secondOutcome)).toEqual({ ok: true });
+
+    const folded = [...foldFrom([statsPath]).state.values()];
+    expect(folded).toHaveLength(2);
+    expect(folded).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ending: "failed",
+          failedStep: "build-verify",
+          time: expect.objectContaining({ start: expect.any(Number) }),
+        }),
+        expect.objectContaining({
+          ending: "failed",
+          time: null,
+        }),
+      ]),
+    );
+  });
+
+  it("workflows fail rejects path-traversal --fid before touching parent directories or writing stats.jsonl outside the repo", async () => {
+    const outer = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wf-fail-parent-")));
+    dirs.push(outer);
+    const cwd = path.join(outer, "repo");
+    fs.mkdirSync(cwd, { recursive: true });
+    git(cwd, "init", "-q", "-b", "dev");
+    git(cwd, "config", "user.email", "t@t");
+    git(cwd, "config", "user.name", "t");
+    git(cwd, "remote", "add", "origin", "https://github.com/cbartens/bkit.git");
+    fs.mkdirSync(path.join(cwd, REL), { recursive: true });
+    fs.mkdirSync(path.join(cwd, ".bkit"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".bkit/version"), JSON.stringify({ pinnedVersion: "4.6.3" }));
+    fs.writeFileSync(path.join(cwd, "a.txt"), "base\n");
+    fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify(gatePackage));
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "base");
+
+    const statusFile = path.join(cwd, REL, "status.jsonl");
+    const initialStatus = jsonl([
+      { type: "workflow-started", workflow: "build", at: "2026-07-01T00:00:00Z" },
+    ]);
+    fs.writeFileSync(statusFile, initialStatus);
+    const sentinel = path.join(cwd, REL, ".rebase-failed");
+    fs.writeFileSync(sentinel, "keep\n");
+
+    const r = await run(cwd, [
+      "workflows",
+      "fail",
+      "--workflow=build",
+      "--fid=../..",
+      `--month=${M}`,
+      `--file=${statusFile}`,
+      "--token=tok-1",
+      "--step-number=1",
+      "--error=boom",
+    ]);
+
+    expect(r.code).toBe(2);
+    expect(fs.existsSync(path.join(outer, ".bkit", "stats.jsonl"))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, ".bkit", "stats.jsonl"))).toBe(false);
+    expect(fs.existsSync(sentinel)).toBe(true);
+    expect(fs.readFileSync(statusFile, "utf-8")).toBe(initialStatus);
+
+    // Pre-lock call without --token also rejects invalid --fid before scrubbing files.
+    const preLock = await run(cwd, [
+      "workflows",
+      "fail",
+      "--workflow=build",
+      "--fid=../escape",
+      `--month=${M}`,
+      "--error=boom",
+    ]);
+    expect(preLock.code).toBe(2);
+    expect(fs.existsSync(path.join(outer, ".bkit", "stats.jsonl"))).toBe(false);
+  });
+
+  it("workflows fail derives every closed-list cause and validates --cause", async () => {
+    const runValid = async (setup: (cwd: string) => void, extraFlags: string[]) => {
+      const cwd = repo();
+      const started = await run(cwd, wf("start", "build"));
+      setup(cwd);
+      const r = await run(
+        cwd,
+        wf("fail", "build", `--month=${M}`, `--token=${started.json.lock.token}`, ...extraFlags),
+      );
+      const statsPath = path.join(cwd, ".bkit", "stats.jsonl");
+      expect(r.code).toBe(0);
+      expect(fs.existsSync(statsPath)).toBe(true);
+      return { cwd, r, outcome: rows(statsPath).at(-1)! };
+    };
+
+    const maxAttempts = await runValid(() => {}, ["--max-exceeded"]);
+    expect(maxAttempts.r.json.row).toMatchObject({ cause: "max-attempts" });
+    expect(maxAttempts.outcome).toMatchObject({ ending: "failed", cause: "max-attempts" });
+
+    const rebaseConflict = await runValid(
+      (cwd) => write(cwd, `${REL}/.rebase-failed`, "conflict\n"),
+      [],
+    );
+    expect(rebaseConflict.r.json.row).toMatchObject({ cause: "rebase-conflict" });
+    expect(rebaseConflict.outcome).toMatchObject({ ending: "failed", cause: "rebase-conflict" });
+
+    const deferredBlocked = await runValid(
+      (cwd) => write(cwd, `${REL}/.deferred-blocked`, "blocked\n"),
+      [],
+    );
+    expect(deferredBlocked.r.json.row).toMatchObject({ cause: "deferred-blocked" });
+    expect(deferredBlocked.outcome).toMatchObject({ ending: "failed", cause: "deferred-blocked" });
+
+    const ciFailed = await runValid(() => {}, [
+      "--next-step=/bkit-debug 12-export-csv",
+      "--step-title=CI",
+      "--error=CI failed on PR",
+    ]);
+    expect(ciFailed.r.json.row).toMatchObject({ cause: "ci-failed" });
+    expect(ciFailed.outcome).toMatchObject({ ending: "failed", cause: "ci-failed" });
+
+    const lockCwd = repo();
+    await run(lockCwd, wf("start", "build"));
+    write(lockCwd, `${REL}/.lock`, "2026-07-01T00:00:00Z design 12-export-csv other\n");
+    const lockFailed = await run(
+      lockCwd,
+      wf("fail", "build", `--month=${M}`, "--token=wrong-token", "--error=Lock failed"),
+    );
+    expect(lockFailed.code).toBe(0);
+    expect(lockFailed.json.row).toMatchObject({ cause: "lock-failed" });
+    expect(rows(path.join(lockCwd, ".bkit", "stats.jsonl")).at(-1)).toMatchObject({
+      ending: "failed",
+      cause: "lock-failed",
+    });
+
+    const summaryFailed = await runValid(() => {}, [
+      "--step-title=Summary",
+      "--sub-step=build-summary",
+      "--error=Summary failed",
+    ]);
+    expect(summaryFailed.r.json.row).toMatchObject({ cause: "summary-failed" });
+    expect(summaryFailed.outcome).toMatchObject({ ending: "failed", cause: "summary-failed" });
+
+    const stepError = await runValid(() => {}, [
+      "--step-number=2",
+      "--step-title=Build",
+      "--error=unexpected failure",
+    ]);
+    expect(stepError.r.json.row).toMatchObject({ cause: "step-error" });
+    expect(stepError.outcome).toMatchObject({ ending: "failed", cause: "step-error" });
+
+    // Explicit --cause overrides derived cause.
+    const overridden = await runValid(() => {}, ["--max-exceeded", "--cause=step-error"]);
+    expect(overridden.r.json.row).toMatchObject({ cause: "step-error" });
+    expect(overridden.outcome).toMatchObject({ ending: "failed", cause: "step-error" });
+
+    // Unknown --cause is rejected with exit 2 before any state mutation.
+    const badCwd = repo();
+    const badStarted = await run(badCwd, wf("start", "build"));
+    const bad = await run(
+      badCwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${badStarted.json.lock.token}`,
+        "--cause=not-a-cause",
+      ),
+    );
+    expect(bad.code).toBe(2);
+    expect(rows(statusOf(badCwd)).some((e) => e.type === "workflow-failed")).toBe(false);
+    expect(fs.existsSync(path.join(badCwd, ".bkit", "stats.jsonl"))).toBe(false);
+  });
 });
 
 async function mergedQueueFailure(labels: string[]) {
@@ -2139,6 +2485,138 @@ describe("bkit workflows close", () => {
         host: "claude-code",
         byAgent: { "bkit-build-plan-tasks": { peak: 6, runs: 1 } },
       });
+    });
+
+    it("workflows close and workflows fail write five-way splits, activeSpans and testsLock on outcome rows", async () => {
+      const start = Date.parse("2020-01-01T00:00:00Z");
+      const min = 60_000;
+      const at = (m: number) => new Date(start + m * min).toISOString();
+
+      // 1. workflows close writes time.split, time.activeSpans, steps.*.split, and testsLock.
+      const cwd = closable("build");
+      fs.appendFileSync(
+        statusOf(cwd),
+        jsonl([
+          {
+            type: "test-span",
+            workflow: "build",
+            step: "build-plan-tasks",
+            at: at(5),
+            startedAt: at(2),
+            endedAt: at(5),
+            lockWaitMs: 1 * min,
+            testMs: 2 * min,
+            outcome: "ran",
+            slots: 2,
+          },
+          { type: "step-done", workflow: "build", step: "build-plan-tasks", at: at(6) },
+          { type: "owner-pause", workflow: "build", at: at(7), reason: "decision" },
+          { type: "owner-answer", workflow: "build", at: at(11) },
+          { type: "step-done", workflow: "build", step: "build-decision", at: at(12) },
+        ]),
+      );
+      const closed = await run(cwd, wf("close", "build"));
+      expect(closed.code, closed.err).toBe(0);
+      const closeOutcome = writtenOutcome(cwd);
+      expect(closeOutcome).toBeDefined();
+      expect(closeOutcome?.time).toMatchObject({
+        split: {
+          agentWork: expect.any(Number),
+          tests: 2,
+          lockWait: 1,
+          ownerWait: 4,
+          idle: null,
+        },
+        activeSpans: expect.any(Array),
+      });
+      expect(closeOutcome?.steps).toMatchObject({
+        total: {
+          split: {
+            agentWork: expect.any(Number),
+            tests: 2,
+            lockWait: 1,
+            ownerWait: 4,
+            idle: null,
+          },
+        },
+        byStep: {
+          "build-decision": {
+            split: expect.objectContaining({ ownerWait: 4 }),
+          },
+        },
+      });
+      expect(closeOutcome?.testsLock).toEqual({
+        slots: 2,
+        heldMinutes: 2,
+        waitMinutes: 1,
+        giveUps: 0,
+      });
+      expect(validate(closeOutcome)).toEqual({ ok: true });
+
+      // 2. workflows fail also writes time.split, time.activeSpans, steps.*.split, and testsLock.
+      const failCwd = repo();
+      git(failCwd, "checkout", "-q", "-b", `feat/${FID}`);
+      const started = await run(failCwd, wf("start", "build"));
+      const now = Date.now();
+      const sAt = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+      fs.appendFileSync(
+        statusOf(failCwd),
+        jsonl([
+          {
+            type: "test-span",
+            workflow: "build",
+            step: "build-plan-tasks",
+            at: sAt(3000),
+            startedAt: sAt(1000),
+            endedAt: sAt(3000),
+            lockWaitMs: 2000,
+            testMs: 0,
+            outcome: "gave-up",
+            slots: 2,
+          },
+          { type: "step-done", workflow: "build", step: "build-plan-tasks", at: sAt(4000) },
+        ]),
+      );
+      const failed = await run(
+        failCwd,
+        wf(
+          "fail",
+          "build",
+          `--month=${M}`,
+          `--token=${started.json.lock.token}`,
+          "--step-number=2",
+          "--step-title=Tasks",
+          "--cause=lock-failed",
+          "--error=lock wait gave up",
+        ),
+      );
+      expect(failed.code, failed.err).toBe(0);
+      const failOutcome = statsOf(failCwd).at(-1);
+      expect(failOutcome).toMatchObject({
+        kind: "outcome",
+        ending: "failed",
+        cause: "lock-failed",
+        time: {
+          split: {
+            agentWork: expect.any(Number),
+            tests: expect.any(Number),
+            lockWait: expect.any(Number),
+            ownerWait: expect.any(Number),
+            idle: null,
+          },
+          activeSpans: expect.any(Array),
+        },
+        steps: {
+          total: {
+            split: expect.objectContaining({ idle: null }),
+          },
+        },
+        testsLock: {
+          slots: 2,
+          giveUps: 1,
+        },
+      });
+      expect(validate(failOutcome)).toEqual({ ok: true });
     });
 
     it("a Codex close started from a Claude Code shell reads no context from the inherited Claude chat", async () => {
@@ -4431,6 +4909,76 @@ describe("bkit workflows handover", () => {
     const cwd = repo();
     expect((await run(cwd, wf("handover", "build", "--push", "--flush"))).code).toBe(2);
     expect((await run(cwd, wf("handover", "build", "--flush"))).code).toBe(2);
+  });
+
+  it("workflows handover carries the failed outcome row from a shared checkout", async () => {
+    // --push from shared dev checkout carries the failed debug outcome row.
+    const pushCase = withDevRemote();
+    const debugStarted = await run(pushCase.cwd, wf("start", "debug", `--month=${M}`));
+    const debugFailed = await run(
+      pushCase.cwd,
+      wf(
+        "fail",
+        "debug",
+        `--month=${M}`,
+        `--token=${debugStarted.json.lock.token}`,
+        "--cause=step-error",
+        "--step-number=2",
+        "--step-title=Diagnose",
+      ),
+    );
+    expect(debugFailed.code).toBe(0);
+    const pushed = await run(pushCase.cwd, wf("handover", "debug", `--month=${M}`, "--push"));
+    expect(pushed.code).toBe(0);
+    expect(pushed.json).toMatchObject({ pushed: true, ref: "dev" });
+    const pushedStats = git(pushCase.remote, "show", "dev:.bkit/stats.jsonl")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(pushedStats).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "outcome",
+          ending: "failed",
+          cause: "step-error",
+          by: expect.objectContaining({ workflow: "debug" }),
+        }),
+      ]),
+    );
+
+    // --flush for ship carries the failed ship outcome row onto dev.
+    const flushCase = withDevRemote();
+    const shipStarted = await run(flushCase.wt, wf("start", "ship", `--month=${M}`));
+    const shipFailed = await run(
+      flushCase.wt,
+      wf(
+        "fail",
+        "ship",
+        `--month=${M}`,
+        `--token=${shipStarted.json.lock.token}`,
+        "--cause=ci-failed",
+        "--step-number=4",
+        "--step-title=CI",
+      ),
+    );
+    expect(shipFailed.code).toBe(0);
+    const flushed = await run(flushCase.wt, wf("handover", "ship", `--month=${M}`, "--flush"));
+    expect(flushed.code).toBe(0);
+    expect(flushed.json).toMatchObject({ pushed: true, ref: "dev" });
+    const flushedStats = git(flushCase.remote, "show", "dev:.bkit/stats.jsonl")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(flushedStats).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "outcome",
+          ending: "failed",
+          cause: "ci-failed",
+          by: expect.objectContaining({ workflow: "ship" }),
+        }),
+      ]),
+    );
   });
 });
 

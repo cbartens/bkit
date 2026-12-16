@@ -1885,6 +1885,118 @@ describe("branches push", { timeout: GIT_TIMEOUT }, () => {
     expect(remoteSha(origin, "feat/1-x")).toBe(sha(clone));
   });
 
+  it("pushBranch records branches-push test-span from a subdirectory and on shared dev with multiple active status logs", async () => {
+    const installLockHook = (repoDir: string) => {
+      const hook = path.join(repoDir, ".git", "hooks", "pre-push");
+      fs.writeFileSync(
+        hook,
+        [
+          "#!/bin/sh",
+          'if [ -n "$LOCAL_STACK_LOCK_STATUS_FILE" ]; then',
+          "  printf 'lock=tests\\noutcome=acquired\\nholder=\\nwait_ms=120\\nheld_ms=480\\nslots=2\\n' > \"$LOCAL_STACK_LOCK_STATUS_FILE\"",
+          "fi",
+          "exit 0",
+          "",
+        ].join("\n"),
+      );
+      fs.chmodSync(hook, 0o755);
+    };
+    const readStatusRows = (file: string) =>
+      fs
+        .readFileSync(file, "utf-8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+    // 1. Subdirectory invocation on a feature branch still records branches-push test-span.
+    const { clone: featClone } = feature("push-subdir-span");
+    installLockHook(featClone);
+    const featStatus = path.join(
+      featClone,
+      "docs",
+      "plans",
+      "202612",
+      "logs",
+      "1-x",
+      "status.jsonl",
+    );
+    fs.mkdirSync(path.dirname(featStatus), { recursive: true });
+    fs.writeFileSync(
+      featStatus,
+      `${JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-15T10:00:00.000Z",
+      })}\n`,
+    );
+    const sub = path.join(featClone, "packages", "sub");
+    fs.mkdirSync(sub, { recursive: true });
+
+    const featRes = await run(sub, ["push", "--mode=feature"]);
+    expect(featRes.code).toBe(0);
+    expect(readStatusRows(featStatus).find((row) => row.type === "test-span")).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "branches-push",
+      testMs: 480,
+      lockWaitMs: 120,
+      outcome: "acquired",
+      slots: 2,
+    });
+
+    // 2. Shared dev fast-forward push passes rec.fid so multiple active status logs disambiguate.
+    const { clone: devClone } = withOrigin("push-shared-dev-span", true);
+    installLockHook(devClone);
+    const targetFid = "650-own-push";
+    writeRecord(devClone, newRecord(devClone, targetFid, "dev"));
+    commit(devClone, { "own.txt": "own\n" }, "feat(650-own-push): own commit");
+    appendRecordCommit(devClone, targetFid, sha(devClone));
+
+    const ownStatus = path.join(
+      devClone,
+      "docs",
+      "plans",
+      "202612",
+      "logs",
+      targetFid,
+      "status.jsonl",
+    );
+    const otherStatus = path.join(
+      devClone,
+      "docs",
+      "plans",
+      "202612",
+      "logs",
+      "999-other",
+      "status.jsonl",
+    );
+    for (const file of [ownStatus, otherStatus]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        `${JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T10:00:00.000Z",
+        })}\n`,
+      );
+    }
+
+    const devRes = await run(devClone, ["push", "--mode=dev", `--fid=${targetFid}`]);
+    expect(devRes.code).toBe(0);
+    expect(readStatusRows(ownStatus).find((row) => row.type === "test-span")).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "branches-push",
+      testMs: 480,
+      lockWaitMs: 120,
+      outcome: "acquired",
+      slots: 2,
+    });
+    expect(readStatusRows(otherStatus).some((row) => row.type === "test-span")).toBe(false);
+  });
+
   it("runs exactly one git push", async () => {
     const { clone } = feature("push-once");
     const log = path.join(tmp("log"), "calls");

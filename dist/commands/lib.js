@@ -150,7 +150,23 @@ export function readLockStatus(file) {
     const outcome = fields.get("outcome");
     if (lock === undefined || outcome === undefined)
         return null;
-    return { lock, outcome, holder: fields.get("holder") ?? "" };
+    const parseNonNegInt = (raw) => {
+        if (raw === undefined || !/^\d+$/.test(raw))
+            return undefined;
+        const n = Number(raw);
+        return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+    };
+    const status = { lock, outcome, holder: fields.get("holder") ?? "" };
+    const waitMs = parseNonNegInt(fields.get("wait_ms"));
+    const heldMs = parseNonNegInt(fields.get("held_ms"));
+    const slots = parseNonNegInt(fields.get("slots"));
+    if (waitMs !== undefined)
+        status.waitMs = waitMs;
+    if (heldMs !== undefined)
+        status.heldMs = heldMs;
+    if (slots !== undefined && slots >= 1)
+        status.slots = slots;
+    return status;
 }
 /** Write a tests-lock status file atomically (temp file beside it plus rename, three LF-ended lines). */
 export function writeLockStatus(file, status) {

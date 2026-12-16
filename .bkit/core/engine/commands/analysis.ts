@@ -34,6 +34,7 @@ import {
   type TelemetryEnvelope,
   type TelemetryEvent,
 } from "../ledgers/telemetry.js";
+import { mergeSpans, type Span } from "./workflow/time-split.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -127,6 +128,57 @@ export function computeElapsedStats(rows: OutcomeRow[]): ElapsedStats {
     minMinutes: durations[0] ?? 0,
     maxMinutes: durations[durations.length - 1] ?? 0,
     p50Minutes: durations[Math.floor(durations.length / 2)] ?? 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Failed-run stats
+// ---------------------------------------------------------------------------
+
+export type FailureCauseCount = {
+  cause: string;
+  count: number;
+};
+
+export type FailureWorkflowCount = {
+  workflow: string;
+  count: number;
+};
+
+export type FailureStats = {
+  failedRuns: number;
+  totalRuns: number;
+  failureRate: number;
+  byCause: FailureCauseCount[];
+  byWorkflow: FailureWorkflowCount[];
+};
+
+/** Counts, rate, and ranked cause/workflow breakdowns for `ending: "failed"` outcome rows. */
+export function computeFailureStats(rows: OutcomeRow[]): FailureStats {
+  const causeCounts: Record<string, number> = {};
+  const workflowCounts: Record<string, number> = {};
+  let failedRuns = 0;
+  for (const r of rows) {
+    if (r.ending !== "failed") continue;
+    failedRuns++;
+    const cause = r.cause ?? "unknown";
+    causeCounts[cause] = (causeCounts[cause] ?? 0) + 1;
+    const wf = r.by?.workflow ?? "unknown";
+    workflowCounts[wf] = (workflowCounts[wf] ?? 0) + 1;
+  }
+  const totalRuns = rows.length;
+  const byCause = Object.entries(causeCounts)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([cause, count]) => ({ cause, count }));
+  const byWorkflow = Object.entries(workflowCounts)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([workflow, count]) => ({ workflow, count }));
+  return {
+    failedRuns,
+    totalRuns,
+    failureRate: totalRuns === 0 ? 0 : failedRuns / totalRuns,
+    byCause,
+    byWorkflow,
   };
 }
 
@@ -742,6 +794,7 @@ export interface RunFigures {
   compliance: number;
   elapsed: ElapsedStats;
   regression: RegressionResult;
+  failures: FailureStats;
   complianceRates: ComplianceRuleRate[];
   versionCompliance: VersionComplianceEntry[];
   challengeGate: ChallengeGateCounts;
@@ -750,6 +803,179 @@ export interface RunFigures {
   compactionRereads: CompactionRereadStats;
   /** Host, model and effort per run; empty when no outcome row carries `models`. */
   hosts: RunHost[];
+  /** Five-way build time split medians/p90s over non-failed build runs carrying `time.split`. */
+  buildTimeSplit: BuildTimeSplitStats;
+  /** Machine-level `tests` lock busy share and concurrency advice across split build runs (failed included). */
+  testsLockBusy: TestsLockBusyStats;
+}
+
+export type PercentilePair = {
+  p50: number | null;
+  p90: number | null;
+};
+
+export type BuildTimeSplitStats = {
+  runs: number;
+  idleMeasuredRuns: number;
+  agentWork: PercentilePair;
+  tests: PercentilePair;
+  lockWait: PercentilePair;
+  ownerWait: PercentilePair;
+  idle: PercentilePair;
+};
+
+export type TestsLockBusyStats = {
+  runs: number;
+  slots: number | null;
+  activeWindowMinutes: number;
+  heldMinutes: number;
+  busyShare: number | null;
+  queueMinutes: number;
+  giveUps: number;
+  peakConcurrentBuilds: number;
+  queueingStartsAtBuilds: number | null;
+  adviceLine: string;
+};
+
+function percentiles(values: number[]): PercentilePair {
+  if (values.length === 0) return { p50: null, p90: null };
+  const sorted = [...values].sort((a, b) => a - b);
+  const p50 = sorted[Math.floor(sorted.length / 2)]!;
+  const p90 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.9) - 1)]!;
+  return { p50, p90 };
+}
+
+/** Per-kind p50/p90 across non-failed `build` outcome rows that carry `time.split`. */
+export function computeBuildTimeSplit(rows: OutcomeRow[]): BuildTimeSplitStats {
+  const splitRows = rows.filter(
+    (r) => r.by?.workflow === "build" && r.ending !== "failed" && r.time?.split !== undefined,
+  );
+  const agentWork: number[] = [];
+  const tests: number[] = [];
+  const lockWait: number[] = [];
+  const ownerWait: number[] = [];
+  const idle: number[] = [];
+  for (const r of splitRows) {
+    const s = r.time!.split!;
+    agentWork.push(s.agentWork);
+    tests.push(s.tests);
+    lockWait.push(s.lockWait);
+    ownerWait.push(s.ownerWait);
+    if (typeof s.idle === "number") idle.push(s.idle);
+  }
+  return {
+    runs: splitRows.length,
+    idleMeasuredRuns: idle.length,
+    agentWork: percentiles(agentWork),
+    tests: percentiles(tests),
+    lockWait: percentiles(lockWait),
+    ownerWait: percentiles(ownerWait),
+    idle: percentiles(idle),
+  };
+}
+
+/** Machine-level `tests` lock busy share, queue time, peak concurrency and advice across all split build runs. */
+export function computeTestsLockBusy(rows: OutcomeRow[]): TestsLockBusyStats {
+  const splitBuilds = rows
+    .filter(
+      (r) => r.by?.workflow === "build" && r.time?.split !== undefined && r.testsLock !== undefined,
+    )
+    .sort((a, b) => a.ts - b.ts);
+
+  if (splitBuilds.length === 0) {
+    return {
+      runs: 0,
+      slots: null,
+      activeWindowMinutes: 0,
+      heldMinutes: 0,
+      busyShare: null,
+      queueMinutes: 0,
+      giveUps: 0,
+      peakConcurrentBuilds: 0,
+      queueingStartsAtBuilds: null,
+      adviceLine: "No split build runs with tests-lock timings recorded yet.",
+    };
+  }
+
+  let slots: number | null = null;
+  let heldMinutes = 0;
+  let queueMinutes = 0;
+  let giveUps = 0;
+  let workAndTests = 0;
+  const allSpans: Span[] = [];
+  const sweepEvents: Array<{ t: number; delta: number }> = [];
+
+  for (const r of splitBuilds) {
+    const lock = r.testsLock!;
+    const time = r.time!;
+    const split = time.split!;
+    if (typeof lock.slots === "number" && Number.isInteger(lock.slots) && lock.slots >= 1) {
+      slots = lock.slots;
+    }
+    heldMinutes += lock.heldMinutes;
+    queueMinutes += lock.waitMinutes;
+    giveUps += lock.giveUps;
+    workAndTests += split.agentWork + split.tests;
+
+    const runSpans: Span[] = Array.isArray(time.activeSpans)
+      ? time.activeSpans
+      : time.end > time.start
+        ? [[time.start, time.end]]
+        : [];
+    for (const [a, b] of mergeSpans(runSpans)) {
+      allSpans.push([a, b]);
+      sweepEvents.push({ t: a, delta: 1 }, { t: b, delta: -1 });
+    }
+  }
+
+  const mergedWindow = mergeSpans(allSpans);
+  const activeWindowMs = mergedWindow.reduce((sum, [a, b]) => sum + (b - a), 0);
+  const activeWindowMinutes = Math.round((activeWindowMs / 60_000) * 10) / 10;
+
+  sweepEvents.sort((a, b) => a.t - b.t || a.delta - b.delta);
+  let cur = 0;
+  let peakConcurrentBuilds = 0;
+  for (const ev of sweepEvents) {
+    cur += ev.delta;
+    if (cur > peakConcurrentBuilds) peakConcurrentBuilds = cur;
+  }
+
+  heldMinutes = Math.round(heldMinutes * 10) / 10;
+  queueMinutes = Math.round(queueMinutes * 10) / 10;
+
+  const busyShare =
+    activeWindowMinutes > 0 && slots !== null && slots > 0
+      ? heldMinutes / (activeWindowMinutes * slots)
+      : null;
+  const testShare = workAndTests > 0 ? heldMinutes / workAndTests : 0;
+  const queueingStartsAtBuilds =
+    slots !== null && slots > 0 && testShare > 0
+      ? Math.max(1, Math.floor(slots / testShare))
+      : null;
+
+  let adviceLine: string;
+  if (slots === null || slots <= 0) {
+    adviceLine = "Tests-lock slot count is unrecorded; concurrency threshold unavailable.";
+  } else if (testShare <= 0 || queueingStartsAtBuilds === null) {
+    adviceLine = "No tests-lock hold time recorded; concurrency threshold unavailable.";
+  } else {
+    const slotWord = slots === 1 ? "slot" : "slots";
+    const buildWord = queueingStartsAtBuilds === 1 ? "build" : "builds";
+    adviceLine = `With ${slots} tests-lock ${slotWord} and tests taking ${(testShare * 100).toFixed(0)}% of build work+test time, queueing starts at about ${queueingStartsAtBuilds} concurrent ${buildWord}.`;
+  }
+
+  return {
+    runs: splitBuilds.length,
+    slots,
+    activeWindowMinutes,
+    heldMinutes,
+    busyShare,
+    queueMinutes,
+    giveUps,
+    peakConcurrentBuilds,
+    queueingStartsAtBuilds,
+    adviceLine,
+  };
 }
 
 export function computeRunFigures(
@@ -758,11 +984,13 @@ export function computeRunFigures(
   complianceRows: ComplianceRow[],
   chatRows: ChatRow[] = [],
 ): RunFigures {
+  const completedRows = outcomeRows.filter((r) => r.ending !== "failed");
   return {
     outcomes: outcomeRows.length,
     compliance: complianceRows.length,
-    elapsed: computeElapsedStats(outcomeRows),
-    regression: computeRegression(outcomeRows, counterRows),
+    elapsed: computeElapsedStats(completedRows),
+    regression: computeRegression(completedRows, counterRows),
+    failures: computeFailureStats(outcomeRows),
     complianceRates: computeComplianceRates(complianceRows),
     versionCompliance: computeVersionCompliance(complianceRows),
     challengeGate: computeChallengeGate(outcomeRows),
@@ -770,17 +998,27 @@ export function computeRunFigures(
     compactionAdvice: computeCompactionAdvice(outcomeRows),
     compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
     hosts: computeRunHosts(outcomeRows),
+    buildTimeSplit: computeBuildTimeSplit(completedRows),
+    testsLockBusy: computeTestsLockBusy(outcomeRows),
   };
 }
 
 function runFigureLines(label: string, f: RunFigures): string[] {
   const p = `[bkit-analysis] [${label}]`;
   const lines = [`${p} Run outcomes: ${f.outcomes} | Compliance rows: ${f.compliance}`];
-  const { elapsed, regression, challengeGate, complianceRates, versionCompliance } = f;
+  const { elapsed, regression, failures, challengeGate, complianceRates, versionCompliance } = f;
 
   if (elapsed.count > 0) {
     lines.push(
       `${p} Duration (min): mean=${elapsed.meanMinutes.toFixed(1)} | p50=${elapsed.p50Minutes.toFixed(1)} | min=${elapsed.minMinutes} | max=${elapsed.maxMinutes}`,
+    );
+  }
+
+  if (failures.failedRuns > 0) {
+    const causes = failures.byCause.map((c) => `${c.cause}=${c.count}`).join(", ");
+    const causePart = causes ? ` (${causes})` : "";
+    lines.push(
+      `${p} Failed runs: ${failures.failedRuns}/${failures.totalRuns} (${(failures.failureRate * 100).toFixed(1)}%)${causePart}`,
     );
   }
 

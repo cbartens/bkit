@@ -1239,6 +1239,80 @@ describe("tests-lock status file", () => {
     }
   });
 
+  it("readLockStatus parses wait_ms, held_ms and slots and keeps outcome=acquired as gate", () => {
+    const file = lockStatusFile();
+    const acquired = readLockStatus(
+      write(file, "lock=tests\noutcome=acquired\nholder=\nwait_ms=120\nheld_ms=450\nslots=2\n"),
+    );
+    expect(acquired).toEqual({
+      lock: "tests",
+      outcome: "acquired",
+      holder: "",
+      waitMs: 120,
+      heldMs: 450,
+      slots: 2,
+    });
+    for (const code of [0, 1, 75, 73, 124, null]) {
+      expect(classifyLockOutcome(code, acquired)).toBe("gate");
+    }
+
+    const gaveUp = readLockStatus(
+      write(
+        file,
+        `lock=tests\noutcome=gave-up\nholder=${holder}\nwait_ms=500\nheld_ms=0\nslots=1\n`,
+      ),
+    );
+    expect(gaveUp).toEqual({
+      lock: "tests",
+      outcome: "gave-up",
+      holder,
+      waitMs: 500,
+      heldMs: 0,
+      slots: 1,
+    });
+    expect(classifyLockOutcome(75, gaveUp)).toBe("lock-wait");
+
+    const refused = readLockStatus(
+      write(file, "lock=tests\noutcome=refused\nholder=\nwait_ms=0\nheld_ms=0\nslots=2\n"),
+    );
+    expect(refused).toEqual({
+      lock: "tests",
+      outcome: "refused",
+      holder: "",
+      waitMs: 0,
+      heldMs: 0,
+      slots: 2,
+    });
+    expect(classifyLockOutcome(73, refused)).toBe("could-not-run");
+
+    const held = readLockStatus(
+      write(
+        file,
+        `lock=tests\noutcome=held-too-long\nholder=${holder}\nwait_ms=15\nheld_ms=1200\nslots=1\n`,
+      ),
+    );
+    expect(held).toEqual({
+      lock: "tests",
+      outcome: "held-too-long",
+      holder,
+      waitMs: 15,
+      heldMs: 1200,
+      slots: 1,
+    });
+    expect(classifyLockOutcome(124, held)).toBe("could-not-run");
+
+    const legacy = readLockStatus(write(file, `lock=tests\noutcome=gave-up\nholder=${holder}\n`));
+    expect(legacy).toEqual({ lock: "tests", outcome: "gave-up", holder });
+    expect("waitMs" in legacy!).toBe(false);
+    expect("heldMs" in legacy!).toBe(false);
+    expect("slots" in legacy!).toBe(false);
+
+    const invalidNumbers = readLockStatus(
+      write(file, "lock=tests\noutcome=acquired\nholder=\nwait_ms=-1\nheld_ms=abc\nslots=0\n"),
+    );
+    expect(invalidNumbers).toEqual({ lock: "tests", outcome: "acquired", holder: "" });
+  });
+
   it("tests-lock status file a load-high give-up is a lock wait only with exit 75 or a collapsed exit", () => {
     const file = lockStatusFile();
     const reading = "1-minute load 12.27, limit 10.00, waited 60 s";

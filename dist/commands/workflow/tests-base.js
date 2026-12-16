@@ -20,7 +20,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { withCleanup } from "../ci/ci.js";
 import { dropLandTree } from "../land.js";
 import { classifyLockOutcome, CommandError, EXIT, git, mainCheckoutRoot, outboxRoot, runGh, runGit, } from "../lib.js";
-import { caseLabel, checkoutRelPath, failedTestsField, fileHash, parseJunit, publishTargetProblem, readFailureReports, reportFailures, resolveLoadBudgetS, resolvePreservingLeaf, runTestFile, } from "./junit.js";
+import { caseLabel, checkoutRelPath, failedTestsField, fileHash, parseJunit, publishTargetProblem, readFailureReports, reportFailures, resolveLoadBudgetS, resolvePreservingLeaf, resolveSpanTestMs, appendTestSpan, runTestFile, testsLockStatus, } from "./junit.js";
 import { resolveOwnerRepo } from "./repo.js";
 import { latestRuntimeRow } from "./runtime.js";
 import { changedBetween } from "./tests-changed.js";
@@ -558,6 +558,7 @@ function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn,
         : path.dirname(gateLog);
     fs.mkdirSync(diagParent, { recursive: true, mode: 0o700 });
     const dir = fs.mkdtempSync(path.join(diagParent, outbox !== null ? "diag-" : `${path.basename(gateLog)}.diagnostic-`));
+    const diagSpans = [];
     let remainingWaitS = initialRemainingWaitS;
     for (const [index, file] of files.entries()) {
         const sameCase = (original, candidate) => candidate.name === original.name &&
@@ -567,6 +568,16 @@ function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn,
         const output = path.join(dir, `${index}.log`);
         const ran = runTestFile(top, file, output, { budgetS: remainingWaitS, note: warn });
         remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+        if (ran.lockStatus?.outcome !== "load-high") {
+            diagSpans.push({
+                startedAt: ran.startedAt,
+                endedAt: ran.endedAt,
+                testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+                lockWaitMs: ran.lockWaitMs,
+                outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+                slots: ran.slots,
+            });
+        }
         const lock = classifyLockOutcome(ran.exitCode, ran.lockStatus);
         const cases = ran.cases;
         const claimed = new Set();
@@ -626,6 +637,18 @@ function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn,
     fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(diagnostic, null, 2) + "\n", {
         mode: 0o600,
     });
+    for (const span of diagSpans) {
+        appendTestSpan(top, {
+            file: statusPath,
+            step: "tests-base",
+            startedAt: span.startedAt,
+            endedAt: span.endedAt,
+            testMs: span.testMs,
+            lockWaitMs: span.lockWaitMs,
+            outcome: span.outcome,
+            slots: span.slots,
+        });
+    }
     return {
         diagnostic,
         evidenceId: diagnostic.evidenceStatus === "complete" && diagnostic.sourceStatus === "verified"
@@ -827,6 +850,18 @@ export const testsBaseVerb = {
                     note: ctx.log,
                 });
                 remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+                if (ran.lockStatus?.outcome !== "load-high") {
+                    appendTestSpan(top, {
+                        file: statusPath,
+                        step: "tests-base",
+                        startedAt: ran.startedAt,
+                        endedAt: ran.endedAt,
+                        testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+                        lockWaitMs: ran.lockWaitMs,
+                        outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+                        slots: ran.slots,
+                    });
+                }
                 if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {
                     const holder = ran.lockStatus?.outcome === "load-high" && ran.lockStatus.holder
                         ? ran.lockStatus.holder

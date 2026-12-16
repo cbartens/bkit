@@ -14,7 +14,7 @@ import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
 import { CommandError, EXIT, git, OUTPUT_LIMIT, resolveActiveRun, runGit, wholeNumber, } from "../lib.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
-import { runGateUnderLock } from "./junit.js";
+import { appendTestSpan, resolveSpanTestMs, runGateUnderLock, testsLockStatus } from "./junit.js";
 import { readRecord } from "./ledgers.js";
 import { branchFid, stepBase, stepRun } from "./step-base.js";
 import { activeRunStart } from "./counters.js";
@@ -434,6 +434,20 @@ export const testsChangedVerb = {
         const { exitCode, status: lockStatus, lock: lockExit } = run;
         const couldNotRun = lockExit === "could-not-run" || COULD_NOT_RUN_EXIT_CODES.has(exitCode);
         const lockWait = lockExit === "lock-wait";
+        const spanLockWaitMs = run.lockWaitMs;
+        const spanTestMs = resolveSpanTestMs(lockStatus, run.durationMs, spanLockWaitMs, lockWait);
+        if (lockStatus?.outcome !== "load-high") {
+            appendTestSpan(top, {
+                fid: branchFid(top),
+                step: "tests-changed",
+                startedAt: run.startedAt,
+                endedAt: run.endedAt,
+                testMs: spanTestMs,
+                lockWaitMs: spanLockWaitMs,
+                outcome: testsLockStatus(lockStatus)?.outcome ?? (lockWait ? "gave-up" : "acquired"),
+                slots: run.slots,
+            });
+        }
         const verdict = couldNotRun || lockWait ? null : exitCode === 0 ? "PASS" : "FAIL";
         const lockHolder = lockWait ? (lockStatus?.holder ?? null) : null;
         ctx.emit({ files, gate, scope, exitCode, verdict, lockHolder });

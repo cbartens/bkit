@@ -170,14 +170,20 @@ export const wholeNumber = (v: FlagValue, flag: string, fallback: number, min = 
 /** The env var naming the file the machine-lock `run` wrapper writes its give-up or refusal to. */
 export const LOCK_STATUS_FILE_ENV = "LOCAL_STACK_LOCK_STATUS_FILE";
 
-/** What the machine-lock `run` wrapper wrote to its status file on exit 75, 73 or 124. */
+/** What the machine-lock `run` wrapper wrote to its status file on owned release or exit 75, 73 or 124. */
 export interface LockStatus {
   /** The lock the wrapper was asked for (`tests` for the tests lock). */
   lock: string;
-  /** `gave-up` (exit 75), `load-high` (exit 75, written by the engine only), `refused` (exit 73) or `held-too-long` (exit 124, stopped at the hold limit). */
+  /** `acquired`, `gave-up` (exit 75), `load-high` (exit 75, written by the engine only), `refused` (exit 73) or `held-too-long` (exit 124, stopped at the hold limit). */
   outcome: string;
-  /** Each holder's `who — checkout (pid N, since HH:MM:SS)` note, joined by `; `. */
+  /** Each holder's `who — checkout (pid N, since HH:MM:SS)` note, joined by `; ` (empty on `acquired`). */
   holder: string;
+  /** Milliseconds spent waiting for the lock, when written by the wrapper. */
+  waitMs?: number;
+  /** Milliseconds the command held the lock, when written by the wrapper. */
+  heldMs?: number;
+  /** Concurrency slots configured for the lock, when written by the wrapper. */
+  slots?: number;
 }
 
 /** A fresh status file path for one gate run, in the OS temp folder; the file is not created. */
@@ -210,7 +216,19 @@ export function readLockStatus(file: string): LockStatus | null {
   const lock = fields.get("lock");
   const outcome = fields.get("outcome");
   if (lock === undefined || outcome === undefined) return null;
-  return { lock, outcome, holder: fields.get("holder") ?? "" };
+  const parseNonNegInt = (raw: string | undefined): number | undefined => {
+    if (raw === undefined || !/^\d+$/.test(raw)) return undefined;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+  };
+  const status: LockStatus = { lock, outcome, holder: fields.get("holder") ?? "" };
+  const waitMs = parseNonNegInt(fields.get("wait_ms"));
+  const heldMs = parseNonNegInt(fields.get("held_ms"));
+  const slots = parseNonNegInt(fields.get("slots"));
+  if (waitMs !== undefined) status.waitMs = waitMs;
+  if (heldMs !== undefined) status.heldMs = heldMs;
+  if (slots !== undefined && slots >= 1) status.slots = slots;
+  return status;
 }
 
 /** Write a tests-lock status file atomically (temp file beside it plus rename, three LF-ended lines). */

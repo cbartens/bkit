@@ -80,6 +80,50 @@ function runFigureSections(f, source) {
             ],
         ]));
     }
+    if (f.failures.failedRuns > 0) {
+        out.push("### Failed runs", "");
+        out.push(`${f.failures.failedRuns} of ${f.failures.totalRuns} runs failed (${pct(f.failures.failureRate)}).`, "");
+        out.push(...table(["Cause", "Failed runs"], f.failures.byCause.map((c) => [c.cause, c.count])));
+    }
+    const split = f.buildTimeSplit;
+    if (split.runs > 0) {
+        const fmtMin = (v) => (v === null ? "—" : v.toFixed(1));
+        out.push("### Build time split", "");
+        out.push(...table(["Kind", "Median (min)", "p90 (min)"], [
+            ["Agent work", fmtMin(split.agentWork.p50), fmtMin(split.agentWork.p90)],
+            ["Tests", fmtMin(split.tests.p50), fmtMin(split.tests.p90)],
+            ["Lock wait", fmtMin(split.lockWait.p50), fmtMin(split.lockWait.p90)],
+            ["Owner wait", fmtMin(split.ownerWait.p50), fmtMin(split.ownerWait.p90)],
+            ["Idle", fmtMin(split.idle.p50), fmtMin(split.idle.p90)],
+        ]));
+        out.push(`Idle measured on ${split.idleMeasuredRuns} of ${split.runs} split build runs.`, "");
+    }
+    const lock = f.testsLockBusy;
+    if (lock.runs > 0) {
+        out.push("### Tests lock & concurrency", "");
+        out.push(...table([
+            "Split builds",
+            "Slots",
+            "Active window (min)",
+            "Held (min)",
+            "Busy share",
+            "Queue (min)",
+            "Give-ups",
+            "Peak concurrent",
+        ], [
+            [
+                lock.runs,
+                lock.slots ?? "—",
+                lock.activeWindowMinutes.toFixed(1),
+                lock.heldMinutes.toFixed(1),
+                lock.busyShare === null ? "—" : pct(lock.busyShare),
+                lock.queueMinutes.toFixed(1),
+                lock.giveUps,
+                lock.peakConcurrentBuilds,
+            ],
+        ]));
+        out.push(lock.adviceLine, "");
+    }
     out.push("### Change size vs failures", "");
     out.push(`A run counts as an error when it added failures. Dispatch-size threshold: ${regression.dispatchSizeThreshold} lines added.`, "");
     out.push(...table(["Lines added", "Runs", "Errors", "Error rate"], regression.buckets

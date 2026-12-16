@@ -38,11 +38,14 @@ import {
 } from "../../ledgers/status.js";
 import {
   compareTs,
+  FAILURE_CAUSES,
+  FAILURE_CAUSES_LIST,
   foldFrom,
   normalize,
   resolveRepoSlug,
   workflowTelemetry,
   type CoverageStats,
+  type FailureCause,
   type OutcomePayload,
 } from "../../ledgers/telemetry.js";
 import { isAdvisorySuppressed } from "../../checks/after/suppression.js";
@@ -119,6 +122,7 @@ import {
   buildBlock,
   chatFingerprint,
   ciList,
+  claudeChatTimestamps,
   contextSource,
   hostChat,
   modelsBlock,
@@ -129,6 +133,7 @@ import {
   runLines,
   runStatusRows,
   stepsBlock,
+  testsLockBlock,
   timeBlock,
   undeliveredCompactionAdvice,
 } from "./run-facts.js";
@@ -312,8 +317,57 @@ function abortRebase(tree: string, log: (m: string) => void): boolean {
   return res.ok;
 }
 
+/** Derive closed-list failure cause from failure signals in precedence order. */
+function deriveFailureCause(o: {
+  maxExceeded: boolean;
+  rebaseAborted: boolean;
+  sentinels: Array<{ name: string; path: string }>;
+  nextStep?: string;
+  stepTitle?: string;
+  subStep?: string;
+  error?: string;
+  lockHeldBy: string | null;
+  removeFailed: boolean;
+}): FailureCause {
+  if (o.maxExceeded) return "max-attempts";
+  if (o.rebaseAborted || o.sentinels.some((s) => s.name === ".rebase-failed")) {
+    return "rebase-conflict";
+  }
+  if (o.sentinels.some((s) => s.name === ".deferred-blocked")) {
+    return "deferred-blocked";
+  }
+  if (
+    (o.nextStep !== undefined && /^\/bkit-debug(?:\s|$)/.test(o.nextStep)) ||
+    (o.stepTitle !== undefined && /\bci\b/i.test(o.stepTitle)) ||
+    (o.subStep !== undefined && /\bci\b/i.test(o.subStep)) ||
+    (o.error !== undefined && /\bci\b/i.test(o.error))
+  ) {
+    return "ci-failed";
+  }
+  if (
+    o.lockHeldBy !== null ||
+    o.removeFailed ||
+    (o.error !== undefined && /\block\b/i.test(o.error))
+  ) {
+    return "lock-failed";
+  }
+  if (
+    (o.subStep !== undefined && /\bsummary\b/i.test(o.subStep)) ||
+    (o.stepTitle !== undefined && /\bsummary\b/i.test(o.stepTitle)) ||
+    (o.error !== undefined && /\bsummary\b/i.test(o.error))
+  ) {
+    return "summary-failed";
+  }
+  return "step-error";
+}
+
 /** The workflow-failed state: row, rebase abort, lock release, sentinels. */
-function failState(ctx: RunContext, workflow: string, fid: string) {
+function failState(
+  ctx: RunContext,
+  workflow: string,
+  fid: string,
+  opts: { explicitCause?: FailureCause; nextStep?: string; errorText?: string } = {},
+) {
   const root = repoRoot(ctx.cwd);
   const month = resolveMonth(root, fid, str(ctx.flags.month) || undefined);
   const file = str(ctx.flags.file) || undefined;
@@ -323,24 +377,17 @@ function failState(ctx: RunContext, workflow: string, fid: string) {
 
   // The run's own tree: the feature worktree when there is one, else this checkout.
   // Never the main checkout behind a worktree, where a rebase would be a human's.
+  const checkoutTree = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root;
   const worktree = path.join(root, ".worktrees", fid);
-  const tree = fs.existsSync(worktree)
-    ? worktree
-    : (git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root);
+  const rebaseTree = fs.existsSync(worktree) ? worktree : checkoutTree;
+  const tree =
+    fs.existsSync(worktree) &&
+    path.resolve(status).startsWith(`${path.resolve(worktree)}${path.sep}`)
+      ? worktree
+      : checkoutTree;
   // Abort first: the abort resets the tree, which would drop a row appended to a
   // tracked status.jsonl before it.
-  const rebaseAborted = abortRebase(tree, ctx.log);
-
-  let row: Record<string, unknown> | null = null;
-  let soak = false;
-  if (fs.existsSync(status)) {
-    soak =
-      workflow === "debug" && runOrStepField(readRuns(status), "debug", "debugMode") === "SOAK";
-    row = { type: "workflow-failed", workflow, at: statusTimestamp() };
-    fs.appendFileSync(status, appendLine(row as StatusEvent));
-  } else {
-    ctx.log(`${status} does not exist — no workflow-failed row written`);
-  }
+  const rebaseAborted = abortRebase(rebaseTree, ctx.log);
 
   const lockFile = workflowLockPath(root, month, fid);
   const { removeFailed, ...lock } = releaseLock(lockFile, {
@@ -354,7 +401,11 @@ function failState(ctx: RunContext, workflow: string, fid: string) {
 
   // Each sentinel is cleared where it was created: `.rebase-failed` in the run's
   // tree, `.deferred-blocked` beside status.jsonl.
-  const logDirs = new Set([path.join(tree, logDirRel(month, fid)), path.dirname(status)]);
+  const logDirs = new Set([
+    path.join(rebaseTree, logDirRel(month, fid)),
+    path.join(tree, logDirRel(month, fid)),
+    path.dirname(status),
+  ]);
   const sentinels: Array<{ name: string; path: string }> = [];
   for (const dir of logDirs) {
     for (const name of SENTINELS) {
@@ -364,7 +415,179 @@ function failState(ctx: RunContext, workflow: string, fid: string) {
       fs.rmSync(p, { force: true });
     }
   }
-  return { row, rebaseAborted, lock, sentinels, removeFailed, soak, status };
+
+  const stepNumber = str(ctx.flags.stepNumber) || undefined;
+  const stepTitle = str(ctx.flags.stepTitle) || undefined;
+  const subStep = str(ctx.flags.subStep) || undefined;
+  const cause: FailureCause =
+    opts.explicitCause ??
+    deriveFailureCause({
+      maxExceeded: ctx.flags.maxExceeded === true,
+      rebaseAborted,
+      sentinels,
+      nextStep: opts.nextStep,
+      stepTitle,
+      subStep,
+      error: opts.errorText ?? (str(ctx.flags.error) || undefined),
+      lockHeldBy: lock.heldBy,
+      removeFailed,
+    });
+  const parentSha = headSha(tree) || undefined;
+
+  let row: Record<string, unknown> | null = null;
+  let soak = false;
+  let lastStep: string | undefined;
+  if (fs.existsSync(status)) {
+    const events = readStatusEvents(status);
+    soak =
+      workflow === "debug" && runOrStepField(readRuns(status), "debug", "debugMode") === "SOAK";
+    const startIdx = activeWorkflowStartIndex(events, workflow);
+    if (startIdx >= 0) {
+      const activeRows = events.slice(startIdx).filter((e) => e.workflow === workflow);
+      const lastDone = [...activeRows].reverse().find((e) => e.type === "step-done");
+      if (lastDone && typeof lastDone.step === "string" && lastDone.step.trim() !== "") {
+        lastStep = lastDone.step;
+      }
+    }
+    row = {
+      type: "workflow-failed",
+      workflow,
+      at: statusTimestamp(),
+      ...(parentSha === undefined ? {} : { parentSha }),
+      cause,
+      ...(stepNumber === undefined ? {} : { stepNumber }),
+      ...(stepTitle === undefined ? {} : { stepTitle }),
+      ...(subStep === undefined ? {} : { subStep }),
+      ...(lastStep === undefined ? {} : { lastStep }),
+    };
+    fs.appendFileSync(status, appendLine(row as StatusEvent));
+  } else {
+    ctx.log(`${status} does not exist — no workflow-failed row written`);
+  }
+
+  return {
+    row,
+    rebaseAborted,
+    lock,
+    sentinels,
+    removeFailed,
+    soak,
+    status,
+    tree,
+    month,
+    cause,
+    parentSha,
+    lastStep,
+  };
+}
+
+/** Return the index of the latest in-progress `workflow-started` row for `workflow`, or `-1` when closed or absent. */
+function activeWorkflowStartIndex(events: StatusEvent[], workflow: string): number {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e?.workflow !== workflow) continue;
+    if (e.type === "workflow-done" || e.type === "workflow-failed") return -1;
+    if (e.type === "workflow-started") return i;
+  }
+  return -1;
+}
+
+/** Append a best-effort `ending: "failed"` outcome row to `.bkit/stats.jsonl` under `tree`. */
+function appendFailedOutcome(
+  tree: string,
+  status: string,
+  month: string,
+  fid: string,
+  workflow: string,
+  o: {
+    at: string;
+    parentSha?: string;
+    cause: FailureCause;
+    failedStep?: string;
+  },
+  log: (m: string) => void,
+): boolean {
+  const events = readStatusEvents(status);
+  let priorEnd = events.length;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e?.type === "workflow-failed" && e.workflow === workflow && e.at === o.at) {
+      priorEnd = i;
+      break;
+    }
+  }
+  const priorEvents = events.slice(0, priorEnd);
+  const startIdx = activeWorkflowStartIndex(priorEvents, workflow);
+  const started =
+    startIdx >= 0 ? (priorEvents[startIdx] as StatusEvent & Record<string, unknown>) : undefined;
+  const startAt = started?.at;
+  const startMs = startAt ? Date.parse(startAt) : NaN;
+  const startKnown = Number.isFinite(startMs) ? startMs : undefined;
+  const runRowsOf = startAt === undefined ? [] : runStatusRows(events, workflow, startAt);
+  const endMs = Date.parse(o.at);
+  const parentSha = o.parentSha || headSha(tree);
+  const base = typeof started?.parentSha === "string" ? started.parentSha : "";
+  const lines = parentSha ? runLines(tree, base, parentSha) : null;
+  const ci = ciList(runRowsOf);
+  const plan = ["plan", "build", "ship"].includes(workflow)
+    ? planBlock(tree, month, fid, events)
+    : undefined;
+  const runDeferrals = () =>
+    startKnown === undefined
+      ? []
+      : ledgerRows(path.join(tree, "docs", "deferrals.jsonl"))
+          .map((r) => normalize(r))
+          .filter((r) => byWorkflow(r) === workflow && Number(r.ts) >= startKnown);
+  const closingChat = hostChat(process.env, undefined, log);
+  const ctxSrc = contextSource(process.env, closingChat);
+  const runEndMs = startKnown === undefined ? endMs : Math.max(startKnown, endMs);
+  const runChatFps = runChats(runRowsOf);
+  const runHostList = runHosts(runRowsOf);
+  const context =
+    startKnown === undefined
+      ? undefined
+      : agentContextBlock(startKnown, runEndMs, ctxSrc, runChatFps, log, runHostList);
+  const chatTimestamps =
+    startKnown === undefined
+      ? null
+      : claudeChatTimestamps(startKnown, runEndMs, ctxSrc, runChatFps, log, runHostList);
+  const cleanStep = o.failedStep
+    ?.split(/[\r\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ");
+  const stepPart = cleanStep ? ` at step ${cleanStep}` : "";
+  const shaPart = parentSha ? ` at ${parentSha}` : "";
+  const outcomeRow = {
+    kind: "outcome",
+    by: { workflow, step: `${workflow}-fail` },
+    summary: `Workflow ${workflow} failed (${o.cause})${stepPart}${shaPart}.`,
+    run: { ...(parentSha ? { parentSha } : {}) },
+    time:
+      startKnown === undefined
+        ? null
+        : timeBlock(startKnown, runEndMs, {
+            rows: runRowsOf,
+            chatTimestamps,
+            closeOpenAtMs: runEndMs,
+          }),
+    ending: "failed" as const,
+    cause: o.cause,
+    ...(cleanStep ? { failedStep: cleanStep } : {}),
+    lines,
+    ...(runRowsOf.length > 0
+      ? { steps: stepsBlock(runRowsOf, { chatTimestamps, closeOpenAtMs: runEndMs }) }
+      : {}),
+    ...(ci.length > 0 ? { ci } : {}),
+    ledgers: ledgerCounts(tree, workflow, startKnown),
+    ...(plan === undefined ? {} : { plan }),
+    ...(workflow === "build"
+      ? { build: buildBlock(runRowsOf, planFiles(tree, month, fid), runDeferrals()) }
+      : {}),
+    testsLock: testsLockBlock(runRowsOf),
+    ...(context === undefined ? {} : { context }),
+  };
+  return appendStats(tree, [outcomeRow], log);
 }
 
 /** Exit code: `workflows fail` refused `--next-step` before any write; no other usage error of that verb uses it. */
@@ -557,6 +780,8 @@ async function failVerb(ctx: RunContext): Promise<number> {
   const workflow = workflowName(String(ctx.flags.workflow));
   // An empty value is a placeholder not held yet (the failure came before it was set).
   const fid = str(ctx.flags.fid) || undefined;
+  if (fid !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(fid))
+    throw new CommandError(EXIT.USAGE, `--fid must match /^[a-z0-9][a-z0-9-]*$/ (got: ${fid})`);
   const token = str(ctx.flags.token) || undefined;
   if (token !== undefined && fid === undefined)
     throw new CommandError(EXIT.USAGE, "--token needs --fid");
@@ -564,6 +789,14 @@ async function failVerb(ctx: RunContext): Promise<number> {
   const nextStep = str(ctx.flags.nextStep) || undefined;
   if (nextStep !== undefined && !NEXT_STEP_SHAPE.test(nextStep))
     throw new CommandError(EXIT_NEXT_STEP_REFUSED, "--next-step must be one /bkit-* command line");
+  const rawCause = str(ctx.flags.cause) || undefined;
+  if (rawCause !== undefined && !FAILURE_CAUSES.has(rawCause)) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--cause must be ${FAILURE_CAUSES_LIST.join("|")} (got: ${rawCause})`,
+    );
+  }
+  const explicitCause = rawCause as FailureCause | undefined;
 
   // A refused file is skipped, so the failure below is still recorded and the lock released.
   const { text, refused } = scrubFailureFiles(
@@ -587,8 +820,47 @@ async function failVerb(ctx: RunContext): Promise<number> {
           removeFailed: false,
           soak: false,
           status: undefined,
+          tree: undefined,
+          month: undefined,
+          cause: undefined,
+          parentSha: undefined,
+          lastStep: undefined,
         }
-      : failState(ctx, workflow, fid);
+      : failState(ctx, workflow, fid, {
+          explicitCause,
+          nextStep,
+          errorText: text.error?.replace(/\n+$/, "") ?? (str(ctx.flags.error) || undefined),
+        });
+
+  if (
+    token !== undefined &&
+    fid !== undefined &&
+    state.row !== null &&
+    state.status !== undefined &&
+    state.tree !== undefined &&
+    state.month !== undefined &&
+    state.cause !== undefined
+  ) {
+    const failedStep =
+      (str(ctx.flags.subStep) || undefined) ??
+      (str(ctx.flags.stepTitle) || undefined) ??
+      (str(ctx.flags.stepNumber) || undefined) ??
+      state.lastStep;
+    appendFailedOutcome(
+      state.tree,
+      state.status,
+      state.month,
+      fid,
+      workflow,
+      {
+        at: String(state.row["at"]),
+        parentSha: state.parentSha,
+        cause: state.cause,
+        failedStep,
+      },
+      ctx.log,
+    );
+  }
 
   // Labels: bkit:failed added; a ship whose PR already merged also moves to bkit:merged.
   const pr = str(ctx.flags.pr) || undefined;
@@ -623,10 +895,13 @@ async function failVerb(ctx: RunContext): Promise<number> {
   };
   const failedState = trackerState(transition, undefined, readBkitConfig(repoRoot(ctx.cwd)));
 
-  // The failure comment, when the step is named.
+  // The failure comment, when the step is named with a title (or --post asks for one).
   let comment: string | null = null;
   const stepNumber = str(ctx.flags.stepNumber);
-  if (stepNumber !== undefined) {
+  if (
+    stepNumber !== undefined &&
+    (str(ctx.flags.stepTitle) !== undefined || ctx.flags.post === true)
+  ) {
     // The comment quotes the text read through the scrub's own handle, never the path again.
     // A refused error file is named as skipped, with its reason, so the line is never blank.
     const skipped = refused.find((r) => r.file === str(ctx.flags.errorFile));
@@ -1078,13 +1353,28 @@ async function landFailedRecord(
   }
 }
 
+/** Shared ledger paths excluded from `handover --list-stray`. */
+const SHARED_LEDGER_PATHS: ReadonlySet<string> = new Set([
+  ".bkit/stats.jsonl",
+  ".bkit/friction.jsonl",
+  "docs/deferrals.jsonl",
+  "docs/failures.jsonl",
+  "docs/knowledge.jsonl",
+  "docs/decisions.jsonl",
+]);
+
 /**
  * What `handover --push` would sweep into the abort commit besides the run's own
  * logs: tracked files with changes, and untracked files (each one listed, not its folder).
  */
 function strayPaths(tree: string, logDir: string): { modified: string[]; untracked: string[] } {
   const outside = (out: string | null) =>
-    (out ?? "").split("\0").filter((p) => p !== "" && p !== logDir && !p.startsWith(`${logDir}/`));
+    (out ?? "")
+      .split("\0")
+      .filter(
+        (p) =>
+          p !== "" && p !== logDir && !p.startsWith(`${logDir}/`) && !SHARED_LEDGER_PATHS.has(p),
+      );
   return {
     // Staged and unstaged changes alike, against HEAD.
     modified: outside(git(tree, ["diff", "--name-only", "-z", "--no-renames", "HEAD"])),
@@ -1612,25 +1902,24 @@ export function closeWorkflow(
   const home = os.homedir();
   const closingChat = hostChat(process.env, undefined, log);
   const ctxSource = contextSource(process.env, closingChat);
+  const runEndMs = startKnown === undefined ? endMs : Math.max(startKnown, endMs);
+  const runChatFps = runChats(runRowsOf);
+  const runHostList = runHosts(runRowsOf);
   const context =
     startKnown === undefined
       ? undefined
-      : agentContextBlock(
-          startKnown,
-          endMs,
-          ctxSource,
-          runChats(runRowsOf),
-          log,
-          runHosts(runRowsOf),
-          {
-            rows: runRowsOf,
-            window: readBkitConfig(where.tree).autoCompactWindow,
-            overrideSet: ctxSource.overrideSet ?? false,
-          },
-        );
+      : agentContextBlock(startKnown, runEndMs, ctxSource, runChatFps, log, runHostList, {
+          rows: runRowsOf,
+          window: readBkitConfig(where.tree).autoCompactWindow,
+          overrideSet: ctxSource.overrideSet ?? false,
+        });
   for (const u of undeliveredCompactionAdvice(runRowsOf)) {
     log(`compaction advice: undelivered recommendation from step ${u.step} for chat ${u.session}`);
   }
+  const chatTimestamps =
+    startKnown === undefined
+      ? null
+      : claudeChatTimestamps(startKnown, runEndMs, ctxSource, runChatFps, log, runHostList);
   const issue = issueIdOf(o.fid, "github");
   const models =
     startKnown === undefined
@@ -1652,11 +1941,14 @@ export function closeWorkflow(
     by,
     summary: `Workflow ${workflow} close ended ${ending} at ${parentSha}${o.prNumber === undefined ? "" : ` (PR ${o.prNumber})`}.`,
     run: { parentSha, ...(o.prNumber === undefined ? {} : { pr: o.prNumber }) },
-    time: startKnown === undefined ? null : timeBlock(startKnown, Math.max(startKnown, endMs)),
+    time:
+      startKnown === undefined
+        ? null
+        : timeBlock(startKnown, runEndMs, { rows: runRowsOf, chatTimestamps }),
     ending,
     ...(o.publish === undefined ? {} : { publish: o.publish }),
     lines,
-    ...(runRowsOf.length > 0 ? { steps: stepsBlock(runRowsOf) } : {}),
+    ...(runRowsOf.length > 0 ? { steps: stepsBlock(runRowsOf, { chatTimestamps }) } : {}),
     ...(ci.length > 0 ? { ci } : {}),
     ledgers: ledgerCounts(where.tree, workflow, startKnown),
     ...(plan === undefined ? {} : { plan }),
@@ -1671,6 +1963,7 @@ export function closeWorkflow(
           ),
         }
       : {}),
+    testsLock: testsLockBlock(runRowsOf),
     ...(context === undefined ? {} : { context }),
     ...(models === undefined ? {} : { models }),
     ...(cov ? { ship: { coverage: cov } } : {}),
@@ -2880,6 +3173,11 @@ export const workflowsCommand: CommandSpec = {
           name: "issue",
           type: "string",
           help: "with --post: the issue id when there is no --fid yet",
+        },
+        {
+          name: "cause",
+          type: "string",
+          help: `closed-list failure cause (${FAILURE_CAUSES_LIST.join("|")}); derived from failure signals when omitted`,
         },
         SESSION_DIR_FLAG,
       ],

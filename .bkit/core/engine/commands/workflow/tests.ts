@@ -92,9 +92,12 @@ import {
   publishTargetProblem,
   resolveLoadBudgetS,
   resolvePreservingLeaf,
+  resolveSpanTestMs,
+  appendTestSpan,
   runGateUnderLock,
   runTestFile,
   runToLog,
+  testsLockStatus,
   waitForRoom,
   type InventoryReport,
   type JunitCase,
@@ -558,6 +561,10 @@ function appendTestRun(
     failedTests?: string[];
     failedTestsTruncated?: true;
     localEvidence?: LocalEvidenceRef;
+    startedAt?: string;
+    durationMs?: number;
+    lockWaitMs?: number;
+    slots?: number | null;
   },
   displayArg = file,
 ): Record<string, unknown> {
@@ -581,6 +588,10 @@ function appendTestRun(
     ...(r.failedTests === undefined ? {} : { failedTests: r.failedTests }),
     ...(r.failedTestsTruncated === undefined ? {} : { failedTestsTruncated: true }),
     ...(r.localEvidence === undefined ? {} : { localEvidence: r.localEvidence }),
+    ...(r.startedAt === undefined ? {} : { startedAt: r.startedAt }),
+    ...(r.durationMs === undefined ? {} : { durationMs: r.durationMs }),
+    ...(r.lockWaitMs === undefined ? {} : { lockWaitMs: r.lockWaitMs }),
+    ...(r.slots === undefined ? {} : { slots: r.slots }),
     ...r.evidence,
   };
   const problem = testRunProblem(row);
@@ -3333,6 +3344,30 @@ export const testsCommand: CommandSpec = {
           const lockExit = lock.run?.lock ?? "gate";
           const lockWait = lockExit === "lock-wait";
           const lockHolder = lockWait ? (lock.run?.status?.holder ?? null) : null;
+          const spanLockWaitMs = lock.run?.lockWaitMs ?? 0;
+          const spanTestMs = resolveSpanTestMs(
+            lock.run?.status,
+            lock.run?.durationMs ?? 0,
+            spanLockWaitMs,
+            lockWait,
+          );
+          const spanSlots = lock.run?.slots ?? null;
+          const writeSpan = () => {
+            if (lock.run === undefined || lock.run.status?.outcome === "load-high") return;
+            appendTestSpan(top, {
+              file: status,
+              workflow,
+              fid,
+              step: step ?? "tests-run",
+              startedAt: lock.run.startedAt,
+              endedAt: lock.run.endedAt,
+              testMs: spanTestMs,
+              lockWaitMs: spanLockWaitMs,
+              outcome:
+                testsLockStatus(lock.run.status)?.outcome ?? (lockWait ? "gave-up" : "acquired"),
+              slots: spanSlots,
+            });
+          };
           const lines =
             lockExit === "gate"
               ? Number(tailRaw) > 0
@@ -3343,6 +3378,11 @@ export const testsCommand: CommandSpec = {
                 : logText.split(/\r?\n/).filter((line) => line.startsWith("[machine-lock]"));
           for (const line of lines) ctx.log(line);
           if (lockWait) {
+            if (status !== undefined) {
+              withStatusAppendLock(top, status, () => writeSpan(), statusArg);
+            } else {
+              writeSpan();
+            }
             ctx.emit({
               source: "local",
               verdict: null,
@@ -3605,7 +3645,7 @@ export const testsCommand: CommandSpec = {
                         }
                       }
                     }
-                    return appendTestRun(
+                    const appended = appendTestRun(
                       top,
                       status,
                       {
@@ -3623,12 +3663,23 @@ export const testsCommand: CommandSpec = {
                         tested,
                         ...failedFields,
                         localEvidence,
+                        ...(lock.run === undefined
+                          ? {}
+                          : {
+                              startedAt: lock.run.startedAt,
+                              durationMs: spanTestMs,
+                              lockWaitMs: spanLockWaitMs,
+                              slots: spanSlots,
+                            }),
                       },
                       statusArg,
                     );
+                    writeSpan();
+                    return appended;
                   },
                   statusArg,
                 );
+          if (status === undefined) writeSpan();
 
           // Publish compatibility views only after private sealing and formal row publication complete.
           if (logPublishFailed === null) {
@@ -3938,6 +3989,19 @@ export const testsCommand: CommandSpec = {
             const ran = runTestFile(top, file, runLog, { budgetS: remainingWaitS, note: ctx.log });
             remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
             const { exitCode, cases } = ran;
+            if (ran.lockStatus?.outcome !== "load-high") {
+              appendTestSpan(top, {
+                file: status,
+                workflow,
+                step: "tests-red",
+                startedAt: ran.startedAt,
+                endedAt: ran.endedAt,
+                testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+                lockWaitMs: ran.lockWaitMs,
+                outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+                slots: ran.slots,
+              });
+            }
             outputs.push({
               title: `Runner output — \`${file}\``,
               text: fs.readFileSync(runLog, "utf-8"),
@@ -4179,6 +4243,19 @@ export const testsCommand: CommandSpec = {
           const runLog = path.join(dir, "output.log");
           const ran = runTestFile(top, test, runLog, { budgetS: remainingWaitS, note: ctx.log });
           remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+          if (ran.lockStatus?.outcome !== "load-high") {
+            appendTestSpan(top, {
+              file: statusPath,
+              workflow,
+              step: "tests-green",
+              startedAt: ran.startedAt,
+              endedAt: ran.endedAt,
+              testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+              lockWaitMs: ran.lockWaitMs,
+              outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+              slots: ran.slots,
+            });
+          }
           const tail = tailLines(runLog, DEFAULT_TAIL).join("\n");
           fs.rmSync(dir, { recursive: true, force: true });
           if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {

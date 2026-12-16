@@ -43,7 +43,10 @@ import {
   reportFailures,
   resolveLoadBudgetS,
   resolvePreservingLeaf,
+  resolveSpanTestMs,
+  appendTestSpan,
   runTestFile,
+  testsLockStatus,
   type CapturedReportEntry,
   type JunitCase,
   type LocalGateManifest,
@@ -711,6 +714,14 @@ function diagnoseFailures(
     path.join(diagParent, outbox !== null ? "diag-" : `${path.basename(gateLog)}.diagnostic-`),
   );
 
+  const diagSpans: Array<{
+    startedAt: string;
+    endedAt: string;
+    testMs: number;
+    lockWaitMs: number;
+    outcome: string;
+    slots: number | null;
+  }> = [];
   let remainingWaitS = initialRemainingWaitS;
   for (const [index, file] of files.entries()) {
     const sameCase = (original: JunitCase, candidate: JunitCase) =>
@@ -721,6 +732,16 @@ function diagnoseFailures(
     const output = path.join(dir, `${index}.log`);
     const ran = runTestFile(top, file, output, { budgetS: remainingWaitS, note: warn });
     remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+    if (ran.lockStatus?.outcome !== "load-high") {
+      diagSpans.push({
+        startedAt: ran.startedAt,
+        endedAt: ran.endedAt,
+        testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+        lockWaitMs: ran.lockWaitMs,
+        outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+        slots: ran.slots,
+      });
+    }
     const lock = classifyLockOutcome(ran.exitCode, ran.lockStatus);
     const cases = ran.cases;
     const claimed = new Set<JunitCase>();
@@ -782,6 +803,18 @@ function diagnoseFailures(
   fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(diagnostic, null, 2) + "\n", {
     mode: 0o600,
   });
+  for (const span of diagSpans) {
+    appendTestSpan(top, {
+      file: statusPath,
+      step: "tests-base",
+      startedAt: span.startedAt,
+      endedAt: span.endedAt,
+      testMs: span.testMs,
+      lockWaitMs: span.lockWaitMs,
+      outcome: span.outcome,
+      slots: span.slots,
+    });
+  }
   return {
     diagnostic,
     evidenceId:
@@ -1028,6 +1061,18 @@ export const testsBaseVerb: VerbSpec = {
           note: ctx.log,
         });
         remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+        if (ran.lockStatus?.outcome !== "load-high") {
+          appendTestSpan(top, {
+            file: statusPath,
+            step: "tests-base",
+            startedAt: ran.startedAt,
+            endedAt: ran.endedAt,
+            testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+            lockWaitMs: ran.lockWaitMs,
+            outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+            slots: ran.slots,
+          });
+        }
         if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {
           const holder =
             ran.lockStatus?.outcome === "load-high" && ran.lockStatus.holder

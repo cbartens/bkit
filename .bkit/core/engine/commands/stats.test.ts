@@ -324,6 +324,127 @@ describe("bkit stats", () => {
     expect(md).toContain("> - Generated — do not edit. `bkit stats` rewrites this file.");
   });
 
+  it("renders Failed runs rate and cause table in .bkit/stats.md", () => {
+    fs.writeFileSync(
+      path.join(root, ".bkit", "stats.jsonl"),
+      [
+        row(1_700_000_100_001, "outcome", {
+          schema: 3,
+          summary: "Workflow build close ended done.",
+          run: { parentSha: "a".repeat(40) },
+          time: { start: 1_700_000_000_000, end: 1_700_000_100_000, totalMinutes: 25 },
+          ending: "done",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        row(1_700_000_200_001, "outcome", {
+          schema: 3,
+          summary: "Workflow build failed (max-attempts) #1.",
+          run: { parentSha: "b".repeat(40) },
+          time: { start: 1_700_000_150_000, end: 1_700_000_200_000, totalMinutes: 2 },
+          ending: "failed",
+          cause: "max-attempts",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        row(1_700_000_300_001, "outcome", {
+          schema: 3,
+          summary: "Workflow build failed (max-attempts) #2.",
+          run: { parentSha: "b".repeat(40) },
+          time: { start: 1_700_000_250_000, end: 1_700_000_300_000, totalMinutes: 3 },
+          ending: "failed",
+          cause: "max-attempts",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        row(1_700_000_400_001, "outcome", {
+          schema: 3,
+          summary: "Workflow ship failed (ci-failed).",
+          by: { workflow: "ship", step: "ship-fail" },
+          run: { parentSha: "c".repeat(40) },
+          time: { start: 1_700_000_350_000, end: 1_700_000_400_000, totalMinutes: 4 },
+          ending: "failed",
+          cause: "ci-failed",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        row(1_700_000_500_001, "outcome", {
+          schema: 3,
+          summary: "Direct chat failed (step-error).",
+          by: { workflow: "utility", step: "manual" },
+          run: { parentSha: "d".repeat(40) },
+          time: { start: 1_700_000_450_000, end: 1_700_000_500_000, totalMinutes: 1 },
+          ending: "failed",
+          cause: "step-error",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const md = buildRepoStats(root);
+    const [, workflow, chats] = md.split(/^## (?:Workflow runs|Direct chats \(`utility`\))$/m);
+
+    expect(workflow).toContain("### Failed runs");
+    expect(workflow).toContain("75.0%");
+    expect(workflow).toContain("| Cause | Failed runs |");
+    expect(workflow).toContain("| max-attempts | 2 |");
+    expect(workflow).toContain("| ci-failed | 1 |");
+    expect(workflow!.indexOf("| max-attempts | 2 |")).toBeLessThan(
+      workflow!.indexOf("| ci-failed | 1 |"),
+    );
+    expect(workflow).not.toContain("step-error");
+    expect(workflow).toContain("| 1 | 25.0 | 25.0 | 25 | 25 |");
+
+    expect(chats).toContain("### Failed runs");
+    expect(chats).toContain("| Cause | Failed runs |");
+    expect(chats).toContain("| step-error | 1 |");
+  });
+
+  it("renders Build time split medians/p90s and Tests lock concurrency advice in .bkit/stats.md", () => {
+    const T0 = 1_700_000_000_000;
+    const MIN = 60_000;
+    fs.writeFileSync(
+      path.join(root, ".bkit", "stats.jsonl"),
+      [
+        row(T0 + 20 * MIN, "outcome", {
+          schema: 3,
+          summary: "Build run #1 with five-way split.",
+          run: { parentSha: "1".repeat(40) },
+          time: {
+            start: T0,
+            end: T0 + 20 * MIN,
+            totalMinutes: 20,
+            split: { agentWork: 10, tests: 5, lockWait: 1, ownerWait: 2, idle: 2 },
+            activeSpans: [[T0, T0 + 20 * MIN]],
+          },
+          ending: "done",
+          testsLock: { slots: 2, heldMinutes: 5, waitMinutes: 1, giveUps: 0 },
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        row(T0 + 50 * MIN, "outcome", {
+          schema: 3,
+          summary: "Build run #2 with unmeasured idle.",
+          run: { parentSha: "2".repeat(40) },
+          time: {
+            start: T0 + 30 * MIN,
+            end: T0 + 50 * MIN,
+            totalMinutes: 20,
+            split: { agentWork: 14, tests: 4, lockWait: 2, ownerWait: 0, idle: null },
+            activeSpans: [[T0 + 30 * MIN, T0 + 50 * MIN]],
+          },
+          ending: "done",
+          testsLock: { slots: 2, heldMinutes: 4, waitMinutes: 2, giveUps: 1 },
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const md = buildRepoStats(root);
+    const [, workflow] = md.split(/^## (?:Workflow runs|Direct chats \(`utility`\))$/m);
+
+    expect(workflow).toContain("### Build time split");
+    expect(workflow).toContain("| Kind | Median (min) | p90 (min) |");
+    expect(workflow).toContain("Idle measured on 1 of 2 split build runs");
+    expect(workflow).toContain("### Tests lock & concurrency");
+    expect(workflow).toMatch(/queueing starts at about/i);
+  });
+
   it("renderStatsMarkdown prints advised, unadvised, and unreadable compaction counts together and omits section when runs is zero", () => {
     const emptyFile = path.join(root, ".bkit", "stats-empty.jsonl");
     fs.writeFileSync(

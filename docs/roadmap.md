@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-16T09:17:59Z)_
 _(refreshed 2026-12-16T08:06:23Z)_
 _(refreshed 2026-12-15T17:55:57Z)_
 _(refreshed 2026-12-15T18:36:37Z)_
@@ -133,6 +134,7 @@ _(refreshed 2026-12-15T09:40:05Z)_
 | 918-ad-hoc-agent | 918-ad-hoc-agent | 1794476513474 |
 | 919-worktree-setup-tries | 919-worktree-setup-tries | 1794997902102 |
 | 947-compaction-agents-skip | Feature 947-compaction-agents-skip reached BUILT after build close. | 1796203718464 |
+| 952-stats-split-build | Feature 952-stats-split-build reached BUILT after build close. | 1797412679748 |
 | 958-agents-orchestrator-write | 958-agents-orchestrator-write | 1795096572680 |
 | 985-install-settings-merge | 985-install-settings-merge | 1795102946893 |
 | 992-ledger-commands-six | 992-ledger-commands-six | 1794952547396 |

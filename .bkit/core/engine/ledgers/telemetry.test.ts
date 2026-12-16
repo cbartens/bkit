@@ -9,6 +9,7 @@ import {
   ANY_WRITER,
   APPEND_LEDGERS,
   DEFERRAL_REASONS,
+  FAILURE_CAUSES,
   FEATURE_STATUSES,
   KIND_WRITERS,
   MAX_ROWS_BEFORE_ROLLUP,
@@ -3657,6 +3658,384 @@ describe("decision rows: decided provenance", () => {
     // Legacy rows written before `decided` existed still validate, whoever wrote them.
     expect(validate(decisionEvent("legacy")).ok).toBe(true);
     expect(validate(decisionEvent("legacy", { by: subagent })).ok).toBe(true);
+  });
+});
+
+describe("failed outcome rows", () => {
+  it("validates failed outcome cause against FAILURE_CAUSES", () => {
+    const expectedCauses = [
+      "max-attempts",
+      "rebase-conflict",
+      "deferred-blocked",
+      "ci-failed",
+      "lock-failed",
+      "summary-failed",
+      "step-error",
+    ];
+    expect(OUTCOME_ENDINGS.has("failed")).toBe(true);
+    expect([...FAILURE_CAUSES].sort()).toEqual([...expectedCauses].sort());
+
+    for (const cause of expectedCauses) {
+      expect(
+        validate(
+          outcomeEvent({
+            ending: "failed",
+            cause,
+            failedStep: "build-verify",
+            summary: `Workflow build failed (${cause}) at step build-verify.`,
+          }),
+        ),
+        cause,
+      ).toEqual({ ok: true });
+    }
+
+    expect(
+      validate(
+        outcomeEvent({
+          ending: "failed",
+          cause: "step-error",
+          summary: "Workflow build failed (step-error).",
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    expect(validate(outcomeEvent({ ending: "failed" })).ok).toBe(false);
+    expect(validate(outcomeEvent({ ending: "failed", cause: "not-a-cause" })).ok).toBe(false);
+    expect(
+      validate(outcomeEvent({ ending: "failed", cause: "step-error", failedStep: "" })).ok,
+    ).toBe(false);
+    expect(
+      validate(outcomeEvent({ ending: "failed", cause: "step-error", failedStep: "   " })).ok,
+    ).toBe(false);
+    expect(validate(outcomeEvent({ ending: "done", cause: "step-error" })).ok).toBe(false);
+    expect(validate(outcomeEvent({ ending: "done", failedStep: "build-verify" })).ok).toBe(false);
+    expect(validate(outcomeEvent({ ending: "close-failed", cause: "ci-failed" })).ok).toBe(false);
+  });
+
+  it("keys failed outcome identity on time.start without changing done restatement", () => {
+    const sha = "a".repeat(40);
+    const failA = outcomeEvent({
+      ts: 1_700_000_060_000,
+      run: { parentSha: sha },
+      time: { start: 1_700_000_000_000, end: 1_700_000_060_000, totalMinutes: 1 },
+      ending: "failed",
+      cause: "step-error",
+      summary: "Workflow build failed (step-error) on first attempt.",
+    });
+    const failB = outcomeEvent({
+      ts: 1_700_000_660_000,
+      run: { parentSha: sha },
+      time: { start: 1_700_000_600_000, end: 1_700_000_660_000, totalMinutes: 1 },
+      ending: "failed",
+      cause: "max-attempts",
+      summary: "Workflow build failed (max-attempts) on second attempt.",
+    });
+    const failNoTime = outcomeEvent({
+      ts: 1_700_000_900_000,
+      run: { parentSha: sha },
+      time: null,
+      ending: "failed",
+      cause: "lock-failed",
+      summary: "Workflow build failed (lock-failed) with no start time.",
+    });
+
+    expect(identity(failA)).toBe(`outcome ${failA.repo} build failed:1700000000000`);
+    expect(identity(failB)).toBe(`outcome ${failB.repo} build failed:1700000600000`);
+    expect(identity(failNoTime)).toBe(`outcome ${failNoTime.repo} build failed:${sha}`);
+    expect(fold([failA, failB, failNoTime]).size).toBe(3);
+
+    const done = outcomeEvent({
+      ts: 1_700_001_000_000,
+      run: { parentSha: sha },
+      ending: "done",
+      summary: `Workflow build close ended done at ${sha}.`,
+    });
+    const closeFailed = outcomeEvent({
+      ts: 1_700_001_100_000,
+      run: { parentSha: sha },
+      ending: "close-failed",
+      summary: `Workflow build close restated as close-failed at ${sha}.`,
+    });
+    expect(identity(done)).toBe(`outcome ${done.repo} build ${sha}`);
+    expect(identity(closeFailed)).toBe(identity(done));
+    const foldedDone = fold([done, closeFailed]);
+    expect(foldedDone.size).toBe(1);
+    expect([...foldedDone.values()][0]).toMatchObject({ ending: "close-failed" });
+  });
+
+  it("workflowTelemetry excludes failed outcome rows from close baseline and current close row", () => {
+    const done1 = outcomeEvent({
+      ts: 1_700_000_100_000,
+      run: { parentSha: "1".repeat(40) },
+      time: timeOf(30),
+      ending: "done",
+    });
+    const done2 = outcomeEvent({
+      ts: 1_700_000_200_000,
+      run: { parentSha: "2".repeat(40) },
+      time: timeOf(30),
+      ending: "done",
+    });
+    const done3 = outcomeEvent({
+      ts: 1_700_000_300_000,
+      run: { parentSha: "3".repeat(40) },
+      time: timeOf(30),
+      ending: "done",
+    });
+    const failedEarly = outcomeEvent({
+      ts: 1_700_000_350_000,
+      run: { parentSha: "4".repeat(40) },
+      time: { start: 1_700_000_340_000, end: 1_700_000_350_000, totalMinutes: 1 },
+      ending: "failed",
+      cause: "step-error",
+      summary: "Workflow build failed (step-error) early.",
+    });
+    const currentDone = outcomeEvent({
+      ts: 1_700_000_400_000,
+      run: { parentSha: "5".repeat(40) },
+      time: timeOf(40),
+      ending: "done",
+    });
+    const failedNewer = outcomeEvent({
+      ts: 1_700_000_500_000,
+      run: { parentSha: "5".repeat(40) },
+      time: { start: 1_700_000_450_000, end: 1_700_000_500_000, totalMinutes: 5 },
+      ending: "failed",
+      cause: "max-attempts",
+      summary: "Workflow build failed (max-attempts) after close.",
+    });
+
+    const rows = [done1, done2, done3, failedEarly, currentDone, failedNewer];
+    const summary = workflowTelemetry(
+      {
+        state: fold(rows),
+        rowCount: rows.length,
+        malformedLineCount: 0,
+        versionCounts: { "6.3.0": rows.length },
+        maxRowsWarning: false,
+      },
+      "build",
+    );
+    const timeLine = summary.lines.find((line) => line.startsWith("| time.totalMinutes |"));
+    expect(timeLine).toBeDefined();
+    expect(timeLine).toContain("| 40 (");
+    expect(timeLine).toContain("| 30 (");
+    expect(timeLine).not.toContain("| 5 (");
+  });
+
+  it("enforces time.split, activeSpans and steps.split totals against totalMinutes and accepts idle null", () => {
+    const start = 1_700_000_000_000;
+    const min = 60_000;
+    const end = start + 20 * min;
+
+    const validMeasured = outcomeEvent({
+      summary: "Build run with valid five-way split and activeSpans.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [
+          [start, start + 10 * min],
+          [start + 14 * min, start + 18 * min],
+        ],
+      },
+      steps: {
+        total: {
+          n: 2,
+          totalMinutes: 20,
+          split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 4, tests: 4, lockWait: 2, ownerWait: 0, idle: 0 },
+          },
+          "build-decision": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 4, tests: 0, lockWait: 0, ownerWait: 4, idle: 2 },
+          },
+        },
+      },
+      testsLock: { slots: 2, heldMinutes: 4, waitMinutes: 2, giveUps: 0 },
+    });
+    expect(validate(validMeasured)).toEqual({ ok: true });
+
+    // idle: null is valid when transcripts are unmeasured, and testsLock.slots may be null.
+    const validNullIdle = outcomeEvent({
+      summary: "Build run with unmeasured idle null and null lock slots.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 10, tests: 4, lockWait: 2, ownerWait: 4, idle: null },
+        activeSpans: [
+          [start, start + 12 * min],
+          [start + 16 * min, start + 20 * min],
+        ],
+      },
+      steps: {
+        total: {
+          n: 1,
+          totalMinutes: 20,
+          split: { agentWork: 10, tests: 4, lockWait: 2, ownerWait: 4, idle: null },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 20,
+            split: { agentWork: 10, tests: 4, lockWait: 2, ownerWait: 4, idle: null },
+          },
+        },
+      },
+      testsLock: { slots: null, heldMinutes: 4, waitMinutes: 2, giveUps: 1 },
+    });
+    expect(validate(validNullIdle)).toEqual({ ok: true });
+
+    // Mismatched time.split sum (> 0.5 min off totalMinutes) is rejected.
+    const badTimeSplit = outcomeEvent({
+      summary: "Build run with mismatched time.split.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 5, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+      },
+    });
+    expect(validate(badTimeSplit).ok).toBe(false);
+    expect(totalsProblem({ ...badTimeSplit })).toBeDefined();
+
+    // Unsorted / overlapping / out-of-bounds / wrong-sum activeSpans are rejected.
+    const badActiveSum = outcomeEvent({
+      summary: "Build run with activeSpans duration mismatch.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [[start, start + 5 * min]],
+      },
+    });
+    expect(validate(badActiveSum).ok).toBe(false);
+
+    const overlappingActiveSpans = outcomeEvent({
+      summary: "Build run with overlapping activeSpans.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [
+          [start, start + 10 * min],
+          [start + 8 * min, start + 14 * min],
+        ],
+      },
+    });
+    expect(validate(overlappingActiveSpans).ok).toBe(false);
+
+    const outOfBoundsActiveSpans = outcomeEvent({
+      summary: "Build run with out-of-bounds activeSpans.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [[start - min, start + 13 * min]],
+      },
+    });
+    expect(validate(outOfBoundsActiveSpans).ok).toBe(false);
+
+    // Mismatched steps.byStep[*].split sum is rejected.
+    const badStepSplit = outcomeEvent({
+      summary: "Build run with mismatched step split.",
+      time: { start, end, totalMinutes: 20 },
+      steps: {
+        total: {
+          n: 1,
+          totalMinutes: 20,
+          split: { agentWork: 10, tests: 0, lockWait: 0, ownerWait: 0, idle: 0 },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 20,
+            split: { agentWork: 10, tests: 0, lockWait: 0, ownerWait: 0, idle: 0 },
+          },
+        },
+      },
+    });
+    expect(validate(badStepSplit).ok).toBe(false);
+
+    // Mismatched steps.total.split vs sum of byStep[*].split is rejected.
+    const badTotalStepSplit = outcomeEvent({
+      summary: "Build run with mismatched steps.total.split.",
+      time: { start, end, totalMinutes: 20 },
+      steps: {
+        total: {
+          n: 2,
+          totalMinutes: 20,
+          split: { agentWork: 15, tests: 5, lockWait: 0, ownerWait: 0, idle: 0 },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 8, tests: 2, lockWait: 0, ownerWait: 0, idle: 0 },
+          },
+          "build-verify": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 10, tests: 0, lockWait: 0, ownerWait: 0, idle: 0 },
+          },
+        },
+      },
+    });
+    expect(validate(badTotalStepSplit).ok).toBe(false);
+
+    // Invalid testsLock fields are rejected.
+    const badTestsLock = outcomeEvent({
+      summary: "Build run with negative testsLock waitMinutes.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: 2, heldMinutes: 4, waitMinutes: -1, giveUps: 0 },
+    });
+    expect(validate(badTestsLock).ok).toBe(false);
+  });
+
+  it("validate rejects outcome testsLock.slots equal to 0", () => {
+    const start = 1_700_000_000_000;
+    const end = start + 20 * 60_000;
+
+    const zeroSlots = outcomeEvent({
+      summary: "Build run with zero testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: 0, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    const zeroResult = validate(zeroSlots);
+    expect(zeroResult.ok).toBe(false);
+    expect(zeroResult.reason).toMatch(/testsLock\.slots/i);
+
+    const negativeSlots = outcomeEvent({
+      summary: "Build run with negative testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: -1, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    expect(validate(negativeSlots).ok).toBe(false);
+
+    const positiveSlots = outcomeEvent({
+      summary: "Build run with positive testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: 1, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    expect(validate(positiveSlots)).toEqual({ ok: true });
+
+    const nullSlots = outcomeEvent({
+      summary: "Build run with null testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: null, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    expect(validate(nullSlots)).toEqual({ ok: true });
   });
 });
 

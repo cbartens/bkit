@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -7,12 +8,14 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { LOCK_STATUS_FILE_ENV } from "../lib";
 import {
+  appendTestSpan,
   BKIT_LOAD_CHECKED,
   caseLabel,
   logEnv,
   parseJunit,
   reportFailures,
   resolveLoadBudgetS,
+  resolveSpanTestMs,
   runGateUnderLock,
   runTestFile,
   underTestsLock,
@@ -223,7 +226,312 @@ describe("underTestsLock", () => {
     });
     expect(run).toMatchObject({ exitCode: null, lock: "could-not-run" });
     expect(fs.existsSync(seen[0]!)).toBe(false);
-    expect(underTestsLock(() => 0)).toEqual({ exitCode: 0, lock: "gate", status: null });
+    expect(underTestsLock(() => 0)).toMatchObject({
+      exitCode: 0,
+      lock: "gate",
+      status: null,
+      lockWaitMs: 0,
+      slots: null,
+    });
+  });
+
+  it("appendTestSpan is a silent no-op when no IN_PROGRESS workflow run exists", () => {
+    const dir = tmp();
+    const statusDir = path.join(dir, "docs", "plans", "202612", "logs", "952-done");
+    fs.mkdirSync(statusDir, { recursive: true });
+    const statusFile = path.join(statusDir, "status.jsonl");
+    const completedRows =
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T10:00:00.000Z",
+        }),
+        JSON.stringify({
+          type: "workflow-done",
+          workflow: "build",
+          at: "2026-12-15T10:05:00.000Z",
+        }),
+      ].join("\n") + "\n";
+    fs.writeFileSync(statusFile, completedRows);
+
+    // No IN_PROGRESS run exists in `dir` -> silent no-op.
+    const implicit = appendTestSpan(dir, {
+      step: "tests-changed",
+      startedAt: "2026-12-15T10:06:00.000Z",
+      endedAt: "2026-12-15T10:06:05.000Z",
+      testMs: 4000,
+      lockWaitMs: 1000,
+      outcome: "acquired",
+      slots: 1,
+    });
+    expect(implicit).toBeNull();
+    expect(fs.readFileSync(statusFile, "utf-8")).toBe(completedRows);
+
+    // Explicit file + workflow writes a test-span row unconditionally.
+    const explicitFile = path.join(dir, "explicit-status.jsonl");
+    fs.writeFileSync(explicitFile, "");
+    const written = appendTestSpan(dir, {
+      file: explicitFile,
+      workflow: "build",
+      step: "gate",
+      startedAt: "2026-12-15T10:06:00.000Z",
+      endedAt: "2026-12-15T10:06:05.000Z",
+      testMs: 4000,
+      lockWaitMs: 1000,
+      outcome: "acquired",
+      slots: 2,
+    });
+    expect(written).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "gate",
+      startedAt: "2026-12-15T10:06:00.000Z",
+      endedAt: "2026-12-15T10:06:05.000Z",
+      testMs: 4000,
+      lockWaitMs: 1000,
+      outcome: "acquired",
+      slots: 2,
+    });
+    const rows = fs
+      .readFileSync(explicitFile, "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ type: "test-span", workflow: "build", step: "gate" });
+
+    // underTestsLock captures timing fields both with a 6-line status file and for lockless callers.
+    const locked = underTestsLock((lockEnv) => {
+      fs.writeFileSync(
+        lockEnv[LOCK_STATUS_FILE_ENV]!,
+        "lock=tests\noutcome=acquired\nholder=\nwait_ms=120\nheld_ms=450\nslots=2\n",
+      );
+      return 0;
+    });
+    expect(locked).toMatchObject({
+      exitCode: 0,
+      lock: "gate",
+      lockWaitMs: 120,
+      slots: 2,
+    });
+    expect(typeof locked.startedAt).toBe("string");
+    expect(typeof locked.endedAt).toBe("string");
+    expect(locked.durationMs).toBeGreaterThanOrEqual(0);
+
+    const lockless = underTestsLock(() => 0);
+    expect(lockless).toMatchObject({
+      exitCode: 0,
+      lock: "gate",
+      status: null,
+      lockWaitMs: 0,
+      slots: null,
+    });
+    expect(typeof lockless.startedAt).toBe("string");
+    expect(typeof lockless.endedAt).toBe("string");
+    expect(lockless.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("appendTestSpan refuses leaf symlinks and out-of-checkout paths without creating or modifying targets", () => {
+    const root = fs.realpathSync(tmp());
+    const cwd = path.join(root, "repo");
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+
+    const baseSpan = {
+      workflow: "build",
+      step: "tests-red",
+      startedAt: "2026-12-15T10:00:00.000Z",
+      endedAt: "2026-12-15T10:00:05.000Z",
+      testMs: 5000,
+      lockWaitMs: 0,
+      outcome: "passed",
+      slots: 1,
+    };
+
+    const outsideExisting = path.join(outside, "existing.jsonl");
+    fs.writeFileSync(outsideExisting, "sentinel\n");
+    fs.symlinkSync(outsideExisting, path.join(cwd, "existing-link.jsonl"));
+    expect(appendTestSpan(cwd, { ...baseSpan, file: "existing-link.jsonl" })).toBeNull();
+    expect(fs.readFileSync(outsideExisting, "utf-8")).toBe("sentinel\n");
+
+    const outsideMissing = path.join(outside, "dangling-target.jsonl");
+    fs.symlinkSync(outsideMissing, path.join(cwd, "dangling-link.jsonl"));
+    expect(appendTestSpan(cwd, { ...baseSpan, file: "dangling-link.jsonl" })).toBeNull();
+    expect(fs.existsSync(outsideMissing)).toBe(false);
+
+    const outsideNestedDir = path.join(outside, "nested");
+    expect(appendTestSpan(cwd, { ...baseSpan, file: "../outside/nested/escape.jsonl" })).toBeNull();
+    expect(fs.existsSync(outsideNestedDir)).toBe(false);
+
+    fs.symlinkSync(outside, path.join(cwd, "dir-link"));
+    const viaDirNested = path.join(outside, "via-dir");
+    expect(appendTestSpan(cwd, { ...baseSpan, file: "dir-link/via-dir/escape.jsonl" })).toBeNull();
+    expect(fs.existsSync(viaDirNested)).toBe(false);
+  });
+
+  it("resolveSpanTestMs zeroes gave-up and refused runs and preserves heldMs or lock-free duration", () => {
+    expect(
+      resolveSpanTestMs(
+        { lock: "tests", outcome: "gave-up", holder: "other", waitMs: 3200, slots: 2 },
+        3250,
+        3200,
+      ),
+    ).toBe(0);
+    expect(resolveSpanTestMs({ lock: "tests", outcome: "refused", holder: "" }, 45, 0)).toBe(0);
+    expect(
+      resolveSpanTestMs(
+        { lock: "tests", outcome: "acquired", holder: "", waitMs: 1400, heldMs: 250, slots: 2 },
+        1700,
+        1400,
+      ),
+    ).toBe(250);
+    expect(
+      resolveSpanTestMs({ lock: "tests", outcome: "acquired", holder: "", waitMs: 400 }, 950, 400),
+    ).toBe(550);
+    expect(resolveSpanTestMs(null, 620, 0)).toBe(620);
+    expect(resolveSpanTestMs(null, 620, 0, true)).toBe(0);
+  });
+
+  it("appendTestSpan records test-span when called from a git checkout subdirectory while still refusing escapes outside the checkout root", () => {
+    const root = fs.realpathSync(tmp());
+    const repo = path.join(root, "repo");
+    const sub = path.join(repo, "packages", "sub");
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(sub, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+
+    const init = spawnSync("git", ["init", "-q", "-b", "feat/952-sub"], { cwd: repo });
+    expect(init.status).toBe(0);
+
+    const statusFile = path.join(
+      repo,
+      "docs",
+      "plans",
+      "202612",
+      "logs",
+      "952-sub",
+      "status.jsonl",
+    );
+    fs.mkdirSync(path.dirname(statusFile), { recursive: true });
+    fs.writeFileSync(
+      statusFile,
+      `${JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-15T10:00:00.000Z",
+      })}\n`,
+    );
+
+    const baseSpan = {
+      step: "branches-push",
+      startedAt: "2026-12-15T10:01:00.000Z",
+      endedAt: "2026-12-15T10:01:05.000Z",
+      testMs: 4500,
+      lockWaitMs: 500,
+      outcome: "acquired",
+      slots: 2,
+    };
+
+    // Implicit call from a subdirectory resolves the active run under the checkout root and writes.
+    const implicit = appendTestSpan(sub, baseSpan);
+    expect(implicit).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "branches-push",
+      testMs: 4500,
+      lockWaitMs: 500,
+      outcome: "acquired",
+      slots: 2,
+    });
+
+    // Explicit call from a subdirectory targeting a path inside the checkout root also succeeds.
+    const explicit = appendTestSpan(sub, {
+      ...baseSpan,
+      workflow: "build",
+      file: "../../docs/plans/202612/logs/952-sub/status.jsonl",
+      step: "tests-red",
+    });
+    expect(explicit).toMatchObject({ type: "test-span", step: "tests-red" });
+
+    const lines = fs
+      .readFileSync(statusFile, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines.filter((l) => l.type === "test-span")).toHaveLength(2);
+
+    // Paths escaping outside the git checkout root are still refused without creating targets.
+    const escapeTarget = path.join(outside, "escape.jsonl");
+    expect(
+      appendTestSpan(sub, {
+        ...baseSpan,
+        workflow: "build",
+        file: "../../../outside/escape.jsonl",
+      }),
+    ).toBeNull();
+    expect(fs.existsSync(escapeTarget)).toBe(false);
+
+    // Leaf symlinks inside the checkout pointing outside are still refused.
+    const linkTarget = path.join(outside, "link-target.jsonl");
+    fs.symlinkSync(linkTarget, path.join(repo, "leaf-link.jsonl"));
+    expect(
+      appendTestSpan(sub, {
+        ...baseSpan,
+        workflow: "build",
+        file: "../../leaf-link.jsonl",
+      }),
+    ).toBeNull();
+    expect(fs.existsSync(linkTarget)).toBe(false);
+  });
+
+  it("underTestsLock and resolveSpanTestMs ignore waitMs, heldMs, slots and outcome from non-tests lock status files", () => {
+    const dbLock = underTestsLock((lockEnv) => {
+      fs.writeFileSync(
+        lockEnv[LOCK_STATUS_FILE_ENV]!,
+        "lock=database\noutcome=acquired\nholder=other\nwait_ms=1800\nheld_ms=420\nslots=1\n",
+      );
+      return 0;
+    });
+    expect(dbLock.lockWaitMs).toBe(0);
+    expect(dbLock.slots).toBeNull();
+    expect(dbLock.lock).toBe("gate");
+
+    const unnamedLock = underTestsLock((lockEnv) => {
+      fs.writeFileSync(
+        lockEnv[LOCK_STATUS_FILE_ENV]!,
+        "lock=\noutcome=gave-up\nholder=other\nwait_ms=2500\nslots=1\n",
+      );
+      return 0;
+    });
+    expect(unnamedLock.lockWaitMs).toBe(0);
+    expect(unnamedLock.slots).toBeNull();
+
+    expect(
+      resolveSpanTestMs(
+        { lock: "database", outcome: "gave-up", holder: "other", waitMs: 3200, slots: 1 },
+        900,
+        0,
+      ),
+    ).toBe(900);
+    expect(resolveSpanTestMs({ lock: "database", outcome: "refused", holder: "" }, 750, 0)).toBe(
+      750,
+    );
+    expect(
+      resolveSpanTestMs(
+        { lock: "database", outcome: "acquired", holder: "", waitMs: 400, heldMs: 120, slots: 1 },
+        950,
+        0,
+      ),
+    ).toBe(950);
+    expect(
+      resolveSpanTestMs(
+        { lock: "", outcome: "acquired", holder: "", waitMs: 400, heldMs: 120, slots: 1 },
+        800,
+        0,
+      ),
+    ).toBe(800);
   });
 });
 

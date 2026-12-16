@@ -829,15 +829,17 @@ function migrateSlopTypeSuppression(dryRun: boolean, ws: WriteSet, logPrefix: st
   console.log(`${logPrefix} ${tag}core: ${file} — slop plugin updated`);
 }
 
-// sha256 of every released scripts/ci/bkit-machine-lock.sh text older than the current template (6.1.0, 6.1.1).
+// sha256 of every released scripts/ci/bkit-machine-lock.sh text older than the current template (6.1.0, 6.1.1, 6.2.0, 6.3.0).
 const SHIPPED_MACHINE_LOCK_HASHES: readonly string[] = [
   "63ee5873795fd06b60e1f13c238c9e3c44d9f6dc76a50fe271793de6ad284e87",
+  "4d6ace207f39f8dffb474871bee190b5e61257742bb49204edc0597f38132c72",
+  "13154206ad284cc7cee063bd4182a8e14eb5dc9aff3238f8a06953b06e10558c",
 ];
 
-// Migration (6.1.0-6.2.x installs, docs/migrations.md): replace an unedited adopted machine-lock
+// Migration (6.1.0-6.3.0 installs, docs/migrations.md): replace an unedited adopted machine-lock
 // copy with the current template; warn about an edited copy that lacks the queue, never writes
-// the status file or has no hold limit. A copy that starts bkit-test-awake.mjs gets that file
-// beside it (see `migrateHoldSupervisor`).
+// the status file, has no hold limit or omits wait_ms=/held_ms= timings. A copy that starts
+// bkit-test-awake.mjs gets that file beside it (see `migrateHoldSupervisor`).
 function migrateMachineLockCopy(dryRun: boolean, ws: WriteSet, logPrefix: string): void {
   const file = path.join("scripts", "ci", "bkit-machine-lock.sh");
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -881,6 +883,11 @@ function migrateMachineLockCopy(dryRun: boolean, ws: WriteSet, logPrefix: string
     manual(
       "the copy has no LOCAL_STACK_LOCK_HOLD_S hold limit",
       "a hung run holds the tests lock until someone stops it by hand",
+    );
+  if (!text.includes("wait_ms="))
+    manual(
+      "the copy writes no wait_ms= / held_ms= timings to the lock status file",
+      "lock-wait and held-time durations stay 0 until merged",
     );
 }
 

@@ -441,7 +441,17 @@ export type StatusEvent =
       ending?: "done" | "held";
       publish?: boolean;
     }
-  | { type: "workflow-failed"; workflow: string; at: string }
+  | {
+      type: "workflow-failed";
+      workflow: string;
+      at: string;
+      parentSha?: string;
+      cause?: string;
+      stepNumber?: string;
+      stepTitle?: string;
+      subStep?: string;
+      lastStep?: string;
+    }
   | ({ type: "finding-check"; workflow: string; at: string } & Record<string, unknown>);
 
 // Identity for de-dup under union merge. `step-done` is unique per

@@ -3,6 +3,7 @@
 // of the shared `.agents/` files.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -393,6 +394,72 @@ describe("machine-lock copy migration", () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("by hand"));
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  const taggedReleases = [
+    {
+      version: "v6.2.0",
+      fixture: path.join(getPkgRoot(), "tests/fixtures/machine-lock/machine-lock-6.2.0.sh"),
+      sha256: "4d6ace207f39f8dffb474871bee190b5e61257742bb49204edc0597f38132c72",
+    },
+    {
+      version: "v6.3.0",
+      fixture: path.join(getPkgRoot(), "tests/fixtures/machine-lock/machine-lock-6.3.0.sh"),
+      sha256: "13154206ad284cc7cee063bd4182a8e14eb5dc9aff3238f8a06953b06e10558c",
+    },
+  ] as const;
+
+  const sha256Of = (buf: Buffer): string => createHash("sha256").update(buf).digest("hex");
+
+  it("replaces unedited v6.2.0 and v6.3.0 bkit-machine-lock.sh copies idempotently with dry-run parity", () => {
+    for (const release of taggedReleases) {
+      const baseline = fs.readFileSync(release.fixture);
+      expect(sha256Of(baseline), release.version).toBe(release.sha256);
+
+      seed(baseline);
+      const dry = migrate(true);
+      expect(fs.readFileSync(lock), `${release.version} dry-run preserved bytes`).toEqual(baseline);
+      expect(dry.writes, `${release.version} dry-run writes`).toEqual([
+        { path: lock, action: "update", unhashed: true },
+      ]);
+
+      const first = migrate();
+      expect(first, `${release.version} real upgrade parity`).toEqual(dry);
+      expect(fs.readFileSync(lock), `${release.version} updated to current template`).toEqual(
+        currentLock,
+      );
+      expect(fs.readFileSync(lock, "utf8"), `${release.version} timing template`).toContain(
+        "wait_ms=",
+      );
+
+      expect(migrate().writes, `${release.version} second upgrade idempotent`).toEqual([]);
+    }
+  });
+
+  it("keeps consumer-edited v6.2.0 and v6.3.0 bkit-machine-lock.sh copies lacking wait_ms= and prints the merge warning", () => {
+    for (const release of taggedReleases) {
+      const baseline = fs.readFileSync(release.fixture);
+      expect(sha256Of(baseline), release.version).toBe(release.sha256);
+
+      const custom = Buffer.concat([baseline, Buffer.from("\n# consumer customization\n")]);
+      expect(custom.toString("utf8"), release.version).not.toContain("wait_ms=");
+      seed(custom);
+
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        expect(migrate().writes, `${release.version} edited writes`).toEqual([]);
+        expect(fs.readFileSync(lock), `${release.version} edited preserved bytes`).toEqual(custom);
+        const lines = warn.mock.calls.map((c) => String(c[0]));
+        const timingWarnings = lines.filter((l) => l.includes("wait_ms="));
+        expect(timingWarnings, `${release.version} merge warning`).toHaveLength(1);
+        expect(timingWarnings[0]).toContain(lock);
+        expect(timingWarnings[0]).toContain(template);
+        expect(timingWarnings[0]).toContain("by hand");
+        expect(timingWarnings[0]).toContain("0");
+      } finally {
+        warn.mockRestore();
+      }
     }
   });
 });

@@ -27,14 +27,14 @@ import { TIMEOUTS } from "../../shared/timeouts.js";
 import { schedule as scheduleDiskPrune } from "./disk.js";
 import { activeRecord, bookPathspecs, checkOnlyBookkeeping, commitBookkeeping, gitRaw, markRecordPushed, nulList, recordOnBranch, } from "./ledgers.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
-import { underTestsLock } from "./junit.js";
+import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import { EXIT_BASE_NOT_DEV, FORCE_BUILD, closeTransportRow, crossCheckRows, mergePr, openPrFor, probePr, } from "./prs.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { appendFeature } from "./roadmap.js";
 import { detect } from "./runtime.js";
 import { FID_PATTERNS } from "./fids.js";
 import { defaultRange } from "./feature-base.js";
-import { stepBase } from "./step-base.js";
+import { branchFid, stepBase } from "./step-base.js";
 import { readRuns, readStatusRows, readStatusRowsAt } from "./status.js";
 import { declaredName, testSource } from "./test-blocks.js";
 import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, worktreeDir, } from "./worktrees.js";
@@ -777,11 +777,12 @@ function rebasedFid(top) {
     return m && FID_PATTERNS.none.test(m[1]) ? { fid: m[1] } : null;
 }
 /** Git collapses a failing pre-push hook's status, so the hook's tests-lock status file alone decides. */
-function runPush(cwd, args, branch) {
+function runPush(cwd, args, branch, fid) {
+    const top = topLevel(cwd);
     const who = `bkit branches push ${branch}`;
     const wait = wholeNumber(process.env.BKIT_LOCK_WAIT_S, "BKIT_LOCK_WAIT_S", 60);
     let res;
-    const { status, lock } = underTestsLock((lockEnv) => {
+    const { status, lock, startedAt, endedAt, lockWaitMs, slots } = underTestsLock((lockEnv) => {
         res = runGit(cwd, args, {
             LOCAL_STACK_LOCK_WAIT_S: String(wait),
             LOCAL_STACK_LOCK_WHO: who,
@@ -789,6 +790,19 @@ function runPush(cwd, args, branch) {
         });
         return res.ok ? 0 : null;
     });
+    const testsStatus = testsLockStatus(status);
+    if (testsStatus !== null && testsStatus.outcome !== "load-high") {
+        appendTestSpan(top, {
+            fid: fid ?? branchFid(top),
+            step: "branches-push",
+            startedAt,
+            endedAt,
+            testMs: testsStatus.heldMs ?? 0,
+            lockWaitMs,
+            outcome: testsStatus.outcome,
+            slots,
+        });
+    }
     return {
         ...res,
         lockHolder: lock === "lock-wait" ? (status?.holder ?? null) : null,
@@ -888,7 +902,7 @@ export async function pushBranch(cwd, o, log) {
         REMOTE,
         branch,
     ];
-    const res = runPush(cwd, args, branch);
+    const res = runPush(cwd, args, branch, o.fid);
     if (!res.ok) {
         log(`git ${args.join(" ")} failed: ${res.stderr}`);
         return notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder });
@@ -1073,7 +1087,7 @@ async function pushOwnCommits(cwd, rec, o, log, notPushed) {
             REMOTE,
             `${last}:refs/heads/${rec.branch}`,
         ];
-        const res = runPush(cwd, args, rec.branch);
+        const res = runPush(cwd, args, rec.branch, rec.fid);
         if (res.ok) {
             log(`pushed ${rec.branch}: the run's ${pending.length} commit(s) are all local dev holds`);
             return {

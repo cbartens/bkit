@@ -138,6 +138,27 @@ Every build `outcome` row, and `bkit stats` / `.bkit/stats.md`, splits each run'
 | `appendTestSpan` is a silent no-op outside any `IN_PROGRESS` workflow run and `underTestsLock` captures lock/wall timings without breaking lockless callers | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 8 |
 | `bkit tests run`, `bkit tests changed`, `bkit tests red`, `bkit tests green`, `bkit tests base`, and `bkit branches push` append `test-span` timing rows (start, end, `testMs`, `lockWaitMs`, `slots`, `outcome`) to the active run's `status.jsonl` — including exit-75 lock-wait give-ups (exit 81) — while keeping push receipts valid | Integration | `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` | 8 |
 | `bkit install` / `bkit upgrade` (`migrateMachineLockCopy`) replaces exact-byte shipped `v6.1.0`–`v6.3.0` `scripts/ci/bkit-machine-lock.sh` copies (including dry-run writeset parity and both distinct tagged `v6.2.0` and `v6.3.0` baselines), preserves and warns on consumer-edited copies lacking `wait_ms=`, and matches `docs/migrations.md` | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 9 |
+| `records test-span rows across tests changed, tests red, tests green, tests base and branches push while preserving push receipts` | Integration | `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` | 11 |
+| stepsBlock produces validate-clean total.split across many short steps without rounding drift | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 12 |
+| claudeChatTimestamps returns null when Claude transcript files are unreadable or contain no timestamps | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 13 |
+| testsLockBlock excludes lock-free null-slot and refused spans from heldMinutes | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 14 |
+| branches push records a test-span row when another IN_PROGRESS status log exists in the repo | Integration | `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` | 15 |
+| tests base records a test-span row when another IN_PROGRESS status log exists in the repo | Integration | `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` | 16 |
+| appendTestSpan refuses leaf symlinks and out-of-checkout paths without creating or modifying targets | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 17 |
+| workflows fail rejects path-traversal --fid before touching parent directories or writing stats.jsonl outside the repo | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 18 |
+| stepsBlock isolates Object.prototype from __proto__ and constructor step names | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 19 |
+| runRows isolates Object.prototype from __proto__ and constructor step names | Unit | `scripts/harvest/bkit-harvest.test.mjs` | 20 |
+| keeps post-test bookend work out of idle when a step boundary falls between test end and the next chat event | Unit | `.bkit/core/engine/commands/workflow/time-split.test.ts` | 21 |
+| tests red and tests green preserve lockWaitMs and zero testMs when the file runner hits a tests-lock wait or refusal | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 22 |
+| workflows fail after a prior finished run does not inherit its workflow-started timestamp or overwrite its failed outcome row | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 23 |
+| appendTestSpan records test-span when called from a git checkout subdirectory while still refusing escapes outside the checkout root | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 24 |
+| pushBranch records branches-push test-span from a subdirectory and on shared dev with multiple active status logs | Unit | `.bkit/core/engine/commands/workflow/branches.test.ts` | 24 |
+| underTestsLock and resolveSpanTestMs ignore waitMs, heldMs, slots and outcome from non-tests lock status files | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 25 |
+| runCheck and renderReport keep failed outcome rows with time null separate from done runs sharing parentSha | Unit | `scripts/harvest/bkit-harvest.test.mjs` | 26 |
+| timeBlock and stepsBlock keep single-event runs and within-5-minute start/close tails out of idle while preserving longer boundary idle gaps | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 27 |
+| validate rejects outcome testsLock.slots equal to 0 | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` | 28 |
+| computeTestsLockBusy ignores non-positive slots and keeps queueingStartsAtBuilds consistent with adviceLine when activeWindowMinutes is zero | Unit | `.bkit/core/engine/commands/analysis.test.ts` | 28 |
+| `underTestsLock and resolveSpanTestMs ignore waitMs, heldMs, slots and outcome from non-tests lock status files` | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 29 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -487,7 +508,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add `ending: "failed"`, closed-list `FAILURE_CAUSES`, `time.start` failed-outcome dedup identity, and failed-row exclusions in `workflowTelemetry` and `restateOutcome`
+- [x] **TASK 1:** Add `ending: "failed"`, closed-list `FAILURE_CAUSES`, `time.start` failed-outcome dedup identity, and failed-row exclusions in `workflowTelemetry` and `restateOutcome`
   - **READ:** `§ Checkout records` in `docs/data-schema.md`: persistent ledger fold and identity contract
   - **READ:** `§ Per-Kind Fields` in `.bkit/core/.bkit/jsonl.md`: `outcome` row schema and `OUTCOME_ENDINGS`
   - **UPDATE:** `OUTCOME_ENDINGS` in `.bkit/core/engine/ledgers/telemetry.ts`: add `"failed"` alongside `"done"`, `"close-failed"`, and `"held"`, and export `FAILURE_CAUSES` (`"max-attempts"`, `"rebase-conflict"`, `"deferred-blocked"`, `"ci-failed"`, `"lock-failed"`, `"summary-failed"`, `"step-error"`) and `FailureCause`
@@ -509,7 +530,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Record failing step and closed-list `cause` on `workflow-failed`, emit `ending: "failed"` outcome rows in `bkit workflows fail`, and sync `.bkit/core/.bkit/cli.md`
+- [x] **TASK 2:** Record failing step and closed-list `cause` on `workflow-failed`, emit `ending: "failed"` outcome rows in `bkit workflows fail`, and sync `.bkit/core/.bkit/cli.md`
   - **READ:** `§ Signals` in `docs/observability.md`: fail-open `[bkit-telemetry]` append rules
   - **READ:** `§ Input validation` in `docs/security.md`: flag validation before state mutation and failure-file scrubbing
   - **UPDATE:** `StatusEvent` in `.bkit/core/engine/ledgers/status.ts`: widen the `workflow-failed` union branch with optional `parentSha`, `cause`, `stepNumber`, `stepTitle`, `subStep`, and `lastStep`
@@ -530,7 +551,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Aggregate failed runs and `cause` counts in `analysis.ts` and render `### Failed runs` in `bkit stats`
+- [x] **TASK 3:** Aggregate failed runs and `cause` counts in `analysis.ts` and render `### Failed runs` in `bkit stats`
   - **READ:** `§ Log Format` in `docs/observability.md`: advisory fail-open `[bkit-stats]` report contract
   - **UPDATE:** `computeRunFigures` in `.bkit/core/engine/commands/analysis.ts`: add `failures: FailureStats` (`failedRuns`, `totalRuns`, `failureRate`, `byCause`, `byWorkflow`) to `RunFigures`, keep `elapsed` and `regression` scoped to non-failed outcome rows so partial failed runs do not skew completed-run durations, and add a failed-runs summary line to `runFigureLines`
   - **UPDATE:** `runFigureSections` in `.bkit/core/engine/commands/stats.ts`: render `### Failed runs` with the failed/total rate sentence and a `Cause | Failed runs` table under `Workflow runs` (and `Direct chats` when present)
@@ -552,7 +573,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Create the zero-import erasable-syntax `time-split.ts` leaf and enforce `TimeSplit` / `activeSpans` / `TestsLockBlock` validation in `telemetry.ts`
+- [x] **TASK 4:** Create the zero-import erasable-syntax `time-split.ts` leaf and enforce `TimeSplit` / `activeSpans` / `TestsLockBlock` validation in `telemetry.ts`
   - **READ:** `§ Package boundaries` in `docs/architecture.md`: leaf placement and `ledgers/` vs `commands/` import rules
   - **READ:** `§ Where tests live` in `docs/testing.md`: colocated `*.test.ts` unit convention
   - **CREATE:** `.bkit/core/engine/commands/workflow/time-split.ts`: zero-import pure leaf using erasable TypeScript syntax only (no `enum`, `namespace`, or parameter properties) and exporting `IDLE_GAP_MS` (`5 * 60_000`), `MARK_ROWS` (including `"test-span"`), `activeSpans`, `mergeSpans`, `subtractSpans`, `overlapMs`, `ownerStops`, `ownerWaitSpans`, `testAndLockSpans`, and `splitTimeWindow` (`agentWork`, `tests`, `lockWait`, `ownerWait`, `idle`, plus `activeIntervals` and residual-adjusted `agentWork` rounding)
@@ -571,7 +592,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Add Claude Code transcript idle reader in `run-facts.ts`, wire five-way splits into `workflows.ts`, and unify `bkit-harvest.mjs` onto `time-split.ts` and failed-outcome keys
+- [x] **TASK 5:** Add Claude Code transcript idle reader in `run-facts.ts`, wire five-way splits into `workflows.ts`, and unify `bkit-harvest.mjs` onto `time-split.ts` and failed-outcome keys
   - **READ:** `§ PII` in `docs/security.md`: read numeric transcript timestamps only, never prompt text or paths
   - **READ:** `§ Package boundaries` in `docs/architecture.md`: retain both containing files and replace only duplicated definitions with shared imports/re-exports
   - **DELETE:** `MARK_ROWS` in `.bkit/core/engine/commands/workflow/run-facts.ts`: remove the local definition only; retain the containing file and import/re-export the shared definition
@@ -599,7 +620,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Compute build per-kind median/p90 splits and `tests`-lock concurrency advice in `analysis.ts` and render them in `stats.ts`
+- [x] **TASK 6:** Compute build per-kind median/p90 splits and `tests`-lock concurrency advice in `analysis.ts` and render them in `stats.ts`
   - **READ:** `§ Conventions` in `docs/technology.md`: formatting and compact-table conventions (`markdownTable` under `<!-- prettier-ignore -->`)
   - **UPDATE:** `computeRunFigures` in `.bkit/core/engine/commands/analysis.ts`: add `buildTimeSplit: BuildTimeSplitStats` (median `p50` and `p90` per kind across non-failed workflow `build` outcome rows carrying `time.split`, `runs`, `idleMeasuredRuns`, leaving older unsplit rows and `ending === "failed"` rows out) and `testsLockBusy: TestsLockBusyStats` (across all workflow `build` outcome rows carrying `time.split` and `testsLock`, failed runs included: resolve scalar `slots` from the latest non-null run in the window, compute `activeWindowMinutes` and `peakConcurrentBuilds` from `mergeSpans` / endpoint sweep over `time.activeSpans` with fallback `[[time.start, time.end]]`, `heldMinutes`, slot-normalized `busyShare = activeWindowMinutes > 0 && slots !== null && slots > 0 ? heldMinutes / (activeWindowMinutes * slots) : null`, `queueMinutes`, `giveUps`, `testShare = heldMinutes / sum(agentWork + tests)`, and `queueingStartsAtBuilds = slots !== null && slots > 0 && testShare > 0 ? Math.max(1, Math.floor(slots / testShare)) : null` with a plain-English fallback `adviceLine` when `slots === null`, `slots <= 0`, `activeWindowMinutes <= 0`, or `testShare <= 0` so `NaN` and `Infinity` never appear)
   - **UPDATE:** `runFigureSections` in `.bkit/core/engine/commands/stats.ts`: render `### Build time split` (`Kind | Median (min) | p90 (min)` table + `Idle measured on M of N split build runs`) and `### Tests lock & concurrency` (busy-share, queue-time, give-ups table + computed concurrency advice line)
@@ -622,7 +643,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Write `outcome=acquired`, `wait_ms`, `held_ms`, and `slots` to `LOCAL_STACK_LOCK_STATUS_FILE` in `bkit-machine-lock.sh`, and parse them in `readLockStatus`
+- [x] **TASK 7:** Write `outcome=acquired`, `wait_ms`, `held_ms`, and `slots` to `LOCAL_STACK_LOCK_STATUS_FILE` in `bkit-machine-lock.sh`, and parse them in `readLockStatus`
   - **READ:** `§ Shell Injection` in `docs/security.md`: safe argv handling in shell and subprocess wrappers
   - **READ:** `§ Test data` in `docs/testing.md`: use actual waiter/holder or command-entry signals for timing assertions rather than process-start order
   - **READ:** `§ Test data` in `docs/testing.md`: before any Group 3 tests run, the test writer prepares `tests/fixtures/machine-lock/machine-lock-6.2.0.sh` as test data. Recover the exact release bytes using `git show v6.2.0:.bkit/templates/scripts/ci/bkit-machine-lock.sh`, preserve the output byte for byte, and verify SHA256 `4d6ace207f39f8dffb474871bee190b5e61257742bb49204edc0597f38132c72`; do not copy the current working-tree template as this release fixture
@@ -642,7 +663,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Emit `test-span` timing rows and enrich `test-run` rows across workflow test and push commands, including exit-75 lock-wait give-ups
+- [x] **TASK 8:** Emit `test-span` timing rows and enrich `test-run` rows across workflow test and push commands, including exit-75 lock-wait give-ups
   - **READ:** `§ Test reports` in `docs/testing.md`: `bkit:test:file` and `bkit:gate:*` runner boundaries
   - **READ:** `runPushGate` in `.bkit/core/engine/commands/ci/push-gate.ts`: confirm `forwardStatusTo` already forwards `LOCAL_STACK_LOCK_STATUS_FILE` to `branches.ts` and keep `runPushGate` read-only on the working tree so `runWithReceipt` (`cleanHead`), `checkLanding`, and `gateMerged` never see a dirtied `status.jsonl`
   - **UPDATE:** `underTestsLock` in `.bkit/core/engine/commands/workflow/junit.ts`: importing only `../lib.js` and `../../ledgers/status.js`, capture `startedAt`, `endedAt`, `durationMs`, `lockWaitMs`, and `slots` on `LockedRun` and lock-free `runTestFile`, and export `appendTestSpan` writing a `type: "test-span"` mark row (`workflow`, `step`, `at`, `startedAt`, `endedAt`, `testMs`, `lockWaitMs`, `outcome`, `slots`) unconditionally when given an explicit `--file` (`status`) + `workflow` (matching `appendTestRun`), while implicit callers without `--file` (`tests changed`, `tests base`, `branches push`, implicit `tests run`) resolve via `resolveActiveRun` and no-op when no `IN_PROGRESS` run exists
@@ -663,7 +684,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Ship the idempotent `bkit-machine-lock.sh` upgrade migration in `core.ts` and register it in `docs/migrations.md`
+- [x] **TASK 9:** Ship the idempotent `bkit-machine-lock.sh` upgrade migration in `core.ts` and register it in `docs/migrations.md`
   - **READ:** `§ Migrations` in `docs/migrations.md`: idempotency, dry-run writeset parity, old-shape test, and release-range registration
   - **READ:** `§ Test data` in `docs/testing.md`: use both tag-derived fixtures prepared by the Group 3 test writer before the group’s first test run. Retain older-release migration cases, byte-preservation checks, dry-run parity, and no-write second-run assertions
   - **UPDATE:** `migrateMachineLockCopy` in `.bkit/core/engine/install/modules/core.ts`: add both distinct shipped SHA256 values (`v6.2.0`: `4d6ace207f39f8dffb474871bee190b5e61257742bb49204edc0597f38132c72`; `v6.3.0`: `13154206ad284cc7cee063bd4182a8e14eb5dc9aff3238f8a06953b06e10558c`) to `SHIPPED_MACHINE_LOCK_HASHES` so only exact-byte unedited `6.1.0`–`6.3.0` copies are replaced with the current template (`unhashed` write, dry-run identical). Preserve consumer-edited copies and warn when they lack `wait_ms=`, naming `.bkit/templates/scripts/ci/bkit-machine-lock.sh` to merge by hand and explaining that lock-wait and held-time durations stay 0 until merged. This is the already-approved named-script migration; no other migration joins the work
@@ -679,7 +700,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Update shipped reference docs, rebuild `dist/` and mirrors via `pnpm bkit:generate` plus working-tree graphify refresh, and refresh `.bkit/stats.md`
+- [x] **TASK 10:** Update shipped reference docs, rebuild `dist/` and mirrors via `pnpm bkit:generate` plus working-tree graphify refresh, and refresh `.bkit/stats.md`
   - **READ:** `§ Repo Authoring` in `.agents/rules.md`: edit canonical `.bkit/core/*` sources, rebuild `dist/`, re-render mirrors via `bkit upgrade`, and dogfood on a scratch consumer
   - **READ:** `§ Area breakdown` in `docs/areas.md`: current responsibility map for Workflow analysis, stats and harvest
   - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: update `§ Ledgers & Writers` (adding `bkit workflows fail` to the `outcome` row while preserving `close`, `utility`, and `orchestrator` for `telemetry.test.ts:2277-2295`), `§ Shared Blocks` (`time.split`, `time.activeSpans`, `steps.total.split`, `steps.byStep[*].split`), `§ Per-Kind Fields` (`outcome`: `ending: "failed"`, `cause?`, `failedStep?`, `testsLock?`, preserving the leading `summary` column at `jsonl.md:152, 226`), and `§ Identity / Dedup` (`ending === "failed"` `time.start` identity rule)
@@ -694,7 +715,219 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 10 end -->
 
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Take over and fix the fixture setup in `tests-lock.integration.test.ts` so `tests changed`, `tests red`, `tests green`, `tests base`, and `branches push` test-span coverage runs end to end
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts`: seed the required unconsumed `step-done` `build-plan-tests` group 1 row in `status.jsonl` before `bkit tests red --group=1`, pass `--gate=${GATE}` to `ci push-gate` in the fixture pre-push hook, and keep the working tree clean before `branches push` so `runPushGate` writes the push receipt alongside the `test-span` row
+  - **DEPENDS ON:** 8
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` `records test-span rows across tests changed, tests red, tests green, tests base and branches push while preserving push receipts` passes without weakening any assertion on the five `test-span` emitters or push receipt
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` `records test-span rows across tests changed, tests red, tests green, tests base and branches push while preserving push receipts` fails on the broken fixture setup and passes once the fixture seeds `build-plan-tests`, passes `--gate=${GATE}`, and commits/cleans logs before `branches push`
+
+<!-- bkit:task 11 end -->
+
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `stepsBlock` computes `steps.total.split` from unrounded raw ms against rounded `steps.total.totalMinutes`, causing `validate()` to reject engine-written `outcome` rows across many short steps and drop run telemetry
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:304` · **Round:** 1
+  - **DONE WHEN:** `stepsBlock` derives `steps.total.split` by summing the rounded per-step `byStep[*].split` values (and caps `roundRawSplit` overflow when rounded non-work parts exceed `totalMinutes` so each step split sums cleanly to `totalMinutes`), keeping `validate(outcomeRow)` and `totalsProblem(outcomeRow)` passing even across 12 or more short steps whose individual durations round to `0.0` min, per `.bkit/jsonl.md` § Shared Blocks and `docs/observability.md` § `[bkit-telemetry]` prefix.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `stepsBlock produces validate-clean total.split across many short steps without rounding drift` fails on `validate()` rejecting the outcome row with `totals: steps.total.split is 0, its parts sum to 0.6` across 12 short 2.9-second test steps.
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `claudeChatTimestamps` returns `[]` instead of `null` when Claude transcript files are unreadable, malformed, or lack `timestamp` fields, misclassifying 100% of remaining run wall clock as `idle` with `agentWork: 0` and empty `activeSpans`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:746` · **Round:** 1
+  - **DONE WHEN:** `claudeChatTimestamps` returns `null` whenever zero timestamps are read in `[startMs, endMs]` (covering `EACCES` unreadable files, corrupt JSONL, and layout-changed transcripts where `readChatSync` logs a warning and returns empty records without throwing), so `timeBlock` and `stepsBlock` record `idle: null` and non-empty `activeSpans` per Plan Edge Case 1, Plan Assumption 1, `.bkit/jsonl.md` § Generic Fields, and `docs/observability.md` § `[bkit-telemetry]` prefix.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `claudeChatTimestamps returns null when Claude transcript files are unreadable or contain no timestamps` fails on unreadable (`0o000`) and timestamp-less Claude transcript files returning `[]` and causing `timeBlock` to record `idle: 20`, `agentWork: 0`, and `activeSpans: []`.
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `testsLockBlock` counts lock-free (`slots: null`) and `refused` `test-span` rows into `testsLock.heldMinutes`, inflating `busyShare` and distorting `tests`-lock concurrency advice on every build with lock-free file or static gates
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:116` · **Round:** 1
+  - **DONE WHEN:** `testsLockBlock` adds `heldMs` only for rows that actually held the `tests` lock (`slots` is an integer `>= 1` and `outcome !== "refused"`, also requiring `r.slots >= 1` when updating `slots`), keeping lock-free `tests-red`, `tests-green`, `tests-base`, lockless static gates, unmerged legacy lock scripts, and refused lock attempts out of `testsLock.heldMinutes` while retaining their execution time in `time.split.tests`, per `.bkit/jsonl.md` § Per-Kind Fields and `docs/migrations.md`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `testsLockBlock excludes lock-free null-slot and refused spans from heldMinutes` fails on lock-free (`slots: null`) and `refused` `test-span` rows inflating `testsLock.heldMinutes` from `1` to `6`.
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** `bkit branches push` omits `fid` when calling `appendTestSpan`, silently dropping all push `test-span` rows in any checkout with more than one `IN_PROGRESS` `status.jsonl`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:1008` · **Round:** 1
+  - **DONE WHEN:** `runPush` in `.bkit/core/engine/commands/workflow/branches.ts` passes `fid: branchFid(cwd)` to `appendTestSpan` (matching `tests-changed.ts:495`), so `bkit branches push` resolves the current feature branch's `status.jsonl` and writes its `branches-push` `test-span` row even when sibling `IN_PROGRESS` `status.jsonl` files exist under `docs/plans/`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` `branches push records a test-span row when another IN_PROGRESS status log exists in the repo` fails on `resolveActiveRun` returning `undefined` and silently dropping the `branches-push` `test-span` row when a second `IN_PROGRESS` `status.jsonl` exists.
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** `bkit tests base` omits `file` when calling `appendTestSpan`, silently dropping all `tests-base` `test-span` rows whenever more than one `IN_PROGRESS` `status.jsonl` exists in the repo
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:1033` · **Round:** 1
+  - **DONE WHEN:** both `appendTestSpan` calls in `.bkit/core/engine/commands/workflow/tests-base.ts` (`diagnoseFailures` line 794 and `testsBaseVerb` line 1033) pass `file: statusPath` (already required by `--file`), so `resolveActiveRun` resolves that run's `docs/plans/*/logs/*/status.jsonl` directly even when sibling `IN_PROGRESS` runs exist, while keeping non-`docs/plans` root test fixtures untouched.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` `tests base records a test-span row when another IN_PROGRESS status log exists in the repo` fails on `resolveActiveRun` returning `undefined` and silently dropping the `tests-base` `test-span` row when a second `IN_PROGRESS` `status.jsonl` exists.
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** Symlinked or traversal `--file` target lets `appendTestSpan` create or append to arbitrary files outside the repository
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/junit.ts:145` · **Round:** 1
+  - **DONE WHEN:** `appendTestSpan` rejects any target failing `publishTargetProblem(cwd, targetFile, "file")` or resolving outside `cwd` (`checkoutRelPath(cwd, targetFile) === null`) and refuses leaf symlinks (including dangling symlinks) via `O_NOFOLLOW` without creating directories or writing, returning `null` when unsafe; `tests red` (`tests.ts:3957`) and `tests green` (`tests.ts:4202`) cannot create or append to symlinked or out-of-checkout targets (per `docs/security.md` § Input validation and `junit.ts:358`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `appendTestSpan refuses leaf symlinks and out-of-checkout paths without creating or modifying targets` fails on `appendTestSpan` following dangling and existing leaf symlinks and creating directories outside `cwd`
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** Path-traversal `--fid` in `bkit workflows fail` escapes `.worktrees/` and writes `.bkit/stats.jsonl` outside the repository
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:380` · **Round:** 1
+  - **DONE WHEN:** `failVerb` validates non-empty `--fid` against the slug allowlist `/^[a-z0-9][a-z0-9-]*$/` (per `docs/security.md` § CI Auto-Route Trust and `lib.ts:575`) before `scrubFailureFiles` and `failState`, exiting `EXIT.USAGE` (2) before touching `.worktrees/`, running `abortRebase`, deleting sentinels, or calling `appendFailedOutcome` outside the repository
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail rejects path-traversal --fid before touching parent directories or writing stats.jsonl outside the repo` fails on `--fid=../..` resolving `state.tree` to the repository's parent directory and creating `.bkit/stats.jsonl` outside the repo
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** Crafted `step-done` row with `step: "__proto__"` in `status.jsonl` pollutes `Object.prototype` in `stepsBlock`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:241` · **Round:** 1
+  - **DONE WHEN:** `stepsBlock` accumulates per-step timings in a `Map` (or null-prototype object) instead of a plain `{}` so untrusted `status.jsonl` `step-done` rows (per `docs/security.md` § Untrusted Content & Prompt Injection) carrying `"__proto__"`, `"constructor"`, or `"toString"` never mutate `Object.prototype` (`n`, `ms`, `raw`) or `Object.prototype.toString`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `stepsBlock isolates Object.prototype from __proto__ and constructor step names` fails on `stepsBlock` mutating `Object.prototype.n`, `Object.prototype.ms`, and `Object.prototype.raw` when a `step-done` row names `"__proto__"`
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** Crafted `step-done` row with `step: "__proto__"` in a harvested repo's `status.jsonl` pollutes `Object.prototype` across `bkit-harvest.mjs`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `scripts/harvest/bkit-harvest.mjs:1586` · **Round:** 1
+  - **DONE WHEN:** `runRows` accumulates `stepMs` in a `Map` (or null-prototype object) instead of a plain `{}` so an untrusted repo's `status.jsonl` (scanned across checkouts per `docs/observability.md` § Harvest and `docs/security.md` § Untrusted Content & Prompt Injection) with `step: "__proto__"` or `"constructor"` never mutates `Object.prototype` (`n`, `ms`, `active`)
+  - **TEST FIRST:**
+    - `scripts/harvest/bkit-harvest.test.mjs` `runRows isolates Object.prototype from __proto__ and constructor step names` fails on `runRows` polluting `Object.prototype.n`, `Object.prototype.ms`, and `Object.prototype.active` and dropping the step count when `step` is `"__proto__"`
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** `splitTimeWindow` builds idle-anchoring `boundaries` from window-clipped spans instead of unclipped input spans, attributing active work across a `step-done` boundary to phantom `idle`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/time-split.ts:330` · **Round:** 1
+  - **DONE WHEN:** `splitTimeWindow` seeds `boundaries` from the valid unclipped `input.ownerWait`, `input.lockWait`, and `input.tests` intervals before calling `activeSpans` (then intersects `seededActive` with the clipped `remaining` intervals), so per-step splits remain additive with `time.split` and post-test or pre-test bookend work within 5 minutes of a span boundary in an adjacent step is counted as `agentWork` rather than `idle`, per Plan Edge Case 2 and `docs/observability.md` § Harvest — every repo, every chat.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/time-split.test.ts` `keeps post-test bookend work out of idle when a step boundary falls between test end and the next chat event` fails on Step 2 classifying the 2-minute post-test bookend as `idle: 2` while the full-run split classifies the same window as `idle: 0`.
+
+<!-- bkit:task 21 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 1 findings
+
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** `tests red`, `tests green`, and `tests base` hardcode `lockWaitMs: 0` and `testMs: ran.durationMs` after `runTestFile`, dropping lock-wait timings on lock-wrapped file runners, and `tests run` / `tests changed` charge `durationMs` to `testMs` on legacy `refused` exits
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:3957` · **Round:** 1
+  - **DONE WHEN:** `tests red` (`tests.ts:3957`), `tests green` (`tests.ts:4202`), and `tests base` (`tests-base.ts:725, 1033`) forward `ran.lockWaitMs` and set `testMs` to `0` on `gave-up` / `refused` outcomes and `ran.lockStatus?.heldMs ?? Math.max(0, ran.durationMs - ran.lockWaitMs)` otherwise (leaving lock-free runs unchanged), and `tests run` (`tests.ts:3341`) and `tests changed` (`tests-changed.ts:490`) also set `spanTestMs = 0` when `status?.outcome === "refused"` on legacy 3-line lock status files.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `tests red and tests green preserve lockWaitMs and zero testMs when the file runner hits a tests-lock wait or refusal` fails on `tests red` and `tests green` writing `lockWaitMs: 0` and `testMs: ran.durationMs` even when `runTestFile` reads `wait_ms` and `outcome=gave-up` from `LOCAL_STACK_LOCK_STATUS_FILE`.
+
+<!-- bkit:task 22 end -->
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 2 findings
+
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** `bkit workflows fail` after a prior finished run inherits the previous run's `workflow-started` timestamp and rows, fabricating cross-run durations/timings and overwriting the earlier failed outcome row
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:443` · **Round:** 2
+  - **DONE WHEN:** `failState` (`workflows.ts:443-456`) and `appendFailedOutcome` (`workflows.ts:505-510`) inspect the `status.jsonl` rows preceding the newly appended `workflow-failed` row and only bind `startAt`/`runRowsOf`/`lastStep` when the latest run of `workflow` was `IN_PROGRESS` (no `workflow-done` or `workflow-failed` after its `workflow-started`); when no run of `workflow` is `IN_PROGRESS` (for example a retry failing in Step 1 after `locks acquire` and before `workflows start`), `workflow-failed` omits stale `lastStep` and `appendFailedOutcome` writes `time: null` with empty `runRowsOf` so prior runs' `steps`, `lines`, and `testsLock` are never double-counted and earlier `failed:<start>` outcome rows are never overwritten on fold (per `.bkit/core/.bkit/jsonl.md` § Identity / Dedup and `docs/observability.md` § `[bkit-telemetry]` prefix).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail after a prior finished run does not inherit its workflow-started timestamp or overwrite its failed outcome row` fails on `workflows fail` binding a post-lock, pre-start retry failure to the earlier failed run's `workflow-started` timestamp, copying its `lastStep`/`steps`/`testsLock`, and overwriting its folded outcome row in `.bkit/stats.jsonl`
+
+<!-- bkit:task 23 end -->
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** `appendTestSpan` checks containment against `cwd` instead of the git checkout root, silently dropping `test-span` rows from subdirectory invocations (`bkit branches push`), and `pushOwnCommits` omits `rec.fid` on shared branches
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/junit.ts:176` · **Round:** 2
+  - **DONE WHEN:** `appendTestSpan` (`junit.ts:159-178`) validates `publishTargetProblem` and `checkoutRelPath` against the resolved checkout root (`active.bookRoot` for implicit calls, or `git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd` for explicit calls) while still refusing leaf symlinks and paths outside that checkout root (per `docs/security.md` § Input validation), and `runPush` (`branches.ts:995-1018`) resolves `top = topLevel(cwd)` and accepts an optional `fid` that `pushOwnCommits` (`branches.ts:1356`) supplies as `rec.fid` so shared-branch `dev` pushes do not silently drop `branches-push` `test-span` rows when another `IN_PROGRESS` `status.jsonl` exists in the repo (per `docs/data-schema.md` § Checkout records).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `appendTestSpan records test-span when called from a git checkout subdirectory while still refusing escapes outside the checkout root` fails on `appendTestSpan` returning `null` when `cwd` is a subdirectory of the git checkout containing an active `docs/plans/.../status.jsonl`
+    - `.bkit/core/engine/commands/workflow/branches.test.ts` `pushBranch records branches-push test-span from a subdirectory and on shared dev with multiple active status logs` fails on `pushBranch` dropping the `branches-push` `test-span` row when called from a subdirectory or on `dev` with a second `IN_PROGRESS` status log
+
+<!-- bkit:task 24 end -->
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** Non-`tests` machine-lock status files contaminate `test-span` rows and overwrite `testsLock` slot counts and hold/wait/give-up totals — gaps carried by TASK 29
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/junit.ts:109` · **Round:** 2
+  - **DONE WHEN:** `underTestsLock` (`junit.ts:107-110`), `resolveSpanTestMs` (`junit.ts:144-152`), `runTestFile` (`junit.ts:609-622`), `runPush` (`branches.ts:1007-1017`), and the test-runner span writers (`tests.ts:3360, 3968, 4213`, `tests-changed.ts:499`, `tests-base.ts:732, 1044`) gate `waitMs`, `heldMs`, `slots`, and `outcome` on `status?.lock === "tests"` (matching `classifyLockOutcome` in `lib.ts:247` and `.bkit/core/.bkit/templates.md` § Machine lock) so a status file written by another lock (`lock=database` or unnamed local stack lock `lock=`) never injects `slots: 1`, `waitMs`, `heldMs`, or `giveUps` into `test-span` or `testsLock` (`run-facts.ts:121-160`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `underTestsLock and resolveSpanTestMs ignore waitMs, heldMs, slots and outcome from non-tests lock status files` fails on `underTestsLock` returning `lockWaitMs` and `slots: 1` and `resolveSpanTestMs` zeroing `testMs` when `LOCAL_STACK_LOCK_STATUS_FILE` records `lock=database`
+
+<!-- bkit:task 25 end -->
+<!-- bkit:task 26 start -->
+
+- [x] **TASK 26:** `ending: "failed"` outcome rows with `time: null` fall through to the non-failed `parentSha` key in `bkit-harvest.mjs` `outcomeKey` and `runCheck`, overwriting `done` outcomes and corrupting `runCheck` counts
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `scripts/harvest/bkit-harvest.mjs:3901` · **Round:** 2
+  - **DONE WHEN:** `outcomeKey` (`scripts/harvest/bkit-harvest.mjs:3366-3372`) and `checkKey` (`scripts/harvest/bkit-harvest.mjs:3900-3906`) always namespace `ending: "failed"` rows under `failed` using `row.time?.start ?? row.run?.parentSha` (matching `telemetry.ts:985`, `latestOutcomes` at `bkit-harvest.mjs:2417`, and `.bkit/core/.bkit/jsonl.md` § Identity / Dedup) so an `ending: "failed"` outcome row with `time: null` never collides with a `done` run/outcome sharing `run.parentSha`, never overwrites `done` outcomes in `outcomeBySha`, and never double-counts `both` or hides mismatches in `runCheck`.
+  - **TEST FIRST:**
+    - `scripts/harvest/bkit-harvest.test.mjs` `runCheck and renderReport keep failed outcome rows with time null separate from done runs sharing parentSha` fails on `runCheck` double-counting `both` (and omitting the unmatched failed outcome from `outcomeOnly`) and `renderReport` overwriting the `done` outcome in `outcomeBySha` when a failed outcome with `time: null` shares `parentSha` with a `done` run
+
+<!-- bkit:task 26 end -->
+<!-- bkit:task 27 start -->
+
+- [x] **TASK 27:** `timeBlock` and `stepsBlock` leave run start/end unanchored in `splitTimeWindow`, misclassifying single-event Claude Code runs as 100% `idle` (`activeSpans: []`) and active start/close tails within `IDLE_GAP_MS` as `idle`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:94` · **Round:** 2
+  - **DONE WHEN:** `splitTimeWindow` (`time-split.ts:329-349`), `timeBlock` (`run-facts.ts:94-101`), and `stepsBlock` (`run-facts.ts:267-274`) anchor the run's `[runStart, runEnd]` boundary points when `chatTimestamps` is non-empty (using the same run bounds across `timeBlock` and every step in `stepsBlock` to preserve step-to-run additivity), so a short Claude Code run with one inside-window timestamp and active start/close tails within `IDLE_GAP_MS` (5 min) are counted as `agentWork` (matching `bkit-harvest.mjs` full-transcript spans per `docs/observability.md` § Harvest — every repo, every chat) while start/end gaps exceeding `IDLE_GAP_MS` and empty `chatTimestamps: []` remain `idle`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `timeBlock and stepsBlock keep single-event runs and within-5-minute start/close tails out of idle while preserving longer boundary idle gaps` fails on `timeBlock` recording `agentWork: 0`, `idle: 3`, and `activeSpans: []` for a 3-minute run with one inside-window chat timestamp and classifying 2-minute leading/trailing active tails as `idle`
+
+<!-- bkit:task 27 end -->
+<!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Group 7 takeover fix
+
+<!-- bkit:task 29 start -->
+
+- [x] **TASK 29:** Take over and correct the non-`tests` lock outcome assertion in `junit.test.ts` so Task 25's non-`tests` lock gating test passes
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/junit.test.ts`: change `expect(dbLock.lock).toBeNull()` to `expect(dbLock.lock).toBe("gate")` in `underTestsLock and resolveSpanTestMs ignore waitMs, heldMs, slots and outcome from non-tests lock status files` because `classifyLockOutcome` (`LockOutcome = "gate" | "lock-wait" | "could-not-run"`) returns `"gate"` for any absent or non-`tests` lock status file while keeping all `lockWaitMs`, `slots`, `lockStatus`, and `resolveSpanTestMs` assertions intact
+  - **DEPENDS ON:** 25
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/junit.test.ts` `underTestsLock and resolveSpanTestMs ignore waitMs, heldMs, slots and outcome from non-tests lock status files` passes with `expect(dbLock.lock).toBe("gate")` and all non-`tests` lock gating assertions (`lockWaitMs: 0`, `slots: null`, `resolveSpanTestMs`) intact
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `underTestsLock and resolveSpanTestMs ignore waitMs, heldMs, slots and outcome from non-tests lock status files` fails on the impossible `expect(dbLock.lock).toBeNull()` assertion and passes once updated to `expect(dbLock.lock).toBe("gate")`
+
+<!-- bkit:task 29 end -->
+<!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Challenge round 2 findings
+
+<!-- bkit:task 28 start -->
+
+- [x] **TASK 28:** `validate()` accepts `testsLock.slots: 0`, and `computeTestsLockBusy` lets non-positive `slots` overwrite valid positive slot counts and emits a contradictory `adviceLine` when `activeWindowMinutes === 0` with `heldMinutes > 0`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/telemetry.ts:2200` · **Round:** 2
+  - **DONE WHEN:** `validate()` (`telemetry.ts:2200`) rejects `testsLock.slots` values below `1` (requiring a positive integer `>= 1` or `null`, matching `lib.ts:230`, `run-facts.ts:131`, and `.bkit/core/.bkit/jsonl.md` § Per-Kind Fields), `computeTestsLockBusy` (`analysis.ts:852`) only updates `slots` when `Number.isInteger(lock.slots) && lock.slots >= 1`, and `computeTestsLockBusy` (`analysis.ts:891-905`) keeps `queueingStartsAtBuilds` and `adviceLine` consistent when `activeWindowMinutes <= 0` with `heldMinutes > 0` (either computing `adviceLine` from `testShare` without falsely claiming `"No tests-lock hold time recorded"`, or setting `queueingStartsAtBuilds = null` with an accurate active-window message).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/ledgers/telemetry.test.ts` `validate rejects outcome testsLock.slots equal to 0` fails on `validate()` returning `{ ok: true }` for an outcome row carrying `testsLock.slots: 0`
+    - `.bkit/core/engine/commands/analysis.test.ts` `computeTestsLockBusy ignores non-positive slots and keeps queueingStartsAtBuilds consistent with adviceLine when activeWindowMinutes is zero` fails on a later row with `slots: 0` overwriting an earlier `slots: 2` and on `activeWindowMinutes === 0` with `heldMinutes > 0` returning a non-null `queueingStartsAtBuilds` alongside `"No tests-lock hold time recorded"`
+
+<!-- bkit:task 28 end -->
+<!-- bkit:group 9 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

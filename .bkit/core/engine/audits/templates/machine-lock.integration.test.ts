@@ -1135,7 +1135,9 @@ describe("bkit-machine-lock.sh", { timeout: BUDGET.testTimeout }, () => {
     expect(result.status, result.stderr).toBe(73);
     expect(result.stdout).not.toContain("should-not-run");
     expect(result.stderr).toContain(path.join(lone, "bkit-test-awake.mjs"));
-    expect(statusOf(status)).toEqual(["lock=tests", "outcome=refused", "holder=lone gate"]);
+    const lines = statusOf(status);
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(0, 3)).toEqual(["lock=tests", "outcome=refused", "holder=lone gate"]);
     expectTestsLockFree(env);
   });
 
@@ -1156,7 +1158,9 @@ describe("bkit-machine-lock.sh", { timeout: BUDGET.testTimeout }, () => {
     expect(result.stdout).not.toContain("should-not-run");
     expect(result.stderr).toContain(path.join(old, "bkit-test-awake.mjs"));
     expect(result.stderr).toContain(".bkit/templates/scripts/ci/bkit-test-awake.mjs");
-    expect(statusOf(status)).toEqual(["lock=tests", "outcome=refused", "holder=old awake gate"]);
+    const lines = statusOf(status);
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(0, 3)).toEqual(["lock=tests", "outcome=refused", "holder=old awake gate"]);
     expectTestsLockFree(env);
   });
 
@@ -1234,7 +1238,7 @@ describe("machine lock status file", { timeout: BUDGET.testTimeout }, () => {
     expect(waiting.stdout).not.toContain("entered");
     expect(fs.existsSync(status), "no status file written").toBe(true);
     const lines = statusOf(status);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe("lock=tests");
     expect(lines[1]).toBe("outcome=gave-up");
     expect(lines[2]!.startsWith(`holder=status holder — ${CHECKOUT} (pid `), lines[2]).toBe(true);
@@ -1253,18 +1257,20 @@ describe("machine lock status file", { timeout: BUDGET.testTimeout }, () => {
     expect(refused.stdout).not.toContain("entered");
     expect(fs.existsSync(status), "no status file written").toBe(true);
     const lines = statusOf(status);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe("lock=tests");
     expect(lines[1]).toBe("outcome=refused");
     expect(lines[2]!.startsWith("holder=")).toBe(true);
-    // A command that takes the lock and exits 75 itself leaves no status file.
+    // A command that takes the lock and exits 75 itself writes outcome=acquired, never gave-up.
     const own = path.join(tmp, "own-status");
     const ran = commandRun(["own exit", "--lock", "tests", "--", "bash", "-c", "exit 75"], {
       ...envFor(),
       LOCAL_STACK_LOCK_STATUS_FILE: own,
     });
     expect(ran.status, ran.stderr).toBe(75);
-    expect(fs.existsSync(own)).toBe(false);
+    const ownLines = statusOf(own);
+    expect(ownLines).toHaveLength(6);
+    expect(ownLines.slice(0, 3)).toEqual(["lock=tests", "outcome=acquired", "holder="]);
   });
 
   it("a nested run never writes the outer status file", async () => {
@@ -1290,7 +1296,127 @@ describe("machine lock status file", { timeout: BUDGET.testTimeout }, () => {
     expect(outer.stdout).toContain("inner sees nothing");
     expect(outer.stdout).not.toContain("entered");
     expect(outer.stderr).toContain("other holder");
-    expect(fs.existsSync(status)).toBe(false);
+    const outerLines = statusOf(status);
+    expect(outerLines).toHaveLength(6);
+    expect(outerLines.slice(0, 3)).toEqual(["lock=tests", "outcome=acquired", "holder="]);
+  });
+
+  it("run writes wait_ms, held_ms and slots to LOCAL_STACK_LOCK_STATUS_FILE across acquired, gave-up, refused and held-too-long runs", async () => {
+    const parseSixLines = (file: string) => {
+      const lines = statusOf(file);
+      expect(lines).toHaveLength(6);
+      const fields = new Map<string, string>();
+      for (const line of lines) {
+        const eq = line.indexOf("=");
+        expect(eq, line).toBeGreaterThan(0);
+        fields.set(line.slice(0, eq), line.slice(eq + 1));
+      }
+      return fields;
+    };
+
+    // 1. Acquired run writes wait_ms, held_ms and slots with empty holder=.
+    const acquiredStatus = path.join(tmp, "status-acquired");
+    const acquired = commandRun(
+      ["acquired gate", "--lock", "tests", "--", "echo", "acquired-ran"],
+      {
+        ...envFor({ BKIT_TEST_SLOTS: "2" }),
+        LOCAL_STACK_LOCK_STATUS_FILE: acquiredStatus,
+      },
+    );
+    expect(acquired.status, acquired.stderr).toBe(0);
+    expect(acquired.stdout).toContain("acquired-ran");
+    expect(fs.existsSync(acquiredStatus), "no status file written on acquired run").toBe(true);
+    const acqFields = parseSixLines(acquiredStatus);
+    expect(acqFields.get("lock")).toBe("tests");
+    expect(acqFields.get("outcome")).toBe("acquired");
+    expect(acqFields.get("holder")).toBe("");
+    expect(acqFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(acqFields.get("held_ms")).toMatch(/^\d+$/);
+    expect(acqFields.get("slots")).toBe("2");
+
+    // CI bypass and reused parent lock emit no acquired record.
+    const ciStatus = path.join(tmp, "status-ci");
+    const ciRun = commandRun(["ci gate", "--lock", "tests", "--", "echo", "ci-ran"], {
+      ...envFor({ CI: "true" }),
+      LOCAL_STACK_LOCK_STATUS_FILE: ciStatus,
+    });
+    expect(ciRun.status, ciRun.stderr).toBe(0);
+    expect(fs.existsSync(ciStatus)).toBe(false);
+
+    const reusedStatus = path.join(tmp, "status-reused");
+    const reusedRun = commandRun(
+      [
+        "outer owner",
+        "--lock",
+        "tests",
+        "--",
+        "bash",
+        "-c",
+        'LOCAL_STACK_LOCK_STATUS_FILE="$2" bash "$1" run inner --lock tests -- echo reused-ran',
+        "outer",
+        SCRIPT,
+        reusedStatus,
+      ],
+      envFor(),
+    );
+    expect(reusedRun.status, reusedRun.stderr).toBe(0);
+    expect(reusedRun.stdout).toContain("reused-ran");
+    expect(fs.existsSync(reusedStatus)).toBe(false);
+
+    // 2. Gave-up run (exit 75) writes wait_ms, held_ms=0 and slots.
+    const gaveUpStatus = path.join(tmp, "status-gave-up");
+    const waitEnv = envFor({ LOCAL_STACK_LOCK_WAIT_S: "0", BKIT_TEST_SLOTS: "1" });
+    const holder = holdNamed("timing holder", "tests", waitEnv);
+    await holder.locked;
+    const gaveUp = commandRun(["timing waiter", "--lock", "tests", "--", "echo", "entered"], {
+      ...waitEnv,
+      LOCAL_STACK_LOCK_STATUS_FILE: gaveUpStatus,
+    });
+    await stopGroup(holder.child);
+    expect(gaveUp.status, gaveUp.stderr).toBe(75);
+    expect(gaveUp.stdout).not.toContain("entered");
+    expect(fs.existsSync(gaveUpStatus), "no status file written on gave-up run").toBe(true);
+    const gaveUpFields = parseSixLines(gaveUpStatus);
+    expect(gaveUpFields.get("lock")).toBe("tests");
+    expect(gaveUpFields.get("outcome")).toBe("gave-up");
+    expect(gaveUpFields.get("holder")?.startsWith(`timing holder — ${CHECKOUT} (pid `)).toBe(true);
+    expect(gaveUpFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(gaveUpFields.get("held_ms")).toBe("0");
+    expect(gaveUpFields.get("slots")).toBe("1");
+
+    // 3. Refused run (exit 73) writes wait_ms, held_ms=0 and slots.
+    const refusedStatus = path.join(tmp, "status-refused");
+    const notDirectory = path.join(tmp, "cache-is-a-file-timing");
+    fs.writeFileSync(notDirectory, "blocks mkdir");
+    const refused = commandRun(["refused timing", "--lock", "tests", "--", "echo", "entered"], {
+      ...envFor({ XDG_CACHE_HOME: notDirectory }),
+      LOCAL_STACK_LOCK_STATUS_FILE: refusedStatus,
+    });
+    expect(refused.status, refused.stderr).toBe(73);
+    expect(refused.stdout).not.toContain("entered");
+    expect(fs.existsSync(refusedStatus), "no status file written on refused run").toBe(true);
+    const refusedFields = parseSixLines(refusedStatus);
+    expect(refusedFields.get("lock")).toBe("tests");
+    expect(refusedFields.get("outcome")).toBe("refused");
+    expect(refusedFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(refusedFields.get("held_ms")).toBe("0");
+    expect(Number(refusedFields.get("slots"))).toBeGreaterThanOrEqual(1);
+
+    // 4. Held-too-long run (exit 124) writes wait_ms, held_ms > 0 and slots.
+    const heldStatus = path.join(tmp, "status-held");
+    const held = commandRun(["held timing", "--lock", "tests", "--", "sleep", "120"], {
+      ...holdEnv("1", { BKIT_TEST_SLOTS: "1" }),
+      LOCAL_STACK_LOCK_STATUS_FILE: heldStatus,
+    });
+    expect(held.status, held.stderr).toBe(124);
+    expect(fs.existsSync(heldStatus), "no status file written on held-too-long run").toBe(true);
+    const heldFields = parseSixLines(heldStatus);
+    expect(heldFields.get("lock")).toBe("tests");
+    expect(heldFields.get("outcome")).toBe("held-too-long");
+    expect(heldFields.get("holder")?.startsWith(`held timing — ${CHECKOUT} (pid `)).toBe(true);
+    expect(heldFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(Number(heldFields.get("held_ms"))).toBeGreaterThan(0);
+    expect(heldFields.get("slots")).toBe("1");
   });
 });
 
@@ -2400,7 +2526,7 @@ describe("machine lock hold limit", { timeout: BUDGET.testTimeout }, () => {
     expect(r.status, r.stderr).toBe(124);
     expect(fs.existsSync(status), "no status file written").toBe(true);
     const lines = statusOf(status);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe("lock=tests");
     expect(lines[1]).toBe("outcome=held-too-long");
     expect(lines[2]!.startsWith(`holder=held gate — ${CHECKOUT} (pid `), lines[2]).toBe(true);
@@ -2592,7 +2718,9 @@ describe("machine lock hold limit", { timeout: BUDGET.testTimeout }, () => {
     );
     expect(r.status, r.stderr).toBe(124);
     expect(r.stderr).not.toContain("LOCAL_STACK_LOCK_HOLD_S limit");
-    expect(fs.existsSync(status)).toBe(false);
+    const own124Lines = statusOf(status);
+    expect(own124Lines).toHaveLength(6);
+    expect(own124Lines.slice(0, 3)).toEqual(["lock=tests", "outcome=acquired", "holder="]);
   });
 
   it("with CI=true a run takes no lock and has no hold limit", () => {

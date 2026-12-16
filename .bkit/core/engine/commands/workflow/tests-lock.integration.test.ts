@@ -328,7 +328,22 @@ describe("tests lock through a consumer's wrapped gate", () => {
       row: null,
       lockHolder: expect.stringContaining("external holder"),
     });
-    expect(fs.readFileSync(path.join(cwd, "status.jsonl"), "utf-8")).toBe("");
+    const rows = fs
+      .readFileSync(path.join(cwd, "status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rows.filter((r) => r.type === "test-run")).toHaveLength(0);
+    expect(rows.filter((r) => r.type === "test-span")).toEqual([
+      expect.objectContaining({
+        type: "test-span",
+        workflow: "build",
+        step: "gate",
+        outcome: "gave-up",
+        testMs: 0,
+      }),
+    ]);
     expect(events()).toEqual([]);
   });
 
@@ -903,5 +918,337 @@ describe("bkit tests helper progress through a symlinked checkout", () => {
       ["symlink-helper", "start"],
       ["symlink-helper", "end"],
     ]);
+  });
+});
+
+describe("test-span and test-run timing rows across workflow commands", () => {
+  const readJsonl = (file: string): Array<Record<string, unknown>> =>
+    fs.existsSync(file)
+      ? fs
+          .readFileSync(file, "utf-8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Record<string, unknown>)
+      : [];
+
+  it("records test-span lockWaitMs on an exit-75 give-up and testMs plus lockWaitMs on the retry", async () => {
+    const statusFile = path.join(cwd, "status.jsonl");
+    const holder = await hold();
+    const giveUp = execute([
+      ...runArgs("logs/give-up.md"),
+      "--lock-wait-s=0",
+      "--file=status.jsonl",
+      "--workflow=build",
+      "--step=gate",
+    ]);
+    await stopGroup(holder.child);
+
+    expect(giveUp.status, giveUp.stderr).toBe(81);
+    const afterGiveUp = readJsonl(statusFile);
+    expect(afterGiveUp.filter((r) => r.type === "test-run")).toHaveLength(0);
+    const giveUpSpans = afterGiveUp.filter((r) => r.type === "test-span");
+    expect(giveUpSpans).toHaveLength(1);
+    expect(giveUpSpans[0]).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "gate",
+      outcome: "gave-up",
+      testMs: 0,
+      slots: 1,
+    });
+    expect(typeof giveUpSpans[0]!.startedAt).toBe("string");
+    expect(typeof giveUpSpans[0]!.endedAt).toBe("string");
+    expect(typeof giveUpSpans[0]!.lockWaitMs).toBe("number");
+    expect(Number(giveUpSpans[0]!.lockWaitMs)).toBeGreaterThanOrEqual(0);
+
+    const retry = execute([
+      ...runArgs("logs/retry.md"),
+      "--lock-wait-s=5",
+      "--file=status.jsonl",
+      "--workflow=build",
+      "--step=gate",
+    ]);
+    expect(retry.status, retry.stderr).toBe(0);
+    const afterRetry = readJsonl(statusFile);
+    const runs = afterRetry.filter((r) => r.type === "test-run");
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      type: "test-run",
+      workflow: "build",
+      step: "gate",
+      slots: 1,
+    });
+    expect(typeof runs[0]!.startedAt).toBe("string");
+    expect(typeof runs[0]!.durationMs).toBe("number");
+    expect(Number(runs[0]!.durationMs)).toBeGreaterThanOrEqual(0);
+    expect(typeof runs[0]!.lockWaitMs).toBe("number");
+    expect(Number(runs[0]!.lockWaitMs)).toBeGreaterThanOrEqual(0);
+
+    const spans = afterRetry.filter((r) => r.type === "test-span");
+    expect(spans).toHaveLength(2);
+    expect(spans[1]).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "gate",
+      outcome: "acquired",
+      slots: 1,
+    });
+    expect(typeof spans[1]!.startedAt).toBe("string");
+    expect(typeof spans[1]!.endedAt).toBe("string");
+    expect(typeof spans[1]!.testMs).toBe("number");
+    expect(Number(spans[1]!.testMs)).toBeGreaterThanOrEqual(0);
+    expect(typeof spans[1]!.lockWaitMs).toBe("number");
+    expect(Number(spans[1]!.lockWaitMs)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("records test-span rows across tests changed, tests red, tests green, tests base and branches push while preserving push receipts", () => {
+    const statusRel = "docs/plans/202612/logs/952-span-test/status.jsonl";
+    const statusFile = path.join(cwd, statusRel);
+    fs.mkdirSync(path.dirname(statusFile), { recursive: true });
+    fs.writeFileSync(
+      statusFile,
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-15T10:00:00.000Z",
+      }) + "\n",
+    );
+
+    const spansNow = () => readJsonl(statusFile).filter((r) => r.type === "test-span");
+
+    // 1. tests changed
+    fs.appendFileSync(path.join(cwd, TEST), "// changed for span test\n");
+    const changed = execute(["changed", `--fallback=${GATE}`, "--lock-wait-s=5"]);
+    expect(changed.status, changed.stderr).toBe(0);
+    expect(spansNow().length).toBeGreaterThanOrEqual(1);
+    const afterChangedCount = spansNow().length;
+
+    // 2. tests red (lock-free -> lockWaitMs: 0)
+    fs.appendFileSync(
+      statusFile,
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tests",
+        group: 1,
+        status: "DONE",
+        at: "2026-12-15T10:00:01.000Z",
+      }) + "\n",
+    );
+    const red = execute([
+      "red",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--group=1",
+      "--plan=plan.md",
+      "--log=logs/red.md",
+    ]);
+    expect(red.status, red.stderr).toBe(0);
+    expect(spansNow().length).toBeGreaterThan(afterChangedCount);
+    expect(spansNow().at(-1)).toMatchObject({ type: "test-span", lockWaitMs: 0 });
+    const afterRedCount = spansNow().length;
+
+    // 3. tests green (lock-free -> lockWaitMs: 0)
+    fs.writeFileSync(
+      path.join(cwd, "report.mjs"),
+      `import fs from "node:fs";\nfs.writeFileSync(process.env.BKIT_TEST_REPORT, '<testsuite tests="1" failures="0"><testcase name="${NAME}" file="${TEST}"/></testsuite>');\nprocess.exit(0);\n`,
+    );
+    const green = execute([
+      "green",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--group=1",
+      "--plan=plan.md",
+      "--log=logs/green.md",
+    ]);
+    expect(green.status, green.stderr).toBe(0);
+    expect(spansNow().length).toBeGreaterThan(afterRedCount);
+    expect(spansNow().at(-1)).toMatchObject({ type: "test-span", lockWaitMs: 0 });
+    const afterGreenCount = spansNow().length;
+
+    // 4. tests base (runs runTestFile in throwaway base checkout, records test-span in active top status.jsonl)
+    const remote = path.join(tmp, "origin.git");
+    spawnSync("git", ["init", "--bare", "-q", remote], { env, encoding: "utf-8" });
+    git("remote", "add", "origin", remote);
+    git("push", "-q", "-u", "origin", "dev");
+
+    const baseLog = path.join(cwd, "logs", "base-gate.md");
+    const baseReports = `${baseLog}.reports`;
+    fs.mkdirSync(baseReports, { recursive: true });
+    fs.writeFileSync(baseLog, "failed gate\n");
+    fs.writeFileSync(
+      path.join(baseReports, "junit.xml"),
+      `<testsuite tests="1" failures="1"><testcase name="${NAME}" file="${TEST}"><failure message="boom">failed</failure></testcase></testsuite>`,
+    );
+    const baseRes = execute([
+      "base",
+      "--log=logs/base-gate.md",
+      `--file=${statusRel}`,
+      "--workflow=build",
+    ]);
+    expect(baseRes.status, baseRes.stderr).toBe(0);
+    expect(spansNow().length).toBeGreaterThan(afterGreenCount);
+    expect(spansNow().at(-1)).toMatchObject({ type: "test-span", lockWaitMs: 0 });
+    const afterBaseCount = spansNow().length;
+
+    // 5. branches push with pre-push running `bkit ci push-gate` (preserves push receipt!)
+    git("checkout", "-q", "-b", "feat/952-span-test");
+    fs.appendFileSync(path.join(cwd, "src", "feature.ts"), "export const ok = true;\n");
+    git("add", "src/feature.ts", "report.mjs", TEST);
+    git("commit", "-q", "-m", "feat(952-span-test): add feature");
+
+    const hookPath = path.join(cwd, ".git", "hooks", "pre-push");
+    fs.writeFileSync(
+      hookPath,
+      `#!/bin/sh\nexec "${requireTsx()}" "${CLI}" ci push-gate --gate=${GATE}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+
+    const push = spawnSync(
+      requireTsx(),
+      [CLI, "branches", "push", "--mode=feature", "--set-upstream", "--json"],
+      {
+        cwd,
+        env,
+        encoding: "utf-8",
+        timeout: BUDGET.testTimeout,
+      },
+    );
+    expect(push.status, push.stderr).toBe(0);
+    expect(spansNow().length).toBeGreaterThan(afterBaseCount);
+    const pushSpan = spansNow().at(-1)!;
+    expect(pushSpan).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      slots: 1,
+    });
+    expect(typeof pushSpan.testMs).toBe("number");
+    expect(typeof pushSpan.lockWaitMs).toBe("number");
+
+    const headSha = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd,
+      env,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const receiptFile = path.join(cwd, ".git", "bkit-outbox", "push-gates", `${headSha}.json`);
+    expect(fs.existsSync(receiptFile), "push receipt missing after branches push").toBe(true);
+    const receipt = JSON.parse(fs.readFileSync(receiptFile, "utf-8")) as Record<string, unknown>;
+    expect(receipt).toMatchObject({ sha: headSha, gate: GATE, passed: true });
+  });
+
+  it("branches push records a test-span row when another IN_PROGRESS status log exists in the repo", () => {
+    const month = new Date().toISOString().slice(0, 7).replace("-", "");
+    const remote = path.join(tmp, "origin.git");
+    spawnSync("git", ["init", "--bare", "-q", remote], { env, encoding: "utf-8" });
+    git("remote", "add", "origin", remote);
+    git("push", "-q", "-u", "origin", "dev");
+
+    git("checkout", "-q", "-b", "feat/952-push-multi");
+    fs.writeFileSync(path.join(cwd, "src", "feature.ts"), "export const ok = true;\n");
+    git("add", "src/feature.ts");
+    git("commit", "-q", "-m", "feat(952-push-multi): add feature");
+
+    const ownStatus = path.join(cwd, `docs/plans/${month}/logs/952-push-multi/status.jsonl`);
+    const siblingStatus = path.join(cwd, `docs/plans/${month}/logs/999-other-run/status.jsonl`);
+    for (const file of [ownStatus, siblingStatus]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T10:00:00.000Z",
+        }) + "\n",
+      );
+    }
+
+    const hookPath = path.join(cwd, ".git", "hooks", "pre-push");
+    fs.writeFileSync(
+      hookPath,
+      `#!/bin/sh\nexec "${requireTsx()}" "${CLI}" ci push-gate --gate=${GATE}\n`,
+      { mode: 0o755 },
+    );
+
+    const push = spawnSync(
+      requireTsx(),
+      [CLI, "branches", "push", "--mode=feature", "--set-upstream", "--json"],
+      {
+        cwd,
+        env,
+        encoding: "utf-8",
+        timeout: BUDGET.testTimeout,
+      },
+    );
+    expect(push.status, push.stderr).toBe(0);
+
+    const ownSpans = readJsonl(ownStatus).filter((r) => r.type === "test-span");
+    expect(ownSpans).toHaveLength(1);
+    expect(ownSpans[0]).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "branches-push",
+      slots: 1,
+    });
+    expect(typeof ownSpans[0]!.testMs).toBe("number");
+    expect(typeof ownSpans[0]!.lockWaitMs).toBe("number");
+
+    const siblingSpans = readJsonl(siblingStatus).filter((r) => r.type === "test-span");
+    expect(siblingSpans).toHaveLength(0);
+  });
+
+  it("tests base records a test-span row when another IN_PROGRESS status log exists in the repo", () => {
+    const month = new Date().toISOString().slice(0, 7).replace("-", "");
+    const remote = path.join(tmp, "origin.git");
+    spawnSync("git", ["init", "--bare", "-q", remote], { env, encoding: "utf-8" });
+    git("remote", "add", "origin", remote);
+    git("push", "-q", "-u", "origin", "dev");
+
+    const ownRel = `docs/plans/${month}/logs/952-base-multi/status.jsonl`;
+    const ownStatus = path.join(cwd, ownRel);
+    const siblingStatus = path.join(cwd, `docs/plans/${month}/logs/999-other-run/status.jsonl`);
+    for (const file of [ownStatus, siblingStatus]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T10:00:00.000Z",
+        }) + "\n",
+      );
+    }
+
+    const baseLog = path.join(cwd, "logs", "base-gate.md");
+    const baseReports = `${baseLog}.reports`;
+    fs.mkdirSync(baseReports, { recursive: true });
+    fs.writeFileSync(baseLog, "failed gate\n");
+    fs.writeFileSync(
+      path.join(baseReports, "junit.xml"),
+      `<testsuite tests="1" failures="1"><testcase name="${NAME}" file="${TEST}"><failure message="boom">failed</failure></testcase></testsuite>`,
+    );
+
+    const baseRes = execute([
+      "base",
+      "--log=logs/base-gate.md",
+      `--file=${ownRel}`,
+      "--workflow=build",
+    ]);
+    expect(baseRes.status, baseRes.stderr).toBe(0);
+
+    const ownSpans = readJsonl(ownStatus).filter((r) => r.type === "test-span");
+    expect(ownSpans).toHaveLength(1);
+    expect(ownSpans[0]).toMatchObject({
+      type: "test-span",
+      workflow: "build",
+      step: "tests-base",
+      lockWaitMs: 0,
+    });
+    expect(typeof ownSpans[0]!.testMs).toBe("number");
+
+    const siblingSpans = readJsonl(siblingStatus).filter((r) => r.type === "test-span");
+    expect(siblingSpans).toHaveLength(0);
   });
 });

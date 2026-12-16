@@ -4852,8 +4852,9 @@ describe("bkit tests red / green", () => {
         block: null,
       },
     ]);
-    const [row] = rows();
-    expect(rows()).toHaveLength(1);
+    const stepRows = rows().filter((entry) => entry.type === "step-done");
+    const [row] = stepRows;
+    expect(stepRows).toHaveLength(1);
     expect(row).toMatchObject({
       type: "step-done",
       workflow: "build",
@@ -4886,7 +4887,8 @@ describe("bkit tests red / green", () => {
     ]);
     expect(states(r)).toEqual([`${NAME}:vacuous`]);
     expect(r.err).toContain("vacuous");
-    expect(rows()[0]!.tests).toMatchObject([{ state: "vacuous" }]);
+    const stepRows = rows().filter((entry) => entry.type === "step-done");
+    expect(stepRows[0]!.tests).toMatchObject([{ state: "vacuous" }]);
     expect(redReport()).toContain("Gaps: 1");
     expect(redReport()).toContain("`vacuous`");
   });
@@ -5044,7 +5046,11 @@ describe("bkit tests red / green", () => {
     expect(second.json).toMatchObject({ attempt: 2, skipped: 1, gaps: [] });
     expect(states(second)).toEqual(["third:red"]);
     expect(second.err).toContain("1 planned test(s) already red, not run again");
-    expect(rows().map((r) => (r.tests as unknown[]).length)).toEqual([1, 1]);
+    expect(
+      rows()
+        .filter((r) => r.type === "step-done")
+        .map((r) => (r.tests as unknown[]).length),
+    ).toEqual([1, 1]);
     // Green sees both rows: neither test is no-red.
     vi.stubEnv("FAKE_EXIT", "0");
     vi.stubEnv("FAKE_JUNIT", junit(passed(NAME), passed("third")));
@@ -6543,6 +6549,92 @@ describe("bkit tests red / green", () => {
     expect(closedByFailed.code).toBe(2);
     expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-same-second-failed.md"))).toBe(false);
     expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(failedSnapshot);
+  });
+
+  it("tests red and tests green preserve lockWaitMs and zero testMs when the file runner hits a tests-lock wait or refusal", async () => {
+    const lockBin = tmp("bkit-tests-lock-bin-");
+    fs.writeFileSync(
+      path.join(lockBin, PACKAGE_RUNNER),
+      "#!/bin/sh\n" +
+        'if [ -n "$FAKE_LOCK_STATUS" ] && [ -n "$LOCAL_STACK_LOCK_STATUS_FILE" ]; then printf "%s" "$FAKE_LOCK_STATUS" > "$LOCAL_STACK_LOCK_STATUS_FILE"; fi\n' +
+        'if [ -n "$FAKE_DELAY_S" ]; then sleep "$FAKE_DELAY_S"; fi\n' +
+        'if [ -n "$BKIT_TEST_REPORT" ] && [ -n "$FAKE_JUNIT" ]; then printf "%s" "$FAKE_JUNIT" > "$BKIT_TEST_REPORT"; fi\n' +
+        'exit "${FAKE_EXIT:-0}"\n',
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${lockBin}:${process.env.PATH}`);
+
+    const testSpans = () => rows().filter((r) => r.type === "test-span");
+
+    // 1. tests red hits a tests-lock give-up (exit 75, wait_ms=3200, slots=2, no held_ms).
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=gave-up\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\nwait_ms=3200\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "75");
+    await red([], "logs/build-tests-red-lock-giveup.md");
+
+    // 2. tests red hits a legacy 3-line tests-lock refusal (exit 73, no wait_ms/held_ms/slots).
+    vi.stubEnv("FAKE_LOCK_STATUS", "lock=tests\noutcome=refused\nholder=\n");
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "73");
+    await red([], "logs/build-tests-red-lock-refused.md");
+
+    // 3. tests red waits for the tests lock, then acquires it and proves the red test.
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=acquired\nholder=\nwait_ms=1400\nheld_ms=250\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", undefined);
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    vi.stubEnv("FAKE_EXIT", "1");
+    expect((await red([], "logs/build-tests-red-lock-acquired.md")).code).toBe(0);
+
+    // 4. tests green hits a tests-lock give-up (exit 75, wait_ms=2700, slots=2, no held_ms).
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=gave-up\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\nwait_ms=2700\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "75");
+    await green();
+
+    // 5. tests green hits a legacy 3-line tests-lock refusal (exit 73, no wait_ms/held_ms/slots).
+    vi.stubEnv("FAKE_LOCK_STATUS", "lock=tests\noutcome=refused\nholder=\n");
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "73");
+    await green();
+
+    // 6. tests green waits for the tests lock, then acquires it and passes.
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=acquired\nholder=\nwait_ms=900\nheld_ms=180\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", undefined);
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    vi.stubEnv("FAKE_EXIT", "0");
+    expect((await green()).code).toBe(0);
+
+    const spans = testSpans().map((s) => ({
+      step: s.step,
+      outcome: s.outcome,
+      lockWaitMs: s.lockWaitMs,
+      testMs: s.testMs,
+      slots: s.slots,
+    }));
+    expect(spans).toEqual([
+      { step: "tests-red", outcome: "gave-up", lockWaitMs: 3200, testMs: 0, slots: 2 },
+      { step: "tests-red", outcome: "refused", lockWaitMs: 0, testMs: 0, slots: null },
+      { step: "tests-red", outcome: "acquired", lockWaitMs: 1400, testMs: 250, slots: 2 },
+      { step: "tests-green", outcome: "gave-up", lockWaitMs: 2700, testMs: 0, slots: 2 },
+      { step: "tests-green", outcome: "refused", lockWaitMs: 0, testMs: 0, slots: null },
+      { step: "tests-green", outcome: "acquired", lockWaitMs: 900, testMs: 180, slots: 2 },
+    ]);
   });
 
   it("bkit tests red / green red exits 81 on a load give-up, runs no lint or test file and writes no red row", async () => {

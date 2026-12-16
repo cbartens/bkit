@@ -18,6 +18,7 @@ import {
   computeElapsedStats,
   computeRegression,
   computeRunFigures,
+  computeTestsLockBusy,
   computeVersionCompliance,
   newFailuresThisRun,
   runAnalysis,
@@ -1176,6 +1177,400 @@ describe("runAnalysis — full report (WS4-T3)", () => {
     });
     expect(byRunReport.reportLines.join("\n")).toContain(
       "[bkit-analysis] (workflow) Post-compaction rules re-reads: 4/6 (66.7%)",
+    );
+  });
+});
+
+function rankedEntries(value: unknown, keyField: string): Array<[string, number]> {
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      const rec = item as Record<string, unknown>;
+      return [String(rec[keyField]), Number(rec["count"])];
+    });
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value as Record<string, number>);
+  }
+  return [];
+}
+
+function makeSplitBuildOutcome(
+  t0: number,
+  idx: number,
+  startMin: number,
+  endMin: number,
+  ending: "done" | "failed",
+  split?: {
+    agentWork: number;
+    tests: number;
+    lockWait: number;
+    ownerWait: number;
+    idle: number | null;
+  },
+  testsLock?: {
+    slots: number | null;
+    heldMinutes: number;
+    waitMinutes: number;
+    giveUps: number;
+  },
+) {
+  const min = 60_000;
+  return {
+    schema: 3,
+    ts: t0 + endMin * min + idx,
+    kind: "outcome",
+    repo: "cbartens/bkit",
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: ending === "failed" ? "build-fail" : "build-close-workflow" },
+    summary: `Build #${idx} ended ${ending}.`,
+    run: { parentSha: `${idx}`.repeat(40).slice(0, 40) },
+    time: {
+      start: t0 + startMin * min,
+      end: t0 + endMin * min,
+      totalMinutes: endMin - startMin,
+      ...(split ? { split, activeSpans: [[t0 + startMin * min, t0 + endMin * min]] } : {}),
+    },
+    ending,
+    ...(ending === "failed" ? { cause: "lock-failed" } : {}),
+    ...(testsLock ? { testsLock } : {}),
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+}
+
+function makeGuardBuildOutcome(
+  t0: number,
+  idx: number,
+  ending: "done" | "failed",
+  slots: number | null,
+  heldMinutes: number,
+) {
+  const min = 60_000;
+  return {
+    schema: 3,
+    ts: t0 + idx * 10 * min,
+    kind: "outcome",
+    repo: "cbartens/bkit",
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: ending === "failed" ? "build-fail" : "build-close-workflow" },
+    summary: `Build guard #${idx}.`,
+    run: { parentSha: `${idx}`.repeat(40).slice(0, 40) },
+    time: {
+      start: t0 + (idx - 1) * 10 * min,
+      end: t0 + idx * 10 * min,
+      totalMinutes: 10,
+      split: {
+        agentWork: 10 - heldMinutes,
+        tests: heldMinutes,
+        lockWait: 0,
+        ownerWait: 0,
+        idle: null,
+      },
+      activeSpans: [[t0 + (idx - 1) * 10 * min, t0 + idx * 10 * min]],
+    },
+    ending,
+    ...(ending === "failed" ? { cause: "step-error" } : {}),
+    testsLock: { slots, heldMinutes, waitMinutes: 0, giveUps: 0 },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+}
+
+const adviceLineOf = (busy: Record<string, unknown> | undefined) =>
+  String(busy?.["adviceLine"] ?? "");
+
+describe("computeRunFigures — failed-run aggregation", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-analysis-failed-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("computes failed-run rate and cause breakdown separately from completed-run elapsed stats", () => {
+    const makeOutcome = (
+      ts: number,
+      workflow: string,
+      ending: string,
+      totalMinutes: number,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      schema: 3,
+      ts,
+      kind: "outcome",
+      repo: "cbartens/bkit",
+      bkit: { version: "6.3.0" },
+      by: { workflow, step: `${workflow}-close-workflow` },
+      summary: `Workflow ${workflow} ended ${ending}.`,
+      run: { parentSha: `${ts}`.padEnd(40, "a").slice(0, 40) },
+      time: { start: ts - totalMinutes * 60_000, end: ts, totalMinutes },
+      ending,
+      ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      ...extra,
+    });
+
+    const statsPath = path.join(tmpDir, "stats.jsonl");
+    const rows = [
+      makeOutcome(1_700_000_100_001, "build", "done", 40),
+      makeOutcome(1_700_000_200_001, "build", "done", 60),
+      makeOutcome(1_700_000_300_001, "build", "failed", 2, { cause: "max-attempts" }),
+      makeOutcome(1_700_000_400_001, "ship", "failed", 3, { cause: "ci-failed" }),
+      makeOutcome(1_700_000_500_001, "build", "failed", 4, { cause: "max-attempts" }),
+      makeOutcome(1_700_000_600_001, "utility", "failed", 1, {
+        by: { workflow: "utility", step: "manual" },
+        cause: "step-error",
+      }),
+    ];
+    fs.writeFileSync(statsPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+
+    const report = runAnalysis([statsPath]);
+
+    // Completed-run elapsed stats exclude failed runs (only 40 and 60 min).
+    expect(report.runs.workflow.elapsed).toMatchObject({
+      count: 2,
+      meanMinutes: 50,
+      minMinutes: 40,
+      maxMinutes: 60,
+    });
+
+    const wfFailures = Reflect.get(report.runs.workflow, "failures") as
+      Record<string, unknown> | undefined;
+    expect(wfFailures).toBeDefined();
+    expect(wfFailures).toMatchObject({
+      failedRuns: 3,
+      totalRuns: 5,
+      failureRate: 3 / 5,
+    });
+    expect(rankedEntries(wfFailures?.["byCause"], "cause")).toEqual([
+      ["max-attempts", 2],
+      ["ci-failed", 1],
+    ]);
+    expect(rankedEntries(wfFailures?.["byWorkflow"], "workflow")).toEqual(
+      expect.arrayContaining([
+        ["build", 2],
+        ["ship", 1],
+      ]),
+    );
+
+    const utilFailures = Reflect.get(report.runs.utility, "failures") as
+      Record<string, unknown> | undefined;
+    expect(utilFailures).toMatchObject({
+      failedRuns: 1,
+      totalRuns: 1,
+      failureRate: 1,
+    });
+    expect(rankedEntries(utilFailures?.["byCause"], "cause")).toEqual([["step-error", 1]]);
+
+    const failLine = report.reportLines.find((line) =>
+      /^\[bkit-analysis\] \[workflow\].*failed/i.test(line),
+    );
+    expect(failLine).toBeDefined();
+    expect(failLine).toContain("3");
+    expect(failLine).toContain("5");
+  });
+
+  it("computes build five-way p50/p90, idle coverage, tests-lock busy share and concurrency advice", () => {
+    const T0 = 1_700_000_000_000;
+    const statsPath = path.join(tmpDir, "stats-split.jsonl");
+    const rows = [
+      // 3 non-failed split builds (2 with numeric idle, 1 with idle: null)
+      makeSplitBuildOutcome(
+        T0,
+        1,
+        0,
+        20,
+        "done",
+        { agentWork: 10, tests: 5, lockWait: 1, ownerWait: 2, idle: 2 },
+        { slots: 2, heldMinutes: 5, waitMinutes: 1, giveUps: 0 },
+      ),
+      makeSplitBuildOutcome(
+        T0,
+        2,
+        10,
+        30,
+        "done",
+        { agentWork: 12, tests: 4, lockWait: 2, ownerWait: 0, idle: 2 },
+        { slots: 2, heldMinutes: 4, waitMinutes: 2, giveUps: 0 },
+      ),
+      makeSplitBuildOutcome(
+        T0,
+        3,
+        40,
+        60,
+        "done",
+        { agentWork: 14, tests: 6, lockWait: 0, ownerWait: 0, idle: null },
+        { slots: 2, heldMinutes: 6, waitMinutes: 0, giveUps: 0 },
+      ),
+      // Older unsplit build row: excluded from both buildTimeSplit and testsLockBusy.
+      makeSplitBuildOutcome(T0, 4, 70, 90, "done"),
+      // Failed split build: excluded from buildTimeSplit, INCLUDED in testsLockBusy.
+      makeSplitBuildOutcome(
+        T0,
+        5,
+        50,
+        60,
+        "failed",
+        { agentWork: 2, tests: 5, lockWait: 3, ownerWait: 0, idle: 0 },
+        { slots: 2, heldMinutes: 5, waitMinutes: 3, giveUps: 1 },
+      ),
+    ];
+    fs.writeFileSync(statsPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+
+    const report = runAnalysis([statsPath]);
+    const split = Reflect.get(report.runs.workflow, "buildTimeSplit") as
+      Record<string, unknown> | undefined;
+    expect(split).toBeDefined();
+    expect(split).toMatchObject({
+      runs: 3,
+      idleMeasuredRuns: 2,
+      agentWork: { p50: 12, p90: 14 },
+      tests: { p50: 5, p90: 6 },
+      lockWait: { p50: 1, p90: 2 },
+      ownerWait: { p50: 0, p90: 2 },
+      idle: { p50: 2, p90: 2 },
+    });
+
+    const lockBusy = Reflect.get(report.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(lockBusy).toBeDefined();
+    expect(lockBusy).toMatchObject({
+      runs: 4,
+      slots: 2,
+      activeWindowMinutes: 50,
+      heldMinutes: 20,
+      queueMinutes: 6,
+      giveUps: 1,
+      peakConcurrentBuilds: 2,
+      queueingStartsAtBuilds: 5,
+    });
+    expect(lockBusy?.["busyShare"]).toBeCloseTo(0.2, 5);
+    expect(adviceLineOf(lockBusy)).toMatch(/queueing starts at about/i);
+    expect(adviceLineOf(lockBusy)).toContain("5");
+  });
+
+  it("guards testsLockBusy against null slots and zero testShare and scopes buildTimeSplit to non-failed runs", () => {
+    const T0 = 1_700_000_000_000;
+
+    // Case 1: slots === null
+    const nullSlotsPath = path.join(tmpDir, "null-slots.jsonl");
+    fs.writeFileSync(
+      nullSlotsPath,
+      JSON.stringify(makeGuardBuildOutcome(T0, 1, "done", null, 4)) + "\n",
+      "utf-8",
+    );
+    const nullSlotsReport = runAnalysis([nullSlotsPath]);
+    const nullSlotsBusy = Reflect.get(nullSlotsReport.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(nullSlotsBusy).toMatchObject({
+      runs: 1,
+      slots: null,
+      busyShare: null,
+      queueingStartsAtBuilds: null,
+    });
+    const nullAdvice = adviceLineOf(nullSlotsBusy);
+    expect(nullAdvice.length).toBeGreaterThan(0);
+    expect(nullAdvice).not.toMatch(/NaN|Infinity/);
+
+    // Case 2: testShare === 0 (heldMinutes === 0) with slots === 2
+    const zeroTestPath = path.join(tmpDir, "zero-test.jsonl");
+    fs.writeFileSync(
+      zeroTestPath,
+      JSON.stringify(makeGuardBuildOutcome(T0, 2, "done", 2, 0)) + "\n",
+      "utf-8",
+    );
+    const zeroTestReport = runAnalysis([zeroTestPath]);
+    const zeroTestBusy = Reflect.get(zeroTestReport.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(zeroTestBusy).toMatchObject({
+      runs: 1,
+      slots: 2,
+      busyShare: 0,
+      queueingStartsAtBuilds: null,
+    });
+    const zeroAdvice = adviceLineOf(zeroTestBusy);
+    expect(zeroAdvice.length).toBeGreaterThan(0);
+    expect(zeroAdvice).not.toMatch(/NaN|Infinity/);
+
+    // Case 3: only failed split build -> excluded from buildTimeSplit, included in testsLockBusy.
+    const failedOnlyPath = path.join(tmpDir, "failed-only.jsonl");
+    fs.writeFileSync(
+      failedOnlyPath,
+      JSON.stringify(makeGuardBuildOutcome(T0, 3, "failed", 2, 5)) + "\n",
+      "utf-8",
+    );
+    const failedOnlyReport = runAnalysis([failedOnlyPath]);
+    const failedSplit = Reflect.get(failedOnlyReport.runs.workflow, "buildTimeSplit") as
+      Record<string, unknown> | undefined;
+    const failedBusy = Reflect.get(failedOnlyReport.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(failedSplit).toMatchObject({ runs: 0, idleMeasuredRuns: 0 });
+    expect(failedBusy).toMatchObject({ runs: 1, heldMinutes: 5 });
+  });
+
+  it("computeTestsLockBusy ignores non-positive slots and keeps queueingStartsAtBuilds consistent with adviceLine when activeWindowMinutes is zero", () => {
+    const T0 = 1_700_000_000_000;
+    const min = 60_000;
+
+    const makeRow = (
+      idx: number,
+      slots: number | null,
+      heldMinutes: number,
+      activeSpans: Array<[number, number]>,
+    ): OutcomeRow => ({
+      schema: 3,
+      ts: T0 + idx * 10 * min,
+      kind: "outcome",
+      repo: "cbartens/bkit",
+      bkit: { version: "6.3.0" },
+      by: { workflow: "build", step: "build-close-workflow" },
+      summary: `Build lock case #${idx}.`,
+      run: { parentSha: `${idx}`.repeat(40).slice(0, 40) },
+      time: {
+        start: T0 + (idx - 1) * 10 * min,
+        end: T0 + idx * 10 * min,
+        totalMinutes: 10,
+        split: {
+          agentWork: 10 - heldMinutes,
+          tests: heldMinutes,
+          lockWait: 0,
+          ownerWait: 0,
+          idle: 0,
+        },
+        activeSpans,
+      },
+      ending: "done",
+      testsLock: { slots, heldMinutes, waitMinutes: 0, giveUps: 0 },
+      ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+    });
+
+    // Later rows with slots: 0 or slots: -1 must not overwrite an earlier valid slots: 2.
+    const nonPositiveSlots = computeTestsLockBusy([
+      makeRow(1, 2, 4, [[T0, T0 + 10 * min]]),
+      makeRow(2, 0, 4, [[T0 + 10 * min, T0 + 20 * min]]),
+      makeRow(3, -1, 2, [[T0 + 20 * min, T0 + 30 * min]]),
+    ]);
+    expect(nonPositiveSlots.slots).toBe(2);
+    expect(nonPositiveSlots.activeWindowMinutes).toBe(30);
+    expect(nonPositiveSlots.heldMinutes).toBe(10);
+    expect(nonPositiveSlots.busyShare).toBeCloseTo(10 / 60, 5);
+    expect(nonPositiveSlots.queueingStartsAtBuilds).toBe(6);
+    expect(nonPositiveSlots.adviceLine).toMatch(/queueing starts at about 6 concurrent builds/i);
+
+    // activeWindowMinutes === 0 with heldMinutes > 0 must not claim "No tests-lock hold time recorded"
+    // or return a non-null queueingStartsAtBuilds alongside an "unavailable" adviceLine.
+    const zeroWindow = computeTestsLockBusy([makeRow(1, 2, 4, [])]);
+    expect(zeroWindow.slots).toBe(2);
+    expect(zeroWindow.activeWindowMinutes).toBe(0);
+    expect(zeroWindow.heldMinutes).toBe(4);
+    expect(zeroWindow.busyShare).toBeNull();
+    expect(zeroWindow.adviceLine).not.toMatch(/No tests-lock hold time recorded/i);
+    expect(zeroWindow.adviceLine).not.toMatch(/NaN|Infinity/);
+    const claimsUnavailable = /unavailable/i.test(zeroWindow.adviceLine);
+    expect(zeroWindow.queueingStartsAtBuilds === null).toBe(claimsUnavailable);
+    expect([null, 5]).toContain(zeroWindow.queueingStartsAtBuilds);
+    expect(/queueing starts at about 5 concurrent builds/i.test(zeroWindow.adviceLine)).toBe(
+      zeroWindow.queueingStartsAtBuilds === 5,
     );
   });
 });

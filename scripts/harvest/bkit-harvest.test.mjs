@@ -3225,14 +3225,11 @@ await test("run row records owner waits and stops", () => {
   assert.deepEqual(w, [], "no roots, no windows");
 });
 
-await test("MARK_ROWS is the engine's", () => {
-  const facts = fs.readFileSync(
-    new URL("../../.bkit/core/engine/commands/workflow/run-facts.ts", import.meta.url),
-    "utf8",
-  );
-  const list = facts.match(/export const MARK_ROWS[^=]*= new Set\((\[[^\]]*\])\)/)?.[1];
-  assert.deepEqual([...MARK_ROWS], JSON.parse(list.replace(/,\s*\]$/, "]")));
-  for (const t of ["engine-call", "completeness"]) assert.ok(MARK_ROWS.has(t), `${t} is a mark row`);
+await test("MARK_ROWS is the engine's", async () => {
+  const timeSplit = await import("../../.bkit/core/engine/commands/workflow/time-split.ts");
+  assert.equal(MARK_ROWS, timeSplit.MARK_ROWS);
+  for (const t of ["engine-call", "completeness", "test-span"])
+    assert.ok(MARK_ROWS.has(t), `${t} is a mark row`);
 });
 
 await test("report shows per-run tokens and owner waits", () => {
@@ -3811,6 +3808,366 @@ await test("the harvest counts each Codex chat and model call once across sessio
   assert.equal(archivedRow.usage.total.turns, 1);
   assert.equal(archivedRow.agents.total.n, 0);
   assert.deepEqual(validateTotals(archivedRow), { ok: true });
+});
+
+await test("shares IDLE_GAP_MS, MARK_ROWS, ownerStops and splitTimeWindow with the engine time-split module", async () => {
+  const timeSplit = await import("../../.bkit/core/engine/commands/workflow/time-split.ts");
+  assert.equal(harvestModule.IDLE_GAP_MS, timeSplit.IDLE_GAP_MS);
+  assert.equal(harvestModule.MARK_ROWS, timeSplit.MARK_ROWS);
+  assert.equal(harvestModule.activeSpans, timeSplit.activeSpans);
+  assert.equal(harvestModule.mergeSpans, timeSplit.mergeSpans);
+  assert.equal(harvestModule.overlapMs, timeSplit.overlapMs);
+  assert.ok(MARK_ROWS.has("test-span"), "MARK_ROWS includes test-span");
+
+  const dir = path.join(tmp, "shared-split", "docs", "plans", "202612", "logs", "952-split");
+  fs.mkdirSync(dir, { recursive: true });
+  // 20-minute build with 7-min lockWait [1..8], 8-min tests [8..16], and 2-min ownerWait [16..18].
+  const rows = [
+    status(0, "workflow-started", { workflow: "build" }),
+    status(16, "test-span", {
+      workflow: "build",
+      step: "build-plan-tasks",
+      startedAt: at(1),
+      endedAt: at(16),
+      lockWaitMs: 7 * 60_000,
+      testMs: 8 * 60_000,
+      outcome: "ran",
+      slots: 2,
+    }),
+    status(16, "owner-pause", { workflow: "build", reason: "decision" }),
+    status(18, "owner-answer", { workflow: "build" }),
+    step(20, "build", "build-plan-tasks"),
+    status(20, "workflow-done", { workflow: "build" }),
+  ];
+  fs.writeFileSync(path.join(dir, "status.jsonl"), rows.join(""));
+
+  // Chat spans exist only at [0..1] and [18..20]; >5-min lockWait + tests spans must NOT be idle,
+  // while ownerWait [16..18] IS excluded from activeMinutes.
+  const chatSpans = [
+    [ms(0), ms(1)],
+    [ms(18), ms(20)],
+  ];
+  const [run] = runRows(
+    dir,
+    { slug: "acme/widget", root: null },
+    [],
+    () => ({ spans: chatSpans, from: "chat" }),
+  );
+  assert.equal(run.time.activeMinutes, 18);
+  assert.equal(run.steps.byStep["build-plan-tasks"].activeMinutes, 18);
+  assert.equal(run.owner.total.minutes, 2);
+});
+
+await test("latestOutcomes, outcomeBySha and runCheck join failed outcome rows by time.start without overwriting closed runs", () => {
+  const sha = "a".repeat(40);
+  const fp = repoFp("acme/widget");
+  const fid = fingerprint("acme/widget:952-join");
+  const issue = issueFp("acme/widget", 952);
+
+  const doneOutcome = {
+    schema: SCHEMA,
+    ts: ms(30),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Closed build run.",
+    run: { parentSha: sha },
+    time: { start: ms(0), end: ms(25), totalMinutes: 25 },
+    ending: "done",
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const failOutcome1 = {
+    schema: SCHEMA,
+    ts: ms(12),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "First failed build attempt.",
+    run: { parentSha: sha },
+    time: { start: ms(5), end: ms(12), totalMinutes: 7 },
+    ending: "failed",
+    cause: "step-error",
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const failOutcome2 = {
+    schema: SCHEMA,
+    ts: ms(50),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "Second failed build attempt after close.",
+    run: { parentSha: sha },
+    time: { start: ms(40), end: ms(50), totalMinutes: 10 },
+    ending: "failed",
+    cause: "max-attempts",
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+
+  const makeRun = (startMin, endMin, ending, parentSha, n) => ({
+    schema: SCHEMA,
+    ts: ms(endMin),
+    kind: "run",
+    key: `${fid}:build:${ms(startMin)}`,
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    summary: `Run #${n}.`,
+    run: { fid, issue, n, parentSha, parentShas: parentSha ? [parentSha] : [] },
+    time: {
+      start: ms(startMin),
+      end: ms(endMin),
+      totalMinutes: endMin - startMin,
+      activeMinutes: null,
+      activeFrom: null,
+      lastActivity: ms(endMin),
+    },
+    ending,
+    ci: [],
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    owner: { waitBeforeMinutes: null, total: { stops: 0, minutes: 0 }, stops: [] },
+    usage: null,
+    scan: { rows: 2, afterEnd: 0, settled: true },
+  });
+
+  const rows = [
+    doneOutcome,
+    failOutcome1,
+    failOutcome2,
+    makeRun(0, 25, "done", sha, 1),
+    makeRun(5, 12, "failed", sha, 2),
+    makeRun(40, 50, "failed", sha, 3),
+    // Pre-#952 failed run with parentSha: null must be skipped without flooding runOnly or crashing renderRunCheck.
+    makeRun(60, 65, "failed", null, 4),
+  ];
+
+  const latest = latestOutcomes(rows).workflow;
+  assert.equal(latest.length, 3, "closed run and both failed runs at same parentSha stay distinct");
+  assert.equal(latest.filter((o) => o.ending === "done").length, 1);
+  assert.equal(latest.filter((o) => o.ending === "failed").length, 2);
+
+  const checked = runCheck(rows);
+  const entry = checked.get(fp);
+  assert.equal(entry.both, 3);
+  assert.deepEqual(entry.outcomeOnly, []);
+  assert.deepEqual(entry.runOnly, []);
+  const rendered = renderRunCheck(checked, new Map([[fp, "acme/widget"]]));
+  assert.match(rendered, /acme\/widget \| 3 \| 0 \| 0/);
+});
+
+await test("renderReport outcomeBySha keys failed outcomes by normalized repo, workflow and time.start", () => {
+  const fpAlpha = repoFp("acme/alpha");
+  const fpBeta = repoFp("acme/beta");
+  const fidAlpha = fingerprint("acme/alpha:101-alpha");
+  const fidBeta = fingerprint("acme/beta:202-beta");
+  const issueAlpha = issueFp("acme/alpha", 101);
+  const issueBeta = issueFp("acme/beta", 202);
+  const shaAlpha = "b".repeat(40);
+  const shaBeta = "c".repeat(40);
+  const sharedStart = ms(10);
+
+  const makeFailedOutcome = (repo, sha, tasks, tsMin) => ({
+    schema: SCHEMA,
+    ts: ms(tsMin),
+    kind: "outcome",
+    repo,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "Failed build attempt.",
+    run: { parentSha: sha },
+    time: { start: sharedStart, end: ms(tsMin), totalMinutes: tsMin - 10 },
+    ending: "failed",
+    cause: "step-error",
+    plan: { total: { tasks } },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  });
+
+  const makeFailedRun = (repo, fid, issue, sha, endMin) => ({
+    schema: SCHEMA,
+    ts: ms(endMin),
+    kind: "run",
+    key: `${fid}:build:${sharedStart}`,
+    repo,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    summary: "Failed build run.",
+    run: { fid, issue, n: 1, parentSha: sha, parentShas: [sha] },
+    time: {
+      start: sharedStart,
+      end: ms(endMin),
+      totalMinutes: endMin - 10,
+      activeMinutes: null,
+      activeFrom: null,
+      lastActivity: ms(endMin),
+    },
+    ending: "failed",
+    ci: [],
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    owner: { waitBeforeMinutes: null, total: { stops: 0, minutes: 0 }, stops: [] },
+    usage: null,
+    scan: { rows: 2, afterEnd: 0, settled: true },
+  });
+
+  const names = new Map([
+    [fpAlpha, "alpha"],
+    [fpBeta, "beta"],
+    [issueAlpha, "alpha#101"],
+    [issueBeta, "beta#202"],
+    [fidAlpha, "101-alpha"],
+    [fidBeta, "202-beta"],
+  ]);
+
+  const md = renderReport(
+    [
+      ...readLedger(statsFile),
+      // Raw slug repo on outcome vs fingerprinted repo on run must still match, and must not collide with beta at same time.start.
+      makeFailedOutcome("acme/alpha", shaAlpha, 4, 20),
+      makeFailedOutcome(fpBeta, shaBeta, 9, 25),
+      makeFailedRun(fpAlpha, fidAlpha, issueAlpha, shaAlpha, 20),
+      makeFailedRun(fpBeta, fidBeta, issueBeta, shaBeta, 25),
+    ],
+    names,
+    T0 + DAY,
+  );
+
+  assert.match(md, /\| alpha#101 \| 101-alpha \| build \| 0 \| - \| - \| - \| 10 \| - \| 4 \|/);
+  assert.match(md, /\| beta#202 \| 202-beta \| build \| 0 \| - \| - \| - \| 15 \| - \| 9 \|/);
+});
+
+await test("runRows isolates Object.prototype from __proto__ and constructor step names", () => {
+  const dir = path.join(tmp, "docs/plans/202612/logs/952-proto-pollution");
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = [
+    status(0, "workflow-started", { workflow: "build" }),
+    step(2, "build", "__proto__"),
+    step(5, "build", "constructor"),
+    step(8, "build", "build-normal"),
+    status(8, "workflow-done", { workflow: "build" }),
+  ];
+  fs.writeFileSync(path.join(dir, "status.jsonl"), rows.join(""));
+
+  try {
+    const [run] = runRows(
+      dir,
+      { slug: "acme/widget", root: null },
+      [],
+      () => ({ spans: [[ms(0), ms(8)]], from: "chat" }),
+    );
+
+    for (const prop of ["n", "ms", "active"]) {
+      assert.equal(Object.hasOwn(Object.prototype, prop), false);
+      assert.equal(Object.hasOwn(Object, prop), false);
+    }
+
+    assert.equal(run.steps.total.n, 3);
+    assert.equal(run.steps.total.totalMinutes, 8);
+    assert.equal(run.steps.total.activeMinutes, 8);
+    assert.equal(Object.hasOwn(run.steps.byStep, "__proto__"), true);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(run.steps.byStep, "__proto__")?.value, {
+      n: 1,
+      totalMinutes: 2,
+      activeMinutes: 2,
+    });
+    assert.equal(Object.hasOwn(run.steps.byStep, "constructor"), true);
+    assert.deepEqual(run.steps.byStep.constructor, {
+      n: 1,
+      totalMinutes: 3,
+      activeMinutes: 3,
+    });
+    assert.deepEqual(run.steps.byStep["build-normal"], {
+      n: 1,
+      totalMinutes: 3,
+      activeMinutes: 3,
+    });
+  } finally {
+    for (const prop of ["n", "ms", "active"]) {
+      Reflect.deleteProperty(Object.prototype, prop);
+      Reflect.deleteProperty(Object, prop);
+    }
+  }
+});
+
+await test("runCheck and renderReport keep failed outcome rows with time null separate from done runs sharing parentSha", () => {
+  const fp = repoFp("acme/null-time");
+  const fid = fingerprint("acme/null-time:952-null-time");
+  const issue = issueFp("acme/null-time", 952);
+  const sha = "d".repeat(40);
+
+  const doneOutcome = {
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Closed build run.",
+    run: { parentSha: sha },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    plan: { total: { tasks: 7 } },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const failedNullTimeOutcome = {
+    schema: SCHEMA,
+    ts: ms(35),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "Pre-start failed build attempt.",
+    run: { parentSha: sha },
+    time: null,
+    ending: "failed",
+    cause: "step-error",
+    plan: { total: { tasks: 1 } },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const doneRun = {
+    schema: SCHEMA,
+    ts: ms(20),
+    kind: "run",
+    key: `${fid}:build:${ms(0)}`,
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    summary: "Closed build run.",
+    run: { fid, issue, n: 1, parentSha: sha, parentShas: [sha] },
+    time: {
+      start: ms(0),
+      end: ms(20),
+      totalMinutes: 20,
+      activeMinutes: null,
+      activeFrom: null,
+      lastActivity: ms(20),
+    },
+    ending: "done",
+    ci: [],
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    owner: { waitBeforeMinutes: null, total: { stops: 0, minutes: 0 }, stops: [] },
+    usage: null,
+    scan: { rows: 2, afterEnd: 0, settled: true },
+  };
+
+  const checked = runCheck([doneOutcome, failedNullTimeOutcome, doneRun]).get(fp);
+  assert.equal(checked.both, 1);
+  assert.equal(checked.outcomeOnly.length, 1);
+  assert.equal(checked.outcomeOnly[0].ending, "failed");
+  assert.equal(checked.outcomeOnly[0].time, null);
+  assert.deepEqual(checked.runOnly, []);
+
+  const names = new Map([
+    [fp, "null-time"],
+    [issue, "null-time#952"],
+    [fid, "952-null-time"],
+  ]);
+  const md = renderReport(
+    [...readLedger(statsFile), doneOutcome, failedNullTimeOutcome, doneRun],
+    names,
+    T0 + DAY,
+  );
+  assert.match(md, /\| null-time#952 \| 952-null-time \| build \| 0 \| - \| - \| - \| 20 \| - \| 7 \|/);
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });

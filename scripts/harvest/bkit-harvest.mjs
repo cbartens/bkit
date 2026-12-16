@@ -165,8 +165,28 @@ import {
   SKILL_NAME,
   TYPED_CMD,
 } from "../../.bkit/core/engine/shared/chats.ts";
+import {
+  IDLE_GAP_MS,
+  MARK_ROWS,
+  activeSpans,
+  mergeSpans,
+  overlapMs,
+  ownerStops,
+  ownerWaitSpans,
+  splitTimeWindow,
+  testAndLockSpans,
+} from "../../.bkit/core/engine/commands/workflow/time-split.ts";
 
-export { chatRuns, expandedCommand, issueRef };
+export {
+  IDLE_GAP_MS,
+  MARK_ROWS,
+  activeSpans,
+  chatRuns,
+  expandedCommand,
+  issueRef,
+  mergeSpans,
+  overlapMs,
+};
 
 export const DEFAULT_SETTLE_HOURS = 24;
 /** Platform of rows written before rows carried one. */
@@ -1010,39 +1030,11 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
 }
 
 // ---------------------------------------------------------------------------
-// Active time: spans of a chat with no gap over IDLE_GAP_MS between its events
+// Active time: shared definitions imported from time-split.ts above
 // ---------------------------------------------------------------------------
 
-/** A gap between two events of a chat longer than this is idle: a human wait, or the session left open. */
-export const IDLE_GAP_MS = 5 * 60_000;
 /** Fewest code + test lines for "M per 100 lines": a tiny diff makes the ratio explode. */
 export const LINES_FLOOR = 100;
-
-/** Event times → `[start, end]` spans, unix ms; a gap over IDLE_GAP_MS ends a span. */
-export function activeSpans(times) {
-  const spans = [];
-  for (const t of [...times].sort((a, b) => a - b)) {
-    const last = spans.at(-1);
-    if (last && t - last[1] <= IDLE_GAP_MS) last[1] = t;
-    else spans.push([t, t]);
-  }
-  return spans.filter(([a, b]) => b > a);
-}
-
-/** Spans of several chats → one sorted list with overlaps merged. */
-export function mergeSpans(spans) {
-  const out = [];
-  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
-    const last = out.at(-1);
-    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
-    else out.push([a, b]);
-  }
-  return out;
-}
-
-/** Milliseconds of `spans` inside `[from, to]`. */
-export const overlapMs = (spans, from, to) =>
-  spans.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0);
 
 // ---------------------------------------------------------------------------
 // One workflow run (from its run log) → one `run` row
@@ -1414,6 +1406,7 @@ const lastClose = (run) =>
 const joinSha = (run) =>
   run.rows.findLast((r) => r.type === "workflow-done")?.parentSha ??
   lastClose(run)?.parentSha ??
+  run.rows.findLast((r) => r.type === "workflow-failed")?.parentSha ??
   null;
 
 /**
@@ -1444,29 +1437,6 @@ export function endingOf(run, dir, ordinal) {
   return "stopped";
 }
 
-/**
- * Audit rows that mark a moment, not the end of a step: a step's minutes run from the row before
- * it that is not one of these. A copy of the engine's `MARK_ROWS`
- * (`.bkit/core/engine/commands/workflow/run-facts.ts`); a test holds the two equal.
- */
-export const MARK_ROWS = new Set([
-  "session",
-  "owner-pause",
-  "owner-answer",
-  "test-run",
-  "engine-call",
-  "completeness",
-  "invocation",
-  "ci-handoff",
-  "run-commits",
-  "correction-rejected",
-  "correction-candidate",
-  "correction-succeeded",
-  "decision-answer",
-  "compaction-advice",
-  "finding-check",
-]);
-
 /** A run row's key: `<fid fp>:<workflow>:<start>`. */
 const runKey = (slug, fid, workflow, start) =>
   `${fingerprint(`${slug}:${fid}`)}:${workflow}:${start}`;
@@ -1482,16 +1452,8 @@ const runSessions = (run) =>
  * null for the folder's first run.
  */
 export function ownerBlock(run, prev) {
-  const stops = [];
-  let open = null;
-  for (const r of run.rows) {
-    if (r.type === "owner-pause") open ??= { at: msOf(r.at), reason: r.reason ?? null };
-    else if (r.type === "owner-answer" && open) {
-      stops.push({ ms: msOf(r.at) - open.at, open: false, reason: open.reason });
-      open = null;
-    }
-  }
-  if (open) stops.push({ ms: null, open: true, reason: open.reason });
+  const failedAt = run.end?.type === "workflow-failed" ? msOf(run.end.at) : undefined;
+  const stops = ownerStops(run.rows, failedAt);
   const start = msOf(run.rows[0].at);
   return {
     waitBeforeMinutes: prev ? tenth(Math.max(0, start - msOf(prev.last.at))) : null,
@@ -1604,21 +1566,39 @@ export function runRows(dir, repo, history, activity = () => null, usage = () =>
     const end = msOf(run.rows.at(-1).at);
     const issue = n ? issueFp(repo.slug, Number(n)) : null;
     const act = activity(issue, start, end);
+    const failedAt = run.end?.type === "workflow-failed" ? msOf(run.end.at) : undefined;
+    const ownerWait = ownerWaitSpans(run.rows, failedAt);
+    const { testSpans, lockWaitSpans } = testAndLockSpans(run.rows);
+    const activeWindowMs = (from, to) => {
+      const res = splitTimeWindow({
+        fromMs: from,
+        toMs: to,
+        ownerWait,
+        lockWait: lockWaitSpans,
+        tests: testSpans,
+        chatSpans: act.spans,
+      });
+      return res.rawMs.agentWork + res.rawMs.tests + res.rawMs.lockWait;
+    };
     // A step's minutes = time since the row before it that is not a mark row; its active
-    // minutes = the part of that time inside the chats' active spans. Summed in ms; rounded to a
-    // tenth only when written.
-    const stepMs = {};
+    // minutes = agentWork + tests + lockWait from splitTimeWindow (excluding ownerWait and idle).
+    // Summed in ms; rounded to a tenth only when written.
+    const stepMs = new Map();
     const timed = run.rows.filter((r) => !MARK_ROWS.has(r.type));
     for (let j = 1; j < timed.length; j++) {
       const r = timed[j];
       if (r.type !== "step-done" || !r.step) continue;
-      const s = (stepMs[r.step] ??= { n: 0, ms: 0, active: 0 });
+      let s = stepMs.get(r.step);
+      if (s === undefined) {
+        s = { n: 0, ms: 0, active: 0 };
+        stepMs.set(r.step, s);
+      }
       const from = msOf(timed[j - 1].at);
       s.n++;
       s.ms += msOf(r.at) - from;
-      if (act) s.active += overlapMs(act.spans, from, msOf(r.at));
+      if (act) s.active += activeWindowMs(from, msOf(r.at));
     }
-    const stepParts = Object.values(stepMs);
+    const stepParts = Array.from(stepMs.values());
     const steps = {
       total: {
         n: sumOf(stepParts.map((p) => p.n)),
@@ -1626,7 +1606,7 @@ export function runRows(dir, repo, history, activity = () => null, usage = () =>
         activeMinutes: act ? tenth(sumOf(stepParts.map((p) => p.active))) : null,
       },
       byStep: Object.fromEntries(
-        Object.entries(stepMs).map(([k, { n, ms, active }]) => [
+        Array.from(stepMs.entries(), ([k, { n, ms, active }]) => [
           k,
           { n, totalMinutes: tenth(ms), activeMinutes: act ? tenth(active) : null },
         ]),
@@ -1670,7 +1650,7 @@ export function runRows(dir, repo, history, activity = () => null, usage = () =>
         start,
         end,
         totalMinutes: tenth(end - start),
-        activeMinutes: act ? tenth(overlapMs(act.spans, start, end)) : null,
+        activeMinutes: act ? tenth(activeWindowMs(start, end)) : null,
         activeFrom: act ? act.from : null,
         // The log's last row of any kind, rows after the end row included: what `settled` is judged on.
         lastActivity: msOf(run.last.at) || end,
@@ -2423,11 +2403,19 @@ export function latestOutcomes(rows) {
     const workflow = r.by?.workflow ?? r.workflow;
     const group = out[workflow === "utility" ? "utility" : "workflow"];
     const sha = r.run?.parentSha ?? r.parentSha;
-    if (!sha) {
+    const isFailed = r.ending === "failed";
+    const start = r.time?.start;
+    if (!isFailed && !sha) {
       group.push(r);
       continue;
     }
-    const k = [r.repo, workflow, sha].join("\u0000");
+    if (isFailed && start === undefined && !sha) {
+      group.push(r);
+      continue;
+    }
+    const k = isFailed
+      ? [r.repo, workflow, "failed", start ?? sha].join("\u0000")
+      : [r.repo, workflow, sha].join("\u0000");
     const i = at.get(k);
     if (i === undefined) at.set(k, group.push(r) - 1);
     else if ((r.ts ?? 0) >= (group[i].ts ?? 0)) group[i] = r;
@@ -3369,10 +3357,27 @@ export function renderReport(ledgerRows, names, now = Date.now(), logDirs = new 
   );
   const wfOf = (r) => r.by?.workflow;
   const outcomes = latestOutcomes(ledgerRows).workflow;
+  const normRepo = (o) =>
+    typeof o.repo === "string" && o.repo
+      ? o.repo.startsWith("fp:")
+        ? o.repo
+        : repoFp(o.repo)
+      : "";
+  const outcomeKey = (o) => {
+    const wf = o.by?.workflow ?? o.workflow;
+    if (o.ending === "failed") {
+      const id = o.time?.start ?? (o.run?.parentSha || undefined);
+      return id !== undefined ? `${normRepo(o)}\u0000${wf}\u0000failed\u0000${id}` : null;
+    }
+    return o.run?.parentSha ? `${wf}\u0000${o.run.parentSha}` : null;
+  };
   const outcomeBySha = new Map(
-    outcomes.filter((r) => r.run?.parentSha).map((r) => [r.run.parentSha, r]),
+    outcomes.map((r) => [outcomeKey(r), r]).filter(([k]) => k !== null),
   );
-  const outcomeOf = (r) => (r.run.parentSha ? (outcomeBySha.get(r.run.parentSha) ?? null) : null);
+  const outcomeOf = (r) => {
+    const k = outcomeKey(r);
+    return k ? (outcomeBySha.get(k) ?? null) : null;
+  };
   const featureName = (r) => (names.has(r.run.fid) ? names.get(r.run.fid) : name(r.run.issue));
   const churn = (c) => c.added + c.deleted;
   /** Code and test lines a run's own commits changed (git), or null. */
@@ -3893,18 +3898,24 @@ export function runCheck(rows) {
   const byRepo = new Map();
   const of = (fp) =>
     byRepo.get(fp) ?? byRepo.set(fp, { both: 0, outcomeOnly: [], runOnly: [] }).get(fp);
-  const runKey = (fp, sha) => `${fp}\u0000${sha}`;
+  const checkKey = (fp, row) => {
+    if (row.ending === "failed") {
+      const wf = row.by?.workflow ?? row.workflow ?? "";
+      return `${fp}\u0000${wf}\u0000failed\u0000${row.time?.start ?? row.run.parentSha}`;
+    }
+    return `${fp}\u0000${row.run.parentSha}`;
+  };
   const runs = new Map();
   for (const r of latestRows(rows, "run").values()) {
     if (!r.run?.parentSha || r.scan?.settled === false) continue;
-    runs.set(runKey(r.repo, r.run.parentSha), r);
+    runs.set(checkKey(r.repo, r), r);
   }
   const matched = new Set();
   for (const o of latestOutcomes(rows).workflow) {
     const sha = o.run?.parentSha;
     if (!sha || typeof o.repo !== "string") continue;
     const fp = o.repo.startsWith("fp:") ? o.repo : repoFp(o.repo);
-    const k = runKey(fp, sha);
+    const k = checkKey(fp, o);
     if (runs.has(k)) {
       of(fp).both++;
       matched.add(k);

@@ -324,7 +324,17 @@ export const MODEL_ENTRY_SOURCES = new Set(["read", "matched", "configured"]);
 export const MODEL_ENTRY_AGENT = /^[A-Za-z0-9._:-]{1,128}$/;
 /** A `ModelEntry` model or effort: printable ASCII, 1-128 characters. */
 export const MODEL_ENTRY_TEXT = /^[\x20-\x7e]{1,128}$/;
-export const OUTCOME_ENDINGS = new Set(["done", "close-failed", "held"]);
+export const OUTCOME_ENDINGS = new Set(["done", "close-failed", "held", "failed"]);
+export const FAILURE_CAUSES_LIST = [
+    "max-attempts",
+    "rebase-conflict",
+    "deferred-blocked",
+    "ci-failed",
+    "lock-failed",
+    "summary-failed",
+    "step-error",
+];
+export const FAILURE_CAUSES = new Set(FAILURE_CAUSES_LIST);
 /** The `decided.by` a row's writer implies: a subagent writes on its own (`agent`), an orchestrator relays the owner (`owner`). */
 export function decidedByWriter(by) {
     return isObj(by) && typeof by["subagent"] === "string" ? "agent" : "owner";
@@ -349,9 +359,13 @@ export function identity(event) {
         case "outcome": {
             // One run row per workflow run: keyed by (repo, workflow, run.parentSha).
             // A ship row with no parentSha falls back to run.pr (then ts), so it stays
-            // uniquely keyed per PR.
+            // uniquely keyed per PR. Failed rows key on time.start (falling back to
+            // anchor) so pre-commit failures sharing parentSha stay distinct.
             const anchor = event.run?.parentSha ??
                 (event.run?.pr !== undefined ? `pr${event.run.pr}` : `ts${event.ts}`);
+            if (event.ending === "failed") {
+                return `outcome ${event.repo} ${workflow} failed:${event.time?.start ?? anchor}`;
+            }
             return `outcome ${event.repo} ${workflow} ${anchor}`;
         }
         case "counter":
@@ -806,6 +820,13 @@ export function totalsProblem(row) {
         }
     }
     const time = row["time"];
+    const splitSum = (split) => sumOf([
+        split["agentWork"],
+        split["tests"],
+        split["lockWait"],
+        split["ownerWait"],
+        split["idle"] === null ? 0 : split["idle"],
+    ]);
     if (isObj(time) && typeof time["start"] === "number" && typeof time["end"] === "number") {
         checks.push(() => eq("time.totalMinutes", time["totalMinutes"], (time["end"] - time["start"]) / 60000, 0.1));
         const spans = time["spans"];
@@ -814,6 +835,47 @@ export function totalsProblem(row) {
             typeof time["activeMinutes"] === "number") {
             const ms = sumOf(spans.map((s) => (Array.isArray(s) ? Number(s[1]) - Number(s[0]) : 0)));
             checks.push(() => eq("time.activeMinutes", time["activeMinutes"], ms / 60000, 0.1));
+        }
+        const timeSplit = time["split"];
+        if (isObj(timeSplit)) {
+            checks.push(() => eq("time.split", time["totalMinutes"], splitSum(timeSplit), 0.5));
+        }
+        const activeSpans = time["activeSpans"];
+        if (Array.isArray(activeSpans)) {
+            checks.push(() => {
+                const start = time["start"];
+                const end = time["end"];
+                let prevEnd = -Infinity;
+                let activeMs = 0;
+                for (const [i, span] of activeSpans.entries()) {
+                    if (!Array.isArray(span) ||
+                        span.length !== 2 ||
+                        typeof span[0] !== "number" ||
+                        typeof span[1] !== "number" ||
+                        !Number.isFinite(span[0]) ||
+                        !Number.isFinite(span[1]) ||
+                        span[1] <= span[0]) {
+                        return `time.activeSpans[${i}] must be a [start, end] pair with end > start`;
+                    }
+                    if (span[0] < start || span[1] > end) {
+                        return `time.activeSpans[${i}] must lie within [time.start, time.end]`;
+                    }
+                    if (span[0] < prevEnd) {
+                        return "time.activeSpans must be sorted and disjoint";
+                    }
+                    prevEnd = span[1];
+                    activeMs += span[1] - span[0];
+                }
+                if (isObj(timeSplit)) {
+                    const expectedActive = sumOf([
+                        timeSplit["agentWork"],
+                        timeSplit["tests"],
+                        timeSplit["lockWait"],
+                    ]);
+                    return eq("time.activeSpans", expectedActive, activeMs / 60000, 0.5);
+                }
+                return undefined;
+            });
         }
     }
     const steps = row["steps"];
@@ -825,6 +887,35 @@ export function totalsProblem(row) {
                 continue;
             const tol = f === "n" ? 0 : 0.1 * Math.max(1, parts.length);
             checks.push(() => eq(`steps.total.${f}`, total, sumOf(parts.map((p) => field(p, f))), tol));
+        }
+        for (const [stepName, stepVal] of Object.entries(steps["byStep"])) {
+            if (isObj(stepVal) && isObj(stepVal["split"])) {
+                const s = stepVal["split"];
+                checks.push(() => eq(`steps.byStep.${stepName}.split`, stepVal["totalMinutes"], splitSum(s), 0.5));
+            }
+        }
+        const stepsTotal = steps["total"];
+        const totalSplit = stepsTotal["split"];
+        if (isObj(totalSplit)) {
+            checks.push(() => eq("steps.total.split", stepsTotal["totalMinutes"], splitSum(totalSplit), 0.5));
+            const splitParts = parts
+                .filter((p) => isObj(p) && isObj(p["split"]))
+                .map((p) => p["split"]);
+            if (splitParts.length > 0) {
+                const tol = 0.1 * Math.max(1, parts.length);
+                for (const f of ["agentWork", "tests", "lockWait", "ownerWait"]) {
+                    checks.push(() => eq(`steps.total.split.${f}`, totalSplit[f], sumOf(splitParts.map((s) => s[f])), tol));
+                }
+                const anyNullIdle = splitParts.some((s) => s["idle"] === null);
+                checks.push(() => {
+                    if (anyNullIdle) {
+                        return totalSplit["idle"] === null
+                            ? undefined
+                            : "steps.total.split.idle must be null when any step split has idle null";
+                    }
+                    return eq("steps.total.split.idle", totalSplit["idle"], sumOf(splitParts.map((s) => s["idle"])), tol);
+                });
+            }
         }
     }
     const plan = row["plan"];
@@ -931,6 +1022,9 @@ export function totalsProblem(row) {
 // ---------------------------------------------------------------------------
 function isNonNegInt(v) {
     return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+function isPosInt(v) {
+    return typeof v === "number" && Number.isInteger(v) && v >= 1;
 }
 export function compactionBoundsProblem(label, obj) {
     const comp = obj["compactions"];
@@ -1198,6 +1292,35 @@ export function validate(event) {
                 reason: `outcome ending must be ${[...OUTCOME_ENDINGS].join("|")} (got: ${String(e["ending"])})`,
             };
         }
+        if (e["ending"] === "failed") {
+            if (typeof e["cause"] !== "string" || !FAILURE_CAUSES.has(e["cause"])) {
+                return {
+                    ok: false,
+                    reason: `failed outcome cause must be ${[...FAILURE_CAUSES].join("|")} (got: ${String(e["cause"])})`,
+                };
+            }
+            if (e["failedStep"] !== undefined &&
+                (typeof e["failedStep"] !== "string" || e["failedStep"].trim().length === 0)) {
+                return {
+                    ok: false,
+                    reason: "outcome failedStep must be a non-empty string when present",
+                };
+            }
+        }
+        else {
+            if (e["cause"] !== undefined) {
+                return {
+                    ok: false,
+                    reason: `outcome cause is only valid when ending is failed (got ending: ${String(e["ending"])})`,
+                };
+            }
+            if (e["failedStep"] !== undefined) {
+                return {
+                    ok: false,
+                    reason: `outcome failedStep is only valid when ending is failed (got ending: ${String(e["ending"])})`,
+                };
+            }
+        }
         if (e["publish"] !== undefined && typeof e["publish"] !== "boolean") {
             return {
                 ok: false,
@@ -1285,6 +1408,69 @@ export function validate(event) {
         const outcomeCompProblem = compactionBoundsProblem("outcome", e);
         if (outcomeCompProblem !== undefined)
             return { ok: false, reason: outcomeCompProblem };
+        const isNonNegFinite = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+        const timeSplitProblem = (label, split) => {
+            if (!isObj(split))
+                return `${label} must be an object`;
+            for (const f of ["agentWork", "tests", "lockWait", "ownerWait"]) {
+                if (!isNonNegFinite(split[f]))
+                    return `${label}.${f} must be a non-negative finite number`;
+            }
+            if (split["idle"] !== null && !isNonNegFinite(split["idle"])) {
+                return `${label}.idle must be a non-negative finite number or null`;
+            }
+            return undefined;
+        };
+        if (isObj(time)) {
+            if (time["split"] !== undefined) {
+                const prob = timeSplitProblem("outcome time.split", time["split"]);
+                if (prob !== undefined)
+                    return { ok: false, reason: prob };
+            }
+            if (time["activeSpans"] !== undefined && !Array.isArray(time["activeSpans"])) {
+                return { ok: false, reason: "outcome time.activeSpans must be an array" };
+            }
+        }
+        const outcomeSteps = e["steps"];
+        if (isObj(outcomeSteps)) {
+            const totalStep = outcomeSteps["total"];
+            if (isObj(totalStep) && totalStep["split"] !== undefined) {
+                const prob = timeSplitProblem("outcome steps.total.split", totalStep["split"]);
+                if (prob !== undefined)
+                    return { ok: false, reason: prob };
+            }
+            const byStep = outcomeSteps["byStep"];
+            if (isObj(byStep)) {
+                for (const [stepName, stepVal] of Object.entries(byStep)) {
+                    if (isObj(stepVal) && stepVal["split"] !== undefined) {
+                        const prob = timeSplitProblem(`outcome steps.byStep.${stepName}.split`, stepVal["split"]);
+                        if (prob !== undefined)
+                            return { ok: false, reason: prob };
+                    }
+                }
+            }
+        }
+        const testsLock = e["testsLock"];
+        if (testsLock !== undefined) {
+            if (!isObj(testsLock)) {
+                return { ok: false, reason: "outcome testsLock must be an object" };
+            }
+            if (testsLock["slots"] !== null && !isPosInt(testsLock["slots"])) {
+                return {
+                    ok: false,
+                    reason: "outcome testsLock.slots must be a positive integer or null",
+                };
+            }
+            if (!isNonNegFinite(testsLock["heldMinutes"])) {
+                return { ok: false, reason: "outcome testsLock.heldMinutes must be a non-negative number" };
+            }
+            if (!isNonNegFinite(testsLock["waitMinutes"])) {
+                return { ok: false, reason: "outcome testsLock.waitMinutes must be a non-negative number" };
+            }
+            if (!isNonNegInt(testsLock["giveUps"])) {
+                return { ok: false, reason: "outcome testsLock.giveUps must be a non-negative integer" };
+            }
+        }
         const cov = field(e["ship"], "coverage");
         if (cov !== undefined) {
             if (!isObj(cov))
@@ -1705,9 +1891,10 @@ export function workflowTelemetry(result, workflow) {
     if (!workflow) {
         return { ...base, lines: [ledgerLine(result), ...maxRowsLines] };
     }
-    // This workflow's run rows (generalized outcome), oldest → newest.
+    // This workflow's completed run rows (generalized outcome), oldest → newest.
+    // Exclude failed runs so partial runs neither skew medians nor render as the close row.
     const runs = events
-        .filter((e) => e.kind === "outcome" && e.by?.workflow === workflow)
+        .filter((e) => e.kind === "outcome" && e.by?.workflow === workflow && e.ending !== "failed")
         .sort(compareTs);
     const cur = runs.at(-1);
     // Baseline only against runs of the same plan source — a converted run's plan was

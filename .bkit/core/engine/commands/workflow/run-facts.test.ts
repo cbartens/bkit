@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { type StatusEvent, appendLine, recordAction } from "../../ledgers/status";
+import { type StatusEvent, type StatusRow, appendLine, recordAction } from "../../ledgers/status";
 import { foldFrom, SCHEMA, totalsProblem, validate } from "../../ledgers/telemetry";
 import { appendLedgerRows } from "./ledgers";
 import { readStatusEvents } from "./status";
@@ -17,6 +17,7 @@ import {
   buildBlock,
   chatFingerprint,
   ciEntry,
+  claudeChatTimestamps,
   claudeTranscripts,
   ciList,
   contextSource,
@@ -33,6 +34,7 @@ import {
   runLines,
   runStatusRows,
   stepsBlock,
+  testsLockBlock,
   timeBlock,
 } from "./run-facts";
 import { localLimit } from "../../../../../vitest.timeout-budget";
@@ -74,7 +76,7 @@ function repo() {
   return { cwd, base };
 }
 
-type Row = StatusEvent & Record<string, unknown>;
+type Row = StatusRow;
 const T0 = Date.parse("2026-10-01T00:00:00Z");
 /** A status row's step, or its type for a row with no step. */
 const labelOf = (r: StatusEvent): string => ("step" in r ? String(r.step) : r.type);
@@ -793,6 +795,49 @@ describe("restateOutcome", () => {
     expect(String(restatedB["summary"])).toContain("done");
     expect(String(restatedB["summary"])).toContain("dispatched");
     expect(validate(restatedB)).toEqual({ ok: true });
+  });
+
+  it("restateOutcome ignores failed outcome rows sharing parentSha with a closed run", () => {
+    const { tree, status, stats } = closed();
+    const closedTs = readRows(stats)[0]!["ts"] as number;
+    fs.appendFileSync(
+      stats,
+      `${JSON.stringify({
+        schema: SCHEMA,
+        ts: closedTs + 60_001,
+        kind: "outcome",
+        repo: "cbartens/bkit",
+        bkit: { version: "6.3.0" },
+        by: { workflow: "build", step: "build-fail" },
+        summary: `Workflow build failed (ci-failed) at step build-verify (${SHA}).`,
+        run: { parentSha: SHA },
+        time: timeBlock(T0 + 120_000, T0 + 180_000),
+        ending: "failed",
+        cause: "ci-failed",
+        failedStep: "build-verify",
+        ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      })}\n`,
+    );
+
+    const log: string[] = [];
+    expect(
+      restateOutcome(tree, status, "build", { outcome: "dispatched", attempts: 1 }, (m) =>
+        log.push(m),
+      ),
+    ).toBe(true);
+    expect(log).toEqual([]);
+    const restated = readRows(stats).at(-1)!;
+    expect(restated).toMatchObject({
+      ending: "done",
+      run: { parentSha: SHA },
+      ci: [
+        { status: "unresolved", reason: "gh-error", attempts: 3 },
+        { status: "dispatched", reason: null, attempts: 1 },
+      ],
+    });
+    expect(restated["cause"]).toBeUndefined();
+    expect(restated["failedStep"]).toBeUndefined();
+    expect(validate(restated)).toEqual({ ok: true });
   });
 });
 
@@ -3471,5 +3516,540 @@ describe("buildBlock without strategy on gapsRemediate", () => {
     const block = buildBlock(rows, [], []);
     expect(block.gapsRemediate).toEqual([{ group: 1, attempt: 1, verdict: "PASS" }]);
     expect("strategy" in block.gapsRemediate![0]!).toBe(false);
+  });
+});
+
+describe("five-way time split helpers in run-facts", () => {
+  const MIN = 60_000;
+  const T0 = Date.parse("2026-12-01T10:00:00Z");
+  const isoAt = (min: number) => new Date(T0 + min * MIN).toISOString();
+
+  it("reads Claude main and subagent chat timestamps for idle and records null on other hosts", () => {
+    const SID = "11111111-2222-3333-4444-555555555555";
+    const dir = tmp();
+    const proj = path.join(dir, "projects", "-tmp-repo");
+    const sub = path.join(proj, SID, "subagents");
+    fs.mkdirSync(sub, { recursive: true });
+
+    const msg = (min: number, role: "user" | "assistant") =>
+      JSON.stringify({
+        type: role,
+        timestamp: isoAt(min),
+        message: { role, content: [{ type: "text", text: "ok" }] },
+      });
+
+    // Main session has timestamps before window (-2), inside window (0, 3, 18), and after window (25).
+    fs.writeFileSync(
+      path.join(proj, `${SID}.jsonl`),
+      [
+        msg(-2, "user"),
+        msg(0, "user"),
+        msg(3, "assistant"),
+        msg(18, "assistant"),
+        msg(25, "user"),
+      ].join("\n") + "\n",
+    );
+    // Subagent has timestamps inside window (5, 9).
+    fs.writeFileSync(
+      path.join(sub, "agent-1.jsonl"),
+      [msg(5, "user"), msg(9, "assistant")].join("\n") + "\n",
+    );
+
+    const stamps = claudeChatTimestamps(T0, T0 + 20 * MIN, { sessionId: SID, claudeDir: dir });
+    expect(stamps).not.toBeNull();
+    expect(stamps).toEqual(
+      expect.arrayContaining([T0, T0 + 3 * MIN, T0 + 5 * MIN, T0 + 9 * MIN, T0 + 18 * MIN]),
+    );
+    expect(stamps).not.toContain(T0 - 2 * MIN);
+    expect(stamps).not.toContain(T0 + 25 * MIN);
+
+    // Also resolves Claude session via recorded chat fingerprints when sessionId is undefined.
+    const fromChats = claudeChatTimestamps(
+      T0,
+      T0 + 20 * MIN,
+      { sessionId: undefined, claudeDir: dir },
+      [chatFingerprint("claude-code", SID)],
+    );
+    expect(fromChats).not.toBeNull();
+    expect(fromChats).toEqual(expect.arrayContaining([T0, T0 + 5 * MIN]));
+
+    // Non-Claude host (Antigravity) or missing transcripts returns null.
+    expect(
+      claudeChatTimestamps(T0, T0 + 20 * MIN, {
+        conversationId: SID,
+        appDataDir: tmp(),
+      }),
+    ).toBeNull();
+    expect(
+      claudeChatTimestamps(T0, T0 + 20 * MIN, {
+        sessionId: SID,
+        claudeDir: path.join(dir, "missing"),
+      }),
+    ).toBeNull();
+  });
+
+  it("populates run and per-step five-way splits, activeSpans and testsLock when split options are supplied", () => {
+    const rows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(0) },
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "build-plan-tasks",
+        at: isoAt(5),
+        startedAt: isoAt(2),
+        endedAt: isoAt(5),
+        lockWaitMs: 1 * MIN,
+        testMs: 2 * MIN,
+        outcome: "ran",
+        slots: 2,
+      },
+      { type: "step-done", workflow: "build", step: "build-plan-tasks", at: isoAt(6) },
+      { type: "owner-pause", workflow: "build", at: isoAt(7), reason: "decision" },
+      { type: "owner-answer", workflow: "build", at: isoAt(11) },
+      { type: "step-done", workflow: "build", step: "build-decision", at: isoAt(12) },
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "build-plan-tasks",
+        at: isoAt(15),
+        startedAt: isoAt(13),
+        endedAt: isoAt(15),
+        lockWaitMs: 2 * MIN,
+        testMs: 0,
+        outcome: "gave-up",
+        slots: 2,
+      },
+      { type: "step-done", workflow: "build", step: "build-plan-tasks", at: isoAt(18) },
+    ];
+
+    // Single-argument stepsBlock(rows) preserves existing callers by omitting `split`.
+    const legacy = stepsBlock(rows);
+    expect(legacy.total).not.toHaveProperty("split");
+    expect(legacy.byStep["build-plan-tasks"]).not.toHaveProperty("split");
+
+    const chatTimestamps = [0, 1, 2, 5, 6, 7, 11, 12, 13, 15, 16, 17, 18].map((m) => T0 + m * MIN);
+
+    const tb = timeBlock(T0, T0 + 18 * MIN, { rows, chatTimestamps });
+    expect(tb.totalMinutes).toBe(18);
+    expect(tb.split).toEqual({
+      agentWork: 9,
+      tests: 2,
+      lockWait: 3,
+      ownerWait: 4,
+      idle: 0,
+    });
+    expect(tb.activeSpans).toEqual([
+      [T0, T0 + 7 * MIN],
+      [T0 + 11 * MIN, T0 + 18 * MIN],
+    ]);
+
+    const sb = stepsBlock(rows, { chatTimestamps });
+    expect(sb.byStep["build-plan-tasks"]?.n).toBe(2);
+    expect(sb.byStep["build-plan-tasks"]?.split).toEqual({
+      agentWork: 7,
+      tests: 2,
+      lockWait: 3,
+      ownerWait: 0,
+      idle: 0,
+    });
+    expect(sb.byStep["build-decision"]?.split).toEqual({
+      agentWork: 2,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 4,
+      idle: 0,
+    });
+    expect(sb.total.split).toEqual({
+      agentWork: 9,
+      tests: 2,
+      lockWait: 3,
+      ownerWait: 4,
+      idle: 0,
+    });
+
+    const lock = testsLockBlock(rows);
+    expect(lock).toEqual({
+      slots: 2,
+      heldMinutes: 2,
+      waitMinutes: 3,
+      giveUps: 1,
+    });
+
+    // Unmeasured transcripts produce idle: null.
+    const tbNull = timeBlock(T0, T0 + 18 * MIN, { rows, chatTimestamps: null });
+    expect(tbNull.split?.idle).toBeNull();
+  });
+
+  it("testsLockBlock prefers test-span rows over test-run rows to avoid double-counting and falls back to test-run when absent", () => {
+    const mixedRows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(0) },
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "build-group-gate",
+        at: isoAt(5),
+        startedAt: isoAt(2),
+        endedAt: isoAt(5),
+        lockWaitMs: 1 * MIN,
+        testMs: 2 * MIN,
+        outcome: "ran",
+        slots: 2,
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate",
+        at: isoAt(5),
+        startedAt: isoAt(2),
+        endedAt: isoAt(5),
+        lockWaitMs: 1 * MIN,
+        testMs: 2 * MIN,
+        outcome: "ran",
+        slots: 2,
+      },
+    ];
+
+    expect(testsLockBlock(mixedRows)).toEqual({
+      slots: 2,
+      heldMinutes: 2,
+      waitMinutes: 1,
+      giveUps: 0,
+    });
+
+    const fallbackRows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(0) },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate",
+        at: isoAt(6),
+        lockWaitMs: 1.5 * MIN,
+        testMs: 3 * MIN,
+        outcome: "ran",
+        slots: 3,
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate",
+        at: isoAt(9),
+        lockWaitMs: 2 * MIN,
+        testMs: 0,
+        outcome: "gave-up",
+        slots: 3,
+      },
+    ];
+
+    expect(testsLockBlock(fallbackRows)).toEqual({
+      slots: 3,
+      heldMinutes: 3,
+      waitMinutes: 3.5,
+      giveUps: 1,
+    });
+  });
+
+  it("stepsBlock produces validate-clean total.split across many short steps without rounding drift", () => {
+    const stepMs = 2_900;
+    const rows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: new Date(T0).toISOString() } as Row,
+    ];
+    for (let i = 0; i < 12; i++) {
+      const startMs = T0 + i * stepMs;
+      const endMs = startMs + stepMs;
+      rows.push({
+        type: "test-span",
+        workflow: "build",
+        step: `build-short-${i}`,
+        at: new Date(endMs).toISOString(),
+        startedAt: new Date(startMs).toISOString(),
+        endedAt: new Date(endMs).toISOString(),
+        lockWaitMs: 0,
+        testMs: stepMs,
+        outcome: "acquired",
+        slots: 1,
+      } as Row);
+      rows.push({
+        type: "step-done",
+        workflow: "build",
+        step: `build-short-${i}`,
+        at: new Date(endMs).toISOString(),
+      } as Row);
+    }
+
+    const steps = stepsBlock(rows, { chatTimestamps: [T0, T0 + 12 * stepMs] });
+    expect(steps.total.n).toBe(12);
+    expect(steps.total.totalMinutes).toBe(0);
+    expect(steps.total.split).toEqual({
+      agentWork: 0,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 0,
+      idle: 0,
+    });
+
+    const outcomeRow = {
+      schema: SCHEMA,
+      ts: T0,
+      kind: "outcome",
+      repo: "o/r",
+      bkit: { version: "1.0.0" },
+      by: { workflow: "build", step: "build-close-workflow" },
+      summary: "Workflow build close ended done.",
+      run: { parentSha: "a".repeat(40) },
+      time: null,
+      ending: "done",
+      ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      steps,
+    };
+    expect(totalsProblem(outcomeRow)).toBeUndefined();
+    expect(validate(outcomeRow)).toEqual({ ok: true });
+  });
+
+  it("claudeChatTimestamps returns null when Claude transcript files are unreadable or contain no timestamps", () => {
+    const SID = "22222222-3333-4444-5555-666666666666";
+
+    // Case 1: unreadable transcript file (0o000)
+    const dirUnreadable = tmp();
+    const projUnreadable = path.join(dirUnreadable, "projects", "-tmp-unreadable");
+    fs.mkdirSync(projUnreadable, { recursive: true });
+    const unreadableFile = path.join(projUnreadable, `${SID}.jsonl`);
+    fs.writeFileSync(
+      unreadableFile,
+      JSON.stringify({
+        type: "user",
+        timestamp: isoAt(5),
+        message: { role: "user", content: [{ type: "text", text: "ok" }] },
+      }) + "\n",
+    );
+    fs.chmodSync(unreadableFile, 0o000);
+    let unreadableStamps: number[] | null;
+    try {
+      unreadableStamps = claudeChatTimestamps(T0, T0 + 20 * MIN, {
+        sessionId: SID,
+        claudeDir: dirUnreadable,
+      });
+    } finally {
+      fs.chmodSync(unreadableFile, 0o644);
+    }
+    expect(unreadableStamps).toBeNull();
+
+    // Case 2: timestamp-less / corrupt JSONL transcript
+    const dirNoTs = tmp();
+    const projNoTs = path.join(dirNoTs, "projects", "-tmp-no-ts");
+    fs.mkdirSync(projNoTs, { recursive: true });
+    fs.writeFileSync(
+      path.join(projNoTs, `${SID}.jsonl`),
+      [
+        JSON.stringify({ type: "user", message: { role: "user", content: [] } }),
+        "not-valid-json",
+      ].join("\n") + "\n",
+    );
+    const noTsStamps = claudeChatTimestamps(T0, T0 + 20 * MIN, {
+      sessionId: SID,
+      claudeDir: dirNoTs,
+    });
+    expect(noTsStamps).toBeNull();
+
+    // Downstream timeBlock treats null timestamps as unmeasured idle (not 100% idle).
+    const tb = timeBlock(T0, T0 + 20 * MIN, { rows: [], chatTimestamps: noTsStamps });
+    expect(tb.split).toEqual({
+      agentWork: 20,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 0,
+      idle: null,
+    });
+    expect(tb.activeSpans).toEqual([[T0, T0 + 20 * MIN]]);
+  });
+
+  it("testsLockBlock excludes lock-free null-slot and refused spans from heldMinutes", () => {
+    const rows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(0) },
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "build-group-gate",
+        at: isoAt(2),
+        startedAt: isoAt(0.5),
+        endedAt: isoAt(2),
+        lockWaitMs: 0.5 * MIN,
+        testMs: 1 * MIN,
+        outcome: "acquired",
+        slots: 2,
+      },
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "tests-red",
+        at: isoAt(6),
+        startedAt: isoAt(3),
+        endedAt: isoAt(6),
+        lockWaitMs: 0,
+        testMs: 3 * MIN,
+        outcome: "acquired",
+        slots: null,
+      },
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "build-group-gate",
+        at: isoAt(9),
+        startedAt: isoAt(7),
+        endedAt: isoAt(9),
+        lockWaitMs: 0,
+        testMs: 2 * MIN,
+        outcome: "refused",
+        slots: 2,
+      },
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "tests-green",
+        at: isoAt(10),
+        startedAt: isoAt(9.5),
+        endedAt: isoAt(10),
+        lockWaitMs: 0,
+        testMs: 0.5 * MIN,
+        outcome: "acquired",
+        slots: 0,
+      },
+    ];
+
+    expect(testsLockBlock(rows)).toEqual({
+      slots: 2,
+      heldMinutes: 1,
+      waitMinutes: 0.5,
+      giveUps: 0,
+    });
+
+    // Lock-free test execution remains counted in time.split.tests.
+    const tb = timeBlock(T0, T0 + 10 * MIN, { rows, chatTimestamps: null });
+    expect(tb.split?.tests).toBeGreaterThanOrEqual(4);
+  });
+
+  it("stepsBlock isolates Object.prototype from __proto__ and constructor step names", () => {
+    const rows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(0) },
+      { type: "step-done", workflow: "build", step: "__proto__", at: isoAt(2) },
+      { type: "step-done", workflow: "build", step: "constructor", at: isoAt(5) },
+      { type: "step-done", workflow: "build", step: "toString", at: isoAt(7) },
+      { type: "step-done", workflow: "build", step: "build-normal", at: isoAt(10) },
+    ];
+
+    try {
+      const steps = stepsBlock(rows, {
+        chatTimestamps: [0, 2, 5, 7, 10].map((m) => T0 + m * MIN),
+      });
+
+      for (const prop of ["n", "ms", "raw"] as const) {
+        expect(Object.hasOwn(Object.prototype, prop)).toBe(false);
+        expect(Object.hasOwn(Object, prop)).toBe(false);
+        expect(Object.hasOwn(Object.prototype.toString, prop)).toBe(false);
+      }
+
+      expect(steps.total.n).toBe(4);
+      expect(steps.total.totalMinutes).toBe(10);
+      expect(Object.hasOwn(steps.byStep, "__proto__")).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(steps.byStep, "__proto__")?.value).toMatchObject({
+        n: 1,
+        totalMinutes: 2,
+      });
+      expect(Object.hasOwn(steps.byStep, "constructor")).toBe(true);
+      expect(steps.byStep["constructor"]).toMatchObject({ n: 1, totalMinutes: 3 });
+      expect(Object.hasOwn(steps.byStep, "toString")).toBe(true);
+      expect(steps.byStep["toString"]).toMatchObject({ n: 1, totalMinutes: 2 });
+      expect(steps.byStep["build-normal"]).toMatchObject({ n: 1, totalMinutes: 3 });
+    } finally {
+      for (const prop of ["n", "ms", "raw"]) {
+        Reflect.deleteProperty(Object.prototype, prop);
+        Reflect.deleteProperty(Object, prop);
+        Reflect.deleteProperty(Object.prototype.toString, prop);
+      }
+    }
+  });
+
+  it("timeBlock and stepsBlock keep single-event runs and within-5-minute start/close tails out of idle while preserving longer boundary idle gaps", () => {
+    // 1. Short 3-minute run with one inside-window chat timestamp is active, not 100% idle.
+    const singleEventRows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(0) },
+      { type: "step-done", workflow: "build", step: "build-quick", at: isoAt(3) },
+    ];
+    const singleTs = [T0 + 1.5 * MIN];
+    const singleTime = timeBlock(T0, T0 + 3 * MIN, {
+      rows: singleEventRows,
+      chatTimestamps: singleTs,
+    });
+    expect(singleTime.split).toEqual({
+      agentWork: 3,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 0,
+      idle: 0,
+    });
+    expect(singleTime.activeSpans).toEqual([[T0, T0 + 3 * MIN]]);
+
+    const singleSteps = stepsBlock(singleEventRows, { chatTimestamps: singleTs });
+    expect(singleSteps.total.split).toEqual(singleTime.split);
+    expect(singleSteps.byStep["build-quick"]?.split).toEqual({
+      agentWork: 3,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 0,
+      idle: 0,
+    });
+
+    // 2. Active start and close tails within IDLE_GAP_MS (2 min <= 5 min) count as agentWork.
+    const tailRows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: isoAt(0) },
+      { type: "step-done", workflow: "build", step: "step-a", at: isoAt(4) },
+      { type: "step-done", workflow: "build", step: "step-b", at: isoAt(10) },
+    ];
+    const tailTs = [T0 + 2 * MIN, T0 + 5 * MIN, T0 + 8 * MIN];
+    const tailTime = timeBlock(T0, T0 + 10 * MIN, {
+      rows: tailRows,
+      chatTimestamps: tailTs,
+    });
+    expect(tailTime.split).toEqual({
+      agentWork: 10,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 0,
+      idle: 0,
+    });
+    expect(tailTime.activeSpans).toEqual([[T0, T0 + 10 * MIN]]);
+
+    const tailSteps = stepsBlock(tailRows, { chatTimestamps: tailTs });
+    expect(tailSteps.total.split).toEqual(tailTime.split);
+    expect(tailSteps.byStep["step-a"]?.split).toMatchObject({ agentWork: 4, idle: 0 });
+    expect(tailSteps.byStep["step-b"]?.split).toMatchObject({ agentWork: 6, idle: 0 });
+
+    // 3. Leading/trailing gaps exceeding IDLE_GAP_MS (8 min > 5 min) stay idle.
+    const longGapTs = [T0 + 8 * MIN, T0 + 10 * MIN, T0 + 12 * MIN];
+    const longGapTime = timeBlock(T0, T0 + 20 * MIN, {
+      rows: [],
+      chatTimestamps: longGapTs,
+    });
+    expect(longGapTime.split).toEqual({
+      agentWork: 4,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 0,
+      idle: 16,
+    });
+    expect(longGapTime.activeSpans).toEqual([[T0 + 8 * MIN, T0 + 12 * MIN]]);
+
+    // 4. Empty chatTimestamps: [] remains 100% idle with no active spans.
+    const emptyTime = timeBlock(T0, T0 + 3 * MIN, {
+      rows: [],
+      chatTimestamps: [],
+    });
+    expect(emptyTime.split).toEqual({
+      agentWork: 0,
+      tests: 0,
+      lockWait: 0,
+      ownerWait: 0,
+      idle: 3,
+    });
+    expect(emptyTime.activeSpans).toEqual([]);
   });
 });

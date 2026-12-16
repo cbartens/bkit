@@ -158,6 +158,8 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "review-findings.ts"),
   // The measured blocks of a run's outcome row, shared by `workflows close` and `runs dispatch`.
   path.join("commands", "workflow", "run-facts.ts"),
+  // Pure five-way time split leaf, shared by `run-facts.ts`, `analysis.ts` and `scripts/harvest/bkit-harvest.mjs`.
+  path.join("commands", "workflow", "time-split.ts"),
   // The engine's tracker client, shared by every verb that reads or writes the issue.
   path.join("commands", "workflow", "tracker.ts"),
   // The summary `workflows summary` writes: verdict rules, next step, markdown.

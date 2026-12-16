@@ -7,9 +7,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BKIT_TEST_FILE_SCRIPT } from "../../install/manifest.js";
+import { appendLine, statusTimestamp } from "../../ledgers/status.js";
 import { scriptCommand, testCommand } from "../../shared/package-manager.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { classifyLockOutcome, git, LOCK_STATUS_FILE_ENV, lockStatusFile, readLockStatus, writeLockStatus, } from "../lib.js";
+import { classifyLockOutcome, git, LOCK_STATUS_FILE_ENV, lockStatusFile, readLockStatus, resolveActiveRun, writeLockStatus, } from "../lib.js";
 import { classify } from "./runtime.js";
 /** The env var naming the JUnit report path `bkit:test:file` must write. */
 export const REPORT_ENV = "BKIT_TEST_REPORT";
@@ -149,6 +150,10 @@ export function runToLog(argv, cwd, log, env, base = process.env) {
         return res.status;
     return 128 + ((res.signal ? os.constants.signals[res.signal] : undefined) ?? 1);
 }
+/** Narrow a lock status to one written by the `tests` lock; other locks return `null`. */
+export function testsLockStatus(status) {
+    return status?.lock === "tests" ? status : null;
+}
 /**
  * Hand `run` the environment naming a fresh tests-lock status file, then read and delete that
  * file and classify the run. With `forwardStatusTo`, the file is first copied there, for a
@@ -156,11 +161,102 @@ export function runToLog(argv, cwd, log, env, base = process.env) {
  */
 export function underTestsLock(run, forwardStatusTo) {
     const statusPath = lockStatusFile();
+    const startMs = Date.now();
+    const startedAt = new Date(startMs).toISOString();
     const exitCode = run({ [LOCK_STATUS_FILE_ENV]: statusPath });
+    const endMs = Date.now();
+    const endedAt = new Date(endMs).toISOString();
     if (forwardStatusTo && fs.statSync(statusPath, { throwIfNoEntry: false })?.isFile())
         fs.copyFileSync(statusPath, forwardStatusTo);
     const status = readLockStatus(statusPath);
-    return { exitCode, status, lock: classifyLockOutcome(exitCode, status) };
+    const testsStatus = testsLockStatus(status);
+    const durationMs = Math.max(0, endMs - startMs);
+    const lockWaitMs = testsStatus?.waitMs ?? 0;
+    const slots = testsStatus?.slots ?? null;
+    return {
+        exitCode,
+        status,
+        lock: classifyLockOutcome(exitCode, status),
+        startedAt,
+        endedAt,
+        durationMs,
+        lockWaitMs,
+        slots,
+    };
+}
+/**
+ * Compute `testMs` for a `test-span` row: 0 when the lock gave up or refused (no test ran),
+ * else `status.heldMs` when recorded, falling back to `Math.max(0, durationMs - lockWaitMs)`.
+ */
+export function resolveSpanTestMs(status, durationMs, lockWaitMs, lockWait = false) {
+    const testsStatus = testsLockStatus(status);
+    if (lockWait ||
+        testsStatus?.outcome === "gave-up" ||
+        testsStatus?.outcome === "refused" ||
+        testsStatus?.outcome === "load-high")
+        return 0;
+    return testsStatus?.heldMs ?? Math.max(0, durationMs - lockWaitMs);
+}
+/**
+ * Append a `type: "test-span"` mark row to `status.jsonl`. Explicit `file` + `workflow` writes
+ * unconditionally (matching `appendTestRun`); implicit callers resolve via `resolveActiveRun`
+ * and silently no-op when no `IN_PROGRESS` workflow run exists.
+ */
+export function appendTestSpan(cwd, input) {
+    let targetFile;
+    let targetWorkflow;
+    let root;
+    if (input.file !== undefined && input.workflow !== undefined) {
+        targetFile = path.resolve(cwd, input.file);
+        targetWorkflow = input.workflow;
+        root = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
+    }
+    else {
+        const active = resolveActiveRun({
+            cwd,
+            file: input.file,
+            fid: input.fid,
+            workflow: input.workflow,
+        });
+        if (active === undefined)
+            return null;
+        targetFile = active.file;
+        targetWorkflow = active.workflow;
+        root = active.bookRoot;
+    }
+    if (publishTargetProblem(root, targetFile, "file") !== null)
+        return null;
+    if (checkoutRelPath(root, targetFile) === null)
+        return null;
+    const row = {
+        type: "test-span",
+        workflow: targetWorkflow,
+        step: input.step,
+        at: statusTimestamp(),
+        startedAt: input.startedAt,
+        endedAt: input.endedAt,
+        testMs: Math.max(0, Math.round(input.testMs)),
+        lockWaitMs: Math.max(0, Math.round(input.lockWaitMs)),
+        outcome: input.outcome,
+        slots: input.slots,
+    };
+    try {
+        fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+        const fd = fs.openSync(targetFile, fs.constants.O_WRONLY |
+            fs.constants.O_APPEND |
+            fs.constants.O_CREAT |
+            fs.constants.O_NOFOLLOW, 0o666);
+        try {
+            fs.writeSync(fd, appendLine(row));
+        }
+        finally {
+            fs.closeSync(fd);
+        }
+        return row;
+    }
+    catch {
+        return null;
+    }
 }
 /**
  * Run a gate under the tests lock with its output in `log` (see `runToLog`): the gate's exit
@@ -446,6 +542,8 @@ export function runTestFile(top, test, log, opts = {}) {
     const report = path.join(dir, "junit.xml");
     const statusFile = path.join(dir, "lock-status");
     const command = [...scriptCommand(BKIT_TEST_FILE_SCRIPT), test];
+    const startMs = Date.now();
+    const startedAt = new Date(startMs).toISOString();
     const effective = { ...(opts.base ?? process.env) };
     const budgetS = resolveLoadBudgetS(effective, opts.budgetS);
     const room = waitForRoom({
@@ -477,8 +575,22 @@ export function runTestFile(top, test, log, opts = {}) {
         }
         exitCode = runToLog(command, top, log, nextEnv, opts.base);
     }
+    const endMs = Date.now();
+    const endedAt = new Date(endMs).toISOString();
     const lockStatus = readLockStatus(statusFile);
+    const testsStatus = testsLockStatus(lockStatus);
     const cases = fs.existsSync(report) ? parseJunit(fs.readFileSync(report, "utf-8")) : null;
     fs.rmSync(dir, { recursive: true, force: true });
-    return { command, exitCode, cases, lockStatus, waitedS: room.waitedS };
+    return {
+        command,
+        exitCode,
+        cases,
+        lockStatus,
+        startedAt,
+        endedAt,
+        durationMs: Math.max(0, endMs - startMs),
+        lockWaitMs: testsStatus?.waitMs ?? 0,
+        slots: testsStatus?.slots ?? null,
+        waitedS: room.waitedS,
+    };
 }

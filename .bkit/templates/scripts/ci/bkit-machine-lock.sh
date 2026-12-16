@@ -546,6 +546,7 @@ _local_stack_lock() {
   local _lsl_slots=1 _lsl_cores=1 _lsl_wait _lsl_var _lsl_held_name _lsl_held_name_var
   _LOCAL_STACK_LOCK_EXIT=73
   _LOCAL_STACK_LOCK_HOLDER=""
+  _LOCAL_STACK_LOCK_SLOTS=1
   _local_stack_lock_vars "$_lsl_name"
   _lsl_owner="${!_lsl_owner_var:-}"
   _lsl_existing="${!_lsl_pid_var:-}"
@@ -554,6 +555,7 @@ _local_stack_lock() {
     _local_stack_lock_cores
     _local_stack_lock_slots
     _local_stack_lock_workers
+    _LOCAL_STACK_LOCK_SLOTS="$_lsl_slots"
   fi
   if [ -n "$_lsl_owner" ] && kill -0 "$_lsl_owner" 2>/dev/null; then return 0; fi
   if [ -n "$_lsl_existing" ] && kill -0 "$_lsl_existing" 2>/dev/null; then return 0; fi
@@ -732,28 +734,51 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   [ "${1:-}" = -- ] || _lsl_run_usage
   shift
   [ "$#" -gt 0 ] || _lsl_run_usage
-  # Three LF-ended lines, written beside the file and renamed into place, so a reader never
+  _lsl_now_ms() {
+    if [ -x /usr/bin/perl ]; then
+      /usr/bin/perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.0f\n", clock_gettime(CLOCK_MONOTONIC) * 1000' 2>/dev/null || printf '0\n'
+    else
+      printf '0\n'
+    fi
+  }
+  _lsl_elapsed_ms() {
+    local _lsl_s="${1:-0}" _lsl_e="${2:-0}"
+    if [ "$_lsl_s" -gt 0 ] && [ "$_lsl_e" -ge "$_lsl_s" ]; then
+      printf '%s\n' "$((_lsl_e - _lsl_s))"
+    else
+      printf '0\n'
+    fi
+  }
+  # Six LF-ended lines, written beside the file and renamed into place, so a reader never
   # sees half a file.
   _lsl_run_write_status() {
-    local _lsl_holds="$_LOCAL_STACK_LOCK_HOLDER" _lsl_tmp
+    local _lsl_outcome="$1" _lsl_wait_ms="${2:-0}" _lsl_held_ms="${3:-0}" _lsl_holds="" _lsl_tmp
     [ -n "$_lsl_run_status_file" ] || return 0
-    [ -n "$_lsl_holds" ] || _lsl_holds="$(local_stack_lock_holder "$_lsl_run_name" 2>/dev/null)"
-    _lsl_holds="${_lsl_holds//$'\n'/; }"
+    if [ "$_lsl_outcome" != acquired ]; then
+      _lsl_holds="$_LOCAL_STACK_LOCK_HOLDER"
+      [ -n "$_lsl_holds" ] || _lsl_holds="$(local_stack_lock_holder "$_lsl_run_name" 2>/dev/null)"
+      _lsl_holds="${_lsl_holds//$'\n'/; }"
+    fi
     _lsl_tmp="$_lsl_run_status_file.$$.tmp"
-    if { printf 'lock=%s\noutcome=%s\nholder=%s\n' "$_lsl_run_name" "$1" "$_lsl_holds" >"$_lsl_tmp"; } 2>/dev/null &&
+    if { printf 'lock=%s\noutcome=%s\nholder=%s\nwait_ms=%s\nheld_ms=%s\nslots=%s\n' \
+      "$_lsl_run_name" "$_lsl_outcome" "$_lsl_holds" "$_lsl_wait_ms" "$_lsl_held_ms" "${_LOCAL_STACK_LOCK_SLOTS:-1}" >"$_lsl_tmp"; } 2>/dev/null &&
       mv -f "$_lsl_tmp" "$_lsl_run_status_file" 2>/dev/null; then
       return 0
     fi
     rm -f "$_lsl_tmp"
     echo "[machine-lock] could not write the status file $_lsl_run_status_file" >&2
   }
+  _lsl_run_wait_start_ms="$(_lsl_now_ms)"
   if ! take_local_stack_lock "$_lsl_run_who" "$_lsl_run_name"; then
+    _lsl_run_wait_ms="$(_lsl_elapsed_ms "$_lsl_run_wait_start_ms" "$(_lsl_now_ms)")"
     case "$_LOCAL_STACK_LOCK_EXIT" in
-      75) _lsl_run_write_status gave-up ;;
-      73) _lsl_run_write_status refused ;;
+      75) _lsl_run_write_status gave-up "$_lsl_run_wait_ms" 0 ;;
+      73) _lsl_run_write_status refused "$_lsl_run_wait_ms" 0 ;;
     esac
     exit "$_LOCAL_STACK_LOCK_EXIT"
   fi
+  _lsl_run_acquired_ms="$(_lsl_now_ms)"
+  _lsl_run_wait_ms="$(_lsl_elapsed_ms "$_lsl_run_wait_start_ms" "$_lsl_run_acquired_ms")"
   _lsl_run_started=$SECONDS
   _lsl_run_signal_status=0
   _lsl_run_cmd_pid=""
@@ -775,7 +800,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     echo "[machine-lock] passed $1 on to $_lsl_run_who; waiting for it to finish before releasing its lock" >&2
   }
   _local_stack_lock_vars "$_lsl_run_name"
-  if [ "$_lsl_run_name" != tests ] || [ "${!_lsl_owner_var:-}" != "$$" ]; then
+  _lsl_run_owns_lock=0
+  if [ "${!_lsl_owner_var:-}" = "$$" ]; then _lsl_run_owns_lock=1; fi
+  if [ "$_lsl_run_name" != tests ] || [ "$_lsl_run_owns_lock" -ne 1 ]; then
     # Another lock, or no lock taken here (CI, or a live parent's lock reused): no hold limit.
     # Bash runs these traps after its foreground command ends.
     trap '_lsl_run_cancel TERM 143' TERM
@@ -783,7 +810,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     trap '_lsl_run_cancel HUP 129' HUP
     "$@"
     _lsl_run_status=$?
+    _lsl_run_held_ms="$(_lsl_elapsed_ms "$_lsl_run_acquired_ms" "$(_lsl_now_ms)")"
     release_local_stack_lock "$_lsl_run_name"
+    if [ "$_lsl_run_owns_lock" -eq 1 ]; then
+      _lsl_run_write_status acquired "$_lsl_run_wait_ms" "$_lsl_run_held_ms"
+    fi
     [ "$_lsl_run_signal_status" -eq 0 ] || _lsl_run_status="$_lsl_run_signal_status"
     exit "$_lsl_run_status"
   fi
@@ -810,7 +841,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     release_local_stack_lock "$_lsl_run_name"
     echo "[machine-lock] ❌ cannot run $_lsl_run_who under the tests-lock hold limit: it needs node on PATH and $_lsl_run_awake as the current .bkit/templates/scripts/ci/bkit-test-awake.mjs, with --hold-s" >&2
     _LOCAL_STACK_LOCK_HOLDER="$_lsl_run_who"
-    _lsl_run_write_status refused
+    _lsl_run_write_status refused "$_lsl_run_wait_ms" 0
     exit 73
   fi
   # bkit-test-awake.mjs creates this file as it starts the stop at the limit; only then is 124 a
@@ -819,7 +850,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     release_local_stack_lock "$_lsl_run_name"
     echo "[machine-lock] ❌ cannot run $_lsl_run_who under the tests-lock hold limit: no temporary folder in ${TMPDIR:-/tmp}" >&2
     _LOCAL_STACK_LOCK_HOLDER="$_lsl_run_who"
-    _lsl_run_write_status refused
+    _lsl_run_write_status refused "$_lsl_run_wait_ms" 0
     exit 73
   }
   _lsl_run_stopped="$_lsl_run_stop_dir/stopped"
@@ -854,15 +885,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   done
   # 124 is a hold-limit stop only when bkit-test-awake.mjs says so; otherwise it is the command's own.
   _lsl_run_held=$((SECONDS - _lsl_run_started))
+  _lsl_run_held_ms="$(_lsl_elapsed_ms "$_lsl_run_acquired_ms" "$(_lsl_now_ms)")"
   if [ "$_lsl_run_status" -eq 124 ] && [ -e "$_lsl_run_stopped" ]; then
     _lsl_run_note="$(local_stack_lock_holder "$_lsl_run_name" | grep -F "(pid $$, " | head -n 1)"
     release_local_stack_lock "$_lsl_run_name"
     echo "[machine-lock] ❌ ${_lsl_run_note:-$_lsl_run_who} reached the LOCAL_STACK_LOCK_HOLD_S limit of ${_lsl_run_limit}s on the tests lock (held ${_lsl_run_held}s); stopped the command and freed the lock" >&2
     _LOCAL_STACK_LOCK_HOLDER="${_lsl_run_note:-$_lsl_run_who}"
-    _lsl_run_write_status held-too-long
+    _lsl_run_write_status held-too-long "$_lsl_run_wait_ms" "$_lsl_run_held_ms"
     exit 124
   fi
   release_local_stack_lock "$_lsl_run_name"
+  _lsl_run_write_status acquired "$_lsl_run_wait_ms" "$_lsl_run_held_ms"
   [ "$_lsl_run_signal_status" -eq 0 ] || _lsl_run_status="$_lsl_run_signal_status"
   exit "$_lsl_run_status"
 fi

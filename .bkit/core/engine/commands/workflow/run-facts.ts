@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vm from "node:vm";
 
-import { COMPACTION_ADVICE_ROW, type StatusEvent } from "../../ledgers/status.js";
+import { COMPACTION_ADVICE_ROW, type StatusEvent, type StatusRow } from "../../ledgers/status.js";
 import {
   foldFrom,
   type BuildBlock,
@@ -22,8 +22,11 @@ import {
   PlanBlock,
   PlanTask,
   StepsBlock,
+  type StepTime,
   type TelemetryEvent,
+  type TestsLockBlock,
   type TimeBlock,
+  type TimeSplit,
 } from "../../ledgers/telemetry.js";
 import { configuredModel } from "../../render/models.js";
 import { parseJson, readDirNames, statPath } from "../../shared/json.js";
@@ -53,16 +56,118 @@ import {
   type SnapshotFinding,
 } from "./review-findings.js";
 import { readTestFirst } from "./tests.js";
+import {
+  MARK_ROWS,
+  ownerWaitSpans,
+  splitTimeWindow,
+  testAndLockSpans,
+  type RawSplitMs,
+  type Span,
+} from "./time-split.js";
 
-type Row = StatusEvent & Record<string, unknown>;
+export { MARK_ROWS };
+
+type Row = StatusRow;
 
 const msOf = (iso: unknown) => (typeof iso === "string" ? Date.parse(iso) : NaN);
 /** Minutes to one decimal. */
 export const minutesOf = (ms: number) => Math.round(ms / 6000) / 10;
 
-/** `start` to `end`, unix ms. */
-export function timeBlock(start: number, end: number): TimeBlock {
-  return { start, end, totalMinutes: minutesOf(end - start) };
+export interface TimeSplitOptions {
+  rows?: Row[];
+  chatTimestamps: number[] | null;
+  closeOpenAtMs?: number;
+}
+
+function roundRawSplit(totalMin: number, raw: RawSplitMs): TimeSplit {
+  let remaining = Math.max(0, Math.round(totalMin * 10));
+  const cap = (ms: number): number => {
+    const tenths = Math.min(remaining, Math.max(0, Math.round(ms / 6000)));
+    remaining -= tenths;
+    return tenths / 10;
+  };
+  const ownerWait = cap(raw.ownerWait);
+  const lockWait = cap(raw.lockWait);
+  const tests = cap(raw.tests);
+  const idle = raw.idle === null ? null : cap(raw.idle);
+  const agentWork = remaining / 10;
+  return { agentWork, tests, lockWait, ownerWait, idle };
+}
+
+/** `start` to `end`, unix ms. When `splitOpts` is supplied, adds `split` and `activeSpans`. */
+export function timeBlock(start: number, end: number, splitOpts?: TimeSplitOptions): TimeBlock {
+  const totalMinutes = minutesOf(end - start);
+  if (splitOpts === undefined) return { start, end, totalMinutes };
+  const rows = splitOpts.rows ?? [];
+  const ownerWait = ownerWaitSpans(rows, splitOpts.closeOpenAtMs);
+  const { testSpans, lockWaitSpans } = testAndLockSpans(rows);
+  const res = splitTimeWindow({
+    fromMs: start,
+    toMs: end,
+    ownerWait,
+    lockWait: lockWaitSpans,
+    tests: testSpans,
+    chatTimestamps: splitOpts.chatTimestamps,
+    runBounds: [start, end],
+  });
+  return {
+    start,
+    end,
+    totalMinutes,
+    split: {
+      agentWork: res.agentWork,
+      tests: res.tests,
+      lockWait: res.lockWait,
+      ownerWait: res.ownerWait,
+      idle: res.idle,
+    },
+    activeSpans: res.activeIntervals,
+  };
+}
+
+/**
+ * Aggregate `tests` lock timings from a run's `test-span` rows, falling back to `test-run` rows
+ * only when no `test-span` row exists so runs emitting both are not double-counted.
+ */
+export function testsLockBlock(rows: Row[]): TestsLockBlock {
+  const all = rows as Array<Record<string, unknown>>;
+  const spans = all.filter((r) => r.type === "test-span");
+  const source = spans.length > 0 ? spans : all.filter((r) => r.type === "test-run");
+  let slots: number | null = null;
+  let heldMs = 0;
+  let waitMs = 0;
+  let giveUps = 0;
+  for (const r of source) {
+    const rowSlots =
+      typeof r.slots === "number" && Number.isInteger(r.slots) && r.slots >= 1 ? r.slots : null;
+    if (rowSlots !== null) {
+      slots = rowSlots;
+    }
+    const lockWaitMs =
+      typeof r.lockWaitMs === "number" && Number.isFinite(r.lockWaitMs) && r.lockWaitMs >= 0
+        ? r.lockWaitMs
+        : 0;
+    waitMs += lockWaitMs;
+    const outcome = typeof r.outcome === "string" ? r.outcome : null;
+    if (outcome === "gave-up" || outcome === "lock-wait") {
+      giveUps++;
+      continue;
+    }
+    if (rowSlots === null || outcome === "refused") continue;
+    const testMs =
+      typeof r.testMs === "number" && Number.isFinite(r.testMs) && r.testMs >= 0
+        ? r.testMs
+        : typeof r.durationMs === "number" && Number.isFinite(r.durationMs) && r.durationMs >= 0
+          ? r.durationMs
+          : 0;
+    heldMs += testMs;
+  }
+  return {
+    slots,
+    heldMinutes: minutesOf(heldMs),
+    waitMinutes: minutesOf(waitMs),
+    giveUps,
+  };
 }
 
 /** Left out of a run's line counts: plans and run logs, and the ledgers. */
@@ -132,34 +237,117 @@ export function runLines(cwd: string, first: string, last: string): LinesBlock |
 }
 
 /** The run's status rows of `workflow` from its start row on, in `at` order. */
-export function runStatusRows(events: StatusEvent[], workflow: string, startAt: string): Row[] {
-  return (events as Row[])
+export function runStatusRows(
+  events: StatusEvent[],
+  workflow: string,
+  startAt: string,
+): Array<StatusEvent & Record<string, unknown>> {
+  return (events as Array<StatusEvent & Record<string, unknown>>)
     .filter((e) => e.workflow === workflow && typeof e.at === "string" && e.at >= startAt)
     .sort((a, b) => msOf(a.at) - msOf(b.at));
 }
 
-/** Per step: its step-done rows and the minutes since the row before each, `MARK_ROWS` skipped. */
-export function stepsBlock(all: Row[]): StepsBlock {
+/**
+ * Per step: its step-done rows and the minutes since the row before each, `MARK_ROWS` skipped.
+ * When `splitOpts` is supplied, computes five-way splits per step (summing raw ms across `n > 1`
+ * occurrences before rounding) and on `total`. Single-argument callers omit `split`.
+ */
+export function stepsBlock(
+  all: Row[],
+  splitOpts?: { chatTimestamps: number[] | null; closeOpenAtMs?: number },
+): StepsBlock {
   const rows = all.filter((r) => !MARK_ROWS.has(r.type));
-  const ms: Record<string, { n: number; ms: number }> = {};
+  const firstRowMs = rows.length > 0 ? msOf(rows[0]!.at) : NaN;
+  const lastRowMs = rows.length > 0 ? msOf(rows[rows.length - 1]!.at) : NaN;
+  const runEndMs =
+    splitOpts?.closeOpenAtMs !== undefined && Number.isFinite(splitOpts.closeOpenAtMs)
+      ? Number.isFinite(lastRowMs)
+        ? Math.max(lastRowMs, splitOpts.closeOpenAtMs)
+        : splitOpts.closeOpenAtMs
+      : lastRowMs;
+  const runBounds: Span | undefined =
+    Number.isFinite(firstRowMs) && Number.isFinite(runEndMs) && runEndMs > firstRowMs
+      ? [firstRowMs, runEndMs]
+      : undefined;
+  const ownerWait = splitOpts ? ownerWaitSpans(all, splitOpts.closeOpenAtMs) : [];
+  const { testSpans, lockWaitSpans } = splitOpts
+    ? testAndLockSpans(all)
+    : { testSpans: [], lockWaitSpans: [] };
+  const ms = new Map<string, { n: number; ms: number; raw?: RawSplitMs }>();
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i]!;
     if (r.type !== "step-done" || typeof r.step !== "string") continue;
-    const s = (ms[r.step] ??= { n: 0, ms: 0 });
+    const fromMs = msOf(rows[i - 1]!.at);
+    const toMs = msOf(r.at);
+    let s = ms.get(r.step);
+    if (s === undefined) {
+      s = { n: 0, ms: 0 };
+      ms.set(r.step, s);
+    }
     s.n++;
-    s.ms += Math.max(0, msOf(r.at) - msOf(rows[i - 1]!.at));
+    s.ms += Math.max(0, toMs - fromMs);
+    if (splitOpts) {
+      const part = splitTimeWindow({
+        fromMs,
+        toMs,
+        ownerWait,
+        lockWait: lockWaitSpans,
+        tests: testSpans,
+        chatTimestamps: splitOpts.chatTimestamps,
+        runBounds,
+      }).rawMs;
+      if (s.raw === undefined) {
+        s.raw = { ...part };
+      } else {
+        s.raw.agentWork += part.agentWork;
+        s.raw.tests += part.tests;
+        s.raw.lockWait += part.lockWait;
+        s.raw.ownerWait += part.ownerWait;
+        s.raw.idle = s.raw.idle === null || part.idle === null ? null : s.raw.idle + part.idle;
+      }
+    }
   }
-  const byStep = Object.fromEntries(
-    Object.entries(ms).map(([k, v]) => [k, { n: v.n, totalMinutes: minutesOf(v.ms) }]),
+  const byStep: Record<string, StepTime> = Object.fromEntries(
+    Array.from(ms.entries(), ([k, v]) => {
+      const totalMinutes = minutesOf(v.ms);
+      return [
+        k,
+        splitOpts && v.raw
+          ? { n: v.n, totalMinutes, split: roundRawSplit(totalMinutes, v.raw) }
+          : { n: v.n, totalMinutes },
+      ];
+    }),
   );
   const parts = Object.values(byStep);
-  return {
-    total: {
-      n: parts.reduce((a, p) => a + p.n, 0),
-      totalMinutes: Math.round(parts.reduce((a, p) => a + p.totalMinutes, 0) * 10) / 10,
-    },
-    byStep,
+  const totalMinutes = Math.round(parts.reduce((a, p) => a + p.totalMinutes, 0) * 10) / 10;
+  const total: StepTime = {
+    n: parts.reduce((a, p) => a + p.n, 0),
+    totalMinutes,
   };
+  if (splitOpts) {
+    const round1 = (n: number) => Math.round(n * 10) / 10;
+    let agentWork = 0;
+    let tests = 0;
+    let lockWait = 0;
+    let ownerWait = 0;
+    let idle: number | null = splitOpts.chatTimestamps === null ? null : 0;
+    for (const p of parts) {
+      if (!p.split) continue;
+      agentWork += p.split.agentWork;
+      tests += p.split.tests;
+      lockWait += p.split.lockWait;
+      ownerWait += p.split.ownerWait;
+      idle = idle === null || p.split.idle === null ? null : idle + p.split.idle;
+    }
+    total.split = {
+      agentWork: round1(agentWork),
+      tests: round1(tests),
+      lockWait: round1(lockWait),
+      ownerWait: round1(ownerWait),
+      idle: idle === null ? null : round1(idle),
+    };
+  }
+  return { total, byStep };
 }
 
 /** Every close step's CI dispatch, in order. */
@@ -213,7 +401,7 @@ export function planBlock(
   tree: string,
   month: string,
   fid: string,
-  events: StatusEvent[],
+  events: StatusRow[],
 ): PlanBlock | undefined {
   const [file] = planFiles(tree, month, fid);
   if (file === undefined) return undefined;
@@ -662,26 +850,65 @@ export function hostChat(
 export { chatFingerprint };
 
 /**
- * Status rows that mark a moment rather than the end of a piece of work: step minutes skip
- * them. A `test-run` row lands just before its step's own row, so the run counts toward it.
+ * Numeric event timestamps in `[startMs, endMs]` from Claude Code main and subagent transcripts
+ * linked to the run, read via `shared/chats.ts` (never reading prompt text or paths).
+ * Returns `null` on non-Claude hosts or when no matching Claude transcript can be read.
  */
-export const MARK_ROWS: ReadonlySet<string> = new Set([
-  "session",
-  "owner-pause",
-  "owner-answer",
-  "test-run",
-  "engine-call",
-  "completeness",
-  "invocation",
-  "ci-handoff",
-  "run-commits",
-  "correction-rejected",
-  "correction-candidate",
-  "correction-succeeded",
-  "decision-answer",
-  "compaction-advice",
-  "finding-check",
-]);
+export function claudeChatTimestamps(
+  startMs: number,
+  endMs: number,
+  src: Partial<ClaudeTranscripts> & Partial<AntigravityTranscripts>,
+  chats: readonly string[] = [],
+  log?: (m: string) => void,
+  hosts: readonly string[] = [],
+): number[] | null {
+  const wanted = new Set(chats);
+  const hasSessionId = src.sessionId !== undefined && src.sessionId !== "";
+  if (hasSessionId && !SESSION_ID.test(src.sessionId!)) return null;
+  if (!hasSessionId) {
+    if (wanted.size === 0) return null;
+    if (hosts.length > 0 && !hosts.includes("claude-code")) return null;
+  }
+  let entries: ChatEntry[] = [];
+  try {
+    entries = listChatsSync(os.homedir(), {
+      platforms: ["claude-code"],
+      ...(src.claudeDir === undefined ? {} : { claudeDir: src.claudeDir }),
+      run: {
+        sessions: [...wanted],
+        start: startMs,
+        ...(hasSessionId ? { chat: { platform: "claude-code", id: src.sessionId! } } : {}),
+      },
+    });
+  } catch (err) {
+    log?.(`[bkit-telemetry] claude-code chats not listed: ${(err as Error).message}`);
+    return null;
+  }
+  if (entries.length === 0) return null;
+  const stamps: number[] = [];
+  for (const entry of entries) {
+    let chat: ChatContents;
+    try {
+      chat = readChatSync(entry);
+    } catch (err) {
+      log?.(`[bkit-telemetry] claude-code chat not read: ${(err as Error).message}`);
+      continue;
+    }
+    const parts = [chat.main, ...chat.subs.map((sub) => sub.records)];
+    for (const records of parts) {
+      for (const r of records) {
+        if (r.kind === "time" && r.time >= startMs && r.time <= endMs) {
+          stamps.push(r.time);
+        }
+      }
+    }
+  }
+  if (stamps.length === 0) {
+    log?.("[bkit-telemetry] claude-code chats yielded no timestamps in run window");
+    return null;
+  }
+  return stamps.sort((a, b) => a - b);
+}
 
 /** The `session` fingerprints on the run's status rows, in row order, each once. */
 export function runChats(rows: Row[]): string[] {
@@ -1249,7 +1476,10 @@ export function restateOutcome(
     ? [...foldFrom([stats]).state.values()]
         .filter(
           (e): e is Extract<TelemetryEvent, { kind: "outcome" }> =>
-            e.kind === "outcome" && e.by?.workflow === workflow && e.run?.parentSha === sha,
+            e.kind === "outcome" &&
+            e.by?.workflow === workflow &&
+            e.run?.parentSha === sha &&
+            e.ending !== "failed",
         )
         .at(-1)
     : undefined;

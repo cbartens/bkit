@@ -461,12 +461,22 @@ describe("bound capture manifest identity", () => {
     ]);
     expect(gate.code).toBe(1);
 
-    const statusLines = fs.readFileSync(status, "utf-8").trim().split("\n");
-    const testRunRow = JSON.parse(statusLines.at(-1)!) as {
-      localEvidence: { version: 1; id: string; manifest: string; sha256: string };
-    };
+    const statusRows = fs
+      .readFileSync(status, "utf-8")
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            type?: string;
+            localEvidence?: { version: 1; id: string; manifest: string; sha256: string };
+          },
+      );
+    const testRunRow = statusRows.filter((row) => row.type === "test-run").at(-1);
+    expect(testRunRow?.localEvidence).toBeDefined();
+    const localEvidence = testRunRow!.localEvidence!;
     const outbox = path.join(cwd, ".git", "bkit-outbox");
-    const manifestFile = path.join(outbox, ...testRunRow.localEvidence.manifest.split("/"));
+    const manifestFile = path.join(outbox, ...localEvidence.manifest.split("/"));
     const originalManifest = JSON.parse(fs.readFileSync(manifestFile, "utf-8")) as { id: string };
 
     const runWithTamperedId = async (tamperedId: string) => {
@@ -475,7 +485,7 @@ describe("bound capture manifest identity", () => {
       const sha256 = createHash("sha256").update(body).digest("hex");
       const tamperedRow = {
         ...testRunRow,
-        localEvidence: { ...testRunRow.localEvidence, sha256 },
+        localEvidence: { ...localEvidence, sha256 },
       };
       fs.writeFileSync(status, `${[...headerLines, JSON.stringify(tamperedRow)].join("\n")}\n`);
       const res = await invoke([
@@ -509,7 +519,7 @@ describe("bound capture manifest identity", () => {
     expect(fs.existsSync(path.join(outbox, "escaped-diag"))).toBe(false);
     expect(fs.existsSync(path.join(outbox, "gate-diagnostics", "mismatched-other-id"))).toBe(false);
 
-    const restored = await runWithTamperedId(testRunRow.localEvidence.id);
+    const restored = await runWithTamperedId(localEvidence.id);
     expect(restored).toMatchObject({
       verdict: "PASS",
       evidenceStatus: "complete",
