@@ -510,4 +510,16 @@ describe("bkit locks release", () => {
     expect(fs.existsSync(recordAt(FID))).toBe(false);
     expect(fs.existsSync(recordAt("69-other"))).toBe(true);
   });
+
+  it("liveReason reads status.jsonl from a registered linked worktree outside .worktrees", async () => {
+    const cwd = repo();
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-locks-host-")));
+    dirs.push(parent);
+    const wt = path.join(parent, FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    writeLock(cwd, "202610", `${iso(5 * MIN)} build ${FID} tok1`);
+    writeStatus(wt, "202610", [started("build", 5 * MIN), step("build", 1 * MIN)]);
+    const r = await run(cwd, acquire("--month=202610"));
+    expect(r.code).toBe(EXIT_LOCK_BUSY);
+  });
 });

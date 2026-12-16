@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCommand } from "../lib";
-import { classifyAt, normFlag, runtimeCommand } from "./runtime";
+import { classifyAt, normFlag, resolveFeatureWorktree, runtimeCommand } from "./runtime";
 
 const dirs: string[] = [];
 const tmp = (prefix: string) => {
@@ -214,6 +214,46 @@ describe("bkit runtime detect — the table", () => {
       runtimeWorktrees: false,
       worktreePath: cwd,
     });
+  });
+
+  it("runtime detect reports the registered linked worktree holding feat/{fid} when outside .worktrees", async () => {
+    spawnSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"],
+      { cwd },
+    );
+    const outside = path.join(tmp("bkit-runtime-outside-"), "42-x");
+    spawnSync("git", ["worktree", "add", "-q", "-b", "feat/42-x", outside], { cwd });
+    const expected = fs.realpathSync(outside);
+    const fromRoot = await detect();
+    expect(fromRoot.code).toBe(0);
+    expect(fromRoot.json.worktreePath).toBe(expected);
+    const fromWt = await run(["detect", "--fid=42-x"], expected);
+    expect(fromWt.code).toBe(0);
+    expect(fromWt.json.worktreePath).toBe(expected);
+  });
+
+  it("resolveFeatureWorktree ignores a prunable or replaced linked worktree belonging to another repository", () => {
+    spawnSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"],
+      { cwd },
+    );
+    const stale = path.join(tmp("bkit-runtime-stale-"), "42-x");
+    spawnSync("git", ["worktree", "add", "-q", "-b", "feat/42-x", stale], { cwd });
+    fs.rmSync(stale, { recursive: true, force: true });
+
+    const fallback = path.join(cwd, ".worktrees", "42-x");
+    expect(resolveFeatureWorktree(cwd, "42-x")).toBe(fallback);
+
+    fs.mkdirSync(stale, { recursive: true });
+    spawnSync("git", ["init", "-q", stale]);
+    spawnSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "other"],
+      { cwd: stale },
+    );
+    expect(resolveFeatureWorktree(cwd, "42-x")).toBe(fallback);
   });
 });
 

@@ -27,7 +27,7 @@ import { CommandError, DEV, EXIT, git, inLinkedWorktree, isIgnoredPath, isShared
 import { ensureDiskSpace } from "./disk.js";
 import { RUN_COMMITS_ROW, listRecords, newRecord, readParkedCommits, readRecord, readRunCommits, removeParkedCommits, removeRecord, runCommitsIn, withSetupGuard, writeRecord, } from "./ledgers.js";
 import { workflowLockFresh, workflowLockLive } from "./locks.js";
-import { detect } from "./runtime.js";
+import { detect, parseWorktreeHolding, resolveFeatureWorktree } from "./runtime.js";
 import { WORKFLOW_FLAG, readRuns } from "./status.js";
 const WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
 const ORIGIN_DEV = `origin/${DEV}`;
@@ -52,6 +52,7 @@ function fidOf(value) {
     return fid;
 }
 export const worktreeDir = (root, fid) => path.join(root, ".worktrees", fid);
+export { parseWorktreeHolding, resolveFeatureWorktree };
 /** `.worktree-owned` is shared across worktrees; session invocation state stays separate. */
 export function ownershipMarker(root, fid) {
     const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
@@ -93,7 +94,8 @@ function fetchBranch(cwd, branch) {
         `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
     ]);
     if (!res.ok) {
-        throw new CommandError(EXIT_FETCH, `could not fetch origin ${branch}: ${res.stderr}`);
+        const hint = isReadOnlyGitError(res.stderr) ? `\n${CODEX_WORKTREE_GUIDANCE}` : "";
+        throw new CommandError(EXIT_FETCH, `could not fetch origin ${branch}: ${res.stderr}${hint}`);
     }
 }
 /**
@@ -314,6 +316,23 @@ function inheritedDevRefusal(root, target, workflow, count) {
     const tip = git(root, ["rev-parse", "--short", DEV]) ?? DEV;
     return `${target} carries ${count} commit(s) of unpushed ${DEV} (tip ${tip}, ${ahead} commit(s) ahead of ${ORIGIN_DEV}), and a ${workflow} close lands docs and ledgers only — this branch cannot land. Publish ${DEV} (git push origin ${DEV}), then re-run.`;
 }
+const CODEX_WORKTREE_GUIDANCE = [
+    'If you are running in Codex, `.git` is read-only under `sandbox_mode = "workspace-write"`.',
+    "Remove legacy `sandbox_mode` / `[sandbox_workspace_write]` from `~/.codex/config.toml` and add:",
+    'default_permissions = "bkit"',
+    "[permissions.bkit]",
+    'extends = ":workspace"',
+    "network.enabled = true",
+    '[permissions.bkit.filesystem.":workspace_roots"]',
+    '".git" = "write"',
+    '".git/hooks" = "read"',
+    'Warning: setting `default_permissions = "bkit"` with `network.enabled = true` in `~/.codex/config.toml` applies workstation-wide across all Codex repositories. To opt in per repository, configure `.codex/config.toml`. To opt in per session, put `default_permissions = "bkit"` and `[permissions.bkit]` in `~/.codex/bkit.config.toml` and run `codex --profile bkit`, or keep `default_permissions = ":workspace"` with `[permissions.bkit]` in `~/.codex/config.toml` and run `codex -c default_permissions=bkit` (never omit `default_permissions` in `~/.codex/config.toml` when defining `[permissions.bkit]`).',
+    "Note: `.git/config` stays writable so Git can update branch tracking config, so setting `.git/hooks` read-only does not stop Git config directives. `bkit-guardrails.cjs` catches `git config core.hooksPath` only in trusted `.codex/` repos and does not block direct `.git/config` edits or `core.fsmonitor`, `core.sshCommand`, `credential.helper`, or `diff.external`. Use `[permissions.bkit]` only on trusted repositories.",
+].join("\n");
+function isReadOnlyGitError(stderr) {
+    return (/\.git\b/i.test(stderr) &&
+        /(permission denied|operation not permitted|read-only file system|unable to create|could not create|cannot lock ref|unable to lock)/i.test(stderr));
+}
 /**
  * `git worktree add` for `branch`: the local branch, else a tracking branch off
  * `origin`, else (when `mayCreate`) a new branch off `worktreeBase` after a fresh
@@ -342,8 +361,10 @@ function addWorktree(root, wt, branch, mayCreate, workflow, log) {
         }
     }
     const res = runGit(root, ["worktree", "add", ...args]);
-    if (!res.ok)
-        throw new CommandError(EXIT_WORKTREE_ADD, `git worktree add failed: ${res.stderr}`);
+    if (!res.ok) {
+        const hint = isReadOnlyGitError(res.stderr) ? `\n${CODEX_WORKTREE_GUIDANCE}` : "";
+        throw new CommandError(EXIT_WORKTREE_ADD, `git worktree add failed: ${res.stderr}${hint}`);
+    }
     return true;
 }
 /**
@@ -1505,15 +1526,10 @@ export function worktreeHolding(root, branch) {
     const result = cleanupRead(root, ["worktree", "list", "--porcelain"]);
     if (!result.ok)
         throw new CommandError(EXIT_REMOVE, `cannot inspect worktrees holding ${branch}: ${result.stderr}`);
-    const list = result.stdout;
-    let current = null;
-    for (const line of list.split("\n")) {
-        if (line.startsWith("worktree "))
-            current = line.slice("worktree ".length);
-        else if (line === `branch refs/heads/${branch}` && current !== null)
-            return current;
-    }
-    return null;
+    const rootCommon = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    return parseWorktreeHolding(result.stdout, branch, rootCommon ?? undefined, {
+        includeMain: true,
+    });
 }
 /**
  * Delete the proved local tip atomically, then the proved remote tip. A worktree
@@ -1792,14 +1808,37 @@ export const worktreesCommand = {
                 const worktrees = f.detect === true
                     ? detect(ctx.cwd, root, ctx.log).runtimeWorktrees
                     : f.worktrees === true;
-                const mint = worktrees && session !== target;
+                const candidateDetached = worktrees &&
+                    (workflow === "design" || workflow === "plan" || workflow === "build") &&
+                    inLinkedWorktree(ctx.cwd) &&
+                    session === "";
+                const checkout = candidateDetached ? sessionCheckout(ctx.cwd) : "";
+                const relToWorktrees = candidateDetached
+                    ? path.relative(real(path.join(root, ".worktrees")), real(checkout))
+                    : "";
+                const outsideWorktrees = relToWorktrees === ".." ||
+                    relToWorktrees.startsWith(`..${path.sep}`) ||
+                    path.isAbsolute(relToWorktrees);
+                const detachedLinked = candidateDetached && outsideWorktrees && !rebaseInProgress(checkout);
+                let adoptDetached = false;
+                if (detachedLinked) {
+                    runGit(root, ["worktree", "prune"]);
+                    if (worktreeHolding(root, target) === null) {
+                        const dirty = runGit(checkout, ["status", "--porcelain"]);
+                        if (!dirty.ok || dirty.stdout.trim() !== "") {
+                            throw new CommandError(EXIT_REFUSED, "adopt mode: detached-HEAD linked worktree has uncommitted changes — commit, stash, or discard them first");
+                        }
+                        adoptDetached = true;
+                    }
+                }
+                const mint = worktrees && session !== target && !adoptDetached;
                 if (worktrees &&
                     session === target &&
                     (workflow === "plan" || workflow === "design" || workflow === "build") &&
                     !inLinkedWorktree(ctx.cwd)) {
                     throw new CommandError(EXIT_REFUSED, `refusing to run ${workflow} in place in the main checkout on ${target}: its abort and pause handover commits every uncommitted file there. Switch the main checkout off ${target}, or run from the feature's worktree.`);
                 }
-                const wtDir = worktreeDir(root, fid);
+                let wtDir = worktreeDir(root, fid);
                 let mode = "adopted";
                 if (mint) {
                     const full = await ensureDiskSpace({
@@ -1810,6 +1849,7 @@ export const worktreesCommand = {
                     if (full !== null)
                         throw new CommandError(EXIT_DISK_FULL, full);
                     runGit(root, ["worktree", "prune"]);
+                    wtDir = resolveFeatureWorktree(root, fid, target);
                     if (fs.existsSync(wtDir)) {
                         // A plain directory there would resolve to the main checkout's repo,
                         // and the rebase below would rewrite the main checkout's branch.
@@ -1844,11 +1884,52 @@ export const worktreesCommand = {
                 }
                 // Adopted on the target branch: the session's own checkout, which is a linked
                 // worktree when a host made one; otherwise the main checkout.
-                const adoptRoot = mode === "adopted" && session === target ? sessionCheckout(ctx.cwd) : root;
+                const adoptRoot = mode === "adopted" && (session === target || adoptDetached)
+                    ? sessionCheckout(ctx.cwd)
+                    : root;
                 const wt = mode === "adopted" ? adoptRoot : wtDir;
                 const logDir = logDirOf(wt, month, fid);
                 const marker = ownershipMarker(root, fid);
                 if (mode === "adopted") {
+                    if (adoptDetached) {
+                        let swArgs;
+                        let candidateRef;
+                        if (hasLocal(root, target)) {
+                            swArgs = ["switch", target];
+                            candidateRef = `refs/heads/${target}`;
+                        }
+                        else if (git(root, ["remote", "get-url", "origin"]) !== null) {
+                            const remote = remoteHas(root, target);
+                            if (remote === "error") {
+                                throw new CommandError(EXIT_FETCH, `could not ask origin whether ${target} exists`);
+                            }
+                            if (remote === "yes") {
+                                fetchBranch(root, target);
+                                swArgs = ["switch", "--track", "-c", target, `origin/${target}`];
+                                candidateRef = `refs/remotes/origin/${target}`;
+                            }
+                            else {
+                                swArgs = ["switch", "-c", target];
+                                candidateRef = "HEAD";
+                            }
+                        }
+                        else {
+                            swArgs = ["switch", "-c", target];
+                            candidateRef = "HEAD";
+                        }
+                        if (DOCS_ONLY_WORKFLOWS.includes(workflow) &&
+                            git(adoptRoot, ["rev-parse", "-q", "--verify", `refs/remotes/${ORIGIN_DEV}`]) !== null) {
+                            const inherited = inheritedDevCommits(adoptRoot, candidateRef);
+                            if (inherited.length > 0) {
+                                throw new CommandError(EXIT_REFUSED, inheritedDevRefusal(adoptRoot, target, workflow, inherited.length));
+                            }
+                        }
+                        const sw = runGit(adoptRoot, swArgs);
+                        if (!sw.ok) {
+                            const hint = isReadOnlyGitError(sw.stderr) ? `\n${CODEX_WORKTREE_GUIDANCE}` : "";
+                            throw new CommandError(EXIT_REFUSED, `adopt mode: cannot switch detached-HEAD linked worktree to ${target} (${sw.stderr})${hint}`);
+                        }
+                    }
                     if (workflow === "debug" &&
                         named &&
                         git(adoptRoot, ["branch", "--show-current"]) !== target) {
@@ -1963,6 +2044,7 @@ export const worktreesCommand = {
                             fs.mkdirSync(logDir, { recursive: true });
                             fs.appendFileSync(path.join(logDir, "rebase-resolve-log.md"), note);
                         }
+                        fs.mkdirSync(path.dirname(sentinelPath), { recursive: true });
                         fs.writeFileSync(sentinelPath, "");
                         ctx.log(`rebase onto ${failure.onto} failed in ${wt}: ${failure.detail.split("\n")[0]}`);
                         rebaseConflict = failure.conflict;
@@ -1974,7 +2056,7 @@ export const worktreesCommand = {
                     fs.mkdirSync(path.dirname(marker), { recursive: true });
                     fs.writeFileSync(marker, "");
                 }
-                const done = sentinel === null && mode !== "adopted";
+                const done = sentinel === null && (mode !== "adopted" || real(wt) !== real(root));
                 const { copied, copyMissing } = done
                     ? copyListed(root, wt, config.worktreeCopy, ctx.log)
                     : { copied: [], copyMissing: [] };

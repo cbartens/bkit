@@ -98,6 +98,7 @@ import {
   rebaseNoteFile,
   recordRebase,
   removeWorktree,
+  resolveFeatureWorktree,
   worktreeDir,
 } from "./worktrees.js";
 import {
@@ -3108,8 +3109,18 @@ interface Landed {
 
 class Stop extends CommandError {}
 
+function worktreeLabel(root: string, fid: string, wt: string): string {
+  return wt === worktreeDir(root, fid) ? `.worktrees/${fid}` : wt;
+}
+
 /** This run's artifacts written untracked into the main checkout instead of the worktree stop the close. */
-function strayCheck(root: string, month: string, fid: string): void {
+function strayCheck(
+  root: string,
+  month: string,
+  fid: string,
+  branch?: string,
+  wt = resolveFeatureWorktree(root, fid, branch),
+): void {
   const stray = (
     git(root, ["status", "--porcelain", "-uall", "--", `docs/plans/${month}/logs/${fid}/`]) ?? ""
   )
@@ -3118,7 +3129,7 @@ function strayCheck(root: string, month: string, fid: string): void {
   if (stray.length) {
     throw new Stop(
       EXIT_LAND_STOPPED,
-      `${fid} artifacts written to the main checkout instead of the worktree:\n${stray.join("\n")}\nMove them under .worktrees/${fid}/ or delete them, then re-run.`,
+      `${fid} artifacts written to the main checkout instead of the worktree:\n${stray.join("\n")}\nMove them under ${worktreeLabel(root, fid, wt)}/ or delete them, then re-run.`,
     );
   }
 }
@@ -3523,8 +3534,12 @@ function unpushedDevCause(root: string, inherited: number, total: number, then: 
  * worktree. The worktree copy entries setup copied in (`copyExcludes`) are never
  * committed, so they are not work left behind.
  */
-function uncommitted(root: string, fid: string): string[] {
-  const wt = worktreeDir(root, fid);
+function uncommitted(
+  root: string,
+  fid: string,
+  branch?: string,
+  wt = resolveFeatureWorktree(root, fid, branch),
+): string[] {
   if (!fs.existsSync(wt)) return [];
   const status = runGit(wt, ["status", "--porcelain", "-uall", "--", ".", ...copyExcludes(wt)]);
   if (!status.ok) return [`git status in ${wt} failed: ${status.stderr}`];
@@ -3550,8 +3565,10 @@ async function landVerb(ctx: RunContext): Promise<number> {
   try {
     const devPushes = devPushesOf(root, worktreeStatus, ctx.log);
     const branch = str(ctx.flags.branch) || (devPushes ? `feat/${fid}` : currentBranch(ctx.cwd));
+    const resolvedWt = resolveFeatureWorktree(root, fid, branch);
+    const wtLabel = worktreeLabel(root, fid, resolvedWt);
     const pr = str(ctx.flags.pr);
-    if (devPushes && pr === undefined) strayCheck(root, month, fid);
+    if (devPushes && pr === undefined) strayCheck(root, month, fid, branch, resolvedWt);
     const landed =
       (pr === undefined ? await landDirect(ctx, root, { workflow, fid, month, branch }) : null) ??
       (await landPr(ctx, root, {
@@ -3612,10 +3629,10 @@ async function landVerb(ctx: RunContext): Promise<number> {
     }
 
     let worktree: Record<string, unknown> | null = null;
-    const left = devPushes ? uncommitted(root, fid) : [];
+    const left = devPushes ? uncommitted(root, fid, branch, resolvedWt) : [];
     if (left.length) {
       ctx.log(
-        `.worktrees/${fid} holds work that was never committed, so it is not on ${UPSTREAM} — it and ${branch} kept; commit or move it, then remove them by hand:\n${left.join("\n")}`,
+        `${wtLabel} holds work that was never committed, so it is not on ${UPSTREAM} — it and ${branch} kept; commit or move it, then remove them by hand:\n${left.join("\n")}`,
       );
       worktree = { removed: false, reason: "uncommitted", files: left };
     } else if (devPushes) {
@@ -3623,9 +3640,7 @@ async function landVerb(ctx: RunContext): Promise<number> {
         worktree = { ...removeWorktree(root, fid, branch, ctx.log) };
       } catch (err) {
         // The close landed; a leftover worktree is a human's to remove.
-        ctx.log(
-          `worktree removal failed — remove .worktrees/${fid} by hand: ${(err as Error).message}`,
-        );
+        ctx.log(`worktree removal failed — remove ${wtLabel} by hand: ${(err as Error).message}`);
       }
     }
     const released = releaseLock(workflowLockPath(root, month, fid), {

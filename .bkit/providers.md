@@ -59,6 +59,34 @@ A host with a subscription has a pinned provider and a flag that takes no value 
 >
 > **Codex hooks cannot prompt.** Codex parses a hook's `permissionDecision: "ask"` but does not implement it: an ask is recorded as an error, and the call proceeds, so `bkit-guardrails.cjs` blocks the hard-deny tier for real and refuses the refused-once tier once: the first call of a recoverable command (a main-checkout `git reset`, `git stash push`, a branch switch) is denied with the advice as the reason, and the identical retry in the same session runs and is logged privately (§ Guardrails). The hook has no prompt, so the production tier (`main`, release tags, `gh release create` / `gh release delete`, `gh pr merge`) is a hard deny on every call: the agent asks the human to run it in their own terminal. `.bkit/core/engine/install/modules/index.integration.test.ts` asserts this. Codex's own rules files can prompt: a `prefix_rule` in `.codex/rules/*.rules` takes `decision = "allow"`, `"prompt"` or `"forbidden"`. Rules are experimental and load only once the `.codex/` layer is trusted. bkit writes `.codex/rules/bkit.rules`, which holds only the hard-deny shell rows as `decision = "forbidden"` prefix rules, so Codex refuses them even when the hook is missing; like the hooks, the file loads only once the layer is trusted (§ Permissions / auto-approve, `Shell / destructive` row).
 
+#### Codex sandbox profile for worktrees
+
+Under `sandbox_mode = "workspace-write"`, Codex mounts `<repo>/.git` read-only, which blocks `git worktree add` during `bkit worktrees setup`. To allow feature worktrees while keeping `.codex` and `.agents` read-only, add this profile to `~/.codex/config.toml`:
+
+```toml
+default_permissions = "bkit"
+
+[permissions.bkit]
+extends = ":workspace"
+network.enabled = true
+
+[permissions.bkit.filesystem.":workspace_roots"]
+".git" = "write"
+".git/hooks" = "read"
+```
+
+- Remove legacy `sandbox_mode` and `[sandbox_workspace_write]` from `~/.codex/config.toml` and any other loaded Codex config file, because `sandbox_mode` silently overrides `default_permissions`.
+- Setting `default_permissions = "bkit"` with `network.enabled = true` in `~/.codex/config.toml` applies workstation-wide across all Codex repositories, including untrusted ones.
+- To opt in per repository, put the profile in that repository's `.codex/config.toml`.
+- To opt in per session, put `default_permissions = "bkit"` and `[permissions.bkit]` in `~/.codex/bkit.config.toml` and run `codex --profile bkit`, or keep `default_permissions = ":workspace"` with `[permissions.bkit]` in `~/.codex/config.toml` and run `codex -c default_permissions=bkit`.
+- Do not omit `default_permissions` in `~/.codex/config.toml` while defining `[permissions.bkit]`, because `codex-cli 0.166.0` requires `default_permissions` to load the profile.
+- Keep `.git/config` writable so Git can record branch tracking config during worktree and push operations.
+- Setting `.git/hooks` read-only blocks direct hook edits, but it does not stop Git config directives inside `.git/config`.
+- `bkit-guardrails.cjs` catches `git config core.hooksPath` only in trusted `.codex/` repositories, and it does not block direct `.git/config` edits or `core.fsmonitor`, `core.sshCommand`, `credential.helper`, or `diff.external`.
+- Use `[permissions.bkit]` only on trusted repositories.
+- `bkit check` emits an advisory when `~/.codex/config.toml` sets `sandbox_mode = "workspace-write"` or sets both `sandbox_mode` and `default_permissions`.
+- In Codex Desktop Worktree mode, `.git` inside a managed linked worktree (`~/.codex/worktrees/<id>/<repo>`) is a pointer file targeting `<main>/.git/worktrees/<id>`. Because `<main>/.git` sits outside the linked worktree root, `".git" = "write"` under `":workspace_roots"` alone does not grant write access to `<main>/.git` unless the main repository root is also writable.
+
 ### Antigravity — installs as a workspace plugin
 
 <!-- prettier-ignore -->

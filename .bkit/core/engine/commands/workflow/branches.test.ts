@@ -5128,6 +5128,22 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
     expect(git(repo, "rev-parse", "-q", "--verify", `refs/heads/feat/${FID}`).ok).toBe(true);
   });
 
+  it("land detects uncommitted work in a registered linked worktree outside .worktrees", async () => {
+    const { repo } = fixture();
+    git(repo, "checkout", "-q", "dev");
+    const wt = path.join(tmp("host-wt"), FID);
+    git(repo, "worktree", "add", "-q", wt, `feat/${FID}`);
+    const realWt = fs.realpathSync(wt);
+    write(realWt, `docs/plans/${M}/logs/${FID}/notes.md`, "never committed\n");
+    const r = await land(repo, { BKIT_RUNTIME: "LOCAL" });
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ worktree: { removed: false, reason: "uncommitted" } });
+    expect(r.err).toContain("holds work that was never committed");
+    expect(r.err).toContain(realWt);
+    expect(read(realWt, `docs/plans/${M}/logs/${FID}/notes.md`)).toBe("never committed\n");
+    expect(git(repo, "rev-parse", "-q", "--verify", `refs/heads/feat/${FID}`).ok).toBe(true);
+  });
+
   it("branch work missing from dev: stops (18) and keeps the branch and its worktree", async () => {
     const { repo } = fixture();
     const merged = squashOnRemote(repo);

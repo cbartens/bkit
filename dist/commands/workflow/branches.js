@@ -37,7 +37,7 @@ import { defaultRange } from "./feature-base.js";
 import { branchFid, stepBase } from "./step-base.js";
 import { readRuns, readStatusRows, readStatusRowsAt } from "./status.js";
 import { declaredName, testSource } from "./test-blocks.js";
-import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, worktreeDir, } from "./worktrees.js";
+import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
 import { COULD_NOT_RUN_EXIT_CODES, LOCKFILE_REGENERATE, installCommand, scriptCommand, } from "../../shared/package-manager.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { str } from "./status.js";
@@ -2595,13 +2595,16 @@ function devPushesOf(root, status, log) {
 }
 class Stop extends CommandError {
 }
+function worktreeLabel(root, fid, wt) {
+    return wt === worktreeDir(root, fid) ? `.worktrees/${fid}` : wt;
+}
 /** This run's artifacts written untracked into the main checkout instead of the worktree stop the close. */
-function strayCheck(root, month, fid) {
+function strayCheck(root, month, fid, branch, wt = resolveFeatureWorktree(root, fid, branch)) {
     const stray = (git(root, ["status", "--porcelain", "-uall", "--", `docs/plans/${month}/logs/${fid}/`]) ?? "")
         .split("\n")
         .filter((l) => l.startsWith("??"));
     if (stray.length) {
-        throw new Stop(EXIT_LAND_STOPPED, `${fid} artifacts written to the main checkout instead of the worktree:\n${stray.join("\n")}\nMove them under .worktrees/${fid}/ or delete them, then re-run.`);
+        throw new Stop(EXIT_LAND_STOPPED, `${fid} artifacts written to the main checkout instead of the worktree:\n${stray.join("\n")}\nMove them under ${worktreeLabel(root, fid, wt)}/ or delete them, then re-run.`);
     }
 }
 /** Non-empty lines of `rev:p`, trimmed; [] when `p` is absent there. */
@@ -2914,8 +2917,7 @@ function unpushedDevCause(root, inherited, total, then) {
  * worktree. The worktree copy entries setup copied in (`copyExcludes`) are never
  * committed, so they are not work left behind.
  */
-function uncommitted(root, fid) {
-    const wt = worktreeDir(root, fid);
+function uncommitted(root, fid, branch, wt = resolveFeatureWorktree(root, fid, branch)) {
     if (!fs.existsSync(wt))
         return [];
     const status = runGit(wt, ["status", "--porcelain", "-uall", "--", ".", ...copyExcludes(wt)]);
@@ -2934,9 +2936,11 @@ async function landVerb(ctx) {
     try {
         const devPushes = devPushesOf(root, worktreeStatus, ctx.log);
         const branch = str(ctx.flags.branch) || (devPushes ? `feat/${fid}` : currentBranch(ctx.cwd));
+        const resolvedWt = resolveFeatureWorktree(root, fid, branch);
+        const wtLabel = worktreeLabel(root, fid, resolvedWt);
         const pr = str(ctx.flags.pr);
         if (devPushes && pr === undefined)
-            strayCheck(root, month, fid);
+            strayCheck(root, month, fid, branch, resolvedWt);
         const landed = (pr === undefined ? await landDirect(ctx, root, { workflow, fid, month, branch }) : null) ??
             (await landPr(ctx, root, {
                 workflow,
@@ -2982,9 +2986,9 @@ async function landVerb(ctx) {
             throw new Stop(EXIT_LANDED_UNVERIFIED, `${branch} carries work ${UPSTREAM} does not — ${branch} and its worktree kept:\n${notLanded.join("\n")}${unpushedDevCause(root, inherited.length, notLanded.length, "; the close landed without it.")}`);
         }
         let worktree = null;
-        const left = devPushes ? uncommitted(root, fid) : [];
+        const left = devPushes ? uncommitted(root, fid, branch, resolvedWt) : [];
         if (left.length) {
-            ctx.log(`.worktrees/${fid} holds work that was never committed, so it is not on ${UPSTREAM} — it and ${branch} kept; commit or move it, then remove them by hand:\n${left.join("\n")}`);
+            ctx.log(`${wtLabel} holds work that was never committed, so it is not on ${UPSTREAM} — it and ${branch} kept; commit or move it, then remove them by hand:\n${left.join("\n")}`);
             worktree = { removed: false, reason: "uncommitted", files: left };
         }
         else if (devPushes) {
@@ -2993,7 +2997,7 @@ async function landVerb(ctx) {
             }
             catch (err) {
                 // The close landed; a leftover worktree is a human's to remove.
-                ctx.log(`worktree removal failed — remove .worktrees/${fid} by hand: ${err.message}`);
+                ctx.log(`worktree removal failed — remove ${wtLabel} by hand: ${err.message}`);
             }
         }
         const released = releaseLock(workflowLockPath(root, month, fid), {

@@ -14,9 +14,15 @@ import { COMMANDS } from "../registry";
 import { newRecord, writeParkedCommits, writeRecord } from "./ledgers";
 import {
   addAllButCopied,
+  EXIT_FETCH,
+  EXIT_REBASE_CONFLICT,
+  EXIT_REFUSED,
+  EXIT_WORKTREE_ADD,
   ownershipMarker,
   removeWorktree,
+  resolveFeatureWorktree,
   worktreeDir,
+  worktreeHolding,
   worktreesCommand,
 } from "./worktrees";
 import { localLimit } from "../../../../../vitest.timeout-budget";
@@ -1632,5 +1638,355 @@ describe("bkit worktrees setup --detect", () => {
     expect((await setup(fixture(), "build", "--detect")).code).toBe(4);
     vi.stubEnv("BKIT_RUNTIME", "CLOUD_CLAUDE");
     expect((await setup(fixture(), "build", "--detect")).code).toBe(7);
+  });
+});
+
+/** A detached-HEAD linked worktree outside `.worktrees/`, matching a Codex Desktop App checkout. */
+function hostDetachedWorktree(cwd: string, fid = FID) {
+  const dir = path.join(
+    fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-detached-"))),
+    fid,
+  );
+  dirs.push(path.dirname(dir));
+  git(cwd, "worktree", "add", "-q", "--detach", dir, "HEAD");
+  return fs.realpathSync(dir);
+}
+
+describe("resolveFeatureWorktree", () => {
+  it("resolveFeatureWorktree returns registered linked worktree holding feat/{fid} when outside .worktrees", () => {
+    const cwd = repo("dev");
+    const wt = hostWorktree(cwd, FID);
+    expect(resolveFeatureWorktree(cwd, FID)).toBe(wt);
+    expect(resolveFeatureWorktree(cwd, FID)).not.toBe(worktreeDir(cwd, FID));
+  });
+
+  it("resolveFeatureWorktree falls back to .worktrees/{fid} when no linked worktree holds the branch", () => {
+    const cwd = repo("dev");
+    expect(resolveFeatureWorktree(cwd, FID)).toBe(worktreeDir(cwd, FID));
+
+    git(cwd, "switch", "-q", "-c", `feat/${FID}`);
+    expect(resolveFeatureWorktree(cwd, FID)).toBe(worktreeDir(cwd, FID));
+  });
+
+  it("resolveFeatureWorktree ignores a prunable worktree whose directory was deleted on disk", () => {
+    const cwd = repo("dev");
+    const wt = hostWorktree(cwd, FID);
+    fs.rmSync(wt, { recursive: true, force: true });
+    expect(git(cwd, "worktree", "list", "--porcelain")).toContain("prunable");
+    expect(resolveFeatureWorktree(cwd, FID)).toBe(worktreeDir(cwd, FID));
+  });
+});
+
+describe("bkit worktrees setup — detached-HEAD linked worktree and read-only .git", () => {
+  it("setup adopts a clean detached-HEAD linked worktree outside .worktrees by creating feat/{fid} in place and running worktree copy/bootstrap", async () => {
+    for (const workflow of ["design", "plan", "build"]) {
+      const cwd = repo("dev");
+      fs.mkdirSync(path.join(cwd, ".bkit"), { recursive: true });
+      fs.writeFileSync(path.join(cwd, ".bkit", ".env"), "TOKEN=abc\n");
+      const wt = hostDetachedWorktree(cwd, FID);
+      const r = await setup(wt, workflow, "--worktrees");
+      expect(r.code, workflow).toBe(0);
+      expect(r.json, workflow).toMatchObject({
+        mode: "adopted",
+        branch: `feat/${FID}`,
+        worktreePath: wt,
+        copied: [".env"],
+        bkitEnv: "linked",
+      });
+      expect(git(wt, "branch", "--show-current"), workflow).toBe(`feat/${FID}`);
+      expect(fs.readFileSync(path.join(wt, ".env"), "utf-8"), workflow).toBe("SECRET=1\n");
+      expect(fs.existsSync(path.join(cwd, ".worktrees", FID)), workflow).toBe(false);
+    }
+  });
+
+  it("setup refuses to adopt a dirty detached-HEAD linked worktree", async () => {
+    const cwd = repo("dev");
+    const wt = hostDetachedWorktree(cwd, FID);
+    fs.writeFileSync(path.join(wt, "dirty.txt"), "uncommitted\n");
+    const r = await setup(wt, "build", "--worktrees");
+    expect(r.code).toBe(EXIT_REFUSED);
+    expect(git(wt, "branch", "--show-current")).toBe("");
+    expect(fs.existsSync(path.join(cwd, ".worktrees", FID))).toBe(false);
+  });
+
+  it("addWorktree appends Codex permission-profile guidance when git worktree add fails on read-only .git", async () => {
+    const cwd = repo("dev");
+    git(cwd, "branch", `feat/${FID}`);
+    const gitDir = path.join(cwd, ".git");
+    fs.chmodSync(gitDir, 0o555);
+    try {
+      const r = await setup(cwd, "build", "--worktrees");
+      expect(r.code).toBe(EXIT_WORKTREE_ADD);
+      expect(r.err).toContain("[permissions.bkit]");
+      expect(r.err).toContain('extends = ":workspace"');
+      expect(r.err).toContain('".git" = "write"');
+      expect(r.err).toContain('".git/hooks" = "read"');
+      expect(r.err).toContain("network.enabled = true");
+      expect(r.err).toContain("sandbox_mode");
+    } finally {
+      fs.chmodSync(gitDir, 0o755);
+    }
+  });
+
+  it("setup does not hijack a clean detached linked worktree inside .worktrees for another feature", async () => {
+    const cwd = repo("dev");
+    git(cwd, "branch", `feat/${FID}`);
+    const otherWt = worktreeDir(cwd, "99-other");
+    git(cwd, "worktree", "add", "-q", "--detach", otherWt, "HEAD");
+
+    const r = await setup(otherWt, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      mode: "created",
+      branch: `feat/${FID}`,
+      worktreePath: worktreeDir(cwd, FID),
+    });
+    expect(git(otherWt, "branch", "--show-current")).toBe("");
+    expect(fs.existsSync(worktreeDir(cwd, FID))).toBe(true);
+  });
+
+  it("setup run from inside a mid-rebase .worktrees/{fid} returns EXIT_REBASE_CONFLICT instead of EXIT_REFUSED", async () => {
+    const cwd = repo("dev");
+    fs.writeFileSync(path.join(cwd, "a.txt"), "base\n");
+    git(cwd, "add", "a.txt");
+    git(cwd, "commit", "-qm", "base");
+    const wt = linked(cwd, FID);
+    fs.writeFileSync(path.join(wt, "a.txt"), "ours\n");
+    git(wt, "commit", "-qam", "ours");
+    fs.writeFileSync(path.join(cwd, "a.txt"), "theirs\n");
+    git(cwd, "commit", "-qam", "theirs");
+    git(wt, "rebase", "dev");
+
+    const r = await setup(wt, "build", "--worktrees");
+    expect(r.code).toBe(EXIT_REBASE_CONFLICT);
+    expect(r.json).toMatchObject({
+      mode: "resumed",
+      rebaseConflict: true,
+      worktreePath: wt,
+    });
+  });
+
+  it("setup from main checkout resumes a registered linked worktree holding feat/{fid} outside .worktrees", async () => {
+    const cwd = repo("dev");
+    const origin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-origin-")));
+    dirs.push(origin);
+    git(origin, "init", "-q", "--bare");
+    git(cwd, "remote", "add", "origin", origin);
+    git(cwd, "push", "-q", "-u", "origin", "dev");
+    const wt = hostWorktree(cwd, FID);
+
+    const r = await setup(cwd, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      mode: "resumed",
+      branch: `feat/${FID}`,
+      worktreePath: wt,
+    });
+    expect(fs.existsSync(worktreeDir(cwd, FID))).toBe(false);
+  });
+
+  it("addWorktree Codex guidance keeps .git/config writable and notes the .git/config caveat without overclaiming .git/hooks isolation", async () => {
+    const cwd = repo("dev");
+    git(cwd, "branch", `feat/${FID}`);
+    const gitDir = path.join(cwd, ".git");
+    fs.chmodSync(gitDir, 0o555);
+    try {
+      const r = await setup(cwd, "build", "--worktrees");
+      expect(r.code).toBe(EXIT_WORKTREE_ADD);
+      expect(r.err).toContain('".git" = "write"');
+      expect(r.err).not.toContain('".git/config" = "read"');
+      expect(r.err).toContain(".git/config");
+      expect(r.err).not.toMatch(
+        /\.git\/hooks[^.\n]*(?:isolated|protected|prevents?.*escape|sandboxed)/i,
+      );
+    } finally {
+      fs.chmodSync(gitDir, 0o755);
+    }
+  });
+
+  it("addWorktree appends Codex permission-profile guidance when fetchBranch fails on read-only .git for a new branch", async () => {
+    const cwd = repo("dev");
+    const origin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-origin-")));
+    dirs.push(origin);
+    git(origin, "init", "-q", "--bare");
+    git(cwd, "remote", "add", "origin", origin);
+    git(cwd, "push", "-q", "-u", "origin", "dev");
+
+    const gitDir = path.join(cwd, ".git");
+    fs.chmodSync(gitDir, 0o555);
+    try {
+      const r = await setup(cwd, "build", "--worktrees");
+      expect(r.code).toBe(EXIT_FETCH);
+      expect(r.err).toContain("[permissions.bkit]");
+      expect(r.err).toContain('extends = ":workspace"');
+      expect(r.err).toContain('".git" = "write"');
+      expect(r.err).toContain('".git/hooks" = "read"');
+      expect(r.err).toContain("network.enabled = true");
+      expect(r.err).toContain("sandbox_mode");
+    } finally {
+      fs.chmodSync(gitDir, 0o755);
+    }
+  });
+
+  it("setup refuses detached-HEAD adoption for design and plan on unpushed dev without creating or switching to feat/{fid}", async () => {
+    for (const workflow of ["design", "plan"]) {
+      const cwd = repo("dev");
+      const origin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-origin-")));
+      dirs.push(origin);
+      git(origin, "init", "-q", "--bare");
+      git(cwd, "remote", "add", "origin", origin);
+      git(cwd, "push", "-q", "-u", "origin", "dev");
+
+      fs.writeFileSync(path.join(cwd, "unpushed.txt"), "local dev work\n");
+      git(cwd, "add", "unpushed.txt");
+      git(cwd, "commit", "-qm", "unpushed dev commit");
+
+      const wt = hostDetachedWorktree(cwd, FID);
+      expect(git(cwd, "branch", "--list", `feat/${FID}`), workflow).toBe("");
+
+      const r = await setup(wt, workflow, "--worktrees");
+      expect(r.code, workflow).toBe(EXIT_REFUSED);
+      expect(r.err, workflow).toContain("unpushed dev");
+      expect(git(wt, "branch", "--show-current"), workflow).toBe("");
+      expect(git(cwd, "branch", "--list", `feat/${FID}`), workflow).toBe("");
+      expect(fs.existsSync(worktreeDir(cwd, FID)), workflow).toBe(false);
+    }
+  });
+
+  it("setup adopts a clean detached-HEAD linked worktree when an earlier worktree holding feat/{fid} is prunable", async () => {
+    const cwd = repo("dev");
+    const staleWt = hostWorktree(cwd, FID);
+    fs.rmSync(staleWt, { recursive: true, force: true });
+    expect(git(cwd, "worktree", "list", "--porcelain")).toContain("prunable");
+
+    const freshWt = hostDetachedWorktree(cwd, FID);
+    const r = await setup(freshWt, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      mode: "adopted",
+      branch: `feat/${FID}`,
+      worktreePath: freshWt,
+    });
+    expect(git(freshWt, "branch", "--show-current")).toBe(`feat/${FID}`);
+    expect(fs.existsSync(worktreeDir(cwd, FID))).toBe(false);
+  });
+
+  it("addWorktree Codex guidance keeps network.enabled = true while warning about workstation-wide scope and noting per-project or profile opt-in", async () => {
+    const cwd = repo("dev");
+    git(cwd, "branch", `feat/${FID}`);
+    const gitDir = path.join(cwd, ".git");
+    fs.chmodSync(gitDir, 0o555);
+    try {
+      const r = await setup(cwd, "build", "--worktrees");
+      expect(r.code).toBe(EXIT_WORKTREE_ADD);
+      expect(r.err).toContain("network.enabled = true");
+      expect(r.err).toMatch(/all.*repos|every.*repo|workstation-wide|across all/i);
+      expect(r.err).toContain(".codex/config.toml");
+      expect(r.err).toContain("--profile");
+    } finally {
+      fs.chmodSync(gitDir, 0o755);
+    }
+  });
+
+  it("worktreeHolding ignores a stale detached worktree replaced by an unrelated repository rebasing feat/{fid}", () => {
+    const cwd = repo("dev");
+    const staleWt = hostDetachedWorktree(cwd, FID);
+    fs.rmSync(staleWt, { recursive: true, force: true });
+    fs.mkdirSync(staleWt, { recursive: true });
+    git(staleWt, "init", "-q", "-b", "dev");
+    fs.writeFileSync(path.join(staleWt, "conflict.txt"), "base\n");
+    git(staleWt, "add", "conflict.txt");
+    git(staleWt, "commit", "-qm", "base");
+    git(staleWt, "checkout", "-q", "-b", `feat/${FID}`);
+    fs.writeFileSync(path.join(staleWt, "conflict.txt"), "ours\n");
+    git(staleWt, "commit", "-qam", "ours");
+    git(staleWt, "checkout", "-q", "dev");
+    fs.writeFileSync(path.join(staleWt, "conflict.txt"), "theirs\n");
+    git(staleWt, "commit", "-qam", "theirs");
+    git(staleWt, "checkout", "-q", `feat/${FID}`);
+    git(staleWt, "rebase", "dev");
+
+    expect(worktreeHolding(cwd, `feat/${FID}`)).toBeNull();
+  });
+
+  it("setup adopts a clean detached-HEAD linked worktree when a stale detached worktree path holds an unrelated repository rebasing feat/{fid}", async () => {
+    const cwd = repo("dev");
+    const staleWt = hostDetachedWorktree(cwd, FID);
+    fs.rmSync(staleWt, { recursive: true, force: true });
+    fs.mkdirSync(staleWt, { recursive: true });
+    git(staleWt, "init", "-q", "-b", "dev");
+    fs.writeFileSync(path.join(staleWt, "conflict.txt"), "base\n");
+    git(staleWt, "add", "conflict.txt");
+    git(staleWt, "commit", "-qm", "base");
+    git(staleWt, "checkout", "-q", "-b", `feat/${FID}`);
+    fs.writeFileSync(path.join(staleWt, "conflict.txt"), "ours\n");
+    git(staleWt, "commit", "-qam", "ours");
+    git(staleWt, "checkout", "-q", "dev");
+    fs.writeFileSync(path.join(staleWt, "conflict.txt"), "theirs\n");
+    git(staleWt, "commit", "-qam", "theirs");
+    git(staleWt, "checkout", "-q", `feat/${FID}`);
+    git(staleWt, "rebase", "dev");
+
+    const freshWt = hostDetachedWorktree(cwd, FID);
+    const r = await setup(freshWt, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      mode: "adopted",
+      branch: `feat/${FID}`,
+      worktreePath: freshWt,
+    });
+    expect(git(freshWt, "branch", "--show-current")).toBe(`feat/${FID}`);
+    expect(fs.existsSync(worktreeDir(cwd, FID))).toBe(false);
+  });
+
+  it("addWorktree Codex guidance names ~/.codex/bkit.config.toml or -c default_permissions=bkit for per-session opt-in", async () => {
+    const cwd = repo("dev");
+    git(cwd, "branch", `feat/${FID}`);
+    const gitDir = path.join(cwd, ".git");
+    fs.chmodSync(gitDir, 0o555);
+    try {
+      const r = await setup(cwd, "build", "--worktrees");
+      expect(r.code).toBe(EXIT_WORKTREE_ADD);
+      expect(r.err).toMatch(/~\/\.codex\/bkit\.config\.toml|-c\s+default_permissions=bkit/);
+    } finally {
+      fs.chmodSync(gitDir, 0o755);
+    }
+  });
+
+  it("addWorktree Codex guidance states the guardrail limit on .git/config without claiming bkit guardrails protect it", async () => {
+    const cwd = repo("dev");
+    git(cwd, "branch", `feat/${FID}`);
+    const gitDir = path.join(cwd, ".git");
+    fs.chmodSync(gitDir, 0o555);
+    try {
+      const r = await setup(cwd, "build", "--worktrees");
+      expect(r.code).toBe(EXIT_WORKTREE_ADD);
+      expect(r.err).not.toMatch(/rely on bkit(?:-guardrails| guardrails)/i);
+      expect(r.err).toMatch(/trusted repo/i);
+      expect(r.err).toMatch(/(?:does not|do not|cannot|won't)\s+block/i);
+      expect(r.err).toMatch(
+        /direct\s+`?\.git\/config`?|core\.fsmonitor|core\.sshCommand|credential\.helper|diff\.external/i,
+      );
+    } finally {
+      fs.chmodSync(gitDir, 0o755);
+    }
+  });
+
+  it("addWorktree Codex guidance names ~/.codex/bkit.config.toml for --profile bkit opt-in", async () => {
+    const cwd = repo("dev");
+    git(cwd, "branch", `feat/${FID}`);
+    const gitDir = path.join(cwd, ".git");
+    fs.chmodSync(gitDir, 0o555);
+    try {
+      const r = await setup(cwd, "build", "--worktrees");
+      expect(r.code).toBe(EXIT_WORKTREE_ADD);
+      expect(r.err).toContain("network.enabled = true");
+      expect(r.err).toContain(".codex/config.toml");
+      expect(r.err).toContain("~/.codex/bkit.config.toml");
+      expect(r.err).toContain("codex --profile bkit");
+      expect(r.err).toMatch(/~\/\.codex\/bkit\.config\.toml.*codex --profile bkit/);
+    } finally {
+      fs.chmodSync(gitDir, 0o755);
+    }
   });
 });

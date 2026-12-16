@@ -719,6 +719,31 @@ describe("repo facts on a real repository", () => {
     expect(statusLocation({ ...base, cwd: worktree }).bookRoot).toBe(worktree);
     expect(statusLocation({ ...base, cwd: root }).bookRoot).toBe(root);
   });
+
+  it("statusLocation resolves status.jsonl in a registered linked worktree holding feat/{fid} outside .worktrees when called from main checkout", () => {
+    const { root } = repoWithWorktree();
+    const host = path.join(
+      fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-host-"))),
+      "wt",
+    );
+    dirs.push(path.dirname(host));
+    sh(root, "worktree", "add", "-q", "-b", "feat/7-host", host);
+    const rel = path.join("docs", "plans", "202610", "logs", "7-host", "status.jsonl");
+    touch(path.join(host, rel));
+
+    expect(
+      statusLocation({ cwd: root, workflow: "debug", fid: "7-host", month: "202610" }),
+    ).toEqual({
+      bookRoot: host,
+      path: path.join(host, rel),
+    });
+    expect(
+      statusLocation({ cwd: root, workflow: "build", fid: "7-host", month: "202610" }),
+    ).toEqual({
+      bookRoot: host,
+      path: path.join(host, rel),
+    });
+  });
 });
 
 describe("runGit / runTool output limit", () => {

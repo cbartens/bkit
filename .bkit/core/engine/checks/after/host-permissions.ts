@@ -268,6 +268,21 @@ function alignmentFindings(host: Host, file: string, text: string): PreflightFin
         `Remove approvals_reviewer or set it to "auto_review" in ${file}. bkit does not write this file.`,
       );
     }
+    const sandboxMode = codexValue(top, "sandbox_mode");
+    const defaultPermissions = codexValue(top, "default_permissions");
+    if (sandboxMode !== null && defaultPermissions !== null) {
+      push(
+        "sandbox-override",
+        `sandbox_mode = "${sandboxMode}" silently overrides default_permissions = "${defaultPermissions}", so the permission profile does not take effect.`,
+        `Remove legacy sandbox_mode (and any [sandbox_workspace_write] table) from ${file} so default_permissions = "${defaultPermissions}" (for example [permissions.bkit] with extends = ":workspace", ".git" = "write", ".git/hooks" = "read", and network.enabled = true) takes effect. Warning: setting default_permissions = "bkit" with network.enabled = true in ~/.codex/config.toml applies workstation-wide across all Codex repositories. To opt in per repository, configure .codex/config.toml. To opt in per session, put default_permissions = "bkit" and [permissions.bkit] in ~/.codex/bkit.config.toml and run codex --profile bkit, or keep default_permissions = ":workspace" with [permissions.bkit] in ~/.codex/config.toml and run codex -c default_permissions=bkit (never omit default_permissions in ~/.codex/config.toml when defining [permissions.bkit]). Note: .git/config stays writable so Git can update branch tracking config, so setting .git/hooks read-only does not stop Git config directives. bkit-guardrails.cjs catches git config core.hooksPath only in trusted .codex/ repos and does not block direct .git/config edits or core.fsmonitor, core.sshCommand, credential.helper, or diff.external. Use [permissions.bkit] only on trusted repositories. bkit does not write this file.`,
+      );
+    } else if (sandboxMode === "workspace-write") {
+      push(
+        "sandbox-mode",
+        `sandbox_mode = "workspace-write" keeps .git read-only, which blocks git worktree add during bkit worktrees setup.`,
+        `Remove legacy sandbox_mode (and any [sandbox_workspace_write] table) from ${file} and add default_permissions = "bkit" with [permissions.bkit] (extends = ":workspace", network.enabled = true) and [permissions.bkit.filesystem.":workspace_roots"] (".git" = "write", ".git/hooks" = "read"). Warning: setting default_permissions = "bkit" with network.enabled = true in ~/.codex/config.toml applies workstation-wide across all Codex repositories. To opt in per repository, configure .codex/config.toml. To opt in per session, put default_permissions = "bkit" and [permissions.bkit] in ~/.codex/bkit.config.toml and run codex --profile bkit, or keep default_permissions = ":workspace" with [permissions.bkit] in ~/.codex/config.toml and run codex -c default_permissions=bkit (never omit default_permissions in ~/.codex/config.toml when defining [permissions.bkit]). Note: .git/config stays writable so Git can update branch tracking config, so setting .git/hooks read-only does not stop Git config directives. bkit-guardrails.cjs catches git config core.hooksPath only in trusted .codex/ repos and does not block direct .git/config edits or core.fsmonitor, core.sshCommand, credential.helper, or diff.external. Use [permissions.bkit] only on trusted repositories. bkit does not write this file.`,
+      );
+    }
     return out;
   }
   const doc = parseObject(text);

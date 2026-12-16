@@ -22,9 +22,31 @@
 // stored on the row.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { statusTimestamp } from "../../ledgers/status.js";
-import { CommandError, EXIT, git, repoRoot, runTool, } from "../lib.js";
-import { EXIT_NO_STATUS, FILE_FLAG, WORKFLOW_FLAG, readStatusEvents, statusFile, str, } from "./status.js";
+import { parseStatusLines, statusTimestamp } from "../../ledgers/status.js";
+import { CommandError, EXIT, git, parseWorktreeHolding, repoRoot, resolveFeatureWorktree, runTool, } from "../lib.js";
+const EXIT_NO_STATUS = 3;
+const FILE_FLAG = {
+    name: "file",
+    type: "string",
+    required: true,
+    help: "path to status.jsonl (from `bkit status path`)",
+};
+const WORKFLOW_FLAG = {
+    name: "workflow",
+    type: "string",
+    required: true,
+    help: "workflow name: design, plan, build, debug, ship",
+};
+const statusFile = (ctx) => path.resolve(ctx.cwd, String(ctx.flags.file));
+const str = (v) => (v === undefined ? undefined : String(v));
+function readStatusEvents(file) {
+    if (!fs.existsSync(file))
+        throw new CommandError(EXIT_NO_STATUS, `${file} does not exist`);
+    const parsed = parseStatusLines(fs.readFileSync(file, "utf-8"), file);
+    if ("line" in parsed)
+        throw new CommandError(EXIT_NO_STATUS, `${file} line ${parsed.line} is ${parsed.problem}`);
+    return parsed.rows;
+}
 export const RUNTIMES = [
     "LOCAL",
     "GITHUB_ACTION",
@@ -118,8 +140,9 @@ export function detect(cwd, root, log) {
         runtimeGithubCliErr: err,
     };
 }
-/** Where the feature's work happens: a minted worktree, or the checkout itself (adopt). */
-export const worktreePath = (root, fid, worktrees) => worktrees ? path.join(root, ".worktrees", fid) : root;
+export { parseWorktreeHolding, resolveFeatureWorktree };
+/** Where the feature's work happens: a registered linked worktree, a minted worktree, or the checkout itself (adopt). */
+export const worktreePath = (root, fid, worktrees) => worktrees ? resolveFeatureWorktree(root, fid) : root;
 /** The `runtime-resolved` status.jsonl row. */
 export function runtimeRow(table, opts) {
     return {
@@ -174,7 +197,7 @@ export const runtimeCommand = {
             flags: [FID_FLAG],
             output: {
                 ...TABLE_OUTPUT,
-                worktreePath: "<repo root>/.worktrees/<fid> when worktrees are allowed, else the repo root",
+                worktreePath: "registered linked worktree holding feat/<fid>, else <repo root>/.worktrees/<fid> when worktrees are allowed, else the repo root",
             },
             run: (ctx) => {
                 const root = repoRoot(ctx.cwd);

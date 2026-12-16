@@ -185,7 +185,12 @@ import {
 import type { TipsContext } from "../../cli.js";
 import { tipsText } from "../tips.js";
 import { EXIT_NO_RECORD, requireRecordOnShared, writeStepRow } from "./steps.js";
-import { addAllButCopied, removeWorktree, type RemoveResult } from "./worktrees.js";
+import {
+  addAllButCopied,
+  removeWorktree,
+  resolveFeatureWorktree,
+  type RemoveResult,
+} from "./worktrees.js";
 
 /** Sentinels a workflow leaves in its logs folder; either one existing means a handover is due. */
 export const SENTINELS = [".rebase-failed", ".deferred-blocked"] as const;
@@ -371,23 +376,26 @@ function failState(
   const root = repoRoot(ctx.cwd);
   const month = resolveMonth(root, fid, str(ctx.flags.month) || undefined);
   const file = str(ctx.flags.file) || undefined;
-  const status = file
-    ? path.resolve(ctx.cwd, file)
-    : statusLocation({ cwd: ctx.cwd, workflow, fid, month }).path;
-
   // The run's own tree: the feature worktree when there is one, else this checkout.
   // Never the main checkout behind a worktree, where a rebase would be a human's.
   const checkoutTree = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root;
-  const worktree = path.join(root, ".worktrees", fid);
+  const worktree = resolveFeatureWorktree(root, fid);
   const rebaseTree = fs.existsSync(worktree) ? worktree : checkoutTree;
+  // Abort first: the abort resets the tree, restoring a tracked status.jsonl committed
+  // after a conflicting earlier commit and avoiding dropping a row appended before it.
+  const rebaseAborted = abortRebase(rebaseTree, ctx.log);
+
+  const worktreeStatus = path.join(worktree, statusRelPath(month, fid));
+  const status = file
+    ? path.resolve(ctx.cwd, file)
+    : workflow !== "ship" && fs.existsSync(worktreeStatus)
+      ? worktreeStatus
+      : statusLocation({ cwd: ctx.cwd, workflow, fid, month }).path;
   const tree =
     fs.existsSync(worktree) &&
     path.resolve(status).startsWith(`${path.resolve(worktree)}${path.sep}`)
       ? worktree
       : checkoutTree;
-  // Abort first: the abort resets the tree, which would drop a row appended to a
-  // tracked status.jsonl before it.
-  const rebaseAborted = abortRebase(rebaseTree, ctx.log);
 
   const lockFile = workflowLockPath(root, month, fid);
   const { removeFailed, ...lock } = releaseLock(lockFile, {

@@ -1245,12 +1245,147 @@ export interface StatusLocation {
   path: string;
 }
 
+const realPath = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p));
+
+interface WorktreeStanza {
+  worktree: string;
+  branch: string | null;
+  detached: boolean;
+  prunable: boolean;
+}
+
+function parseWorktreeStanzas(list: string): WorktreeStanza[] {
+  const stanzas: WorktreeStanza[] = [];
+  let current: WorktreeStanza | null = null;
+  for (const rawLine of list.split("\n")) {
+    const line = rawLine.replace(/\r$/, "");
+    if (line === "") {
+      if (current !== null) {
+        stanzas.push(current);
+        current = null;
+      }
+      continue;
+    }
+    if (line.startsWith("worktree ")) {
+      if (current !== null) stanzas.push(current);
+      current = {
+        worktree: line.slice("worktree ".length),
+        branch: null,
+        detached: false,
+        prunable: false,
+      };
+    } else if (current !== null) {
+      if (line.startsWith("branch ")) current.branch = line.slice("branch ".length);
+      else if (line === "detached") current.detached = true;
+      else if (line === "prunable" || line.startsWith("prunable ")) current.prunable = true;
+    }
+  }
+  if (current !== null) stanzas.push(current);
+  return stanzas;
+}
+
+function linkedWorktreeGitDir(wt: string, rootCommon: string): string | null {
+  if (!fs.existsSync(wt) || fs.lstatSync(wt).isSymbolicLink()) return null;
+  const dotGit = path.join(wt, ".git");
+  if (!fs.existsSync(dotGit) || !fs.lstatSync(dotGit).isFile()) return null;
+  const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf-8"));
+  if (!match?.[1]) return null;
+  const pointed = path.resolve(wt, match[1].trim());
+  if (!fs.existsSync(pointed)) return null;
+  const commonReal = realPath(rootCommon);
+  const pointedReal = realPath(pointed);
+  if (pointedReal !== commonReal && !pointedReal.startsWith(`${commonReal}${path.sep}`)) {
+    return null;
+  }
+  return pointedReal;
+}
+
+function isRegisteredLinkedWorktree(wt: string, rootCommon: string): boolean {
+  if (linkedWorktreeGitDir(wt, rootCommon) === null) return false;
+  const top = git(wt, ["rev-parse", "--show-toplevel"]);
+  const gitDir = git(wt, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+  const common = git(wt, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!top || !gitDir || !common) return false;
+  return (
+    realPath(top) === realPath(wt) &&
+    realPath(gitDir) !== realPath(common) &&
+    realPath(common) === realPath(rootCommon)
+  );
+}
+
+function isMainCheckout(wt: string, rootCommon: string): boolean {
+  if (!fs.existsSync(wt) || fs.lstatSync(wt).isSymbolicLink()) return false;
+  const dotGit = path.join(wt, ".git");
+  if (!fs.existsSync(dotGit) || fs.lstatSync(dotGit).isSymbolicLink()) return false;
+  return fs.lstatSync(dotGit).isDirectory() && realPath(dotGit) === realPath(rootCommon);
+}
+
+function isOwnedWorktree(wt: string, rootCommon: string, includeMain: boolean): boolean {
+  if (includeMain && isMainCheckout(wt, rootCommon)) return true;
+  return isRegisteredLinkedWorktree(wt, rootCommon);
+}
+
+/** Parse `git worktree list --porcelain` output and return the live worktree holding `branch` (attached or mid-rebase), else null. */
+export function parseWorktreeHolding(
+  list: string,
+  branch: string,
+  rootCommon?: string,
+  opts?: { includeMain?: boolean },
+): string | null {
+  const ref = `refs/heads/${branch}`;
+  const includeMain = opts?.includeMain === true;
+  for (const stanza of parseWorktreeStanzas(list)) {
+    if (stanza.prunable) continue;
+    if (stanza.branch === ref) {
+      if (rootCommon !== undefined && !isOwnedWorktree(stanza.worktree, rootCommon, includeMain)) {
+        continue;
+      }
+      return stanza.worktree;
+    }
+    if (stanza.detached) {
+      if (!fs.existsSync(stanza.worktree) || fs.lstatSync(stanza.worktree).isSymbolicLink()) {
+        continue;
+      }
+      if (rootCommon !== undefined && !isOwnedWorktree(stanza.worktree, rootCommon, includeMain)) {
+        continue;
+      }
+      const gitDir = git(stanza.worktree, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+      if (gitDir !== null) {
+        for (const dir of ["rebase-merge", "rebase-apply"]) {
+          const headName = path.join(gitDir, dir, "head-name");
+          if (fs.existsSync(headName) && fs.readFileSync(headName, "utf-8").trim() === ref) {
+            return stanza.worktree;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The registered linked worktree holding `branch` (excluding the main checkout
+ * `root`), or the default `<root>/.worktrees/<fid>` path when none holds it.
+ */
+export function resolveFeatureWorktree(root: string, fid: string, branch = `feat/${fid}`): string {
+  const rootCommon = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (rootCommon !== null) {
+    const result = runGit(root, ["worktree", "list", "--porcelain"]);
+    if (result.ok) {
+      const holder = parseWorktreeHolding(result.stdout, branch, rootCommon);
+      if (holder !== null && realPath(holder) !== realPath(root)) return holder;
+    }
+  }
+  return path.join(root, ".worktrees", fid);
+}
+
 /**
  * Where a workflow's `status.jsonl` lives. One rule per workflow kind:
  *
- * - design / plan / build / debug: the feature worktree's copy when it exists
- *   (`.worktrees/{fid}`), else the session's own linked worktree when it holds the
- *   run's log directory, else the main checkout's.
+ * - design / plan / build / debug: the registered linked worktree holding `feat/{fid}`
+ *   when its copy exists, else `.worktrees/{fid}` when its copy exists, else the
+ *   session's own linked worktree when it holds the run's log directory, else the main
+ *   checkout's.
  * - ship: the current worktree's top — the tree ship works in (the feature
  *   worktree, or the adopted checkout), so asked from inside it.
  */
@@ -1266,9 +1401,13 @@ export function statusLocation(opts: {
     const bookRoot = sessionCheckout(opts.cwd);
     return { bookRoot, path: path.join(bookRoot, rel) };
   }
-  const worktree = path.join(root, ".worktrees", opts.fid);
+  const worktree = resolveFeatureWorktree(root, opts.fid);
   if (fs.existsSync(path.join(worktree, rel))) {
     return { bookRoot: worktree, path: path.join(worktree, rel) };
+  }
+  const defaultWorktree = path.join(root, ".worktrees", opts.fid);
+  if (defaultWorktree !== worktree && fs.existsSync(path.join(defaultWorktree, rel))) {
+    return { bookRoot: defaultWorktree, path: path.join(defaultWorktree, rel) };
   }
   if (inLinkedWorktree(opts.cwd)) {
     const own = sessionCheckout(opts.cwd);

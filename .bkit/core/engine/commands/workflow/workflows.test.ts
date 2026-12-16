@@ -1045,6 +1045,138 @@ describe("bkit workflows fail", () => {
     ).toBe(false);
   });
 
+  it("failState aborts an in-progress rebase in a registered linked worktree outside .worktrees", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", `feat/${FID}`);
+    write(cwd, "a.txt", "ours\n");
+    git(cwd, "commit", "-qam", "ours");
+    git(cwd, "checkout", "-q", "dev");
+    write(cwd, "a.txt", "theirs\n");
+    git(cwd, "commit", "-qam", "theirs");
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wf-host-")));
+    dirs.push(parent);
+    const wt = path.join(parent, FID);
+    git(cwd, "worktree", "add", "-q", wt, `feat/${FID}`);
+    git(wt, "rebase", "dev");
+    const wtGitDir = git(wt, "rev-parse", "--absolute-git-dir");
+    expect(rebaseInProgress(wtGitDir)).toBe(true);
+    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
+    expect(r.code).toBe(0);
+    expect(r.json.rebaseAborted).toBe(true);
+    expect(rebaseInProgress(wtGitDir)).toBe(false);
+  });
+
+  it("failState writes workflow-failed to status.jsonl in a registered linked worktree outside .worktrees without dirtying main", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-started", workflow: "design", at: "2026-10-01T00:00:00Z" }]),
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "seed status on dev");
+
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wf-host-")));
+    dirs.push(parent);
+    const wt = path.join(parent, FID);
+    git(cwd, "worktree", "add", "-q", "-b", `feat/${FID}`, wt);
+    write(
+      wt,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "design", at: "2026-10-01T00:00:00Z" },
+        { type: "workflow-started", workflow: "build", at: "2026-10-02T00:00:00Z" },
+      ]),
+    );
+
+    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.row).toMatchObject({ type: "workflow-failed", workflow: "build" });
+
+    const wtRows = rows(path.join(wt, REL, "status.jsonl"));
+    expect(wtRows).toContainEqual(
+      expect.objectContaining({ type: "workflow-failed", workflow: "build" }),
+    );
+    const mainRows = rows(path.join(cwd, REL, "status.jsonl"));
+    expect(mainRows.some((row) => row.type === "workflow-failed")).toBe(false);
+    expect(git(cwd, "status", "--porcelain")).toBe("");
+  });
+
+  it("failState does not abort a rebase in an unrelated repository at a stale worktree path", async () => {
+    const cwd = repo();
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wf-stale-")));
+    dirs.push(parent);
+    const stale = path.join(parent, FID);
+    git(cwd, "worktree", "add", "-q", "-b", `feat/${FID}`, stale);
+    fs.rmSync(stale, { recursive: true, force: true });
+
+    fs.mkdirSync(stale, { recursive: true });
+    git(stale, "init", "-q", "-b", "main");
+    write(stale, "x.txt", "base\n");
+    git(stale, "add", "x.txt");
+    git(stale, "commit", "-qm", "base");
+    git(stale, "checkout", "-q", "-b", "other");
+    write(stale, "x.txt", "ours\n");
+    git(stale, "commit", "-qam", "ours");
+    git(stale, "checkout", "-q", "main");
+    write(stale, "x.txt", "theirs\n");
+    git(stale, "commit", "-qam", "theirs");
+    git(stale, "checkout", "-q", "other");
+    git(stale, "rebase", "main");
+
+    const unrelatedGitDir = git(stale, "rev-parse", "--absolute-git-dir");
+    expect(rebaseInProgress(unrelatedGitDir)).toBe(true);
+
+    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.rebaseAborted).toBe(false);
+    expect(rebaseInProgress(unrelatedGitDir)).toBe(true);
+  });
+
+  it("failState writes workflow-failed to status.jsonl restored by abortRebase in a registered linked worktree outside .worktrees", async () => {
+    const cwd = repo();
+    write(cwd, "a.txt", "base\n");
+    git(cwd, "add", "a.txt");
+    git(cwd, "commit", "-qm", "base");
+
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wf-host-")));
+    dirs.push(parent);
+    const wt = path.join(parent, FID);
+    git(cwd, "worktree", "add", "-q", "-b", `feat/${FID}`, wt);
+
+    // Commit 1 conflicts with dev; commit 2 adds status.jsonl after it.
+    write(wt, "a.txt", "ours\n");
+    git(wt, "commit", "-qam", "ours");
+    write(
+      wt,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-started", workflow: "build", at: "2026-10-02T00:00:00Z" }]),
+    );
+    git(wt, "add", "-A");
+    git(wt, "commit", "-qm", "start build status");
+
+    write(cwd, "a.txt", "theirs\n");
+    git(cwd, "commit", "-qam", "theirs");
+
+    git(wt, "rebase", "dev");
+    const wtGitDir = git(wt, "rev-parse", "--absolute-git-dir");
+    expect(rebaseInProgress(wtGitDir)).toBe(true);
+    expect(fs.existsSync(path.join(wt, REL, "status.jsonl"))).toBe(false);
+
+    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.rebaseAborted).toBe(true);
+    expect(rebaseInProgress(wtGitDir)).toBe(false);
+    expect(fs.existsSync(path.join(wt, REL, "status.jsonl"))).toBe(true);
+    expect(r.json.row).toMatchObject({ type: "workflow-failed", workflow: "build" });
+
+    const wtRows = rows(path.join(wt, REL, "status.jsonl"));
+    expect(wtRows).toContainEqual(
+      expect.objectContaining({ type: "workflow-failed", workflow: "build" }),
+    );
+    expect(fs.existsSync(path.join(cwd, REL, "status.jsonl"))).toBe(false);
+  });
+
   it("aborts a merge left in progress (ship Step 4's hand-resolution state)", async () => {
     const cwd = repo();
     git(cwd, "checkout", "-q", "-b", "other");

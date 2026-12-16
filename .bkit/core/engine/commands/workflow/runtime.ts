@@ -24,24 +24,44 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { statusTimestamp } from "../../ledgers/status.js";
+import { parseStatusLines, statusTimestamp } from "../../ledgers/status.js";
 import {
   CommandError,
   EXIT,
   git,
+  parseWorktreeHolding,
   repoRoot,
+  resolveFeatureWorktree,
   runTool,
   type CommandSpec,
   type FlagSpec,
+  type FlagValue,
+  type RunContext,
 } from "../lib.js";
-import {
-  EXIT_NO_STATUS,
-  FILE_FLAG,
-  WORKFLOW_FLAG,
-  readStatusEvents,
-  statusFile,
-  str,
-} from "./status.js";
+
+const EXIT_NO_STATUS = 3;
+const FILE_FLAG: FlagSpec = {
+  name: "file",
+  type: "string",
+  required: true,
+  help: "path to status.jsonl (from `bkit status path`)",
+};
+const WORKFLOW_FLAG: FlagSpec = {
+  name: "workflow",
+  type: "string",
+  required: true,
+  help: "workflow name: design, plan, build, debug, ship",
+};
+const statusFile = (ctx: RunContext) => path.resolve(ctx.cwd, String(ctx.flags.file));
+const str = (v: FlagValue) => (v === undefined ? undefined : String(v));
+
+function readStatusEvents(file: string): ReadonlyArray<Record<string, unknown>> {
+  if (!fs.existsSync(file)) throw new CommandError(EXIT_NO_STATUS, `${file} does not exist`);
+  const parsed = parseStatusLines(fs.readFileSync(file, "utf-8"), file);
+  if ("line" in parsed)
+    throw new CommandError(EXIT_NO_STATUS, `${file} line ${parsed.line} is ${parsed.problem}`);
+  return parsed.rows;
+}
 
 export const RUNTIMES = [
   "LOCAL",
@@ -156,9 +176,11 @@ export function detect(cwd: string, root: string, log: (m: string) => void): Run
   };
 }
 
-/** Where the feature's work happens: a minted worktree, or the checkout itself (adopt). */
+export { parseWorktreeHolding, resolveFeatureWorktree };
+
+/** Where the feature's work happens: a registered linked worktree, a minted worktree, or the checkout itself (adopt). */
 export const worktreePath = (root: string, fid: string, worktrees: boolean) =>
-  worktrees ? path.join(root, ".worktrees", fid) : root;
+  worktrees ? resolveFeatureWorktree(root, fid) : root;
 
 /** The `runtime-resolved` status.jsonl row. */
 export function runtimeRow(
@@ -221,7 +243,8 @@ export const runtimeCommand: CommandSpec = {
       flags: [FID_FLAG],
       output: {
         ...TABLE_OUTPUT,
-        worktreePath: "<repo root>/.worktrees/<fid> when worktrees are allowed, else the repo root",
+        worktreePath:
+          "registered linked worktree holding feat/<fid>, else <repo root>/.worktrees/<fid> when worktrees are allowed, else the repo root",
       },
       run: (ctx) => {
         const root = repoRoot(ctx.cwd);
