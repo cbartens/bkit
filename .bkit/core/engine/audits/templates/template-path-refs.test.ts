@@ -164,7 +164,7 @@ const ALLOWED: Array<{ file: string; text: string; why: string }> = [
     "bkit-plan-update",
   ].map((name) => ({
     file: `.bkit/core/prompts/${name}.md`,
-    text: "CI workflows (always, including `.github/workflows/*`)",
+    text: "(always including CI workflows, `.github/workflows/*`)",
     why: "the `**Rules:**` block copy of the Sensitive files rule: the directory names the files the rule protects, and is not a template the consumer adopts",
   })),
 ];

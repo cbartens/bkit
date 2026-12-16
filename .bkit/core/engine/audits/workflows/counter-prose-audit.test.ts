@@ -237,12 +237,27 @@ describe("2. ask points: none dead, none unknown", () => {
       .filter((l) => !/^\s*#/.test(l))
       .join("\n");
 
-  const named = () =>
-    realFiles().flatMap((f) =>
-      fencedBlocks(f.content).flatMap((b) =>
-        [...executable(b.block).matchAll(/--point=([\w.]+)/g)].map(firstCapture),
-      ),
+  /** Points passed to `--point=` in executable fenced lines, direct or via `--point={VAR}` assignments. */
+  const pointsIn = (content: string): string[] => {
+    const execBlocks = fencedBlocks(content).map((b) => executable(b.block));
+    const capture = (m: RegExpMatchArray): string[] => {
+      const value = firstCapture(m);
+      return value === undefined ? [] : [value];
+    };
+    const direct = execBlocks.flatMap((block) =>
+      [...block.matchAll(/--point=([\w.]+)/g)].flatMap(capture),
     );
+    const vars = new Set(
+      execBlocks.flatMap((block) => [...block.matchAll(/--point=\{([A-Z_]+)\}/g)].flatMap(capture)),
+    );
+    const prose = stripFencedBlocks(content);
+    const indirect = [...vars].flatMap((v) =>
+      [...prose.matchAll(new RegExp("`" + v + "`\\s*=\\s*`([\\w.]+)`", "g"))].flatMap(capture),
+    );
+    return [...direct, ...indirect];
+  };
+
+  const named = () => realFiles().flatMap((f) => pointsIn(f.content));
 
   for (const point of ASK_POINTS) {
     it(`${point} is read by --point= in a workflow fence`, () => {
@@ -254,6 +269,25 @@ describe("2. ask points: none dead, none unknown", () => {
     const points = named();
     expect(points.length).toBeGreaterThan(0);
     for (const n of points) expect(ASK_POINTS, `unknown point ${n} exits 2`).toContain(n);
+  });
+
+  it("resolves --point={VAR} assignments only when an executable fence passes --point={VAR}", () => {
+    const commented = [
+      "- `PAUSE_POINT` = `build.plan`",
+      "```bash",
+      '# "{BKIT}" counters max --point={PAUSE_POINT}',
+      "```",
+    ].join("\n");
+    expect(pointsIn(commented)).toEqual([]);
+
+    const active = [
+      "- `PAUSE_POINT` = `build.plan`",
+      "- `PAUSE_POINT` = `build.typo`",
+      "```bash",
+      '"{BKIT}" counters max --point={PAUSE_POINT}',
+      "```",
+    ].join("\n");
+    expect(pointsIn(active)).toEqual(["build.plan", "build.typo"]);
   });
 
   it("the cloud router reads both debug limits from bkit.workflows", () => {

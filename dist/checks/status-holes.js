@@ -490,12 +490,14 @@ export function check(rows, contract, options = {}) {
         // A route-arm post call absorbs more only while the next visit names no such call.
         const slots = prevVisit === undefined ? undefined : (postSlots.get(prevVisit) ?? freshSlots(prevVisit));
         const nextNames = (armsToo) => nextVisit?.unit.calls.some((c) => callKey(c) === key && (armsToo || !c.branch)) === true;
+        const hasLaterInGap = nextIdx !== -1 &&
+            items.slice(i + 1, nextIdx).some((it) => it.kind === "call" && callKey(it.call) === key);
         const claimsPost = prevVisit !== undefined &&
             prevVisit.rows.at(-1) === prevIdx &&
             slots !== undefined &&
             (take(slots.plain, key) ||
                 (prevVisit.unit.calls.some((c) => c.position === "post" && c.branch && callKey(c) === key) &&
-                    !nextNames(false) &&
+                    (!nextNames(false) || hasLaterInGap) &&
                     (take(slots.arm, key) || !nextNames(true))));
         const insideVisit = prevVisit !== undefined && prevVisit === nextVisit ? prevVisit : undefined;
         // A post call journaled between its visit's own rows (above an arm's row) uses its slot.

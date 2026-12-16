@@ -1618,6 +1618,44 @@ describe("check — hole classes", () => {
     expect(repeated.unattributable).toEqual([]);
   });
 
+  it("credits a post route-arm call before a next step's required call only when a second call follows for the next step", () => {
+    const md = [
+      "## 🧠 Step 1 — Challenge",
+      ...fence(FINISH("build-challenge", 1)),
+      "- **If** validating:",
+      "  ```bash",
+      '  "{BKIT}" counters derive --step=build-challenge --position=current',
+      "  ```",
+      "## 🧠 Step 2 — Run Tests",
+      ...fence(
+        "counters derive --step=build-run-tests --position=next",
+        FINISH("build-run-tests", 2),
+      ),
+    ].join("\n");
+    const contract = deriveContract(md, "build");
+    const rows = (derives: number) =>
+      [
+        callRow("build", "steps", "finish"),
+        stepRow("build", "build-challenge"),
+        ...Array.from({ length: derives }, () => callRow("build", "counters", "derive")),
+        callRow("build", "steps", "finish"),
+        stepRow("build", "build-run-tests"),
+      ] as StatusRow[];
+    // One derive belongs to Step 2's required pre-call; Step 1's optional arm stays unexercised.
+    const one = check(rows(1), contract);
+    expect(one.evidenceHoles).toEqual([]);
+    expect(one.verdict).toBe("CLEAN");
+    expect(one.unexercised).toEqual([
+      { step: "build-challenge", call: { noun: "counters", verb: "derive" } },
+    ]);
+    // Two derives satisfy Step 1's post route arm first and Step 2's required pre-call second.
+    const two = check(rows(2), contract);
+    expect(two.evidenceHoles).toEqual([]);
+    expect(two.unexercised).toEqual([]);
+    expect(two.unexpected).toEqual([]);
+    expect(two.verdict).toBe("CLEAN");
+  });
+
   it("never reports the rows build writes outside its numbered steps as unexpected", () => {
     const md = flowMd("build");
     const build = deriveContract(md, "build");
