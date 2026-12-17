@@ -54,20 +54,19 @@ it("the unit starter applies both worker limits only when budgeted", () => {
   fs.mkdirSync(path.join(root, "scripts/ci"), { recursive: true });
   const helper = "scripts/ci/bkit-unit-budget.mjs";
   fs.copyFileSync(path.join(REPO_ROOT, ".bkit/templates", helper), path.join(root, helper));
-  for (const budget of ["", "8", "0"]) {
+  const cases: readonly [string, number, string][] = [
+    ["", 7, "turbo run test -- --coverage"],
+    ["8", 7, "turbo run test --concurrency=2 -- --coverage --maxWorkers=4"],
+    ["0", 1, ""],
+  ];
+  for (const [budget, expectedStatus, expectedStdout] of cases) {
     const result = spawnSync("bash", ["-ec", 'pnpm() { echo "$@"; return 7; }\n' + script], {
       cwd: root,
       encoding: "utf8",
       env: { ...process.env, BKIT_TEST_WORKERS: budget },
     });
-    expect(result.status).toBe(budget === "0" ? 1 : 7);
-    expect(result.stdout.trim()).toBe(
-      budget === "0"
-        ? ""
-        : budget
-          ? "turbo run test --concurrency=2 -- --coverage --maxWorkers=4"
-          : "turbo run test -- --coverage",
-    );
+    expect(result.status).toBe(expectedStatus);
+    expect(result.stdout.trim()).toBe(expectedStdout);
   }
 });
 
