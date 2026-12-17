@@ -460,6 +460,19 @@ jobs:
         # prove tests ran. vitest: run with `--reporter=default --reporter=json
         # --outputFile="$RUNNER_TEMP/unit.json"`, then
         # `echo "ran=$(jq '[.numPassedTests, .numFailedTests] | add' "$RUNNER_TEMP/unit.json")" >> "$GITHUB_OUTPUT"`.
+        # For a Turbo unit job with up to two concurrent packages, use this Bash block
+        # in place of the run line. Set BKIT_TEST_WORKERS only for an explicit CI limit.
+        # Unit budget example
+        # limits=$(node scripts/ci/bkit-unit-budget.mjs --packages=2) || exit $?
+        # packages=()
+        # workers=()
+        # if [[ -n "$limits" ]]; then
+        #   read -r first <<< "$limits"
+        #   packages=(--concurrency="${first#*=}")
+        #   workers=(--maxWorkers="${limits##*=}")
+        # fi
+        # pnpm turbo run test "${packages[@]}" -- --coverage "${workers[@]}"
+        # End unit budget example
         run: pnpm test
 
       - name: Run Integration Tests

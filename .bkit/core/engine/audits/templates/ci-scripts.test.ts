@@ -20,6 +20,44 @@ afterEach(() => {
 
 const AUDIT = path.resolve(".bkit/templates/scripts/ci/bkit-check-dependency-audit.mjs");
 
+const budgetScript = path.resolve(".bkit/templates/scripts/ci/bkit-unit-budget.mjs");
+
+function unitLimits(packages: number, budget?: string, ci = false) {
+  return spawnSync(process.execPath, [budgetScript, `--packages=${packages}`], {
+    encoding: "utf8",
+    env: { CI: String(ci), BKIT_TEST_WORKERS: budget },
+  });
+}
+
+it("unit slots and workers stay within the supplied budget", () => {
+  for (const [budget, packages, slots, workers] of [
+    [1, 2, 1, 1],
+    [3, 2, 2, 1],
+    [8, 2, 2, 4],
+    [8, 1, 1, 8],
+    [7, 3, 3, 2],
+  ]) {
+    const result = unitLimits(packages, String(budget));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`concurrency=${slots}\nworkers=${workers}\n`);
+  }
+  expect(unitLimits(0, "8").status).toBe(1);
+});
+
+it("CI without a lock uses the documented fallback and honours an override", () => {
+  for (const budget of [undefined, ""]) {
+    const result = unitLimits(2, budget, true);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  }
+  expect(unitLimits(2, "8", true).stdout).toBe("concurrency=2\nworkers=4\n");
+  for (const bad of ["0", "-1", "1.5", "2x", "9007199254740992"]) {
+    const result = unitLimits(2, bad, true);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("BKIT_TEST_WORKERS");
+  }
+});
+
 interface Finding {
   advisory: string;
   severity: string;

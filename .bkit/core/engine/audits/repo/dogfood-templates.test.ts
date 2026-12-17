@@ -361,6 +361,10 @@ const ADOPTED: Record<string, Entry> = {
     ],
   },
   "scripts/ci/lanes/bkit-resolve-push-base.mjs": identical,
+  "scripts/ci/bkit-unit-budget.mjs": {
+    status: "not-adopted",
+    what: "bkit runs Vitest directly without concurrent package runners",
+  },
   "scripts/ci/lanes/bkit-resolve-push-base.test.mjs": identical,
   "scripts/ci/bkit-check-accepted-divergences.mjs": {
     status: "not-adopted",
