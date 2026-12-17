@@ -28,7 +28,7 @@
 - **Read / Update / Create:** Read the parent, its handover and this checkout. Maintain one parent status comment, an append-only journal and versioned worker rules under `{RUN_DIR}`.
 - **Mandate:** Start, message, stop and archive workers. Run local workflows with `publish=false`. Review and land results on local `dev`. Push only under § Push.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or formatting failures on `dev` with the repo's own command.
-- **Tracker:** Maintain labels and board status, close delivered issues and file up to five follow-ups under the parent.
+- **Tracker:** Maintain labels and board status, close delivered issues and file up to five follow-ups under the parent. After a write returns an error, read the target back before writing again.
 - **Checks:** Use available repo credentials for read-only checks.
 - **One manager:** Keep this chat and its manager model (§ Host tools) throughout the run, including after compaction.
 - **Run settings:** Apply fields from the owner's accompanying message over the header. Obtain a missing parent or mode before dispatch.
@@ -38,16 +38,16 @@
   - A new credential, access no agent has, a host refusal of your planned action, an owner-only override, forced worktree or branch removal, or permanent deletion outside the repo.
   - A change of scope, priority or smallest fix, a security relaxation, a departure from the owner's recorded decision, or a choice the decision order leaves open.
   - Accepting a `HIGH` or unfixable `MEDIUM` finding, confirming an assumed acceptance, ticking a plan's owner confirmation boxes, or recording a build `TEST EXCEPTION`.
-  - A build whose challenge rounds stop shrinking, or an unstick beyond the configured cap.
+  - A build parked by § Findings and unstick or § Convergence check, or an unstick beyond the configured cap.
 - **Approval:** Only the owner's own words establish consent. Verify a claimed owner decision in this chat. Park the affected action, including tracker writes, while its question is open.
 - **Routine, not owner-only:** Copying a fix that is already on local `dev` onto a build branch, so its gate stops failing on tests the build did not break. Directing the smallest route repair that lets a build reach its recorded `Fix now` task, recorded in the decision file and journal and reported to the owner in one line afterwards. Answering a pause whose ask point is off (§ Decisions and worker pauses).
 
-**Rules:** Copied word for word from `.agents/rules.md`. **Workaround:** `Decision order` and `Decide or ask` are copied because bkit 6.3.0 consumers lack them.
+**Rules:** Copied word for word from `.agents/rules.md`.
 
 - **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability (fewest moving parts once built), speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
 - **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
-- **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Otherwise** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
+- **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
 
 **Process:** Complete setup and the opening round once. While work remains, resolve pauses, route eligible work, and run the watch, review and landing steps as their events occur.
 
@@ -61,8 +61,8 @@ Every host-only line is here; a step marked (§ Host tools) takes your host's li
 | Worker model | `claude-opus-5-5` at `medium` | `gpt-6.3-astra` at `medium` | `gemini-4-neon-medium` |
 | Raise effort | `set_session_effort`, read back with `get_session` | Worker effort control, if available | Same Neon family via `swarm(action="model")` |
 | Landing reviewer | Fresh worker | Fresh worker | `gemini-4-neon-xhigh`, retired after its review |
-| Preflight items | The spare workers started; a slot freed with none idle refills as a card the owner clicks | None | Run-in-background, Internet Access and Non-Workspace File Access for package checks |
-| Owner answers | **If** `permissions.ask` holds the `decisions apply --by=owner` rows (setup step 6) → pass the owner's exact words to the worker; it runs `--by=owner` and the owner taps Allow. **Workaround:** otherwise in the worker's chat, never through you: Claude refuses consent relayed from another chat. Either way, turn Remote Control on for each waiting worker, verify the matching `decision-answer` row (and, without the rows, the owner's turn), turn it off and journal both switches. | **Workaround:** in the worker's chat, never through you: consent relayed from another chat is refused. | Take the owner's verbatim words in the manager chat, apply `--by=owner` and wake the worker. Your own message never supplies owner consent. |
+| Preflight items | The spare workers started; a slot freed with none idle refills as a card the owner clicks | Write access to `.git/bkit-outbox`; ask only for the narrow permission a denial names | Run-in-background, Internet Access and Non-Workspace File Access for package checks |
+| Owner answers | **If** `permissions.ask` holds the `decisions apply --by=owner` rows (setup step 8) → pass the owner's exact words to the worker; it runs `--by=owner` and the owner taps Allow. **Workaround:** otherwise in the worker's chat, never through you: Claude refuses consent relayed from another chat. Either way, turn Remote Control on for each waiting worker, verify the matching `decision-answer` row (and, without the rows, the owner's turn), turn it off and journal both switches. | **Workaround:** in the worker's chat, never through you: consent relayed from another chat is refused. | Take the owner's verbatim words in the manager chat, apply `--by=owner` and wake the worker. Your own message never supplies owner consent. |
 | Start a worker | `mcp__ccd_session__start_session` with `use_worktree: false`, `context: "fresh"` and the worker model. Switch Remote Control off after its first turn. | Create a sidebar chat in the same local project. Record host and chat ID. | Start the manager in `/swarm`. Use `swarm(action="add", name="issue-{n}", model="{MODEL}", workspace="inherit", brief=...)`. Resolve the exact ID with `swarm(action="models")` and put it in both the call and brief. |
 | Message / return | `SendMessage` to the `local_…` ID. | `send_message_to_thread` to the chat ID and host. Read the worker chat if delivery fails. | Mention the worker on the board. Workers return to `@coordinator`. For subagents use `send_message(Recipient={id}, ...)` and `$ANTIGRAVITY_CONVERSATION_ID`. |
 | Wait | A Bash watcher with `run_in_background: true` can wake the manager. | Keep `wait_threads` active with the last cursor for each live chat. | Use reactive mentions and `swarm_wait`. Keep one 25–30 minute fallback watchdog, e.g. `schedule(DurationSeconds=1500, TimerCondition="never", Prompt=...)`. |
@@ -90,24 +90,44 @@ Every host-only line is here; a step marked (§ Host tools) takes your host's li
 ## Set up the run
 
 1. Confirm the main checkout is on `dev` with `git branch --show-current` and `git worktree list`. Stop and report a host-made copy, shared or branch workspace, or wrong branch.
-2. Read the parent and its newest comments. The latest handover takes precedence. Use its run folder or `tmp/manage-{PARENT}/`. Verify `git check-ignore` before storing run files there. Save large tracker pages there and parse them under Bash.
-3. Run `bkit status`. **If** the host is missing, name `.bkit/core/workflows/bkit-{workflow}.md` in briefs and request permission to install the host on `dev` in the opening round.
-4. Read `.bkit/workflows.md` § Concurrency lock and **Publish resolution** (under § `/bkit-build`). Query in-scope decisions with `bkit ledgers query --ledger=decisions`. Record the source of each binding owner answer.
-5. Record scope, order, owner decisions, open questions, held work, landing chores and the machine's actual test slots in `{RUN_DIR}/journal.md`. Use `BKIT_TEST_SLOTS` or the lock's documented default. The 1-minute load limit for starting tests is 10.
-6. Write or recover `{WORKER_RULES}` (default `{RUN_DIR}/worker-rules.md`) from § Worker rules and your host's worker rules (§ Host tools). Include its version and each host's permission ask list, including `permissions.ask` from `.claude/settings.json` and `.claude/settings.local.json`.
-7. Run the repo's lint and build checks on local `dev` before workers branch. For bkit, include `pnpm lint`, `pnpm bkit:check:dist`, `pnpm bkit check` and `dogfood-templates.test.ts`. Fix formatting and lint. Resolve or escalate other failures.
-8. Read quota and record the first sample. Append a timed journal entry after each event. Keep worker IDs and routing in the journal.
+2. Read the host session's worktree rules before any worker starts. Keep `.worktrees/{FID}` on every host.
+   - **If** the host requires another location:
+     - Name both paths and each queued workflow that needs a new worktree.
+     - Hold those starts until the host permits `.worktrees/{FID}`.
+     - Let a worker with an existing `.worktrees/{FID}` continue once you verify its branch.
+     - Keep the owner's layout decision without asking again, and use no host-managed checkout.
+3. Read the parent and its newest comments. The latest handover takes precedence. Use its run folder or `tmp/manage-{PARENT}/`. Verify `git check-ignore` before storing run files there. Save large tracker pages there and parse them under Bash.
+4. Run `bkit status`. **If** the host is missing, name `.bkit/core/workflows/bkit-{workflow}.md` in briefs and request permission to install the host on `dev` in the opening round.
+5. **If** the repo vendors a bkit snapshot (`vendor/bkit/*.tgz`), bring every worktree onto it:
+   - Find the commit that installed it with `git log -1 --format=%h dev -- vendor/bkit`.
+   - List each worktree whose branch lacks that commit (`git merge-base --is-ancestor {COMMIT} {BRANCH}`).
+   - At its next stop between steps, rebase it onto local `dev`; for a build, that stop is after a group gate records `PASS`.
+   - Run `pnpm install` in it, then `pnpm exec bkit check`, and expect exit 0.
+6. Read `.bkit/workflows.md` § Concurrency lock and **Publish resolution** (under § `/bkit-build`). Query in-scope decisions with `bkit ledgers query --ledger=decisions`. Record the source of each binding owner answer.
+7. Record scope, order, owner decisions, open questions, held work, landing chores and the machine's actual test slots in `{RUN_DIR}/journal.md`. Use `BKIT_TEST_SLOTS` or the lock's documented default. bkit's test commands and pre-push wait until the 1-minute load is below `bkit.workflows.maxLoadPerCore` (`package.json`) × CPU cores.
+8. Write or recover `{WORKER_RULES}` (default `{RUN_DIR}/worker-rules.md`) from § Worker rules and your host's worker rules (§ Host tools). Include its version and each host's permission ask list, including `permissions.ask` from `.claude/settings.json` and `.claude/settings.local.json`.
+9. Run the repo's lint and build checks on local `dev` before workers branch. For bkit, include `pnpm lint`, `pnpm bkit:check:dist`, `pnpm bkit check` and `dogfood-templates.test.ts`. Fix formatting and lint. Resolve or escalate other failures.
+10. Read quota and record the first sample. Append a timed journal entry after each event. Keep worker IDs and routing in the journal.
 
 ## Opening round
 
 1. Send one preflight list covering keep-awake, fresh logins, watcher health, competing test locks, missing setup and your host's preflight items (§ Host tools). Explain where owner alerts arrive.
 2. Recommend `Until: plan` if another manager, another milestone's test-lock holder or foreign edits on `dev` conflict with delivery.
-3. Sweep unblocked issues and issues blocked only by active work. Use one cheap read-only helper per ten issues. For the rest, read priority, size and blockers. Report both counts.
-4. For each issue swept, challenge its `next:*` label, check its plan and design against `dev` and newer comments, and identify the smallest fix and exclusions. Verify touched files, machine blockers (`bkit issues blocked-by --issue={N}`), prose dependencies, sibling contradictions and live collisions.
-5. Classify each question as settled with a source, assumable with a recommendation, or owner-only. Identify up to three bounded decisions that could settle the approach. Save `updatedAt` and the `dev` SHA. Re-sweep only changed or newly unblocked issues on resume and before each wave.
-6. Batch unresolved run policies and owner decisions. Cover slot priority across repos, retention by out-of-focus builds, concurrent designs and read-only production access where unsettled. Include every unticked plan `👤 ✅ Human Confirmation` box and every size L or larger end-state check (§ Route and start workers), so builds start without a mid-run stop. List the ask points that are on (`bkit counters max`): their pauses go to the owner in the worker's chat, not to you. Rank settlement questions and smallest fixes by the number of issues they unblock. Give action, minutes, effect and count remaining.
-7. Show a plan table with order, issue, workflow, files, shared files, blockers and what the change removes. Give dated forecasts for High, High plus Medium, and all delivery issues. Flag missing priorities, use the parent feature's priority and identify conditional blockers.
-8. Record each durable owner answer on its issue and with `bkit ledgers append --ledger=decisions` (`workflow: utility`, `step: manual`, no `by.model` or worker IDs). Park unresolved work. Start independent work once its scope is settled.
+3. Review the scope: whether the selected issues belong together, which related issues to add and which to postpone, with a one-line reason each. Change the scope only on the owner's yes. **If** the owner does not answer → keep the original scope.
+4. Sweep unblocked issues and issues blocked only by active work. Use one cheap read-only helper per ten issues. For the rest, read priority, size and blockers. Report both counts.
+5. For each issue swept, treat its `next:*` label as a starting point. Read the issue, its discussion and any design or plan against `dev`, then recommend the next step and explain any departure from the label:
+   - `next:design` → whether up to three owner answers could send it straight to plan.
+   - `next:plan` → whether a short plan in the issue would do instead of `/bkit-plan`.
+   - `next:build` → whether the requirements are clear, dependencies resolved and acceptance criteria testable, and whether one helper could finish it in this session (§ Route and start workers).
+   - Any other label → whether the evidence still supports that step.
+   - Identify the smallest fix and exclusions. Verify touched files, machine blockers (`bkit issues blocked-by --issue={N}`), prose dependencies, sibling contradictions and live collisions.
+6. Classify each question as settled with a source, assumable with a recommendation, or owner-only. Identify up to three bounded decisions that could settle the approach. Save `updatedAt` and the `dev` SHA. Re-sweep only changed or newly unblocked issues on resume and before each wave.
+7. Batch unresolved run policies and owner decisions. Cover slot priority across repos, retention by out-of-focus builds, concurrent designs and read-only production access where unsettled. Include every unticked plan `👤 ✅ Human Confirmation` box and every size L or larger end-state check (§ Route and start workers), so builds start without a mid-run stop. List the ask points that are on (`bkit counters max`): their pauses go to the owner in the worker's chat, not to you. Rank settlement questions and smallest fixes by the number of issues they unblock. Give action, minutes, effect and count remaining.
+8. Show a plan table with order, issue, workflow, files, shared files, blockers and what the change removes. Give dated forecasts for High, High plus Medium, and all delivery issues. Flag missing priorities, use the parent feature's priority and identify conditional blockers.
+9. Record each durable owner answer on its issue and in the decisions ledger:
+   - Get an invocation with `bkit status invocation --standalone=utility --name=manual`.
+   - Run `bkit ledgers append --ledger=decisions --invocation={INVOCATION} --rows={FILE}`, with no `by.model` or worker IDs in the rows.
+10. Park unresolved work. Start independent work once its scope is settled.
 
 ## Decisions and worker pauses
 
@@ -116,21 +136,20 @@ Every host-only line is here; a step marked (§ Host tools) takes your host's li
 3. Before asking the owner anything, settle what is already settled:
    - Read the plan's `Default if unanswered:` and `Recommended:` lines. **If** they settle the question, tell the owner the default as information, not as a question.
    - Search the issue for an owner decision that settles a `Recommended: none` or hard-blocker question. **If** one does, open the question with that decision, its date and the answer it implies, so the owner confirms with a letter.
-   - **If** a `Fixable: false` label looks wrong (a takeover task or an owner decision closes the gap), say so in the question and name the fix already directed.
    - **If** the pause is an exhausted fix loop (§ Unsticking a worker) → unstick it instead of forwarding it.
-4. For an owner ask, give the issue title and URL, what is blocked, why only the owner can unblock it, plain-English options and costs, your recommendation with its deciding step, and what happens once the owner acts. Preserve the pause file's exact option wording and letters. Write the words before the letter. Group recommendations for one reply with exceptions. List choices without a recommendation separately. Read back the answer before recording it.
-5. Every owner ask carries a ready-to-use action: the exact words to type, in a code block of their own under a link to the worker chat, or one paste-ready command in a Bash block with absolute paths that does the job without the worker. Never leave the owner to compose an approval or work out where it goes.
+4. For an owner ask, give the issue context (§ Reports and finish) and why it matters to the choice, what is blocked, why only the owner can unblock it, plain-English options and costs, your recommendation with its deciding step, and what happens once the owner acts. Preserve the pause file's exact option wording and letters. Write the words before the letter. Group recommendations for one reply with exceptions. List choices without a recommendation separately. Read back the answer before recording it.
+5. Every owner ask carries a ready-to-use action: the exact words to type, in a code block of their own under a link to the worker chat, or one paste-ready command in a Bash block with absolute paths that does the job without the worker. Name whose approval it is, yours or the acting worker's, and put a worker's approval in that worker's chat from the first ask. Never leave the owner to compose an approval or work out where it goes.
 6. Run `bkit counters max --point={POINT} --file={STATUS} --workflow={WORKFLOW}` for the pause's ask point. **If** it prints `ask: false`, record a chosen file recommendation through the worker's `bkit decisions apply --by=headless --file={FILE}`. For a load-only red gate use `--by=rerun`. Mark manager choices as assumed and journal the step and deciding goal. Put a different pick or `Recommended: none` in **Open for you**. Surface product changes before a push. Only the owner confirms an assumed acceptance.
 7. **If** it prints `ask: true`, the workflow asks the owner in the worker's own chat. Give the owner your recommendation and the words for that chat. Do not tell the worker to answer `--by=headless`.
 8. Owner-only answers take your host's owner-answer route (§ Host tools). Never pass an owner answer on to a worker unless that route says to. Give both routes together: a paste-ready `bkit decisions apply --by=owner` command in the correct worktree, and the words to type in the chat that route names. For consent the acting chat needs (a `TEST EXCEPTION` commit, an edit that replaces a test with a manual check, an owner-only command), give that chat's line straight away instead of waiting for a relayed answer to be refused. Translate any earlier option letter to the file's letter.
-9. Before giving the owner a word-limit raise to type, check that the worker's edits are staged: the ceiling counts staged text only.
-10. **If** a worker ends a turn early, read why, supply any missing input you hold and confirm it resumed. Check its state before replacing a queued instruction and identify what the new instruction supersedes. Inspect the last command after a repeated block. Respect host refusals and report a repeat objection after a recommended answer.
-11. Return a broken existing promise to the writer. Refer a proposed change to the promise to the owner.
-12. When you add constraints to a plan's task blocks, update its `Derived Test Matrix` in the same edit. Check each challenge task against `Project Rules` before its code runs, and hold the group on a conflict. A Failure Path restart repeats both challenge rounds over the whole branch, so catch plan-text gaps before the last holistic round.
+9. **If** a worker ends a turn early, read why, supply any missing input you hold and confirm it resumed. Check its state before replacing a queued instruction and identify what the new instruction supersedes. Inspect the last command after a repeated block. Respect host refusals and report a repeat objection after a recommended answer.
+10. Return a broken existing promise to the writer. Refer a proposed change to the promise to the owner.
+11. When you add constraints to a plan's task blocks, update its `Derived Test Matrix` in the same edit. Check each challenge task against `Project Rules` before its code runs, and hold the group on a conflict. A Failure Path restart repeats both challenge rounds over the whole branch, so catch plan-text gaps before the last holistic round.
 
 ## Route and start workers
 
 1. Follow the parent's order. Schedule blockers first, then smaller issues. Choose the first matching route:
+   - A plan whose target files a blocker issue still has to create → park it against that issue. Never substitute existing files to pass the file check.
    - A decided wording, docs or leftover fix spanning a few files with no new test → one helper writes it. Review and commit on `dev`.
    - A cross-step contract, schema, API or CI break, more than ten tasks, or required pre-build human review → `/bkit-plan`. Aim for one or two task groups to limit test-queue waits.
    - Unknown options or multiple PRs needing a shared design and ordered `Suggested Plans` → `/bkit-design`. **If** up to three owner decisions settle the approach, park it for those answers, record them, then route to plan or build.
@@ -138,7 +157,7 @@ Every host-only line is here; a step marked (§ Host tools) takes your host's li
 2. For size L or larger, post three sentences describing the end state and who writes what. Obtain the owner's yes, in the opening batch where possible, unless a standing rule covers it.
 3. **Prep mode:** In `plan` mode, run only design, plan, stale-plan or design refresh, spec tightening, tracker upkeep and decision capture. Correct routing labels in either direction. Land docs locally with the foreign-edit digest check. Take no test slot, start no build and make no push. Revisit externally blocked issues when their dependencies land.
 4. In `ship` mode, land each result locally. The manager handles landing and recovery. Do not launch `/bkit-ship` or `/bkit-debug` as substitutes.
-5. Before each build start, apply § Quota. **Workaround:** read the plan's three `👤 ✅ Human Confirmation` boxes (acceptance, breaking changes, open questions). **If** any is still unticked, get the owner's confirmation before `GO`: the build does not stop for them. **Workaround:** **If** local `dev` is ahead of `origin/dev`, check the plan's files against `git diff --stat {PLAN_BASE}..dev` yourself: the build's Plan Current step compares only with `origin/dev`. Send a stale plan to refresh. Use one worker per issue per phase and reuse it for retries, on your host's worker model (§ Host tools).
+5. Before each build start, apply § Quota. **Workaround:** read the plan's three `👤 ✅ Human Confirmation` boxes (acceptance, breaking changes, open questions). **If** any is still unticked, get the owner's confirmation before `GO`: the build does not stop for them. Use one worker per issue per phase and reuse it for retries, on your host's worker model (§ Host tools).
 6. Start the worker in the main checkout so the workflow creates its own worktree. For repairs, reuse the existing worktree and verify its branch. Report a host refusal. Do not use a private checkout.
 7. List pre-existing edits from `git status --short`, including ledgers. Set the issue to `In progress` and read it back.
 8. Send a brief naming the issue title and URL, model, manager return address, checkout and branch, starting `dev` SHA, mandate, decision keys, allowed and excluded files, `Removes:`, prior state and tools available. Name `.agents/rules.md` first, then the versioned `{WORKER_RULES}`. Include the workflow, `#{N} publish=false`, resume rules and its exact stop before remote close. Add your host's brief lines (§ Host tools).
@@ -156,9 +175,16 @@ Put these and your host's worker rules (§ Host tools) in `{WORKER_RULES}` once:
 - Record workflow answers with `bkit decisions apply`. Record an owner answer with `--by=owner` when the owner typed it in your chat, or when the manager passes on the owner's exact words and your permission ask list holds the `--by=owner` rows: the owner confirms it in the Allow prompt. **Workaround:** otherwise reply with it as one paste-ready block for the owner. Use § Unsticking a worker for a directed fix. NEVER run an owner-only override.
 - Give each background helper a 20-minute host timer. Stop a still-`PENDING` helper at expiry and retry once. Report a failed retry. End a turn with a fallback armed, a background task pending or a report sent.
 - Rebase onto `dev` only after a group gate records `PASS` and before the next `build-group-start`.
-- **Workaround:** read the 1-minute load immediately before every test or static-check command, not once per batch. **If** a load wait times out, report `NOT RUN` with the reading; never run anyway.
+- Leave load waits to bkit's test commands, which wait before the run starts. Add no load wait of your own inside a timed test.
+- Treat exit 81 (lock or load wait past its budget) as `NOT RUN`, not a failure.
+- Before a run takes a test slot or a test database, check that its command starts with no side effects: arguments, interpreter, script, working directory, reporter options and required settings.
+- Run browser tests headless and isolated. A test that needs real windows waits for an isolated display or machine, never the owner's desktop.
+- Keep a private, redacted diagnostic log and the `BKIT_TEST_REPORT_DIR` reports for every test attempt.
+- Clean up containers, databases and processes by their exact project ID, worktree path or process tree, never by a global count.
+- Look up code from your worktree's own Git root. **If** symbol lookup fails there → search your worktree's files, never the main checkout's.
+- After any merge, rebase or cherry-pick that touches a `*.jsonl` ledger, check that each ledger equals the destination plus the source's added rows, even after a clean merge.
 - Never hand-edit a test bkit has recorded as red. Fix the source, or leave the test for the workflow's fix round or a takeover (`.bkit/workflows.md`, **Taking over a recorded test**).
-- Submit a test run once. After exit 75 re-enter the lock queue within 120 seconds under the same run name. Record its worktree, gate, start time and exit status. Rerun a timeout-only red gate once before opening a fix round.
+- Submit a test run once. Record its worktree, gate, start time and exit status. Rerun a timeout-only red gate once before opening a fix round.
 - NEVER push, open a PR, modify `main` or `dev`, or invoke a stop or handover that runs `workflows handover --push` under `publish=false`.
 - For a permanently refused edit, report the refusal. Where a reviewable patch is permitted, save it under `tmp/`, give the absolute path and run `git apply --check`. Leave application to the owner.
 
@@ -178,8 +204,11 @@ Put these and your host's worker rules (§ Host tools) in `{WORKER_RULES}` once:
 3. At each start, pause, handoff and landing, reconcile active writers (`In progress`), queued settled work (`Ready`), unsettled work (`Backlog`) and work awaiting review or landing (`In review`). Recheck milestone membership at handoff.
 4. After each build lands, checkpoint the journal, status comment and issue logs before compacting the manager chat. Record landed SHA, live worker IDs, cursors, branches, decisions, open owner questions, quota, queue and next action. Read back the checkpoint against the live workers and pending decisions. Use the host's supported compaction in this same chat. **If** unavailable, retain the checkpoint for the next host compaction.
 5. After any compaction, recover from the journal tail, tracker, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl` and `docs/decisions.jsonl`, plus your host's lines (§ Host tools). Match live workers, pending approvals and the next action before dispatch.
-6. Fill permitted slots in the same turn. Count actual lock holders across repos, including builds, resumes, checks, fix helpers and the push hook. Use lock and queue files or `ps -p {pid} -o pid,comm`. Hold a slot until its gate exits. Start tests, gates and pushes below 1-minute load 10. Model-only work may run at any load. Require 40 GB free for a new worktree.
-7. On macOS, if `fseventsd` exceeds 100% CPU in three checks one minute apart and load exceeds 15, check for the owner's existing exemption with `sudo -n -l /usr/bin/killall fseventsd`. With that exemption, restart at most once per hour using `sudo -n /usr/bin/killall fseventsd`. Journal CPU and load before and five minutes after, and update the status comment. Without permission, or on recurrence within the hour, give the owner the restart command. Refer other hung machine services to the owner.
+6. Fill permitted slots in the same turn. Count actual lock holders across repos, including builds, resumes, checks, fix helpers and the push hook. Use lock and queue files or `ps -p {pid} -o pid,comm`. Hold a slot until its gate exits. Model-only work may run at any load. Require 40 GB free for a new worktree.
+7. On macOS, if `fseventsd` exceeds 100% CPU in three checks one minute apart and load exceeds 15, check for the owner's existing exemption with `sudo -n -l /usr/bin/killall fseventsd`:
+   - With that exemption, restart at most once per hour using `sudo -n /usr/bin/killall fseventsd`. Journal CPU and load before and five minutes after, and update the status comment.
+   - **If** the host blocks the check, there is no exemption or the problem recurs within the hour → recheck the load, then give the owner the restart command.
+   - Refer other hung machine services to the owner.
 8. Answer a status request or stop the issue the owner names, then continue other eligible work.
 
 ## Findings and unstick
@@ -187,38 +216,54 @@ Put these and your host's worker rules (§ Host tools) in `{WORKER_RULES}` once:
 - Judge each challenge, fix and review against the plan's `Context`, `Narrative`, `Success Criteria` and `Out of Scope`. Apply the repo threat model first. Include accidental crashes and data loss. An attacker outside the plan belongs only at `HIGH` or `CRITICAL`.
 - List an out-of-goal finding with evidence in the status comment. At a challenge pause use `Accept`, through **Open for you** when it differs from the recommendation. Create no task, send-back or follow-up issue for it.
 - Journal in-goal findings per round. **If** round two has at least as many as round one, stop before generating its tasks and ask whether the build still meets its goal.
-- **If** `bkit counters progress` reports `stuck` or `worse`, read the log and apply § Unsticking a worker. At the cap, offer another attempt with the missed cause or stopping the issue.
+- **If** `bkit counters progress` reports `stuck` or `worse`, read the log and apply § Convergence check.
+
+## Convergence check
+
+Run this at every stop, including during long builds, before you allow another attempt at a required check:
+
+1. Compare the stop with the last two attempts at that check, from the journal: which cases failed, what changed, whether the check started, its evidence, and how many episodes remain. Keep this record across handovers and worker replacements.
+2. Count a check that never started as `NOT RUN`. Waiting in the queue or for load costs no episode.
+3. **If** a failure went away or new evidence narrows the cause → continue within the cap, and name what the next attempt must prove.
+4. **If** the same blocker recurs, the failures stop shrinking, a check cannot start because its prerequisites conflict, or a proposed fix would undo an earlier fix or an approved change:
+   - Stop automatic retries, and revert nothing.
+   - Park the issue, release its test slot and move to independent work.
+   - Send the owner one ask with the episode count, the last approved action, the new failure, the old and new expectations where a fix would undo one, and the exact scope of the next retry or the condition to resume.
+5. Keep a required check open while only a subset of it passes.
+6. Keep the history and the episode count when you replace a worker, raise its effort or change its route.
 
 ## Unsticking a worker
 
 One episode covers one failed workflow check, its effort raises, fix and return to normal. Count episodes per issue and workflow in the journal. Review `status.jsonl` for an unexpected Failure Path.
 
-1. Before any Failure Path, or another evidenced stop such as a faulty fixture, load-only timeout or exhausted fix loop, read the raw log and diff. An exhausted fix loop includes a verify, holistic or gate pause with its limit used up, a pause whose own text says another round will stop on red-on-base failures, and a group verify ending `CONCERNS` on its last allowed round (that verdict routes straight to the Failure Path). Journal the cause. At the episode cap or an owner-only action, park the issue with the log path and options.
+1. Before any Failure Path, or another evidenced stop such as a faulty fixture, load-only timeout or exhausted fix loop, read the raw log and diff. An exhausted fix loop includes a verify, holistic or gate pause with its limit used up, and a pause whose own text says another round will stop on red-on-base failures. Journal the cause. At the episode cap or an owner-only action, park the issue with the log path and options.
 2. Keep the worker model and raise effort from `medium` to `high` for the episode (§ Host tools). Follow `.bkit/prompts.md` § Orchestrators, **Raising a stuck workflow orchestrator**. Skip an unavailable raise and journal the actual setting.
 3. Give the worker the cause and a bounded manager-directed fix outside the workflow steps. A code fix needs a test seen failing first. Docs or help need none. Preserve existing test names and assertions. Direct no edit to a test bkit has recorded as red (§ Worker rules): a later tests step refuses it with exit 11. The worker writes no verdict or sign-off.
 4. Record the fix through `bkit status row --type=directed-fix` and commit it with the change. Set `by: manager` and `words` to the manager's reason. Include `episode` (first row's `at`, reused throughout), `step`, `attempt`, `why`, `commit`, `files`, `fix`, `resume`, `effortBefore`, `effortAfter`, `modelBefore`, `modelAfter` and `redTest` (or `none`). Only an owner's actual direction uses `by: owner`, their verbatim `words` and, when relayed, `via: manager`.
-5. Re-enter at the failed check and run it. For a load failure, queue until load is below 10. **If** the check stops again, raise once to `xhigh` where supported and repeat the fix and check. A further stop goes to the owner.
+5. Re-enter at the failed check and run it. **If** the check stops again, raise once to `xhigh` where supported and repeat the fix and check. A further stop goes to the owner.
 6. Restore normal effort after the check. Journal switches and verify at handoff, landing and reporting that no worker remains raised. An episode grants no owner override, higher loop cap, changed test assertion or `--by=owner` answer.
 
 ## Review and land
 
 1. Read `build-summary.md`, both `build-challenge-*.md`, the actual diff, and new deferral and friction rows. Check for unrequested guard or allow-list changes, decision or knowledge entries, oversized skill installs, vendored manifests and work outside the success criteria. Give large logs to a cheap read-only helper with one question. **If** `tests green` lists a test as `taken-over → passed` with no red recorded, require an old-versus-new evidence pair (the test failing on the pre-fix code, passing on the fix) before landing.
-2. Have a fresh landing reviewer (§ Host tools) exercise a fixed commit range with the issue's goal, non-goals and command, independent of the writer's conclusions. Review only new commits in each fix round. Use the existing worker or a cheap helper for lookups.
-3. For install, upgrade, template, prompt, rule or hook changes, run `npm pack --ignore-scripts`, install into an empty scratch folder outside the repo, run `bkit install`, `bkit upgrade` and `bkit check`, and inspect the files. Send `FAIL` or an open in-goal finding above `LOW` back to the same worker. For repeated findings on one promise, supply the invariant and a runnable fixture.
-4. Land one issue at a time. Tell the worker. Wait for active builds to finish before landing a change to a contract their running engine uses.
-5. In its worktree, run `git merge dev --no-edit`, regenerate generated files, run landing chores and tests related to changed files, and commit. For bkit use `pnpm vitest related --run {CHANGED_FILES}`. Landing chores include the build, upgrade, word-ceiling check, prose lint and graph refresh where the repo requires them.
-6. In the main checkout require `git diff --cached --quiet` and no overlap with uncommitted edits. Digest foreign staged and unstaged diffs before landing and compare afterwards. Stop on a mismatch.
-7. Run `git merge --squash feat/{FID}`. Commit with `-F` from a file outside `.git`. Include `Removes:`, issue title and URL. Check `bkit ci skip-token --ref=HEAD` returns `token: null`. Run landing chores on `dev` and, after a manual conflict resolution, the next build's gate before dispatch.
-8. Post the landing commit on the issue. For a build, run `bkit issues labels --phase=merged --write --issue={N}`, close as completed and read back `Done`. For other phases, apply the skipped close's label changes and move the board out of `In review`: a landed design to `Backlog`, a landed plan to `Ready`, unless the project records another rule. The landing comment covers the skipped close.
-9. Remove the worktree with `bkit worktrees remove` and `--branch=feat/{FID}`. **Workaround:** expect `reason: not-landed` after a local squash landing, because removal compares with `origin/dev`: journal it and never force removal. § Push removes it later; in `plan` mode list it under **Cleanup**. **If** free space nears 40 GB, give the owner paste-ready removal commands. Leave the completed workflow lock for its next run. Archive the worker, update the parent, checkpoint and compact after a build, then start eligible work.
+2. For a prompt, workflow, rule or template change, check it against `.bkit/authoring.md` and that its wording is as dense as it can be without losing meaning:
+   - **If** real new wording raises the word count → give the owner `pnpm bkit:text:ceiling update` once the edits are staged, because the ceiling counts staged text only. Never recommend trimming equal filler to stay word-neutral.
+   - **If** the wording shrinks → run `pnpm bkit:text:ceiling lower`.
+3. Have a fresh landing reviewer (§ Host tools) exercise a fixed commit range with the issue's goal, non-goals and command, independent of the writer's conclusions. Review only new commits in each fix round. Use the existing worker or a cheap helper for lookups.
+4. For install, upgrade, template, prompt, rule or hook changes, run `npm pack --ignore-scripts`, install into an empty scratch folder outside the repo, run `bkit install`, `bkit upgrade` and `bkit check`, and inspect the files. Send `FAIL` or an open in-goal finding above `LOW` back to the same worker. For repeated findings on one promise, supply the invariant and a runnable fixture.
+5. Land one issue at a time. Tell the worker. Wait for active builds to finish before landing a change to a contract their running engine uses.
+6. In its worktree, run `git merge dev --no-edit`, check its ledgers (§ Worker rules), regenerate generated files, run landing chores and tests related to changed files, and commit. For bkit use `pnpm vitest related --run {CHANGED_FILES}`. Landing chores include the build, upgrade, word-ceiling check, prose lint and graph refresh where the repo requires them.
+7. In the main checkout require `git diff --cached --quiet` and no overlap with uncommitted edits. Digest foreign staged and unstaged diffs before landing and compare afterwards. Stop on a mismatch.
+8. Run `git merge --squash feat/{FID}`. Commit with `-F` from a file outside `.git`. Include `Removes:`, issue title and URL. Check `bkit ci skip-token --ref=HEAD` returns `token: null`. Run landing chores on `dev` and, after a manual conflict resolution, the next build's gate before dispatch.
+9. Post the landing commit on the issue. For a build, run `bkit issues labels --phase=merged --write --issue={N}`, close as completed and read back `Done`. For other phases, apply the skipped close's label changes and move the board out of `In review`: a landed design to `Backlog`, a landed plan to `Ready`, unless the project records another rule. The landing comment covers the skipped close.
+10. Remove the worktree with `bkit worktrees remove` and `--branch=feat/{FID}`. **If** free space nears 40 GB, give the owner paste-ready removal commands. Leave the completed workflow lock for its next run. Archive the worker, update the parent, checkpoint and compact after a build, then start eligible work.
 
 ## Push
 
 1. In `ship` mode batch about five local landings or push at wave end. Inspect `git log origin/dev..dev`. Show any foreign range and obtain the owner's permission before pushing.
 2. Check `bkit ci skip-token --ref=HEAD`. **If** code sits under a trailing docs-only `[skip ci]` commit, add a bare `chore: trigger CI` commit.
-3. Reserve one test slot and 15–20 minutes for pre-push. Start below the load limit with no test running. Suspend landings until the hook exits.
+3. Reserve one test slot and 15–20 minutes for pre-push. Start with no test running. Suspend landings until the hook exits.
 4. Find the pushed run with `gh run list` and check its result. On red CI, use `git log {OLD}..{NEW} -- {FAILING_FILE}` to find the responsible landing and fix it next.
-5. **Workaround:** after the push, rerun `bkit worktrees remove --branch=feat/{FID}` for each worktree journalled as `not-landed`. List any that stays under **Cleanup**.
 
 ## Recovery cases
 
@@ -233,25 +278,34 @@ One episode covers one failed workflow check, its effort raises, fix and return 
 Each line routes around a bkit engine gap, like each **Workaround:** sentence elsewhere.
 
 - **If** tests pass but the summary reports `FAIL` with `Task N not done`, run the skipped verify, holistic and close steps by number. Group and holistic gates test changed files. Check JUnit timestamps and account for `bkit:gate:changed` omitting `bkit:slop:delta`.
+- **If** `steps finish --green` returns `PASS` but leaves a task unticked, report the unticked task and the next supported step. Delete no required code to satisfy a path check.
 - For a local-only base, use `SLOP_BASE_REF=dev` and `bkit branches sync --merge --target=refs/heads/dev`. Remove reintroduced harvested friction rows and a duplicate roadmap refresh line before committing.
 - After a failed design, give the plan worker the path to `design-v3-organised.md` and batch the design's open issues for one owner answer.
 - **If** rebase loses `parentSha`, `GROUP_BASE` or a passing gate SHA, use its `git patch-id --stable` equivalent or `git merge-base dev HEAD` for `--changed-since` or `--base`.
 - After a passing group gate, `bkit status resume` names `build-plan-verify` for the finished group, which starts a needless verify round. Send the worker to Step 7 for the next group instead. A tests brief that marks a task with no planned tests `done` is wrong: its code step still runs in Step 7.
-- A deleted file with a short common name (`config.ts`, `user.ts`) widens a group gate's scope to most of the repo. A gate killed at `LOCAL_STACK_LOCK_HOLD_S` with no verdict, or exiting 1 with `failures: null`, repeats on every rerun. Do not rerun it. Run the changed files' own tests and lint, journal the result and take the `TEST EXCEPTION` to the owner with that evidence.
-- `references not checked — git grep exited SIGTERM` in `tests green` is a killed search, not a real reference. Have the worker search by hand outside `docs/plans/`, journal the result and treat the gap as an unstick.
-- A gap or decision row naming a deleted path can stay flagged after a same-key correcting row, because `tests green` reads every ledger line. Treat it as an unstick; never edit the ledger row in place or compact a shared ledger mid-build.
+- **If** `bkit context brief --tests-only` returns no tests and `bkit tasks takeover --pending` returns `null` for an unticked task, stop repeating the brief and apply § Convergence check: only a refused code edit creates a takeover.
 
 ## Reports and finish
 
-1. Keep one live parent status comment. Edit it at each worker start, stop and landing. Include landed SHAs, active work with each worker's latest `Progress:` line word for word next to your plain-English note, owner asks, manager decisions with deciding step or goal, each issue's assumed acceptances before landing, and out-of-goal findings. For a stop, give the step, cause and restart condition.
-2. At wave end run `bkit-utility-update-documentation`, `bkit-utility-update-deferrals` and `bkit-utility-update-decisions`. Sweep doc sources the documentation agent skips (bkit: `.bkit/core/.bkit/*.md`). Run landing chores. In `ship` mode push and check CI. Post the wave report on the parent.
-3. Report at wave end, when the owner is needed or on request. Give verified issue titles and links. Use short paragraphs for the owner and exact commands, paths and values. For an owner-only command give one paste-ready line with absolute paths and `cd` and `&&` where needed. Check it on a preview copy when possible and say what it changes.
+1. Name every issue in every owner message as a link with its ID and full title, followed by one plain line on what it covers, even when it came up earlier.
+2. Keep one live parent status comment. Edit it at each worker start, stop and landing. Include landed SHAs, active work with each worker's latest `Progress:` line word for word on its own line above your plain-English note, owner asks, manager decisions with deciding step or goal, each issue's assumed acceptances before landing, and out-of-goal findings. For a stop, give the step, cause and restart condition. Give a worker's time as queue, load wait, startup and test time separately.
+3. At wave end run `bkit-utility-update-documentation`, `bkit-utility-update-deferrals` and `bkit-utility-update-decisions`. Sweep doc sources the documentation agent skips (bkit: `.bkit/core/.bkit/*.md`). Run landing chores. In `ship` mode push and check CI. Post the wave report on the parent.
+4. Report at wave end, when the owner is needed or on request. Give verified issue titles and links. Use short paragraphs for the owner and exact commands, paths and values. For an owner-only command give one paste-ready line with absolute paths and `cd` and `&&` where needed. Check it on a preview copy when possible and say what it changes.
 
 **Output format:** Give each owner report in this order. Use `None` for an empty section.
 
 1. **Open for you:** List each outstanding action, where to take it and what it unblocks.
 2. **Landed:** Give each issue and commit.
-3. **Workers:** Name each worker's phase, its latest `Progress:` line word for word, and its next action or blocker. **Workaround:** never rebuild a missing line; write `no progress line`.
+3. **Workers:** One entry per worker, with the `Progress:` line on its own line between blank lines. **Workaround:** never rebuild a missing line; write `no progress line`.
+
+   ```markdown
+   - `{worker}` ({issue link and title}, `/bkit-{workflow}`)
+
+     `Progress: ██████░░░░ 64% · Step 8/16 Plan Verify · Group 3 of 3`
+
+     [Plain-English note, next action or blocker.]
+   ```
+
 4. **Decisions:** List assumed answers, their deciding steps and any product change.
 5. **Filed:** Link new issues.
 6. **Forecast:** Update the three dated delivery forecasts.
