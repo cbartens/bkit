@@ -133,7 +133,7 @@ Only Tasks and Bugs, the leaf roles, take a size. Leave Area, Feature, Audit and
 
 ### Readiness and Phase
 
-When `Project Rules` links the local guide `How to organise work in the tracker`, it governs roles and readiness. That guide exempts standing `area`, `audit` and `manage` records and the guide record itself from `next:*` readiness labels. Every other issue without a workflow label keeps one `next:*` label, and `next:build` is the default for a change with `Tasks` or settled single-PR work that meets no `/bkit-plan` trigger.
+When `Project Rules` links the local guide `How to organise work in the tracker`, it governs roles and readiness. That guide exempts standing `area`, `audit` and `manage` records and the guide record itself from `next:*` readiness labels. A parent whose remaining work is all in sub-issues takes none either; each open sub-issue carries its own. Every other issue without a workflow label keeps one `next:*` label, and `next:build` is the default for a change with `Tasks` or settled single-PR work that meets no `/bkit-plan` trigger.
 
 Judge a Feature's phase on feature-wide evidence: its open and closed children, plan and milestone. Child-only evidence, such as one child's artifact, never changes the whole Feature.
 

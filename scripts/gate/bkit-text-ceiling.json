@@ -1,7 +1,7 @@
 {
   "prompts": {
-    "ceiling": 84952,
-    "reason": "1237: shared findings engine challenge prompts and build workflow validation"
+    "ceiling": 84970,
+    "reason": "Parent issues whose work is all in sub-issues take no next label (owner, 2026-12-17)"
   },
   "workflows": {
     "ceiling": 57183,

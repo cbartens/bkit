@@ -1082,10 +1082,11 @@ Clause section lines:
   - applies: `bkit-utility-update-tracker`
 
 ```text
-**Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
+**Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents and parents whose remaining work is all in sub-issues are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
 ```
 
 ```retired
+**Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
 **Tracker next labels:** An issue waiting for a next workflow MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` queue labels, including alongside a completed workflow label. Active workflows and merged issues without `bkit:failed` carry none; close and failure transitions follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
 **Tracker next labels:** An issue waiting for a next workflow MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` queue labels, including alongside a completed workflow label. Active workflows and merged issues carry none; close and failure transitions follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
 **Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
@@ -12734,7 +12735,7 @@ Jira has no label list to check: it creates labels on first use.
 For each issue, build target values from the sources in the order listed. The first source holding a value wins:
 [tracker-issue-settings] **Title:** **If** it is over 70 characters → shorten it to 70 or fewer, keeping the subject, the change, and every identifier, and dropping filler.
 **Labels:**
-[tracker-next-labels] **If** the record is standing (`area|audit|manage|guide`) or `bkit:merged` without `bkit:failed` → remove every `next:*`.
+[tracker-next-labels] **If** the record is standing (`area|audit|manage|guide`), a parent whose remaining work is all in sub-issues, or `bkit:merged` without `bkit:failed` → remove every `next:*`.
 Preserve `bkit:*` and reviewed queues.
 **Else if** active (`PROGRESS_STATE`) without `bkit:failed` → remove every `next:*`.
 **Else if** `bkit:failed` is present → keep `next:*`, and add `next:debug` (replacing other `next:*` labels) only for a recorded `/bkit-debug` target.
