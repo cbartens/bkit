@@ -94,12 +94,12 @@ Not scanned; run the rollup with `--reachability`.
 <!-- prettier-ignore -->
 | File | Evaluates at import | Downstream files | of which tests |
 | --- | --- | --- | --- |
-| `.bkit/core/engine/shared/text.ts` | `Symbol` | 252 | 156 |
-| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 229 | 143 |
-| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 229 | 143 |
-| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 229 | 143 |
-| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 229 | 143 |
-| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 229 | 143 |
+| `.bkit/core/engine/shared/text.ts` | `Symbol` | 253 | 157 |
+| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 230 | 144 |
+| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 230 | 144 |
+| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 230 | 144 |
+| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 230 | 144 |
+| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 230 | 144 |
 
 1 further file nothing imports, though an entrypoint is supposed to do work when it loads. In the JSON report only.
 
