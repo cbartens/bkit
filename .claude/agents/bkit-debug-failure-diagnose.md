@@ -78,7 +78,7 @@ autoCompactWindow: 300000
      - **If** the plan or problem is wrong, **or** the root cause is upstream → write `BLOCKED — {reason}` in `Recommended Remediation` and set `Verdict` = `FAIL`.
    - For every other failure → run a targeted diagnosis.
    - **If** no failure is repeated → set `Prior Attempts Reviewed` to `None`.
-   - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`. Its `by` = `owner` answers and the file's `Owner:` lines override the default approach in this diagnosis.
+   - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`. Its `by` = `owner|manager` answers and the file's `Owner:` lines override the default approach in this diagnosis.
 6. Read the historical gotchas:
    - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine folds, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief` instead of reading the file, follow `nextCursor` until null, and route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report.
    - Match candidate rows from `summary` by symptom, error class or workflow step, then open each candidate in full with `bkit ledgers query --ledger=knowledge --key=<key>`.

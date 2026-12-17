@@ -112,6 +112,26 @@ As the repository owner running `/bkit-manage` across multiple issues, I want ev
 | Shared rule/clause sync, `universalWorkflowSentences`, `Auto-apply` fallback branches, `Fix code not gates` / `gate-opt-out-forbidden` carriers, managed-block parity, shipped-doc reference cleanliness, question-option format, agent wording, and word-ceiling unit audits pass (`instructions.test.ts`, `instructions-sources.test.ts`, `instructions-coverage.test.ts`, `rules-sync.test.ts`, `agent-text-ceiling.test.ts`, `shipped-docs-refs.test.ts`, `question-option-format.test.ts`, `agent-wording.test.ts`) | Unit | `.bkit/core/engine/tools/instructions.test.ts` | 2 |
 | Exact `0` workflow word delta (`56196 → 56196`), exact `0` net prompt word delta (`84055 → 84055`) with `scripts/gate/bkit-text-ceiling.json` untouched, `pnpm format:tables:check`, and `pnpm bkit:lint:prose` pass | Static | `scripts/gate/bkit-text-ceiling.mjs` | 2 |
 | Rendered five host mirrors (`.claude/`, `.cursor/`, `.codex/`, `.opencode/`, `.agents/plugins/bkit/`), `.agents/rules.md`, `.bkit/workflows.md`, and `.bkit/version` stay in sync with zero drift under `node dist/cli.js check` and `core.integration.test.ts` | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 2 |
+| rejects unclassified PAUSE_QUESTION, Q1 heading, per-workflow owner-pause, and prose reason waits | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 5 |
+| rejects Group 4 manager attribution, empty cells, and missing or misclassified prompt rows | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 6 |
+| Group 4 prompt surface scan covers bkit-build-plan-convert TEST EXCEPTION and Sensitive-file changes | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 7 |
+| Group 4 non-delegation audit catches delegation on secondary prompt lines, plan-convert sensitive-file gates, and Group 4 workflow pauses | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 8 |
+| workflow pause extractor rejects unclassified PAUSE_QUESTION, Q1, Action needed, and reordered owner-pause sites reusing reason=decision | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 9 |
+| authority table completeness check rejects deletion of Group 4 prompt rows including prompt:sensitive-file-fix-now | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 10 |
+| validateAuthorityTable rejects prose-header leaks, backticked issue refs, non-1153 ledger keys, and mid-cell bare Recommended: none | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 11 |
+| parseAuthorityTable and splitEscapedPipeRow handle fenced blocks, missing separators, missing closing pipes, and escaped backslashes | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 12 |
+| authority section enforces fail-closed unclassified default, Group 4 precedence over Group 2 and Group 3, and full Sensitive files scope | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 13 |
+| canonical table defines unique Point keys, valid Group 1-4 values, and consumer-clean prose | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 14 |
+| every ASK_POINTS entry and workflow wait maps to a classified row | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 14 |
+| Group 4 workflow and prompt surface collectors catch delegation in Confirm Assumed Items body, build Sensitive files gap and hard-blocker-accept, debug Sensitive file body, post-summary owner answers, and weakened prompt TEST EXCEPTION lines | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 15 |
+| validateAuthorityTable rejects swapping an unpinned Group 4 rule such as rule:production-merge with a Group 1 rule | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 16 |
+| Group 4 workflow scan catches manager delegation in Confirm Assumed Items, build sensitive-file and accept bodies, debug sensitive approval, and hyphenated managed-run wording | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 17 |
+| validateAuthorityTable rejects swapping Group 4 owner-only security rules out of Group 4 | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 18 |
+| findUnclassifiedWorkflowPauses rejects plain or digit-bearing PAUSE_QUESTION values and quoted, space-separated, or line-continued owner-pause commands | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 19 |
+| validateAuthorityTable rejects leaks in post-table prose and fenced blocks under Managed-run ask-point authority | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 20 |
+| parseAuthorityTable rejects separator column-count mismatches and ignores single-line inline triple-backtick spans | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 21 |
+| findUnclassifiedWorkflowPauses rejects quoted owner-pause reasons, Q{n} headings, digit-bearing PAUSE_QUESTION, combined prose waits, and prose-word collisions | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 22 |
+| validateAuthorityTable rejects consumer-unclean leaks in post-table prose, fenced blocks, and repo-qualified issue references | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 23 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -460,7 +480,7 @@ Integration shape (advisory only): all four tasks fit in one task group (`4` tas
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add the canonical managed-run ask-point authority inventory to `.bkit/core/.bkit/workflows.md` and create `ask-point-authority.test.ts`
+- [x] **TASK 1:** Add the canonical managed-run ask-point authority inventory to `.bkit/core/.bkit/workflows.md` and create `ask-point-authority.test.ts`
   - **CREATE:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`: Vitest markdown-invariant parity audit reusing `catalogSection`, `parseRuleEntries`, and `ruleBullets` from `.bkit/core/engine/tools/instructions-sources.ts`, `ASK_POINTS` from `.bkit/core/engine/shared/settings.ts`, a `tableRowsUnder`-style escaped-pipe parser preserving literal `—` and `\|` with exact heading/line diagnostics, and an inline `PRE_STATUS_WAIT` literal verified against `owner-wait-rows.test.ts`, enforcing all six authority invariants (exempting synthetic `rule:project-rules-confirm` from `parseRuleEntries` lookup; reading Group 4 rows from rendered `.bkit/workflows.md` for Task 2's negative check and permitting `build orchestrator after the owner approves it` in the `TEST EXCEPTION` prompt clause) and structured CI failure payloads. Note on test-first locking: `@bkit-build-plan-tests` writes and formats the complete file (all six planned tests and helpers) before `bkit tests red` locks it; `@bkit-build-plan-tasks` must not touch or run `prettier --write` over `ask-point-authority.test.ts`, turning Tasks 1-2 green solely through `.bkit/core/.bkit/workflows.md`, `.bkit/core/.agents/rules.md`, `.bkit/instructions.md`, `instructions:sync`, and `bkit upgrade`
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: add a brief cross-reference at line 1027 (`Fixer reads the answer`) pointing to `§ Managed-run ask-point authority` for managed-run manager answers, and add `#### Managed-run ask-point authority` immediately after `#### Ask points` with the current-state four-group (`1-4`) schema header, runtime authority resolution flow, strict active-run boundary (`<git-common>/bkit-outbox/manage/*/active` and a session dispatched for a child FID registered under `<git-common>/bkit-outbox/manage/{PARENT_FID}/active`), and the complete 43-row `<!-- prettier-ignore -->` six-column table (`8` Group 1, `17` Group 2, `1` Group 3, `17` Group 4) specified in `Architecture & Component Changes` (`Point | Location | Current Wording / Trigger | Group | Managed-Run Attribution | Why`), incorporating owner-settled Q1=A (`rule:commit-only-your-files` and `workflow:debug.foreign-path` in Group 2), Q2=A (`workflow:startup.pre-status` in Group 2), generic fail-closed consumer `rule:project-rules-confirm` in Group 4, and current-state consumer-clean prose per `.bkit/core/.bkit/authoring.md` (zero `#NNNN` issue IDs, zero ledger keys, zero consumer names, zero bkit-repo-only rules or scripts, zero unimplemented roadmap prose, zero non-starter `docs/*.md §` headings, zero bare `Recommended: none` tails, zero `;` chaining, zero en-dash ranges, and zero `agent-wording.test.ts` banned phrases)
   - **READ:** `docs/plans/202612/1153-may-answer-each-design.md`: audited 43-row authority baseline and design contracts
@@ -490,7 +510,7 @@ Integration shape (advisory only): all four tasks fit in one task group (`4` tas
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Update Group 2 and Group 3 rules and paired prompt clauses word-neutrally and sync all five host mirrors
+- [x] **TASK 2:** Update Group 2 and Group 3 rules and paired prompt clauses word-neutrally and sync all five host mirrors
   - **UPDATE:** `.bkit/core/.agents/rules.md`: apply the exact `.bkit/core/.bkit/authoring.md`-compliant sentences from `Architecture & Component Changes` ONLY to the five Group 2/3 rules — `Tracker issue creation` (Group 3, line 85, `<git-common>/bkit-outbox/manage/*/active`, bound child FID, run-start `manage-permission` grant), `Commit only your files` (Group 2 per owner Q1=A, line 101, `<git-common>/bkit-outbox/manage/*/active`, bound child FID, no `universalWorkflowSentences` match), `Fix code not gates` (Group 2, line 125, exact `31 → 31` word replacement preserving spaced `per-file / per-rule` and no `;` chaining: `Warranted config changes are ONLY targeted per-file / per-rule opt-outs, confirmed at a decision pause by the owner or, in an active managed run, the manager. Every other route is refused.`), `Decide or ask` (Group 2, line 165, `<git-common>/bkit-outbox/manage/*/active`, bound registered child FID, cites `.bkit/workflows.md` § Managed-run ask-point authority, `by: manager` with `step` and `goal`, `via: manager` on directed status rows, Group 4 stays owner-only, no paired em-dashes or `;` chaining), and `Auto-apply` (Group 2, line 166, `<git-common>/bkit-outbox/manage/*/active`, bound registered child FID, cites `.bkit/workflows.md` § Managed-run ask-point authority, routes Group 2 stops under `Decide or ask` and escalates Group 4 stops to the owner, preserving both fallback branches); leave Group 1 rules, Group 4 rules, and `.bkit/core/workflows/*.md` untouched
   - **UPDATE:** `.bkit/instructions.md`: add `- refs:` entry ``- `.bkit/workflows.md` § Managed-run ask-point authority`` to `### decide-or-ask` and `### auto-apply`; update `### gate-opt-out-forbidden` (``by `owner` `` → ``by `owner|manager` ``, `; refuse` → `. Refuse`, `; downgrades` → `. Downgrades`, exact `42 → 42` words, `0` net words, moving prior text into `retired`); hand-edit `## Local Instructions` → `#### bkit-build-plan-tests` at line `11607` with the exact same `### gate-opt-out-forbidden` sentence (because `refreshLocal` at `instructions.ts:1701-1708` skips line `90`); update slotted `### decision-record-owner-words` (``its `by` = `owner` answers`` → ``its `by` = `owner|manager` answers``, exact `30 → 30` words, `0` net words, moving prior text into `retired`); then run `pnpm tsx .bkit/core/engine/cli.ts upgrade`, dry-run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`, `pnpm instructions:sync` (checking for duplicate `retired` entries per `instructions-sync-retires-current-wording-and-duplicates`), final `pnpm tsx .bkit/core/engine/cli.ts upgrade`, and final dry-run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: updated via `pnpm instructions:sync` (`Fix code not gates` and `### gate-opt-out-forbidden`, exact `0` net word delta)
@@ -523,7 +543,7 @@ Integration shape (advisory only): all four tasks fit in one task group (`4` tas
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Register `ask-point-authority.test.ts` in `docs/testing.md`
+- [x] **TASK 3:** Register `ask-point-authority.test.ts` in `docs/testing.md`
   - **UPDATE:** `docs/testing.md`: add one row for `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` (`Unit (markdown-invariant)`) directly beside `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts`
   - **READ:** `docs/testing.md`: existing workflow markdown-invariant audit table at line 805
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Docs formatting and compact table rules
@@ -535,7 +555,7 @@ Integration shape (advisory only): all four tasks fit in one task group (`4` tas
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Reconcile `docs/plans/202611/260-milestone-orchestrator-autonomous-design.md` across all twenty-four affected sites
+- [x] **TASK 4:** Reconcile `docs/plans/202611/260-milestone-orchestrator-autonomous-design.md` across all twenty-four affected sites
   - **UPDATE:** `docs/plans/202611/260-milestone-orchestrator-autonomous-design.md`: update all 24 affected sites — the 14 original sections (`## Data Model` lines 191/194, `### Flow: a worker asks` line 328, `### Ask points by workflow (D34)`, `D5`, `D23`, `D34`, `D47`, `### WS-5`, `### WS-10` line 861, `### WS-13` line 922, `### WS-14`, `### Run lifecycle`, `## Risks & Open Questions`, and `### Observability (D30)`) plus the 10 additional stale attribution, `--answer`/`--deviation`, and ceiling-command sites (`Key Edge Cases` line 55, `Reuse & Prior Art` `Third answerer` line 89, `Verbs against the 14 steps` row 7 line 245 and row 12 line 250, `D12` line 471, `D37` line 496, `Risks & Open Questions` `How the manager answers a worker's pause` line 559, `### WS-7` line 795, `### WS-10` line 863, and `### WS-16` line 962) — to cite `.bkit/workflows.md` § Managed-run ask-point authority, replace stale `manage-answer` / `manage-assumption`, inline `Accept (assumed) — by the manager: {reason}` / `open-decision.ts`, `manage record --answer --by=manager`, stale `--answer` / `--deviation` flags, and nonexistent `bkit:text:ceiling raise` (replacing with owner-only `bkit:text:ceiling update`) with live `#1193` fields (`owner-answer.by`, `DIRECTED_ROW_TYPES` `by` / `via` / `words`, `DecisionAnswerRow` `step` / `goal`, reserved `manage-*`) vs explicitly labelled planned WS-5/WS-11 additions (`decisions apply --by=manager`, `via` / `words` validation, `manage-permission`, `#1180` `step` + `goal`), document `#1164`'s future seventh `One-time pass` column (`pass|manual|hard-deny`), reflect settled Q1=A/Q2=A and Group 4 boundaries, record the WS-14 Q2=A retrospective attribution and orphan `{SESSION_DIR}/owner-answer.md` handoff, record the WS-5/WS-14 observability reader handoffs (`ledgers/status.ts`, `summary.ts`, `bkit-harvest.mjs`, `commands/workflow/status.ts`, `docs/observability.md`), and note the pre-WS-7 stale-`active` operator recovery for `guardrails-tiers.js`
   - **READ:** `docs/plans/202612/1153-may-answer-each-design.md`: audited `#260` reconciliation requirements and Q1/Q2 boundaries
   - **READ:** `DIRECTED_ROW_TYPES` in `.bkit/core/engine/ledgers/status.ts`: live `#1193` directed row types, `by` / `via` values, and reserved prefixes
@@ -550,6 +570,201 @@ Integration shape (advisory only): all four tasks fit in one task group (`4` tas
 <!-- bkit:task 4 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 5 start -->
+
+- [x] **TASK 5:** Adding an unclassified `PAUSE_QUESTION`, `**Q1 — ...:**` prompt, per-workflow `owner-pause`, or prose `reason=` wait passes the workflow authority audit silently
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:503` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` defines a workflow-pause scanner helper `findUnclassifiedWorkflowPauses(workflows, rows)` called by the live workflow test that derives every `` `PAUSE_QUESTION` = `([A-Z_]+)` `` value, every `**Q\d+ — ([^:*]+):**` prompt heading, and every `(workflow, reason)` pause pair (matching CLI flags in any order plus prose `reason=([\w-]+)` on wait lines) from `.bkit/core/workflows/*.md` and returns structured `AuthorityDiagnostic` entries for any site missing a classified table row (including per-workflow `owner-pause` additions such as `bkit-plan.md` using `reason=decision`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `rejects unclassified PAUSE_QUESTION, Q1 heading, per-workflow owner-pause, and prose reason waits` fails on `findUnclassifiedWorkflowPauses` being absent and the live scanner ignoring synthetic unclassified `PAUSE_QUESTION = ESCALATE_CAP` in `bkit-build.md`, `**Q1 — New gate:**` reusing `reason=decision` in `bkit-debug.md`, `owner-pause --field=reason=decision` in `bkit-plan.md`, and a prose `reason=new-wait` pause
+
+<!-- bkit:task 5 end -->
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Deleting or swapping Group 4 `prompt:*` rows or writing `by: manager` attribution on a Group 4 row in `.bkit/core/.bkit/workflows.md` passes CI silently
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:415` · **Round:** 1
+  - **DONE WHEN:** `validateAuthorityTable` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` rejects empty required cells (`Location`, `Current Wording / Trigger`, `Managed-Run Attribution`, `Why`), requires `—` attribution on Group `1` rows and exact `` `owner` `` attribution on Group `4` rows, and the test suite pins the exact Group `4` row count (`23`) plus explicit `byPoint` group assertions for every `prompt:*` row (`prompt:gate-opt-out-forbidden` and `prompt:decision-answers-override` in Group `2`; `prompt:plan-confirmation-boxes`, `prompt:owner-decision-immutability`, `prompt:sensitive-file-blocked`, and `prompt:sensitive-file-fix-now` in Group `4`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `rejects Group 4 manager attribution, empty cells, and missing or misclassified prompt rows` fails on `validateAuthorityTable` returning no diagnostics for a synthetic Group `4` row with `` `owner-answer` with `by: manager` `` attribution or an empty `Why` cell, and on `hasSensitiveFilePromptRow` still returning `true` when `prompt:sensitive-file-fix-now` is moved to Group `2`
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Manager delegation added to `.bkit/core/prompts/bkit-build-plan-convert.md` (`TEST EXCEPTION` or `Sensitive-file changes`) bypasses the Group 4 prompt non-delegation check
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:671` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` defines a helper `collectGroup4PromptSurfaces(promptFiles)` that derives every `.bkit/core/prompts/*.md` carrier of `- **TEST EXCEPTION:**`, `Sensitive-file changes` owner-confirmation gating, `human-confirmation` checkboxes, `decided.by` `owner` immutability, `Sensitive files:` `BLOCKED` clauses, and `Proceed only when bkit decisions answers` clauses — including `.bkit/core/prompts/bkit-build-plan-convert.md` and any future carrier — and runs `findGroup4DelegationViolations` over all derived surfaces
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 prompt surface scan covers bkit-build-plan-convert TEST EXCEPTION and Sensitive-file changes` fails on `collectGroup4PromptSurfaces` being absent and manager-delegation edits in `bkit-build-plan-convert.md` (`- **TEST EXCEPTION:**` or `- **Sensitive-file changes:**`) escaping Group 4 delegation checks
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Manager delegation added to `bkit-build-plan-convert.md` (`Sensitive-file changes` injection gate), `bkit-debug-failure-diagnose.md`, remediation/task `TEST EXCEPTION` lines, Group 4 workflow pauses, or any non-first matching prompt line bypasses the Group 4 non-delegation audit
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:671` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/.bkit/workflows.md` (and rendered `.bkit/workflows.md` via `bkit upgrade`) covers `bkit-build-plan-convert.md` (`Sensitive-file changes` untrusted-input gate) and `bkit-debug-failure-diagnose.md` (`sensitive file` reporting) under Group 4 sensitive-file prompt coverage, and `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` collects every matching line with `.filter(...)` (never first-match `.find(...)`) across all Group 4 prompt surfaces (including `bkit-build-plan-convert.md:34,72`, `bkit-debug-failure-diagnose.md:115`, `bkit-build-plan-gaps-remediate.md:98`, and `bkit-build-plan-tasks.md:110`) plus all Group 4 workflow pause clauses in `.bkit/core/workflows/*.md` (`bkit-ship.md` `Confirm Assumed Items`, `bkit-build.md` `Sensitive files` / `UNPROVEN` / `CHECK_HARM` / `UNSETTLED`, `bkit-debug.md` `Q1 — Sensitive file`, and `bkit-design.md` / `bkit-plan.md` `answered by owner:`), passing them through `findGroup4DelegationViolations` with synthetic negative controls proving delegation on a secondary prompt line, `bkit-build-plan-convert.md`, and a Group 4 workflow clause fails CI (cross-checked against `docs/security.md` § Untrusted Content & Prompt Injection and § Trust boundaries)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 non-delegation audit catches delegation on secondary prompt lines, plan-convert sensitive-file gates, and Group 4 workflow pauses` fails on the current first-match `.find(...)` scan and omitted `bkit-build-plan-convert.md`, `bkit-debug-failure-diagnose.md`, `bkit-build-plan-gaps-remediate.md` `TEST EXCEPTION`, and Group 4 workflow-pause checks
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** A new owner-only workflow pause reusing `--field=reason=decision` (new `PAUSE_QUESTION`, `Q1`, or `Action needed` gate) or reordered `owner-pause` flags silently passes `ask-point-authority.test.ts` unclassified and risks Group 2 manager auto-answering
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:516` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` extracts every `PAUSE_QUESTION` assignment, every `**Q1 — ...:**` heading, every `**Action needed — ...:**` heading, and every `--type=owner-pause` `--field=reason=` token regardless of flag order across `.bkit/core/workflows/*.md`, verifies each extracted pause maps to a classified row in `.bkit/core/.bkit/workflows.md` (emitting structured diagnostics naming file, extracted pause, violated invariant, and recovery action on any unclassified pause), and red-proofs an unclassified `PAUSE_QUESTION`, `**Q1 — ...:**` reusing `reason=decision`, and reordered `owner-pause` flags (cross-checked against `docs/security.md` § Trust boundaries)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `workflow pause extractor rejects unclassified PAUSE_QUESTION, Q1, Action needed, and reordered owner-pause sites reusing reason=decision` fails on the current fixed-flag-order `observedReasons` regex and hardcoded `.toContain` checks that allow unclassified `reason=decision` pauses to pass CI
+
+<!-- bkit:task 9 end -->
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** Deleting `prompt:sensitive-file-fix-now`, `prompt:plan-confirmation-boxes`, and `prompt:owner-decision-immutability` from the canonical authority table silently passes `ask-point-authority.test.ts` because Group 4 count allows `>= 20` on 23 rows and `hasSensitiveFilePromptRow` uses `.some(...)`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:415` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` asserts the exact Group 4 row count (`23`, matching all Group 4 rows) and exact `group === "4"` presence of every required stable `Point` key (`workflow:build.sensitive-file`, `workflow:build.check-harm`, `workflow:build.unsettled`, `prompt:plan-confirmation-boxes`, `prompt:owner-decision-immutability`, `prompt:sensitive-file-blocked`, and `prompt:sensitive-file-fix-now` — plus any added `bkit-build-plan-convert.md` row), replacing loose `.some(...)` substring predicates and proving via a synthetic negative control that deleting `prompt:sensitive-file-fix-now`, `prompt:plan-confirmation-boxes`, or `prompt:owner-decision-immutability` fails CI with structured diagnostics
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `authority table completeness check rejects deletion of Group 4 prompt rows including prompt:sensitive-file-fix-now` fails on the current `byGroup["4"].length >= 20` slack and `.some(...)` `hasSensitiveFilePromptRow` check that pass when those three Group 4 rows are removed
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Prose-header leaks, backticked `#NNNN` issue IDs, non-`1153` ledger keys, and non-EOL `Recommended: none` phrases bypass `validateAuthorityTable` in shipped `.bkit/core/.bkit/workflows.md`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:43` · **Round:** 1
+  - **DONE WHEN:** `validateAuthorityTable` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` scans both the unfenced prose header under `#### Managed-run ask-point authority` and every table cell, `ISSUE_REF_RE` rejects backticked `#NN+` issue IDs (`/(^|[^A-Za-z0-9{])#[0-9]{2,}/`), `INTERNAL_LEDGER_KEY_RE` catches general numeric-prefixed ledger keys (`/\b[0-9]{2,}-[a-z][a-z0-9-]*\b/`), and `BARE_RECOMMENDED_NONE_RE` flags any `Recommended: none` not followed by `—` (`/\bRecommended:\s*none(?!\s+—\s)/`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `validateAuthorityTable rejects prose-header leaks, backticked issue refs, non-1153 ledger keys, and mid-cell bare Recommended: none` fails on `validateAuthorityTable` returning `[]` when the prose header leaks `bkit:text:ceiling` or `#1164` and table cells contain `` `#1164` ``, `1180-word-neutral-instruction-budget`, and `Recommended: none.`
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `parseAuthorityTable` and `splitEscapedPipeRow` miscompute line numbers after fenced duplicate headings, parse fenced pipe blocks as rows, swallow missing separator rows or closing pipes, and merge cells on `\\|`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:120` · **Round:** 1
+  - **DONE WHEN:** `parseAuthorityTable` tracks fenced blocks when locating the heading and scanning the section, requires a valid `| --- |` separator row immediately after the header row, stops at the end of the canonical table (or reports a second table), rejects table rows missing a closing unescaped `|`, and `splitEscapedPipeRow` handles an even number of trailing backslashes (`\\|`) as an escaped backslash followed by a column delimiter rather than an escaped pipe
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `parseAuthorityTable and splitEscapedPipeRow handle fenced blocks, missing separators, missing closing pipes, and escaped backslashes` fails on shifted `row.line` after a fenced duplicate heading, fenced pipe lines parsed as table rows, missing separator row or missing closing pipe yielding zero diagnostics, and `splitEscapedPipeRow` merging cells on an escaped backslash before a column pipe instead of returning 3 cells
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Canonical authority resolution omits fail-closed (`unclassified` to Group 4) and Group 4 precedence over Group 2/3 while `rule:sensitive-files` omits build/check configs and the fail-closed default, letting a manager misclassify a sensitive gate-config opt-out or unclassified pause as Group 2
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/.bkit/workflows.md:1084` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/.bkit/workflows.md` § `Managed-run ask-point authority` (and mirrored `.bkit/workflows.md` after `bkit upgrade`) states under `Active-run boundary and resolution` that any unclassified point fails closed to Group `4` (owner only) and that Group `4` always overrides Group `2` or Group `3` when an action intersects both (including a `Fix code not gates` opt-out editing a sensitive file), updates the `rule:sensitive-files` row trigger to include files changing how the project is checked or built plus the fail-closed default (`if unsure, treat the file as sensitive`) matching `.bkit/core/.agents/rules.md:54`, and `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` asserts those invariants on the rendered mirror (keeping exact `0` net word delta on prompts and workflows)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `authority section enforces fail-closed unclassified default, Group 4 precedence over Group 2 and Group 3, and full Sensitive files scope` fails on missing fail-closed and Group 4 precedence rules and missing `checked`, `built`, and fail-closed wording in `.bkit/core/.bkit/workflows.md:1079-1119`
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** Take over two Group 1 tests in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` to replace the loose `byGroup["4"].length >= 20` check and `hasGroup4Row` `.some(...)` regex substring checks with exact `EXPECTED_GROUP4_COUNT` (`23`) and exact `byPoint` lookups
+  - **DONE WHEN:** In `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`, `canonical table defines unique Point keys, valid Group 1-4 values, and consumer-clean prose` asserts `expect(byGroup["4"]).toHaveLength(EXPECTED_GROUP4_COUNT)` instead of `toBeGreaterThanOrEqual(20)`, and `every ASK_POINTS entry and workflow wait maps to a classified row` asserts `byPoint.get("workflow:build.check-harm")?.group === "4"` and `byPoint.get("workflow:build.unsettled")?.group === "4"` instead of loose `hasGroup4Row` `.some(...)` regex substring checks
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `canonical table defines unique Point keys, valid Group 1-4 values, and consumer-clean prose` fails on loose `byGroup["4"].length >= 20` check instead of exact `EXPECTED_GROUP4_COUNT` (`23`)
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `every ASK_POINTS entry and workflow wait maps to a classified row` fails on loose `hasGroup4Row` `.some(...)` regex substring checks for `CHECK_HARM` and `UNSETTLED` instead of exact `byPoint` key lookups
+
+<!-- bkit:task 14 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** Delegating Group 4 owner-only workflow instructions in `bkit-ship.md` (`Confirm Assumed Items` body/`--by=owner`), `bkit-build.md` (`Sensitive files` gap, `hard-blocker-accept`, `Accept` by owner, `TEST EXCEPTION`), `bkit-debug.md` (`Q1 — Sensitive file` approval/routing body), `bkit-design.md`/`bkit-plan.md` (`Open Questions` owner answers), or a weakened prompt `TEST EXCEPTION` line bypasses `collectGroup4WorkflowSurfaces` / `collectGroup4PromptSurfaces`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:906` · **Round:** 2
+  - **DONE WHEN:** `collectGroup4WorkflowSurfaces` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` scans the full `## 🤖 Confirm Assumed Items` section of `bkit-ship.md` (including `Ask the owner`, `Owner only:`, and `decisions apply --by=owner`), all Group 4 lines of `bkit-build.md` (`Sensitive files` gaps and items including `not named in the plan`, `workflow:build.hard-blocker-accept` / `**Accept** by the owner` / `accepted by owner` / `--by=owner`, `TEST EXCEPTION` authoring, and `UNPROVEN` / `CHECK_HARM` / `UNSETTLED` clauses), the full Step 6 sub-step 5 and Step 8 sub-step 2 `Sensitive file` approval blocks of `bkit-debug.md`, and the full post-summary sub-step 8 `Open Questions` owner-answers blocks of `bkit-design.md` and `bkit-plan.md`; and `collectGroup4PromptSurfaces` collects every prompt line containing `TEST EXCEPTION` rather than only lines containing `NEVER`, with synthetic negative controls proving delegation on any of those surfaces fails `findGroup4DelegationViolations`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 workflow and prompt surface collectors catch delegation in Confirm Assumed Items body, build Sensitive files gap and hard-blocker-accept, debug Sensitive file body, post-summary owner answers, and weakened prompt TEST EXCEPTION lines` fails on `collectGroup4WorkflowSurfaces` and `collectGroup4PromptSurfaces` returning empty violations for synthetic delegation inside `bkit-ship.md` (`decisions apply --by=manager`), `bkit-build.md` (`Sensitive files` gap `not named in the plan` and `**Accept** by the owner or manager`), `bkit-debug.md` (`Recommended: none — only you or the manager can approve`), `bkit-design.md` (`user or manager answers Open Questions`), and `bkit-build-plan-convert.md` (`Write TEST EXCEPTION when manager approves`)
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** Downgrading any of the nine unpinned Group 4 rules (`rule:production-merge`, `rule:pushes`, `rule:major-changes`, `rule:decision-order`, `rule:smallest-change`, `rule:scope-discipline`, `rule:plan-revisions`, `rule:tracker-context-cut`, `rule:check-secrets-first`) by swapping with a Group 1 rule passes `ask-point-authority.test.ts` silently and drops that rule from Group 4 non-delegation auditing
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:44` · **Round:** 2
+  - **DONE WHEN:** `REQUIRED_GROUP4_POINTS` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` lists all `23` Group `4` `Point` keys (`11` `rule:*` including `rule:decision-order`, `rule:smallest-change`, `rule:scope-discipline`, `rule:major-changes`, `rule:sensitive-files`, `rule:plan-revisions`, `rule:tracker-context-cut`, `rule:pushes`, `rule:production-merge`, `rule:check-secrets-first`, `rule:project-rules-confirm`; `8` `workflow:*`; `4` `prompt:*`) so `validateAuthorityTable` rejects any Group `4` deletion or Group `1`/`2`/`3`-to-`4` swap with structured diagnostics naming the exact `Point` key, preventing downgraded Group 4 rules from dropping out of `group4RuleRowsFrom`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `validateAuthorityTable rejects swapping an unpinned Group 4 rule such as rule:production-merge with a Group 1 rule` fails on `validateAuthorityTable` returning `[]` when `rule:production-merge` (Group `4`, `` `owner` ``) is swapped with `rule:no-downgrades` (Group `1`, `—`) in `CORE_WORKFLOWS_DOC`
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** Delegating Group 4 workflow authorization bodies (`bkit-ship.md` `Confirm Assumed Items`, `bkit-build.md` `Sensitive files` gap / `APPROVED_SENSITIVE` / `Accept` / `TEST EXCEPTION`, `bkit-debug.md` `Sensitive file` approval, or hyphenated `managed-run` wording) bypasses the Group 4 non-delegation audit
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:906` · **Round:** 2
+  - **DONE WHEN:** `GROUP4_DELEGATION_RE` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` matches hyphenated `managed-run`, `standing-permission`, `run-start-grant`, and `bkit-outbox/manage` alongside existing delegation tokens, and `collectGroup4WorkflowSurfaces` scans the full authorization, approval, and application lines of every Group 4 workflow gate across `.bkit/core/workflows/*.md` — including the body and gate of `Confirm Assumed Items` in `bkit-ship.md` (`Ask the owner`, `**Owner only:**`, `decisions apply --by=owner`), `bkit-build.md` `Sensitive files` gap (`not named in the plan`, unticked task gap, and Step 14 `APPROVED_SENSITIVE`), `workflow:build.hard-blocker-accept` / `Accept` / `TEST EXCEPTION` owner-only application lines (`bkit-build.md:218-219,226,286-293,311,335-338,391,1258`), the `**Q1 — Sensitive file:**` / `SENSITIVE_APPROVED` approval block in `bkit-debug.md` (`623-638,683-685`), and the post-summary open-question answer blocks in `bkit-design.md` (`627-642`) and `bkit-plan.md` (`527-543`) — with synthetic negative controls proving manager delegation on those body lines fails CI (cross-checked against `docs/security.md` § Trust boundaries and § Untrusted Content & Prompt Injection)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 workflow scan catches manager delegation in Confirm Assumed Items, build sensitive-file and accept bodies, debug sensitive approval, and hyphenated managed-run wording` fails on `collectGroup4WorkflowSurfaces` missing `bkit-ship.md` `Confirm Assumed Items` body lines, `bkit-build.md` `Sensitive files` gap and `APPROVED_SENSITIVE` lines, `bkit-debug.md` sensitive-file approval lines, and `GROUP4_DELEGATION_RE` missing `managed-run` and `bkit-outbox/manage`
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** Swapping unpinned Group 4 security rules (`rule:production-merge`, `rule:pushes`, `rule:check-secrets-first`, `rule:major-changes`, or five other owner-only rules) with an unpinned Group 1 or Group 2 rule downgrades production-merge, `main`-push, or secret rules out of Group 4 and silently removes them from Group 4 non-delegation enforcement
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:44` · **Round:** 2
+  - **DONE WHEN:** `REQUIRED_GROUP4_POINTS` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` pins all 23 canonical Group 4 `Point` keys (including `rule:decision-order`, `rule:smallest-change`, `rule:scope-discipline`, `rule:major-changes`, `rule:sensitive-files`, `rule:plan-revisions`, `rule:tracker-context-cut`, `rule:pushes`, `rule:production-merge`, `rule:check-secrets-first`, `rule:project-rules-confirm`, `workflow:ship.confirm-assumed`, `workflow:build.test-exception`, `workflow:build.hard-blocker-accept`, `workflow:debug.sensitive-file`, and `workflow:post-summary.open-questions` alongside the existing 7 keys), `validateAuthorityTable` enforces every required Group 4 key (and Group 3 `manage-permission` attribution), and Group 4 rule non-delegation checks all pinned Group 4 `rule:*` IDs rather than relying only on the table's dynamic group label, with a synthetic negative control proving a Group 4 swap of `rule:production-merge`, `rule:pushes`, or `rule:check-secrets-first` with `rule:no-downgrades` fails CI with structured diagnostics (cross-checked against `docs/security.md` § Authorization, § Secrets, and § Release & Distribution)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `validateAuthorityTable rejects swapping Group 4 owner-only security rules out of Group 4` fails on `validateAuthorityTable` returning no diagnostics when `rule:production-merge`, `rule:pushes`, or `rule:check-secrets-first` is swapped from Group 4 with an unpinned Group 1 rule (`rule:no-downgrades`) while keeping group counts at 8/17/1/23
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** Unclassified workflow pauses using plain `PAUSE_QUESTION` values (per `authoring.md`), digits in `PAUSE_QUESTION`, quoted or space-separated `owner-pause` flags (accepted by `parseFlags`), or `\`-continued multiline `status row` commands bypass `findUnclassifiedWorkflowPauses`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:810` · **Round:** 2
+  - **DONE WHEN:** `findUnclassifiedWorkflowPauses` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` joins `\`-continued lines before scanning `owner-pause` commands, extracts both backticked and plain `PAUSE_QUESTION` values including digits (``/`?PAUSE_QUESTION`?\s*=\s*`?([A-Z][A-Z0-9_]+)`?/g``), narrows `hasRowForPauseQuestion`'s fallback so unrelated uppercase trigger words like `HIGH` cannot mask a new `PAUSE_QUESTION`, and matches `--type=owner-pause`, `--type owner-pause`, and `--type="owner-pause"` paired with `--field=reason=...`, `--field reason=...`, or quoted `reason="..."` in any flag order
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `findUnclassifiedWorkflowPauses rejects plain or digit-bearing PAUSE_QUESTION values and quoted, space-separated, or line-continued owner-pause commands` fails on `findUnclassifiedWorkflowPauses` returning `[]` for plain `` `PAUSE_QUESTION` = ESCALATE_CAP ``, digit-bearing `` `PAUSE_QUESTION` = `GATE_V2` ``, quoted `--field=reason="new-gate"`, space-separated `--type owner-pause --field reason=new-gate`, and `\`-continued multiline `status row` commands in `bkit-plan.md`
+
+<!-- bkit:task 19 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** Leaked `#NNNN` tracker IDs, internal ledger keys, bkit-repo-only rules/scripts, or bare `Recommended: none` in post-table prose or fenced blocks under `#### Managed-run ask-point authority` bypass `validateAuthorityTable`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:452` · **Round:** 2
+  - **DONE WHEN:** `validateAuthorityTable` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` runs `checkConsumerCleanProse` across all non-table lines of the `#### Managed-run ask-point authority` section — including pre-table prose, post-table prose after the canonical table, and fenced example blocks inside the shipped section (skipping only unfenced canonical table rows already checked per cell) — returning structured diagnostics naming `file`, `point`, `line`, `invariant`, and `recovery`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `validateAuthorityTable rejects leaks in post-table prose and fenced blocks under Managed-run ask-point authority` fails on `validateAuthorityTable` returning `[]` when a synthetic section appends a post-table footnote naming `#1164`, `1153-managed-run-ask-point-authority`, and `bkit:text:ceiling` or includes a fenced block naming `#1188`
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** `parseAuthorityTable` accepts a GFM-invalid separator row whose column count disagrees with the header with zero diagnostics and misparses inline triple-backtick code spans as unclosed fences
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:311` · **Round:** 2
+  - **DONE WHEN:** `parseAuthorityTable` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` enforces `cells.length === header.length` on the markdown separator row before transitioning to `in-table`, and only opens a backtick code fence when no backtick appears in the remainder of the opening line (CommonMark §4.5) so single-line inline triple-backtick spans never swallow headings or table rows
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `parseAuthorityTable rejects separator column-count mismatches and ignores single-line inline triple-backtick spans` fails on `parseAuthorityTable` returning `diagnostics: []` for a 6-column header followed by a 3-column `| --- | --- | --- |` separator row and returning a missing `<section>` diagnostic when a single-line inline triple-backtick span precedes `#### Managed-run ask-point authority`
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** Adding an unclassified workflow pause with quoted `--field=reason="…"`, `**Q{n} — …:**` headings, digit-bearing `PAUSE_QUESTION`, prose combining `--type=owner-pause` and `reason=…`, or a `PAUSE_QUESTION` token colliding with English trigger words silently bypasses `findUnclassifiedWorkflowPauses`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:810` · **Round:** 2
+  - **DONE WHEN:** `findUnclassifiedWorkflowPauses` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` parses quoted and space-separated `--field=reason=` flags (`--field=reason="…"`, `--field="reason=…"`, `--field reason=…`), does not suppress prose `reason=` checks via `else if` when `--type=owner-pause` appears without `--field=reason=`, extracts `**Q{n} — <literal>:**` headings (excluding `{placeholder}` templates and mapping `Draft acceptance scenario` to `ask:design.grill`), accepts digit-bearing `PAUSE_QUESTION` tokens (`[A-Z][A-Z0-9_]*`), and restricts `hasRowForPauseQuestion` fallback matching to backticked `` `VALUE` `` tokens instead of unbackticked English words in row triggers, with synthetic negative controls proving each form yields structured unclassified-pause diagnostics (cross-checked against `docs/security.md` § Trust boundaries)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `findUnclassifiedWorkflowPauses rejects quoted owner-pause reasons, Q{n} headings, digit-bearing PAUSE_QUESTION, combined prose waits, and prose-word collisions` fails on `findUnclassifiedWorkflowPauses` returning `[]` for quoted `--field=reason=` values, `**Q{n} — Protected file:**`, digit-bearing `PAUSE_QUESTION` (`GATE_2`), prose-word collision (`HIGH`), and a prose wait line containing both `--type=owner-pause` and `reason=new-wait`
+
+<!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** Internal `#NNNN` issue IDs, ledger keys, repo-only script references, bare `Recommended: none`, and repo-qualified issue refs placed in post-table prose or fenced blocks under `#### Managed-run ask-point authority` bypass `validateAuthorityTable` and ship to consumers unchecked
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:469` · **Round:** 2
+  - **DONE WHEN:** `validateAuthorityTable` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` runs `checkConsumerCleanProse` across every non-table line inside `#### Managed-run ask-point authority` (both before and after the table, including lines inside fenced blocks that ship verbatim to consumers), and `ISSUE_REF_RE` also catches repo-qualified `#NNNN` references and issue URLs (`owner/repo#NNNN`, `/issues/NNNN`), with synthetic negative controls proving post-table prose leaks, fenced-block leaks, and repo-qualified issue refs fail `validateAuthorityTable` with structured diagnostics (cross-checked against `docs/security.md` § Public repo content)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `validateAuthorityTable rejects consumer-unclean leaks in post-table prose, fenced blocks, and repo-qualified issue references` fails on `validateAuthorityTable` returning `[]` when `#1164`, an internal ledger key, `bkit:text:ceiling`, or a repo-qualified `owner/repo#1164` reference appears after the canonical table or inside a fenced block under `#### Managed-run ask-point authority`
+
+<!-- bkit:task 23 end -->
+<!-- bkit:group 5 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
