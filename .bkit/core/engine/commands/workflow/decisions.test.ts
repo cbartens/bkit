@@ -3575,6 +3575,719 @@ describe("bkit decisions record", () => {
       expect(fs.readFileSync(status, "utf-8")).toBe(before);
     }
   });
+
+  it("writes a settled row with its evidence for plan.questions and design.questions", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/a.ts"), "line 1\nline 2\nline 3\n");
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "docs/decisions.jsonl"),
+      `${JSON.stringify({ schema: 2, kind: "decision", key: "use-csv", status: "ACTIVE", summary: "Use CSV" })}\n`,
+    );
+    fs.mkdirSync(path.join(root, ".agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".agents/rules.md"),
+      "<!-- bkit:end -->\n\n## Project Goals\n\n- **Fewer tokens:** Keep prompts short.\n",
+    );
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const cases = [
+      { workflow: "plan", point: "plan.questions", evidence: "src/a.ts:2" },
+      { workflow: "plan", point: "plan.questions", evidence: "use-csv" },
+      { workflow: "plan", point: "plan.questions", evidence: "https://example.com/docs" },
+      { workflow: "plan", point: "plan.questions", evidence: "ladder:maintainability" },
+      { workflow: "design", point: "design.questions", evidence: "goal:Fewer tokens" },
+    ];
+    for (const c of cases) {
+      const r = await run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          `--workflow=${c.workflow}`,
+          `--point=${c.point}`,
+          "--question=Which format?",
+          "--chose=A) CSV",
+          "--reason=matches existing tools",
+          `--evidence=${c.evidence}`,
+        ],
+        root,
+      );
+      expect(r.code, r.err).toBe(0);
+    }
+
+    const rows = answerRows(status);
+    expect(rows).toHaveLength(cases.length);
+    cases.forEach((c, i) => {
+      expect(rows[i]).toMatchObject({
+        workflow: c.workflow,
+        point: c.point,
+        question: "Which format?",
+        chose: "A) CSV",
+        reason: "matches existing tools",
+        why: "settled",
+        assumed: false,
+        evidence: c.evidence,
+        runtime: "LOCAL",
+      });
+    });
+
+    const counters = await run(["counters", "max", "--point=plan.questions"], root);
+    expect(counters.code).toBe(2);
+    expect(`${JSON.stringify(counters.json)}${counters.err}`).toContain("unknown point");
+  });
+
+  it("refuses a settle point with no --evidence, or evidence naming no repo line, decision key, URL, rung or goal, and writes nothing", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/a.ts"), "line 1\nline 2\n");
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "docs/decisions.jsonl"),
+      `${JSON.stringify({ schema: 2, kind: "decision", key: "use-csv", status: "ACTIVE", summary: "Use CSV" })}\n`,
+    );
+    fs.mkdirSync(path.join(root, ".agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".agents/rules.md"),
+      "<!-- bkit:end -->\n\n## Project Goals\n\n- **Fewer tokens:** Keep prompts short.\n",
+    );
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const settleBase = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=plan",
+      "--point=plan.questions",
+      "--question=Which format?",
+      "--chose=A) CSV",
+      "--reason=matches existing tools",
+    ];
+    const invalidCalls: string[][] = [
+      settleBase,
+      [...settleBase, "--evidence="],
+      [...settleBase, "--evidence=line1\nline2"],
+      [...settleBase, "--evidence=src/missing.ts:1"],
+      [...settleBase, "--evidence=src/a.ts:99"],
+      [...settleBase, "--evidence=../outside.ts:1"],
+      [...settleBase, "--evidence=no-such-decision-key"],
+      [...settleBase, "--evidence=ftp://example.com/docs"],
+      [...settleBase, "--evidence=ladder:unknown"],
+      [...settleBase, "--evidence=goal:No such goal"],
+      ["decisions", "record", `--file=${status}`, ...RECORD_FLAGS, "--evidence=src/a.ts:1"],
+    ];
+
+    for (const argv of invalidCalls) {
+      const r = await run(argv, root);
+      expect(r.code, `expected exit 2 for ${argv.join(" ")}`).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(text).not.toContain("unknown point");
+      expect(text).toMatch(/evidence/i);
+      expect(fs.readFileSync(status, "utf-8")).toBe(before);
+    }
+  });
+
+  it("accepts goal: evidence only for a goal under Project Goals", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    fs.mkdirSync(path.join(root, ".agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".agents/rules.md"),
+      [
+        "## Project Goals",
+        "",
+        "- **Above end:** must be ignored above bkit:end.",
+        "",
+        "<!-- bkit:end -->",
+        "",
+        "## Project Rules",
+        "",
+        "- **Not a goal:** lives under Project Rules.",
+        "",
+        "## Project Goals",
+        "",
+        "<!-- - **Commented goal:** inside an HTML comment. -->",
+        "- **Fewer tokens:** Keep prompts short.",
+        "",
+      ].join("\n"),
+    );
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=design",
+      "--point=design.questions",
+      "--question=Which format?",
+      "--chose=A) CSV",
+      "--reason=shorter prompts",
+    ];
+    for (const bad of [
+      "goal:Above end",
+      "goal:Not a goal",
+      "goal:Commented goal",
+      "goal:Missing",
+    ]) {
+      const r = await run([...base, `--evidence=${bad}`], root);
+      expect(r.code, `expected exit 2 for ${bad}`).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(text).not.toContain("unknown point");
+      expect(fs.readFileSync(status, "utf-8")).toBe(before);
+    }
+
+    const ok = await run([...base, "--evidence=goal:Fewer tokens"], root);
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(status)).toEqual([
+      expect.objectContaining({
+        workflow: "design",
+        point: "design.questions",
+        why: "settled",
+        assumed: false,
+        evidence: "goal:Fewer tokens",
+      }),
+    ]);
+  });
+
+  it("records settled rows from a settled-questions file holding backticks, dollar expansions and double quotes without shell interpolation", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/a.ts"), "line 1\nline 2\nline 3\n");
+    fs.mkdirSync(path.join(root, ".agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".agents/rules.md"),
+      "<!-- bkit:end -->\n\n## Project Goals\n\n- **Fewer tokens:** Keep prompts short.\n",
+    );
+    const settled = path.join(logs, "plan-settled-1.md");
+    fs.writeFileSync(
+      settled,
+      [
+        "## Settled questions",
+        "",
+        '- Should `bkit` expand `$HOME` or "$(whoami)" in `config`?',
+        '  - Settled: Keep `"$HOME"` and `$(whoami)` literal',
+        "  - Step: 3",
+        '  - Reason: Existing parser treats `$HOME` and "$(whoami)" as literal strings',
+        "  - Evidence: src/a.ts:2",
+        "",
+        "- Which goal breaks the tie for `prompt` wording?",
+        '  - Settled: Keep `"short"` copy',
+        "  - Step: 6",
+        "  - Goal: Fewer tokens",
+        "  - Reason: Shorter copy uses fewer tokens (`$TOKEN` stays literal)",
+        "  - Evidence: goal:Fewer tokens",
+        "",
+      ].join("\n"),
+    );
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const r = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=plan",
+        "--point=plan.questions",
+        `--from-settled=${settled}`,
+      ],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ recorded: 2 });
+
+    const rows = answerRows(status);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      workflow: "plan",
+      point: "plan.questions",
+      question: 'Should `bkit` expand `$HOME` or "$(whoami)" in `config`?',
+      chose: 'Keep `"$HOME"` and `$(whoami)` literal',
+      step: 3,
+      reason: 'Existing parser treats `$HOME` and "$(whoami)" as literal strings',
+      evidence: "src/a.ts:2",
+      why: "settled",
+      assumed: false,
+      runtime: "LOCAL",
+    });
+    expect(String(rows[0]!.artifact)).toContain("plan-settled-1.md");
+    expect(rows[1]).toMatchObject({
+      workflow: "plan",
+      point: "plan.questions",
+      question: "Which goal breaks the tie for `prompt` wording?",
+      chose: 'Keep `"short"` copy',
+      step: 6,
+      goal: "Fewer tokens",
+      reason: "Shorter copy uses fewer tokens (`$TOKEN` stays literal)",
+      evidence: "goal:Fewer tokens",
+      why: "settled",
+      assumed: false,
+      runtime: "LOCAL",
+    });
+    expect(String(rows[1]!.artifact)).toContain("plan-settled-1.md");
+
+    // Refuses invalid evidence inside the settled file and writes nothing.
+    const before = fs.readFileSync(status, "utf-8");
+    const badSettled = path.join(logs, "plan-settled-bad.md");
+    fs.writeFileSync(
+      badSettled,
+      [
+        "## Settled questions",
+        "",
+        "- Which file holds the schema?",
+        "  - Settled: Use the existing file",
+        "  - Step: 3",
+        "  - Reason: Already on disk",
+        "  - Evidence: src/missing.ts:1",
+        "",
+      ].join("\n"),
+    );
+    const bad = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=plan",
+        "--point=plan.questions",
+        `--from-settled=${badSettled}`,
+      ],
+      root,
+    );
+    expect(bad.code).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    // Refuses --from-settled with a non-settle point or conflicting direct flags.
+    const wrongPoint = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=design",
+        "--point=design.grill",
+        `--from-settled=${settled}`,
+      ],
+      root,
+    );
+    expect(wrongPoint.code).toBe(2);
+    const withDirect = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=plan",
+        "--point=plan.questions",
+        `--from-settled=${settled}`,
+        "--question=Duplicate?",
+      ],
+      root,
+    );
+    expect(withDirect.code).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+  });
+
+  it("refuses http(s):// --evidence URLs with embedded credentials or whitespace and redacts credentials from the error", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=plan",
+      "--point=plan.questions",
+      "--question=Which API docs?",
+      "--chose=A) Official docs",
+      "--reason=matches runtime docs",
+    ];
+
+    const badUrls: Array<{ url: string; secrets: string[] }> = [
+      { url: "https://user:secret@example.com/docs", secrets: ["secret", "user:secret"] },
+      { url: "https://:token@github.com/org/repo", secrets: ["token", ":token"] },
+      { url: "https://user-only@example.com/docs", secrets: ["user-only"] },
+      { url: "https://example.com/docs extra text", secrets: [] },
+      { url: "https://example.com/docs\tmore", secrets: [] },
+      { url: "https://example.com/docs\u0007bell", secrets: [] },
+      { url: "https://user:topsecret@:badport/docs", secrets: ["topsecret", "user:topsecret"] },
+    ];
+
+    for (const { url, secrets } of badUrls) {
+      const r = await run([...base, `--evidence=${url}`], root);
+      expect(r.code, `expected exit 2 for ${JSON.stringify(url)}`).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(text).toMatch(/evidence/i);
+      for (const secret of secrets) {
+        expect(text, `error leaked secret "${secret}" for ${url}`).not.toContain(secret);
+      }
+      expect(fs.readFileSync(status, "utf-8")).toBe(before);
+    }
+
+    const clean = await run([...base, "--evidence=https://example.com/docs/guide?v=1#top"], root);
+    expect(clean.code, clean.err).toBe(0);
+    expect(answerRows(status)).toEqual([
+      expect.objectContaining({
+        workflow: "plan",
+        point: "plan.questions",
+        evidence: "https://example.com/docs/guide?v=1#top",
+      }),
+    ]);
+  });
+
+  it("refuses settled-questions files with subheadings or an empty section instead of silently exiting 0", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/a.ts"), "line 1\nline 2\nline 3\n");
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const runSettled = (name: string, content: string) => {
+      const file = path.join(logs, name);
+      fs.writeFileSync(file, content);
+      return run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=plan",
+          "--point=plan.questions",
+          `--from-settled=${file}`,
+        ],
+        root,
+      );
+    };
+
+    const leadingSubheading = await runSettled(
+      "plan-settled-leading-sub.md",
+      [
+        "## Settled questions",
+        "",
+        "### Group A",
+        "",
+        "- Which format?",
+        "  - Settled: CSV",
+        "  - Step: 3",
+        "  - Reason: Matches existing tools",
+        "  - Evidence: src/a.ts:2",
+        "",
+      ].join("\n"),
+    );
+    expect(leadingSubheading.code).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    const trailingSubheading = await runSettled(
+      "plan-settled-trailing-sub.md",
+      [
+        "## Settled questions",
+        "",
+        "- First question?",
+        "  - Settled: First answer",
+        "  - Step: 3",
+        "  - Reason: Matches source",
+        "  - Evidence: src/a.ts:1",
+        "",
+        "### More questions",
+        "",
+        "- Second question?",
+        "  - Settled: Second answer",
+        "  - Step: 3",
+        "  - Reason: Matches source",
+        "  - Evidence: src/a.ts:2",
+        "",
+      ].join("\n"),
+    );
+    expect(trailingSubheading.code).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    const emptySection = await runSettled(
+      "plan-settled-empty.md",
+      ["## Settled questions", "", "## Notes", "", "Nothing settled.", ""].join("\n"),
+    );
+    expect(emptySection.code).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    const noneSentinel = await runSettled(
+      "plan-settled-none.md",
+      ["## Settled questions", "", "None.", ""].join("\n"),
+    );
+    expect(noneSentinel.code, noneSentinel.err).toBe(0);
+    expect(noneSentinel.json).toMatchObject({ recorded: 0 });
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    const level2Stops = await runSettled(
+      "plan-settled-h2-stop.md",
+      [
+        "## Settled questions",
+        "",
+        "- Which format?",
+        "  - Settled: CSV",
+        "  - Step: 3",
+        "  - Reason: Matches existing tools",
+        "  - Evidence: src/a.ts:2",
+        "",
+        "## Notes",
+        "",
+        "Ignored trailing prose.",
+        "",
+      ].join("\n"),
+    );
+    expect(level2Stops.code, level2Stops.err).toBe(0);
+    expect(level2Stops.json).toMatchObject({ recorded: 1 });
+    expect(answerRows(status)).toHaveLength(1);
+  });
+
+  it("refuses SUPERSEDED docs/decisions.jsonl keys as settle-point evidence after folding", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "docs/decisions.jsonl"),
+      [
+        {
+          schema: 3,
+          ts: 1700000000000,
+          repo: "owner/repo",
+          kind: "decision",
+          key: "compacted-superseded",
+          status: "SUPERSEDED",
+          summary: "Old superseded decision",
+        },
+        {
+          schema: 3,
+          ts: 1700000001000,
+          repo: "owner/repo",
+          kind: "decision",
+          key: "overturned-decision",
+          status: "ACTIVE",
+          summary: "Initially active decision",
+        },
+        {
+          schema: 3,
+          ts: 1700000002000,
+          repo: "owner/repo",
+          kind: "decision",
+          key: "overturned-decision",
+          status: "SUPERSEDED",
+          summary: "Superseded by newer decision",
+        },
+        {
+          schema: 3,
+          ts: 1700000003000,
+          repo: "owner/repo",
+          kind: "decision",
+          key: "live-active",
+          status: "ACTIVE",
+          summary: "Active decision",
+        },
+        {
+          schema: 3,
+          ts: 1700000004000,
+          repo: "owner/repo",
+          kind: "decision",
+          key: "implicit-active",
+          summary: "Decision with omitted status defaults to ACTIVE",
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=plan",
+      "--point=plan.questions",
+      "--question=Which ledger format?",
+      "--chose=A) JSONL",
+      "--reason=matches prior ADR",
+    ];
+
+    for (const stale of ["compacted-superseded", "overturned-decision"]) {
+      const r = await run([...base, `--evidence=${stale}`], root);
+      expect(r.code, `expected exit 2 for SUPERSEDED key ${stale}`).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(text).toMatch(/evidence/i);
+      expect(fs.readFileSync(status, "utf-8")).toBe(before);
+    }
+
+    for (const active of ["live-active", "implicit-active"]) {
+      const r = await run([...base, `--evidence=${active}`], root);
+      expect(r.code, `expected exit 0 for ACTIVE key ${active}: ${r.err}`).toBe(0);
+    }
+    expect(answerRows(status).map((row) => row.evidence)).toEqual([
+      "live-active",
+      "implicit-active",
+    ]);
+  });
+
+  it("redacts embedded credentials on triple-slash http(s):// --evidence URLs and refuses empty userinfo", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=plan",
+      "--point=plan.questions",
+      "--question=Which API docs?",
+      "--chose=A) Official docs",
+      "--reason=matches runtime docs",
+    ];
+
+    const cases: Array<{ url: string; secrets: string[] }> = [
+      { url: "https:///user:secret@example.com/docs", secrets: ["secret", "user:secret"] },
+      { url: "https:///user:secret@example.com/docs extra", secrets: ["secret", "user:secret"] },
+      {
+        url: "https:////user:topsecret@example.com/docs",
+        secrets: ["topsecret", "user:topsecret"],
+      },
+      { url: "https:///@example.com", secrets: [] },
+      { url: "https://@example.com/docs", secrets: [] },
+    ];
+
+    for (const { url, secrets } of cases) {
+      const r = await run([...base, `--evidence=${url}`], root);
+      expect(r.code, `expected exit 2 for ${JSON.stringify(url)}`).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(text).toMatch(/evidence/i);
+      for (const secret of secrets) {
+        expect(text, `error leaked secret "${secret}" for ${url}`).not.toContain(secret);
+      }
+      expect(fs.readFileSync(status, "utf-8")).toBe(before);
+    }
+  });
+
+  it("refuses empty or directory --from-settled paths with exit 2 instead of throwing EISDIR", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=plan",
+      "--point=plan.questions",
+    ];
+
+    const emptyVal = await run([...base, "--from-settled="], root);
+    expect(emptyVal.code).toBe(2);
+    const emptyText = `${JSON.stringify(emptyVal.json)}${emptyVal.err}`;
+    expect(emptyText).not.toContain("EISDIR");
+    expect(emptyText).not.toMatch(NOT_A_CLI_REFUSAL);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    const dirVal = await run([...base, `--from-settled=${logs}`], root);
+    expect(dirVal.code).toBe(2);
+    const dirText = `${JSON.stringify(dirVal.json)}${dirVal.err}`;
+    expect(dirText).not.toContain("EISDIR");
+    expect(dirText).not.toMatch(NOT_A_CLI_REFUSAL);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    // Missing file under a symlinked checkout reports missing --from-settled rather than --artifact.
+    const linkParent = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-decisions-link-"));
+    dirs.push(linkParent);
+    const linkRoot = path.join(linkParent, "checkout-link");
+    fs.symlinkSync(root, linkRoot, "dir");
+    const missingRel = "docs/plans/202610/logs/7-x/missing-settled.md";
+    const missingUnderLink = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${path.join(linkRoot, "docs/plans/202610/logs/7-x/status.jsonl")}`,
+        "--workflow=plan",
+        "--point=plan.questions",
+        `--from-settled=${missingRel}`,
+      ],
+      linkRoot,
+    );
+    expect(missingUnderLink.code).toBe(2);
+    const missingText = `${JSON.stringify(missingUnderLink.json)}${missingUnderLink.err}`;
+    expect(missingText).not.toContain("--artifact");
+    expect(missingText).not.toContain("EISDIR");
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+  });
+
+  it("refuses http(s):// --evidence URLs with credential query or fragment parameters and redacts their values from errors", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=plan",
+      "--point=plan.questions",
+      "--question=Which API docs?",
+      "--chose=A) Official docs",
+      "--reason=matches runtime docs",
+    ];
+
+    const credUrls: Array<{ url: string; secrets: string[] }> = [
+      {
+        url: "https://example.com/docs?token=tok_secret_123",
+        secrets: ["tok_secret_123"],
+      },
+      {
+        url: "https://example.com/docs?api_key=key_secret_456",
+        secrets: ["key_secret_456"],
+      },
+      {
+        url: "https://example.com/docs?access_token=acc_secret_789",
+        secrets: ["acc_secret_789"],
+      },
+      {
+        url: "https://example.com/bucket/obj?X-Amz-Signature=sig_secret_111&X-Amz-Security-Token=sts_secret_222",
+        secrets: ["sig_secret_111", "sts_secret_222"],
+      },
+      {
+        url: "https://example.com/callback#access_token=frag_secret_333&token_type=bearer",
+        secrets: ["frag_secret_333"],
+      },
+    ];
+
+    for (const { url, secrets } of credUrls) {
+      const r = await run([...base, `--evidence=${url}`], root);
+      expect(r.code, `expected exit 2 for ${url}`).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(text).toMatch(/evidence/i);
+      for (const secret of secrets) {
+        expect(text, `error leaked secret "${secret}" for ${url}`).not.toContain(secret);
+      }
+      expect(fs.readFileSync(status, "utf-8")).toBe(before);
+    }
+
+    const benign = await run([...base, "--evidence=https://example.com/docs/guide?v=1#top"], root);
+    expect(benign.code, benign.err).toBe(0);
+    expect(answerRows(status)).toEqual([
+      expect.objectContaining({
+        workflow: "plan",
+        point: "plan.questions",
+        evidence: "https://example.com/docs/guide?v=1#top",
+      }),
+    ]);
+  });
 });
 
 /** A grill file whose `### Assumed, not confirmed` section holds `lines`. */
@@ -6571,5 +7284,41 @@ describe("From: plan Decision Pause routing and deferral", () => {
       rejected: false,
     });
     expect(String(items[0]!.answer)).toMatch(/^Fix now/);
+  });
+
+  it("refuses and redacts SPA hash-route credentials and fragment credentials before a question mark", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=plan",
+      "--point=plan.questions",
+      "--question=Which API docs?",
+      "--chose=A) Official docs",
+      "--reason=matches runtime docs",
+    ];
+
+    for (const { url, secret } of [
+      {
+        url: "https://example.com/docs#/route?access_token=frag_secret_999",
+        secret: "frag_secret_999",
+      },
+      {
+        url: "https://example.com/callback#access_token=oauth_secret_888&next=/app?tab=1",
+        secret: "oauth_secret_888",
+      },
+    ]) {
+      const r = await run([...base, `--evidence=${url}`], root);
+      expect(r.code, `expected exit 2 for ${url}`).toBe(2);
+      expect(r.err).not.toContain(secret);
+      expect(r.err).toContain("***");
+    }
+
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
   });
 });

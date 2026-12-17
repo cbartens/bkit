@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 84970,
-    "reason": "Parent issues whose work is all in sub-issues take no next label (owner, 2026-12-17)"
+    "ceiling": 85239,
+    "reason": "1137: Decision order settling workflows, Evidence/bullet format, and update prompt clauses (combined with a82e4ed24)"
   },
   "workflows": {
-    "ceiling": 57183,
-    "reason": "1188: Failure Path exit-8 manager/owner handoff and exit-17 clauses across 5 phase workflows"
+    "ceiling": 57687,
+    "reason": "1137: Decision order settling workflows, Evidence/bullet format, and update prompt clauses (combined with a82e4ed24)"
   }
 }

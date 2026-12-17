@@ -2779,6 +2779,44 @@ describe("buildSummary", () => {
     expect(md).not.toContain(" — recommended answer; nobody was asked");
   });
 
+  it("renders a settled-question row with its evidence and keeps a PASS run at PASS", () => {
+    const planSettled = {
+      type: "decision-answer",
+      workflow: "plan",
+      at: "2026-11-30T02:00:00Z",
+      point: "plan.questions",
+      question: "Which format?",
+      chose: "A) CSV",
+      reason: "matches existing tools",
+      why: "settled",
+      assumed: false,
+      evidence: "src/a.ts:2",
+      runtime: "LOCAL",
+    };
+    const planSummary = buildSummary(input({ workflow: "plan", rows: [planSettled] }));
+    expect(planSummary.verdict).toBe("PASS");
+    const planSection = sectionOf(planSummary.markdown);
+    expect(planSection).toContain(
+      "- plan.questions Which format?: settled as A) CSV — matches existing tools; evidence src/a.ts:2 (settled, LOCAL).",
+    );
+    expect(planSection).toMatch(/override/i);
+    expect(planSection).not.toContain("taken as");
+
+    const designSettled = {
+      ...planSettled,
+      workflow: "design",
+      point: "design.questions",
+      evidence: "goal:Fewer tokens",
+    };
+    const designSummary = buildSummary(input({ workflow: "design", rows: [designSettled] }));
+    expect(designSummary.verdict).toBe("PASS");
+    const designSection = sectionOf(designSummary.markdown);
+    expect(designSection).toContain(
+      "- design.questions Which format?: settled as A) CSV — matches existing tools; evidence goal:Fewer tokens (settled, LOCAL).",
+    );
+    expect(designSection).toMatch(/override/i);
+  });
+
   it("decisions taken without you print the step", () => {
     const stepped = buildRow(1, { step: 3 });
     const goaled = buildRow(2, {

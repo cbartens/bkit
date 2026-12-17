@@ -6,6 +6,7 @@ import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionHeader, decisionItems, decisionRows, gateRerunAtCounts, hasOwnerPlanReview, isPlanReviewHeader, settledPause, suppressedPlanReviewFiles, unwrittenPause, } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
+import { SETTLE_POINTS } from "../../shared/settings.js";
 import { managerUnstickEpisodes } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
 import { challengeResolution, challengeRowVerdict, taskVerified, } from "./summary-findings.js";
@@ -379,6 +380,10 @@ function choiceLine(row, workflow, read, planReview) {
     if (point === "design.grill")
         return `${head} the design assumes ${String(row.chose)} ${who}${decided !== "" && str(row.reason) !== undefined ? `: ${str(row.reason)}` : ""}.${note}${row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""}${tail}`;
     const reason = str(row.reason) === undefined ? "" : ` — ${str(row.reason)}`;
+    if (SETTLE_POINTS.includes(point)) {
+        const evidence = str(row.evidence) === undefined ? "" : `; evidence ${str(row.evidence)}`;
+        return `${head} settled as ${String(row.chose)}${reason}${evidence} ${who}.${note} Answer after close to override.${tail}`;
+    }
     const base = `${head} taken as ${String(row.chose)}${reason} ${who}.${note}`;
     if (row.assumed !== true || !point.startsWith("build."))
         return `${base}${tail}`;

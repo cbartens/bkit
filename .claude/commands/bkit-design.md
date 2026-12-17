@@ -474,23 +474,37 @@ description: "Design Feature — Autonomous design phase"
    "{BKIT}" workflows promote --workflow=design --fid={FID} --month={YYYYMM} --resolve
    ```
    Hold `final` as `DESIGN_FINAL`.
-2. Write `design-summary.md` from this run's status rows and the organised plans:
+2. Run each open question under `Risks & Open Questions` of `docs/plans/{YYYYMM}/logs/{FID}/design-v3-organised.md` through `Decision order` (`.agents/rules.md`).
+   - **If** any item settles on steps 3-6:
+     - Write `docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md` under `## Settled questions` with one plain `- {question}` bullet per settled question verbatim and indented plain `- Settled:`, `- Step:` as a bare integer `3`-`6`, `- Goal:` when `Step` is `6`, `- Reason:` and `- Evidence:` lines with no bold or backticks. `Evidence:` takes one of five forms: `{path}:{line}`, an active `docs/decisions.jsonl` key, an `http(s)://` URL, `ladder:{rung}` or `goal:{name}`.
+     - **Subagent:** Invoke `@bkit-design-update` using `Agent` tool:
+       Context: You are a subagent in the Design phase applying settled questions. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+       Read: `docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md`.
+       Update: `docs/plans/{YYYYMM}/logs/{FID}/design-v3-organised.md`.
+       **If** `Verdict` = FAIL → **Failure Path**.
+     - Record every settled question from that file in status:
+       ```bash
+       "{BKIT}" decisions record --file="{STATUS}" --workflow=design --point=design.questions --from-settled="docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md" >/dev/null || exit 1
+       ```
+       **If** exit non-zero → **Failure Path**.
+3. Write `design-summary.md` from this run's status rows and the organised plans:
    ```bash
    "{BKIT}" workflows summary --workflow=design --file="{STATUS}"
    ```
    **If** exit non-zero → **Failure Path**. Hold `verdict` as `SUMMARY_VERDICT`, `failures` as `SUMMARY_FAILURES`.
    The summary's `## Documentation Warnings` section lists each unfilled project document's path and state (`missing|empty|starter`). It is advisory: it changes no verdict. Show it in the final return.
-3. Finish:
+4. Finish:
    ```bash
    "{BKIT}" steps finish --file="{STATUS}" --workflow=design --step=design-summary --attempt=1 --verdict={SUMMARY_VERDICT} --failures={SUMMARY_FAILURES} --artifact=docs/plans/{YYYYMM}/logs/{FID}/design-summary.md --message="chore({FID}): summary bkit [skip ci]" --number=10 --post --title=Summary --link-ref=dev --comment-body
    ```
-4. Route — first match wins:
+5. Route — first match wins:
    - **If** `SUMMARY_VERDICT` = PASS **or** CONCERNS → Step 11.
    - **Else** → **Failure Path**.
 
 ### 🔒 Gate 10 — Summary
 
 - [ ] Final design resolved
+- [ ] Settled open questions applied and recorded (`decisions record`)
 - [ ] `workflows summary` printed a verdict
 - [ ] Mechanical checks passed (`steps finish`)
 - [ ] Failing summary displayed
@@ -565,7 +579,7 @@ description: "Design Feature — Autonomous design phase"
 5. Final return: display `{FINAL_RETURN}` verbatim as the final message to the user; do not summarise or trim; do not auto-invoke. **HARD STOP** — do not invoke `/bkit-plan`.
 6. **If** user requests plain English explanation → restate the summary in plain English; name terms and say what they mean; identifiers stay verbatim; plainness lives in sentences, not nouns; do not re-run any step.
 7. **If** user requests the open questions one by one → ask each item under `## Open Questions` in `docs/plans/{YYYYMM}/logs/{FID}/design-summary.md` on its own, in the shared question shape, using the available host question tool when permitted, or intact in plain text, keeping its options, `Recommended` and `Default if unanswered` as written; wait for the answer before asking the next; do not re-run any step.
-8. **If** the user answers one or more `Open Questions` items (in the one-by-one pass, once its last question is answered, or in any chat message) → record the round in this order:
+8. **If** the user answers one or more `Open Questions` items or `design.questions` items under `## Decisions Taken Without You` in `design-summary.md` (in the one-by-one pass, once its last question is answered, or in any chat message) → record the round in this order:
    - Work in the main checkout `{REPO_ROOT}` for every command of this round, because after `branches land` the design run's `{STATUS}` can sit in the removed worktree. Check that local `dev` holds the run's status log:
      ```bash
      cd "{REPO_ROOT}" && test -f docs/plans/{YYYYMM}/logs/{FID}/status.jsonl

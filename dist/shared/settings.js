@@ -26,6 +26,8 @@ export const ASK_POINTS = [
     "debug.soak",
     "ship.merge",
 ];
+/** Points where an orchestrator settles open questions by `Decision order` before close. */
+export const SETTLE_POINTS = ["design.questions", "plan.questions"];
 /** Workflows that carry a `bkit.workflows.<workflow>.escalate` manager-unstick cap. */
 export const ESCALATE_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
 /** Seeded install/upgrade values for `bkit.workflows.<workflow>.escalate` (never a runtime fallback). */

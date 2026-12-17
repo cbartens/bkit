@@ -7418,6 +7418,39 @@ describe("bkit workflows summary", () => {
     expect(section).toContain("debug.fix");
   });
 
+  it("ship rolls up the settled-question rows of an earlier plan run", async () => {
+    const cwd = tree([]);
+    write(
+      cwd,
+      `${SREL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "plan", at: "2020-01-01T00:00:00Z" },
+        {
+          type: "decision-answer",
+          workflow: "plan",
+          at: "2020-01-01T00:01:00Z",
+          point: "plan.questions",
+          question: "Which format?",
+          chose: "A) CSV",
+          reason: "matches existing tools",
+          why: "settled",
+          assumed: false,
+          evidence: "src/a.ts:2",
+          runtime: "LOCAL",
+        },
+        { type: "workflow-started", workflow: "ship", at: "2020-01-04T00:00:00Z" },
+      ]),
+    );
+    const r = await summarize(cwd, "ship");
+    expect(r.code).toBe(0);
+    const md = fs.readFileSync(path.join(cwd, SREL, "ship-summary.md"), "utf-8");
+    const section = md.split("## Decisions Taken Without You\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("plan.questions");
+    expect(section).toContain("Which format?");
+    expect(section).toContain("settled as A) CSV");
+    expect(section).toContain("src/a.ts:2");
+  });
+
   it("refuses a status file with no run of the workflow, and a missing one", async () => {
     const cwd = tree([]);
     expect((await summarize(cwd, "ship")).code).toBe(16);

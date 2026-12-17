@@ -2836,7 +2836,7 @@ function summaryVerb(ctx: RunContext): number {
               (e) =>
                 e.type === "decision-answer" &&
                 typeof e.point === "string" &&
-                ["design", "build", "debug"].includes(String(e.workflow)) &&
+                ["design", "plan", "build", "debug"].includes(String(e.workflow)) &&
                 typeof e.at === "string",
             )
             .sort((a, b) => Date.parse(String(a.at)) - Date.parse(String(b.at)))

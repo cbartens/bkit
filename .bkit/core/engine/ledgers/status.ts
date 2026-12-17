@@ -957,10 +957,13 @@ export type DecisionRecordRow = {
   question: string;
   chose: string;
   reason: string;
+  /** `"headless"`, `"ask:false"`, or `"settled"` for a settle-point row. */
   why: string;
   runtime: string;
   artifact?: string;
   assumed?: boolean;
+  /** Checked citation for a settled-question row (`{path}:{line}`, decision key, URL, `ladder:{rung}` or `goal:{name}`). */
+  evidence?: string;
   /** The `Decision order` step (1-6) that picked the choice, and the goal at step 6. */
   step?: number;
   goal?: string;

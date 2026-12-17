@@ -21,6 +21,7 @@ import {
 } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
 import type { UnfilledProjectDoc } from "../../checks/after/tools.js";
+import { SETTLE_POINTS } from "../../shared/settings.js";
 import { managerUnstickEpisodes, type StatusRow } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
 import {
@@ -179,7 +180,7 @@ export interface SummaryInput {
   organised?: string;
   /** build: `false` = the run held (no push, no PR); absent or `true` = it publishes. */
   publish?: boolean;
-  /** ship: the choice rows (`decision-answer` with a `point`) of the feature's earlier design, build and debug runs. */
+  /** ship: the choice rows (`decision-answer` with a `point`) of the feature's earlier design, plan, build and debug runs. */
   featureRows?: Row[];
   /** The canonical `decisions.jsonl` rows (`decided.by` `agent`) this run's subagents appended, linked by the run's own receipts. */
   agentDecisions?: Row[];
@@ -523,6 +524,10 @@ function choiceLine(
       row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""
     }${tail}`;
   const reason = str(row.reason) === undefined ? "" : ` — ${str(row.reason)}`;
+  if ((SETTLE_POINTS as readonly string[]).includes(point)) {
+    const evidence = str(row.evidence) === undefined ? "" : `; evidence ${str(row.evidence)}`;
+    return `${head} settled as ${String(row.chose)}${reason}${evidence} ${who}.${note} Answer after close to override.${tail}`;
+  }
   const base = `${head} taken as ${String(row.chose)}${reason} ${who}.${note}`;
   if (row.assumed !== true || !point.startsWith("build.")) return `${base}${tail}`;
   const state =

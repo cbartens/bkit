@@ -1390,3 +1390,82 @@ describe("question option format: host question-tool matrix in providers.md", ()
     ]);
   });
 });
+
+describe("question option format: Decision order and settled questions in writer prompts", () => {
+  const WRITER_PROMPTS = [
+    DESIGN_GENERATE,
+    DESIGN_UPDATE,
+    `${PROMPTS}/bkit-plan-generate.md`,
+    `${PROMPTS}/bkit-plan-update.md`,
+  ] as const;
+
+  it("the shared shape runs open questions through Decision order, and the four writer prompts carry the rule", () => {
+    const authoring = read(AUTHORING_DOC);
+    const humanQuestionsMatch = /- \*\*Human questions:\*\*[\s\S]*?(?=\n- \*\*|\n## |$)/.exec(
+      authoring,
+    );
+    expect(humanQuestionsMatch, `${AUTHORING_DOC} missing Human questions bullet`).not.toBeNull();
+    const humanQuestions = humanQuestionsMatch![0];
+    expect(humanQuestions).toContain("Decision order");
+    expect(humanQuestions).toMatch(/fact|step 3/i);
+    expect(humanQuestions).toMatch(/source/i);
+    expect(humanQuestions).toContain("Recommended");
+    expect(humanQuestions).toMatch(/orchestrator/i);
+
+    const instructions = read(".bkit/instructions.md");
+    expect(instructions).toContain("open-questions-decision-order");
+
+    for (const file of WRITER_PROMPTS) {
+      const text = read(file);
+      expect(text, `${file} names Decision order for open questions`).toContain("Decision order");
+      expect(text, `${file} tells writers to answer fact-settled questions with source`).toMatch(
+        /fact[\s\S]{0,120}source|step 3[\s\S]{0,120}source/i,
+      );
+      expect(
+        text,
+        `${file} leaves non-fact questions open with Recommended for the orchestrator`,
+      ).toMatch(/Recommended[\s\S]{0,200}orchestrator/i);
+    }
+  });
+
+  it("the design and plan update prompts turn a Settled questions entry into an assumption citing its evidence, and an owner answer overrides it", () => {
+    const targets = [
+      { file: DESIGN_UPDATE, name: "bkit-design-update", section: "Risks & Open Questions" },
+      {
+        file: `${PROMPTS}/bkit-plan-update.md`,
+        name: "bkit-plan-update",
+        section: "Open Questions & Assumptions",
+      },
+    ] as const;
+
+    const scopeTableLines = read(PROMPTS_INDEX)
+      .split("\n\n")
+      .filter((block) => block.includes("| Agent | Scope |"))
+      .flatMap((block) => block.split("\n"));
+    for (const { file, name, section: heading } of targets) {
+      const text = read(file);
+      const fileSteps = steps(text);
+      const settledStep = fileSteps
+        .find((s) => s.lines.some((l) => l.includes("## Settled questions")))
+        ?.lines.join("\n");
+      expect(settledStep, `${file} missing Process step for ## Settled questions`).toBeDefined();
+      expect(settledStep).toContain("CRITICAL");
+      expect(settledStep).toContain(heading);
+      expect(settledStep).toMatch(/assumption/i);
+      expect(settledStep).toContain("Step:");
+      expect(settledStep).toContain("Evidence:");
+      expect(settledStep).toMatch(/owner answer overrides it/i);
+
+      const ownerStep = fileSteps
+        .find((s) => s.lines.some((l) => l.includes("## Owner answers")))
+        ?.lines.join("\n");
+      expect(ownerStep, `${file} missing Process step for ## Owner answers`).toBeDefined();
+      expect(ownerStep).toMatch(/settled[\s\S]{0,120}assumption|assumption[\s\S]{0,120}settled/i);
+
+      const scopeRow = scopeTableLines.find((l) => l.startsWith(`| \`${name}\` |`));
+      expect(scopeRow, `${PROMPTS_INDEX} missing Scope row for ${name}`).toBeDefined();
+      expect(scopeRow).toContain("## Settled questions");
+      expect(scopeRow).toMatch(/override/i);
+    }
+  });
+});

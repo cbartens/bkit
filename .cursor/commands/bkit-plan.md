@@ -407,17 +407,40 @@ Before generating, ask the engine for this step's invocation id and keep the pri
    "{BKIT}" workflows promote --workflow=plan --fid={FID} --month={YYYYMM} --resolve
    ```
    Hold `final` as `PLAN_FINAL`.
-3. Write `plan-summary.md` from this run's status rows and the final plan:
+3. Run each open question under `Open Questions & Assumptions` of `{PLAN_FINAL}` through `Decision order` (`.agents/rules.md`).
+   - **If** any item settles on steps 3-6:
+     - Write `docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md` under `## Settled questions` with one plain `- {question}` bullet per settled question verbatim and indented plain `- Settled:`, `- Step:` as a bare integer `3`-`6`, `- Goal:` when `Step` is `6`, `- Reason:` and `- Evidence:` lines with no bold or backticks. `Evidence:` takes one of five forms: `{path}:{line}`, an active `docs/decisions.jsonl` key, an `http(s)://` URL, `ladder:{rung}` or `goal:{name}`.
+     - Hold `invocation` of `"{BKIT}" status invocation --workflow=plan --step=plan-summary --file="{STATUS}" --agent=bkit-plan-update` as `UPDATE_INVOCATION`.
+     - **Subagent:** Invoke `/bkit-plan-update` using `Task` tool:
+       Context: You are a subagent in the Plan phase applying settled questions. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Invocation id: `{UPDATE_INVOCATION}`. Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
+       Read: `docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md`.
+       Update: `{PLAN_FINAL}`.
+       **If** `Verdict` = FAIL → **Failure Path**.
+     - Check the plan's groups and task blocks, and that every symbol it names exists:
+       ```bash
+       "{BKIT}" tests plan-check --plan={PLAN_FINAL} --existence=refuse --log=docs/plans/{YYYYMM}/logs/{FID}/plan-settled-check.md
+       ```
+       Route — first match wins:
+       - **If** exit 0 → the next bullet.
+       - **If** this is the second exit 1 → **Failure Path**.
+       - **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-settled-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` with those plan caps, Update: `{PLAN_FINAL}` → re-run this check.
+       - **Else** → **Failure Path**.
+     - Record every settled question from that file in status:
+       ```bash
+       "{BKIT}" decisions record --file="{STATUS}" --workflow=plan --point=plan.questions --from-settled="docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md" >/dev/null || exit 1
+       ```
+       **If** exit non-zero → **Failure Path**.
+4. Write `plan-summary.md` from this run's status rows and the final plan:
    ```bash
    "{BKIT}" workflows summary --workflow=plan --file="{STATUS}" --plan={PLAN_FINAL}
    ```
    **If** exit non-zero → **Failure Path**. Hold `verdict` as `SUMMARY_VERDICT`, `failures` as `SUMMARY_FAILURES`.
    The summary's `## Documentation Warnings` section lists each unfilled project document's path and state (`missing|empty|starter`). It is advisory: it changes no verdict. Show it in the final return.
-4. Finish:
+5. Finish:
    ```bash
    "{BKIT}" steps finish --file="{STATUS}" --workflow=plan --step=plan-summary --attempt=1 --verdict={SUMMARY_VERDICT} --failures={SUMMARY_FAILURES} --artifact=docs/plans/{YYYYMM}/logs/{FID}/plan-summary.md --message="chore({FID}): summary bkit [skip ci]" --number=7 --post --title=Summary --link-ref=dev --comment-body
    ```
-5. Route — first match wins:
+6. Route — first match wins:
    - **If** `SUMMARY_VERDICT` = PASS **or** CONCERNS → Step 8.
    - **Else** → **Failure Path**.
 
@@ -425,6 +448,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
 
 - [ ] Latest review checked (`status route`)
 - [ ] Final plan resolved
+- [ ] Settled open questions applied and recorded (`decisions record`)
 - [ ] `workflows summary` printed a verdict
 - [ ] Mechanical checks passed (`steps finish`)
 - [ ] Failing summary displayed
@@ -469,7 +493,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
 5. Final return: display `{FINAL_RETURN}` verbatim as the final message to the user; do not summarise or trim; do not auto-invoke. **HARD STOP** — do not invoke `/bkit-build`.
 6. **If** user requests plain English explanation → restate the summary in plain English; name terms and say what they mean; identifiers stay verbatim; plainness lives in sentences, not nouns; do not re-run any step.
 7. **If** user requests the open questions one by one → ask each item under `## Open Questions` in `docs/plans/{YYYYMM}/logs/{FID}/plan-summary.md` on its own, in the shared question shape, using the available host question tool when permitted, or intact in plain text, keeping its options, `Recommended` and `Default if unanswered` as written; wait for the answer before asking the next; do not re-run any step. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
-8. **If** the user answers one or more `Open Questions` items (in the one-by-one pass, once its last question is answered, or in any chat message) → record the round in this order:
+8. **If** the user answers one or more `Open Questions` items or `plan.questions` items under `## Decisions Taken Without You` in `plan-summary.md` (in the one-by-one pass, once its last question is answered, or in any chat message) → record the round in this order:
    - Work in the main checkout `{REPO_ROOT}` for every command of this round, because after `branches land` the plan run's `{STATUS}` can sit in the removed worktree. Check that local `dev` holds the run's status log:
      ```bash
      cd "{REPO_ROOT}" && test -f docs/plans/{YYYYMM}/logs/{FID}/status.jsonl

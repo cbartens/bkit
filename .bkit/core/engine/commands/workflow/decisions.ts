@@ -41,6 +41,7 @@ import {
   type DecisionAnswerRow,
   type DecisionCountsRow,
 } from "../../ledgers/status.js";
+import { queryLedger } from "../../ledgers/telemetry.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, type CommandSpec, type RunContext } from "../lib.js";
 import {
@@ -94,7 +95,12 @@ import {
   WORKFLOW_STEPS,
   recoveryTarget,
 } from "./step-table.js";
-import { readBkitConfig } from "../../shared/settings.js";
+import {
+  readBkitConfig,
+  SETTLE_POINTS,
+  type AskPoint,
+  type SettlePoint,
+} from "../../shared/settings.js";
 
 /** Exit code: `apply --by=headless` left hard blockers (no recommendation) for the owner. */
 export const EXIT_HARD_BLOCKERS = 4;
@@ -546,6 +552,168 @@ function lineFlag(name: string, value: unknown): string {
   return v.trim();
 }
 
+const LADDER_RUNGS = new Set(["usability", "maintainability", "speed", "cost"]);
+
+/** Bold goal names under `## Project Goals` below `<!-- bkit:end -->` in `.agents/rules.md`, comments stripped. */
+function projectGoalNames(top: string): Set<string> {
+  const rulesPath = path.join(top, ".agents", "rules.md");
+  if (!fs.existsSync(rulesPath)) return new Set();
+  const text = fs.readFileSync(rulesPath, "utf-8");
+  const end = text.indexOf("<!-- bkit:end -->");
+  const below = (end === -1 ? text : text.slice(end)).replace(/<!--[\s\S]*?-->/g, "");
+  const names = new Set<string>();
+  for (const m of below.matchAll(/^## Project Goals[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)) {
+    const body = m[1] ?? "";
+    for (const bm of body.matchAll(/^\s*(?:[-*+]|\d+[.)])\s+\*\*([^*]+?)\*\*/gm)) {
+      const raw = (bm[1] ?? "").trim().replace(/:$/, "").trim();
+      if (raw !== "") names.add(raw);
+    }
+  }
+  return names;
+}
+
+/** True when `docs/decisions.jsonl` folds to an `ACTIVE` `kind: "decision"` winner with `key === target`. */
+function hasDecisionKey(top: string, target: string): boolean {
+  const file = path.join(top, "docs", "decisions.jsonl");
+  if (!fs.existsSync(file)) return false;
+  const { rows } = queryLedger(fs.readFileSync(file, "utf-8"), { key: target, status: "ACTIVE" });
+  return rows.some((row) => row.kind === "decision");
+}
+
+const CREDENTIAL_URL_PARAMS = new Set([
+  "token",
+  "access_token",
+  "id_token",
+  "refresh_token",
+  "auth_token",
+  "private_token",
+  "api_key",
+  "apikey",
+  "secret",
+  "client_secret",
+  "password",
+  "passwd",
+  "x-amz-signature",
+  "x-amz-security-token",
+  "x-amz-credential",
+  "x-goog-signature",
+  "x-goog-credential",
+]);
+
+/** Redact authority credentials and credential query/fragment parameter values from an `http(s)://` URL before echoing it in errors. */
+function redactUrlCredentials(raw: string): string {
+  const withoutAuth = raw.replace(/^(https?:\/\/+)([^/?#]*)@/i, "$1***@");
+  return withoutAuth.replace(
+    /([?&#])([^=?&#\s]+)=([^&#\s]*)/g,
+    (match, sep: string, key: string, val: string) => {
+      let decoded = key;
+      try {
+        decoded = decodeURIComponent(key);
+      } catch {
+        // Keep raw key when percent-encoding is malformed.
+      }
+      if (val !== "" && CREDENTIAL_URL_PARAMS.has(decoded.toLowerCase())) {
+        return `${sep}${key}=***`;
+      }
+      return match;
+    },
+  );
+}
+
+/** True when a parsed URL carries a non-empty credential parameter in its query string or hash fragment. */
+function hasCredentialUrlParam(u: URL): boolean {
+  for (const [k, v] of u.searchParams) {
+    if (v !== "" && CREDENTIAL_URL_PARAMS.has(k.toLowerCase())) return true;
+  }
+  const hash = u.hash.startsWith("#") ? u.hash.slice(1) : "";
+  if (hash !== "") {
+    const q = hash.indexOf("?");
+    const sources = q >= 0 ? [hash, hash.slice(q + 1)] : [hash];
+    for (const src of sources) {
+      for (const [k, v] of new URLSearchParams(src)) {
+        if (v !== "" && CREDENTIAL_URL_PARAMS.has(k.toLowerCase())) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Validate `--evidence` for a settle point: repo `{path}:{line}`, decision key, http(s) URL, `ladder:{rung}` or `goal:{name}`. */
+function validateEvidence(top: string, value: unknown): string {
+  const ev = lineFlag("evidence", value);
+  if (/^https?:\/\//i.test(ev)) {
+    const safe = redactUrlCredentials(ev);
+    if (/[\s\u0000-\u001f\u007f]/.test(ev))
+      throw new CommandError(
+        EXIT.USAGE,
+        `--evidence ${safe} must not contain whitespace or control characters`,
+      );
+    if (!URL.canParse(ev))
+      throw new CommandError(EXIT.USAGE, `--evidence ${safe} is not a valid http(s):// URL`);
+    const u = new URL(ev);
+    if (u.username !== "" || u.password !== "" || /^https?:\/\/+[^/?#]*@/i.test(ev))
+      throw new CommandError(
+        EXIT.USAGE,
+        `--evidence ${safe} must not contain embedded URL credentials`,
+      );
+    if (hasCredentialUrlParam(u))
+      throw new CommandError(
+        EXIT.USAGE,
+        `--evidence ${safe} must not contain credential query or fragment parameters`,
+      );
+    if ((u.protocol === "http:" || u.protocol === "https:") && u.hostname !== "") return ev;
+    throw new CommandError(EXIT.USAGE, `--evidence ${safe} is not a valid http(s):// URL`);
+  }
+  if (ev.startsWith("ladder:")) {
+    const rung = ev.slice("ladder:".length);
+    if (LADDER_RUNGS.has(rung)) return ev;
+    throw new CommandError(
+      EXIT.USAGE,
+      `--evidence ${ev}: unknown ladder rung "${rung}"; expected one of usability, maintainability, speed, cost`,
+    );
+  }
+  if (ev.startsWith("goal:")) {
+    const name = ev.slice("goal:".length);
+    if (name !== "" && projectGoalNames(top).has(name)) return ev;
+    throw new CommandError(
+      EXIT.USAGE,
+      `--evidence ${ev}: "${name}" is not a goal under ## Project Goals in .agents/rules.md`,
+    );
+  }
+  const lineMatch = /^(.+):(\d+)$/.exec(ev);
+  if (lineMatch) {
+    const filePart = lineMatch[1]!;
+    const lineNum = Number(lineMatch[2]);
+    const resolved = path.resolve(top, filePart);
+    const rel = path.relative(top, resolved);
+    if (path.isAbsolute(filePart) || rel.startsWith("..") || path.isAbsolute(rel))
+      throw new CommandError(
+        EXIT.USAGE,
+        `--evidence ${ev} must name a file inside the repo, relative to its top`,
+      );
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile())
+      throw new CommandError(EXIT.USAGE, `--evidence ${ev}: file ${filePart} does not exist`);
+    const realTop = fs.realpathSync(top);
+    const realFile = fs.realpathSync(resolved);
+    const realRel = path.relative(realTop, realFile);
+    if (realRel.startsWith("..") || path.isAbsolute(realRel))
+      throw new CommandError(EXIT.USAGE, `--evidence ${ev} must name a file inside the repo`);
+    const rawLines = fs.readFileSync(resolved, "utf-8").split("\n");
+    const lineCount = rawLines.at(-1) === "" ? rawLines.length - 1 : rawLines.length;
+    if (lineNum < 1 || lineNum > lineCount)
+      throw new CommandError(
+        EXIT.USAGE,
+        `--evidence ${ev}: ${filePart} has ${lineCount} lines, no line ${lineNum}`,
+      );
+    return ev;
+  }
+  if (hasDecisionKey(top, ev)) return ev;
+  throw new CommandError(
+    EXIT.USAGE,
+    `--evidence ${ev} is not a repo {path}:{line}, a docs/decisions.jsonl key, an http(s):// URL, ladder:{rung} or goal:{name}`,
+  );
+}
+
 /** `--step` and `--goal` as the row fields they set; a usage error for a step outside 1-6 or a step 6 with no goal. */
 function stepFlags(step: unknown, goal: unknown): { step?: number; goal?: string } {
   if (step === undefined) {
@@ -618,6 +786,86 @@ function assumedGrillLines(file: string, text: string): AssumedGrill[] {
       reason: why.why,
       step: why.step,
       ...(why.goal === null ? {} : { goal: why.goal }),
+    };
+  });
+}
+
+/** One settled question parsed from a `## Settled questions` file. */
+interface SettledEntry {
+  question: string;
+  chose: string;
+  reason: string;
+  evidence: string;
+  step?: number;
+  goal?: string;
+}
+
+/**
+ * Parse `## Settled questions` entries from a `{phase}-settled-{RUN}.md` file and validate every
+ * entry's fields and evidence before any row is written.
+ */
+function settledQuestionEntries(top: string, file: string, text: string): SettledEntry[] {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const at = lines.findIndex((l) => /^##\s+Settled questions\s*$/.test(l));
+  if (at < 0) throw new CommandError(EXIT.USAGE, `${file} has no "## Settled questions" heading`);
+  const section: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (/^#{1,2}\s/.test(l)) break;
+    if (l.trim() !== "") section.push(l);
+  }
+  if (section.length === 0)
+    throw new CommandError(
+      EXIT.USAGE,
+      `${file}: "## Settled questions" is empty; list settled entries or "None."`,
+    );
+  if (section.length === 1 && section[0]!.trim() === "None.") return [];
+  const raw: Array<{ question: string; fields: Record<string, string> }> = [];
+  for (const l of section) {
+    if (/^- /.test(l)) {
+      raw.push({ question: l.slice(2).trim(), fields: {} });
+      continue;
+    }
+    const sub = /^\s+-\s+([A-Za-z]+):\s*(.*)$/.exec(l);
+    if (sub !== null) {
+      const current = raw.at(-1);
+      if (current === undefined)
+        throw new CommandError(
+          EXIT.USAGE,
+          `${file}: "${l.trim()}" appears before any settled question bullet`,
+        );
+      const key = sub[1]!.toLowerCase();
+      if (!["settled", "step", "goal", "reason", "evidence"].includes(key))
+        throw new CommandError(
+          EXIT.USAGE,
+          `${file}: unknown field "${sub[1]}" under "${current.question}"`,
+        );
+      if (current.fields[key] !== undefined)
+        throw new CommandError(
+          EXIT.USAGE,
+          `${file}: duplicate field "${sub[1]}" under "${current.question}"`,
+        );
+      current.fields[key] = sub[2]!.trim();
+      continue;
+    }
+    throw new CommandError(
+      EXIT.USAGE,
+      `${file}: unexpected line "${l.trim()}" under "## Settled questions"`,
+    );
+  }
+  return raw.map(({ question, fields }) => {
+    const q = lineFlag("question", question);
+    const chose = lineFlag("chose", fields.settled);
+    const reason = lineFlag("reason", fields.reason);
+    if (fields.evidence === undefined)
+      throw new CommandError(EXIT.USAGE, `${file}: missing "Evidence:" under "${q}"`);
+    const evidence = validateEvidence(top, fields.evidence);
+    const step = stepFlags(fields.step, fields.goal);
+    return {
+      question: q,
+      chose,
+      reason,
+      evidence,
+      ...step,
     };
   });
 }
@@ -866,12 +1114,16 @@ export const decisionsCommand: CommandSpec = {
     },
     record: {
       summary:
-        "Record one choice the workflow took without asking the owner as a decision-answer row in the run's status.jsonl; --from-grill writes one row per assumed answer of a design grill file.",
+        "Record one choice the workflow took without asking the owner as a decision-answer row in the run's status.jsonl; --from-grill writes one row per assumed answer of a design grill file, and --from-settled writes one row per entry of a settled-questions file.",
       use: "workflow",
       flags: [
         { name: "file", type: "string", required: true, help: "the run's status.jsonl" },
         { name: "workflow", type: "string", help: "the workflow that took the choice" },
-        { name: "point", type: "string", help: "the ask point, e.g. design.grill" },
+        {
+          name: "point",
+          type: "string",
+          help: "the ask or settle point, e.g. design.grill, plan.questions",
+        },
         { name: "question", type: "string", help: "the question the choice answers, one line" },
         { name: "chose", type: "string", help: "what was chosen, one line" },
         { name: "reason", type: "string", help: "why it was recommended, one line" },
@@ -886,14 +1138,24 @@ export const decisionsCommand: CommandSpec = {
           help: "a design grill file: one row per `### Assumed, not confirmed` line; needs --point=design.grill and no --question, --chose or --reason",
         },
         {
+          name: "from-settled",
+          type: "string",
+          help: "a settled-questions file: one row per entry under `## Settled questions`; needs a settle point (design.questions, plan.questions) and no --question, --chose, --reason, --evidence, --step or --goal",
+        },
+        {
           name: "step",
           type: "string",
-          help: "the Decision order step (1-6) that picked the choice; with --from-grill each line carries its own",
+          help: "the Decision order step (1-6) that picked the choice; with --from-grill or --from-settled each entry carries its own",
         },
         {
           name: "goal",
           type: "string",
           help: "the Project Goals goal that decided, required with --step=6",
+        },
+        {
+          name: "evidence",
+          type: "string",
+          help: "required for a settle point (design.questions, plan.questions) unless --from-settled is given: repo {path}:{line}, docs/decisions.jsonl key, http(s):// URL, ladder:{rung} or goal:{name}",
         },
       ],
       output: { recorded: "the number of rows appended" },
@@ -904,9 +1166,20 @@ export const decisionsCommand: CommandSpec = {
         const f = ctx.flags;
         const status = path.resolve(ctx.cwd, String(f.file));
         const fromGrill = f.fromGrill as string | undefined;
+        const fromSettled = f.fromSettled as string | undefined;
         if (typeof f.point !== "string" || f.point === "")
           throw new CommandError(EXIT.USAGE, "--point is required");
-        const point = askPoint(f.point);
+        const isSettle = (SETTLE_POINTS as readonly string[]).includes(f.point);
+        const point: AskPoint | SettlePoint = isSettle
+          ? (f.point as SettlePoint)
+          : askPoint(f.point);
+        if (!isSettle && f.evidence !== undefined)
+          throw new CommandError(
+            EXIT.USAGE,
+            `--evidence is only for settle points (${SETTLE_POINTS.join(", ")}), not ${point}`,
+          );
+        if (fromGrill !== undefined && fromSettled !== undefined)
+          throw new CommandError(EXIT.USAGE, "--from-settled cannot be given with --from-grill");
         if (fromGrill !== undefined) {
           if (point !== "design.grill")
             throw new CommandError(
@@ -917,10 +1190,31 @@ export const decisionsCommand: CommandSpec = {
             if (f[flag] !== undefined)
               throw new CommandError(EXIT.USAGE, `--${flag} cannot be given with --from-grill`);
         }
+        if (fromSettled !== undefined) {
+          if (!isSettle)
+            throw new CommandError(
+              EXIT.USAGE,
+              `--from-settled needs a settle point (${SETTLE_POINTS.join(", ")}), not ${point}`,
+            );
+          for (const flag of ["question", "chose", "reason", "evidence", "step", "goal"])
+            if (f[flag] !== undefined)
+              throw new CommandError(EXIT.USAGE, `--${flag} cannot be given with --from-settled`);
+        }
         const workflow = typeof f.workflow === "string" ? f.workflow : "";
         if (workflow !== point.split(".")[0])
           throw new CommandError(EXIT.USAGE, `--workflow=${workflow} does not own point ${point}`);
         const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+        const evidence =
+          isSettle && fromSettled === undefined
+            ? (() => {
+                if (f.evidence === undefined)
+                  throw new CommandError(
+                    EXIT.USAGE,
+                    `--evidence is required for settle point ${point}`,
+                  );
+                return validateEvidence(top, f.evidence);
+              })()
+            : undefined;
         const relArtifact = (value: string): string => {
           const rel = path.relative(top, path.resolve(top, value));
           if (path.isAbsolute(value) || rel.startsWith("..") || path.isAbsolute(rel))
@@ -936,7 +1230,7 @@ export const decisionsCommand: CommandSpec = {
           workflow,
           at: statusTimestamp(),
           point,
-          why: runtime === "GITHUB_ACTION" ? "headless" : "ask:false",
+          why: isSettle ? "settled" : runtime === "GITHUB_ACTION" ? "headless" : "ask:false",
           runtime,
         };
         let rows: Array<Record<string, unknown>>;
@@ -958,6 +1252,29 @@ export const decisionsCommand: CommandSpec = {
             ...(g.step === undefined ? {} : { step: g.step }),
             ...(g.goal === undefined ? {} : { goal: g.goal }),
           }));
+        } else if (fromSettled !== undefined) {
+          const settledPath = lineFlag("from-settled", fromSettled);
+          const settled = path.resolve(ctx.cwd, settledPath);
+          if (!fs.existsSync(settled) || !fs.statSync(settled).isFile())
+            throw new CommandError(
+              EXIT.USAGE,
+              `--from-settled ${settledPath} does not exist or is not a regular file`,
+            );
+          const artifact =
+            f.artifact !== undefined
+              ? relArtifact(lineFlag("artifact", f.artifact))
+              : relArtifact(path.relative(fs.realpathSync(top), fs.realpathSync(settled)));
+          rows = settledQuestionEntries(top, artifact, readText(settled)).map((s) => ({
+            ...base,
+            question: s.question,
+            chose: s.chose,
+            reason: s.reason,
+            evidence: s.evidence,
+            artifact,
+            assumed: false,
+            ...(s.step === undefined ? {} : { step: s.step }),
+            ...(s.goal === undefined ? {} : { goal: s.goal }),
+          }));
         } else {
           const row: Record<string, unknown> = {
             ...base,
@@ -965,6 +1282,7 @@ export const decisionsCommand: CommandSpec = {
             chose: lineFlag("chose", f.chose),
             reason: lineFlag("reason", f.reason),
             assumed: false,
+            ...(evidence === undefined ? {} : { evidence }),
           };
           if (f.artifact !== undefined)
             row.artifact = relArtifact(lineFlag("artifact", f.artifact));

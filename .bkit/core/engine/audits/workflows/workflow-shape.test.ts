@@ -2192,7 +2192,7 @@ describe("plan", () => {
     const writers = plan
       .split(/\n(?=## )/)
       .filter((s) => /Invoke `@bkit-plan-(generate|update)`/.test(s));
-    expect(writers.length).toBe(3);
+    expect(writers.length).toBe(4);
     for (const step of writers) {
       const heading = step.split("\n")[0];
       const lines = step.split("\n");
@@ -4438,6 +4438,168 @@ describe("owner Stop writes full handover", () => {
     );
     expect(afterHandover).not.toContain("**Failure Path**");
     expect(merge).toContain("NEVER run `workflows fail`");
+  });
+});
+
+describe("orchestrators settle open questions before close", () => {
+  it("design Step 10 settles open questions by Decision order with one bkit-design-update call and a decisions record per question before the summary", () => {
+    const step10 = stepBody(workflow("design"), /Step 10 — Summary/);
+    const resolveIdx = step10.indexOf("workflows promote --workflow=design");
+    const summaryIdx = step10.indexOf("workflows summary --workflow=design");
+    expect(resolveIdx).toBeGreaterThan(-1);
+    expect(summaryIdx).toBeGreaterThan(resolveIdx);
+
+    const settle = step10.slice(resolveIdx, summaryIdx);
+    const decisionOrderIdx = settle.indexOf("Decision order");
+    const settledFileIdx = settle.indexOf("docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md");
+    const updateCalls = [...settle.matchAll(/\*\*Subagent:\*\* Invoke `@bkit-design-update`/g)];
+    expect(updateCalls).toHaveLength(1);
+    const updateIdx = updateCalls[0]!.index;
+    const recordLines = commandLines(settle, "decisions record");
+    expect(recordLines.length).toBeGreaterThanOrEqual(1);
+    const recordIdx = settle.indexOf("decisions record");
+
+    expect(decisionOrderIdx).toBeGreaterThan(-1);
+    expect(settledFileIdx).toBeGreaterThan(decisionOrderIdx);
+    expect(updateIdx).toBeGreaterThan(settledFileIdx);
+    expect(recordIdx).toBeGreaterThan(updateIdx);
+
+    expect(settle).toContain("Risks & Open Questions");
+    expect(settle).toContain("## Settled questions");
+    expect(settle).toContain("Settled:");
+    expect(settle).toContain("Step:");
+    expect(settle).toContain("Evidence:");
+    expect(settle).toMatch(/Verdict.*FAIL.*Failure Path/s);
+
+    const recordLine = recordLines.find((line) => line.includes("--point=design.questions"));
+    expect(recordLine, "no decisions record --point=design.questions line").toBeDefined();
+    expect(recordLine).toContain('--file="{STATUS}"');
+    expect(recordLine).toContain("--workflow=design");
+    expect(recordLine).toContain(
+      '--from-settled="docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md"',
+    );
+
+    const gateIdx = step10.indexOf("### 🔒 Gate 10 — Summary");
+    expect(gateIdx).toBeGreaterThan(-1);
+    const gate = step10.slice(gateIdx);
+    expect(gate).toMatch(/- \[ \][^\n]*settled[^\n]*decisions record/i);
+  });
+
+  it("plan Step 7 settles open questions by Decision order with one bkit-plan-update call, a plan check and a decisions record per question before the summary", () => {
+    const step7 = stepBody(workflow("plan"), /Step 7 — Summary/);
+    const resolveIdx = step7.indexOf("workflows promote --workflow=plan");
+    const summaryIdx = step7.indexOf("workflows summary --workflow=plan");
+    expect(resolveIdx).toBeGreaterThan(-1);
+    expect(summaryIdx).toBeGreaterThan(resolveIdx);
+
+    const settle = step7.slice(resolveIdx, summaryIdx);
+    const decisionOrderIdx = settle.indexOf("Decision order");
+    const settledFileIdx = settle.indexOf("docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md");
+    const updateCalls = [...settle.matchAll(/\*\*Subagent:\*\* Invoke `@bkit-plan-update`/g)];
+    expect(updateCalls).toHaveLength(1);
+    const updateIdx = updateCalls[0]!.index;
+    const planCheckLines = commandLines(settle, "tests plan-check");
+    expect(planCheckLines.length).toBeGreaterThanOrEqual(1);
+    const planCheckIdx = settle.indexOf("tests plan-check");
+    const recordLines = commandLines(settle, "decisions record");
+    expect(recordLines.length).toBeGreaterThanOrEqual(1);
+    const recordIdx = settle.indexOf("decisions record");
+
+    expect(decisionOrderIdx).toBeGreaterThan(-1);
+    expect(settledFileIdx).toBeGreaterThan(decisionOrderIdx);
+    expect(updateIdx).toBeGreaterThan(settledFileIdx);
+    expect(planCheckIdx).toBeGreaterThan(updateIdx);
+    expect(recordIdx).toBeGreaterThan(planCheckIdx);
+
+    expect(settle).toContain("Open Questions & Assumptions");
+    expect(settle).toContain("## Settled questions");
+    expect(settle).toContain("bkit.workflows.tasks");
+    expect(settle).toContain("{PLAN_FINAL}");
+
+    const planCheckLine = planCheckLines.find((line) => line.includes("--existence=refuse"));
+    expect(planCheckLine, "no tests plan-check --existence=refuse line").toBeDefined();
+    expect(settle).toMatch(/second exit 1[^\n]*\*\*Failure Path\*\*/);
+
+    const recordLine = recordLines.find((line) => line.includes("--point=plan.questions"));
+    expect(recordLine, "no decisions record --point=plan.questions line").toBeDefined();
+    expect(recordLine).toContain('--file="{STATUS}"');
+    expect(recordLine).toContain("--workflow=plan");
+    expect(recordLine).toContain(
+      '--from-settled="docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md"',
+    );
+
+    const gateIdx = step7.indexOf("### 🔒 Gate 7 — Summary");
+    expect(gateIdx).toBeGreaterThan(-1);
+    const gate = step7.slice(gateIdx);
+    expect(gate).toMatch(/- \[ \][^\n]*settled[^\n]*decisions record/i);
+  });
+
+  it("plan and design take an owner override of a settled question through the Owner answers round", () => {
+    for (const [name, heading, point, summaryFile, answersFile] of [
+      [
+        "design",
+        /Step 12 — Close Workflow/,
+        "design.questions",
+        "design-summary.md",
+        "design-answers.md",
+      ],
+      ["plan", /Step 8 — Close Workflow/, "plan.questions", "plan-summary.md", "plan-answers.md"],
+    ] as const) {
+      const close = stepBody(workflow(name), heading);
+      const subStep8Start = close.search(/^8\. /m);
+      const gateStart = close.indexOf("### 🔒 Gate");
+      expect(subStep8Start, `${name}: no sub-step 8`).toBeGreaterThan(-1);
+      expect(gateStart, `${name}: no close gate`).toBeGreaterThan(subStep8Start);
+
+      const subStep8 = close.slice(subStep8Start, gateStart);
+      const triggerLine = subStep8.split("\n")[0]!;
+      expect(triggerLine, `${name}: trigger should still cover Open Questions`).toContain(
+        "Open Questions",
+      );
+      expect(triggerLine, `${name}: trigger should cover ## Decisions Taken Without You`).toContain(
+        "## Decisions Taken Without You",
+      );
+      expect(triggerLine, `${name}: trigger should name ${point}`).toContain(point);
+      expect(triggerLine, `${name}: trigger should name ${summaryFile}`).toContain(summaryFile);
+
+      expect(subStep8).toContain(`{OUTBOX}/${answersFile}`);
+      expect(subStep8).toContain("## Owner answers");
+    }
+  });
+
+  it("design Step 10 and plan Step 7 pass settled questions to decisions record via a file rather than double-quoted shell placeholders", () => {
+    for (const [name, heading, point, settledFile] of [
+      [
+        "design",
+        /Step 10 — Summary/,
+        "design.questions",
+        "docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md",
+      ],
+      [
+        "plan",
+        /Step 7 — Summary/,
+        "plan.questions",
+        "docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md",
+      ],
+    ] as const) {
+      const step = stepBody(workflow(name), heading);
+      const resolveIdx = step.indexOf(`workflows promote --workflow=${name}`);
+      const summaryIdx = step.indexOf(`workflows summary --workflow=${name}`);
+      expect(resolveIdx, `${name}: no promote --resolve`).toBeGreaterThan(-1);
+      expect(summaryIdx, `${name}: no workflows summary`).toBeGreaterThan(resolveIdx);
+
+      const settle = step.slice(resolveIdx, summaryIdx);
+      const recordLines = commandLines(settle, "decisions record");
+      const recordLine = recordLines.find((line) => line.includes(`--point=${point}`));
+      expect(recordLine, `${name}: no decisions record --point=${point} line`).toBeDefined();
+      expect(recordLine).toContain('--file="{STATUS}"');
+      expect(recordLine).toContain(`--workflow=${name}`);
+      expect(recordLine).toMatch(
+        new RegExp(`--from-settled="?(?:${settledFile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})"?`),
+      );
+      expect(recordLine).not.toMatch(/--(?:question|chose|reason|evidence|goal)=/);
+      expect(settle).not.toMatch(/--(?:question|chose|reason|evidence|goal)="\{[^}]+\}"/);
+    }
   });
 });
 

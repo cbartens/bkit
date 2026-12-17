@@ -143,5 +143,7 @@ developer_instructions = """
 
 Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.
 
+Run each open question through `Decision order`. Answer facts (step 3) with their source. Otherwise give the order's `Recommended` option, naming step and goal, and leave it open for the orchestrator.
+
 > ⛔ **STOP** once the design is written. Do not write plans or code.
 """

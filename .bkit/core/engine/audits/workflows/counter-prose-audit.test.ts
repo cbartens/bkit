@@ -37,7 +37,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ASK_POINTS } from "../../shared/settings";
+import { ASK_POINTS, SETTLE_POINTS } from "../../shared/settings";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -259,7 +259,9 @@ describe("2. ask points: none dead, none unknown", () => {
 
   const named = () => realFiles().flatMap((f) => pointsIn(f.content));
 
-  for (const point of ASK_POINTS) {
+  const knownPoints: readonly string[] = [...ASK_POINTS, ...SETTLE_POINTS];
+
+  for (const point of knownPoints) {
     it(`${point} is read by --point= in a workflow fence`, () => {
       expect(named()).toContain(point);
     });
@@ -268,7 +270,7 @@ describe("2. ask points: none dead, none unknown", () => {
   it("every point a workflow passes by --point= exists", () => {
     const points = named();
     expect(points.length).toBeGreaterThan(0);
-    for (const n of points) expect(ASK_POINTS, `unknown point ${n} exits 2`).toContain(n);
+    for (const n of points) expect(knownPoints, `unknown point ${n} exits 2`).toContain(n);
   });
 
   it("resolves --point={VAR} assignments only when an executable fence passes --point={VAR}", () => {

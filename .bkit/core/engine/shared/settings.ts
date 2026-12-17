@@ -98,6 +98,10 @@ export const ASK_POINTS = [
 ] as const;
 export type AskPoint = (typeof ASK_POINTS)[number];
 
+/** Points where an orchestrator settles open questions by `Decision order` before close. */
+export const SETTLE_POINTS = ["design.questions", "plan.questions"] as const;
+export type SettlePoint = (typeof SETTLE_POINTS)[number];
+
 /** Workflows that carry a `bkit.workflows.<workflow>.escalate` manager-unstick cap. */
 export const ESCALATE_WORKFLOWS = ["design", "plan", "build", "debug", "ship"] as const;
 export type EscalateWorkflow = (typeof ESCALATE_WORKFLOWS)[number];

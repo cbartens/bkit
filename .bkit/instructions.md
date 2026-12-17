@@ -3398,7 +3398,7 @@ Update **Create** — {{fields}}; set `Verdict` via `Edit`; mapping:
 
 ### owner-answers-revise
 
-- prompt: where-used
+- prompt: repeatable
 - carriers: prompt `bkit-design-update`, `bkit-plan-update`
 
 ```text
@@ -3407,11 +3407,39 @@ Revise every statement the answer overrides to what the answer says.
 
 ### owner-answers-untouched
 
-- prompt: where-used
+- prompt: repeatable
 - carriers: prompt `bkit-design-update`, `bkit-plan-update`
 
 ```text
 Questions and regions no answer touches stay verbatim.
+```
+
+### owner-answers-override-settled
+
+- prompt: where-used
+- carriers: prompt `bkit-design-update`, `bkit-plan-update`
+
+```text
+**If** an answer targets a settled assumption → replace it.
+```
+
+### settled-questions-critical
+
+- prompt: where-used
+- carriers: prompt `bkit-design-update`, `bkit-plan-update`
+- distinct-from: `owner-answers-critical`
+
+```text
+**If** an input has `## Settled questions` → each entry is one `CRITICAL` item:
+```
+
+### settled-questions-assumption
+
+- prompt: where-used
+- carriers: prompt `bkit-design-update`, `bkit-plan-update`
+
+```text
+Move the question in `{{section}}` to an assumption bullet with its answer, `Step:`, `Evidence:` and `an owner answer overrides it`.
 ```
 
 ### set-failures
@@ -3912,6 +3940,15 @@ Record `partial diff coverage` in the verdict.
 
 ```text
 Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.
+```
+
+### open-questions-decision-order
+
+- prompt: where-used
+- carriers: prompt `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`
+
+```text
+Run each open question through `Decision order`. Answer facts (step 3) with their source. Otherwise give the order's `Recommended` option, naming step and goal, and leave it open for the orchestrator.
 ```
 
 ### plan-out-of-scope
@@ -7706,6 +7743,10 @@ decision already on disk → same `key`.
 - carriers: workflow `bkit-design`, `bkit-plan`
 
 ```text
+**If** the user answers one or more `Open Questions` items or `{{workflow}}.questions` items under `## Decisions Taken Without You` in `{{workflow}}-summary.md` (in the one-by-one pass, once its last question is answered, or in any chat message) → record the round in this order:
+```
+
+```retired
 **If** the user answers one or more `Open Questions` items (in the one-by-one pass, once its last question is answered, or in any chat message) → record the round in this order:
 ```
 
@@ -7756,6 +7797,51 @@ Commit `docs/plans/{YYYYMM}/{FID}-{{workflow}}.md`, `docs/plans/{YYYYMM}/logs/{F
 
 ```retired
 Commit `docs/plans/{YYYYMM}/{FID}-{{workflow}}.md`, `docs/plans/{YYYYMM}/logs/{FID}/{{workflow}}-answers-{RUN}.md` and, when a row was written, `docs/decisions.jsonl` on `dev`, those files only, with the message `docs({FID}): owner answers bkit [skip ci]`. NEVER push.
+```
+
+### workflow-settle-open-questions
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+Run each open question under `{{section}}` of `{{target}}` through `Decision order` (`.agents/rules.md`).
+```
+
+### workflow-settle-if-settled
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** any item settles on steps 3-6:
+```
+
+### workflow-settle-write-file
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+Write `docs/plans/{YYYYMM}/logs/{FID}/{{workflow}}-settled-{RUN}.md` under `## Settled questions` with one plain `- {question}` bullet per settled question verbatim and indented plain `- Settled:`, `- Step:` as a bare integer `3`-`6`, `- Goal:` when `Step` is `6`, `- Reason:` and `- Evidence:` lines with no bold or backticks. `Evidence:` takes one of five forms: `{path}:{line}`, an active `docs/decisions.jsonl` key, an `http(s)://` URL, `ladder:{rung}` or `goal:{name}`.
+```
+
+### workflow-settle-record-row
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+Record every settled question from that file in status:
+```
+
+### workflow-settle-gate-item
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+Settled open questions applied and recorded (`decisions record`)
 ```
 
 ### workflow-land-dev
@@ -11271,6 +11357,8 @@ Find the parent design (`**Parent design:**` link, else this feature's design or
 Check the plan's groups and task blocks, and that every symbol it names exists:
 **No commit:** **If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names; commit nothing from this round.
 [local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.
+Hold `invocation` of `"{BKIT}" status invocation --workflow=plan --step=plan-summary --file="{STATUS}" --agent=bkit-plan-update` as `UPDATE_INVOCATION`.
+**If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-settled-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` with those plan caps, Update: `{PLAN_FINAL}` → re-run this check.
 Hold `invocation` of `cd "{REPO_ROOT}" && "{BKIT}" status invocation --workflow=plan --step=plan-close-workflow --file="{REPO_ROOT}/docs/plans/{YYYYMM}/logs/{FID}/status.jsonl" --agent=bkit-plan-update` as `UPDATE_INVOCATION`.
 **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what '{OUTBOX}/plan-answers-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."`, Update: `docs/plans/{YYYYMM}/{FID}-plan.md` → re-run this sub-step.
 **No commit:** **Else** → tell the user what the command printed; commit nothing from this round.
