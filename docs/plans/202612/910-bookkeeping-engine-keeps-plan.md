@@ -5,7 +5,7 @@ bkitVersion: 6.3.0
 bkitLatest: 6.3.0
 -->
 
-Verdict: CONCERNS
+Verdict: PASS
 <!-- verdict:end -->
 
 # Bookkeeping: the engine keeps what the orchestrator remembers Implementation Plan
@@ -63,11 +63,15 @@ The orchestrator (the session that follows a workflow file) still routes on valu
 
 ### Narrative
 
-⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds
+As the owner, I want every value, count and gate tick that a workflow step needs to be stored and printed back by a bkit command, so a run that is compacted or resumed in a new session takes the same route as one that never stopped.
 
 ### Success Criteria
 
-⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds
+1. No step routes on a value or count that exists only in the orchestrator's memory. A command prints each value in the step that tests it, and returns each count or refuses the extra attempt.
+2. Every gate box is either checked by a command or gone.
+3. `workflows fail` needs no input the orchestrator has to remember.
+4. When `gh` is missing, each file the orchestrator writes by hand has its shape written down, or a command takes the MCP output and writes the file.
+5. For each workflow, a test resumes a run after every step that sets a stored value, and reaches the same next step.
 
 ### Process Sketch
 
@@ -182,7 +186,8 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | counters correction after the plan run closed counts in that run under a per-round scope | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 7 |
 | workflows close records its comment file and final return on the workflow-done row | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 8 |
 | status route prints the close outputs of the latest workflow-done row | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 8 |
-| steps gate refuses a step whose subagent has no finished invocation row | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 9 |
+| steps finish --invocation writes the invocation id onto the step-done row | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 9 |
+| steps gate refuses an invocation id that no step-done row in the active run carries | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 9 |
 | steps gate refuses a worktree step when the cwd is not the run's worktree | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 9 |
 | workflows input refuses a comments entry missing its body and names the field | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 10 |
 | runs locate refuses an evidence file missing jobs and names the field | Unit | `.bkit/core/engine/commands/workflow/runs.test.ts` | 10 |
@@ -258,17 +263,17 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | `bkit workflows fail` | `--max-exceeded` removed (derived from `limitExceeded`); `--step-number` / `--step-title` / `--sub-step` default to the run's resume point, and `--post` posts without `--step-number`; `--pr` defaults to the run's recorded PR; prints the no-issue warning for an issue-less run | All five Failure Paths; clause `workflow-max-exceeded` | **Breaking flag removal.** Installed workflow text and the engine ship together through `bkit upgrade`, so no consumer workflow keeps passing the flag; no migration (`.agents/rules.md` § bkit migrations: agent-read text only). |
 | `bkit workflows close` | `--warning` removed; the engine prints the no-issue warning as line 1 of `--final-return` when the FID has no issue; plan's `--final-return` adds the one-by-one suggestion when `plan-summary.md` lists an open question; the `workflow-done` row records `commentFile` and `finalReturn` | Close steps of all five workflows; clause `workflow-final-warning` | **Breaking flag removal**, shipped with the workflow text in the same change; open failure row `workflows-no-issue-warning-flag-inside-issue-only-block` becomes moot. |
 | `bkit tests plan-check` | Prints `reviewable: true` when it exits 1 with only `format` / `stray` problems and no existence problem | plan Steps 3 and 4 | Additive output key. |
-| `bkit steps finish` | With no `--verdict` and no `--agent`, reads `Verdict:` and `Failures:` from the `--artifact` header that `workflows summary` writes | Summary steps of all five workflows | Additive; a call passing `--verdict` behaves as before. |
+| `bkit steps finish` | With no `--verdict` and no `--agent`, reads `Verdict:` and `Failures:` from the `--artifact` header that `workflows summary` writes; new `--invocation=<id>` writes that invocation id onto the `step-done` row (decision `910-steps-finish-records-invocation`) | Summary steps of all five workflows; steps that finish a subagent's work | Additive; a call passing `--verdict` behaves as before, and a call with no `--invocation` writes no id. |
 | `bkit runs gate --wait` | Accepted with `--head`: polls the `--ci-selection-file` workflow on `--branch`; with `--file`, a re-run after exit 81 spends only the rest of the first wait's budget | debug exact-head verify step | Additive. |
 | `bkit workflows input --comments-file`, `bkit runs locate --evidence-file` | Flag help states the file shape; a refusal names the missing field | gh MCP fallback steps (plan, design, build, ship, debug) | Exit codes unchanged; message text only. |
-| `bkit steps gate` | New `--invocation=<id>` (that invocation's `invocation` row has a later `step-done` row for its `step` in the active run) and `--worktree` (cwd is the run's recorded worktree) checks | Gate blocks of build, debug, ship, plan, design | Additive flags. |
+| `bkit steps gate` | New `--invocation=<id>` (a `step-done` row in the active run carries that invocation id, written by `steps finish --invocation`) and `--worktree` (cwd is the run's recorded worktree) checks | Gate blocks of build, debug, ship, plan, design | Additive flags. |
 | `bkit status resume` CLI label | `use` changes from `by-hand` to `workflow` | `.bkit/cli.md` | Label only. |
-| Workflow gate checklists | Boxes no command reads are deleted; every remaining box names its checking command; each `workflow-gate-*` clause in `.bkit/instructions.md` that loses its last user is retired (Q5) | Owners reading gate blocks | Owner decision 2026-11-17; the deleted-box list is written to `docs/plans/202612/logs/910-bookkeeping-engine-keeps/deleted-gate-boxes.md` for the wave-end post. |
-| New names | Registry `RUN_STATE`; row fields `limitExceeded`, `limitNext`, `reconcileNext`, `reconcileRequired`, `revalidateReason`, `converted`, `diagnoseMode`, `gateWaitStart`, `commentFile`, `finalReturn`; printed keys `routedFrom`, `transportFallback`, `runActive`, `reviewable`; flag `--operation-file`; test file `held-state-resume.integration.test.ts`; test helper `workflow-step-commands.ts` | — | Field names follow the existing camelCase meta fields (`debugMode`, `pushMode`, `openedPr`). |
+| Workflow gate checklists | Boxes no command reads are deleted; every remaining box names its checking command; each `workflow-gate-*` clause in `.bkit/instructions.md` that loses its last user is retired (Q5 answer A: the owner's 19 November approval `1014-workflow-gate-blocks-retired-with-the-boxes` covers this build, decision `910-carries-1014-gate-box-scope`) | Owners reading gate blocks | Owner decision 2026-11-17; the deleted-box list is written to `docs/plans/202612/logs/910-bookkeeping-engine-keeps/deleted-gate-boxes.md` for the wave-end post. |
+| New names | Registry `RUN_STATE`; row fields `limitExceeded`, `limitNext`, `reconcileNext`, `reconcileRequired`, `revalidateReason`, `converted`, `diagnoseMode`, `gateWaitStart`, `commentFile`, `finalReturn`, `invocation` (on `step-done`); printed keys `routedFrom`, `transportFallback`, `runActive`, `reviewable`; flag `--operation-file`; test file `held-state-resume.integration.test.ts`; test helper `workflow-step-commands.ts` | — | Field names follow the existing camelCase meta fields (`debugMode`, `pushMode`, `openedPr`). |
 
 **Sensitive-file changes:**
 
-- `scripts/gate/bkit-text-ceiling.json`: every task that edits `.bkit/core/workflows/*.md` (Tasks 5 and 10-23) ends with `pnpm bkit:text:ceiling check` exiting 0. It keeps its edit word-neutral where it can; when its edit lowers the total (the gate-box deletions in Tasks 13-17 always do), it writes the `workflows` ceiling down to the total `check` prints, lowering only, under Q4's recommended answer B. This edit needs your approval through Q4. A total above the ceiling is never raised by the build: the owner runs `pnpm bkit:text:ceiling update --reason "<why>"` himself (`docs/security.md` § Word ceiling update).
+- `scripts/gate/bkit-text-ceiling.json`: every task that edits `.bkit/core/workflows/*.md` (Tasks 5 and 10-23) ends with `pnpm bkit:text:ceiling check` exiting 0. It keeps its edit word-neutral where it can; when its edit lowers the total (the gate-box deletions in Tasks 13-17 always do), it writes the `workflows` ceiling down to the total `check` prints, lowering only. The owner approved exactly this change on 17 December 2026 (Q4 answer B, decision `910-build-lowers-text-ceiling-only`): the task writes the lower total into `scripts/gate/bkit-text-ceiling.json` itself and never raises it. Raising stays the owner's: a total above the ceiling is never raised by the build, and the owner runs `pnpm bkit:text:ceiling update --reason "<why>"` himself (`docs/security.md` § Word ceiling update).
 
 ### 👤 ✅ Human Confirmation
 
@@ -286,29 +291,29 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
   - A) You write a one-to-two-sentence Narrative and at most five criteria, for example the issue's Outcome and its criteria with two of them merged — the plan then has a contract in your own words, within the format.
   - B) Adopt the issue's Outcome and all six criteria word for word — no rewording, but the plan is one criterion over the format's cap.
   - Recommended: A) — the five-criteria cap is a plan contract, and only you may reword your criteria (`Decision order` step 1).
-  - Default if unanswered: the plan stops at Gate 1 until you answer.
+  - Answer (Owner, 17 December 2026): A, with the owner's Narrative and five Success Criteria, now written word for word under `Acceptance Scenario`. Decision: none.
 - **Q2 — Which reads to leave to sibling issues:** Some values this plan moves into the engine are also read by work that five other open issues plan. The question is whether this plan builds every reader now, or leaves some reads for those issues. The issue itself lists ship's coverage-row read as in-scope work, and only you can narrow the issue's scope. The siblings: #982 adds `bkit branches reuse` to read ship's coverage rows, #1003 has the merge gate print the next step, #1005 has close and pull-request steps print their route, #1013 has the engine read test verdicts, and #1000 has one command decide each build fix-loop round.
   - A) Build every reader here, including a small print of ship's coverage rows and `FEATURE_CODE_STATE` from `status route` that #982 can later replace — #910 meets all its criteria alone, and #982 later swaps one small reader.
   - B) Build every reader here except ship's coverage-row read and `FEATURE_CODE_STATE` comparison, which wait for #982 — no reader is built twice, but ship Steps 5 and 6 keep one read by eye until #982 lands, and the issue's scope is narrowed.
   - C) Also leave the merge-gate values to #1003 and the debug loop values to #1013 — the smallest plan, but #910's first criterion then depends on two other issues landing.
   - Recommended: A) — leaving an in-scope item out narrows the issue, which only you can do (`Decision order` step 1); the print reuses the step-sourced key path Task 2 builds, so #982 replaces a few lines, not a second reader.
-  - Default if unanswered: the plan assumes A.
+  - Answer (Owner, 17 December 2026): A confirmed. Build every reader here, including ship's coverage-row print. Decision: `910-build-every-reader-including-ship-coverage-print`.
 - **Q3 — Grill turn counter without #908:** Your 2026-11-17 assumption kept the Design Grill counters with #908, and #908 was closed as not planned on 2026-12-01. The 2026-12-04 fold-in (N7) already brings the Grill's interview answers here, but not the turn counter.
   - A) Pull the turn counter in: `status route` counts the run's Grill owner pauses, and each answer is appended to the Grill's answers file in the run's log folder — the Grill then survives a resume like every other step.
   - B) Leave the turn counter out and file a new issue — the Grill keeps one memory-held count, so criterion 2 is not met for design.
   - Recommended: A) — the counter has one right answer, the work is one test and a few lines, and #908 no longer exists to take it (`Decision order` step 5, goal `Engine over agents`).
-  - Default if unanswered: the plan assumes A.
+  - Answer (Owner, 17 December 2026): A confirmed. Pull the Grill's turn counter into #910. Decision: `910-grill-turn-counter-in-910`.
 - **Q4 — Keeping the word ceiling exact during the build:** A repository test fails whenever the total word count of the workflow files differs from a recorded number, above or below. Deleting gate boxes lowers the count. The command that lowers the record counts only staged files, and the build's task agents may not stage files, so as the build works today every task that deletes boxes leaves its group red. Raising the record stays yours alone in every option.
   - A) You lower the record yourself: the run pauses after each box-deleting task, you stage the text and run `pnpm bkit:text:ceiling lower` — exact and uses the existing tool, but the run stops for you up to five times.
   - B) The task that lowers the count writes the new, lower total into `scripts/gate/bkit-text-ceiling.json` itself, lowering only, approved here as a sensitive-file change — the run finishes unattended; the hand edit skips the tool's own conflict checks, which a plain lowering on a feature branch does not need.
   - C) First change the build in a separate issue so its orchestrator stages text and runs `lower` at each group gate, and hold this plan until then — the cleanest end state, but a process change that blocks #910.
   - Recommended: B) — it is the only option that lets the run finish unattended, and lowering never loosens the check (`Decision order` step 6, goal `Runs finish unattended`).
-  - Default if unanswered: the plan stops at Gate 1 until you answer, because B edits a sensitive file and needs your approval of that exact change.
+  - Answer (Owner, 17 December 2026): B. The build task may write a lower total into `scripts/gate/bkit-text-ceiling.json` itself, and only lower, never raise; this is the owner's approval of exactly that sensitive-file change, recorded under `Sensitive-file changes`. Raising stays the owner's, through `pnpm bkit:text:ceiling update`. Decision: `910-build-lowers-text-ceiling-only`.
 - **Q5 — Retiring the shared wording of deleted gate boxes:** Each gate box's wording lives once in a shared file and is copied into the workflows. Deleting the boxes leaves some of that shared wording with no user. The standing rule never deletes shared wording, and your 2026-11-19 approval to retire it covered the build of #1014 only (decision `1014-workflow-gate-blocks-retired-with-the-boxes`); #1014 is still open.
   - A) #910 carries out #1014's gate-box scope, including the approved retirement of the `workflow-gate-*` clauses, in Tasks 13-17 — one build edits the boxes and their shared wording together; you confirm that your approval reaches this build and mark that part of #1014 done.
   - B) #910 adds only the `steps gate` checks, and the box deletions and clause retirement stay with #1014's build — #910 then leaves the unread boxes in place, so its criterion "Every gate box is either checked by a command or gone" is met only once #1014 lands.
   - Recommended: A) — the 2026-11-17 owner answer already covers both issues for the boxes (`Decision order` step 2).
-  - Default if unanswered: the plan stops at Gate 1 until you answer, because retiring shared wording needs your yes.
+  - Answer (Owner, 17 December 2026): A. #910 does #1014's gate-box work, including retiring the `workflow-gate-*` shared clauses; the owner's 19 November approval (`1014-workflow-gate-blocks-retired-with-the-boxes`) now covers #910's build too. Decision: `910-carries-1014-gate-box-scope`.
 - **Assumption [check this first]:** A run-state field set on a `workflow-meta` row stays inside its run: the fold in `readRuns` merges meta rows onto the run whose `IN_PROGRESS` row precedes them, so a key set in run 1 is null in run 2 → if the fold carries meta fields into the next run, a finished run's `LIMIT_NEXT` or `LOOP_POINT` would route a new run to the wrong step. Task 2's test `state from a finished run does not reach a new run` checks it before any workflow edit.
 - **Assumption [check this first]:** The `runs gate --wait` loop that `--squash-of` uses can poll an exact-head gate once Task 6 passes `waitFor` the `--branch` and the workflow id and path from `--ci-selection-file`; today `waitFor` polls only the configured `cfg.ciWorkflow` on the PR's base branch (`runs.ts:2555-2563`, `:2007-2016`) → if the selection check needs a call that is unsafe to repeat, Task 6 needs a separate wait helper, and the debug step keeps a bounded turn loop through `runs handoff`.
 - **Assumption:** Whether a run has an issue follows from its FID (`trackerTarget`, the same lookup `workflows close --final-return` uses for the issue link) → if an issue-shaped FID ever resolved no issue, the no-issue warning would be missed; Task 11's tests cover both FID shapes.
@@ -343,9 +348,10 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | --- | --- | --- |
 | the calls that need judgment (the other sub-issues of the parent) | `Exempt`: issue #910 § Constraints and non-goals declares it; this plan moves only values with one right answer. Deferral `910-judgement-calls-out-of-scope`. | The other sub-issues of the parent #905; no work in this plan. |
 | the recovery wording #860 rewrites | `Exempt`: issue #910 § Constraints and non-goals declares it; the Failures, Bounded correction and Recovery precedence header bullets stay as they are. Deferral `910-860-recovery-wording-out-of-scope`. | #860 (closed; its wording is final). |
-| The Design Grill turn counter (owner assumption 2026-11-17: "stay with #908") | `pulled in`: Q3 default A; `Derived Test Matrix` row "bkit-design Grill reads its turn from status route" needs it, because #908 closed not planned. | Task 3 (engine count) and Task 22 (design text). |
+| The Design Grill turn counter (owner assumption 2026-11-17: "stay with #908") | `pulled in`: Q3 answer A (owner, 17 December 2026, decision `910-grill-turn-counter-in-910`); `Derived Test Matrix` row "bkit-design Grill reads its turn from status route" needs it, because #908 closed not planned. | Task 3 (engine count) and Task 22 (design text). |
 | Subagent-prompt steps in `.bkit/core/prompts/` that have the model sort, count against a cap or look up by fixed key | `Exempt`: this plan moves orchestrator memory only; prompt-side bookkeeping is #949's scope, and no task here touches a prompt. Deferral `910-subagent-prompt-bookkeeping-left-to-949`. | #949 — Review and adopt LongCapHarness patterns. |
-| Marking #1014's gate-box criterion done on the tracker | `Exempt`: a tracker-state decision for the owner once Tasks 13-17 land, asked in Q5. Deferral `910-1014-gate-box-criterion-tracker-state`. | #1014, after this plan lands. |
+| the repeated `--workflow`, `--step`, `--file` flags on workflow commands | `Exempt`: the owner keeps the 17 November decision that the id stays explicit on every call (decision `910-repeated-run-context-flags-dropped`). Deferral `995-oos-repeated-run-context-flags` is closed with that reason. | Nowhere; closed. |
+| Marking #1014's gate-box criterion done on the tracker | `Exempt`: Q5 answer A gives #910 the gate-box scope (decision `910-carries-1014-gate-box-scope`); marking #1014's criterion done is a tracker-state step for the owner once Tasks 13-17 land. Deferral `910-1014-gate-box-criterion-tracker-state`. | #1014, after this plan lands. |
 | `supersededPause` hiding a holistic pause written in the same second as its verification (`.bkit/core/engine/commands/workflow/open-decision.ts:898`) | `Exempt`: a LOW finding from another build; Task 1's identity change may cover it, and it joins only if you widen scope. Deferral `1001-build-engine-routes-challenge-low-bkit-core-engine-commands-workflow-open-decision-ts-898-7baf98a1`. | Its own fix; `Suggested Scope Expansion`. |
 | `earlierUsedUpPause` counting an earlier pause as an unasked used-up limit (`.bkit/core/engine/commands/workflow/decisions.ts:301`) | `Exempt`: a LOW finding from another build; it joins only if you widen scope. Deferral `1180-rules-one-decision-challenge-low-bkit-core-engine-commands-workflow-decisions-ts-301-8243057c`. | Its own fix; `Suggested Scope Expansion`. |
 
@@ -385,7 +391,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 - [ ] **Package Management:** no package is added; `package.json` and `pnpm-lock.yaml` stay unchanged.
 - [ ] **Dependency Versions:** `pnpm -s bkit:deps:outdated` ran on 2026-12-17: dev dependencies `@vitest/coverage-v8` 5.1.0→5.1.2, `vitest` 5.1.0→5.1.2, `oxlint` 1.92.0→1.97.0, `oxlint-tsgolint` 7.0.2006→7.0.2009, `prettier` 3.9.10→3.10.2, `lint-staged` 17.6.0→17.7.0, `@types/node` 24.19.2→26.6.11, `vite` 6.4.5→8.4.2; runtime `cross-spawn` 7.1.2→8.0.0. None blocks this plan (no new API from them is used). Toolchain: node v24.22.0, pnpm 10.34.9, gh 2.102.0.
 - [ ] **Existing-Solution Search (reuse over duplicate):** recorded in `Reuse Inventory`.
-- [ ] **User Context:** read and write access to the worktree confirmed; owner decisions needed are Q1-Q5.
+- [ ] **User Context:** read and write access to the worktree confirmed; owner decisions Q1-Q5 answered on 17 December 2026.
 - [ ] **Project Context:** decisions `910-v63-includes-all-four-bookkeeping-pieces`, `1014-gate-boxes-no-command-reads-are-deleted` and `1014-workflow-gate-blocks-retired-with-the-boxes`, knowledge `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`, `instructions-store-clause-text-and-local-entries-need-hand-edits` and `status-ci-evidence-identity-needs-generation-with-second-resolution-timestamps`, deferrals `958-orchestrator-held-values-move-to-engine` and `1004-engine-persisted-held-values-across-later-steps`, and open failure `workflows-no-issue-warning-flag-inside-issue-only-block` read.
 - [ ] **Project Documents:** assessed through `.agents/docs.md`; see `Documentation Consultation`. The strategy matches `docs/testing.md` (Unit for engine verbs and Markdown invariants, Integration for the resume path through the built CLI).
 - [ ] **Prerequisite Plans:** None — #860 and #905 are closed; #1000, #982, #1003, #1004, #1005 and #1013 overlap but none must land first.
@@ -438,11 +444,11 @@ No database. The run record is `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, an
 ### Data Schema Usage
 
 - **Input (Read):** `workflow-meta` rows, `step-done` rows (`fields`, `status`), `runtime-resolved` (`runtimeHeadless`, `runtimeGithubCli`), `owner-pause` / `owner-answer` (`reason`, `fields`), `transport-fallback` rows, `invocation` rows (`id`, `step`, `at`), `workflow-done` rows, `correction-candidate` rows, the workflow lock file line `{at} {workflow} {fid} {token}`.
-- **Output (Write):** new fields on `workflow-meta` rows (registered run-state fields, `limitExceeded`, `gateWaitStart`) and on `workflow-done` rows (`commentFile`, `finalReturn`).
+- **Output (Write):** new fields on `workflow-meta` rows (registered run-state fields, `limitExceeded`, `gateWaitStart`), on `workflow-done` rows (`commentFile`, `finalReturn`) and on `step-done` rows (`invocation`).
 
 ### Data Schema Changes
 
-None — no database. The `workflow-meta` and `workflow-done` field lists are documented in `.bkit/core/.bkit/workflows.md` (Tasks 1, 5, 6 and 8). The fold's row identity changes for `workflow-meta` and `owner-pause` rows (Tasks 1 and 3).
+None — no database. The `workflow-meta`, `workflow-done` and `step-done` field lists are documented in `.bkit/core/.bkit/workflows.md` (Tasks 1, 5, 6, 8 and 9). The fold's row identity changes for `workflow-meta` and `owner-pause` rows (Tasks 1 and 3).
 
 ## Reuse Inventory
 
@@ -466,7 +472,8 @@ None — no database. The `workflow-meta` and `workflow-done` field lists are do
 | Persist Grill answers per turn | `.bkit/core/workflows/bkit-design.md` | `rg -n "design-grill\|Grill decisions" .bkit/core/workflows/bkit-design.md` | `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` — the run's Grill decisions file, written at the end of the Grill | EXTEND | Append each turn's answers to it before the next turn. |
 | No-issue warning | `.bkit/core/engine/commands/workflow/workflows.ts` | `rg -n "issue-facts.json\|flags.warning"` in workflows.ts; `rg -n "no-issue warning" .bkit/instructions.md` | `closeWorkflow` / `--final-return` in workflows.ts — prints a passed warning; `trackerTarget` resolves the issue from the FID | EXTEND | Print the warning from the FID. |
 | MCP input file shapes | `.bkit/core/engine/commands/workflow/issues.ts` | `find_symbol parseComments`; `rg -n "evidence-file" runs.ts` | `parseComments` in issues.ts; `locateCi` in runs.ts — parse but refuse with a generic message | EXTEND | State the shape in flag help; name the missing field. |
-| Evidence-backed gate checks | `.bkit/core/engine/commands/workflow/steps.ts` | `bkit steps gate --help`; `find_symbol gateChecks` | `gateChecks` in steps.ts — placeholders, FID, lock, artifacts, verdict, status row | EXTEND | Add invocation and worktree checks. |
+| Record which invocation finished a step | `.bkit/core/engine/commands/workflow/steps.ts` | `rg -l "invocation" .bkit/core/engine/commands/workflow/*.ts .bkit/core/engine/ledgers/*.ts`; `rg -n "InvocationEvent" .bkit/core/engine/ledgers/status.ts`; `rg -n "invocation" .bkit/core/engine/commands/workflow/steps.ts` (no match) | `steps finish` in steps.ts — writes the `step-done` row with no invocation field; `Step` in `.bkit/core/engine/ledgers/status.ts` — the `step-done` row fields; `InvocationEvent` — the `invocation` row (`id`, `step`), which the fold skips | EXTEND | Add `--invocation` to `steps finish` and an optional `invocation` field on `Step` (decision `910-steps-finish-records-invocation`). |
+| Evidence-backed gate checks | `.bkit/core/engine/commands/workflow/steps.ts` | `bkit steps gate --help`; `find_symbol gateChecks` | `gateChecks` in steps.ts — placeholders, FID, lock, artifacts, verdict, status row | EXTEND | Add the invocation check, read from the `step-done` row's `invocation` field, and the worktree check. |
 | Workflow text invariants | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | `ls .bkit/core/engine/audits/workflows/`; `rg -l "second exit 1\|Max 1 transition"` in tests | workflow-shape.test.ts — per-workflow Markdown audits; ship-invariants.test.ts | EXTEND | Add the run-state, gate-box and Failure Path audits. |
 | Resume reaches the same next step | `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` | `ls .bkit/core/engine/audits/workflows/`; `rg -l "status resume" --glob "*.integration.test.ts"`; `debug-ci-evidence.integration.test.ts` (runs real workflow command lines in a temp consumer) | `debug-ci-evidence.integration.test.ts` — debug CI evidence only; `workflows.integration.test.ts` — start/close, no per-workflow resume table | NEW | Reason (b): adding five per-workflow resume tables to `debug-ci-evidence.integration.test.ts` breaks its contract (it covers debug CI evidence only, and its callers are the debug CI audit); it reuses that file's command-extraction helpers through `workflow-step-commands.ts`. |
 | Extract a workflow step's command lines for an integration test | `.bkit/core/engine/audits/workflows/workflow-step-commands.ts` | `grep -n "^function" .bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts`; `ls .bkit/core/engine/audits/workflows/` (no non-test helper module) | `stepText` and `command` — local functions inside `debug-ci-evidence.integration.test.ts` | NEW | Reason (b): exporting them from that test file breaks its contract with its caller, Vitest: importing a test file into another registers its `describe` blocks in the importer. The helpers move to this module, and `debug-ci-evidence.integration.test.ts` imports them. |
@@ -474,7 +481,7 @@ None — no database. The `workflow-meta` and `workflow-done` field lists are do
 
 ## Architecture & Component Changes
 
-**Ledger rows:** `910-run-state-fields-on-workflow-meta-rows`, `910-gate-boxes-name-their-checking-command`, `910-transport-fallback-switch-refused-twice`, `910-failure-path-inputs-derived-from-status`, `910-mcp-input-file-shapes-in-flag-help`, `910-retry-and-poll-counts-kept-by-their-commands`, `910-no-issue-warning-printed-by-engine`, `910-judgement-calls-out-of-scope`, `910-860-recovery-wording-out-of-scope`, `910-ship-coverage-row-reuse-left-to-982`, `910-close-outputs-recorded-on-workflow-done-row`, `910-plan-route-facts-printed-by-their-commands`, `910-subagent-prompt-bookkeeping-left-to-949`, `910-1014-gate-box-criterion-tracker-state`, `1001-build-engine-routes-challenge-low-bkit-core-engine-commands-workflow-open-decision-ts-898-7baf98a1`, `1180-rules-one-decision-challenge-low-bkit-core-engine-commands-workflow-decisions-ts-301-8243057c`
+**Ledger rows:** `910-run-state-fields-on-workflow-meta-rows`, `910-gate-boxes-name-their-checking-command`, `910-transport-fallback-switch-refused-twice`, `910-failure-path-inputs-derived-from-status`, `910-mcp-input-file-shapes-in-flag-help`, `910-retry-and-poll-counts-kept-by-their-commands`, `910-no-issue-warning-printed-by-engine`, `910-judgement-calls-out-of-scope`, `910-860-recovery-wording-out-of-scope`, `910-ship-coverage-row-reuse-left-to-982`, `910-close-outputs-recorded-on-workflow-done-row`, `910-plan-route-facts-printed-by-their-commands`, `910-subagent-prompt-bookkeeping-left-to-949`, `910-1014-gate-box-criterion-tracker-state`, `1001-build-engine-routes-challenge-low-bkit-core-engine-commands-workflow-open-decision-ts-898-7baf98a1`, `1180-rules-one-decision-challenge-low-bkit-core-engine-commands-workflow-decisions-ts-301-8243057c`, `910-build-every-reader-including-ship-coverage-print`, `910-grill-turn-counter-in-910`, `910-build-lowers-text-ceiling-only`, `910-carries-1014-gate-box-scope`, `910-steps-finish-records-invocation`, `910-repeated-run-context-flags-dropped`, `995-oos-steps-finish-invocation-flag`, `995-oos-repeated-run-context-flags`
 
 ### Database Migrations
 
@@ -494,8 +501,9 @@ None — no database.
 
 #### [MODIFY] `.bkit/core/engine/ledgers/status.ts`
 
-- **Existence Check:** exists (`identity`, `fold`).
+- **Existence Check:** exists (`identity`, `fold`, `Step`).
 - `identity` keys `workflow-meta` and `owner-pause` rows on their full field set.
+- `Step` gains an optional `invocation` field for the `step-done` row (Task 9).
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/prs.ts`
 
@@ -530,7 +538,7 @@ None — no database.
 #### [MODIFY] `.bkit/core/engine/commands/workflow/steps.ts`
 
 - **Existence Check:** exists (`gateChecks`, `readHeader`).
-- `gate`: `--invocation` and `--worktree` checks; `finish`: reads the `--artifact` header when given no `--verdict` and no `--agent`.
+- `gate`: `--invocation` (reads the id from the active run's `step-done` rows) and `--worktree` checks; `finish`: reads the `--artifact` header when given no `--verdict` and no `--agent`, and `--invocation=<id>` writes the id onto the `step-done` row.
 
 ### Workflows and shared text
 
@@ -598,7 +606,7 @@ None.
 | "Max 1 transition per run" sentence and the by-eye `runtimeGithubCli` read in clause `workflow-gh-fallback` | `transport-row` once-per-run record; `status route`'s `runtimeGithubCli` and `transportFallback` | DELETE | The commands keep and print it. |
 | "Line 1 of the final message = the no-issue warning, when one was emitted" in the Failure Path STOP lines | Warning printed by `workflows fail` | DELETE | The engine prints it. |
 | Gate boxes no command reads (all six workflows) | Deleted; list in `deleted-gate-boxes.md` | DELETE | Owner decision 2026-11-17. |
-| `workflow-gate-*` clauses in `.bkit/instructions.md` with no user left after the box deletions | Retired with `retired` blocks | DELETE | Q5 (decision `1014-workflow-gate-blocks-retired-with-the-boxes`). |
+| `workflow-gate-*` clauses in `.bkit/instructions.md` with no user left after the box deletions | Retired with `retired` blocks | DELETE | Q5 answer A (decisions `1014-workflow-gate-blocks-retired-with-the-boxes` and `910-carries-1014-gate-box-scope`). |
 | `stepText` and `command` local functions in `debug-ci-evidence.integration.test.ts` | `workflow-step-commands.ts` | DELETE | Moved, so the resume test and the debug CI test share one copy. |
 | `workflows.test.ts` cases `--max-exceeded says a handover is due without any sentinel` and the two `runValid` cases passing `--max-exceeded` | Task 5 tests | UPDATE | Same behaviour, now from a recorded `limitExceeded` row. |
 | `counters.test.ts` cases reading the last row after `counters grant` (`:692`, `:788-789`, `:829-830`) | Task 5 grant order | UPDATE | The clear row is written before `allowance-granted`, so the assertions hold; any that still break are fixed in Task 5. |
@@ -820,26 +828,34 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 <!-- bkit:task 8 end -->
 
-<!-- bkit:task 9 start -->
-
-- [ ] **TASK 9:** Evidence-backed `steps gate` checks for subagent and worktree boxes
-  - **UPDATE:** `gateChecks` in `.bkit/core/engine/commands/workflow/steps.ts`: `--invocation=<id>` passes only when that invocation's `invocation` row has a later `step-done` row for its `step` in the active run (an `invocation` row carries no finished marker); `--worktree` passes only when the cwd is the run's recorded worktree.
-  - **UPDATE:** `stepsCommand` in `.bkit/core/engine/commands/workflow/steps.ts`: flag help for both.
-  - **READ:** `InvocationEvent` in `.bkit/core/engine/ledgers/status.ts`: the `invocation` row fields.
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the two `steps gate` checks.
-  - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` for the new flags.
-  - **DONE WHEN:** `steps gate` has both checks, `pnpm build` has run, `cli-doc.test.ts` passes, and the two tests below pass.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps gate refuses a step whose subagent has no finished invocation row` fails on `--invocation` being unknown
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps gate refuses a worktree step when the cwd is not the run's worktree` fails on `--worktree` being unknown
-
-<!-- bkit:task 9 end -->
-
 <!-- bkit:group 2 end -->
 
 <!-- bkit:group 3 start -->
 
-### TASK GROUP 3: Engine-read inputs, the Failure Path text and the first gate boxes
+### TASK GROUP 3: Evidence-backed `steps gate` checks the gate-box tasks name
+
+<!-- bkit:task 9 start -->
+
+- [ ] **TASK 9:** Evidence-backed `steps gate` checks for subagent and worktree boxes, with `steps finish` recording the invocation id
+  - **UPDATE:** `finish` in `.bkit/core/engine/commands/workflow/steps.ts`: new `--invocation=<id>` writes that invocation id onto the `step-done` row it appends; a call with no `--invocation` writes no id (decision `910-steps-finish-records-invocation`).
+  - **UPDATE:** `gateChecks` in `.bkit/core/engine/commands/workflow/steps.ts`: `--invocation=<id>` passes only when a `step-done` row in the active run carries that invocation id, written by `steps finish --invocation`; `--worktree` passes only when the cwd is the run's recorded worktree.
+  - **UPDATE:** `stepsCommand` in `.bkit/core/engine/commands/workflow/steps.ts`: flag help for `finish --invocation` and the two `gate` checks.
+  - **UPDATE:** `Step` in `.bkit/core/engine/ledgers/status.ts`: optional `invocation` field on the `step-done` row.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the `step-done` row's `invocation` field, `steps finish --invocation` and the two `steps gate` checks.
+  - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` for the new flags.
+  - **DONE WHEN:** `steps finish --invocation` writes the id onto the `step-done` row, `steps gate` has both checks and `--invocation` reads the id from that row, `pnpm build` has run, `cli-doc.test.ts` passes, and the three tests below pass.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish --invocation writes the invocation id onto the step-done row` fails on the row carrying no `invocation` field
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps gate refuses an invocation id that no step-done row in the active run carries` fails on `--invocation` being unknown
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps gate refuses a worktree step when the cwd is not the run's worktree` fails on `--worktree` being unknown
+
+<!-- bkit:task 9 end -->
+
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Engine-read inputs, the Failure Path text and the first gate boxes
 
 <!-- bkit:task 10 start -->
 
@@ -963,11 +979,11 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 <!-- bkit:task 14 end -->
 
-<!-- bkit:group 3 end -->
+<!-- bkit:group 4 end -->
 
-<!-- bkit:group 4 start -->
+<!-- bkit:group 5 start -->
 
-### TASK GROUP 4: The remaining gate boxes, then ship and debug held values
+### TASK GROUP 5: The remaining gate boxes, then ship and debug held values
 
 <!-- bkit:task 15 start -->
 
@@ -1067,11 +1083,11 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 <!-- bkit:task 19 end -->
 
-<!-- bkit:group 4 end -->
+<!-- bkit:group 5 end -->
 
-<!-- bkit:group 5 start -->
+<!-- bkit:group 6 start -->
 
-### TASK GROUP 5: Build, plan and design held values, shared headers, then docs and mirrors
+### TASK GROUP 6: Build, plan and design held values, shared headers, then docs and mirrors
 
 <!-- bkit:task 20 start -->
 
@@ -1186,7 +1202,7 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 <!-- bkit:task 24 end -->
 
-<!-- bkit:group 5 end -->
+<!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
