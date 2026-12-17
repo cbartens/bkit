@@ -5,7 +5,7 @@ bkitVersion: 6.3.0
 bkitLatest: 6.3.0
 -->
 
-Verdict: CONCERNS
+Verdict: PASS
 <!-- verdict:end -->
 
 # Hand every subagent the same run context Implementation Plan
@@ -176,29 +176,29 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
 > 🛑 The owner reads and confirms this section.
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
-- **Q1 — Should finishing a step also record which agent run produced it?** Today only ledger appends and the `bkit runs` commands take the invocation id; the step-finished row cannot point back at the agent run (gap 5). Adding it is an engine change to `bkit steps finish` and to every call site. → The owner answers.
+- **Q1 — Should finishing a step also record which agent run produced it?** Today only ledger appends and the `bkit runs` commands take the invocation id; the step-finished row cannot point back at the agent run (gap 5). Adding it is an engine change to `bkit steps finish` and to every call site. → Answered (Owner, 17 December): A.
   - A) Leave it out of this plan — the plan stays on what subagents receive; the step row stays unlinked until #910 takes it up (deferral `995-oos-steps-finish-invocation-flag`).
   - B) Let the step-finished record name the agent run here — closes gap 5 now, but adds an `--invocation` flag to `bkit steps finish` and touches every finish call in five workflows and nine prompts.
   - Recommended: A) — the issue lists it as not decided and needing an engine change; #910 is where engine bookkeeping lands (`Decision order` step 2, the owner's 2026-11-26 comment leaves it open).
-  - Default if unanswered: the plan assumes A.
-- **Q2 — Should a ledger row written without any invocation carry an explicit "no run" mark?** After this plan every workflow subagent has an id, so such rows come only from the orchestrator or a direct chat, which already record `by.workflow` (`utility` for a chat). → The owner answers.
+  - Owner answer (Owner, 17 December): A — `bkit steps finish --invocation` is left to #910, and deferral `995-oos-steps-finish-invocation-flag` stays. Decision `995-steps-finish-invocation-left-to-910`.
+- **Q2 — Should a ledger row written without any invocation carry an explicit "no run" mark?** After this plan every workflow subagent has an id, so such rows come only from the orchestrator or a direct chat, which already record `by.workflow` (`utility` for a chat). → Answered (Owner, 17 December): A.
   - A) No mark — the existing `by.workflow` / `by.step` already say who wrote it; no engine change.
   - B) The engine stamps a "no run" field — one more schema field and reader update for a case the current fields already cover.
   - Recommended: A) — `.bkit/jsonl.md` § Who Wrote It already separates orchestrator and direct-chat rows (`Decision order` step 3).
-  - Default if unanswered: the plan assumes A.
-- **Q3 — Should this plan also stop workflow commands from repeating the same run facts on every line?** Every workflow command spells out which workflow, step and status file it belongs to, so one mistyped copy files a record in the wrong place. The audit raised this as finding failures-11, and the flags are `--workflow`, `--step` and `--file`. → The owner answers.
+  - Owner answer (Owner, 17 December): A — no "no run" mark. Decision `995-no-runless-ledger-stamp`.
+- **Q3 — Should this plan also stop workflow commands from repeating the same run facts on every line?** Every workflow command spells out which workflow, step and status file it belongs to, so one mistyped copy files a record in the wrong place. The audit raised this as finding failures-11, and the flags are `--workflow`, `--step` and `--file`. → Answered (Owner, 17 December): A.
   - A) No — leave them to #910, the audit's named home (deferral `995-oos-repeated-run-context-flags`).
   - B) Yes — fold a run-context file or env into this plan; a larger engine change that the owner's 2026-11-17 decision (keep the id explicit) points away from.
   - Recommended: A) — the audit names #910, and the 2026-11-17 decision keeps context explicit (`Decision order` step 2).
-  - Default if unanswered: the plan assumes A.
-- **Q4 — Where does the fixed Context wording live?** The issue's Task 3 asks for one shared clause; the alternative is the engine printing a ready-made Context line from `status invocation`. → The owner answers.
+  - Owner answer (Owner, 17 December): A — the repeated run flags are left to #910, and deferral `995-oos-repeated-run-context-flags` stays. Decision `995-repeated-run-context-flags-left-to-910`.
+- **Q4 — Where does the fixed Context wording live?** The issue's Task 3 asks for one shared clause; the alternative is the engine printing a ready-made Context line from `status invocation`. → Answered (Owner, 17 December): A.
   - A) One shared sentence kept in the instruction register and copied into all five workflows, with tests that fail when a dispatch leaves it out — what the issue and decision `995-workflow-hands-run-id-to-subagents` ask for. The sentence is clause `workflow-subagent-run-context` in `.bkit/instructions.md`.
   - B) The engine prints the whole Context line when it issues the id, and the workflow pastes it — fewer words in the workflows (`Fewer tokens`, `Engine over agents`), but a new engine output the issue does not ask for and a larger change. The command is `bkit status invocation`, which would gain a `context` output.
   - Recommended: A) — the owner's decision and the issue's task settle it (`Decision order` step 2); B is listed under Out of Scope.
-  - Default if unanswered: the plan assumes A.
+  - Owner answer (Owner, 17 December): A — the Context sentence is a shared clause. Decision `995-run-context-shared-clause`.
 - **Assumption [check this first]:** At a Failure Path or owner-Stop handover, `bkit status resume --workflow=<w> --file="{STATUS}"`, run while the run is still `IN_PROGRESS` (before `workflows fail`), prints as `step` the registered slug of the step the run stopped in; the workflow holds it as `FAILED_STEP` for the handover's `status invocation`. → If it prints `null` (a step that writes no row) or another step, the handover runs with `Invocation id: `none` (invocation not issued)`, so no row is lost but that handover's run record is; the Task 3 handover test then needs a second engine source.
 - **Assumption [check this first]:** A re-asked subagent gets a fresh id (Edge Case 2), and a row it appends again under that id with a new `--operation` is a deliberate later update of the same `key`. → If re-asked agents re-append the same rows, the ledgers gain duplicate same-key revisions; the re-ask texts already say "edit only those lines", which keeps this rare.
-- **Assumption:** The change grows the workflow and prompt word counts past the ceilings in `scripts/gate/bkit-text-ceiling.json` (prompts 84952, workflows 56541; `pnpm bkit:text:ceiling check` passed before this plan). Raising a ceiling for new work is allowed, and the owner runs `pnpm bkit:text:ceiling update` himself at the two stops `Agent Execution Runbook` § Owner ceiling raise names (it needs a terminal and a typed `UPDATE`). → If the owner wants no raise, the run-context sentence must be shortened instead, and each task's edits must be word-neutral as knowledge row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` says; no task edits the ceiling file.
+- **Owner-confirmed (Owner, 17 December):** The change grows the workflow and prompt word counts past the ceilings in `scripts/gate/bkit-text-ceiling.json` (prompts 84952, workflows 56541; `pnpm bkit:text:ceiling check` passed before this plan). The owner has agreed that this new feature may raise the word limit: he runs `pnpm bkit:text:ceiling update` himself at the two stops `Agent Execution Runbook` § Owner ceiling raise names (it needs a terminal and a typed `UPDATE`). No task cuts wording elsewhere to fit, and no task edits the ceiling file.
 - **Assumption:** The FID goes into every Context, as success criterion 3 lists it. → If the owner wants it only where the agent writes under the FID's folders, the clause slot set changes and the Context test loosens.
 - **Assumption:** The Antigravity renderer's rewrite of the working-directory sentence (`.bkit/core/engine/render/hosts.ts:630`) matches it anywhere in the line, so a run-context sentence placed before it does not stop the rewrite. → If it is end-anchored after the change, `hosts.test.ts` goes red and the order of the two sentences must change.
 
@@ -218,7 +218,7 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
 6. **The workflow reads the round-1 step row to find the round-2 diff base (rejected).** Agent work for a value with one right answer that `review open` already computes. `Decision order` step 5, decision `995-review-open-prints-diff-base`.
 7. **New registered Failure Path steps for the handover (rejected).** Would change resume and hole detection in `step-table.ts`; the handover runs inside the step that failed, so it takes that step's slug. `Decision order` step 5, decision `995-every-dispatch-issues-its-own-invocation`.
 8. **Future phase:** pass `--host` and `--configured-model` (or let the engine read them) so the `invocation` row records host and pin; today every row reads `host: null`. Needs a design decision; see Out of Scope.
-9. **Word-neutral edits instead of an owner ceiling raise (rejected).** Each task would trim as many words elsewhere as it adds, as knowledge row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` suggests. The plan adds a call and a sentence to 44 dispatches, so the trims would cut unrelated instructions, against `Scope discipline`. `Decision order` step 1; the owner raise stays the route, at the two stops in § Owner ceiling raise.
+9. **Word-neutral edits instead of an owner ceiling raise (rejected).** Each task would trim as many words elsewhere as it adds, as knowledge row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` suggests. The plan adds a call and a sentence to 44 dispatches, so the trims would cut unrelated instructions, against `Scope discipline`. `Decision order` step 1; the owner raise stays the route, at the two stops in § Owner ceiling raise, and the owner confirmed it on 17 December.
 10. **Leave `status invocation` out of the completeness contract instead of counting its row (rejected).** The check would stop asking for the call at all, so a step that skipped issuing its id would pass. Counting the `invocation` row keeps the check able to see a missing call. `Decision order` step 5, decision `995-invocation-row-is-status-invocation-evidence`.
 
 ## Out of Scope
@@ -228,10 +228,10 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
 | --- | --- | --- |
 | Moving other bookkeeping into the engine: that is the two issues linked above. | `Exempt` — issue #995 § Out of Scope; this plan only changes what subagents receive. Deferral `995-oos-other-bookkeeping-into-engine` (`scope-declared`). | #910 (#860 closed) |
 | The engine working out the run or the agent by itself: decision `860-explicit-invocation-context` rules it out. | `Exempt` — issue #995 § Out of Scope and owner decision. Deferral `995-oos-engine-infers-run-or-agent` (`scope-declared`). | A new owner decision superseding `860-explicit-invocation-context` |
-| `bkit steps finish --invocation` (gap 5) | `Exempt` — Q1 default A; an engine flag the issue leaves undecided. Deferral `995-oos-steps-finish-invocation-flag` (`scope-declared`). | #910, or this plan if the owner answers Q1 with B |
-| Repeated run-context flags on workflow commands (audit finding failures-11, `LOW`) | `Exempt` — Q3 default A; the audit names #910. Deferral `995-oos-repeated-run-context-flags` (`scope-declared`). | #910 |
+| `bkit steps finish --invocation` (gap 5) | `Exempt` — owner answer to Q1 (A, 17 December, decision `995-steps-finish-invocation-left-to-910`); an engine flag the issue leaves undecided. Deferral `995-oos-steps-finish-invocation-flag` (`scope-declared`). | #910 |
+| Repeated run-context flags on workflow commands (audit finding failures-11, `LOW`) | `Exempt` — owner answer to Q3 (A, 17 December, decision `995-repeated-run-context-flags-left-to-910`); the audit names #910. Deferral `995-oos-repeated-run-context-flags` (`scope-declared`). | #910 |
 | Pass `--host` / `--configured-model` / `--observed-model` on each `status invocation` (`status.ts:799-809`), so rows record a real host and model instead of `host: null` and `modelSource: "unavailable"` | `Exempt` — plan review 2 § Out of Scope; needs a design decision on which host knows what, with per-host parity. Deferral `995-oos-invocation-host-and-model-flags` (`scope-declared`). | A design for host and model evidence on invocations |
-| Engine-rendered Context line from `status invocation` (Q4 B) | `Exempt` — plan review 2 § Out of Scope and Q4 default A; an engine output contract the issue does not ask for. Deferral `995-oos-engine-rendered-context-line` (`scope-declared`). | A later design; revisit if the word ceiling becomes the constraint |
+| Engine-rendered Context line from `status invocation` (Q4 B) | `Exempt` — plan review 2 § Out of Scope and the owner answer to Q4 (A, 17 December, decision `995-run-context-shared-clause`); an engine output contract the issue does not ask for. Deferral `995-oos-engine-rendered-context-line` (`scope-declared`). | A later design; revisit if the word ceiling becomes the constraint |
 
 ## Suggested Scope Expansion
 
@@ -239,7 +239,7 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
 | Close failure rows the build resolves | `docs/failures.jsonl` `audit-deterministic-bookkeeping-manual-ledger-attribution` (HIGH, OPEN; audit failures-1), `jsonl-doc-subagent-by-model-conflicts-with-invocation` | Task 6 | Close them when the plan lands, through the `/bkit-ship` deferred sweep or `bkit-utility-update-failures`; no runbook task writes ledger rows |
-| Failure row for the repeated run-context flags | `docs/failures.jsonl` `audit-deterministic-bookkeeping-repeated-run-context-flags` (MEDIUM, OPEN; audit failures-11) | Every `status invocation` call Task 3 adds repeats `--workflow`, `--step` and `--file` | Plan review 1 recommends closing it when the plan lands; under Q3 default A it stays open for #910 |
+| Failure row for the repeated run-context flags | `docs/failures.jsonl` `audit-deterministic-bookkeeping-repeated-run-context-flags` (MEDIUM, OPEN; audit failures-11) | Every `status invocation` call Task 3 adds repeats `--workflow`, `--step` and `--file` | Plan review 1 recommends closing it when the plan lands; under the owner's Q3 answer A it stays open for #910 |
 | Build Decision Pause owner Accept decision row refused without `--invocation` | `docs/failures.jsonl` `bkit-build-owner-accept-decision-row-unwritable` | `bkit-build.md:294`, which now passes `--invocation` | Verify and close through `bkit-utility-update-failures`; likely already fixed |
 | Plan apply-review dispatch does not list `plan-input-{RUN}.md` in `Read` | `docs/deferrals.jsonl` `1178-plans-carry-issue-challenge-low-bkit-core-workflows-bkit-plan-md-409` | `bkit-plan.md:410`, `:414` dispatches Tasks 3-4 rewrite | Fold in by owner decision (one `Read` entry); else keep deferred |
 | Leftover `bkit-outbox/invocations/*.json` cache files | `docs/deferrals.jsonl` `1008-leftover-outbox-invocation-cache-files` | More invocations per run write more receipts | Keep deferred; receipts are a different folder |
@@ -359,7 +359,7 @@ N. Hold `invocation` of `"{BKIT}" status invocation --workflow=<w> --step=<regis
 
 `--attempt` is passed wherever the workflow holds the step's attempt before the dispatch: `{VERIFY_ATTEMPT}` (group `@bkit-build-plan-verify`, group `@bkit-build-plan-gaps-remediate`), `{HOLISTIC_ATTEMPT}` (holistic verify and remediate), `{TEST_ATTEMPT}` (`@bkit-debug-failure-diagnose`, `@bkit-debug-failure-remediate` in build). A step whose finish derives its attempt (`--attempt-of=…:next`, as for `@bkit-build-plan-tests` and `@bkit-build-plan-tasks`) passes `--group` only.
 
-**Ledger rows:** `995-run-context-shared-clause`, `995-every-dispatch-issues-its-own-invocation`, `995-ledger-prompt-clause-corpus-test`, `995-review-open-prints-diff-base`, `995-invocation-row-is-status-invocation-evidence`, `995-oos-other-bookkeeping-into-engine`, `995-oos-engine-infers-run-or-agent`, `995-oos-steps-finish-invocation-flag`, `995-oos-repeated-run-context-flags`, `995-oos-invocation-host-and-model-flags`, `995-oos-engine-rendered-context-line`
+**Ledger rows:** `995-run-context-shared-clause`, `995-every-dispatch-issues-its-own-invocation`, `995-ledger-prompt-clause-corpus-test`, `995-review-open-prints-diff-base`, `995-invocation-row-is-status-invocation-evidence`, `995-oos-other-bookkeeping-into-engine`, `995-oos-engine-infers-run-or-agent`, `995-oos-steps-finish-invocation-flag`, `995-oos-repeated-run-context-flags`, `995-oos-invocation-host-and-model-flags`, `995-oos-engine-rendered-context-line`, `995-steps-finish-invocation-left-to-910`, `995-no-runless-ledger-stamp`, `995-repeated-run-context-flags-left-to-910`
 
 ### Database Migrations
 
