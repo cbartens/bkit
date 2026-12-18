@@ -1090,6 +1090,7 @@ Every ask-the-human rule, workflow pause, and prompt confirmation check belongs 
 - **Else** → look up the point in the table below and apply its group (`1` existing workflow rule, `2` manager answers by `Decision order`, `3` manager checks run-start `manage-permission`, `4` owner only).
 - Any unclassified point fails closed to Group `4`.
 - Group `4` overrides Group `2` and Group `3` whenever an action intersects both, such as a `Fix code not gates` opt-out that edits a sensitive file.
+- Host-level execution modes, stray ask rules, worker mode inheritance and environment settings that keep managed runs smooth on every host live in `.bkit/providers.md` § Smooth managed runs.
 
 <!-- prettier-ignore -->
 | Point | Location | Current Wording / Trigger | Group | Managed-Run Attribution | Why |
@@ -1742,7 +1743,7 @@ All intermediate workflow commits keep `bkit [skip ci]`. Only the trailing `clos
 
 ## Permissions (`.claude/settings.json`)
 
-`defaultMode` is `acceptEdits`, and the `allow` rows below cover shell, skills, tracker MCP and web fetch, so no call prompts mid-workflow and end-to-end runs do not stall. The file has no `ask` rows, because a static ask prompts in every mode and stalls a run with nobody to answer it. The guard hook `.claude/hooks/bkit-guardrails.cjs` (PreToolUse, matcher `Bash|Read`) takes their place: it sorts each parsed shell command and each `.env` or key-file read into the tiers of `providers.md` § Guardrails.
+`defaultMode` is `acceptEdits`, and the `allow` rows below cover shell, skills, tracker MCP and web fetch, so no call prompts mid-workflow and end-to-end runs do not stall. The file has no `ask` rows, because a static ask prompts in every mode and stalls a run with nobody to answer it. The guard hook `.claude/hooks/bkit-guardrails.cjs` (PreToolUse, matcher `Bash|Read`) takes their place: it sorts each parsed shell command and each `.env` or key-file read into the tiers of `providers.md` § Guardrails. For unattended multi-issue managed runs on Claude Desktop (where desktop session-management MCP tools prompt under `acceptEdits` and `auto` runs a safety classifier), see `.bkit/providers.md` § Smooth managed runs.
 
 <!-- prettier-ignore -->
 | Bucket | Rows | Purpose |
