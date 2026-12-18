@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Copy into scripts/ci/ next to the test launcher. Read the lock budget before Turbo filters the environment.
+// Example. Copy into scripts/ci/ next to the test launcher and own it.
+// bkit install does not write this file and does not overwrite a copy.
+// Read the lock budget before Turbo filters the environment.
 import { pathToFileURL } from "node:url";
 
 function positiveInteger(value, name) {
