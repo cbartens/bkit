@@ -115,8 +115,8 @@ Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth 
    - **If** any smooth-run setting is non-ideal or a manage tip fires → stop before spawning workers, show the tip and exact fix steps, and let the owner fix it or continue as-is.
 2. Confirm the main checkout is on `dev` (`git branch --show-current` and `git worktree list`).
    - **If** in a host-made copy, shared or branch workspace, or wrong branch → stop and report it.
-3. Read the host session's worktree rules before starting workers, and keep `.worktrees/{FID}` on every host (existing `.worktrees/` entries do not prove the current session allows creating new ones).
-   - **If** the host requires another path:
+3. Read the host session's worktree rules before starting workers (existing `.worktrees/` entries do not prove the current session allows creating new ones). Use `.worktrees/{FID}` by default. Where Codex Desktop requires host-managed worktrees, use its required location and let bkit adopt the checkout.
+   - **If** the host requires another path and the Codex Desktop exception does not apply:
      - Name both paths and each queued workflow needing a new worktree, and hold those starts until `.worktrees/{FID}` is permitted.
      - Let workers with an existing `.worktrees/{FID}` continue after branch verification.
      - Keep the owner's layout decision without asking again, and never use a host-managed checkout.
@@ -206,7 +206,7 @@ Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth 
    - Use one worker per issue per phase on your host's worker model (§ Host tools), reusing it for retries.
    - Verify the first spawned worker's permission mode matches the manager's before dispatching a full wave.
    - **If** a host safeguard terminates a worker chat, or a worker is superseded or blocked on the owner for several hours → checkpoint, archive it and start a fresh worker from its branch files once ready (report under `Workers`).
-7. Start each worker in the main checkout so the workflow creates `.worktrees/{FID}` (reuse `.worktrees/{FID}` and verify its branch for repairs). Never use a host private checkout.
+7. Where Codex Desktop requires a host-managed worktree, start the worker in that checkout so bkit can adopt it. Otherwise, start each worker in the main checkout so the workflow creates `.worktrees/{FID}` and never use a host private checkout. For repairs, reuse the existing checkout for that layout and verify its branch.
 8. List pre-existing edits from `git status --short` (including ledgers), set the issue to `In progress` and read it back.
 9. Send a dispatch brief naming issue link and title, model, return address, checkout, branch, starting `dev` SHA, mandate, decision keys, allowed and excluded files, `Removes:`, prior state, available tools, `.agents/rules.md` (including § Managed-Run Rules), the repo's `permissions.ask` list, active worker workarounds (§ Workarounds), workflow with `#{N} publish=false`, resume rules, stop before remote close (`bkit branches land` for design and plan), final branch SHA request and host brief lines (§ Host tools).
 10. Once a worktree is created, have the worker run `git merge dev --no-edit` before the next step (abort and report conflicts).
