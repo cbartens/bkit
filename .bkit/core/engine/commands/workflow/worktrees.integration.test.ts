@@ -132,12 +132,17 @@ beforeAll(() => {
   const t = layout(template);
   git(template, "init", "-q", "--bare", "-b", "dev", t.origin);
   git(template, "clone", "-q", t.origin, t.seed);
+  // No detached auto-maintenance to hold objects/maintenance.lock during a copy
+  // (docs/testing.md § Fixture git repositories).
+  git(t.origin, "config", "maintenance.auto", "false");
+  git(t.seed, "config", "maintenance.auto", "false");
   fs.writeFileSync(path.join(t.seed, "a.txt"), "base\n");
   fs.writeFileSync(path.join(t.seed, "package.json"), '{"private":true}\n');
   git(t.seed, "add", "a.txt", "package.json");
   git(t.seed, "commit", "-q", "-m", "init");
   git(t.seed, "push", "-q", "origin", "HEAD:dev");
   git(template, "clone", "-q", t.origin, t.repo);
+  git(t.repo, "config", "maintenance.auto", "false");
   git(t.repo, "config", "user.email", "t@t");
   git(t.repo, "config", "user.name", "t");
   fs.writeFileSync(path.join(t.repo, ".env"), "SECRET=1\n");

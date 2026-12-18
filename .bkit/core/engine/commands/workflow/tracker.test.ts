@@ -32,6 +32,7 @@ import {
   trackerTarget,
   writeLabels,
 } from "./tracker";
+import type { TrackerTarget } from "./tracker";
 
 const dirs: string[] = [];
 const ORIGINAL_PATH = process.env.PATH;
@@ -79,6 +80,16 @@ const gh = {
       : [],
   stdin: (n: number) => fs.readFileSync(path.join(fake, `stdin-${n}`), "utf-8"),
   tokens: () => fs.readFileSync(path.join(fake, "tokens"), "utf-8").trim().split("\n"),
+};
+
+// The answers of FAKE_GH, served in-process: a setup call outside the behaviour under test
+// then spends no part of a short delivery budget on starting a child process.
+const inProcessGh: NonNullable<TrackerTarget["runGh"]> = (_cwd, args) => {
+  fs.appendFileSync(path.join(fake, "in-process-calls"), `${args.join(" ")}\n`);
+  const ep = args.find((a) => a.startsWith("repos/") || a === "graphql") ?? "";
+  const f = path.join(fake, `resp-${ep.replace(/[/?=&]/g, "_")}`);
+  const stdout = fs.existsSync(f) ? fs.readFileSync(f, "utf-8").trim() : "";
+  return { ok: true, stdout, stderr: "", missing: false, status: 0 };
 };
 
 // The publication lock's real `ps` check is covered by locks.test.ts. Here the own start is
@@ -772,8 +783,12 @@ describe("bounded nonfatal publication", () => {
     expect(calls.every((r) => r.signal !== undefined)).toBe(true);
     const toolScript = path.join(fake, "gh-body.sh");
     const g = progressFixture();
+    // Only the slow-child post below runs the real `gh` child under the 200 ms budget.
     const firstOptions = { ...g.options, purpose: "routine", budgetMs: 200 };
-    expect(requireOutcomeUrl(await postCommentOnce(g.target, g.body, firstOptions))).toBe(g.url);
+    const primed = { ...g.target, runGh: inProcessGh };
+    expect(requireOutcomeUrl(await postCommentOnce(primed, g.body, firstOptions))).toBe(g.url);
+    expect(fs.readFileSync(path.join(fake, "in-process-calls"), "utf8")).toContain("--method POST");
+    expect(fs.existsSync(path.join(fake, "calls"))).toBe(false);
     fs.writeFileSync(
       toolScript,
       `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE_GH_DIR/slow-calls"\nexec "${process.execPath}" -e 'setTimeout(()=>{},10000)'\n`,

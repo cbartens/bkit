@@ -92,14 +92,18 @@ function ownedPublication(lock: PublicationLock | null): PublicationLock {
 }
 
 describe("publication ownership lock", () => {
-  const options = { target: "github/o/r/12", invocation: "build/run-2", timeoutMs: 30 };
+  // The deadline also caps the real `ps` read of the start identity (50 ms at the least), so an
+  // acquire that must succeed takes the default deadline, as the engine's callers pass 1000 ms
+  // or more. `busy` keeps a short deadline for calls that meet a holder and must give up fast.
+  const options = { target: "github/o/r/12", invocation: "build/run-2" };
+  const busy = { ...options, timeoutMs: 30 };
 
   it("serializes publication for one target and invocation", async () => {
     const api = publicationApi();
     const cwd = repo();
     const first = ownedPublication(await api.acquire(cwd, options));
     expect(first).not.toBeNull();
-    expect(await api.acquire(cwd, options)).toBeNull();
+    expect(await api.acquire(cwd, busy)).toBeNull();
     const independent = ownedPublication(
       await api.acquire(cwd, { ...options, invocation: "auto/run-2" }),
     );
@@ -121,15 +125,15 @@ describe("publication ownership lock", () => {
     const old = new Date("2000-01-01T00:00:00Z");
     fs.utimesSync(first.path, old, old);
     const start = performance.now();
-    expect(await api.acquire(cwd, options)).toBeNull();
+    expect(await api.acquire(cwd, busy)).toBeNull();
     expect(performance.now() - start).toBeLessThan(1000);
     expect(JSON.parse(fs.readFileSync(first.path, "utf8"))).toEqual(foreign);
     fs.writeFileSync(first.path, "unreadable ownership");
-    expect(await api.acquire(cwd, options)).toBeNull();
+    expect(await api.acquire(cwd, busy)).toBeNull();
     expect(fs.readFileSync(first.path, "utf8")).toBe("unreadable ownership");
     const notDirectory = path.join(cwd, "not-directory");
     fs.writeFileSync(notDirectory, "file");
-    await expect(api.acquire(notDirectory, options)).resolves.toBeNull();
+    await expect(api.acquire(notDirectory, busy)).resolves.toBeNull();
   });
 
   it("reclaims only a proven dead matching process identity", async () => {

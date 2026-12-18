@@ -100,6 +100,18 @@ const gitIn = (cwd: string, ...args: string[]) =>
   }).stdout.trim();
 
 /**
+ * `git init` in `dir` with git's automatic maintenance off (docs/testing.md § Fixture git
+ * repositories). Otherwise each commit, fetch or push leaves a detached `git maintenance run
+ * --auto` holding `objects/maintenance.lock` after git returns, and a `repoTemplates` copy
+ * taken then throws ENOENT when the lock goes mid-copy.
+ */
+function gitInit(dir: string, ...flags: string[]): void {
+  fs.mkdirSync(dir, { recursive: true });
+  gitIn(dir, "init", "-q", ...flags);
+  gitIn(dir, "config", "maintenance.auto", "false");
+}
+
+/**
  * Link `link` to the stable fixture dispatcher and select the shell `body` for it
  * (docs/testing.md § Executable fixtures). A newly created executable pays a cold first
  * start that grows to seconds on a loaded machine; the dispatcher is already warm.
@@ -411,7 +423,7 @@ type LocateData = {
 
 /** fix/ci: an ancestor commit, then the head; origin names example/example on GitHub. */
 const locateRepo = repoTemplates((repo) => {
-  gitIn(repo, "init", "-q", "-b", "fix/ci");
+  gitInit(repo, "-b", "fix/ci");
   gitIn(repo, "commit", "-q", "--allow-empty", "-m", "before");
   const ancestor = gitIn(repo, "rev-parse", "HEAD");
   gitIn(repo, "commit", "-q", "--allow-empty", "-m", "current");
@@ -1039,9 +1051,9 @@ describe("bkit runs gate", () => {
   /** A bare origin on dev, a local feature branch one commit past it, and a dev clone. */
   const freshBaseTemplate = repoTemplates((root) => {
     const origin = path.join(root, "origin");
-    gitIn(root, "init", "-q", "--bare", "-b", "dev", origin);
+    gitInit(origin, "--bare", "-b", "dev");
     const cwd = path.join(root, "local");
-    gitIn(root, "init", "-q", "-b", "dev", cwd);
+    gitInit(cwd, "-b", "dev");
     fs.mkdirSync(path.join(cwd, "docs"));
     fs.writeFileSync(path.join(cwd, "docs/architecture.md"), "base docs\n");
     gitIn(cwd, "add", "docs/architecture.md");
@@ -1053,6 +1065,7 @@ describe("bkit runs gate", () => {
     gitIn(cwd, "add", "feature.ts");
     gitIn(cwd, "commit", "-qm", "feat: validated code");
     gitIn(root, "clone", "-q", "-b", "dev", origin, path.join(root, "seed"));
+    gitIn(path.join(root, "seed"), "config", "maintenance.auto", "false");
     return { head: gitIn(cwd, "rev-parse", "HEAD") };
   }, "bkit-fresh-base-");
 
@@ -1966,7 +1979,7 @@ describe("bkit runs gate", () => {
   describe("--validated carry-forward (17)", { timeout: localLimit(20_000) }, () => {
     /** Tags double as fixture SHAs: green-capstone / failed are the validated commit. */
     const carryTemplate = repoTemplates((repo) => {
-      gitIn(repo, "init", "-q");
+      gitInit(repo);
       fs.mkdirSync(path.join(repo, "src"));
       fs.mkdirSync(path.join(repo, "docs/plans/202610/logs/452g"), { recursive: true });
       fs.writeFileSync(path.join(repo, "src/a.ts"), "a\n");
@@ -2525,8 +2538,8 @@ describe("bkit runs dispatch", { timeout: localLimit(20_000) }, () => {
   const closeTemplate = repoTemplates((root, opts: CloseOptions) => {
     const remote = path.join(root, "remote.git");
     const cwd = path.join(root, "work");
-    gitIn(root, "init", "-q", "--bare", remote);
-    gitIn(root, "init", "-q", "-b", "feat/1-x", cwd);
+    gitInit(remote, "--bare");
+    gitInit(cwd, "-b", "feat/1-x");
     gitIn(cwd, "config", "user.email", "t@t");
     gitIn(cwd, "config", "user.name", "t");
     if (opts.ciFile) {
@@ -2870,8 +2883,8 @@ describe(
     const devTemplate = repoTemplates((root, o: { record: boolean }) => {
       const remote = path.join(root, "remote.git");
       const cwd = path.join(root, "work");
-      gitIn(root, "init", "-q", "--bare", "-b", "dev", remote);
-      gitIn(root, "init", "-q", "-b", "dev", cwd);
+      gitInit(remote, "--bare", "-b", "dev");
+      gitInit(cwd, "-b", "dev");
       gitIn(cwd, "config", "user.email", "t@t");
       gitIn(cwd, "config", "user.name", "t");
       fs.writeFileSync(
@@ -2934,6 +2947,7 @@ describe(
       // The pushed sha is a copy the push made on origin; the clone does not have it yet.
       const other = path.join(root, "other");
       gitIn(root, "clone", "-q", "-b", "dev", remote, other);
+      gitIn(other, "config", "maintenance.auto", "false");
       gitIn(other, "commit", "-q", "--allow-empty", "-m", `chore(${FID}): landed copy`);
       gitIn(other, "push", "-q", "origin", "dev");
       const sha = gitIn(other, "rev-parse", "HEAD");
@@ -3392,7 +3406,7 @@ describe("bkit runs gate — PR heads, snapshot and audit rows", () => {
 
 describe("bkit runs revalidate", () => {
   const shipTemplate = repoTemplates((repo) => {
-    gitIn(repo, "init", "-q", "-b", "feat/7-x");
+    gitInit(repo, "-b", "feat/7-x");
     gitIn(repo, "commit", "-q", "--allow-empty", "-m", "code");
     return { code: gitIn(repo, "rev-parse", "HEAD") };
   });
@@ -3623,7 +3637,7 @@ describe("bkit runs revalidate", () => {
 
 describe("bkit runs context", () => {
   const autoTemplate = repoTemplates((repo) => {
-    gitIn(repo, "init", "-q", "-b", "dev");
+    gitInit(repo, "-b", "dev");
     gitIn(repo, "commit", "-q", "--allow-empty", "-m", "base");
     gitIn(repo, "remote", "add", "origin", "https://github.com/o/r.git");
     gitIn(repo, "update-ref", "refs/remotes/origin/dev", "HEAD");
@@ -3934,8 +3948,8 @@ describe(
     const pushedTemplate = repoTemplates((root) => {
       const remote = path.join(root, "remote.git");
       const cwd = path.join(root, "work");
-      gitIn(root, "init", "-q", "--bare", remote);
-      gitIn(root, "init", "-q", "-b", "feat/1-x", cwd);
+      gitInit(remote, "--bare");
+      gitInit(cwd, "-b", "feat/1-x");
       gitIn(cwd, "config", "user.email", "t@t");
       gitIn(cwd, "config", "user.name", "t");
       gitIn(cwd, "commit", "-q", "--allow-empty", "-m", "chore(1-x): close-workflow");
@@ -4080,7 +4094,7 @@ describe("bkit runs handoff", { timeout: localLimit(30_000) }, () => {
 
   /** feat/1-x with one commit (and with `ciFile`, a declared bkit-ci.yml). */
   const handoffTemplate = repoTemplates((repo, o: { ciFile?: boolean }) => {
-    gitIn(repo, "init", "-q", "-b", "feat/1-x");
+    gitInit(repo, "-b", "feat/1-x");
     if (o.ciFile) {
       fs.mkdirSync(path.join(repo, ".github/workflows"), { recursive: true });
       fs.writeFileSync(path.join(repo, ".github/workflows/bkit-ci.yml"), "name: bkit-ci\n");

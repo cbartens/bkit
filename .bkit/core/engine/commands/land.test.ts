@@ -83,6 +83,10 @@ function buildTemplate(options: FixtureOptions) {
   const root = mkTmp("template-main");
   git(remote, "init", "-q", "--bare", "-b", "dev");
   git(root, "init", "-q", "-b", "dev");
+  // No detached auto-maintenance to hold objects/maintenance.lock during a copy
+  // (docs/testing.md § Fixture git repositories).
+  git(remote, "config", "maintenance.auto", "false");
+  git(root, "config", "maintenance.auto", "false");
   // The engine's own git calls (the replay's cherry-pick) carry no -c identity.
   git(root, "config", "user.email", "t@t");
   git(root, "config", "user.name", "t");

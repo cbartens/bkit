@@ -173,7 +173,8 @@ export function ghEnv() {
 }
 /** `gh` for a tracker call; a failure throws its reason. */
 export function gh(t, args, input, budget) {
-    const res = runGh(t.cwd, args, input, ghEnv(), budget ? { timeoutMs: timeLeft(budget) } : {});
+    const run = t.runGh ?? runGh;
+    const res = run(t.cwd, args, input, ghEnv(), budget ? { timeoutMs: timeLeft(budget) } : {});
     if (!res.ok)
         throw new TrackerError(ghReason(res), `gh ${args[0] ?? ""}: ${res.stderr}`);
     return res.stdout;
