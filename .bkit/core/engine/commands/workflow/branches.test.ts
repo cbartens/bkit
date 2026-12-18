@@ -88,7 +88,10 @@ async function run(cwd: string, argv: string[], env: Record<string, string> = {}
       err: err.join(""),
     };
   } finally {
-    process.env = saved;
+    // Restore in place, never `process.env = saved`: from Node 24.23 a spawn with no `env`
+    // reads the real environment, which a replaced `process.env` object no longer reaches.
+    for (const k of Object.keys(process.env)) if (!Object.hasOwn(saved, k)) delete process.env[k];
+    Object.assign(process.env, saved);
   }
 }
 
