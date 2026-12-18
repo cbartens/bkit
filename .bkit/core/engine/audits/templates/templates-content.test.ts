@@ -1035,7 +1035,7 @@ describe("multi-host Serena and harness ignore templates", () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-serena-tpl-"));
   afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
-  it("ships Serena MCP snippets for Claude, Codex, OpenCode and Antigravity and executes their /bin/bash -c fallback against a stub serena binary", () => {
+  it("ships Serena MCP snippets for Claude, Codex, OpenCode, Antigravity and Cursor and executes their /bin/bash -c fallback against a stub serena binary", () => {
     const serenaDir = path.resolve(".bkit/templates/scripts/serena");
     const claudePath = path.join(serenaDir, "bkit-serena.mcp.json");
     const codexPath = path.join(serenaDir, "bkit-serena.codex.toml");
@@ -1043,10 +1043,19 @@ describe("multi-host Serena and harness ignore templates", () => {
     const antigravityPath = path.join(serenaDir, "bkit-serena.antigravity.json");
     const wrapperPath = path.join(serenaDir, "bkit-serena-mcp.sh");
 
+    const templatesDoc = fs.readFileSync(path.join(getBkitDocsRoot(), "templates.md"), "utf-8");
+    const cursorBullet =
+      /^\s*- Cursor: merge `mcpServers\.serena` from `scripts\/serena\/([^`]+)`.*into `\.cursor\/mcp\.json`/m.exec(
+        templatesDoc,
+      );
+    expect(cursorBullet, "templates.md § Serena names the Cursor snippet").not.toBeNull();
+    const cursorPath = path.join(serenaDir, cursorBullet![1]!);
+
     expect(fs.existsSync(claudePath)).toBe(true);
     expect(fs.existsSync(codexPath)).toBe(true);
     expect(fs.existsSync(opencodePath)).toBe(true);
     expect(fs.existsSync(antigravityPath)).toBe(true);
+    expect(fs.existsSync(cursorPath)).toBe(true);
     expect(fs.existsSync(wrapperPath)).toBe(true);
 
     const claude = JSON.parse(fs.readFileSync(claudePath, "utf-8")) as {
@@ -1088,6 +1097,17 @@ describe("multi-host Serena and harness ignore templates", () => {
     expect(antigravity.mcpServers.serena.args[0]).toBe("-c");
     expect(antigravity.mcpServers.serena.args.join(" ")).toContain("$HOME/.local/bin/serena");
     expect(antigravity.mcpServers.serena.args.join(" ")).toContain("/usr/local/bin/serena");
+
+    const cursorRaw = fs.readFileSync(cursorPath, "utf-8");
+    expect(cursorRaw).not.toContain("CLAUDE_PROJECT_DIR");
+    const cursor = JSON.parse(cursorRaw) as {
+      mcpServers: { serena: { type?: string; command: string; args: string[] } };
+    };
+    expect([undefined, "stdio"]).toContain(cursor.mcpServers.serena.type);
+    expect(cursor.mcpServers.serena.command).toBe("/bin/bash");
+    expect(cursor.mcpServers.serena.args[0]).toBe("-c");
+    expect(cursor.mcpServers.serena.args.join(" ")).toContain("$HOME/.local/bin/serena");
+    expect(cursor.mcpServers.serena.args.join(" ")).toContain("/usr/local/bin/serena");
 
     const homeDir = fs.mkdtempSync(path.join(scratch, "home-"));
     const stubBinDir = path.join(homeDir, ".local", "bin");
@@ -1154,6 +1174,20 @@ describe("multi-host Serena and harness ignore templates", () => {
     );
     expect(antigravityRun.status, antigravityRun.stderr).toBe(0);
     expect(antigravityRun.stdout.trim().split("\n")).toEqual([
+      stubSerena,
+      "start-mcp-server",
+      "--context",
+      "ide",
+      "--project-from-cwd",
+    ]);
+
+    const cursorRun = spawnSync(cursor.mcpServers.serena.command, cursor.mcpServers.serena.args, {
+      cwd: homeDir,
+      encoding: "utf-8",
+      env: restrictedEnv,
+    });
+    expect(cursorRun.status, cursorRun.stderr).toBe(0);
+    expect(cursorRun.stdout.trim().split("\n")).toEqual([
       stubSerena,
       "start-mcp-server",
       "--context",
@@ -1228,6 +1262,7 @@ describe("multi-host Serena and harness ignore templates", () => {
     expect(serenaSh).toMatch(/\bCodex\b/i);
     expect(serenaSh).toMatch(/\bOpenCode\b/i);
     expect(serenaSh).toMatch(/\bAntigravity\b/i);
+    expect(serenaSh).toMatch(/\bCursor\b/i);
     expect(serenaSh).toContain("codex.toml");
   });
 });

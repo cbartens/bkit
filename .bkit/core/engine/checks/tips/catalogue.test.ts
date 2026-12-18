@@ -485,6 +485,17 @@ describe("SETUP_TIPS — detection", () => {
     expect(cursorAndAntigravity.ask).toContain(".cursor/mcp.json");
     expect(cursorAndAntigravity.ask).toMatch(/agy mcp add|bkit-serena\.antigravity\.json/);
 
+    write(".agents/plugins/serena-local/plugin.json", JSON.stringify({ name: "serena-local" }));
+    write(
+      ".agents/plugins/serena-local/mcp_config.json",
+      JSON.stringify({ mcpServers: { serena: { command: "/bin/bash" } } }),
+    );
+    const cursorOnly = serenaTip.resolve!(cwd);
+    expect(cursorOnly.ask).not.toContain("agy mcp add");
+    expect(cursorOnly.ask).toContain(
+      "`mcpServers.serena` from scripts/serena/bkit-serena.antigravity.json (`--context ide`) to .cursor/mcp.json",
+    );
+
     fs.rmSync(path.join(cwd, ".mcp.json"));
     const withClaude = serenaTip.resolve!(cwd);
     expect(withClaude.ask).toContain("bkit-serena.mcp.json");

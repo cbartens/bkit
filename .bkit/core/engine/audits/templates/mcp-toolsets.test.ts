@@ -239,4 +239,27 @@ describe("multi-host repository MCP parity", () => {
     ) as { mcp: { serena: { type: string; command: string[] } } };
     expect(live.mcp.serena).toEqual(snippet.mcp.serena);
   });
+
+  it("live .cursor/mcp.json mcpServers.serena matches the bkit-serena.antigravity.json fallback command", () => {
+    const live = JSON.parse(
+      fs.readFileSync(path.join(pkgRoot, ".cursor", "mcp.json"), "utf-8"),
+    ) as { mcpServers: { serena: { command: string; args: string[] } } };
+    const snippet = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          pkgRoot,
+          ".bkit",
+          "templates",
+          "scripts",
+          "serena",
+          "bkit-serena.antigravity.json",
+        ),
+        "utf-8",
+      ),
+    ) as { mcpServers: { serena: { command: string; args: string[] } } };
+
+    expect(live.mcpServers.serena.command).toBe("/bin/bash");
+    expect(live.mcpServers.serena.args.join(" ")).toContain("/usr/local/bin/serena");
+    expect(live.mcpServers.serena).toEqual(snippet.mcpServers.serena);
+  });
 });
