@@ -198,9 +198,10 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
    cd "{WORKTREE_PATH}" && mkdir -p "{OUTBOX}" || exit 1
    "{BKIT}" workflows start --workflow=design --fid={FID} --month={YYYYMM} --lock-held --token={LOCK_TOKEN} --session-dir="{SESSION_DIR}" || exit 1
    "{BKIT}" runtime row --workflow=design --base-sha="{BASE_SHA}" --file="{LOG_DIR}/status.jsonl" >/dev/null || exit 2
-   "{BKIT}" runtime assert --file="{LOG_DIR}/status.jsonl" --workflow=design >/dev/null
+   "{BKIT}" runtime assert --file="{LOG_DIR}/status.jsonl" --workflow=design
    ```
    Hold `file` as `STATUS`, `run` as `RUN`.
+   Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 4. Write the input file — session prompt, then the issue text:
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
@@ -426,16 +427,60 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
 
 ## 🧠 Step 8 — Apply Review
 
-1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-design-update.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
+1. Write the open findings list, record spike-settled findings first, and validate remaining `possible` `CRITICAL` findings:
+   ```bash
+   "{BKIT}" review open --step=design-review --round=1 --file="{STATUS}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/design-review-open.md"
+   ```
+   Hold `needsValidation` as `REVIEW_VALIDATE`.
+   - **If** `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md` exists → for each `REVIEW_VALIDATE` item `design-spike.md` settles, record it first so no second run happens (`'`→`'\''`), with `EVIDENCE_FILE` = `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md` and omitting `--run` when `--basis=read`:
+     ```bash
+     "{BKIT}" review check --file="{STATUS}" --step=design-review --round=1 --attempt=1 --id="{FINDING_ID}" --key='{FINDING_KEY}' --result={CHECK_RESULT} --basis={CHECK_BASIS} --why='{CHECK_WHY}' --evidence-file='{EVIDENCE_FILE}' --run='{CHECK_RUN}'
+     ```
+   - For each remaining `REVIEW_VALIDATE` item, up to the round check budget, writing no files:
+     - **If** the check risks harm:
+       - **If** `RUNTIME_HEADLESS` = true → record `unsettled` with `--basis=read` and the harm risk as `--why`.
+       - **Else** → ask the owner in this session using the host question tool when permitted, else plain text:
+         ```markdown
+         **Q1 — Check {FINDING_ID}:** Running the check for finding {FINDING_ID} risks harm ({HARM_RISK}). Run this check?
+         A) Run check — run the check and record its result
+         B) Skip check — leave the finding unsettled for owner review
+         Recommended: B) Skip check — step 1: skipping avoids harm without owner confirmation
+         Default if unanswered: the run waits for you
+         ```
+         End with `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
+         - Record the wait → end turn → wait for the answer:
+           ```bash
+           "{BKIT}" status row --file="{STATUS}" --workflow=design --type=owner-pause --field=reason=decision >/dev/null || exit 1
+           ```
+         - Record each reply before anything else:
+           ```bash
+           "{BKIT}" status row --file="{STATUS}" --workflow=design --type=owner-answer >/dev/null || exit 1
+           ```
+         - A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
+         - **If** the answer is `Skip check` → record `unsettled` with `--basis=read` and `skipped harmful check` as `--why`.
+         - **If** the answer is `Run check` → run the check below.
+         - **Else** → **Failure Path**.
+     - **Else** → reproduce the finding via `bkit:test:file` when declared, else a timed read-only command.
+     - When `bkit:test:file` is not declared, use a read-only command and leave test-only claims `unsettled`.
+     - **If** the check hits a held test lock (exit 81), times out or is refused → record `unsettled` with `--basis=read` and the cause as `--why`, and do not retry.
+     - Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
+       ```bash
+       "{BKIT}" review check --file="{STATUS}" --step=design-review --round=1 --attempt=1 --id="{FINDING_ID}" --key='{FINDING_KEY}' --result={CHECK_RESULT} --basis={CHECK_BASIS} --why='{CHECK_WHY}' --evidence-file='{EVIDENCE_FILE}' --run='{CHECK_RUN}'
+       ```
+   - **If** any check ran → refresh `design-review-open.md`:
+     ```bash
+     "{BKIT}" review open --step=design-review --round=1 --file="{STATUS}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/design-review-open.md"
+     ```
+2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-design-update.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Design phase applying review critiques. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
-   Read: `docs/plans/{YYYYMM}/logs/{FID}/design-v1-draft.md`, `docs/plans/{YYYYMM}/logs/{FID}/design-review-1.md`, `docs/plans/{YYYYMM}/logs/{FID}/design-review-2.md`; append `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md` **If** Step 6 `REVIEW_SPIKE` = true.
+   Read: `docs/plans/{YYYYMM}/logs/{FID}/design-v1-draft.md`, `docs/plans/{YYYYMM}/logs/{FID}/design-review-1.md`, `docs/plans/{YYYYMM}/logs/{FID}/design-review-2.md`, `docs/plans/{YYYYMM}/logs/{FID}/design-review-open.md`; append `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md` **If** Step 6 `REVIEW_SPIKE` = true.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/design-v2-reviewed.md`.
-2. Finish:
+3. Finish:
    ```bash
    "{BKIT}" steps finish --file="{STATUS}" --workflow=design --step=design-apply-review --attempt=1 --agent=bkit-design-update --artifact=docs/plans/{YYYYMM}/logs/{FID}/design-v2-reviewed.md --message="chore({FID}): apply-review" --number=8 --post --title="Apply Review" --link-ref=dev
    ```
    Hold `verdict` as `APPLY_VERDICT`.
-3. Route:
+4. Route:
    - **If** `APPLY_VERDICT` = PASS **or** CONCERNS → Step 9.
    - **Else** → **Failure Path**.
 

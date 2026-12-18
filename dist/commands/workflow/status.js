@@ -7,6 +7,7 @@ import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledge
 import { resolveGitSha } from "../../ledgers/telemetry.js";
 import { getPromptsRoot } from "../../shared/package-roots.js";
 import { readBkitConfig } from "../../shared/settings.js";
+import { activeCheckRows, checkoutRoot, deriveFindingStatuses, evaluateStaleRejectedChecks, reviewVerdict, snapshotFindings, } from "./review-findings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, tsCompare, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
@@ -201,7 +202,7 @@ function debugTestRound(runs, workflow) {
         normalAttempt: rows.length === 0 ? null : rows.length,
     };
 }
-function route(runs, rows, workflow, step, group, file) {
+function route(runs, rows, workflow, step, group, file, cwd) {
     const out = {
         verdict: null,
         failures: null,
@@ -247,6 +248,50 @@ function route(runs, rows, workflow, step, group, file) {
         }
         else {
             out.verdict = last.verdict;
+            if ((step === "plan-review" || step === "design-review") &&
+                last.reviewFindings !== undefined) {
+                const round = typeof last.round === "number"
+                    ? last.round
+                    : typeof last.attempt === "number"
+                        ? last.attempt
+                        : 1;
+                const prefix = step === "plan-review" ? "P" : "D";
+                const snap = snapshotFindings(last.reviewFindings, { prefix, round });
+                if (snap === undefined) {
+                    out.verdict = reviewVerdict({
+                        headerVerdict: String(last.verdict),
+                        derived: [],
+                        missingReport: last.reviewFindings === null,
+                        criticalFloor: "CONCERNS",
+                    });
+                }
+                else {
+                    const effectiveCwd = cwd ?? process.cwd();
+                    const maxChecksPerRound = readBkitConfig(checkoutRoot(effectiveCwd)).tasks.maxPerGroup;
+                    const checks = activeCheckRows(rows, workflow, step).filter((c) => c.round <= round);
+                    const stale = evaluateStaleRejectedChecks({
+                        checks,
+                        round,
+                        snapshot: snap,
+                        cwd: effectiveCwd,
+                    });
+                    const derived = deriveFindingStatuses({
+                        findings: snap,
+                        rows,
+                        workflow,
+                        step,
+                        round,
+                        maxChecksPerRound,
+                        staleIds: stale.staleIds,
+                        cwd: effectiveCwd,
+                    });
+                    out.verdict = reviewVerdict({
+                        headerVerdict: String(last.verdict),
+                        derived: derived.findings,
+                        criticalFloor: "CONCERNS",
+                    });
+                }
+            }
             // An absent count on FAIL is unknown, never 0: a FAIL always has failures.
             const failures = last.failures ?? (last.verdict === "FAIL" ? null : 0);
             if (failures === null)
@@ -595,7 +640,7 @@ export const statusCommand = {
                 }
                 const statusRows = promptFile !== undefined && !fs.existsSync(file) ? [] : readStatusRows(file);
                 const runs = fold(statusRows);
-                const { out, problems } = route(runs, statusRows, String(ctx.flags.workflow), step, positiveInt(ctx.flags.group, "group"), file);
+                const { out, problems } = route(runs, statusRows, String(ctx.flags.workflow), step, positiveInt(ctx.flags.group, "group"), file, ctx.cwd);
                 if (promptFile !== undefined) {
                     const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
                     const config = readBkitConfig(root);

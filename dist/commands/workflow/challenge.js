@@ -36,7 +36,7 @@ import { runStatusRows } from "./run-facts.js";
 import { readStatusEvents } from "./status.js";
 import { checkPlanText, planCaps, readTestFirst } from "./tests.js";
 import { ledgerRows } from "./workflows.js";
-import { EXIT_OLD_FORMAT, SEVERITY_ORDER, activeCheckRows, activeRunRows, assignFindingIds, checkStaleEvidence, deriveFindingStatuses, fencedLines, findingGoal, findingKey, matchRoundFindings, mergeFindings, metaFields, normalizeLocation, normalizedTitle, orderReportPaths, parseFindings, reportSection, severityPairKey, snapshotFindings, } from "./review-findings.js";
+import { EXIT_OLD_FORMAT, REVIEW_SEVERITY_ORDER, SEVERITY_ORDER, activeCheckRows, activeRunRows, assignFindingIds, checkStaleEvidence, deriveFindingStatuses, fencedLines, findingGoal, findingKey, matchRoundFindings, mergeFindings, metaFields, normalizeLocation, normalizedTitle, orderReportPaths, parseFindings, reportSection, severityPairKey, snapshotFindings, } from "./review-findings.js";
 export { EXIT_OLD_FORMAT, fencedLines, findingGoal, findingKey, mergeFindings, normalizeLocation, parseFindings, reportSection, snapshotFindings, };
 /**
  * The most tasks one merge writes: four full groups. More fresh findings than this write
@@ -646,8 +646,8 @@ export const challengeCommand = {
                     const validationFindings = derivedResult.findings
                         .map((f, idx) => ({ f, idx }))
                         .filter(({ f }) => f.status === "needs-validation" && !f.overBudget)
-                        .sort((a, b) => SEVERITY_ORDER.indexOf(a.f.severity) - SEVERITY_ORDER.indexOf(b.f.severity) ||
-                        a.idx - b.idx)
+                        .sort((a, b) => REVIEW_SEVERITY_ORDER.indexOf(a.f.severity) -
+                        REVIEW_SEVERITY_ORDER.indexOf(b.f.severity) || a.idx - b.idx)
                         .map(({ f }) => ({
                         id: f.id,
                         key: f.key,

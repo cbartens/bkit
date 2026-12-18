@@ -14,6 +14,7 @@ import { COMMANDS } from "../registry";
 import { newRecord, readRecord, writeRecord } from "./ledgers";
 import { appendRecord, clampFile } from "./context";
 import {
+  EXIT_INVALID,
   EXIT_SOURCE_TOUCHED,
   EXIT_TESTS_TOUCHED,
   ROW_FIELDS,
@@ -7146,5 +7147,512 @@ describe("steps finish build-challenge shared findings", () => {
     expect(r.code, r.err).toBe(0);
     const snapshot = r.json.row.challengeFindings as Array<{ id: string }>;
     expect(snapshot.map((f) => f.id)).toEqual(["C2-1", "C2-2"]);
+  });
+
+  it("steps finish writes reviewFindings snapshot with P ids for plan-review and prints unmarkedConfidence", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/plan-review-1.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 2",
+        "Redesign: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Review",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Task 1:** Missing snapshot schema. **Confidence:** possible",
+        "- **Task 2:** Missing unmarked confidence count.",
+        "",
+        "## OPTIONAL",
+        "",
+        "None.",
+        "",
+        "## OUT OF SCOPE",
+        "",
+        "None.",
+        "",
+        "## SUGGESTED SCOPE EXPANSION",
+        "",
+        "None.",
+        "",
+      ].join("\n"),
+    );
+
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.unmarkedConfidence).toBe(1);
+    expect(r.json.row.round).toBe(1);
+    const snap = r.json.row.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap).toHaveLength(2);
+    expect(snap.map((f) => f.id)).toEqual(["P1-1", "P1-2"]);
+    expect(snap[0]).toMatchObject({
+      severity: "CRITICAL",
+      confidence: "possible",
+      confidenceMarked: true,
+    });
+    expect(snap[1]).toMatchObject({
+      severity: "CRITICAL",
+      confidence: "likely",
+      confidenceMarked: false,
+    });
+  });
+
+  it("steps finish preserves round-1 plan reviewFindings in status.jsonl and matches round-2 Prior after report files are overwritten", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    const planReport = (criticalItems: string[], failures: number) =>
+      [
+        "Verdict: CONCERNS",
+        `Failures: ${failures}`,
+        "Redesign: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Review",
+        "",
+        "## CRITICAL",
+        "",
+        ...criticalItems,
+        "",
+        "## OPTIONAL",
+        "",
+        "None.",
+        "",
+        "## OUT OF SCOPE",
+        "",
+        "None.",
+        "",
+        "## SUGGESTED SCOPE EXPANSION",
+        "",
+        "None.",
+        "",
+      ].join("\n");
+
+    write(
+      cwd,
+      "logs/plan-review-1.md",
+      planReport(
+        [
+          "- **Task 1:** Missing snapshot schema. **Confidence:** possible",
+          "- **Task 2:** Missing round fallback. **Confidence:** likely",
+        ],
+        2,
+      ),
+    );
+    const r1 = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r1.code, r1.err).toBe(0);
+    expect(r1.json.row.round).toBe(1);
+
+    // Overwrite the round-1 report file with round-2 findings citing P1-1 and repeating Task 2 by key.
+    write(
+      cwd,
+      "logs/plan-review-1.md",
+      planReport(
+        [
+          "- **Task 1:** Missing snapshot schema. **Confidence:** likely · **Prior:** P1-1",
+          "- **Task 2:** Missing round fallback. **Confidence:** likely",
+        ],
+        2,
+      ),
+    );
+    const r2 = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r2.code, r2.err).toBe(0);
+    expect(r2.json.row.round).toBe(2);
+    const snap2 = r2.json.row.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap2).toHaveLength(2);
+    expect(snap2[0]).toMatchObject({ id: "P1-1", match: "cited" });
+    expect(snap2[1]).toMatchObject({ match: "key" });
+
+    // Round-1 snapshot remains intact in status.jsonl after overwrite.
+    const rows = fs
+      .readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const reviewRows = rows.filter((row) => row.type === "step-done");
+    expect(reviewRows).toHaveLength(2);
+    const snap1 = reviewRows[0]?.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap1.map((f) => f.id)).toEqual(["P1-1", "P1-2"]);
+  });
+
+  it("steps finish writes reviewFindings snapshot with D ids for design-review without requiring a Failures count", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "design", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/design-review-1.md",
+      [
+        "Verdict: CONCERNS",
+        "Spike: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Design Review",
+        "",
+        "## Prior Art Search",
+        "",
+        "Checked existing engine commands.",
+        "",
+        "## Stack Feasibility",
+        "",
+        "Feasible in TypeScript.",
+        "",
+        "## Library / API Evaluation",
+        "",
+        "No new libraries needed.",
+        "",
+        "## Integration Risk",
+        "",
+        "Low.",
+        "",
+        "## PoC Approach",
+        "",
+        "Not required.",
+        "",
+        "## Unknowns & Blockers",
+        "",
+        "None.",
+        "",
+        "## Verdict Reasoning",
+        "",
+        "One possible critical risk.",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Auth boundary:** Missing tenant scope check. **Confidence:** possible",
+        "",
+        "## OPTIONAL",
+        "",
+        "- **Naming:** Clarify snapshot key.",
+        "",
+        "## OUT OF SCOPE",
+        "",
+        "None.",
+        "",
+      ].join("\n"),
+    );
+
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=design",
+      "--step=design-review",
+      "--attempt=1",
+      "--agent=bkit-design-review-1",
+      "--artifact=logs/design-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.row.round).toBe(1);
+    expect(r.json.unmarkedConfidence).toBe(1);
+    const snap = r.json.row.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap).toHaveLength(2);
+    expect(snap.map((f) => [f.id, f.severity])).toEqual([
+      ["D1-1", "CRITICAL"],
+      ["D1-2", "OPTIONAL"],
+    ]);
+  });
+
+  it("steps finish refuses plan or design report with level-3 finding heading or invalid confidence via reask report repair", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "design", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/design-review-heading.md",
+      [
+        "Verdict: CONCERNS",
+        "Spike: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Design Review",
+        "",
+        "## Prior Art Search",
+        "Checked.",
+        "## Stack Feasibility",
+        "Feasible.",
+        "## Library / API Evaluation",
+        "Checked.",
+        "## Integration Risk",
+        "Low.",
+        "## PoC Approach",
+        "None.",
+        "## Unknowns & Blockers",
+        "None.",
+        "## Verdict Reasoning",
+        "One issue.",
+        "## CRITICAL",
+        "",
+        "### Level-3 heading finding",
+        "Should be a list item.",
+        "",
+        "## OPTIONAL",
+        "None.",
+        "## OUT OF SCOPE",
+        "None.",
+      ].join("\n"),
+    );
+
+    const headingRes = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=design",
+      "--step=design-review",
+      "--attempt=1",
+      "--agent=bkit-design-review-1",
+      "--artifact=logs/design-review-heading.md",
+      "--commit=none",
+    ]);
+    expect(headingRes.code).toBe(EXIT_INVALID);
+    expect(headingRes.json.reask).toEqual({
+      agent: "bkit-design-review-1",
+      artifact: "logs/design-review-heading.md",
+    });
+    expect(String(headingRes.json.problem)).toMatch(/list[- ]item/i);
+
+    write(
+      cwd,
+      "logs/plan-review-bad-conf.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 1",
+        "Redesign: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Review",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Task 1:** Missing snapshot write. **Confidence:** certain",
+        "",
+        "## OPTIONAL",
+        "None.",
+        "## OUT OF SCOPE",
+        "None.",
+        "## SUGGESTED SCOPE EXPANSION",
+        "None.",
+      ].join("\n"),
+    );
+
+    const confRes = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=1",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-bad-conf.md",
+      "--commit=none",
+    ]);
+    expect(confRes.code).toBe(EXIT_INVALID);
+    expect(confRes.json.reask).toEqual({
+      agent: "bkit-plan-review-1",
+      artifact: "logs/plan-review-bad-conf.md",
+    });
+    expect(String(confRes.json.problem)).toMatch(/proven\|likely\|possible/i);
+  });
+
+  it("steps finish scrubs secrets, credentialed URLs, and home paths from reviewFindings written to status.jsonl", async () => {
+    const cwd = repo();
+    const secretVal = "super-secret-env-token-987654321";
+    const dbPass = "my-secret-db-pass-456";
+    const homeDir = os.homedir();
+    const homePath = path.join(homeDir, "local-private/spec.md");
+    vi.stubEnv("BKIT_TEST_API_TOKEN", secretVal);
+    try {
+      write(
+        cwd,
+        "logs/status.jsonl",
+        JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+          "\n",
+      );
+      write(
+        cwd,
+        "logs/plan-review-1.md",
+        [
+          "Verdict: CONCERNS",
+          "Failures: 1",
+          "Redesign: false",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "# Plan Review",
+          "",
+          "## CRITICAL",
+          "",
+          `- **Task 1:** Token ${secretVal} leaked via https://admin:${dbPass}@db.example.com/prod referencing ${homePath}.`,
+          `  - **Location:** \`${homePath}\``,
+          "  - **Confidence:** likely",
+          "",
+          "## OPTIONAL",
+          "None.",
+          "## OUT OF SCOPE",
+          "None.",
+          "## SUGGESTED SCOPE EXPANSION",
+          "None.",
+        ].join("\n"),
+      );
+
+      const res = await run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=plan",
+        "--step=plan-review",
+        "--attempt=1",
+        "--agent=bkit-plan-review-1",
+        "--artifact=logs/plan-review-1.md",
+        "--commit=none",
+      ]);
+      expect(res.code, res.err).toBe(0);
+      const snap = res.json.row.reviewFindings as Array<{
+        title: string;
+        location: string;
+        key: string;
+      }>;
+      expect(snap).toHaveLength(1);
+      expect(snap[0]?.title).not.toContain(secretVal);
+      expect(snap[0]?.title).not.toContain(dbPass);
+      expect(snap[0]?.title).not.toContain(homeDir);
+      expect(snap[0]?.location).not.toContain(homeDir);
+      expect(snap[0]?.key).not.toContain(secretVal);
+      expect(snap[0]?.key).not.toContain(dbPass);
+      expect(snap[0]?.key).not.toContain(homeDir);
+
+      const statusText = fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8");
+      expect(statusText).not.toContain(secretVal);
+      expect(statusText).not.toContain(dbPass);
+      expect(statusText).not.toContain(homeDir);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("steps finish plan-review keeps finding title and location words that only match a non-secret session env value", async () => {
+    const cwd = repo();
+    vi.stubEnv("XDG_SESSION_CLASS", "user");
+    vi.stubEnv("DESKTOP_SESSION", "ubuntu");
+    try {
+      write(
+        cwd,
+        "logs/status.jsonl",
+        JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+          "\n",
+      );
+      write(
+        cwd,
+        "logs/plan-review-1.md",
+        [
+          "Verdict: CONCERNS",
+          "Failures: 1",
+          "Redesign: false",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "# Plan Review",
+          "",
+          "## CRITICAL",
+          "",
+          "- **Task 1:** The user input is never validated in the ubuntu guide.",
+          "  - **Location:** `docs/user-guide.md:12`",
+          "  - **Confidence:** likely",
+          "",
+          "## OPTIONAL",
+          "None.",
+          "## OUT OF SCOPE",
+          "None.",
+          "## SUGGESTED SCOPE EXPANSION",
+          "None.",
+        ].join("\n"),
+      );
+
+      const res = await run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=plan",
+        "--step=plan-review",
+        "--attempt=1",
+        "--agent=bkit-plan-review-1",
+        "--artifact=logs/plan-review-1.md",
+        "--commit=none",
+      ]);
+      expect(res.code, res.err).toBe(0);
+      const snap = res.json.row.reviewFindings as Array<{
+        title: string;
+        location: string;
+        key: string;
+      }>;
+      expect(snap).toHaveLength(1);
+      expect(snap[0]?.location).toBe("docs/user-guide.md:12");
+      expect(snap[0]?.title).toContain("user input");
+      expect(snap[0]?.title).toContain("ubuntu guide");
+      expect(snap[0]?.title).not.toContain("<XDG_SESSION_CLASS>");
+      expect(snap[0]?.title).not.toContain("<DESKTOP_SESSION>");
+      expect(snap[0]?.key).not.toContain("XDG_SESSION_CLASS");
+      expect(snap[0]?.key).not.toContain("DESKTOP_SESSION");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

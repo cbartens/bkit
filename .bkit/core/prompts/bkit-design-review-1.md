@@ -79,8 +79,12 @@ maxTurns: 100
 9. Describe the PoC approach in at most 200 words.
    - **If** it cannot be described that briefly → record a size caveat under `CRITICAL`.
 10. List the unknowns and blockers that need experimentation.
-11. Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` otherwise.
-12. Set `Verdict` in **Create** with `Edit`:
+11. Write each finding under `## CRITICAL` or `## OPTIONAL` as one top-level `-` item with a bold lead and next sentence, indented sub-lines for its fields, no `###` headings, and no status field:
+    - **Location:** the file and line or section the finding targets, or omit when general.
+    - **Confidence:** `proven` (backed by an observed check), `likely` (backed by reading the artifact or code) or `possible` (suspected without direct proof).
+    - **Evidence:** the file, section, line or log that backs the finding. Security evidence names the place, never an exploit payload.
+12. Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` otherwise.
+13. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = feasible as designed, and `CRITICAL` is `None`.
     - `CONCERNS` = `CRITICAL` lists at least one addressable caveat (a reuse, size or necessity caveat counts), and no `FAIL` condition holds.
     - `FAIL` = not feasible in the current stack or scope.
@@ -127,7 +131,12 @@ Lens: Buildability — prior art, stack feasibility, library fit, integration ri
 
 ## CRITICAL
 
-[Findings the design must address before it can proceed. **If** none → `None`. Initially set to `PENDING`.]
+[Findings the design must address before it can proceed. One top-level `-` item per finding, in the shape below. **If** none → `None`. Initially set to `PENDING`.]
+
+- **{Bold lead}.** {Next sentence explaining the finding and fix.}
+  **Location:** `{path}:{line}`
+  **Confidence:** {proven|likely|possible}
+  **Evidence:** {file, section, line or log}
 
 ## OPTIONAL
 

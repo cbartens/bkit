@@ -79,10 +79,15 @@ autoCompactWindow: 300000
 12. Check that no task edits inside a `bkit:start` / `bkit:end` block:
     - **If** one does → `CRITICAL`, because `bkit upgrade` overwrites it. Edits belong below `bkit:end`.
 13. Sort findings into the three categories `CRITICAL`, `OPTIONAL` and `OUT OF SCOPE`.
-14. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
-15. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
-16. Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
-17. Set `Verdict` in **Create** with `Edit`:
+14. Write each finding under `## CRITICAL` or `## OPTIONAL` as one top-level `-` item with a bold lead and next sentence, indented sub-lines for its fields, no `###` headings, and no status field:
+    - **Location:** the file and line or section the finding targets, or omit when general.
+    - **Confidence:** `proven` (backed by an observed check), `likely` (backed by reading the artifact or code) or `possible` (suspected without direct proof).
+    - **Evidence:** the file, section, line or log that backs the finding. Security evidence names the place, never an exploit payload.
+    - **Prior:** the open finding id from `plan-review-open.md` on round 2 when this finding returns, or omit on round 1.
+15. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
+16. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
+17. Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
+18. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = no `CRITICAL` items.
     - `CONCERNS` = `CRITICAL` gaps for plan-update to apply, and no `FAIL` condition holds.
     - `FAIL` = a `CRITICAL` finding names a `Blocking` out-of-scope deferral that no plan edit recovers.
@@ -102,7 +107,13 @@ Lens: Scope audit — scope, criteria, verification.
 
 ## CRITICAL
 
-[Gaps blocking plan progress: a missing or broken mandated section, a missing or vague `Acceptance Scenario` or `Derived Test Matrix`, a task missing scope or verification, a missing build or verification task, a task editing inside a `bkit:start` / `bkit:end` block, missing traceability to a `Reuse Inventory` row, scope creep to remove, and a `Blocking` out-of-scope deferral. One top-level `-` item per finding. **If** none → `None`. Initially set to `PENDING`.]
+[Gaps blocking plan progress: a missing or broken mandated section, a missing or vague `Acceptance Scenario` or `Derived Test Matrix`, a task missing scope or verification, a missing build or verification task, a task editing inside a `bkit:start` / `bkit:end` block, missing traceability to a `Reuse Inventory` row, scope creep to remove, and a `Blocking` out-of-scope deferral. One top-level `-` item per finding, in the shape below. **If** none → `None`. Initially set to `PENDING`.]
+
+- **{Bold lead}.** {Next sentence explaining the gap and fix.} (plan edit)
+  **Location:** `{path}:{line}`
+  **Confidence:** {proven|likely|possible}
+  **Evidence:** {file, section, line or log}
+  **Prior:** {id, round 2 only}
 
 ## OPTIONAL
 

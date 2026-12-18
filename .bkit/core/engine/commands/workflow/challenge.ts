@@ -47,6 +47,7 @@ import { ledgerRows } from "./workflows.js";
 
 import {
   EXIT_OLD_FORMAT,
+  REVIEW_SEVERITY_ORDER,
   SEVERITY_ORDER,
   activeCheckRows,
   activeRunRows,
@@ -68,6 +69,7 @@ import {
   snapshotFindings,
   type Finding,
   type GoalMark,
+  type ReviewSeverity,
   type Severity,
   type SnapshotFinding,
 } from "./review-findings.js";
@@ -320,10 +322,10 @@ function planProblems(text: string, written: Written, added: number[], caps: Tas
 /** In-goal, non-`LOW` findings outside `accepted`: what the round trend counts. */
 const inGoalCount = (
   findings: Array<{
-    severity: Severity;
+    severity: ReviewSeverity;
     location: string;
     title: string;
-    goal: "in" | "out";
+    goal?: "in" | "out";
     key?: string;
   }>,
   accepted: AcceptedFindings,
@@ -428,7 +430,7 @@ export const outOfGoalDeferralKey = (fid: string, location: string, title: strin
 export function matchesChallengeDeferral(
   key: string,
   fid: string,
-  finding: Pick<Finding, "severity" | "location" | "title">,
+  finding: { severity: ReviewSeverity; location: string; title: string },
 ): boolean {
   const category = finding.severity === "LOW" ? "low" : "out-of-goal";
   const locationKey = deferralLocationKey(fid, finding.location, category);
@@ -863,8 +865,8 @@ export const challengeCommand: CommandSpec = {
             .filter(({ f }) => f.status === "needs-validation" && !f.overBudget)
             .sort(
               (a, b) =>
-                SEVERITY_ORDER.indexOf(a.f.severity) - SEVERITY_ORDER.indexOf(b.f.severity) ||
-                a.idx - b.idx,
+                REVIEW_SEVERITY_ORDER.indexOf(a.f.severity) -
+                  REVIEW_SEVERITY_ORDER.indexOf(b.f.severity) || a.idx - b.idx,
             )
             .map(({ f }) => ({
               id: f.id,

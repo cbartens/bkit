@@ -91,34 +91,37 @@ maxTurns: 200
    - A critique may change `DONE WHEN` and `TEST FIRST` only to make them more testable or more checkable in the codebase (`n/a` → named tests included). Never remove or weaken them.
 6. Keep each human-confirmation checkbox as you found it. NEVER tick or clear one.
    - Preserve existing `[check this first]` markers.
-7. Apply every `CRITICAL` item. No consensus is required. **If** findings conflict → prefer the stricter wording.
-8. Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
-9. **If** an input carries `Suggested Scope Expansion` candidates → write them into the plan's `Suggested Scope Expansion`, per **Suggested Scope Expansion** above.
-10. Never append a `Suggested Scope Expansion` candidate to `docs/deferrals.jsonl`.
-11. **If** an input's `OUT OF SCOPE` section has items → add each to the plan's `Out of Scope` as an `Exempt` row, per **Out of Scope** above.
-12. **If** this update adds `Out of Scope` `Exempt` rows → mirror each to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
+7. **If** a `bkit review open` artifact is supplied:
+   - Skip each `rejected` finding and record its rejection reason in the updated plan without expanding scope or removing intentional exclusions.
+   - Apply each open, `confirmed` or `unsettled` item, and list every `unsettled` `CRITICAL` item under `Open Questions & Assumptions` for owner review.
+8. Apply every `CRITICAL` item that is not `rejected`. No consensus is required. **If** findings conflict → prefer the stricter wording.
+9. Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
+10. **If** an input carries `Suggested Scope Expansion` candidates → write them into the plan's `Suggested Scope Expansion`, per **Suggested Scope Expansion** above.
+11. Never append a `Suggested Scope Expansion` candidate to `docs/deferrals.jsonl`.
+12. **If** an input's `OUT OF SCOPE` section has items → add each to the plan's `Out of Scope` as an `Exempt` row, per **Out of Scope** above.
+13. **If** this update adds `Out of Scope` `Exempt` rows → mirror each to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
     - **If** `reason` = `scope-declared` → `references` must contain the plan item that declares it out of scope. The row itself is not that declaration.
     - **If** `reason` = `own-cycle` → state what makes it plan-sized.
-13. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step`, `--goal` at `Decision order` step 6, and `--invocation` from your Context.
+14. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step`, `--goal` at `Decision order` step 6, and `--invocation` from your Context.
     - **If** a decision changed → write a new row with the same `key`.
-14. Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` line.
-15. Shape the open questions:
+15. Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` line.
+16. Shape the open questions:
     - **If** applied findings add or reword questions under `Open Questions & Assumptions` → shape each per **Open questions** above.
     - Questions in regions no finding touches stay verbatim.
-16. **If** an input carries the `## Owner answers` heading → each answer in it is one `CRITICAL` item:
+17. **If** an input carries the `## Owner answers` heading → each answer in it is one `CRITICAL` item:
     - Remove the answered question from `Open Questions & Assumptions`.
     - **If** an answer targets a settled assumption → replace it.
     - **If** the answer carries `Decision: {key}` → add that `key` to the plan's `**Ledger rows:**` line.
     - Revise every statement the answer overrides to what the answer says.
     - Questions and regions no answer touches stay verbatim.
-17. **If** an input has `## Settled questions` → each entry is one `CRITICAL` item:
+18. **If** an input has `## Settled questions` → each entry is one `CRITICAL` item:
     - Move the question in `Open Questions & Assumptions` to an assumption bullet with its answer, `Step:`, `Evidence:` and `an owner answer overrides it`.
     - Revise every statement the answer overrides to what the answer says.
     - Questions and regions no answer touches stay verbatim.
-18. Set `Verdict` in **Create** with `Edit`:
-    - `PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording counts as applied.
+19. Set `Verdict` in **Create** with `Edit`:
+    - `PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording, or was `rejected` with its rejection reason logged, counts as applied.
     - `CONCERNS` = no `FAIL` condition holds, but at least one `OPTIONAL` item was skipped.
-    - `FAIL` = a `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
+    - `FAIL` = a non-`rejected` `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
 
 **Output format:**
 

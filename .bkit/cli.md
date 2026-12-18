@@ -302,7 +302,7 @@ Inspect open review findings, build round-2 scope, and record engine-validated f
 <!-- prettier-ignore -->
 | Verb | Use | Flags | What it does |
 | --- | --- | --- | --- |
-| `open` | workflow | **`--step`** **`--file`** `--plan` `--artifact` `--round` `--workflow` `--log` `--fid` `--attempt` `--reset-log` | Print open findings with derived status and basis, emit unsettledHigh with plan task numbers and check history, and optionally write a round-2 scope artifact. |
+| `open` | workflow | **`--step`** **`--file`** `--plan` `--artifact` `--round` `--workflow` `--log` `--fid` `--attempt` `--reset-log` | Print open, needs-validation, unsettled and rejected findings with derived status, and optionally write a review-open markdown artifact. |
 | `check` | workflow | **`--file`** **`--step`** **`--round`** **`--attempt`** **`--id`** **`--key`** **`--result`** **`--basis`** **`--why`** `--run` `--evidence-file` `--workflow` | Validate and append an engine-owned finding-check row to status.jsonl, with secret scrubbing, replay, and check-budget enforcement. |
 
 ### `roadmap`

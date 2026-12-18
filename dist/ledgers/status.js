@@ -307,10 +307,10 @@ export function ciRoundMatches(row, selection, generation) {
         row.headSha === selection.headSha);
 }
 // Identity for de-dup under union merge. `step-done` is unique per
-// (workflow, step, parentSha, at); workflow-level events per (type, workflow, at).
+// (workflow, step, parentSha, at, attempt); workflow-level events per (type, workflow, at).
 function identity(e) {
     if (e.type === "step-done")
-        return `S\u0000${e.workflow}\u0000${e.step}\u0000${e.parentSha}\u0000${e.at}${e.ciGeneration === undefined ? "" : `\u0000${e.status}\u0000${e.ciGeneration}`}`;
+        return `S\u0000${e.workflow}\u0000${e.step}\u0000${e.parentSha}\u0000${e.at}${e.attempt === undefined ? "" : `\u0000A${e.attempt}`}${e.ciGeneration === undefined ? "" : `\u0000${e.status}\u0000${e.ciGeneration}`}`;
     if (e.type === "workflow-meta" && e.ciSelection !== undefined)
         return `M\u0000${e.workflow}\u0000${e.at}\u0000${e.ciGeneration}\u0000${JSON.stringify(e.ciSelection)}`;
     return `W\u0000${e.type}\u0000${e.workflow}\u0000${e.at}`;

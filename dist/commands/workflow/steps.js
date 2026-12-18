@@ -25,8 +25,9 @@ import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { hostChat, planFiles, runStatusRows } from "./run-facts.js";
 import { finalizeCompactionAdvice, prepareCompactionAdvice, } from "./compaction-advice.js";
 import { decisionHeader, skipProblem, sourceChangedSinceVerify } from "./open-decision.js";
-import { activeRunRows, assignFindingIds, countedItems, findingGoal, mergeFindings, orderReportPaths, parseFindings, reportSection, reviewSectionText, sectionLines, snapshotFindings, } from "./review-findings.js";
+import { activeRunRows, assignFindingIds, countedItems, findingGoal, matchRoundFindings, mergeFindings, mergeSectionFindings, orderReportPaths, parseFindings, parseSectionFindings, reportSection, reviewSectionText, sectionLines, snapshotFindings, } from "./review-findings.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
+import { scrubSecrets } from "./scrub-secrets.js";
 import { buildComment } from "./issues.js";
 import { EXIT_FOREIGN_PATH, activeRecord, ownPathCommit, ownSet, } from "./ledgers.js";
 import { readHolder, resolveMonth, workflowLockPath } from "./locks.js";
@@ -409,6 +410,13 @@ const REVIEW_AGENTS = new Set([
     "bkit-design-review-2",
     "bkit-build-challenge-1",
     "bkit-build-challenge-2",
+]);
+const SECTION_REVIEW_AGENTS = new Set([
+    "bkit-plan-review-1",
+    "bkit-plan-review-2",
+    "bkit-plan-scope-check",
+    "bkit-design-review-1",
+    "bkit-design-review-2",
 ]);
 /** A repair may create a missing report, but never follow a redirected path. */
 function repairableReport(cwd, artifact) {
@@ -1174,6 +1182,14 @@ function bodyProblem(ctx, agent, artifact, declared, header, verdict) {
         if (counted !== value)
             return `${at}: ${d.name} is ${value} but ${d.count.heading} counted ${counted}${d.count.rule === "items" ? ' (the rule: top-level "-", "*", "+" or numbered items outside code fences and comments, not "None")' : ""}`;
     }
+    if (SECTION_REVIEW_AGENTS.has(agent)) {
+        try {
+            parseSectionFindings(text, artifact, ctx.cwd);
+        }
+        catch (error) {
+            return `${at}: ${error instanceof Error ? error.message : String(error)}`;
+        }
+    }
     return undefined;
 }
 function requirePlanFile(opts) {
@@ -1299,7 +1315,15 @@ async function finish(ctx) {
                 ? unfinishedBody(fs.readFileSync(path.resolve(ctx.cwd, artifacts[i]), "utf-8"), header.sections, !REVIEW_AGENTS.has(agent))
                 : undefined;
             if (reason !== undefined) {
-                const problem = `${artifacts[i]}: ${reason}`;
+                let problem = `${artifacts[i]}: ${reason}`;
+                if (SECTION_REVIEW_AGENTS.has(agent)) {
+                    try {
+                        parseSectionFindings(fs.readFileSync(path.resolve(ctx.cwd, artifacts[i]), "utf-8"), artifacts[i], ctx.cwd);
+                    }
+                    catch (error) {
+                        problem += `; ${agent} ${artifacts[i]}: ${error instanceof Error ? error.message : String(error)}`;
+                    }
+                }
                 ctx.log(problem);
                 ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
                 return EXIT_INVALID;
@@ -1337,6 +1361,7 @@ async function finish(ctx) {
         });
         return agents.length ? EXIT_INVALID : EXIT.USAGE;
     }
+    let unmarkedConfidence;
     if (workflow === "build" && step === "build-challenge") {
         try {
             const reportPaths = orderReportPaths(artifacts.filter((a) => !isUrl(a)));
@@ -1408,6 +1433,94 @@ async function finish(ctx) {
         catch (error) {
             extras.challengeFindings = null;
             ctx.log(`challenge findings unavailable: ${String(error)}; the original verdict remains unresolved until the report is corrected`);
+        }
+    }
+    if ((workflow === "plan" && step === "plan-review") ||
+        (workflow === "design" && step === "design-review")) {
+        const prefix = workflow === "plan" ? "P" : "D";
+        const roundNum = typeof extras.round === "number" && Number.isInteger(extras.round) && extras.round > 0
+            ? extras.round
+            : attempt !== undefined && attempt > 0
+                ? attempt
+                : 1;
+        extras.round = roundNum;
+        try {
+            const reportPaths = orderReportPaths(artifacts.filter((a) => !isUrl(a)));
+            const merged = mergeSectionFindings(reportPaths.map((a) => parseSectionFindings(fs.readFileSync(path.resolve(ctx.cwd, a), "utf-8"), a, ctx.cwd).map((f) => ({
+                ...f,
+                location: scrubSecrets(f.location, ctx.cwd),
+                title: scrubSecrets(f.title, ctx.cwd),
+                ...(f.evidence !== undefined ? { evidence: scrubSecrets(f.evidence, ctx.cwd) } : {}),
+            }))));
+            const priorIds = new Set();
+            const priorSnapshots = [];
+            if (fs.existsSync(file)) {
+                for (const r of activeRunRows(readStatusRows(file), workflow)) {
+                    if (r.type !== "step-done" || r.step !== step)
+                        continue;
+                    const rowRound = typeof r.round === "number" ? r.round : typeof r.attempt === "number" ? r.attempt : 1;
+                    if (rowRound >= roundNum)
+                        continue;
+                    const snap = snapshotFindings(r.reviewFindings, { prefix, round: rowRound });
+                    if (snap) {
+                        for (const item of snap) {
+                            priorIds.add(item.id);
+                            priorSnapshots.push(item);
+                        }
+                    }
+                }
+            }
+            const { findings: withIds } = assignFindingIds(merged.findings, {
+                prefix,
+                round: roundNum,
+                priorIds,
+            });
+            const baseSnapshots = withIds.map((f) => ({
+                id: f.id,
+                key: f.key,
+                severity: f.severity,
+                location: f.location,
+                title: f.title,
+                confidence: f.confidence,
+                confidenceMarked: f.confidenceMarked,
+                ...(f.prior !== undefined ? { prior: f.prior } : {}),
+            }));
+            extras.reviewFindings =
+                roundNum > 1 && priorSnapshots.length > 0
+                    ? matchRoundFindings(baseSnapshots, priorSnapshots).findings
+                    : baseSnapshots;
+            unmarkedConfidence = merged.unmarkedConfidence;
+            if (withIds.length > 0 && merged.unmarkedConfidence === withIds.length) {
+                ctx.log(`[bkit-review] warning: all ${withIds.length} finding(s) in ${step} omit Confidence (unmarkedConfidence=${merged.unmarkedConfidence}); defaulting to likely`);
+                if (journalEnabled()) {
+                    try {
+                        const top = repoRoot(ctx.cwd);
+                        const row = frictionRow({
+                            workflow,
+                            step,
+                            noun: "steps",
+                            verb: "finish",
+                            code: null,
+                            bookRoot: top,
+                            parentSha: git(top, ["rev-parse", "HEAD"]) ?? undefined,
+                        });
+                        row["key"] = `steps-finish-unmarked-confidence/${step}`;
+                        row["category"] = "agent-rework";
+                        row["severity"] = "LOW";
+                        row["summary"] = `all ${step} findings omitted Confidence`;
+                        row["description"] =
+                            `\`bkit steps finish\` saw ${withIds.length} finding(s) in ${step} with no **Confidence:** field; all defaulted to likely.`;
+                        appendFrictionRow(top, row);
+                    }
+                    catch (frictionError) {
+                        ctx.log(`unmarked-confidence friction row skipped: ${String(frictionError)}`);
+                    }
+                }
+            }
+        }
+        catch (error) {
+            extras.reviewFindings = null;
+            ctx.log(`[bkit-review] warning: ${step} findings unavailable: ${String(error)}; the original verdict remains unresolved until the report is corrected`);
         }
     }
     if (workflow === "debug" && step === "debug-failure-reproduce" && fields.Reproduced !== undefined)
@@ -1982,6 +2095,7 @@ async function finish(ctx) {
         // Written after the step's commit, so the commit never carries it.
         commentFile: commentFileOf(ctx.cwd, comment, ctx),
         ...(tracker === undefined ? {} : { tracker }),
+        ...(unmarkedConfidence === undefined ? {} : { unmarkedConfidence }),
     });
     if (written.code !== EXIT.OK)
         return written.code;
@@ -2274,6 +2388,7 @@ export const stepsCommand = {
                 commit: "the new commit's sha, or null with --commit=none",
                 generate: "a build code step's `bkit:generate`: ran, undeclared, failed (the step still lands; its last 20 lines are logged and a friction row is appended), or null (not a code step, or --commit=none)",
                 pass: "every gate check passed",
+                unmarkedConfidence: "count of plan-review or design-review findings that omitted Confidence",
                 progressLine: "the exact chat progress line after a successful numbered completion",
                 ticked: "[task numbers] ticked in --plan before the verify commit (build-plan-verify / build-plan-verify-holistic with --plan only)",
                 checks: "[{check, ok, detail}] per gate check",

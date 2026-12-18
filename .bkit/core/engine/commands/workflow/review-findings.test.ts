@@ -16,9 +16,12 @@ import {
   findingKey,
   matchRoundFindings,
   mergeFindings,
+  mergeSectionFindings,
+  metaFields,
   normalizeEvidenceFile,
   orderReportPaths,
   parseFindings,
+  parseSectionFindings,
   reviewVerdict,
   snapshotFindings,
   type FindingCheckRow,
@@ -1429,5 +1432,588 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
     expect(stale.diffFailed).toBe(false);
     expect(stale.staleIds.has("C1-1")).toBe(true);
     expect(stale.staleFiles).toEqual(["packages/app/src/a.ts"]);
+  });
+});
+
+describe("review-findings plan and design section items", () => {
+  it("parses plan and design section items with tagged bold leads, None sections, optional location, and first-line or indented fields", () => {
+    const cwd = makeTempDir("bkit-rf-section-parse-");
+
+    const noneReport = [
+      "Verdict: PASS",
+      "Failures: 0",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "None.",
+      "",
+      "## OPTIONAL",
+      "",
+      "",
+      "## OUT OF SCOPE",
+      "",
+      "- **Ignored:** Out-of-scope note should never become a finding.",
+      "",
+    ].join("\n");
+    expect(parseSectionFindings(noneReport, "plan-review-1.md", cwd)).toEqual([]);
+
+    const firstLineReport = [
+      "Verdict: CONCERNS",
+      "Failures: 3",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **(plan edit)** Missing round fallback in status route. **Location:** `src/status.ts:42` · **Confidence:** possible · **Evidence:** `src/status.ts:42` · **Prior:** P1-1",
+      "- **(plan edit)** Missing stale check filter in summary. **Confidence:** likely",
+      "- **Task 9:** Add snapshot schema without breaking legacy reads. **Confidence:** proven · **Evidence:** `src/status.ts:12`",
+      "",
+      "## OPTIONAL",
+      "",
+      "- Plain sentence finding with no bold lead. Extra explanation follows. **Confidence:** possible",
+      "",
+      "## OUT OF SCOPE",
+      "",
+      "- **Deferred:** Future audit format.",
+      "",
+    ].join("\n");
+
+    const indentedReport = [
+      "Verdict: CONCERNS",
+      "Failures: 1",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **(plan edit)** Missing round fallback in status route. **Location:** `src/old.ts:1` · **Confidence:** possible · **Evidence:** `src/old.ts:1` · **Prior:** P1-9",
+      "  - **Location:** `src/status.ts:42`",
+      "  - **Confidence:** proven",
+      "  - **Evidence:** `src/status.test.ts` reproduces round fallback failure",
+      "  - **Prior:** P1-1",
+      "",
+      "## OPTIONAL",
+      "",
+      "- None",
+      "",
+    ].join("\n");
+
+    const parsed = parseSectionFindings(firstLineReport, "plan-review-1.md", cwd);
+    expect(parsed).toHaveLength(4);
+    expect(parsed[0]).toMatchObject({
+      severity: "CRITICAL",
+      location: "src/status.ts:42",
+      confidence: "possible",
+      confidenceMarked: true,
+      evidence: "`src/status.ts:42`",
+      prior: "P1-1",
+    });
+    expect(parsed[1]).toMatchObject({
+      severity: "CRITICAL",
+      location: "",
+      confidence: "likely",
+      confidenceMarked: true,
+    });
+    // Shared tagged bold leads must not collapse into the same title.
+    expect(parsed[0]?.title).not.toBe(parsed[1]?.title);
+    expect(parsed[0]?.title).toContain("Missing round fallback");
+    expect(parsed[1]?.title).toContain("Missing stale check filter");
+    expect(parsed[2]).toMatchObject({
+      severity: "CRITICAL",
+      location: "",
+      confidence: "proven",
+      confidenceMarked: true,
+      evidence: "`src/status.ts:12`",
+    });
+    expect(parsed[2]?.title).toContain("Add snapshot schema");
+    expect(parsed[3]).toMatchObject({
+      severity: "OPTIONAL",
+      location: "",
+      confidence: "possible",
+      confidenceMarked: true,
+    });
+    expect(parsed[3]?.title).toContain("Plain sentence finding with no bold lead");
+
+    // Indented sub-line fields override first-line fields while preserving the same key.
+    const parsedIndented = parseSectionFindings(indentedReport, "plan-review-2.md", cwd);
+    expect(parsedIndented).toHaveLength(1);
+    expect(parsedIndented[0]).toMatchObject({
+      severity: "CRITICAL",
+      location: "src/status.ts:42",
+      confidence: "proven",
+      confidenceMarked: true,
+      evidence: "`src/status.test.ts` reproduces round fallback failure",
+      prior: "P1-1",
+    });
+    expect(findingKey(parsed[0]!.location, parsed[0]!.severity, parsed[0]!.title)).toBe(
+      findingKey(
+        parsedIndented[0]!.location,
+        parsedIndented[0]!.severity,
+        parsedIndented[0]!.title,
+      ),
+    );
+  });
+
+  it("refuses a level-3 heading or out-of-set confidence under CRITICAL or OPTIONAL", () => {
+    const cwd = makeTempDir("bkit-rf-section-invalid-");
+
+    const headingReport = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Design Review",
+      "",
+      "## CRITICAL",
+      "",
+      "### Missing auth boundary",
+      "",
+      "Details under a level-3 heading.",
+      "",
+    ].join("\n");
+    const headingErr = captureCommandError(() =>
+      parseSectionFindings(headingReport, "design-review-1.md", cwd),
+    );
+    expect(headingErr).not.toBeNull();
+    expect(headingErr?.code).toBe(EXIT_OLD_FORMAT);
+    expect(headingErr?.message).toMatch(/list[- ]item/i);
+
+    const badConfidenceReport = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## OPTIONAL",
+      "",
+      "- **Style:** Use shorter heading. **Confidence:** certain",
+      "",
+    ].join("\n");
+    const confErr = captureCommandError(() =>
+      parseSectionFindings(badConfidenceReport, "plan-review-1.md", cwd),
+    );
+    expect(confErr).not.toBeNull();
+    expect(confErr?.code).toBe(EXIT_OLD_FORMAT);
+    expect(confErr?.message).toMatch(/proven\|likely\|possible/i);
+  });
+
+  it("defaults missing confidence to unmarked likely and emits all-unmarked warning", () => {
+    const cwd = makeTempDir("bkit-rf-section-unmarked-");
+    const unmarkedReport = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Design Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **Schema gap:** Missing tenant filter on lookup.",
+      "",
+      "## OPTIONAL",
+      "",
+      "- **Naming:** Clarify section title.",
+      "",
+    ].join("\n");
+
+    const warnings: string[] = [];
+    const parsed = parseSectionFindings(unmarkedReport, "design-review-1.md", cwd, (msg) =>
+      warnings.push(msg),
+    );
+    expect(parsed).toHaveLength(2);
+    expect(parsed.map((f) => f.confidence)).toEqual(["likely", "likely"]);
+    expect(parsed.map((f) => f.confidenceMarked)).toEqual([false, false]);
+    expect(warnings.some((w) => w.includes("[bkit-review]"))).toBe(true);
+
+    const mixedReport = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Design Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **Schema gap:** Missing tenant filter on lookup. **Confidence:** possible",
+      "- **Fallback gap:** Missing timeout default.",
+      "",
+    ].join("\n");
+    const mixedWarnings: string[] = [];
+    const parsedMixed = parseSectionFindings(mixedReport, "design-review-2.md", cwd, (msg) =>
+      mixedWarnings.push(msg),
+    );
+    expect(mixedWarnings).toHaveLength(0);
+    expect(parsedMixed.map((f) => f.confidenceMarked)).toEqual([true, false]);
+  });
+
+  it("merges section findings keeping stronger confidence, assigns P and D ids, and preserves Prior across rounds", () => {
+    const cwd = makeTempDir("bkit-rf-section-merge-");
+    const r1 = parseSectionFindings(
+      [
+        "Verdict: CONCERNS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Task 2:** Missing snapshot write. **Confidence:** possible",
+        "- **Task 3:** Shared wording ambiguity. **Confidence:** likely",
+        "",
+      ].join("\n"),
+      "plan-review-1.md",
+      cwd,
+    );
+    const r2 = parseSectionFindings(
+      [
+        "Verdict: CONCERNS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Task 2:** Missing snapshot write. **Confidence:** proven · **Evidence:** `steps.ts:120` · **Prior:** P1-1",
+        "",
+        "## OPTIONAL",
+        "",
+        "- **Task 3:** Shared wording ambiguity. **Confidence:** possible",
+        "- **Task 4:** Unmarked optional note.",
+        "",
+      ].join("\n"),
+      "plan-review-2.md",
+      cwd,
+    );
+
+    const merged = mergeSectionFindings([r1, r2]);
+    expect(merged.findings).toHaveLength(4);
+    const deduped = merged.findings[0];
+    expect(deduped?.severity).toBe("CRITICAL");
+    expect(deduped?.title).toContain("Missing snapshot write");
+    expect(deduped?.confidence).toBe("proven");
+    expect(deduped?.evidence).toBe("`steps.ts:120`");
+    expect(deduped?.prior).toBe("P1-1");
+    expect(merged.unmarkedConfidence).toBe(1);
+    expect(merged.matchedBySeverity).toHaveLength(1);
+
+    const assignedPlan = assignFindingIds(merged.findings, {
+      prefix: "P",
+      round: 2,
+      priorIds: new Set(["P1-1"]),
+    });
+    expect(assignedPlan.findings[0]?.id).toBe("P1-1");
+    expect(assignedPlan.findings[1]?.id).toBe("P2-2");
+    expect(assignedPlan.unknownPrior).toBe(0);
+
+    const assignedDesign = assignFindingIds(r1, { prefix: "D", round: 1 });
+    expect(assignedDesign.findings.map((f) => f.id)).toEqual(["D1-1", "D1-2"]);
+  });
+
+  it("floors plan and design reviewVerdict below PASS on missing report, unchecked possible CRITICAL, or unsettled CRITICAL without upgrading CONCERNS", () => {
+    const critSnap = snapshotFindings(
+      [
+        {
+          id: "P1-1",
+          severity: "CRITICAL",
+          location: "",
+          title: "Unchecked plan risk",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+        {
+          id: "P1-2",
+          severity: "OPTIONAL",
+          location: "",
+          title: "Optional cleanup",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+      ],
+      { prefix: "P", round: 1 },
+    );
+    expect(critSnap).toBeDefined();
+    expect(critSnap).toHaveLength(2);
+
+    const startRow: StatusRow = {
+      type: "workflow-started",
+      workflow: "plan",
+      at: "2026-12-16T10:00:00Z",
+    };
+
+    const uncheckedDerived = deriveFindingStatuses({
+      findings: critSnap!,
+      rows: [startRow],
+      workflow: "plan",
+      step: "plan-review",
+      round: 1,
+    });
+    expect(uncheckedDerived.findings.map((f) => [f.id, f.status])).toEqual([
+      ["P1-1", "needs-validation"],
+      ["P1-2", "open"],
+    ]);
+
+    expect(
+      reviewVerdict({
+        headerVerdict: "PASS",
+        derived: [],
+        missingReport: true,
+        criticalFloor: "CONCERNS",
+      }),
+    ).toBe("CONCERNS");
+
+    expect(
+      reviewVerdict({
+        headerVerdict: "PASS",
+        derived: uncheckedDerived.findings,
+        criticalFloor: "CONCERNS",
+      }),
+    ).toBe("CONCERNS");
+
+    const unsettledDerived = deriveFindingStatuses({
+      findings: critSnap!,
+      rows: [
+        startRow,
+        makeCheckRow({
+          workflow: "plan",
+          step: "plan-review",
+          id: "P1-1",
+          key: critSnap![0]!.key,
+          result: "unsettled",
+        }),
+      ],
+      workflow: "plan",
+      step: "plan-review",
+      round: 1,
+    });
+
+    expect(
+      reviewVerdict({
+        headerVerdict: "PASS",
+        derived: unsettledDerived.findings,
+        criticalFloor: "CONCERNS",
+      }),
+    ).toBe("CONCERNS");
+    expect(
+      reviewVerdict({
+        headerVerdict: "CONCERNS",
+        derived: unsettledDerived.findings,
+        criticalFloor: "CONCERNS",
+      }),
+    ).toBe("CONCERNS");
+    expect(
+      reviewVerdict({
+        headerVerdict: "FAIL",
+        derived: unsettledDerived.findings,
+        criticalFloor: "CONCERNS",
+      }),
+    ).toBe("FAIL");
+  });
+
+  it("parseSectionFindings ignores backticked field markers inside finding titles and Evidence sub-lines", () => {
+    const cwd = makeTempDir("bkit-rf-section-backtick-markers-");
+    const report = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **Task 1:** Quoted markers in Evidence must not overwrite parsed fields.",
+      "  - **Location:** `src/real.ts:10`",
+      "  - **Confidence:** proven",
+      "  - **Evidence:** Parser checks `**Location:** src/fake.ts:99` and `**Confidence:** bogus` inside inline code.",
+      "- **Task 2:** Preserve `**Location:**` and `**Confidence:** bogus` in title text. **Location:** `src/title.ts:20` · **Confidence:** likely",
+      "",
+    ].join("\n");
+
+    const parsed = parseSectionFindings(report, "plan-review-1.md", cwd);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({
+      severity: "CRITICAL",
+      location: "src/real.ts:10",
+      confidence: "proven",
+      confidenceMarked: true,
+    });
+    expect(parsed[0]?.evidence).toContain("`**Location:** src/fake.ts:99`");
+    expect(parsed[0]?.evidence).toContain("`**Confidence:** bogus`");
+
+    expect(parsed[1]).toMatchObject({
+      severity: "CRITICAL",
+      location: "src/title.ts:20",
+      confidence: "likely",
+      confidenceMarked: true,
+    });
+    expect(parsed[1]?.title).toContain("`**Location:**`");
+    expect(parsed[1]?.title).toContain("`**Confidence:** bogus`");
+
+    const legacyReport = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **Legacy item:** Mentions `**Confidence:** invalid` in backticks without a real field.",
+      "",
+    ].join("\n");
+
+    const legacyParsed = parseSectionFindings(legacyReport, "plan-review-legacy.md", cwd);
+    expect(legacyParsed).toHaveLength(1);
+    expect(legacyParsed[0]).toMatchObject({
+      severity: "CRITICAL",
+      location: "",
+      confidence: "likely",
+      confidenceMarked: false,
+    });
+    expect(legacyParsed[0]?.title).toContain("`**Confidence:** invalid`");
+  });
+
+  it("parseSectionFindings preserves distinct titles when sentence punctuation sits outside a bold lead", () => {
+    const cwd = makeTempDir("bkit-rf-section-bold-punct-");
+    const report = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **(plan edit)**. Add snapshot schema check for round 2. **Confidence:** likely",
+      "- **(plan edit)**. Wire status route verdict floor for design review. **Confidence:** likely",
+      "- **Task 5 (`*.md`)**. Keep shared clauses in sync. **Confidence:** possible",
+      "",
+    ].join("\n");
+
+    const parsed = parseSectionFindings(report, "plan-review-1.md", cwd);
+    expect(parsed).toHaveLength(3);
+    expect(parsed[0]?.title).toContain("Add snapshot schema check for round 2");
+    expect(parsed[1]?.title).toContain("Wire status route verdict floor for design review");
+    expect(parsed[0]?.title).not.toBe(parsed[1]?.title);
+    expect(parsed[2]?.title).toContain("Keep shared clauses in sync");
+
+    const merged = mergeSectionFindings([parsed]);
+    expect(merged.findings).toHaveLength(3);
+  });
+
+  it("parseSectionFindings normalises trailing punctuation on Prior and avoids unbalanced backticks in prose Location", () => {
+    const cwd = makeTempDir("bkit-rf-prior-loc-");
+    const report = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **Task 1:** Carry over prior finding with backticked id and trailing period.",
+      "  - **Location:** `docs/plans/foo.md` § Runbook",
+      "  - **Confidence:** likely",
+      "  - **Prior:** `P1-1`.",
+      "- **Task 2:** Carry over plain prior id with trailing punctuation and wrapped prose location.",
+      "  - **Location:** `docs/plans/bar.md § Design`",
+      "  - **Confidence:** possible",
+      "  - **Prior:** P1-2.",
+      "",
+    ].join("\n");
+
+    const parsed = parseSectionFindings(report, "plan-review-2.md", cwd);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]?.prior).toBe("P1-1");
+    expect(parsed[1]?.prior).toBe("P1-2");
+    expect(parsed[0]?.location).toBe("`docs/plans/foo.md` § Runbook");
+    expect(parsed[0]?.location.split("`").length % 2).toBe(1);
+    expect(parsed[1]?.location).toBe("docs/plans/bar.md § Design");
+  });
+
+  it("parseSectionFindings normalizes absolute checkout paths and redacts home paths when line number is omitted", () => {
+    const cwd = makeTempDir("bkit-rf-abs-no-line-");
+    const checkoutPath = path.join(cwd, "docs/plans/spec.md");
+    const homeDir = os.homedir();
+    const homePath = path.join(homeDir, "private-notes/spec.md");
+    const report = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **Task 1:** Checkout absolute path without line number.",
+      `  - **Location:** \`${checkoutPath}\``,
+      "  - **Confidence:** likely",
+      "- **Task 2:** Home directory path without line number.",
+      `  - **Location:** \`${homePath}\``,
+      "  - **Confidence:** likely",
+      "- **Task 3:** Out-of-checkout relative escape path without line number.",
+      "  - **Location:** `../../outside/secret.md`",
+      "  - **Confidence:** likely",
+      "",
+    ].join("\n");
+
+    const parsed = parseSectionFindings(report, "plan-review-1.md", cwd);
+    expect(parsed).toHaveLength(3);
+    expect(parsed[0]?.location).toBe("docs/plans/spec.md");
+    expect(parsed[0]?.location).not.toContain(cwd);
+    expect(parsed[1]?.location).not.toContain(homeDir);
+    expect(parsed[1]?.location.startsWith("..")).toBe(false);
+    expect(parsed[2]?.location).not.toContain("../");
+  });
+});
+
+describe("review-findings code spans that end in a backslash", () => {
+  it("metaFields keeps a backticked Prior after an Evidence code span that ends in a backslash", () => {
+    const text = [
+      "- [ ] **TASK 1:** Backslash span in Evidence",
+      "      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `src/a.ts:1`",
+      "  - **Evidence:** The folder is `C:\\dir\\` on disk. **Prior:** `P1-abc123`",
+      "",
+    ].join("\n");
+
+    const fields = metaFields(text);
+    expect(fields.get("Prior")).toBe("`P1-abc123`");
+    expect(fields.get("Evidence")).toBe("The folder is `C:\\dir\\` on disk.");
+    expect(fields.get("Evidence")).not.toContain("Prior");
+  });
+
+  it("parseSectionFindings keeps an inline Location after a title code span that ends in a backslash", () => {
+    const cwd = makeTempDir("bkit-rf-backslash-span-");
+    const report = [
+      "Verdict: CONCERNS",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Plan Review",
+      "",
+      "## CRITICAL",
+      "",
+      "- **Task 1:** The path `C:\\dir\\` is wrong and `x` is unused. **Location:** `src/a.ts:5` · **Confidence:** likely",
+      "",
+    ].join("\n");
+
+    const parsed = parseSectionFindings(report, "plan-review-1.md", cwd);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      severity: "CRITICAL",
+      location: "src/a.ts:5",
+      confidence: "likely",
+      confidenceMarked: true,
+    });
+    expect(parsed[0]?.title).toContain("`C:\\dir\\`");
+    expect(parsed[0]?.title).not.toContain("Location");
   });
 });

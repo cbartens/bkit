@@ -571,4 +571,223 @@ describe("bkit review CLI integration", () => {
     expect(third.status).not.toBe(0);
     expect(third.stderr).toContain("[bkit-review]");
   });
+
+  it("plan-review round-1 findings survive round-2 overwrite via reviewFindings and review open artifact", () => {
+    writeStatusRows([{ type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" }]);
+    const reportRel = `${LOG_DIR}/plan-review-1.md`;
+    const planReport = (items: string[], failures: number) =>
+      [
+        "Verdict: CONCERNS",
+        `Failures: ${failures}`,
+        "Redesign: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Review",
+        "",
+        "## CRITICAL",
+        "",
+        ...items,
+        "",
+        "## OPTIONAL",
+        "",
+        "None.",
+        "",
+        "## OUT OF SCOPE",
+        "",
+        "None.",
+        "",
+        "## SUGGESTED SCOPE EXPANSION",
+        "",
+        "None.",
+        "",
+      ].join("\n");
+
+    write(
+      reportRel,
+      planReport(
+        [
+          "- **Task 1:** Missing snapshot write. **Confidence:** possible",
+          "- **Task 2:** Missing round fallback. **Confidence:** likely",
+        ],
+        2,
+      ),
+    );
+    const finishR1 = bkit(
+      "steps",
+      "finish",
+      `--file=${STATUS}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      `--artifact=${reportRel}`,
+      "--commit=none",
+    );
+    expect(finishR1.status, finishR1.stderr).toBe(0);
+    const r1Snap = (finishR1.json?.row as Record<string, unknown>)?.reviewFindings as Array<{
+      id: string;
+      key: string;
+    }>;
+    expect(r1Snap).toHaveLength(2);
+
+    const checkR1 = bkit(
+      "review",
+      "check",
+      `--file=${STATUS}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--round=1",
+      "--attempt=1",
+      `--id=${r1Snap[0]!.id}`,
+      `--key=${r1Snap[0]!.key}`,
+      "--result=rejected",
+      "--basis=read",
+      "--why=snapshot write already planned in Task 2",
+      "--evidence-file=src/a.ts",
+    );
+    expect(checkR1.status, checkR1.stderr).toBe(0);
+
+    // Overwrite round-1 report file with round-2 report citing P1-1.
+    write(
+      reportRel,
+      planReport(
+        [
+          "- **Task 1:** Missing snapshot write. **Confidence:** possible · **Prior:** P1-1",
+          "- **Task 2:** Missing round fallback. **Confidence:** likely",
+        ],
+        2,
+      ),
+    );
+    const finishR2 = bkit(
+      "steps",
+      "finish",
+      `--file=${STATUS}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      `--artifact=${reportRel}`,
+      "--commit=none",
+    );
+    expect(finishR2.status, finishR2.stderr).toBe(0);
+
+    const openArtifact = `${LOG_DIR}/plan-review-open.md`;
+    const openR2 = bkit(
+      "review",
+      "open",
+      `--file=${STATUS}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--round=2",
+      `--artifact=${openArtifact}`,
+    );
+    expect(openR2.status, openR2.stderr).toBe(0);
+
+    const rows = readStatusRows().filter((r) => r.type === "step-done");
+    expect(rows).toHaveLength(2);
+    expect((rows[0]?.reviewFindings as Array<{ id: string }>).map((f) => f.id)).toEqual([
+      "P1-1",
+      "P1-2",
+    ]);
+
+    const openText = fs.readFileSync(path.join(cwd, openArtifact), "utf-8");
+    expect(openText).toContain("## Rejected Findings");
+    expect(openText).toContain("P1-1");
+    expect(openText).toContain("snapshot write already planned in Task 2");
+    expect(openText).toContain("Missing round fallback");
+  });
+
+  it("design-review possible CRITICAL check with design-spike.md evidence renders rejected reason in open artifact", () => {
+    writeStatusRows([{ type: "workflow-started", workflow: "design", at: "2026-12-16T11:00:00Z" }]);
+    const reportRel = `${LOG_DIR}/design-review-1.md`;
+    const spikeRel = `${LOG_DIR}/design-spike.md`;
+    write(spikeRel, "# Design Spike\n\nConfirmed API supports optional location.\n");
+    write(
+      reportRel,
+      [
+        "Verdict: CONCERNS",
+        "Spike: true",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Design Review",
+        "",
+        "## Prior Art Search",
+        "Checked.",
+        "## Stack Feasibility",
+        "Feasible.",
+        "## Library / API Evaluation",
+        "Checked.",
+        "## Integration Risk",
+        "Low.",
+        "## PoC Approach",
+        "Spike run.",
+        "## Unknowns & Blockers",
+        "None.",
+        "## Verdict Reasoning",
+        "One possible critical item.",
+        "## CRITICAL",
+        "",
+        "- **Optional location:** Snapshot reader may reject empty location. **Confidence:** possible",
+        "",
+        "## OPTIONAL",
+        "None.",
+        "## OUT OF SCOPE",
+        "None.",
+      ].join("\n"),
+    );
+
+    const finishRes = bkit(
+      "steps",
+      "finish",
+      `--file=${STATUS}`,
+      "--workflow=design",
+      "--step=design-review",
+      "--attempt=1",
+      "--agent=bkit-design-review-1",
+      `--artifact=${reportRel}`,
+      "--commit=none",
+    );
+    expect(finishRes.status, finishRes.stderr).toBe(0);
+    const snap = (finishRes.json?.row as Record<string, unknown>)?.reviewFindings as Array<{
+      id: string;
+      key: string;
+    }>;
+    expect(snap).toHaveLength(1);
+
+    const checkRes = bkit(
+      "review",
+      "check",
+      `--file=${STATUS}`,
+      "--workflow=design",
+      "--step=design-review",
+      "--round=1",
+      "--attempt=1",
+      `--id=${snap[0]!.id}`,
+      `--key=${snap[0]!.key}`,
+      "--result=rejected",
+      "--basis=ran",
+      "--why=spike proved snapshot reader accepts omitted location",
+      `--evidence-file=${spikeRel}`,
+    );
+    expect(checkRes.status, checkRes.stderr).toBe(0);
+
+    const openArtifact = `${LOG_DIR}/design-review-open.md`;
+    const openRes = bkit(
+      "review",
+      "open",
+      `--file=${STATUS}`,
+      "--workflow=design",
+      "--step=design-review",
+      `--artifact=${openArtifact}`,
+    );
+    expect(openRes.status, openRes.stderr).toBe(0);
+
+    const openText = fs.readFileSync(path.join(cwd, openArtifact), "utf-8");
+    expect(openText).toContain("## Rejected Findings");
+    expect(openText).toContain("D1-1");
+    expect(openText).toContain("spike proved snapshot reader accepts omitted location");
+    expect(openText).not.toContain("``");
+  });
 });

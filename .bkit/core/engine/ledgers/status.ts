@@ -292,10 +292,12 @@ export type Step = {
   reproduced?: string;
   /** Where a debug-run-tests verdict came from: `local` (a gate ran) or `ci` (selected CI evidence). */
   source?: string;
-  /** Challenge round number on `build-challenge` rows. */
+  /** Review round number on `build-challenge`, `plan-review` and `design-review` rows. */
   round?: number;
   /** Snapshot of merged findings recorded on `build-challenge` rows. */
   challengeFindings?: unknown;
+  /** Snapshot of merged findings recorded on `plan-review` and `design-review` rows. */
+  reviewFindings?: unknown;
 };
 
 export interface LocalEvidenceRef {
@@ -455,10 +457,10 @@ export type StatusEvent =
   | ({ type: "finding-check"; workflow: string; at: string } & Record<string, unknown>);
 
 // Identity for de-dup under union merge. `step-done` is unique per
-// (workflow, step, parentSha, at); workflow-level events per (type, workflow, at).
+// (workflow, step, parentSha, at, attempt); workflow-level events per (type, workflow, at).
 function identity(e: StatusEvent): string {
   if (e.type === "step-done")
-    return `S\u0000${e.workflow}\u0000${e.step}\u0000${e.parentSha}\u0000${e.at}${e.ciGeneration === undefined ? "" : `\u0000${e.status}\u0000${e.ciGeneration}`}`;
+    return `S\u0000${e.workflow}\u0000${e.step}\u0000${e.parentSha}\u0000${e.at}${e.attempt === undefined ? "" : `\u0000A${e.attempt}`}${e.ciGeneration === undefined ? "" : `\u0000${e.status}\u0000${e.ciGeneration}`}`;
   if (e.type === "workflow-meta" && e.ciSelection !== undefined)
     return `M\u0000${e.workflow}\u0000${e.at}\u0000${e.ciGeneration}\u0000${JSON.stringify(e.ciSelection)}`;
   return `W\u0000${e.type}\u0000${e.workflow}\u0000${e.at}`;

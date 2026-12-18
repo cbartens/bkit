@@ -1,0 +1,12 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+
+DONE — TASK 1: Add plan and design section-item parsing, merging, OPTIONAL snapshot support, caller widening, and section verdict flooring to review-findings.ts and challenge.ts — implemented parseSectionFindings, mergeSectionFindings, OPTIONAL SnapshotFinding/snapshotFindings/assignFindingIds/findingGoal/deriveFindingStatuses support, criticalFloor in reviewVerdict, and widened challenge.ts callers; review-findings.test.ts (27/27), challenge.test.ts (95/95), and pnpm typecheck pass (.bkit/core/engine/commands/workflow/review-findings.ts, .bkit/core/engine/commands/workflow/challenge.ts)
+DONE — TASK 2: Wire bkit steps finish for plan-review and design-review to validate item shape, type Step.reviewFindings, write snapshots, and sync cli.md — typed Step.reviewFindings, added attempt to step-done dedup identity for same-second --commit=none attempts, validated section findings in bodyProblem and alongside unfinishedBody reask, recorded reviewFindings/round/unmarkedConfidence in steps finish, synced cli.md; steps.test.ts (311/311), ledgers/status.test.ts (39/39), and cli-doc.test.ts pass (.bkit/core/engine/ledgers/status.ts, .bkit/core/engine/commands/workflow/steps.ts, .bkit/core/.bkit/cli.md)
+DONE — TASK 3: Extend bkit review open and bkit review check for plan/design snapshots, rejected/unsettled rendering, no code diff outside build-challenge, and cli.md sync — updated latestStepSnapshot/foldedStepSnapshot/reviewCommand with round-to-attempt fallback, used latestStepSnapshot outside build-challenge, gated round-2 git diff to build-challenge, rendered optional locations, unsettled tags, and Rejected Findings, emitted needsValidation/rejected, synced cli.md; review.test.ts (25/25), review.integration.test.ts (7/7), and cli-doc.test.ts pass (.bkit/core/engine/commands/workflow/review.ts, .bkit/core/.bkit/cli.md)
+DONE — TASK 4: Wire the reviewVerdict floor into all plan-review and design-review verdict readers (summary-findings.ts, summary.ts, status.ts) — added reviewRowAssessment in summary-findings.ts, wired plan-review/design-review flooring into buildSummary main loop and Steps/Assessment History tables, wired cwd/budget/stale-check reviewVerdict flooring into status.ts route; summary.test.ts, status.test.ts (135/135), oxlint, prettier, and pnpm typecheck pass (.bkit/core/engine/commands/workflow/summary-findings.ts, .bkit/core/engine/commands/workflow/summary.ts, .bkit/core/engine/commands/workflow/status.ts)

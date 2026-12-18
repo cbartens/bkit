@@ -9,7 +9,7 @@ import { parsePlanBlocks } from "./plan-blocks.js";
 import { SETTLE_POINTS } from "../../shared/settings.js";
 import { managerUnstickEpisodes } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
-import { challengeResolution, challengeRowVerdict, taskVerified, } from "./summary-findings.js";
+import { challengeResolution, challengeRowVerdict, reviewRowAssessment, taskVerified, } from "./summary-findings.js";
 import { RED_STEP, redTestsOf, TAKEOVER_STEP } from "./tests.js";
 /** What a taken-over test's red state proves, in the summary's words. */
 const handedWords = (state) => {
@@ -532,7 +532,22 @@ export function buildSummary(input) {
                 continue;
             }
         }
-        if (row.verdict !== "FAIL" && row.verdict !== "CONCERNS")
+        const isSectionReview = ((workflow === "plan" && g.step === "plan-review") ||
+            (workflow === "design" && g.step === "design-review")) &&
+            row.reviewFindings !== undefined;
+        const sectionAssessment = isSectionReview
+            ? reviewRowAssessment(input, row, workflow, g.step)
+            : undefined;
+        const effectiveVerdict = sectionAssessment?.effectiveVerdict ?? str(row.verdict);
+        if (sectionAssessment !== undefined &&
+            (sectionAssessment.missingReport || sectionAssessment.uncheckedNeedsValidation > 0)) {
+            if (effectiveVerdict === "FAIL")
+                fails.push(`${g.label} FAIL`);
+            else
+                concerns.push(`${g.label} CONCERNS`);
+            continue;
+        }
+        if (effectiveVerdict !== "FAIL" && effectiveVerdict !== "CONCERNS")
             continue;
         if (g.step === "debug-failure-reproduce" && notReproduced)
             continue;
@@ -547,10 +562,10 @@ export function buildSummary(input) {
         const spike = workflow === "design" && g.step === "design-spike";
         const answers = spike
             ? ["design-apply-review"]
-            : review || row.verdict === "FAIL"
+            : review || effectiveVerdict === "FAIL"
                 ? (RESOLVED_BY[`${workflow}/${g.step}`] ?? [])
                 : [];
-        const runAnswers = row.verdict === "FAIL" ? (RESOLVED_BY_RUN[`${workflow}/${g.step}`] ?? []) : [];
+        const runAnswers = effectiveVerdict === "FAIL" ? (RESOLVED_BY_RUN[`${workflow}/${g.step}`] ?? []) : [];
         const sub = taskGroupOf(row);
         const needsScope = SAME_SCOPE.has(`${workflow}/${g.step}`);
         const fixScope = needsScope
@@ -582,13 +597,19 @@ export function buildSummary(input) {
                 continue;
             }
         }
-        if (answer !== undefined && !spike && answer.row.verdict === "CONCERNS")
-            reassessed.push(`${g.label} ${String(row.verdict)}, remaining findings assessed by ${String(answer.row.step)}`);
+        if (answer !== undefined &&
+            sectionAssessment !== undefined &&
+            sectionAssessment.unsettledCritical > 0) {
+            concerns.push(`${g.step}: ${sectionAssessment.unsettledCritical} unsettled CRITICAL finding(s) remain for owner review`);
+            reassessed.push(`${g.label} ${effectiveVerdict}, unsettled CRITICAL finding(s) addressed by ${String(answer.row.step)} for owner review`);
+        }
+        else if (answer !== undefined && !spike && answer.row.verdict === "CONCERNS")
+            reassessed.push(`${g.label} ${effectiveVerdict}, remaining findings assessed by ${String(answer.row.step)}`);
         else if (answer !== undefined && !spike && DIAGNOSE.has(`${workflow}/${g.step}`))
             concerns.push(`${g.label} FAIL, tests passed since (${String(answer.row.step)})`);
         else if (answer !== undefined && !spike)
             resolved.set(g.key, String(answer.row.step));
-        else if (row.verdict === "FAIL") {
+        else if (effectiveVerdict === "FAIL") {
             const rule = RESOLVED_BY_RERUN[`${workflow}/${g.step}`];
             const pause = rule === undefined ? undefined : gateRerunPause(input.rows, groups, index, sub, rule, read);
             if (rule !== undefined && pause !== undefined)
@@ -763,7 +784,11 @@ export function buildSummary(input) {
             .join(", ");
         const displayVerdict = workflow === "build" && g.step === "build-challenge"
             ? challengeRowVerdict(input, row, tasks)
-            : (str(row.verdict) ?? "-");
+            : ((workflow === "plan" && g.step === "plan-review") ||
+                (workflow === "design" && g.step === "design-review")) &&
+                row.reviewFindings !== undefined
+                ? reviewRowAssessment(input, row, workflow, g.step).effectiveVerdict
+                : (str(row.verdict) ?? "-");
         out.push(`| ${g.label} | ${displayVerdict} | ${typeof row.failures === "number" ? row.failures : "-"} | ${g.rows.length} | ${artifact || "-"} |`);
     }
     out.push("", "## Resolved Findings", "");
@@ -780,7 +805,11 @@ export function buildSummary(input) {
         .sort((a, b) => a.index - b.index)) {
         const displayVerdict = workflow === "build" && g.step === "build-challenge"
             ? challengeRowVerdict(input, row, tasks)
-            : (str(row.verdict) ?? "-");
+            : ((workflow === "plan" && g.step === "plan-review") ||
+                (workflow === "design" && g.step === "design-review")) &&
+                row.reviewFindings !== undefined
+                ? reviewRowAssessment(input, row, workflow, g.step).effectiveVerdict
+                : (str(row.verdict) ?? "-");
         out.push(`| ${g.label} | ${displayVerdict} | ${String(row.attempt ?? "-")} | ${artifactsOf(row)
             .map((a) => `\`${a}\``)
             .join(", ") || "-"} |`);

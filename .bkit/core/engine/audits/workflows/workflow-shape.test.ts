@@ -2267,7 +2267,7 @@ describe("plan", () => {
       expect(step).toContain("second exit 1");
       expect(step).not.toContain("every `kind`");
     }
-    expect(update).toContain("**If** exit 0 → sub-step 5.");
+    expect(update).toContain("**If** exit 0 → sub-step 6.");
     expect(close).toContain("**If** exit 0 → the next bullet.");
   });
 });
@@ -4256,6 +4256,42 @@ describe("build challenge shared findings workflow shape", () => {
       expect(setValidatedIdx, label).toBeGreaterThan(checkHarmIdx);
     }
   });
+
+  it("bkit-build Step 11 review check single-quotes FINDING_KEY, CHECK_WHY and CHECK_RUN to prevent shell expansion", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const step11 = stepBody(body, /Step 11 — Build Challenge/);
+      const reviewCheck = commandLines(step11, "review check");
+      expect(reviewCheck.length, `${label}: Step 11 needs review check`).toBeGreaterThanOrEqual(1);
+      for (const line of reviewCheck) {
+        expect(line, label).toContain("--key='{FINDING_KEY}'");
+        expect(line, label).toContain("--why='{CHECK_WHY}'");
+        expect(line, label).toContain("--run='{CHECK_RUN}'");
+        expect(line, label).not.toContain('--key="{FINDING_KEY}"');
+        expect(line, label).not.toContain('--why="{CHECK_WHY}"');
+        expect(line, label).not.toContain('--run="{CHECK_RUN}"');
+      }
+    }
+  });
+
+  it("build review check command single-quotes FINDING_KEY, CHECK_WHY, CHECK_RUN and EVIDENCE_FILE to prevent shell expansion", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const reviewCheck = commandLines(stepBody(body, /Step 11 — Build Challenge/), "review check");
+      expect(reviewCheck.length, `${label}: Step 11 needs review check`).toBeGreaterThanOrEqual(1);
+      for (const line of reviewCheck) {
+        for (const [flag, name] of [
+          ["key", "FINDING_KEY"],
+          ["why", "CHECK_WHY"],
+          ["run", "CHECK_RUN"],
+          ["evidence-file", "EVIDENCE_FILE"],
+        ] as const) {
+          expect(line, `${label}: ${flag}`).toContain(`--${flag}='{${name}}'`);
+          expect(line, `${label}: ${flag}`).not.toContain(`--${flag}="{${name}}"`);
+        }
+      }
+    }
+  });
 });
 
 describe("verify and challenge Fixable rules", () => {
@@ -4815,5 +4851,404 @@ describe("challenge round 2 prompt invariants (group 4)", () => {
     const failLine = step11.split("\n").find((l) => /^\s*-\s+`FAIL`\s*=/.test(l));
     expect(failLine, "Step 11 FAIL verdict line").toBeDefined();
     expect(failLine).toContain("BLOCKED");
+  });
+});
+
+describe("plan and design shared findings prompts and workflows", () => {
+  const PLAN_REVIEW_PROMPTS = [
+    "bkit-plan-review-1",
+    "bkit-plan-review-2",
+    "bkit-plan-scope-check",
+  ] as const;
+  const DESIGN_REVIEW_PROMPTS = ["bkit-design-review-1", "bkit-design-review-2"] as const;
+  const LETTER_REPLY_CLAUSE =
+    "A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.";
+
+  const processStepMatching = (content: string, pattern: RegExp): string => {
+    const processStart = content.indexOf("**Process:**");
+    if (processStart < 0) return "";
+    const afterProcess = content.slice(processStart);
+    const outputStart = afterProcess.indexOf("**Output format:**");
+    const processBody = outputStart < 0 ? afterProcess : afterProcess.slice(0, outputStart);
+    const blocks = processBody.split(/(?=^\d+\.\s)/m);
+    return blocks.find((block) => pattern.test(block)) ?? "";
+  };
+
+  const agentReadLines = (text: string, agent: string): string[] => {
+    const lines = text.split("\n");
+    const marker = `Invoke \`@${agent}\``;
+    return lines.flatMap((line, i) =>
+      line.includes(marker)
+        ? [lines.slice(i, i + 4).find((x) => x.trim().startsWith("Read:")) ?? ""]
+        : [],
+    );
+  };
+
+  const nextIndexMatching = (
+    lines: readonly string[],
+    afterIndex: number,
+    predicate: (line: string) => boolean,
+  ): number => lines.findIndex((line, idx) => idx > afterIndex && predicate(line));
+
+  it("plan and design review prompts declare shared confidence, evidence, and list-item shape without adding Failures to design review", () => {
+    for (const name of [...PLAN_REVIEW_PROMPTS, ...DESIGN_REVIEW_PROMPTS]) {
+      const text = readCorePrompt(name);
+      const outputStart = text.indexOf("**Output format:**");
+      expect(outputStart, `${name}: missing Output format`).toBeGreaterThan(-1);
+      const outputFormat = text.slice(outputStart);
+
+      expect(text, `${name}: missing **Location:**`).toContain("**Location:**");
+      expect(text, `${name}: missing **Confidence:**`).toContain("**Confidence:**");
+      expect(text, `${name}: missing **Evidence:**`).toContain("**Evidence:**");
+      expect(text, `${name}: missing proven confidence`).toMatch(/\bproven\b/);
+      expect(text, `${name}: missing likely confidence`).toMatch(/\blikely\b/);
+      expect(text, `${name}: missing possible confidence`).toMatch(/\bpossible\b/);
+      expect(text, `${name}: missing security exploit-payload guard`).toMatch(/exploit payload/i);
+      expect(text, `${name}: must forbid writing a status field`).toMatch(
+        /(?:write|emit|add) no status|no status field/i,
+      );
+      expect(text, `${name}: missing top-level list-item shape`).toMatch(/top-level `-` item/i);
+      expect(text, `${name}: must forbid ### headings inside items`).toMatch(/`###`/);
+
+      expect(outputFormat, `${name}: Output format must preserve None`).toContain("`None`");
+      expect(outputFormat, `${name}: Output format must include **Location:**`).toContain(
+        "**Location:**",
+      );
+      expect(outputFormat, `${name}: Output format must include **Confidence:**`).toContain(
+        "**Confidence:**",
+      );
+      expect(outputFormat, `${name}: Output format must include **Evidence:**`).toContain(
+        "**Evidence:**",
+      );
+    }
+
+    for (const name of PLAN_REVIEW_PROMPTS) {
+      const text = readCorePrompt(name);
+      expect(text, `${name}: plan review must declare **Prior:**`).toContain("**Prior:**");
+      expect(text, `${name}: plan review must scope Prior to round 2`).toMatch(/round 2/i);
+      expect(text, `${name}: plan review must keep Failures header`).toMatch(/^Failures:/m);
+      expect(text, `${name}: plan review must keep Failures count step`).toMatch(/Set `Failures`/);
+    }
+
+    for (const name of DESIGN_REVIEW_PROMPTS) {
+      const text = readCorePrompt(name);
+      expect(text, `${name}: design review must omit **Prior:**`).not.toContain("**Prior:**");
+      expect(text, `${name}: design review must omit prior field`).not.toMatch(/`prior`/i);
+      expect(text, `${name}: design review must not add Failures header`).not.toMatch(
+        /^Failures:/m,
+      );
+      expect(text, `${name}: design review must not add Failures count rule`).not.toMatch(
+        /Set `Failures`/,
+      );
+    }
+  });
+
+  it("plan and design update prompts read the open-findings artifact, skip rejected items with reasons without Verdict FAIL, and surface unsettled CRITICAL items", () => {
+    const cases = [
+      {
+        name: "bkit-plan-update",
+        unsettledSection: "Open Questions & Assumptions",
+      },
+      {
+        name: "bkit-design-update",
+        unsettledSection: "Risks & Open Questions",
+      },
+    ] as const;
+
+    for (const { name, unsettledSection } of cases) {
+      const text = readCorePrompt(name);
+      expect(text, `${name}: must reference bkit review open artifact`).toMatch(
+        /review open|review-open\.md/i,
+      );
+      expect(text, `${name}: must skip rejected findings and record their reasons`).toMatch(
+        /rejected[^\n]*(?:skip|reason)|skip[^\n]*rejected/i,
+      );
+      expect(text, `${name}: must surface unsettled CRITICAL items`).toMatch(/unsettled/i);
+      expect(text, `${name}: must name ${unsettledSection}`).toContain(unsettledSection);
+
+      const applyCriticalStep = processStepMatching(text, /Apply every `CRITICAL` item/i);
+      expect(applyCriticalStep, `${name}: missing Apply CRITICAL step`).not.toBe("");
+      expect(
+        applyCriticalStep,
+        `${name}: Apply CRITICAL step must account for rejected items`,
+      ).toMatch(/rejected/i);
+
+      const verdictStep = processStepMatching(text, /Set `Verdict` in \*\*Create\*\*/);
+      expect(verdictStep, `${name}: missing Set Verdict step`).not.toBe("");
+      expect(
+        verdictStep,
+        `${name}: Set Verdict step must exempt logged rejected CRITICAL items from FAIL`,
+      ).toMatch(/rejected/i);
+    }
+  });
+
+  it("bkit-plan.md binds RUNTIME_HEADLESS in Step 2, carries round-1 open findings into round 2, bypasses checks on round-2 FAIL, and runs resume-safe validation in Step 6", () => {
+    const source = workflow("plan");
+
+    const step2 = stepBody(source, /Step 2 — Worktree Setup/);
+    const runtimeAssertLines = commandLines(step2, "runtime assert");
+    expect(runtimeAssertLines, "Step 2 needs runtime assert").toHaveLength(1);
+    expect(runtimeAssertLines[0], "Step 2 runtime assert must not silence stdout").not.toContain(
+      ">/dev/null",
+    );
+    expect(step2, "Step 2 must hold runtimeHeadless as RUNTIME_HEADLESS").toMatch(
+      /`runtimeHeadless` as `RUNTIME_HEADLESS`/,
+    );
+
+    const step5 = stepBody(source, /Step 5 — Review Plan/);
+    const step5Open = commandLines(step5, "review open");
+    expect(step5Open, "Step 5 needs review open for round 2").toHaveLength(1);
+    expect(step5Open[0]).toContain("--step=plan-review");
+    expect(step5Open[0]).toContain("--round=1");
+    expect(step5Open[0]).toContain('--file="{STATUS}"');
+    expect(step5Open[0]).toContain(
+      '--artifact="docs/plans/{YYYYMM}/logs/{FID}/plan-review-open.md"',
+    );
+    expect(agentsReading(step5, "plan-review-open.md")).toEqual([
+      "bkit-plan-review-1",
+      "bkit-plan-review-2",
+      "bkit-plan-scope-check",
+    ]);
+    expect(commandLines(step5, "steps finish")).toHaveLength(1);
+    expect(commandLines(step5, "review check")).toEqual([]);
+    expect(step5).toMatch(/`REVIEW_VERDICT` = FAIL \*\*and\*\* `REVIEW_REDESIGN` = true/);
+    expect(step5).toMatch(/`REVIEW_VERDICT` = FAIL \*\*and\*\* `REVIEW_ROUND` = 2/);
+
+    const step6 = stepBody(source, /Step 6 — Apply Review/);
+    const deriveIdx = step6.indexOf("counters derive");
+    const updateIdx = step6.indexOf("Invoke `@bkit-plan-update`");
+    expect(deriveIdx, "Step 6 needs counters derive").toBeGreaterThan(-1);
+    expect(updateIdx, "Step 6 needs @bkit-plan-update").toBeGreaterThan(deriveIdx);
+
+    const validationBlock = step6.slice(deriveIdx, updateIdx);
+    const step6Open = commandLines(validationBlock, "review open");
+    expect(
+      step6Open.length,
+      "Step 6 needs initial and refresh review open calls",
+    ).toBeGreaterThanOrEqual(2);
+    for (const line of step6Open) {
+      expect(line).toContain("--step=plan-review");
+      expect(line).toContain("--round={APPLY_ROUND}");
+      expect(line).toContain('--file="{STATUS}"');
+      expect(line).toContain('--artifact="docs/plans/{YYYYMM}/logs/{FID}/plan-review-open.md"');
+    }
+
+    const step6Check = commandLines(validationBlock, "review check");
+    expect(step6Check.length, "Step 6 needs review check").toBeGreaterThanOrEqual(1);
+    expect(step6Check[0]).toContain("--step=plan-review");
+    expect(step6Check[0]).toContain("--round={APPLY_ROUND}");
+    expect(step6Check[0]).toContain("--attempt={APPLY_ROUND}");
+
+    expect(validationBlock).toContain("needsValidation");
+    expect(validationBlock).toContain("bkit:test:file");
+    expect(validationBlock).toMatch(/exit 81|lock/i);
+    expect(validationBlock).toContain("unsettled");
+    expect(validationBlock).toContain("RUNTIME_HEADLESS");
+    expect(validationBlock).toContain("Recommended:");
+    expect(validationBlock).toContain("Default if unanswered:");
+    expect(validationBlock).toContain(LETTER_REPLY_CLAUSE);
+    expect(validationBlock).toContain("--type=owner-pause");
+    expect(validationBlock).toContain("--field=reason=decision");
+    expect(validationBlock).toContain("--type=owner-answer");
+
+    const updateReads = agentReadLines(step6, "bkit-plan-update");
+    expect(updateReads, "Step 6 needs both apply-round @bkit-plan-update launches").toHaveLength(2);
+    for (const readLine of updateReads) {
+      expect(readLine).toContain("plan-review-open.md");
+    }
+
+    const step7 = stepBody(source, /Step 7 — Summary/);
+    expect(commandLines(step7, "status route").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("bkit-design.md binds RUNTIME_HEADLESS in Step 2 and Step 8 records committed design-spike.md checks before validating remaining possible CRITICAL findings", () => {
+    const source = workflow("design");
+
+    const step2 = stepBody(source, /Step 2 — Worktree Setup/);
+    const runtimeAssertLines = commandLines(step2, "runtime assert");
+    expect(runtimeAssertLines, "Step 2 needs runtime assert").toHaveLength(1);
+    expect(runtimeAssertLines[0], "Step 2 runtime assert must not silence stdout").not.toContain(
+      ">/dev/null",
+    );
+    expect(step2, "Step 2 must hold runtimeHeadless as RUNTIME_HEADLESS").toMatch(
+      /`runtimeHeadless` as `RUNTIME_HEADLESS`/,
+    );
+
+    const step7 = stepBody(source, /Step 7 — Spike/);
+    const step7Finish = commandLines(step7, "steps finish");
+    expect(step7Finish).toHaveLength(1);
+    expect(step7Finish[0]).toContain("--step=design-spike");
+    expect(step7Finish[0]).toContain("design-spike.md");
+    expect(commandLines(step7, "review check")).toEqual([]);
+
+    const step8 = stepBody(source, /Step 8 — Apply Review/);
+    const updateIdx = step8.indexOf("Invoke `@bkit-design-update`");
+    expect(updateIdx, "Step 8 needs @bkit-design-update").toBeGreaterThan(-1);
+
+    const validationBlock = step8.slice(0, updateIdx);
+    const step8Open = commandLines(validationBlock, "review open");
+    expect(
+      step8Open.length,
+      "Step 8 needs initial and refresh review open calls",
+    ).toBeGreaterThanOrEqual(2);
+    for (const line of step8Open) {
+      expect(line).toContain("--step=design-review");
+      expect(line).toContain("--round=1");
+      expect(line).toContain('--file="{STATUS}"');
+      expect(line).toContain('--artifact="docs/plans/{YYYYMM}/logs/{FID}/design-review-open.md"');
+    }
+
+    const step8Check = commandLines(validationBlock, "review check");
+    expect(
+      step8Check.length,
+      "Step 8 needs spike and remaining review check calls",
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      validationBlock,
+      "Step 8 sets EVIDENCE_FILE to the committed design-spike.md path",
+    ).toContain("`EVIDENCE_FILE` = `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md`");
+    const spikeCheckIdx = step8Check.findIndex((line) =>
+      line.includes("--evidence-file='{EVIDENCE_FILE}'"),
+    );
+    expect(spikeCheckIdx, "Step 8 needs spike review check with EVIDENCE_FILE").toBeGreaterThan(-1);
+    expect(
+      step8Check[spikeCheckIdx],
+      "the spike check must not carry a literal design-spike.md path",
+    ).not.toContain("design-spike.md");
+    const remainingCheckIdx = nextIndexMatching(step8Check, spikeCheckIdx, (line) =>
+      line.includes("--step=design-review"),
+    );
+    expect(
+      remainingCheckIdx,
+      "Step 8 needs remaining review check after spike check",
+    ).toBeGreaterThan(spikeCheckIdx);
+    for (const line of step8Check) {
+      expect(line).toContain("--step=design-review");
+      expect(line).toContain("--round=1");
+      expect(line).toContain("--attempt=1");
+    }
+
+    expect(validationBlock).toContain("needsValidation");
+    expect(validationBlock).toContain("bkit:test:file");
+    expect(validationBlock).toMatch(/exit 81|lock/i);
+    expect(validationBlock).toContain("unsettled");
+    expect(validationBlock).toContain("RUNTIME_HEADLESS");
+    expect(validationBlock).toContain("Recommended:");
+    expect(validationBlock).toContain("Default if unanswered:");
+    expect(validationBlock).toContain(LETTER_REPLY_CLAUSE);
+    expect(validationBlock).toContain("--type=owner-pause");
+    expect(validationBlock).toContain("--field=reason=decision");
+    expect(validationBlock).toContain("--type=owner-answer");
+
+    expect(agentsReading(step8, "design-review-open.md")).toContain("bkit-design-update");
+  });
+
+  it("bkit-plan.md and bkit-design.md render plan and design review open and check flows across all five hosts", () => {
+    const renderAllHosts = (phase: "plan" | "design") => {
+      const source = workflow(phase);
+      const skill = `bkit-${phase}`;
+      return (["github", "linear", "jira", "none"] as const).flatMap((tracker) => {
+        const resolved = substituteWorkflow(source, tracker);
+        expect(resolved.orphans, `${phase}/${tracker}`).toEqual([]);
+        return [
+          { host: "claude", body: resolved.output },
+          { host: "cursor", body: applyT2(applyT1(resolved.output)) },
+          { host: "codex", body: applyCodexSkill(source, skill, tracker) },
+          { host: "antigravity", body: applyAntigravitySkill(resolved.output, skill) },
+          { host: "opencode", body: applyOpencodeCommand(resolved.output) },
+        ].map(({ host, body }) => ({ label: `${phase}/${tracker}/${host}`, body }));
+      });
+    };
+
+    const planRenders = renderAllHosts("plan");
+    expect(planRenders).toHaveLength(4 * 5);
+    for (const { label, body } of planRenders) {
+      const step5 = stepBody(body, /Step 5 — Review Plan/);
+      const step6 = stepBody(body, /Step 6 — Apply Review/);
+      const step5Open = commandLines(step5, "review open");
+      expect(step5Open, `${label}: Step 5 review open`).toHaveLength(1);
+      expect(step5Open[0], label).toContain("--step=plan-review");
+      expect(step5Open[0], label).toContain("plan-review-open.md");
+
+      const step6Open = commandLines(step6, "review open");
+      expect(step6Open.length, `${label}: Step 6 review open`).toBeGreaterThanOrEqual(2);
+      for (const line of step6Open) {
+        expect(line, label).toContain("--step=plan-review");
+        expect(line, label).toContain("plan-review-open.md");
+      }
+      const step6Check = commandLines(step6, "review check");
+      expect(step6Check.length, `${label}: Step 6 review check`).toBeGreaterThanOrEqual(1);
+      expect(step6Check[0], label).toContain("--step=plan-review");
+    }
+
+    const designRenders = renderAllHosts("design");
+    expect(designRenders).toHaveLength(4 * 5);
+    for (const { label, body } of designRenders) {
+      const step8 = stepBody(body, /Step 8 — Apply Review/);
+      const step8Open = commandLines(step8, "review open");
+      expect(step8Open.length, `${label}: Step 8 review open`).toBeGreaterThanOrEqual(2);
+      for (const line of step8Open) {
+        expect(line, label).toContain("--step=design-review");
+        expect(line, label).toContain("design-review-open.md");
+      }
+      const step8Check = commandLines(step8, "review check");
+      expect(step8Check.length, `${label}: Step 8 review check`).toBeGreaterThanOrEqual(2);
+      expect(
+        step8Check.some((line) => line.includes("--evidence-file='{EVIDENCE_FILE}'")),
+        `${label}: Step 8 spike review check`,
+      ).toBe(true);
+      expect(step8, `${label}: Step 8 sets EVIDENCE_FILE to design-spike.md`).toContain(
+        "`EVIDENCE_FILE` = `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md`",
+      );
+    }
+  });
+
+  it("plan and design review check commands single-quote FINDING_KEY, CHECK_WHY, and CHECK_RUN to prevent shell expansion", () => {
+    const planChecks = commandLines(
+      stepBody(workflow("plan"), /Step 6 — Apply Review/),
+      "review check",
+    );
+    expect(planChecks.length, "plan Step 6 needs review check").toBeGreaterThanOrEqual(1);
+    for (const line of planChecks) {
+      expect(line).toContain("--key='{FINDING_KEY}'");
+      expect(line).toContain("--why='{CHECK_WHY}'");
+      expect(line).toContain("--run='{CHECK_RUN}'");
+      expect(line).not.toContain('--key="{FINDING_KEY}"');
+      expect(line).not.toContain('--why="{CHECK_WHY}"');
+      expect(line).not.toContain('--run="{CHECK_RUN}"');
+    }
+
+    const designChecks = commandLines(
+      stepBody(workflow("design"), /Step 8 — Apply Review/),
+      "review check",
+    );
+    expect(
+      designChecks.length,
+      "design Step 8 needs spike and remaining review check",
+    ).toBeGreaterThanOrEqual(2);
+    for (const line of designChecks) {
+      expect(line).toContain("--key='{FINDING_KEY}'");
+      expect(line).toContain("--why='{CHECK_WHY}'");
+      expect(line).toContain("--run='{CHECK_RUN}'");
+      expect(line).not.toContain('--key="{FINDING_KEY}"');
+      expect(line).not.toContain('--why="{CHECK_WHY}"');
+      expect(line).not.toContain('--run="{CHECK_RUN}"');
+    }
+  });
+
+  it("plan and design review check commands single-quote EVIDENCE_FILE so a dollar sign in a file name is not expanded", () => {
+    for (const [name, heading] of [
+      ["plan", /Step 6 — Apply Review/],
+      ["design", /Step 8 — Apply Review/],
+    ] as const) {
+      const lines = commandLines(stepBody(workflow(name), heading), "review check");
+      expect(lines.length, `${name}: review check`).toBeGreaterThanOrEqual(1);
+      const withEvidence = lines.filter((line) => line.includes("--evidence-file="));
+      expect(withEvidence.length, `${name}: --evidence-file`).toBeGreaterThanOrEqual(1);
+      for (const line of withEvidence) {
+        expect(line, name).toContain("--evidence-file='{EVIDENCE_FILE}'");
+        expect(line, name).not.toContain('--evidence-file="{EVIDENCE_FILE}"');
+      }
+    }
   });
 });

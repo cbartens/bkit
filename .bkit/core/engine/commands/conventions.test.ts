@@ -194,6 +194,8 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "junit.ts"),
   // Per-host compaction state lookup and once-per-chat advice helper, read by `steps` and `run-facts`.
   path.join("commands", "workflow", "compaction-advice.ts"),
+  // The credential, URL-password and local-path scrubber, read by `workflows`, `review` and `steps`.
+  path.join("commands", "workflow", "scrub-secrets.ts"),
   // The pinned-checksum check behind `ci pins`.
   path.join("commands", "ci", "pins.ts"),
   // Committed-tree gate receipts used by `ci push-gate`.

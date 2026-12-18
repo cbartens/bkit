@@ -1,17 +1,27 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { CommandError, git } from "../lib.js";
 import { ANY_SPAN, nextFence, parsePlanBlocks, TASK_HEAD, } from "./plan-blocks.js";
 /** Exit code: a report is not in task-block form or carries an invalid field value. */
 export const EXIT_OLD_FORMAT = 22;
 export const SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+export const REVIEW_SEVERITY_ORDER = [
+    "CRITICAL",
+    "HIGH",
+    "MEDIUM",
+    "LOW",
+    "OPTIONAL",
+];
 const GOAL_MARKS = ["in", "out", "unnamed-attacker"];
 export const CONFIDENCE_ORDER = ["proven", "likely", "possible"];
 /** A finding block's meta fields on a meta line or heading line. */
 const META = /\*\*(Severity|Class|Fixable|Location|Round|Goal|Confidence|Evidence|Prior):\*\*/g;
 const INLINE_FIELD = /\*\*(Confidence|Evidence|Prior):\*\*/g;
+const TITLE_INLINE_FIELD = /\*\*(Location|Confidence|Evidence|Prior):\*\*/g;
 const OWN_LINE_FIELD = /^\s*(?:[-*+]\s+)?\*\*(Confidence|Evidence|Prior):\*\*\s*(.*)$/;
+const OWN_LINE_SECTION_FIELD = /^\s*(?:[-*+]\s+)?\*\*(Location|Confidence|Evidence|Prior):\*\*\s*(.*)$/;
 /** Collapse whitespace in a finding title so minor spacing differences still share a key. */
 export const normalizedTitle = (title) => title.trim().replace(/\s+/g, " ");
 /** The key a finding and an earlier merged task share: location, severity and normalized title. */
@@ -73,19 +83,27 @@ export function normalizeEvidenceFile(raw, cwd) {
     const norm = path.posix.normalize(p).replace(/^\.\//, "");
     return norm === "." || norm === "" ? "" : norm;
 }
-/** Extract `**Field:** value` pairs from a single line using the given field regex. */
+/** A Markdown code span: a backtick run closed by the next run of the same length, so a backslash never escapes a backtick. */
+const MARKDOWN_CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+/** Replace Markdown inline code spans with equal-length spaces so field regexes ignore matches inside them while keeping offsets intact. */
+function maskInlineCode(line) {
+    return line.replace(MARKDOWN_CODE_SPAN, (match) => " ".repeat(match.length));
+}
+/** Extract `**Field:** value` pairs from a single line using the given field regex, ignoring matches inside inline code spans. */
 function extractInlineFields(line, pattern) {
     const out = new Map();
-    const hits = [...line.matchAll(pattern)];
+    const masked = maskInlineCode(line);
+    const hits = [...masked.matchAll(pattern)];
     hits.forEach((h, i) => {
         const value = line.slice(h.index + h[0].length, hits[i + 1]?.index);
         out.set(h[1], value.trim().replace(/[\s·]+$/, ""));
     });
     return out;
 }
-/** Strip inline `**Confidence:**` / `**Evidence:**` / `**Prior:**` suffix from a finding title. */
+/** Strip inline `**Location:**` / `**Confidence:**` / `**Evidence:**` / `**Prior:**` suffix from a finding title. */
 export function stripTitleFields(rawTitle) {
-    const hits = [...rawTitle.matchAll(INLINE_FIELD)];
+    const masked = maskInlineCode(rawTitle);
+    const hits = [...masked.matchAll(TITLE_INLINE_FIELD)];
     if (hits.length === 0)
         return { title: rawTitle.trim(), fields: new Map() };
     const firstIdx = hits[0].index;
@@ -93,7 +111,7 @@ export function stripTitleFields(rawTitle) {
         .slice(0, firstIdx)
         .trim()
         .replace(/[\s·]+$/, "");
-    const fields = extractInlineFields(rawTitle.slice(firstIdx), INLINE_FIELD);
+    const fields = extractInlineFields(rawTitle.slice(firstIdx), TITLE_INLINE_FIELD);
     return { title, fields };
 }
 /** The Severity / Class / Fixable / Location / Round / Goal / Confidence / Evidence / Prior values of a task block. */
@@ -126,14 +144,12 @@ export function metaFields(text) {
         }
         if (sawMeta)
             continue;
-        const hits = [...line.matchAll(META)];
-        if (hits.length === 0)
+        const allMeta = extractInlineFields(line, META);
+        if (allMeta.size === 0)
             continue;
         sawMeta = true;
-        hits.forEach((h, i) => {
-            const value = line.slice(h.index + h[0].length, hits[i + 1]?.index);
-            values.set(h[1], value.trim().replace(/[\s·]+$/, ""));
-        });
+        for (const [k, v] of allMeta)
+            values.set(k, v);
     }
     return values;
 }
@@ -319,12 +335,247 @@ export function parseFindings(text, source, cwd, warn) {
     }
     return parsed;
 }
+const stripTicks = (v) => v
+    .trim()
+    .replace(/^`+|`+$/g, "")
+    .trim();
+const stripOuterTicks = (v) => {
+    const t = v.trim();
+    const m = /^(`+)([\s\S]*?)\1$/.exec(t);
+    if (!m)
+        return t;
+    const ticks = m[1];
+    const inner = m[2];
+    return inner.includes(ticks) ? t : inner.trim();
+};
+const stripPriorPunct = (v) => v.replace(/[.,;)]+$/g, "");
+function normalizeSinglePath(rawPath, cwd, sortedRoots, sortedHomes) {
+    const posixRaw = rawPath.replace(/\\/g, "/");
+    if (path.isAbsolute(posixRaw)) {
+        const normAbs = path.posix.normalize(posixRaw);
+        const realAbs = realPathOrNearest(normAbs).replace(/\\/g, "/");
+        for (const r of sortedRoots) {
+            if (normAbs === r || realAbs === r)
+                return ".";
+            if (normAbs.startsWith(`${r}/`))
+                return normAbs.slice(r.length + 1);
+            if (realAbs.startsWith(`${r}/`))
+                return realAbs.slice(r.length + 1);
+        }
+        for (const h of sortedHomes) {
+            if (normAbs === h || realAbs === h)
+                return "~";
+            if (normAbs.startsWith(`${h}/`))
+                return `~/${normAbs.slice(h.length + 1)}`;
+            if (realAbs.startsWith(`${h}/`))
+                return `~/${realAbs.slice(h.length + 1)}`;
+        }
+        return normAbs;
+    }
+    const relCandidate = path.resolve(cwd, posixRaw);
+    const realTarget = realPathOrNearest(relCandidate).replace(/\\/g, "/");
+    for (const r of sortedRoots) {
+        if (realTarget === r)
+            return ".";
+        if (realTarget.startsWith(`${r}/`))
+            return realTarget.slice(r.length + 1);
+    }
+    const normRel = path.posix.normalize(posixRaw).replace(/^\.\//, "");
+    return normRel.replace(/^(?:\.\.\/)+/, "").replace(/^\.\.$/, "");
+}
+function normalizeSectionLocation(raw, cwd) {
+    const unwrapped = stripOuterTicks(raw);
+    if (unwrapped === "")
+        return "";
+    const roots = new Set();
+    for (const base of [checkoutRoot(cwd), cwd]) {
+        if (!base)
+            continue;
+        roots.add(base.replace(/\\/g, "/"));
+        roots.add(realPathOrNearest(base).replace(/\\/g, "/"));
+    }
+    const sortedRoots = [...roots].filter((r) => r.length > 1).sort((a, b) => b.length - a.length);
+    const homes = new Set();
+    const home = os.homedir();
+    if (home && home.length > 1) {
+        homes.add(home.replace(/\\/g, "/"));
+        homes.add(realPathOrNearest(home).replace(/\\/g, "/"));
+    }
+    const sortedHomes = [...homes].filter((h) => h.length > 1).sort((a, b) => b.length - a.length);
+    const lineMatch = /`?([^`\s]+?):(\d+)`?/.exec(unwrapped);
+    if (lineMatch && !URI_SCHEME.test(lineMatch[1])) {
+        const filePart = normalizeSinglePath(lineMatch[1], cwd, sortedRoots, sortedHomes);
+        return `${filePart}:${Number(lineMatch[2])}`;
+    }
+    if (!/\s/.test(unwrapped) && !URI_SCHEME.test(unwrapped)) {
+        const cleaned = unwrapped.replace(/^`+|`+$/g, "");
+        if (path.isAbsolute(cleaned) ||
+            cleaned.startsWith("./") ||
+            cleaned.startsWith("../") ||
+            cleaned.includes("/../") ||
+            cleaned === ".." ||
+            cleaned.includes("\\")) {
+            return normalizeSinglePath(cleaned, cwd, sortedRoots, sortedHomes);
+        }
+    }
+    let out = unwrapped;
+    for (const r of sortedRoots) {
+        out = out.split(`${r}/`).join("").split(r).join(".");
+    }
+    for (const h of sortedHomes) {
+        out = out.split(`${h}/`).join("~/").split(h).join("~");
+    }
+    return out.replace(/(?:\.\.[/\\])+/g, "");
+}
+/** Extract title from a section list item: bold lead plus next sentence, or first sentence without a bold lead. */
+function extractSectionTitle(raw) {
+    const trimmed = raw.trim();
+    const bold = /^\*\*((?:[^*]|\*(?!\*))+)\*\*[.!?]*\s*(.*)$/.exec(trimmed);
+    if (bold) {
+        const lead = bold[1].trim();
+        const rest = bold[2].trim();
+        if (!rest)
+            return normalizedTitle(lead);
+        const sentence = /^(.*?[.!?])(?:\s+|$)/.exec(rest);
+        const nextSentence = sentence ? sentence[1].trim() : rest;
+        return normalizedTitle(`${lead} ${nextSentence}`);
+    }
+    const sentence = /^(.*?[.!?])(?:\s+|$)/.exec(trimmed);
+    return normalizedTitle(sentence ? sentence[1] : trimmed);
+}
+/**
+ * Parse plan and design review findings from `## CRITICAL` and `## OPTIONAL` list items.
+ * Ignores `## OUT OF SCOPE`, allows `None` / empty sections as zero findings, refuses `###`
+ * headings or non-list top-level lines and out-of-set `**Confidence:**` values.
+ */
+export function parseSectionFindings(text, source, cwd, warn) {
+    const parsed = [];
+    for (const severity of ["CRITICAL", "OPTIONAL"]) {
+        const lines = sectionLines(text, `## ${severity}`);
+        const items = [];
+        for (const l of lines) {
+            if (!/^\s/.test(l.text)) {
+                if (NONE_LINE.test(l.text))
+                    continue;
+                if (!LIST_ITEM.test(l.text)) {
+                    throw new CommandError(EXIT_OLD_FORMAT, `${source}: line ${l.line}: expected a top-level list item under ## ${severity} (use list-item shape, not "${l.text.trim()}")`);
+                }
+                items.push({ line: l.line, firstLine: l.text, subLines: [] });
+            }
+            else {
+                const current = items.at(-1);
+                if (current) {
+                    current.subLines.push(l.text);
+                }
+                else if (!NONE_LINE.test(l.text.trim())) {
+                    throw new CommandError(EXIT_OLD_FORMAT, `${source}: line ${l.line}: expected a top-level list item under ## ${severity} (use list-item shape)`);
+                }
+            }
+        }
+        for (const item of items) {
+            const firstText = item.firstLine.replace(LIST_ITEM, "").trim();
+            const { title: strippedFirst, fields: firstLineFields } = stripTitleFields(firstText);
+            const subFields = new Map();
+            for (const sub of item.subLines) {
+                if (OWN_LINE_SECTION_FIELD.test(sub)) {
+                    const inline = extractInlineFields(sub, TITLE_INLINE_FIELD);
+                    for (const [k, v] of inline)
+                        subFields.set(k, v);
+                }
+            }
+            const rawLocation = subFields.get("Location") ?? firstLineFields.get("Location");
+            const rawConfidence = subFields.get("Confidence") ?? firstLineFields.get("Confidence");
+            const rawEvidence = subFields.get("Evidence") ?? firstLineFields.get("Evidence");
+            const rawPrior = subFields.get("Prior") ?? firstLineFields.get("Prior");
+            const locTrimmed = rawLocation?.trim() ?? "";
+            const location = locTrimmed !== "" ? normalizeSectionLocation(locTrimmed, cwd) : "";
+            const evidence = rawEvidence?.trim() ? rawEvidence.trim() : undefined;
+            const priorFirst = rawPrior?.trim().split(/\s/)[0] ?? "";
+            const priorCleaned = stripPriorPunct(stripTicks(stripPriorPunct(priorFirst)));
+            const prior = priorCleaned || undefined;
+            let confidence = "likely";
+            let confidenceMarked = false;
+            const cleanedConfidence = rawConfidence !== undefined ? stripTicks(rawConfidence) : "";
+            if (cleanedConfidence !== "") {
+                const norm = cleanedConfidence.toLowerCase();
+                if (!isConfidence(norm)) {
+                    throw new CommandError(EXIT_OLD_FORMAT, `${source}: line ${item.line}: has **Confidence:** "${rawConfidence.trim()}" outside proven|likely|possible (use list-item shape)`);
+                }
+                confidenceMarked = true;
+                confidence = norm === "proven" && evidence === undefined ? "likely" : norm;
+            }
+            const title = extractSectionTitle(strippedFirst);
+            parsed.push({
+                severity,
+                location,
+                title: title || `${severity} finding at line ${item.line}`,
+                confidence,
+                confidenceMarked,
+                ...(evidence !== undefined ? { evidence } : {}),
+                ...(prior !== undefined ? { prior } : {}),
+            });
+        }
+    }
+    if (parsed.length > 0 && parsed.every((f) => !f.confidenceMarked)) {
+        warn?.(`[bkit-review] warning: ${source}: all ${parsed.length} finding(s) omit **Confidence:**; treating as likely`);
+    }
+    return parsed;
+}
+/** Merge section findings across reports, deduping by key and keeping stronger confidence. */
+export function mergeSectionFindings(reports) {
+    const byFinding = new Map();
+    for (const f of reports.flat()) {
+        const key = findingKey(f.location, f.severity, f.title);
+        const prior = byFinding.get(key);
+        if (prior === undefined) {
+            byFinding.set(key, f);
+            continue;
+        }
+        const fStronger = f.confidenceMarked !== prior.confidenceMarked
+            ? f.confidenceMarked
+            : confidenceStrength(f.confidence) > confidenceStrength(prior.confidence);
+        const confidence = fStronger ? f.confidence : prior.confidence;
+        const confidenceMarked = prior.confidenceMarked || f.confidenceMarked;
+        const evidence = fStronger ? (f.evidence ?? prior.evidence) : (prior.evidence ?? f.evidence);
+        const priorId = prior.prior ?? f.prior;
+        const { evidence: _e, prior: _p, ...rest } = prior;
+        byFinding.set(key, {
+            ...rest,
+            confidence,
+            confidenceMarked,
+            ...(evidence !== undefined ? { evidence } : {}),
+            ...(priorId !== undefined ? { prior: priorId } : {}),
+        });
+    }
+    const findings = [...byFinding.values()];
+    const unmarkedConfidence = findings.filter((f) => !f.confidenceMarked).length;
+    const byLocTitle = new Map();
+    for (const f of findings) {
+        const k = severityPairKey(f.location, f.title);
+        byLocTitle.set(k, [...(byLocTitle.get(k) ?? []), f]);
+    }
+    const matchedBySeverity = [];
+    for (const group of byLocTitle.values()) {
+        if (group.length < 2)
+            continue;
+        for (let i = 0; i < group.length; i++) {
+            for (let j = i + 1; j < group.length; j++) {
+                if (group[i].severity !== group[j].severity) {
+                    matchedBySeverity.push([group[i], group[j]]);
+                }
+            }
+        }
+    }
+    return { findings, unmarkedConfidence, matchedBySeverity };
+}
 /**
  * Whether a finding is built (`in`) or deferred (`out`). `CRITICAL` and `HIGH` always
  * count as in goal; an unnamed-attacker finding below `HIGH` and an `out` finding are out;
  * an unmarked finding is in.
  */
 export function findingGoal(f) {
+    if (f.severity === "OPTIONAL")
+        return "out";
     if (f.severity === "CRITICAL" || f.severity === "HIGH")
         return "in";
     return f.goal === "out" || f.goal === "unnamed-attacker" ? "out" : "in";
@@ -391,7 +642,7 @@ export function assignFindingIds(findings, opts) {
     let unknownPrior = 0;
     const used = new Set();
     const out = findings.map((f, i) => {
-        const key = findingKey(f.location, f.severity, f.title);
+        const key = findingKey(f.location ?? "", f.severity, f.title);
         let nextSlot = i + 1;
         let id = `${opts.prefix}${opts.round}-${nextSlot}`;
         if (f.prior !== undefined) {
@@ -427,16 +678,17 @@ export function snapshotFindings(value, opts) {
         if (f === null || typeof f !== "object")
             return undefined;
         const e = f;
-        if (!SEVERITY_ORDER.includes(e.severity) ||
-            typeof e.location !== "string" ||
+        if (!REVIEW_SEVERITY_ORDER.includes(e.severity) ||
+            (e.location !== undefined && typeof e.location !== "string") ||
             typeof e.title !== "string" ||
             (e.goal !== undefined && e.goal !== "in" && e.goal !== "out"))
             return undefined;
         const severity = e.severity;
+        const location = typeof e.location === "string" ? e.location : "";
         const id = typeof e.id === "string" && e.id.trim() !== "" ? e.id : `${prefix}${round}-${i + 1}`;
         const key = typeof e.key === "string" && e.key.trim() !== ""
             ? e.key
-            : findingKey(e.location, severity, e.title);
+            : findingKey(location, severity, e.title);
         const hasConfidence = typeof e.confidence === "string" && isConfidence(e.confidence);
         const confidence = hasConfidence ? e.confidence : "likely";
         const confidenceMarked = typeof e.confidenceMarked === "boolean" ? e.confidenceMarked : hasConfidence;
@@ -444,13 +696,17 @@ export function snapshotFindings(value, opts) {
         const match = e.match === "cited" || e.match === "key" || e.match === "text" || e.match === "new"
             ? e.match
             : undefined;
+        const isLegacyChallenge = prefix === "C" &&
+            severity !== "OPTIONAL" &&
+            !(typeof e.id === "string" && /^[PD]\d+-/.test(e.id));
+        const goal = e.goal !== undefined ? e.goal : isLegacyChallenge ? findingGoal({ severity }) : undefined;
         out.push({
             id,
             key,
             severity,
-            location: e.location,
+            location,
             title: e.title,
-            goal: e.goal ?? findingGoal({ severity }),
+            ...(goal !== undefined ? { goal } : {}),
             confidence,
             confidenceMarked,
             ...(prior !== undefined ? { prior } : {}),
@@ -583,6 +839,45 @@ export function checkStaleEvidence(checks, cwd, warn) {
     }
     return { staleIds, staleFiles: [...staleFilesSet].sort(), diffFailed };
 }
+/**
+ * Evaluate staleness only on the latest current-round `rejected` checks and unsuperseded
+ * prior-round `rejected` checks matching the active round's snapshot, so superseded stale
+ * rejections never discard a fresh re-check and fixed prior-round checks never poison later rounds.
+ */
+export function evaluateStaleRejectedChecks(opts) {
+    const { checks, round, snapshot, cwd, warn } = opts;
+    const latestCurrentById = new Map();
+    const latestPriorByKey = new Map();
+    for (const c of checks) {
+        if (c.round === round)
+            latestCurrentById.set(c.id, c);
+        else if (c.round < round)
+            latestPriorByKey.set(c.key, c);
+    }
+    const latestCurrentChecks = [...latestCurrentById.values()];
+    const currentRejectedChecks = latestCurrentChecks.filter((c) => c.result === "rejected");
+    const currentStale = checkStaleEvidence(currentRejectedChecks, cwd, warn);
+    const freshCurrentIds = new Set();
+    const freshCurrentKeys = new Set();
+    for (const c of latestCurrentChecks) {
+        if (c.result !== "rejected" || !currentStale.staleIds.has(c.id)) {
+            freshCurrentIds.add(c.id);
+            freshCurrentKeys.add(c.key);
+        }
+    }
+    const snapshotIds = new Set(snapshot?.map((f) => f.id) ?? []);
+    const snapshotKeys = new Set(snapshot?.map((f) => f.key) ?? []);
+    const unsupersededPriorRejectedChecks = [...latestPriorByKey.values()].filter((c) => c.result === "rejected" &&
+        !freshCurrentIds.has(c.id) &&
+        !freshCurrentKeys.has(c.key) &&
+        (snapshot === undefined || snapshotIds.has(c.id) || snapshotKeys.has(c.key)));
+    const priorStale = checkStaleEvidence(unsupersededPriorRejectedChecks, cwd, warn);
+    return {
+        staleIds: new Set([...currentStale.staleIds, ...priorStale.staleIds]),
+        staleFiles: [...new Set([...currentStale.staleFiles, ...priorStale.staleFiles])].sort(),
+        diffFailed: currentStale.diffFailed || priorStale.diffFailed,
+    };
+}
 /** Build a map of `findingKey -> PlanTaskBlock` for challenge tasks in the plan. */
 export function mapPlanTasksByFindingKey(planTasks, cwd = process.cwd()) {
     const out = new Map();
@@ -615,8 +910,6 @@ export function deriveFindingStatuses(opts) {
     const boundChecks = new Map();
     const validRoundCheckKeys = new Set();
     for (const c of checks) {
-        if (opts.staleIds?.has(c.id))
-            continue;
         const byIdMatch = byId.get(c.id);
         let target;
         if (byIdMatch !== undefined && byIdMatch.key === c.key) {
@@ -636,10 +929,12 @@ export function deriveFindingStatuses(opts) {
                 continue;
             }
         }
-        boundChecks.set(target.id, [...(boundChecks.get(target.id) ?? []), c]);
         if (c.round === opts.round) {
             validRoundCheckKeys.add(findingCheckDedupKey(c));
         }
+        if (opts.staleIds?.has(c.id))
+            continue;
+        boundChecks.set(target.id, [...(boundChecks.get(target.id) ?? []), c]);
     }
     // Propagate bound checks across severity pairs (same location + title, different severity).
     const pairChecks = new Map();
@@ -763,8 +1058,8 @@ export function deriveFindingStatuses(opts) {
         const pendingIndices = derived
             .map((f, idx) => ({ f, idx }))
             .filter(({ f }) => f.status === "needs-validation")
-            .sort((a, b) => SEVERITY_ORDER.indexOf(a.f.severity) - SEVERITY_ORDER.indexOf(b.f.severity) ||
-            a.idx - b.idx);
+            .sort((a, b) => REVIEW_SEVERITY_ORDER.indexOf(a.f.severity) -
+            REVIEW_SEVERITY_ORDER.indexOf(b.f.severity) || a.idx - b.idx);
         for (const { idx } of pendingIndices.slice(remaining)) {
             derived[idx].overBudget = true;
             derived[idx].unsettled = true;
@@ -810,9 +1105,10 @@ function floorVerdict(current, min) {
 /**
  * Derive the floored review verdict: a missing report, an unchecked `needs-validation`
  * finding, an unsettled `HIGH`/`CRITICAL` finding, or a spent budget with open findings
- * never yields `PASS` (`CRITICAL` floors to `FAIL`).
+ * never yields `PASS` (`CRITICAL` floors to `criticalFloor`, default `FAIL`).
  */
 export function reviewVerdict(opts) {
+    const critFloor = opts.criticalFloor ?? "FAIL";
     let verdict = opts.headerVerdict === "FAIL"
         ? "FAIL"
         : opts.headerVerdict === "CONCERNS"
@@ -824,13 +1120,13 @@ export function reviewVerdict(opts) {
         if (f.status === "rejected" || f.status === "accepted")
             continue;
         if (f.status === "needs-validation") {
-            verdict = floorVerdict(verdict, f.severity === "CRITICAL" ? "FAIL" : "CONCERNS");
+            verdict = floorVerdict(verdict, f.severity === "CRITICAL" ? critFloor : "CONCERNS");
         }
         else if (f.unsettled && (f.severity === "CRITICAL" || f.severity === "HIGH")) {
-            verdict = floorVerdict(verdict, f.severity === "CRITICAL" ? "FAIL" : "CONCERNS");
+            verdict = floorVerdict(verdict, f.severity === "CRITICAL" ? critFloor : "CONCERNS");
         }
         else if (opts.budgetSpent) {
-            verdict = floorVerdict(verdict, f.severity === "CRITICAL" ? "FAIL" : "CONCERNS");
+            verdict = floorVerdict(verdict, f.severity === "CRITICAL" ? critFloor : "CONCERNS");
         }
     }
     return verdict;

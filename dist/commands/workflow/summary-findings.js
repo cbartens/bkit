@@ -1,5 +1,6 @@
 import { matchesChallengeDeferral, resolveAcceptedFindings } from "./challenge.js";
-import { activeRunRows, assignFindingIds, deriveFindingStatuses, findingGoal, findingKey, mergeFindings, normalizeLocation, parseFindings, reviewVerdict, snapshotFindings, } from "./review-findings.js";
+import { readBkitConfig } from "../../shared/settings.js";
+import { activeCheckRows, activeRunRows, assignFindingIds, checkoutRoot, deriveFindingStatuses, evaluateStaleRejectedChecks, findingGoal, findingKey, isHexSha, mergeFindings, normalizeLocation, parseFindings, reviewVerdict, snapshotFindings, } from "./review-findings.js";
 const artifacts = (row) => Array.isArray(row.artifacts)
     ? row.artifacts.filter((p) => typeof p === "string")
     : [];
@@ -75,6 +76,98 @@ export function challengeRowVerdict(input, row, tasks) {
         cwd: input.root ?? process.cwd(),
     });
     return reviewVerdict({ headerVerdict: header, derived: derived.findings });
+}
+/** Derive the floored `reviewVerdict` and finding counts for a `plan-review` or `design-review` row. */
+export function reviewRowAssessment(input, row, workflow, step) {
+    const header = typeof row.verdict === "string" ? row.verdict : "PASS";
+    const round = typeof row.round === "number" ? row.round : typeof row.attempt === "number" ? row.attempt : 1;
+    const prefix = step.startsWith("plan-") ? "P" : step.startsWith("design-") ? "D" : "C";
+    const snap = snapshotFindings(row.reviewFindings, { prefix, round });
+    if (snap === undefined) {
+        const missingReport = row.reviewFindings === null;
+        return {
+            effectiveVerdict: reviewVerdict({
+                headerVerdict: header,
+                derived: [],
+                ...(missingReport ? { missingReport: true } : {}),
+                criticalFloor: "CONCERNS",
+            }),
+            missingReport,
+            uncheckedNeedsValidation: 0,
+            unsettledCritical: 0,
+        };
+    }
+    const cwd = input.root ?? process.cwd();
+    const maxChecksPerRound = readBkitConfig(checkoutRoot(cwd)).tasks.maxPerGroup;
+    const checks = activeCheckRows(input.rows, workflow, step).filter((c) => c.round <= round);
+    let staleIds;
+    if (input.root !== undefined) {
+        staleIds = evaluateStaleRejectedChecks({
+            checks,
+            round,
+            snapshot: snap,
+            cwd: input.root,
+        }).staleIds;
+    }
+    else {
+        const latestCurrentById = new Map();
+        const latestPriorByKey = new Map();
+        for (const c of checks) {
+            if (c.round === round)
+                latestCurrentById.set(c.id, c);
+            else if (c.round < round)
+                latestPriorByKey.set(c.key, c);
+        }
+        const invalidStale = new Set();
+        const freshCurrentIds = new Set();
+        const freshCurrentKeys = new Set();
+        for (const c of latestCurrentById.values()) {
+            if (c.result === "rejected" && !isHexSha(c.sha)) {
+                invalidStale.add(c.id);
+            }
+            else {
+                freshCurrentIds.add(c.id);
+                freshCurrentKeys.add(c.key);
+            }
+        }
+        const snapshotIds = new Set(snap.map((f) => f.id));
+        const snapshotKeys = new Set(snap.map((f) => f.key));
+        for (const c of latestPriorByKey.values()) {
+            if (c.result === "rejected" &&
+                !freshCurrentIds.has(c.id) &&
+                !freshCurrentKeys.has(c.key) &&
+                (snapshotIds.has(c.id) || snapshotKeys.has(c.key)) &&
+                !isHexSha(c.sha)) {
+                invalidStale.add(c.id);
+            }
+        }
+        staleIds = invalidStale;
+    }
+    const derived = deriveFindingStatuses({
+        findings: snap,
+        rows: input.rows,
+        workflow,
+        step,
+        round,
+        maxChecksPerRound,
+        staleIds,
+        cwd,
+    });
+    const uncheckedNeedsValidation = derived.findings.filter((f) => f.status === "needs-validation" && !f.overBudget).length;
+    const unsettledCritical = derived.findings.filter((f) => f.severity === "CRITICAL" &&
+        f.status !== "rejected" &&
+        f.status !== "accepted" &&
+        (f.overBudget || (f.unsettled && f.status !== "needs-validation"))).length;
+    return {
+        effectiveVerdict: reviewVerdict({
+            headerVerdict: header,
+            derived: derived.findings,
+            criticalFloor: "CONCERNS",
+        }),
+        missingReport: false,
+        uncheckedNeedsValidation,
+        unsettledCritical,
+    };
 }
 /** Unreadable or incomplete evidence leaves the recorded assessment unresolved. */
 export function challengeResolution(input, row, index, tasks) {

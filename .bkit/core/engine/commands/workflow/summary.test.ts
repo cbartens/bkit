@@ -1,4 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { decisionItems } from "./open-decision";
@@ -3988,5 +3993,327 @@ describe("buildSummary", () => {
       .filter((line) => line.startsWith("- C1-1 CRITICAL src/c.ts:10"));
     expect(critRejectedLines).toHaveLength(1);
     expect(s.markdown).toContain("- unmarkedConfidence: 1");
+  });
+
+  it("plan summary floors overall verdict and Steps and Assessment History tables below PASS when plan-review has reviewFindings null or an unchecked possible CRITICAL", () => {
+    const nullFindings = buildSummary(
+      input({
+        workflow: "plan",
+        rows: [
+          { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+          {
+            type: "step-done",
+            workflow: "plan",
+            step: "plan-review",
+            attempt: 1,
+            round: 1,
+            verdict: "PASS",
+            failures: 0,
+            reviewFindings: null,
+          },
+          {
+            type: "step-done",
+            workflow: "plan",
+            step: "plan-apply-review",
+            attempt: 1,
+            verdict: "PASS",
+          },
+        ],
+      }),
+    );
+    expect(nullFindings.verdict).toBe("CONCERNS");
+    expect(nullFindings.markdown).toContain("| plan-review | CONCERNS");
+    expect(nullFindings.markdown).not.toContain("| plan-review | PASS");
+
+    const uncheckedFinding = {
+      id: "P1-1",
+      key: "|CRITICAL|Unchecked plan risk",
+      severity: "CRITICAL",
+      location: "",
+      title: "Unchecked plan risk",
+      confidence: "possible",
+      confidenceMarked: true,
+    };
+    const unchecked = buildSummary(
+      input({
+        workflow: "plan",
+        rows: [
+          { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+          {
+            type: "step-done",
+            workflow: "plan",
+            step: "plan-review",
+            attempt: 1,
+            round: 1,
+            verdict: "PASS",
+            failures: 0,
+            reviewFindings: [uncheckedFinding],
+          },
+          {
+            type: "step-done",
+            workflow: "plan",
+            step: "plan-apply-review",
+            attempt: 1,
+            verdict: "PASS",
+          },
+        ],
+      }),
+    );
+    expect(unchecked.verdict).toBe("CONCERNS");
+    expect(unchecked.markdown).toContain("| plan-review | CONCERNS");
+    expect(unchecked.markdown).not.toContain("| plan-review | PASS");
+  });
+
+  it("design summary keeps CONCERNS in overall verdict and tables when an unsettled CRITICAL finding was applied for Risks and Open Questions", () => {
+    const critFinding = {
+      id: "D1-1",
+      key: "|CRITICAL|Unsettled API throughput limit",
+      severity: "CRITICAL",
+      location: "",
+      title: "Unsettled API throughput limit",
+      confidence: "possible",
+      confidenceMarked: true,
+    };
+    const s = buildSummary(
+      input({
+        workflow: "design",
+        rows: [
+          { type: "workflow-started", workflow: "design", at: "2026-12-16T10:00:00Z" },
+          {
+            type: "step-done",
+            workflow: "design",
+            step: "design-review",
+            attempt: 1,
+            round: 1,
+            verdict: "PASS",
+            reviewFindings: [critFinding],
+          },
+          {
+            type: "finding-check",
+            workflow: "design",
+            at: "2026-12-16T10:05:00Z",
+            id: "D1-1",
+            key: critFinding.key,
+            step: "design-review",
+            round: 1,
+            attempt: 1,
+            result: "unsettled",
+            basis: "read",
+            why: "provider rate limit not documented",
+            evidence: { run: "", files: [] },
+            sha: "a".repeat(40),
+          },
+          {
+            type: "step-done",
+            workflow: "design",
+            step: "design-apply-review",
+            attempt: 1,
+            verdict: "PASS",
+          },
+        ],
+      }),
+    );
+    expect(s.verdict).toBe("CONCERNS");
+    expect(s.markdown).toContain("| design-review | CONCERNS");
+    expect(s.markdown).not.toContain("| design-review | PASS");
+  });
+
+  it("plan summary floors unchecked possible CRITICAL below PASS before check and reads PASS once rejected by finding-check with passing apply step", () => {
+    const critFinding = {
+      id: "P1-1",
+      key: "src/a.ts:10|CRITICAL|Suspected circular import",
+      severity: "CRITICAL",
+      location: "src/a.ts:10",
+      title: "Suspected circular import",
+      confidence: "possible",
+      confidenceMarked: true,
+    };
+    const baseRows = [
+      { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 1,
+        reviewFindings: [critFinding],
+      },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-apply-review",
+        attempt: 1,
+        verdict: "PASS",
+      },
+    ];
+
+    const beforeCheck = buildSummary(input({ workflow: "plan", rows: baseRows }));
+    expect(beforeCheck.verdict).toBe("CONCERNS");
+
+    const afterReject = buildSummary(
+      input({
+        workflow: "plan",
+        rows: [
+          ...baseRows.slice(0, 2),
+          {
+            type: "finding-check",
+            workflow: "plan",
+            at: "2026-12-16T10:05:00Z",
+            id: "P1-1",
+            key: critFinding.key,
+            step: "plan-review",
+            round: 1,
+            attempt: 1,
+            result: "rejected",
+            basis: "read",
+            why: "module graph is acyclic",
+            evidence: { run: "", files: ["src/a.ts"] },
+            sha: "a".repeat(40),
+          },
+          baseRows[2]!,
+        ],
+      }),
+    );
+    expect(afterReject.verdict).toBe("PASS");
+  });
+
+  it("plan and design summaries floor verdict below PASS when a rejected finding-check cites a modified evidence file or empty sha", () => {
+    const repoDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-summary-stale-")));
+    try {
+      const gitEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: "test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      };
+      const runGit = (...args: string[]) => {
+        const res = spawnSync("git", args, { cwd: repoDir, env: gitEnv, encoding: "utf-8" });
+        expect(res.status, res.stderr).toBe(0);
+        return res.stdout.trim();
+      };
+      runGit("init", "-q", "-b", "feat/1238-summary-stale");
+      runGit("config", "commit.gpgsign", "false");
+      fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, "src/a.ts"), "export const a = 1;\n");
+      runGit("add", "src/a.ts");
+      runGit("commit", "-q", "-m", "init");
+      const staleSha = runGit("rev-parse", "HEAD");
+
+      fs.writeFileSync(path.join(repoDir, "src/a.ts"), "export const a = 2;\n");
+      runGit("add", "src/a.ts");
+      runGit("commit", "-q", "-m", "modify cited evidence file");
+
+      const planFinding = {
+        id: "P1-1",
+        key: "src/a.ts:1|CRITICAL|Stale rejected plan finding",
+        severity: "CRITICAL",
+        location: "src/a.ts:1",
+        title: "Stale rejected plan finding",
+        confidence: "possible",
+        confidenceMarked: true,
+      };
+      const planSummary = buildSummary(
+        input({
+          workflow: "plan",
+          root: repoDir,
+          rows: [
+            { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+            {
+              type: "step-done",
+              workflow: "plan",
+              step: "plan-review",
+              attempt: 1,
+              round: 1,
+              verdict: "PASS",
+              failures: 0,
+              reviewFindings: [planFinding],
+            },
+            {
+              type: "finding-check",
+              workflow: "plan",
+              at: "2026-12-16T10:05:00Z",
+              id: "P1-1",
+              key: planFinding.key,
+              step: "plan-review",
+              round: 1,
+              attempt: 1,
+              result: "rejected",
+              basis: "read",
+              why: "checked before file edit",
+              evidence: { run: "", files: ["src/a.ts"] },
+              sha: staleSha,
+            },
+            {
+              type: "step-done",
+              workflow: "plan",
+              step: "plan-apply-review",
+              attempt: 1,
+              verdict: "PASS",
+            },
+          ],
+        }),
+      );
+      expect(planSummary.verdict).toBe("CONCERNS");
+      expect(planSummary.markdown).toContain("| plan-review | CONCERNS");
+      expect(planSummary.markdown).not.toContain("| plan-review | PASS");
+
+      const designFinding = {
+        id: "D1-1",
+        key: "src/a.ts:1|CRITICAL|Empty sha rejected design finding",
+        severity: "CRITICAL",
+        location: "src/a.ts:1",
+        title: "Empty sha rejected design finding",
+        confidence: "possible",
+        confidenceMarked: true,
+      };
+      const designSummary = buildSummary(
+        input({
+          workflow: "design",
+          rows: [
+            { type: "workflow-started", workflow: "design", at: "2026-12-16T10:00:00Z" },
+            {
+              type: "step-done",
+              workflow: "design",
+              step: "design-review",
+              attempt: 1,
+              round: 1,
+              verdict: "PASS",
+              failures: 0,
+              reviewFindings: [designFinding],
+            },
+            {
+              type: "finding-check",
+              workflow: "design",
+              at: "2026-12-16T10:05:00Z",
+              id: "D1-1",
+              key: designFinding.key,
+              step: "design-review",
+              round: 1,
+              attempt: 1,
+              result: "rejected",
+              basis: "read",
+              why: "missing check sha",
+              evidence: { run: "", files: ["src/a.ts"] },
+              sha: "",
+            },
+            {
+              type: "step-done",
+              workflow: "design",
+              step: "design-apply-review",
+              attempt: 1,
+              verdict: "PASS",
+            },
+          ],
+        }),
+      );
+      expect(designSummary.verdict).toBe("CONCERNS");
+      expect(designSummary.markdown).toContain("| design-review | CONCERNS");
+      expect(designSummary.markdown).not.toContain("| design-review | PASS");
+    } finally {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    }
   });
 });

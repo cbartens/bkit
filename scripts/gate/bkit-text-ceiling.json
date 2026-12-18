@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 85239,
-    "reason": "1137: Decision order settling workflows, Evidence/bullet format, and update prompt clauses (combined with a82e4ed24)"
+    "ceiling": 86042,
+    "reason": "#1238 plan and design reviews on shared findings engine"
   },
   "workflows": {
-    "ceiling": 57687,
-    "reason": "1137: Decision order settling workflows, Evidence/bullet format, and update prompt clauses (combined with a82e4ed24)"
+    "ceiling": 58512,
+    "reason": "#1238 task 21 quotes the design spike evidence file (+5 words)"
   }
 }

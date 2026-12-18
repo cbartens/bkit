@@ -25,11 +25,13 @@ import { defaultRange } from "./feature-base.js";
 import { FID_PATTERNS } from "./fids.js";
 import { parsePlanBlocks, type PlanTaskBlock } from "./plan-blocks.js";
 import {
+  REVIEW_SEVERITY_ORDER,
   activeCheckRows,
   activeRunRows,
   checkoutRoot,
   checkStaleEvidence,
   deriveFindingStatuses,
+  evaluateStaleRejectedChecks,
   isHexSha,
   mapPlanTasksByFindingKey,
   normalizeEvidenceFile,
@@ -41,7 +43,7 @@ import {
 } from "./review-findings.js";
 import { positiveInt, str } from "./status.js";
 import { planCaps } from "./tests.js";
-import { scrubSecrets } from "./workflows.js";
+import { scrubSecrets } from "./scrub-secrets.js";
 
 /** Exit code: status.jsonl does not exist. */
 export const EXIT_NO_STATUS = 21;
@@ -103,6 +105,9 @@ function stepPrefix(step: string): string {
   return "C";
 }
 
+const rowRoundOf = (r: StatusRow): number =>
+  typeof r.round === "number" ? r.round : typeof r.attempt === "number" ? r.attempt : 1;
+
 function latestStepSnapshot(
   active: readonly StatusRow[],
   step: string,
@@ -110,11 +115,9 @@ function latestStepSnapshot(
 ): { row?: StatusRow; findings: SnapshotFinding[]; round: number } {
   const stepRows = active.filter((r) => r.type === "step-done" && r.step === step);
   const matching =
-    round !== undefined
-      ? stepRows.filter((r) => (typeof r.round === "number" ? r.round : 1) === round).at(-1)
-      : stepRows.at(-1);
+    round !== undefined ? stepRows.filter((r) => rowRoundOf(r) === round).at(-1) : stepRows.at(-1);
   if (!matching) return { findings: [], round: round ?? 1 };
-  const rowRound = typeof matching.round === "number" ? matching.round : 1;
+  const rowRound = rowRoundOf(matching);
   const raw = matching.challengeFindings ?? matching.reviewFindings;
   const findings = snapshotFindings(raw, { prefix: stepPrefix(step), round: rowRound }) ?? [];
   return { row: matching, findings, round: rowRound };
@@ -126,16 +129,15 @@ function foldedStepSnapshot(
   requestedRound?: number,
 ): { row?: StatusRow; findings: SnapshotFinding[]; round: number } {
   const stepRows = active.filter((r) => r.type === "step-done" && r.step === step);
-  const normalizedRound = (r: StatusRow): number => (typeof r.round === "number" ? r.round : 1);
   const latest =
     requestedRound !== undefined
-      ? (stepRows.filter((r) => normalizedRound(r) === requestedRound).at(-1) ?? stepRows.at(-1))
+      ? (stepRows.filter((r) => rowRoundOf(r) === requestedRound).at(-1) ?? stepRows.at(-1))
       : stepRows.at(-1);
   if (!latest) return { findings: [], round: requestedRound ?? 1 };
-  const targetRound = requestedRound ?? normalizedRound(latest);
+  const targetRound = requestedRound ?? rowRoundOf(latest);
   const latestByRound = new Map<number, StatusRow>();
   for (const r of stepRows) {
-    const rowRound = normalizedRound(r);
+    const rowRound = rowRoundOf(r);
     if (rowRound > targetRound) continue;
     latestByRound.set(rowRound, r);
   }
@@ -273,6 +275,14 @@ function renderOpenArtifact(opts: {
     severity: string;
     status: string;
     statusBasis?: string;
+    unsettled?: boolean;
+    location: string;
+    title: string;
+    checks: FindingCheckRow[];
+  }>;
+  rejectedFindings?: Array<{
+    id: string;
+    severity: string;
     location: string;
     title: string;
     checks: FindingCheckRow[];
@@ -312,10 +322,25 @@ function renderOpenArtifact(opts: {
   } else {
     for (const f of opts.openFindings) {
       const basis = f.statusBasis ? ` (${f.statusBasis})` : "";
-      lines.push(`- **${f.id}** [${f.severity}] \`${f.location}\` — ${f.title}`);
-      lines.push(`  - **Status:** ${f.status}${basis}`);
+      const unsettledTag = f.unsettled ? " [unsettled]" : "";
+      const loc = f.location ? ` \`${f.location}\`` : "";
+      lines.push(`- **${f.id}** [${f.severity}]${loc} — ${f.title}`);
+      lines.push(`  - **Status:** ${f.status}${basis}${unsettledTag}`);
       for (const c of f.checks) {
         lines.push(`  - **Check (${c.result}/${c.basis}):** ${oneLine(c.why, MAX_CHECK_TEXT)}`);
+      }
+    }
+  }
+  if (opts.rejectedFindings && opts.rejectedFindings.length > 0) {
+    lines.push("", "## Rejected Findings", "");
+    for (const f of opts.rejectedFindings) {
+      const loc = f.location ? ` \`${f.location}\`` : "";
+      const latestCheck = f.checks.at(-1);
+      lines.push(`- **${f.id}** [${f.severity}]${loc} — ${f.title}`);
+      if (latestCheck) {
+        lines.push(
+          `  - **Rejected (${latestCheck.basis}):** ${oneLine(latestCheck.why, MAX_CHECK_TEXT)}`,
+        );
       }
     }
   }
@@ -342,7 +367,7 @@ export const reviewCommand: CommandSpec = {
   verbs: {
     open: {
       summary:
-        "Print open findings with derived status and basis, emit unsettledHigh with plan task numbers and check history, and optionally write a round-2 scope artifact.",
+        "Print open, needs-validation, unsettled and rejected findings with derived status, and optionally write a review-open markdown artifact.",
       use: "workflow",
       flags: [
         {
@@ -393,6 +418,9 @@ export const reviewCommand: CommandSpec = {
         step: "the review step",
         round: "the round evaluated",
         findings: "open findings with derived status, statusBasis, and check history",
+        needsValidation:
+          "unchecked needs-validation findings within the check budget, ordered by severity then report order",
+        rejected: "rejected findings with their check basis and reason",
         unsettledHigh:
           "still-unsettled HIGH/CRITICAL findings with plan task numbers and check history",
         widened: "normalised repo-relative files widened into scope due to stale check evidence",
@@ -436,7 +464,10 @@ export const reviewCommand: CommandSpec = {
         const rows = readStatusRows(filePath);
         const workflow = assertIdentifier(inferWorkflow(step, rows, explicitWorkflow), "workflow");
         const active = activeRunRows(rows, workflow);
-        const snap = foldedStepSnapshot(active, step, requestedRound);
+        const snap =
+          step === "build-challenge"
+            ? foldedStepSnapshot(active, step, requestedRound)
+            : latestStepSnapshot(active, step, requestedRound);
         const targetRound = requestedRound ?? snap.round;
 
         let planTasks: PlanTaskBlock[] = [];
@@ -467,30 +498,8 @@ export const reviewCommand: CommandSpec = {
 
         const logWarn = (m: string) => ctx.log(stripReviewPrefix(m));
         const checks = activeCheckRows(rows, workflow, step).filter((c) => c.round <= targetRound);
-        const latestCurrentById = new Map<string, (typeof checks)[number]>();
-        const latestPriorByKey = new Map<string, (typeof checks)[number]>();
-        for (const c of checks) {
-          if (c.round === targetRound) latestCurrentById.set(c.id, c);
-          else if (c.round < targetRound) latestPriorByKey.set(c.key, c);
-        }
-        const latestCurrentChecks = [...latestCurrentById.values()];
-        const currentRejectedChecks = latestCurrentChecks.filter((c) => c.result === "rejected");
-        const currentStale = checkStaleEvidence(currentRejectedChecks, ctx.cwd, logWarn);
-        const freshCurrentIds = new Set<string>();
-        const freshCurrentKeys = new Set<string>();
-        for (const c of latestCurrentChecks) {
-          if (c.result !== "rejected" || !currentStale.staleIds.has(c.id)) {
-            freshCurrentIds.add(c.id);
-            freshCurrentKeys.add(c.key);
-          }
-        }
         const targetStepRow = active
-          .filter(
-            (r) =>
-              r.type === "step-done" &&
-              r.step === step &&
-              (typeof r.round === "number" ? r.round : 1) === targetRound,
-          )
+          .filter((r) => r.type === "step-done" && r.step === step && rowRoundOf(r) === targetRound)
           .at(-1);
         const targetSnapshot =
           targetStepRow !== undefined
@@ -499,23 +508,13 @@ export const reviewCommand: CommandSpec = {
                 round: targetRound,
               })
             : undefined;
-        const targetSnapshotIds = new Set(targetSnapshot?.map((f) => f.id) ?? []);
-        const targetSnapshotKeys = new Set(targetSnapshot?.map((f) => f.key) ?? []);
-        const unsupersededPriorRejectedChecks = [...latestPriorByKey.values()].filter(
-          (c) =>
-            c.result === "rejected" &&
-            !freshCurrentIds.has(c.id) &&
-            !freshCurrentKeys.has(c.key) &&
-            (targetSnapshot === undefined ||
-              targetSnapshotIds.has(c.id) ||
-              targetSnapshotKeys.has(c.key)),
-        );
-        const priorStale = checkStaleEvidence(unsupersededPriorRejectedChecks, ctx.cwd, logWarn);
-        const stale = {
-          staleIds: new Set<string>([...currentStale.staleIds, ...priorStale.staleIds]),
-          staleFiles: [...new Set([...currentStale.staleFiles, ...priorStale.staleFiles])].sort(),
-          diffFailed: currentStale.diffFailed || priorStale.diffFailed,
-        };
+        const stale = evaluateStaleRejectedChecks({
+          checks,
+          round: targetRound,
+          snapshot: targetSnapshot,
+          cwd: ctx.cwd,
+          warn: logWarn,
+        });
         const derived = deriveFindingStatuses({
           findings: snap.findings,
           rows,
@@ -534,6 +533,33 @@ export const reviewCommand: CommandSpec = {
         const openFindings = derived.findings.filter(
           (f) => f.status !== "rejected" && f.status !== "accepted",
         );
+        const needsValidation = derived.findings
+          .map((f, idx) => ({ f, idx }))
+          .filter(({ f }) => f.status === "needs-validation" && !f.overBudget)
+          .sort(
+            (a, b) =>
+              REVIEW_SEVERITY_ORDER.indexOf(a.f.severity) -
+                REVIEW_SEVERITY_ORDER.indexOf(b.f.severity) || a.idx - b.idx,
+          )
+          .map(({ f }) => ({
+            id: f.id,
+            key: f.key,
+            severity: f.severity,
+            location: f.location,
+            title: f.title,
+          }));
+        const rejectedFindings = derived.findings.filter((f) => f.status === "rejected");
+        const rejected = rejectedFindings.map((f) => {
+          const latestCheck = f.checks.at(-1);
+          return {
+            id: f.id,
+            key: f.key,
+            severity: f.severity,
+            location: f.location,
+            title: f.title,
+            ...(latestCheck ? { basis: latestCheck.basis, why: latestCheck.why } : {}),
+          };
+        });
         const unsettledHigh = derived.findings
           .filter((f) => f.unsettled && (f.severity === "CRITICAL" || f.severity === "HIGH"))
           .map((f) => ({
@@ -554,15 +580,10 @@ export const reviewCommand: CommandSpec = {
         if (ctx.flags.artifact !== undefined) {
           const artifactArg = String(ctx.flags.artifact);
           const artifactAbs = path.resolve(ctx.cwd, artifactArg);
-          if (targetRound >= 2) {
+          if (step === "build-challenge" && targetRound >= 2) {
             const r1Row =
               active
-                .filter(
-                  (r) =>
-                    r.type === "step-done" &&
-                    r.step === step &&
-                    (typeof r.round === "number" ? r.round : 1) === 1,
-                )
+                .filter((r) => r.type === "step-done" && r.step === step && rowRoundOf(r) === 1)
                 .at(-1) ?? snap.row;
             const baseSha =
               typeof r1Row?.parentSha === "string"
@@ -643,6 +664,7 @@ export const reviewCommand: CommandSpec = {
                 step,
                 round: targetRound,
                 openFindings,
+                rejectedFindings,
                 widened: stale.staleFiles,
                 diffText,
                 widenedDiffs,
@@ -661,6 +683,7 @@ export const reviewCommand: CommandSpec = {
                 step,
                 round: targetRound,
                 openFindings,
+                rejectedFindings,
                 widened: stale.staleFiles,
                 diffText,
                 widenedDiffs,
@@ -676,6 +699,8 @@ export const reviewCommand: CommandSpec = {
           step,
           round: targetRound,
           findings: openFindings,
+          needsValidation,
+          rejected,
           unsettledHigh,
           widened: stale.staleFiles,
           ...(ctx.flags.artifact !== undefined ? { artifact: String(ctx.flags.artifact) } : {}),
@@ -850,7 +875,7 @@ export const reviewCommand: CommandSpec = {
         if (target.key !== key) {
           throw new CommandError(
             EXIT_KEY_MISMATCH,
-            `key mismatch for ${id}: expected "${target.key}", got "${key}"`,
+            `key mismatch for ${id}: expected "${scrubSecrets(target.key, ctx.cwd)}", got "${scrubSecrets(key, ctx.cwd)}"`,
           );
         }
 

@@ -3,13 +3,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EXIT, runCommand } from "../lib";
 import {
+  EXIT_BUDGET_SPENT,
   EXIT_CONFLICT,
   EXIT_DIFF_FAILED,
   EXIT_INVALID_CHECK,
+  EXIT_KEY_MISMATCH,
   EXIT_NO_FINDING,
   EXIT_NO_STATUS,
   reviewCommand,
@@ -2122,5 +2124,552 @@ describe("bkit review unit", () => {
     const checkRow = readStatus(statusFile).find((r) => r.type === "finding-check");
     expect(checkRow?.why).toBe("line1 # Injected Heading line2");
     expect((checkRow?.evidence as { run: string }).run).toBe("pnpm test --flag");
+  });
+
+  it("review open for plan-review round 2 omits git diff and renders open, unsettled, and rejected findings with reasons", async () => {
+    const { dir, sha, statusFile } = initTempRepo(5);
+    const keyOpen = findingKey("", "CRITICAL", "Missing round-2 guard");
+    const keyUnsettled = findingKey("src/a.ts:1", "CRITICAL", "Possible race in lock");
+    const keyRejected = findingKey("src/a.ts:1", "CRITICAL", "Suspected missing import");
+    writeStatus(statusFile, [
+      { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:05:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P1-1",
+            key: keyRejected,
+            severity: "CRITICAL",
+            location: "src/a.ts:1",
+            title: "Suspected missing import",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:15:00Z",
+        attempt: 2,
+        round: 2,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P2-1",
+            key: keyOpen,
+            severity: "CRITICAL",
+            location: "",
+            title: "Missing round-2 guard",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "P2-2",
+            key: keyUnsettled,
+            severity: "CRITICAL",
+            location: "src/a.ts:1",
+            title: "Possible race in lock",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+          {
+            id: "P1-1",
+            key: keyRejected,
+            severity: "CRITICAL",
+            location: "src/a.ts:1",
+            title: "Suspected missing import",
+            confidence: "possible",
+            confidenceMarked: true,
+            prior: "P1-1",
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "plan",
+        at: "2026-12-16T10:16:00Z",
+        id: "P2-2",
+        key: keyUnsettled,
+        step: "plan-review",
+        round: 2,
+        attempt: 1,
+        result: "unsettled",
+        basis: "read",
+        why: "requires runtime stress test",
+        evidence: { run: "", files: ["src/a.ts"] },
+        sha,
+      },
+      {
+        type: "finding-check",
+        workflow: "plan",
+        at: "2026-12-16T10:17:00Z",
+        id: "P1-1",
+        key: keyRejected,
+        step: "plan-review",
+        round: 2,
+        attempt: 1,
+        result: "rejected",
+        basis: "read",
+        why: "import already exists at line 1",
+        evidence: { run: "", files: ["src/a.ts"] },
+        sha,
+      },
+    ]);
+
+    const artifactRel = "docs/plans/202612/logs/1237-test/plan-review-open.md";
+    const res = await runReview(
+      [
+        "open",
+        `--file=${statusFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--round=2",
+        `--artifact=${artifactRel}`,
+      ],
+      dir,
+    );
+    expect(res.code, res.err).toBe(0);
+    const artifact = fs.readFileSync(path.join(dir, artifactRel), "utf-8");
+    expect(artifact).not.toContain("## Changes Since Round 1");
+    expect(artifact).toContain("## Open Findings");
+    expect(artifact).toContain("P2-1");
+    expect(artifact).toContain("P2-2");
+    expect(artifact).toMatch(/unsettled/i);
+    expect(artifact).toContain("## Rejected Findings");
+    expect(artifact).toContain("P1-1");
+    expect(artifact).toContain("import already exists at line 1");
+  });
+
+  it("review open for plan-review round 2 uses latestStepSnapshot and does not resurrect fixed round-1 findings", async () => {
+    const { dir, statusFile } = initTempRepo(5);
+    const keyFixed = findingKey("", "CRITICAL", "Fixed round-1 finding");
+    const keyStillOpen = findingKey("", "CRITICAL", "Remaining round-2 finding");
+    writeStatus(statusFile, [
+      { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:05:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P1-1",
+            key: keyFixed,
+            severity: "CRITICAL",
+            location: "",
+            title: "Fixed round-1 finding",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:15:00Z",
+        attempt: 2,
+        round: 2,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P2-1",
+            key: keyStillOpen,
+            severity: "CRITICAL",
+            location: "",
+            title: "Remaining round-2 finding",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+
+    const artifactRel = "docs/plans/202612/logs/1237-test/plan-review-r2-open.md";
+    const res = await runReview(
+      [
+        "open",
+        `--file=${statusFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--round=2",
+        `--artifact=${artifactRel}`,
+      ],
+      dir,
+    );
+    expect(res.code, res.err).toBe(0);
+    const findings = res.json?.findings as Array<{ id: string }>;
+    expect(findings.map((f) => f.id)).toEqual(["P2-1"]);
+    const needsVal = res.json?.needsValidation as Array<{ id: string }>;
+    expect(needsVal).toEqual([]);
+    const artifact = fs.readFileSync(path.join(dir, artifactRel), "utf-8");
+    expect(artifact).toContain("P2-1");
+    expect(artifact).not.toContain("P1-1");
+    expect(artifact).not.toContain("Fixed round-1 finding");
+  });
+
+  it("review open for design-review handles findings with omitted location and exposes needsValidation items", async () => {
+    const { dir, sha, statusFile } = initTempRepo(5);
+    const keyNeed = findingKey("", "CRITICAL", "Unverified design assumption");
+    const keyRejected = findingKey("", "CRITICAL", "Disproved design concern");
+    const keyOpt = findingKey("", "OPTIONAL", "Optional design polish");
+    writeStatus(statusFile, [
+      { type: "workflow-started", workflow: "design", at: "2026-12-16T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "design",
+        step: "design-review",
+        status: "DONE",
+        at: "2026-12-16T10:05:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "D1-1",
+            key: keyNeed,
+            severity: "CRITICAL",
+            location: "",
+            title: "Unverified design assumption",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+          {
+            id: "D1-2",
+            key: keyRejected,
+            severity: "CRITICAL",
+            location: "",
+            title: "Disproved design concern",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+          {
+            id: "D1-3",
+            key: keyOpt,
+            severity: "OPTIONAL",
+            location: "",
+            title: "Optional design polish",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "design",
+        at: "2026-12-16T10:06:00Z",
+        id: "D1-2",
+        key: keyRejected,
+        step: "design-review",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "read",
+        why: "covered by existing API contract",
+        evidence: { run: "", files: ["src/a.ts"] },
+        sha,
+      },
+    ]);
+
+    const artifactRel = "docs/plans/202612/logs/1237-test/design-review-open.md";
+    const res = await runReview(
+      [
+        "open",
+        `--file=${statusFile}`,
+        "--workflow=design",
+        "--step=design-review",
+        `--artifact=${artifactRel}`,
+      ],
+      dir,
+    );
+    expect(res.code, res.err).toBe(0);
+    const needsVal = res.json?.needsValidation as Array<{ id: string }>;
+    expect(needsVal.map((f) => f.id)).toEqual(["D1-1"]);
+    const rejected = res.json?.rejected as Array<{ id: string; why?: string }>;
+    expect(rejected.map((f) => f.id)).toEqual(["D1-2"]);
+
+    const artifact = fs.readFileSync(path.join(dir, artifactRel), "utf-8");
+    expect(artifact).not.toContain("``");
+    expect(artifact).toContain("D1-1");
+    expect(artifact).toContain("## Rejected Findings");
+    expect(artifact).toContain("D1-2");
+    expect(artifact).toContain("covered by existing API contract");
+  });
+
+  it("review check records finding-check row against plan-review attempt-2 row lacking round and design-review snapshots", async () => {
+    const { dir, statusFile } = initTempRepo(5);
+    const planKey = findingKey("", "CRITICAL", "Plan attempt-2 finding");
+    const designKey = findingKey("", "CRITICAL", "Design finding without location");
+
+    writeStatus(statusFile, [
+      { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:05:00Z",
+        attempt: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P1-1",
+            key: findingKey("", "CRITICAL", "Earlier attempt-1 finding"),
+            severity: "CRITICAL",
+            location: "",
+            title: "Earlier attempt-1 finding",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:10:00Z",
+        attempt: 2,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P2-1",
+            key: planKey,
+            severity: "CRITICAL",
+            location: "",
+            title: "Plan attempt-2 finding",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+
+    const planCheck = await runReview(
+      [
+        "check",
+        `--file=${statusFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--round=2",
+        "--attempt=1",
+        "--id=P2-1",
+        `--key=${planKey}`,
+        "--result=confirmed",
+        "--basis=read",
+        "--why=confirmed against codebase",
+        "--evidence-file=src/a.ts",
+      ],
+      dir,
+    );
+    expect(planCheck.code, planCheck.err).toBe(0);
+    const planChecks = readStatus(statusFile).filter((r) => r.type === "finding-check");
+    expect(planChecks.map((r) => r.id)).toContain("P2-1");
+
+    const designStatus = path.join(dir, "docs/plans/202612/logs/1237-test/design-status.jsonl");
+    writeStatus(designStatus, [
+      { type: "workflow-started", workflow: "design", at: "2026-12-16T11:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "design",
+        step: "design-review",
+        status: "DONE",
+        at: "2026-12-16T11:05:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "D1-1",
+            key: designKey,
+            severity: "CRITICAL",
+            location: "",
+            title: "Design finding without location",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+
+    const designCheck = await runReview(
+      [
+        "check",
+        `--file=${designStatus}`,
+        "--workflow=design",
+        "--step=design-review",
+        "--round=1",
+        "--attempt=1",
+        "--id=D1-1",
+        `--key=${designKey}`,
+        "--result=rejected",
+        "--basis=read",
+        "--why=disproved by source check",
+        "--evidence-file=src/a.ts",
+      ],
+      dir,
+    );
+    expect(designCheck.code, designCheck.err).toBe(0);
+    const designChecks = readStatus(designStatus).filter((r) => r.type === "finding-check");
+    expect(designChecks.map((r) => r.id)).toContain("D1-1");
+  });
+
+  it("review open omits stale findings from needsValidation once current-round checks exhaust maxPerGroup", async () => {
+    const { dir, sha, statusFile } = initTempRepo(1);
+    const key1 = findingKey("src/a.ts:1", "CRITICAL", "Stale rejected critical finding");
+
+    writeStatus(statusFile, [
+      { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:05:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P1-1",
+            key: key1,
+            severity: "CRITICAL",
+            location: "src/a.ts:1",
+            title: "Stale rejected critical finding",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "plan",
+        at: "2026-12-16T10:06:00Z",
+        id: "P1-1",
+        key: key1,
+        step: "plan-review",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "read",
+        why: "initial check before edit",
+        evidence: { run: "", files: ["src/a.ts"] },
+        sha,
+      },
+    ]);
+
+    // Edit src/a.ts so the round-1 rejected check becomes stale.
+    fs.writeFileSync(path.join(dir, "src/a.ts"), "export const a = 2;\n");
+
+    const openRes = await runReview(
+      ["open", `--file=${statusFile}`, "--workflow=plan", "--step=plan-review", "--round=1"],
+      dir,
+    );
+    expect(openRes.code, openRes.err).toBe(0);
+    expect(openRes.json?.needsValidation).toEqual([]);
+    const findings = openRes.json?.findings as Array<{
+      id: string;
+      overBudget?: boolean;
+      unsettled?: boolean;
+    }>;
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ id: "P1-1", overBudget: true, unsettled: true });
+    const unsettledHigh = openRes.json?.unsettledHigh as Array<{ id: string }>;
+    expect(unsettledHigh.map((f) => f.id)).toEqual(["P1-1"]);
+
+    // review check agrees that the round-1 budget is spent (exit 25).
+    const checkRes = await runReview(
+      [
+        "check",
+        `--file=${statusFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--round=1",
+        "--attempt=1",
+        "--id=P1-1",
+        `--key=${key1}`,
+        "--result=rejected",
+        "--basis=read",
+        "--why=re-check after edit",
+        "--evidence-file=src/a.ts",
+      ],
+      dir,
+    );
+    expect(checkRes.code, checkRes.err).toBe(EXIT_BUDGET_SPENT);
+  });
+
+  it("review check scrubs env secrets and credentials from EXIT_KEY_MISMATCH error messages", async () => {
+    const { dir, statusFile } = initTempRepo(5);
+    const envSecret = "super-secret-env-val-987654";
+    const urlPass = "pwsecret123";
+    const storedKey = findingKey("src/a.ts:1", "CRITICAL", `Stored finding leaking ${envSecret}`);
+
+    writeStatus(statusFile, [
+      { type: "workflow-started", workflow: "plan", at: "2026-12-16T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "plan",
+        step: "plan-review",
+        status: "DONE",
+        at: "2026-12-16T10:05:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [
+          {
+            id: "P1-1",
+            key: storedKey,
+            severity: "CRITICAL",
+            location: "src/a.ts:1",
+            title: `Stored finding leaking ${envSecret}`,
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+
+    vi.stubEnv("BKIT_TEST_REVIEW_TOKEN", envSecret);
+    try {
+      const res = await runReview(
+        [
+          "check",
+          `--file=${statusFile}`,
+          "--workflow=plan",
+          "--step=plan-review",
+          "--round=1",
+          "--attempt=1",
+          "--id=P1-1",
+          `--key=src/a.ts:1|CRITICAL|wrong-${envSecret}-https://user:${urlPass}@example.com`,
+          "--result=confirmed",
+          "--basis=read",
+          "--why=mismatch check",
+          "--evidence-file=src/a.ts",
+        ],
+        dir,
+      );
+      expect(res.code, res.err).toBe(EXIT_KEY_MISMATCH);
+      expect(res.err).not.toContain(envSecret);
+      expect(res.err).not.toContain(urlPass);
+      expect(res.err).toContain("<BKIT_TEST_REVIEW_TOKEN>");
+      expect(res.err).toContain("<redacted>");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

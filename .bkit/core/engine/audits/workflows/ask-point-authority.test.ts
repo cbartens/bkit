@@ -40,7 +40,7 @@ const EXPECTED_HEADERS = [
 const VALID_GROUPS = new Set(["1", "2", "3", "4"]);
 
 /** Canonical Group 4 completeness invariants enforced on shipped authority tables. */
-const EXPECTED_GROUP4_COUNT = 25;
+const EXPECTED_GROUP4_COUNT = 27;
 const ASK_POINT_EXPECTED_GROUP: Readonly<Record<string, string>> = Object.fromEntries(
   ASK_POINTS.map((point) => [point, point === "build.plan" ? "4" : "2"]),
 );
@@ -63,6 +63,8 @@ const REQUIRED_GROUP4_POINTS = [
   "workflow:build.hard-blocker-accept",
   "workflow:build.sensitive-file",
   "workflow:build.check-harm",
+  "workflow:plan.check-harm",
+  "workflow:design.check-harm",
   "workflow:build.unsettled",
   "workflow:debug.sensitive-file",
   "workflow:post-summary.open-questions",
@@ -1540,18 +1542,18 @@ describe("managed-run ask-point authority", () => {
     expect(newGateDiags.length).toBeGreaterThanOrEqual(1);
     expect(JSON.stringify(newGateDiags)).toContain("New gate");
 
-    const planDecisionDiags = findUnclassifiedWorkflowPauses(
+    const shipDecisionDiags = findUnclassifiedWorkflowPauses(
       [
         {
-          file: `${WORKFLOWS_DIR}/bkit-plan.md`,
+          file: `${WORKFLOWS_DIR}/bkit-ship.md`,
           content:
-            '"{BKIT}" status row --file="{STATUS}" --workflow=plan --type=owner-pause --field=reason=decision',
+            '"{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-pause --field=reason=decision',
         },
       ],
       rows,
     );
-    expect(planDecisionDiags.length).toBeGreaterThanOrEqual(1);
-    expect(JSON.stringify(planDecisionDiags)).toContain("decision");
+    expect(shipDecisionDiags.length).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(shipDecisionDiags)).toContain("decision");
 
     const proseWaitDiags = findUnclassifiedWorkflowPauses(
       [
@@ -1790,18 +1792,18 @@ describe("managed-run ask-point authority", () => {
     expect(reorderedUnmappedDiags.length).toBeGreaterThanOrEqual(1);
     expect(JSON.stringify(reorderedUnmappedDiags)).toContain("unmapped-gate");
 
-    const reorderedPlanDecisionDiags = findUnclassifiedWorkflowPauses(
+    const reorderedShipDecisionDiags = findUnclassifiedWorkflowPauses(
       [
         {
-          file: `${WORKFLOWS_DIR}/bkit-plan.md`,
+          file: `${WORKFLOWS_DIR}/bkit-ship.md`,
           content:
-            '"{BKIT}" status row --field=reason=decision --type=owner-pause --workflow=plan --file="{STATUS}"',
+            '"{BKIT}" status row --field=reason=decision --type=owner-pause --workflow=ship --file="{STATUS}"',
         },
       ],
       rows,
     );
-    expect(reorderedPlanDecisionDiags.length).toBeGreaterThanOrEqual(1);
-    expect(JSON.stringify(reorderedPlanDecisionDiags)).toContain("decision");
+    expect(reorderedShipDecisionDiags.length).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(reorderedShipDecisionDiags)).toContain("decision");
   });
 
   it("authority table completeness check rejects deletion of Group 4 prompt rows including prompt:sensitive-file-fix-now", () => {
@@ -2248,9 +2250,9 @@ describe("managed-run ask-point authority", () => {
     const lineContinuedDiags = findUnclassifiedWorkflowPauses(
       [
         {
-          file: `${WORKFLOWS_DIR}/bkit-plan.md`,
+          file: `${WORKFLOWS_DIR}/bkit-ship.md`,
           content: [
-            '"{BKIT}" status row --file="{STATUS}" --workflow=plan \\',
+            '"{BKIT}" status row --file="{STATUS}" --workflow=ship \\',
             "  --type=owner-pause \\",
             "  --field=reason=decision",
           ].join("\n"),

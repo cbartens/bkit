@@ -1130,9 +1130,9 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
        - **If** `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
        - **Else** → run `bkit:test:file` or a timed read-only command.
        - **If** the check is locked, times out or is refused → record `unsettled` with `--basis=read`.
-       - Record the check with `--evidence-file` per file and omit `--run` when `--basis=read`:
+       - Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
          ```bash
-         "{BKIT}" review check --file="{STATUS}" --step=build-challenge --round={CHALLENGE_ROUND} --attempt={CHALLENGE_ATTEMPT} --id="{FINDING_ID}" --key="{FINDING_KEY}" --result={CHECK_RESULT} --basis={CHECK_BASIS} --why="{CHECK_WHY}" --evidence-file="{EVIDENCE_FILE}" --run="{CHECK_RUN}"
+         "{BKIT}" review check --file="{STATUS}" --step=build-challenge --round={CHALLENGE_ROUND} --attempt={CHALLENGE_ATTEMPT} --id="{FINDING_ID}" --key='{FINDING_KEY}' --result={CHECK_RESULT} --basis={CHECK_BASIS} --why='{CHECK_WHY}' --evidence-file='{EVIDENCE_FILE}' --run='{CHECK_RUN}'
          ```
      - Set `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` and loop to sub-step 5.
    - **If** `MERGE_ROUTE` = `none` → Step 12.

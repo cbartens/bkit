@@ -4262,6 +4262,51 @@ Mark each `CRITICAL` finding `(plan edit)` when an edit to the plan resolves it,
 Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
 ```
 
+### review-finding-item-shape
+
+- prompt: where-used
+- carriers: prompt `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-check`
+
+```text
+Write each finding under `## CRITICAL` or `## OPTIONAL` as one top-level `-` item with a bold lead and next sentence, indented sub-lines for its fields, no `###` headings, and no status field:
+```
+
+### review-field-location
+
+- prompt: where-used
+- carriers: prompt `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-check`
+
+```text
+**Location:** the file and line or section the finding targets, or omit when general.
+```
+
+### review-field-confidence
+
+- prompt: where-used
+- carriers: prompt `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-check`
+
+```text
+**Confidence:** `proven` (backed by an observed check), `likely` (backed by reading the artifact or code) or `possible` (suspected without direct proof).
+```
+
+### review-field-evidence
+
+- prompt: where-used
+- carriers: prompt `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-check`
+
+```text
+**Evidence:** the file, section, line or log that backs the finding. Security evidence names the place, never an exploit payload.
+```
+
+### plan-review-field-prior
+
+- prompt: where-used
+- carriers: prompt `bkit-plan-review-*`, `bkit-plan-scope-check`
+
+```text
+**Prior:** the open finding id from `plan-review-open.md` on round 2 when this finding returns, or omit on round 1.
+```
+
 ### generate-before-done
 
 - prompt: where-used
@@ -4710,14 +4755,42 @@ Update **Create** — apply findings via `Edit` as content becomes available.
 - carriers: prompt `bkit-design-update`, `bkit-plan-update`
 
 ```text
-Apply every `CRITICAL` item. No consensus is required. **If** findings conflict → prefer the stricter wording.
+Apply every `CRITICAL` item that is not `rejected`. No consensus is required. **If** findings conflict → prefer the stricter wording.
 ```
 
 ```retired
+Apply every `CRITICAL` item. No consensus is required. **If** findings conflict → prefer the stricter wording.
 Apply every `CRITICAL` item; no consensus required. **If** findings conflict → prefer the stricter wording.
 `CRITICAL` items — must be applied; no consensus required. **If** conflict across findings → prefer stricter wording.
 `CRITICAL` items must be applied; no consensus required. **If** conflict across findings → prefer stricter wording.
 `CRITICAL` items — must be applied; no consensus required. **If** conflict across findings → resolve by preferring stricter wording.
+```
+
+### update-open-findings-read
+
+- prompt: where-used
+- carriers: prompt `bkit-design-update`, `bkit-plan-update`
+
+```text
+**If** a `bkit review open` artifact is supplied:
+```
+
+### update-skip-rejected
+
+- prompt: where-used
+- carriers: prompt `bkit-design-update`, `bkit-plan-update`
+
+```text
+Skip each `rejected` finding and record its rejection reason in the updated {{artifact}} without expanding scope or removing intentional exclusions.
+```
+
+### update-surface-unsettled
+
+- prompt: where-used
+- carriers: prompt `bkit-design-update`, `bkit-plan-update`
+
+```text
+Apply each open, `confirmed` or `unsettled` item, and list every `unsettled` `CRITICAL` item under `{{section}}` for owner review.
 ```
 
 ### update-optional-items
@@ -5502,10 +5575,11 @@ Seed **Create** from the prior versioned {{artifact}}, verbatim under a `Verdict
 - carriers: prompt `bkit-design-update`, `bkit-plan-update`
 
 ```text
-`PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording counts as applied.
+`PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording, or was `rejected` with its rejection reason logged, counts as applied.
 ```
 
 ```retired
+`PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording counts as applied.
 `PASS` = every `CRITICAL` item applied, no `OPTIONAL` item skipped, and no `FAIL` condition holds.
 `PASS` = all `CRITICAL` items applied; `OPTIONAL` items applied on merit.
 `PASS` = all `CRITICAL` items applied; OPTIONAL items applied on merit.
@@ -5534,10 +5608,11 @@ Seed **Create** from the prior versioned {{artifact}}, verbatim under a `Verdict
 - carriers: prompt `bkit-design-update`, `bkit-plan-update`
 
 ```text
-`FAIL` = a `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
+`FAIL` = a non-`rejected` `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
 ```
 
 ```retired
+`FAIL` = a `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
 `FAIL` = two `CRITICAL` items contradict, and preferring the stricter wording does not settle which one wins.
 `FAIL` = findings contradictory and unresolvable, {{artifact}} unanimously rejected by all lenses.
 `FAIL` = at least one of these holds: two `CRITICAL` items contradict and the stricter-wording rule in step 5 does not settle which one wins, **or** every review input has `Verdict: FAIL`.
@@ -5766,7 +5841,7 @@ Hold `labels` as `LABELS`; exit 80 → read it via the tracker MCP.
 ### owner-answer-record
 
 - workflow: repeatable
-- carriers: workflow all except `bkit-auto`, `bkit-plan`
+- carriers: workflow all except `bkit-auto`
 
 ```text
 Record each reply before anything else:
@@ -6324,8 +6399,8 @@ never `workflows fail`:
 
 ### workflow-question-reply-line
 
-- workflow: where-used
-- carriers: workflow all except `bkit-auto`, `bkit-plan`
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
 
 ```text
 Reply with a letter per question, or "yes" to take every recommendation.
@@ -6338,7 +6413,7 @@ Reply with a letter per question, or "yes" to take every recommendation.
 ### workflow-stop-writes-handover
 
 - workflow: repeatable
-- carriers: workflow `bkit-debug`, `bkit-ship`
+- carriers: workflow all except `bkit-auto`, `bkit-build`
 
 ```text
 "stop" ends here with a handover; the next run resumes here.
@@ -6360,7 +6435,7 @@ Record the reply before anything else:
 ### workflow-record-wait
 
 - workflow: repeatable
-- carriers: workflow `bkit-debug`, `bkit-ship`
+- carriers: workflow all except `bkit-auto`, `bkit-build`
 
 ```text
 Record the wait → end turn → wait for the answer:
@@ -6369,7 +6444,7 @@ Record the wait → end turn → wait for the answer:
 ### workflow-letter-reply
 
 - workflow: repeatable
-- carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
+- carriers: workflow all except `bkit-auto`
 
 ```text
 A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
@@ -6923,6 +6998,123 @@ Hold `file` as `STATUS`, `run` as `RUN`.
 
 ```retired
 Hold `file` as `{STATUS}`, `run` as `{RUN}`.
+```
+
+### workflow-runtime-headless-held
+
+- workflow: where-used
+- carriers: workflow `bkit-debug`, `bkit-design`, `bkit-plan`
+
+```text
+Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
+```
+
+### workflow-review-validate-hold
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+Hold `needsValidation` as `REVIEW_VALIDATE`.
+```
+
+### workflow-review-validate-loop
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+For each {{items}} item, up to the round check budget, writing no files:
+```
+
+### workflow-review-check-harm-branch
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** the check risks harm:
+```
+
+### workflow-review-check-harm-headless
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** `RUNTIME_HEADLESS` = true → record `unsettled` with `--basis=read` and the harm risk as `--why`.
+```
+
+### workflow-review-check-harm-ask
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**Else** → ask the owner in this session using the host question tool when permitted, else plain text:
+```
+
+### workflow-review-check-harm-skip
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** the answer is `Skip check` → record `unsettled` with `--basis=read` and `skipped harmful check` as `--why`.
+```
+
+### workflow-review-check-harm-run
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** the answer is `Run check` → run the check below.
+```
+
+### workflow-review-check-repro
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**Else** → reproduce the finding via `bkit:test:file` when declared, else a timed read-only command.
+```
+
+### workflow-review-check-no-test-file
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+When `bkit:test:file` is not declared, use a read-only command and leave test-only claims `unsettled`.
+```
+
+### workflow-review-check-locked
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** the check hits a held test lock (exit 81), times out or is refused → record `unsettled` with `--basis=read` and the cause as `--why`, and do not retry.
+```
+
+### workflow-review-check-record
+
+- workflow: where-used
+- carriers: workflow `bkit-build`, `bkit-design`, `bkit-plan`
+
+```text
+Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
+```
+
+### workflow-review-open-refresh
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** any check ran → refresh `{{artifact}}`:
 ```
 
 ### workflow-subagent
@@ -11036,7 +11228,7 @@ For each `CHALLENGE_VALIDATE` item, writing no files:
 **If** `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
 **Else** → run `bkit:test:file` or a timed read-only command.
 **If** the check is locked, times out or is refused → record `unsettled` with `--basis=read`.
-Record the check with `--evidence-file` per file and omit `--run` when `--basis=read`:
+Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
 Set `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` and loop to sub-step 5.
 **If** `MERGE_ROUTE` = `none` → Step 12.
 **If** `MERGE_ROUTE` = `pause` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
@@ -11133,6 +11325,7 @@ Brief the group's planned tests, and drop `--note-file` when `{SESSION_DIR}/brie
 Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (tests already proved red are omitted). **If** `WRITE_LEFT` = 0 → step 7.
 Run the CI-Dispatch Gate and hold `invocation` as `INVOCATION`:
 **If** `PUBLISH` = false → tick only the local close-commit, lock, final-return, issue-update and artifact-link items.
+Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
 ```
 
 #### bkit-debug
@@ -11382,6 +11575,8 @@ Parse plans:
 [tracker-issue-creation] **Own issue:** Post the plan list on `{ISSUE_ID}`. NEVER create a tracker issue, comment on any other issue or set blockers. Comment:
 Plans parsed
 No tracker connected → Step 12.
+Write the open findings list, record spike-settled findings first, and validate remaining `possible` `CRITICAL` findings:
+**If** `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md` exists → for each `REVIEW_VALIDATE` item `design-spike.md` settles, record it first so no second run happens (`'`→`'\''`), with `EVIDENCE_FILE` = `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md` and omitting `--run` when `--basis=read`:
 ```
 
 #### bkit-plan
@@ -11431,6 +11626,8 @@ Count this review round. The plan gets one review and, after a `FAIL` that plan 
 `REVIEW_CHECK` = `plan-generate-check.md`.
 **Else**:
 `REVIEW_PLAN` = `plan-v2-reviewed.md`, the plan Step 6 applied the first review to.
+Write the round-1 open findings list for the reviewers:
+Write the open findings list and validate each `possible` `CRITICAL` finding:
 `REVIEW_CHECK` = `plan-update-check.md`.
 **If** `REVIEW_VERDICT` = FAIL **and** `REVIEW_REDESIGN` = true → **Failure Path** — a finding needs the design to change, which no plan edit does.
 **If** `REVIEW_VERDICT` = FAIL **and** `REVIEW_ROUND` = 2 → **Failure Path** — the one re-review failed.

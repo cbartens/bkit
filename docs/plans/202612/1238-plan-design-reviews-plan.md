@@ -128,6 +128,25 @@ Three review steps report findings in one shared format: the build challenge, pl
 | `bkit-plan.md` binds `RUNTIME_HEADLESS` in Step 2, passes round-1 `plan-review-open.md` into round 2, routes round-2 `FAIL` without checks, and validates `possible` `CRITICAL` items in Step 6 (surviving resume and refreshing `plan-review-open.md` per apply round) | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
 | `bkit-design.md` binds `RUNTIME_HEADLESS` in Step 2 and Step 8 records spike results from committed `design-spike.md` via `review check` (surviving resume without stale-evidence failure) before validating remaining `possible` `CRITICAL` findings ahead of `bkit-design-update` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
 | Rendered `bkit-plan.md` and `bkit-design.md` preserve the `review open`/`check` flows identically across all five supported hosts (Claude, Cursor, Codex, Antigravity, OpenCode) | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
+| parseSectionFindings ignores backticked field markers inside finding titles and Evidence sub-lines | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 8 |
+| status route preserves PASS when a stale rejected plan-review check is superseded by a fresh re-check | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 9 |
+| review open omits stale findings from needsValidation once current-round checks exhaust maxPerGroup | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 10 |
+| plan and design review check commands single-quote FINDING_KEY, CHECK_WHY, and CHECK_RUN to prevent shell expansion | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 11 |
+| review check scrubs env secrets and credentials from EXIT_KEY_MISMATCH error messages | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 11 |
+| parseSectionFindings preserves distinct titles when sentence punctuation sits outside a bold lead | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 12 |
+| status route uses folded last step reviewFindings on union-merged out-of-order status rows | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 13 |
+| parseSectionFindings normalises trailing punctuation on Prior and avoids unbalanced backticks in prose Location | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 14 |
+| parseSectionFindings normalizes absolute checkout paths and redacts home paths when line number is omitted | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 15 |
+| steps finish scrubs secrets, credentialed URLs, and home paths from reviewFindings written to status.jsonl | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 15 |
+| plan and design summaries floor verdict below PASS when a rejected finding-check cites a modified evidence file or empty sha | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 16 |
+| bkit-build Step 11 review check single-quotes FINDING_KEY, CHECK_WHY and CHECK_RUN to prevent shell expansion | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 17 |
+| build review check command single-quotes FINDING_KEY, CHECK_WHY, CHECK_RUN and EVIDENCE_FILE to prevent shell expansion | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 18 |
+| steps finish plan-review keeps finding title and location words that only match a non-secret session env value | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 19 |
+| metaFields keeps a backticked Prior after an Evidence code span that ends in a backslash | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 20 |
+| parseSectionFindings keeps an inline Location after a title code span that ends in a backslash | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 20 |
+| plan and design review check commands single-quote EVIDENCE_FILE so a dollar sign in a file name is not expanded | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 21 |
+| Take over bkit-design.md binds RUNTIME_HEADLESS in Step 2 and Step 8 records committed design-spike.md checks before validating remaining possible CRITICAL findings from TASK 6 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
+| Take over bkit-plan.md and bkit-design.md render plan and design review open and check flows across all five hosts from TASK 6 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -454,7 +473,7 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add plan and design section-item parsing, merging, `OPTIONAL` snapshot support, caller widening, and section verdict flooring to `review-findings.ts` and `challenge.ts`
+- [x] **TASK 1:** Add plan and design section-item parsing, merging, `OPTIONAL` snapshot support, caller widening, and section verdict flooring to `review-findings.ts` and `challenge.ts`
   - **READ:** `docs/architecture.md`: leaf-module boundary for `review-findings.ts`
   - **READ:** `docs/testing.md`: unit tier rules and naming conventions
   - **READ:** `docs/security.md`: input validation and public-repo content rules
@@ -482,7 +501,7 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Wire `bkit steps finish` for `plan-review` and `design-review` to validate item shape, type `Step.reviewFindings`, write snapshots, and sync `cli.md`
+- [x] **TASK 2:** Wire `bkit steps finish` for `plan-review` and `design-review` to validate item shape, type `Step.reviewFindings`, write snapshots, and sync `cli.md`
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs (MANDATORY for CLI spec text synced into `.bkit/core/.bkit/cli.md`: keep wording maximally dense, plain complete sentences with zero filler, zero `;` chaining, zero conditions inside `()`, and never name any consumer repo)
   - **READ:** `docs/data-schema.md`: `status.jsonl` `step-done` snapshot shape
   - **READ:** `docs/observability.md`: `[bkit-review]` warning and best-effort friction row contract
@@ -506,7 +525,7 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Extend `bkit review open` and `bkit review check` for plan/design snapshots, rejected/unsettled rendering, no code diff outside `build-challenge`, and `cli.md` sync
+- [x] **TASK 3:** Extend `bkit review open` and `bkit review check` for plan/design snapshots, rejected/unsettled rendering, no code diff outside `build-challenge`, and `cli.md` sync
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs (MANDATORY for CLI spec text synced into `.bkit/core/.bkit/cli.md`: keep wording maximally dense, plain complete sentences with zero filler, zero `;` chaining, zero conditions inside `()`, and never name any consumer repo)
   - **READ:** `docs/data-schema.md`: `finding-check` and `reviewFindings` record contract
   - **READ:** `docs/observability.md`: `[bkit-review]` diagnostic events
@@ -533,7 +552,7 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Wire the `reviewVerdict` floor into all `plan-review` and `design-review` verdict readers (`summary-findings.ts`, `summary.ts`, `status.ts`)
+- [x] **TASK 4:** Wire the `reviewVerdict` floor into all `plan-review` and `design-review` verdict readers (`summary-findings.ts`, `summary.ts`, `status.ts`)
   - **READ:** `docs/architecture.md`: command-layer dependency boundaries
   - **READ:** `docs/testing.md`: unit tier rules for `summary.test.ts` and `status.test.ts`
   - **READ:** `challengeRowVerdict` in `.bkit/core/engine/commands/workflow/summary-findings.ts`: existing build-challenge verdict flooring pattern
@@ -563,7 +582,7 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Update plan and design review and update prompts through `.bkit/instructions.md` § Clauses and sync (WS-8)
+- [x] **TASK 5:** Update plan and design review and update prompts through `.bkit/instructions.md` § Clauses and sync (WS-8)
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Prompts and Workflows, § Output Formatting, § Prompts Only, § Before You Save (MANDATORY: keep wording maximally dense, plain complete sentences with zero filler, zero `;` chaining, zero conditions inside `()`, route wording shared by 2+ shipped files through `.bkit/instructions.md` § Clauses, and never name any consumer repo)
   - **READ:** `docs/security.md`: § Public repo content (security evidence names the place, never an exploit payload, D18)
   - **READ:** `docs/testing.md`: § Authoring rule test coverage (`instructions.test.ts`, `instructions-coverage.test.ts`, `instructions-sources.test.ts`, `prompt-notation.test.ts`, `verdict-vocabulary.test.ts`)
@@ -573,8 +592,8 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
   - **UPDATE:** `.bkit/core/prompts/bkit-plan-scope-check.md`: apply the shared finding-fields and list-item-shape clauses (including `**Prior:**` on round 2 only), add a concise list-item example in `**Output format:**` preserving `None` (`allowNone: true`), no `## ` or `### ` headings inside examples, bare verdict tokens, backticked closed-vocabulary tokens inside `[...]`, and keep `Failures` count rule unchanged
   - **UPDATE:** `.bkit/core/prompts/bkit-design-review-1.md`: apply the shared finding-fields and list-item-shape clauses (omitting `Prior`), add a concise list-item example in `**Output format:**` preserving `None` (`allowNone: true`), no `## ` or `### ` headings inside examples, bare verdict tokens, backticked closed-vocabulary tokens inside `[...]`, and keep `PASS` = no `CRITICAL` rule in prompt only with no `Failures` count rule (`958-design-review-1-pass-rule-stays-in-prompt`)
   - **UPDATE:** `.bkit/core/prompts/bkit-design-review-2.md`: apply the shared finding-fields and list-item-shape clauses (omitting `Prior`), add a concise list-item example in `**Output format:**` preserving `None` (`allowNone: true`), no `## ` or `### ` headings inside examples, bare verdict tokens, backticked closed-vocabulary tokens inside `[...]`, and add no `Failures` count rule
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: apply the shared update clause to read the `bkit review open` artifact when supplied, skip each `rejected` finding while recording its reason in the updated plan without expanding scope or removing intentional exclusions, apply open/confirmed/unsettled items, list unsettled `CRITICAL` items under `Open Questions & Assumptions` for Gate 1, and update Step 7 and Step 17 so `rejected` `CRITICAL` items skipped with their rejection reason logged count as handled (never triggering `Verdict: FAIL`)
-  - **UPDATE:** `.bkit/core/prompts/bkit-design-update.md`: apply the shared update clause to read the `bkit review open` artifact when supplied, skip each `rejected` finding while recording its reason in the updated design, apply open/confirmed/unsettled items, list unsettled `CRITICAL` items under `Risks & Open Questions` for owner sign-off, and update Step 5 and Step 11 so `rejected` `CRITICAL` items skipped with their rejection reason logged count as handled (never triggering `Verdict: FAIL`)
+  - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: apply the shared update clause to read the `bkit review open` artifact when supplied, skip each `rejected` finding while recording its reason in the updated plan without expanding scope or removing intentional exclusions, apply open/confirmed/unsettled items, list unsettled `CRITICAL` items under `Open Questions & Assumptions` for Gate 1, and update Step 7 and Step 18 so `rejected` `CRITICAL` items skipped with their rejection reason logged count as handled (never triggering `Verdict: FAIL`)
+  - **UPDATE:** `.bkit/core/prompts/bkit-design-update.md`: apply the shared update clause to read the `bkit review open` artifact when supplied, skip each `rejected` finding while recording its reason in the updated design, apply open/confirmed/unsettled items, list unsettled `CRITICAL` items under `Risks & Open Questions` for owner sign-off, and update Step 5 and Step 12 so `rejected` `CRITICAL` items skipped with their rejection reason logged count as handled (never triggering `Verdict: FAIL`)
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: add prompt-contract unit tests for the five review prompts and two update prompts
   - **DEPENDS ON:** 1, 2, 3
   - **DONE WHEN:** all seven prompts follow `.bkit/core/.bkit/authoring.md` (zero filler, zero `;` chaining, zero conditions inside `()`, shared wording synced from `.bkit/instructions.md` § Clauses, `## Local Instructions` updated, zero consumer names), and `pnpm bkit:test:file .bkit/core/engine/audits/workflows/workflow-shape.test.ts .bkit/core/engine/tools/instructions.test.ts .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/tools/instructions-sources.test.ts .bkit/core/engine/audits/workflows/prompt-notation.test.ts .bkit/core/engine/audits/workflows/verdict-vocabulary.test.ts` passes
@@ -586,15 +605,17 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Update `bkit-plan.md` and `bkit-design.md` for `possible` `CRITICAL` checks, Spike check recording, resume-safe validation, and round-2 open-list carry-over (WS-9)
+- [x] **TASK 6:** Update `bkit-plan.md` and `bkit-design.md` for `possible` `CRITICAL` checks, Spike check recording, resume-safe validation, and round-2 open-list carry-over (WS-9)
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Prompts and Workflows, § Output Formatting, § Workflows Only, § Before You Save (MANDATORY: keep wording maximally dense, plain complete sentences with zero filler, zero `;` chaining, zero conditions inside `()`, route wording shared by 2+ shipped files through `.bkit/instructions.md` § Clauses, and never name any consumer repo)
   - **READ:** `.bkit/core/workflows/bkit-build.md`: Step 11 `review open` and `review check` wording for cross-workflow alignment
   - **READ:** `docs/security.md`: § Input validation and harmful-check pause boundary
-  - **READ:** `docs/testing.md`: § Authoring rule test coverage (`status-holes.test.ts`, `block-locality-audit.test.ts`, `slash-arg-expansion.test.ts`, `owner-wait-rows.test.ts`, `question-option-format.test.ts`, `trackers.test.ts`, `instructions-coverage.test.ts`, `instructions-sources.test.ts`)
+  - **READ:** `docs/testing.md`: § Authoring rule test coverage (`status-holes.test.ts`, `block-locality-audit.test.ts`, `slash-arg-expansion.test.ts`, `owner-wait-rows.test.ts`, `ask-point-authority.test.ts`, `question-option-format.test.ts`, `trackers.test.ts`, `instructions-coverage.test.ts`, `instructions-sources.test.ts`)
+  - **READ:** `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts`: verify `bkit-plan.md` and `bkit-design.md` harmful-check `owner-pause`/`owner-answer` waits satisfy existing wait checks (`"bkit-plan.md"` is already in the expected workflow list)
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: in Step 2, drop `>/dev/null` on `runtime assert` and hold `runtimeHeadless` as `RUNTIME_HEADLESS` (so it is bound on fresh start and every resume); in Step 5, on `REVIEW_ROUND` = 2 write `plan-review-open.md` via `bkit review open --step=plan-review --round=1 --file="{STATUS}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/plan-review-open.md"` before launching reviewers and add `plan-review-open.md` to all three reviewers' `Read:` lists (re-reading the whole updated plan, D12), and after `steps finish` route `FAIL` with `Redesign = true` or `REVIEW_ROUND = 2` directly to **Failure Path** without checks (D32); in Step 6 (after counting `APPLY_ROUND` and before invoking `@bkit-plan-update`, making resume after `plan-review` idempotent and refreshing `plan-review-open.md` for both apply rounds), run `bkit review open --step=plan-review --round={APPLY_ROUND} --file="{STATUS}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/plan-review-open.md"`, check each `needsValidation` item up to budget (reproduce via `bkit:test:file` else a timed read-only command, write no files; without `bkit:test:file`, use a read-only command and leave test-only claims `unsettled`; on a held test lock exit 81, timeout, or command refusal, record `unsettled` with cause and do not retry per D31; if a check risks harm and `RUNTIME_HEADLESS` = false, ask with `A) {option} — {effect}` per line, `Recommended:`, `Default if unanswered:`, exact `LETTER_REPLY_CLAUSE`, `--field=reason=decision`, and `record the wait ... → end turn → wait for the answer` with `owner-pause`/`owner-answer`, else headless record `unsettled`; record via `bkit review check --step=plan-review --round={APPLY_ROUND} --attempt={APPLY_ROUND}`), then when any check ran refresh `plan-review-open.md` via an explicit branched `"{BKIT}" review open` command (`status-holes` compatibility), and pass `plan-review-open.md` in `@bkit-plan-update`'s `Read:` list for both apply rounds; keep Step 5's single `steps finish`, step numbers `[2..8]`, `status resume`, and Step 7 `status route` intact
   - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: in Step 2, drop `>/dev/null` on `runtime assert` and hold `runtimeHeadless` as `RUNTIME_HEADLESS` (so it is bound on fresh start and every resume, not only Step 3); keep Step 7 (`steps finish --step=design-spike`) committing `design-spike.md` as the step boundary so `design-spike.md` is at `HEAD` before spike checks are recorded; in Step 8 (Apply Review, before `@bkit-design-update`, making resume after `design-spike` idempotent and keeping `checkStaleEvidence` clean), run `bkit review open --step=design-review --round=1 --file="{STATUS}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/design-review-open.md"`, when `docs/plans/{YYYYMM}/logs/{FID}/design-spike.md` exists record each spike-settled `needsValidation` item via `bkit review check --step=design-review --round=1 --attempt=1 ... --evidence-file="docs/plans/{YYYYMM}/logs/{FID}/design-spike.md"` first (D33), then check remaining `needsValidation` items up to budget (same stack-agnostic read-only / `bkit:test:file`, D31 non-retry/fallback, and `RUNTIME_HEADLESS` / `--field=reason=decision` / `question-option-format` harmful-check rules, recording via `bkit review check --step=design-review --round=1 --attempt=1`), when any check ran refresh `design-review-open.md` via an explicit branched `"{BKIT}" review open` command, and pass `design-review-open.md` in `@bkit-design-update`'s `Read:` list; preserve `status resume` across Steps 6–8
   - **UPDATE:** `.bkit/instructions.md`: register any shared workflow clause added across `bkit-plan.md` and `bkit-design.md` in § Clauses, hand-update `## Local Instructions`, and run `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts`: include `"bkit-plan.md"` in the expected workflow list alongside `"bkit-build.md"`, `"bkit-debug.md"`, `"bkit-design.md"`, and `"bkit-ship.md"`
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: classify the `bkit-plan.md` Step 6 and `bkit-design.md` Step 8 harmful-check `owner-pause` (`reason=decision`) as Group 4 (`owner`) in § Managed-run ask-point authority
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`: align Group 4 count, workflow pause coverage, and negative-control fixtures (which previously used `bkit-plan.md` with `reason=decision` as an unclassified example) with the new plan/design harmful-check `owner-pause` rows
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt`: regenerate after reviewing rendered diff via `pnpm exec vitest run .bkit/core/engine/render/trackers.test.ts -u`
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-design.none.txt`: regenerate after reviewing rendered diff via `pnpm exec vitest run .bkit/core/engine/render/trackers.test.ts -u`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: add workflow-shape, resume-trace, and 5-host render parity unit tests for `bkit-plan.md` and `bkit-design.md`
@@ -609,7 +630,7 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Update docs, indexes, mirrors, `dist/` build, capability graph, word-ceiling check, and dogfood verification (WS-11)
+- [x] **TASK 7:** Update docs, indexes, mirrors, `dist/` build, capability graph, word-ceiling check, and dogfood verification (WS-11)
   - **READ:** `.bkit/core/.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs, § Before You Save (MANDATORY: keep wording maximally dense, plain complete sentences with zero filler, zero `;` chaining, zero conditions inside `()`, and never name any consumer repo)
   - **READ:** `docs/architecture.md`: verify build output (`dist/`) and install mirror boundaries
   - **READ:** `docs/technology.md`: verify `dist/` build and conventions
@@ -623,12 +644,184 @@ Code-only — `git revert` sufficient for this repository (rebuilding `dist/` an
   - **UPDATE:** `docs/testing.md`: update § Key test files rows for the new plan and design review unit and integration coverage
   - **UPDATE:** `docs/capabilities.md`: refresh from the unstaged worktree via `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm bkit:graph:check` (never `pnpm bkit:graph:refresh`, which reads the staged index per `bkit-generate-graph-refresh-reads-index-not-worktree`)
   - **DEPENDS ON:** 4, 5, 6
-  - **DONE WHEN:** all docs and indexes match the code and follow `.bkit/core/.bkit/authoring.md` with zero consumer names; `pnpm instructions:sync`, `pnpm build`, `pnpm tsx .bkit/core/engine/cli.ts upgrade`, and `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm bkit:graph:check` succeed leaving `bkit check` and `pnpm bkit:check:dist` green; `pnpm bkit:test:file .bkit/core/engine/tools/cli-doc.test.ts .bkit/core/engine/tools/instructions-sources.test.ts .bkit/core/engine/audits/workflows/catalog-parity.test.ts` passes; `pnpm bkit:text:ceiling check` passes (or if it fails on the new prompt/workflow wording, stop and report the exact measured overrun per folder for the owner to run `pnpm bkit:text:ceiling update --reason "<why>"` per D24); and a fresh scratch consumer dogfood run (`node dist/cli.js install --all` + `node dist/cli.js check`) succeeds with the expected on-disk footprint (`Verify before complete`)
+  - **DONE WHEN:** all docs and indexes match the code and follow `.bkit/core/.bkit/authoring.md` with zero consumer names; `pnpm instructions:sync`, `pnpm build`, `pnpm tsx .bkit/core/engine/cli.ts upgrade`, and `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm bkit:graph:check` succeed leaving `bkit check` and `pnpm bkit:check:dist` green; `pnpm bkit:test:file .bkit/core/engine/tools/cli-doc.test.ts .bkit/core/engine/tools/instructions-sources.test.ts .bkit/core/engine/audits/workflows/catalog-parity.test.ts .bkit/core/engine/audits/workflows/ask-point-authority.test.ts` passes; `pnpm bkit:text:ceiling check` passes (or if it fails on the new prompt/workflow wording, stop and report the exact measured overrun per folder for the owner to run `pnpm bkit:text:ceiling update --reason "<why>"` per D24); and a fresh scratch consumer dogfood run (`node dist/cli.js install --all` + `node dist/cli.js check`) succeeds with the expected on-disk footprint (`Verify before complete`)
   - **TEST FIRST:** n/a — documentation, index updates, mirror/dist regeneration, ceiling check, and dogfood verification; behaviour tests are covered in Tasks 1–6
 
 <!-- bkit:task 7 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Quoted inline-code field markers in finding titles or Evidence sub-lines corrupt Location/Confidence/Prior parsing and reject valid or legacy reports
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:210` · **Round:** 1
+  - **DONE WHEN:** `extractInlineFields` and `stripTitleFields` ignore matches inside Markdown inline code spans (`ANY_SPAN`), so quoting field markers in backticks inside a title or an Evidence sub-line never truncates titles, corrupts Location/Prior, overwrites parsed sub-line fields, or rejects valid or legacy reports
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `parseSectionFindings ignores backticked field markers inside finding titles and Evidence sub-lines` fails on backticked Location/Confidence in an Evidence sub-line overwriting Location or throwing EXIT_OLD_FORMAT and backticked markers in a first line truncating the title or rejecting a legacy report
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** `status route` feeds all historical rejected checks into `checkStaleEvidence`, letting a superseded stale rejection discard a fresh re-check and floor PASS to CONCERNS
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/status.ts:383` · **Round:** 1
+  - **DONE WHEN:** `status.ts` `route()` evaluates staleness only on latest current-round `rejected` checks and unsuperseded prior-round `rejected` checks matching the active round's snapshot (matching `review.ts:500-538`), so a freshly re-checked finding is never discarded by an earlier stale check and an unresolvable SHA from a fixed prior-round finding never poisons round-2 checks
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `status route preserves PASS when a stale rejected plan-review check is superseded by a fresh re-check` fails on `status route --workflow=plan --step=plan-review` returning `CONCERNS` instead of `PASS` when an earlier stale `rejected` row for `P1-1` precedes a fresh `rejected` row at `HEAD`
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** `deriveFindingStatuses` excludes stale current-round checks from `checksUsed`, causing `review open` `needsValidation` to emit over-budget findings that crash `review check` with exit 25
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:1042` · **Round:** 1
+  - **DONE WHEN:** `deriveFindingStatuses` counts current-round stale checks that match a snapshot finding toward `validRoundCheckKeys` (`checksUsed`) before skipping stale binding, so `bkit review open` (`needsValidation`) and `bkit review check` (`EXIT_BUDGET_SPENT`) agree on the remaining per-round check budget while stale over-budget findings remain `overBudget: true` and `unsettled: true`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open omits stale findings from needsValidation once current-round checks exhaust maxPerGroup` fails on `review open --step=plan-review --round=1` emitting a stale finding in `needsValidation` even though `review check` rejects it with exit 25 (`check budget spent`)
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Double-quoted `{FINDING_KEY}`, `{CHECK_WHY}` and `{CHECK_RUN}` in `bkit-plan.md` and `bkit-design.md` `review check` commands execute embedded backticks or `$(...)` and echo expanded `$VAR` secrets unscrubbed
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-plan.md:457` · **Round:** 1
+  - **DONE WHEN:** `bkit-plan.md` Step 6 (line 457) and `bkit-design.md` Step 8 (lines 489 and 520) pass `--key='{FINDING_KEY}'`, `--why='{CHECK_WHY}'`, and `--run='{CHECK_RUN}'` in single quotes (with embedded single quotes escaped per the existing `--label='<name>'` rule in `bkit-plan.md:194` and `bkit-design.md:183`) so backticks, `$(...)`, `$VAR`, and `"` in finding titles or check commands are never shell-expanded (`docs/security.md` § Input validation, § Untrusted Content & Prompt Injection; `.agents/rules.md` § Secrets in output), with render snapshots and all five host mirrors synced via `upgrade`; AND `bkit review check` in `.bkit/core/engine/commands/workflow/review.ts:901-906` scrubs both `target.key` and `key` via `scrubSecrets(..., ctx.cwd)` before throwing `EXIT_KEY_MISMATCH`, with `dist/commands/workflow/review.js` rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `plan and design review check commands single-quote FINDING_KEY, CHECK_WHY, and CHECK_RUN to prevent shell expansion` fails on `bkit-plan.md` Step 6 and `bkit-design.md` Step 8 placing `{FINDING_KEY}`, `{CHECK_WHY}`, and `{CHECK_RUN}` inside double quotes
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review check scrubs env secrets and credentials from EXIT_KEY_MISMATCH error messages` fails on `review check` echoing a raw credential env value or token passed in `--key` verbatim on `EXIT_KEY_MISMATCH`
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `extractSectionTitle` drops the next sentence when punctuation follows a bold lead, collapsing distinct findings into one key and dropping the second CRITICAL finding
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:485` · **Round:** 1
+  - **DONE WHEN:** `extractSectionTitle` absorbs trailing sentence punctuation immediately after the closing `**` of a bold lead before extracting the next sentence (and tolerates single `*` inside bold leads such as glob code spans), so distinct findings using `- **(plan edit)**. ...` or `- **Task N**. ...` keep distinct titles and never collide in `mergeSectionFindings`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `parseSectionFindings preserves distinct titles when sentence punctuation sits outside a bold lead` fails on two items starting with `**(plan edit)**.` collapsing to identical title `"(plan edit) ."` and merging into a single finding
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `status route` re-scans raw file-order `activeRunRows` instead of using folded `last`, evaluating the wrong round or a non-DONE row's `reviewFindings` on union-merged logs
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/status.ts:355` · **Round:** 1
+  - **DONE WHEN:** `status.ts` `route()` reads `reviewFindings`, `round`, and `attempt` directly from the folded `DONE` `last` step returned by `activeDoneSteps` instead of re-scanning unsorted, unfiltered `activeRunRows`, so union-merged out-of-order logs and non-`DONE` rows never mismatch `last.verdict` with another row's `reviewFindings`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `status route uses folded last step reviewFindings on union-merged out-of-order status rows` fails on `status route --workflow=plan --step=plan-review` flooring round 2's `PASS` (`10:10Z`, empty `reviewFindings`) to `CONCERNS` when round 1's row (`10:01Z`, unchecked possible CRITICAL) appears later in file order
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `parseSectionFindings` keeps trailing punctuation on Prior ids and leaves unbalanced backticks in non-`path:line` Location values
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:555` · **Round:** 1
+  - **DONE WHEN:** `parseSectionFindings` strips trailing sentence punctuation (`.`, `,`, `;`, `)`) before and after backtick stripping when extracting `Prior` (so `P1-1.` and backticked `P1-1` followed by a period resolve to `P1-1`), and only strips outer matching backticks on fallback `Location` values when the whole value is wrapped in backticks (avoiding unbalanced backticks in `location` and `renderOpenArtifact`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `parseSectionFindings normalises trailing punctuation on Prior and avoids unbalanced backticks in prose Location` fails on a backticked Prior id with trailing period failing to resolve to `P1-1` and a backticked file path plus section prose leaving a single unmatched backtick
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** `parseSectionFindings` and `steps finish` persist raw absolute local paths and unscrubbed secrets from plan and design reports into committed `status.jsonl` (`reviewFindings`) and `review-open` artifacts
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:554` · **Round:** 1
+  - **DONE WHEN:** `parseSectionFindings` in `.bkit/core/engine/commands/workflow/review-findings.ts:554-556` normalizes absolute paths inside `cwd` or `checkoutRoot(cwd)` to repo-relative paths even when no `:line` suffix is present and strips home-directory prefixes or out-of-checkout escapes (`../...`) instead of retaining raw local paths (`docs/security.md` § PII, § Public repo content); `steps finish` in `.bkit/core/engine/commands/workflow/steps.ts:1775-1816` scrubs each parsed section finding's `location` and `title` through a shared leaf `scrubSecrets` helper (extracted from `workflows.ts` into a leaf module imported by `workflows.ts`, `review.ts`, and `steps.ts` with no import cycle) before `assignFindingIds` builds `key` and persists `extras.reviewFindings` to `status.jsonl`; and `dist/` is rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `parseSectionFindings normalizes absolute checkout paths and redacts home paths when line number is omitted` fails on `parseSectionFindings` keeping a raw absolute checkout or home path verbatim in `location` when `:line` is absent
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish scrubs secrets, credentialed URLs, and home paths from reviewFindings written to status.jsonl` fails on `steps finish --step=plan-review` writing raw env secrets, credentialed URLs, and absolute home paths verbatim into `reviewFindings` `title`, `location`, and `key` in `status.jsonl`
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** `reviewRowAssessment` skips `checkStaleEvidence`, letting a stale or empty-SHA `rejected` check clear a `possible` `CRITICAL` finding to `PASS` in `bkit workflows summary`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary-findings.ts:183` · **Round:** 1
+  - **DONE WHEN:** `reviewRowAssessment` in `.bkit/core/engine/commands/workflow/summary-findings.ts:181-191` runs `checkStaleEvidence` on active unsuperseded `result === "rejected"` checks up to `round` whenever `input.root !== undefined` (and treats any `rejected` check with `!isHexSha(c.sha)` as stale even when `input.root === undefined`, matching `status.ts:383-395` and `review.ts:499-543`) and passes `staleIds` to `deriveFindingStatuses`, so modified evidence files or missing check SHAs floor plan and design summaries below `PASS` across the overall verdict and `## Steps` / `## Assessment History` tables (`docs/security.md` § Input validation), and `dist/commands/workflow/summary-findings.js` is rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `plan and design summaries floor verdict below PASS when a rejected finding-check cites a modified evidence file or empty sha` fails on `buildSummary` returning `PASS` and printing `| plan-review | PASS |` when a file cited in `finding-check.evidence.files` changed after `sha` or when `sha` is empty
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** A build-challenge finding whose title quotes code in backticks reaches `bkit-build.md` Step 11's double-quoted `review check`, so the shell runs the quoted text as a command, `--key` no longer matches and the validate arm stops; a `--why` or `--run` quoting a command runs it too
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:1176` · **Round:** 2
+  - **DONE WHEN:** `bkit-build.md` Step 11's `review check` passes `--key='{FINDING_KEY}'`, `--why='{CHECK_WHY}'` and `--run='{CHECK_RUN}'` in single quotes with the existing `'`→`'\''` escape note, the shared `workflow-review-check-record` clause wording matches across `bkit-build`, `bkit-plan` and `bkit-design`, and the rendered host mirrors match the source
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build Step 11 review check single-quotes FINDING_KEY, CHECK_WHY and CHECK_RUN to prevent shell expansion` fails on every rendered `bkit-build` Step 11 `review check` line containing `--key="{FINDING_KEY}"`, `--why="{CHECK_WHY}"` and `--run="{CHECK_RUN}"`
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** A build-challenge finding title with backticks or `$(...)` runs as a shell command when `bkit-build.md` Step 11 records its check, because that command still double-quotes `{FINDING_KEY}`, `{CHECK_WHY}`, `{CHECK_RUN}` and `{EVIDENCE_FILE}`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:1176` · **Round:** 2
+  - **DONE WHEN:** `bkit-build.md` Step 11 and its host mirrors pass `--key='{FINDING_KEY}'`, `--why='{CHECK_WHY}'`, `--run='{CHECK_RUN}'` and `--evidence-file='{EVIDENCE_FILE}'` with the `'`→`'\''` escape hint, so no challenge title, check reason, command or file name is shell-expanded.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `build review check command single-quotes FINDING_KEY, CHECK_WHY, CHECK_RUN and EVIDENCE_FILE to prevent shell expansion` fails on `bkit-build.md` Step 11 placing those placeholders inside double quotes
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** On a Linux login where `XDG_SESSION_CLASS=user`, `steps finish` rewrites every `user` in plan and design finding titles and locations to `<XDG_SESSION_CLASS>`, so `review open` hands the validator a path that does not exist and the same report gets different finding keys on different machines
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/steps.ts:1782` · **Round:** 2
+  - **DONE WHEN:** `plan-review` and `design-review` snapshots keep title and location text that only matches a non-secret environment value (such as `XDG_SESSION_CLASS=user` or `DESKTOP_SESSION=ubuntu`) unchanged, real credential values and token shapes are still scrubbed, and the same report yields the same `location`, `title` and `key` whatever session variables the machine sets
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish plan-review keeps finding title and location words that only match a non-secret session env value` fails on `XDG_SESSION_CLASS=user` turning `docs/user-guide.md:12` and `user input` into `<XDG_SESSION_CLASS>` in the `reviewFindings` location, title and key
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** A code span that ends in a backslash in a finding's Evidence or title makes `maskInlineCode` blank everything up to the next backtick, so a backticked `**Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:**`.bkit/core/engine/commands/workflow/review-findings.ts:201` · **Round:** 2
+  - **DONE WHEN:** `maskInlineCode` pairs backtick runs the way Markdown code spans do (a backslash inside a span never escapes its closing backtick), so a span ending in a backslash closes at its own backtick and every `**Location:**`, `**Confidence:**`, `**Evidence:**` and `**Prior:**` marker outside code spans is still read, while markers quoted inside code spans stay ignored
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `metaFields keeps a backticked Prior after an Evidence code span that ends in a backslash` fails on `metaFields` returning no `Prior` and folding the Prior marker into `Evidence`
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `parseSectionFindings keeps an inline Location after a title code span that ends in a backslash` fails on `parseSectionFindings` returning `location: ""`
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** A plan or design review check that cites a file with `$` in its name (a `$param` route file) records a mangled `--evidence-file`, so the rejection never goes stale and keeps clearing a `possible` CRITICAL finding after the real file changes
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-plan.md:457` · **Round:** 2
+  - **DONE WHEN:** `bkit-plan.md` Step 6, `bkit-design.md` Step 8, their host mirrors and render snapshots pass `--evidence-file='{EVIDENCE_FILE}'`, so `$`, backticks and `"` in a file name reach `review check` unexpanded.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `plan and design review check commands single-quote EVIDENCE_FILE so a dollar sign in a file name is not expanded` fails on `--evidence-file="{EVIDENCE_FILE}"` in `bkit-plan.md` Step 6 and `bkit-design.md` Step 8
+
+<!-- bkit:task 21 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Planned tests the build took over
+
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** Take over `bkit-design.md binds RUNTIME_HEADLESS in Step 2 and Step 8 records committed design-spike.md checks before validating remaining possible CRITICAL findings` from TASK 6
+  - **DEPENDS ON:** 21
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design.md binds RUNTIME_HEADLESS in Step 2 and Step 8 records committed design-spike.md checks before validating remaining possible CRITICAL findings` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design.md binds RUNTIME_HEADLESS in Step 2 and Step 8 records committed design-spike.md checks before validating remaining possible CRITICAL findings` fails until TASK 21's code exists: build-plan-tasks in group 5 changed the recorded planned test from TASK 6 at blob 9dac5f099ccb49f3cf0b0da9481d566131e567a7
+
+<!-- bkit:task 22 end -->
+
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** Take over `bkit-plan.md and bkit-design.md render plan and design review open and check flows across all five hosts` from TASK 6
+  - **DEPENDS ON:** 21
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-plan.md and bkit-design.md render plan and design review open and check flows across all five hosts` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-plan.md and bkit-design.md render plan and design review open and check flows across all five hosts` fails until TASK 21's code exists: build-plan-tasks in group 5 changed the recorded planned test from TASK 6 at blob 9dac5f099ccb49f3cf0b0da9481d566131e567a7
+
+<!-- bkit:task 23 end -->
+
+<!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

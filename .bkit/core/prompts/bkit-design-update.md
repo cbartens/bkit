@@ -63,34 +63,37 @@ maxTurns: 200
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/architecture.md` when present.
 4. Update **Create** — apply findings via `Edit` as content becomes available.
-5. Apply every `CRITICAL` item. No consensus is required. **If** findings conflict → prefer the stricter wording.
-6. Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
-7. **If** an input's `OUT OF SCOPE` section has items → append their rows to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
+5. **If** a `bkit review open` artifact is supplied:
+   - Skip each `rejected` finding and record its rejection reason in the updated design without expanding scope or removing intentional exclusions.
+   - Apply each open, `confirmed` or `unsettled` item, and list every `unsettled` `CRITICAL` item under `Risks & Open Questions` for owner review.
+6. Apply every `CRITICAL` item that is not `rejected`. No consensus is required. **If** findings conflict → prefer the stricter wording.
+7. Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
+8. **If** an input's `OUT OF SCOPE` section has items → append their rows to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
    - Add the review's path to `references`.
    - **If** `reason` = `scope-declared` → `references` must contain the design item that declares it out of scope. The row itself is not that declaration.
    - **If** `reason` = `own-cycle` → state what makes it plan-sized.
-8. **If** a spike input is supplied:
+9. **If** a spike input is supplied:
    - Revise every design element its `Design Impact` names as invalidated, to what the recorded evidence supports.
    - Record its `Unsettled` claims as open questions under `Risks & Open Questions`.
-9. **If** an input carries the `## Owner answers` heading → each answer in it is one `CRITICAL` item:
-   - Remove the answered question from `Risks & Open Questions`.
-   - **If** an answer targets a settled assumption → replace it.
-   - **If** the answer carries `Decision: {key}` → add a `Decisions` item that states the decision and cites that `key`.
-   - Revise every statement the answer overrides to what the answer says.
-   - Questions and regions no answer touches stay verbatim.
-10. **If** an input has `## Settled questions` → each entry is one `CRITICAL` item:
+10. **If** an input carries the `## Owner answers` heading → each answer in it is one `CRITICAL` item:
+    - Remove the answered question from `Risks & Open Questions`.
+    - **If** an answer targets a settled assumption → replace it.
+    - **If** the answer carries `Decision: {key}` → add a `Decisions` item that states the decision and cites that `key`.
+    - Revise every statement the answer overrides to what the answer says.
+    - Questions and regions no answer touches stay verbatim.
+11. **If** an input has `## Settled questions` → each entry is one `CRITICAL` item:
     - Move the question in `Risks & Open Questions` to an assumption bullet with its answer, `Step:`, `Evidence:` and `an owner answer overrides it`.
     - Revise every statement the answer overrides to what the answer says.
     - Questions and regions no answer touches stay verbatim.
-11. Shape the open questions:
+12. Shape the open questions:
     - **If** applied findings add or reword open questions under `Risks & Open Questions` → each must carry 2-3 concrete options, one lettered option per line (`A) {option} — {trade-off}`), a `Recommended` naming the chosen letter with a one-line rationale, and a `Default if unanswered`.
     - Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.
     - Run each open question through `Decision order`. Answer facts (step 3) with their source. Otherwise give the order's `Recommended` option, naming step and goal, and leave it open for the orchestrator.
     - Questions in regions no finding touches stay verbatim.
-12. Set `Verdict` in **Create** with `Edit`:
-    - `PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording counts as applied.
+13. Set `Verdict` in **Create** with `Edit`:
+    - `PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording, or was `rejected` with its rejection reason logged, counts as applied.
     - `CONCERNS` = no `FAIL` condition holds, but at least one `OPTIONAL` item was skipped.
-    - `FAIL` = a `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
+    - `FAIL` = a non-`rejected` `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
 
 **Output format:**
 

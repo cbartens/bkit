@@ -79,10 +79,15 @@ maxTurns: 100
    - Search those rows and `related-failures.md` for past regressions and known failures in the touched surfaces.
    - A plan task that re-enters a known-broken pattern, or touches a surface with an unacknowledged known failure or without acknowledging its prior fixes → `CRITICAL`.
 9. Sort findings into the three categories `CRITICAL`, `OPTIONAL` and `OUT OF SCOPE`.
-10. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
-11. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
-12. Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
-13. Set `Verdict` in **Create** with `Edit`:
+10. Write each finding under `## CRITICAL` or `## OPTIONAL` as one top-level `-` item with a bold lead and next sentence, indented sub-lines for its fields, no `###` headings, and no status field:
+    - **Location:** the file and line or section the finding targets, or omit when general.
+    - **Confidence:** `proven` (backed by an observed check), `likely` (backed by reading the artifact or code) or `possible` (suspected without direct proof).
+    - **Evidence:** the file, section, line or log that backs the finding. Security evidence names the place, never an exploit payload.
+    - **Prior:** the open finding id from `plan-review-open.md` on round 2 when this finding returns, or omit on round 1.
+11. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
+12. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
+13. Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
+14. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = no `CRITICAL` items.
     - `CONCERNS` = `CRITICAL` items flagged for orchestrator merge, and no `FAIL` condition holds.
     - `FAIL` = a `CRITICAL` finding names a regression vector that the source design itself requires and that no plan edit mitigates.
@@ -106,7 +111,13 @@ Lens: Regression risk — touched surfaces, backwards compatibility, design-cove
 
 ## CRITICAL
 
-[Regression-risk gaps that block plan progress: uncovered high-risk surfaces, backwards-compat breaks without shims, missing migration ordering, design-coverage gaps for touched surfaces, and re-entry into known-broken patterns. One top-level `-` item per finding. **If** none → `None`. Initially set to `PENDING`.]
+[Regression-risk gaps that block plan progress: uncovered high-risk surfaces, backwards-compat breaks without shims, missing migration ordering, design-coverage gaps for touched surfaces, and re-entry into known-broken patterns. One top-level `-` item per finding, in the shape below. **If** none → `None`. Initially set to `PENDING`.]
+
+- **{Bold lead}.** {Next sentence explaining the gap and fix.} (plan edit)
+  **Location:** `{path}:{line}`
+  **Confidence:** {proven|likely|possible}
+  **Evidence:** {file, section, line or log}
+  **Prior:** {id, round 2 only}
 
 ## OPTIONAL
 

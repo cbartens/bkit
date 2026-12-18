@@ -3221,4 +3221,394 @@ describe("bkit status route without strategy labels", () => {
     expect(debugRoute.code).toBe(0);
     expect(debugRoute.json.repeatTests).toEqual([]);
   });
+
+  it("status route floors raw PASS plan-review row with reviewFindings null or unchecked or stale possible CRITICAL below PASS", async () => {
+    const nullFile = log([
+      started("plan", "2026-12-16T10:00:00Z"),
+      done("plan", "plan-review", "2026-12-16T10:05:00Z", {
+        attempt: 1,
+        round: 1,
+        verdict: "PASS",
+        reviewFindings: null,
+      }),
+    ]);
+    const nullRouted = await run([
+      "status",
+      "route",
+      `--file=${nullFile}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--require=verdict",
+    ]);
+    expect(nullRouted.code, nullRouted.err).toBe(0);
+    expect(nullRouted.json.verdict).toBe("CONCERNS");
+
+    const uncheckedFile = log([
+      started("plan", "2026-12-16T10:00:00Z"),
+      done("plan", "plan-review", "2026-12-16T10:05:00Z", {
+        attempt: 1,
+        round: 1,
+        verdict: "PASS",
+        reviewFindings: [
+          {
+            id: "P1-1",
+            key: "|CRITICAL|Unchecked plan risk",
+            severity: "CRITICAL",
+            location: "",
+            title: "Unchecked plan risk",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      }),
+    ]);
+    const uncheckedRouted = await run([
+      "status",
+      "route",
+      `--file=${uncheckedFile}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--require=verdict",
+    ]);
+    expect(uncheckedRouted.code, uncheckedRouted.err).toBe(0);
+    expect(uncheckedRouted.json.verdict).toBe("CONCERNS");
+
+    // Stale rejected check: modify evidence file after recorded check SHA.
+    const repoDir = tmp();
+    const gitEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const runGit = (...args: string[]) => {
+      const res = spawnSync("git", args, { cwd: repoDir, env: gitEnv, encoding: "utf-8" });
+      expect(res.status, res.stderr).toBe(0);
+      return res.stdout.trim();
+    };
+    runGit("init", "-q", "-b", "feat/1238-stale");
+    runGit("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "src/a.ts"), "export const a = 1;\n");
+    runGit("add", "src/a.ts");
+    runGit("commit", "-q", "-m", "init");
+    const checkSha = runGit("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(repoDir, "src/a.ts"), "export const a = 2;\n");
+
+    const staleFile = path.join(repoDir, "status.jsonl");
+    const findingKeyVal = "src/a.ts:1|CRITICAL|Stale rejected plan finding";
+    fs.writeFileSync(
+      staleFile,
+      [
+        started("plan", "2026-12-16T10:00:00Z"),
+        done("plan", "plan-review", "2026-12-16T10:05:00Z", {
+          attempt: 1,
+          round: 1,
+          verdict: "PASS",
+          reviewFindings: [
+            {
+              id: "P1-1",
+              key: findingKeyVal,
+              severity: "CRITICAL",
+              location: "src/a.ts:1",
+              title: "Stale rejected plan finding",
+              confidence: "possible",
+              confidenceMarked: true,
+            },
+          ],
+        }),
+        {
+          type: "finding-check",
+          workflow: "plan",
+          at: "2026-12-16T10:06:00Z",
+          id: "P1-1",
+          key: findingKeyVal,
+          step: "plan-review",
+          round: 1,
+          attempt: 1,
+          result: "rejected",
+          basis: "read",
+          why: "checked before edit",
+          evidence: { run: "", files: ["src/a.ts"] },
+          sha: checkSha,
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const staleRouted = await run(
+      [
+        "status",
+        "route",
+        `--file=${staleFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--require=verdict",
+      ],
+      repoDir,
+    );
+    expect(staleRouted.code, staleRouted.err).toBe(0);
+    expect(staleRouted.json.verdict).toBe("CONCERNS");
+  });
+
+  it("status route floors raw PASS plan-review with checked unsettled CRITICAL to CONCERNS while preserving CONCERNS without upgrading to FAIL", async () => {
+    const finding = {
+      id: "P1-1",
+      key: "|CRITICAL|Unsettled plan risk",
+      severity: "CRITICAL",
+      location: "",
+      title: "Unsettled plan risk",
+      confidence: "possible",
+      confidenceMarked: true,
+    };
+    const unsettledCheck = {
+      type: "finding-check",
+      workflow: "plan",
+      at: "2026-12-16T10:06:00Z",
+      id: "P1-1",
+      key: finding.key,
+      step: "plan-review",
+      round: 1,
+      attempt: 1,
+      result: "unsettled",
+      basis: "read",
+      why: "cannot confirm without runtime probe",
+      evidence: { run: "", files: [] },
+      sha: SHA,
+    };
+
+    const rawPassFile = log([
+      started("plan", "2026-12-16T10:00:00Z"),
+      done("plan", "plan-review", "2026-12-16T10:05:00Z", {
+        attempt: 1,
+        round: 1,
+        verdict: "PASS",
+        reviewFindings: [finding],
+      }),
+      unsettledCheck,
+    ]);
+    const rawPassRouted = await run([
+      "status",
+      "route",
+      `--file=${rawPassFile}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--require=verdict",
+    ]);
+    expect(rawPassRouted.code, rawPassRouted.err).toBe(0);
+    expect(rawPassRouted.json.verdict).toBe("CONCERNS");
+
+    const concernsFile = log([
+      started("plan", "2026-12-16T10:00:00Z"),
+      done("plan", "plan-review", "2026-12-16T10:05:00Z", {
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        reviewFindings: [finding],
+      }),
+      unsettledCheck,
+    ]);
+    const concernsRouted = await run([
+      "status",
+      "route",
+      `--file=${concernsFile}`,
+      "--workflow=plan",
+      "--step=plan-review",
+      "--require=verdict",
+    ]);
+    expect(concernsRouted.code, concernsRouted.err).toBe(0);
+    expect(concernsRouted.json.verdict).toBe("CONCERNS");
+  });
+
+  it("status route preserves PASS when a stale rejected plan-review check is superseded by a fresh re-check", async () => {
+    const repoDir = tmp();
+    const gitEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const runGit = (...args: string[]) => {
+      const res = spawnSync("git", args, { cwd: repoDir, env: gitEnv, encoding: "utf-8" });
+      expect(res.status, res.stderr).toBe(0);
+      return res.stdout.trim();
+    };
+    runGit("init", "-q", "-b", "feat/1238-superseded");
+    runGit("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "src/a.ts"), "export const a = 1;\n");
+    runGit("add", "src/a.ts");
+    runGit("commit", "-q", "-m", "init");
+    const staleSha = runGit("rev-parse", "HEAD");
+
+    fs.writeFileSync(path.join(repoDir, "src/a.ts"), "export const a = 2;\n");
+    runGit("add", "src/a.ts");
+    runGit("commit", "-q", "-m", "edit evidence file");
+    const freshSha = runGit("rev-parse", "HEAD");
+
+    const statusFile = path.join(repoDir, "status.jsonl");
+    const findingKeyVal = "src/a.ts:1|CRITICAL|Superseded stale rejected finding";
+    fs.writeFileSync(
+      statusFile,
+      [
+        started("plan", "2026-12-16T10:00:00Z"),
+        done("plan", "plan-review", "2026-12-16T10:05:00Z", {
+          attempt: 1,
+          round: 1,
+          verdict: "PASS",
+          reviewFindings: [
+            {
+              id: "P1-1",
+              key: findingKeyVal,
+              severity: "CRITICAL",
+              location: "src/a.ts:1",
+              title: "Superseded stale rejected finding",
+              confidence: "possible",
+              confidenceMarked: true,
+            },
+          ],
+        }),
+        {
+          type: "finding-check",
+          workflow: "plan",
+          at: "2026-12-16T10:06:00Z",
+          id: "P1-1",
+          key: findingKeyVal,
+          step: "plan-review",
+          round: 1,
+          attempt: 1,
+          result: "rejected",
+          basis: "read",
+          why: "initial check before edit",
+          evidence: { run: "", files: ["src/a.ts"] },
+          sha: staleSha,
+        },
+        {
+          type: "finding-check",
+          workflow: "plan",
+          at: "2026-12-16T10:07:00Z",
+          id: "P1-1",
+          key: findingKeyVal,
+          step: "plan-review",
+          round: 1,
+          attempt: 1,
+          result: "rejected",
+          basis: "read",
+          why: "re-checked at HEAD after edit",
+          evidence: { run: "", files: ["src/a.ts"] },
+          sha: freshSha,
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const routed = await run(
+      [
+        "status",
+        "route",
+        `--file=${statusFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--require=verdict",
+      ],
+      repoDir,
+    );
+    expect(routed.code, routed.err).toBe(0);
+    expect(routed.json.verdict).toBe("PASS");
+  });
+
+  it("status route uses folded last step reviewFindings on union-merged out-of-order status rows", async () => {
+    const dir = tmp();
+    const outOfOrderFile = path.join(dir, "status-union-merged.jsonl");
+    const uncheckedCritical = {
+      id: "P1-1",
+      key: "src/a.ts:1|CRITICAL|Unchecked round 1 finding",
+      severity: "CRITICAL",
+      location: "src/a.ts:1",
+      title: "Unchecked round 1 finding",
+      confidence: "possible",
+      confidenceMarked: true,
+    };
+    fs.writeFileSync(
+      outOfOrderFile,
+      [
+        started("plan", "2026-12-16T10:00:00Z"),
+        done("plan", "plan-review", "2026-12-16T10:10:00Z", {
+          attempt: 2,
+          round: 2,
+          verdict: "PASS",
+          failures: 0,
+          reviewFindings: [],
+        }),
+        done("plan", "plan-review", "2026-12-16T10:01:00Z", {
+          attempt: 1,
+          round: 1,
+          verdict: "CONCERNS",
+          failures: 1,
+          reviewFindings: [uncheckedCritical],
+        }),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const routed = await run(
+      [
+        "status",
+        "route",
+        `--file=${outOfOrderFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--require=verdict",
+      ],
+      dir,
+    );
+    expect(routed.code, routed.err).toBe(0);
+    expect(routed.json.verdict).toBe("PASS");
+
+    const nonDoneTrailingFile = path.join(dir, "status-non-done-trailing.jsonl");
+    fs.writeFileSync(
+      nonDoneTrailingFile,
+      [
+        started("plan", "2026-12-16T10:00:00Z"),
+        done("plan", "plan-review", "2026-12-16T10:10:00Z", {
+          attempt: 2,
+          round: 2,
+          verdict: "PASS",
+          failures: 0,
+          reviewFindings: [],
+        }),
+        {
+          type: "step-done",
+          workflow: "plan",
+          step: "plan-review",
+          status: "FAILED",
+          at: "2026-12-16T10:11:00Z",
+          attempt: 2,
+          round: 2,
+          reviewFindings: null,
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const nonDoneRouted = await run(
+      [
+        "status",
+        "route",
+        `--file=${nonDoneTrailingFile}`,
+        "--workflow=plan",
+        "--step=plan-review",
+        "--require=verdict",
+      ],
+      dir,
+    );
+    expect(nonDoneRouted.code, nonDoneRouted.err).toBe(0);
+    expect(nonDoneRouted.json.verdict).toBe("PASS");
+  });
 });
