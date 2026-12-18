@@ -36,8 +36,12 @@ import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
 import { PLAN_TASKS_STEP, isGitObjectSha, managedActiveWorkflowRows, planCaps, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
 import { addTakeoverTasks, PlanTickTasksError, preparePlanTick, } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
-/** The recorded file blob an agent can inspect while restoring one locked test. */
+/** The baseline file blob an agent can inspect while restoring one locked test. */
 function recordedTestBaseline(test) {
+    if (test.runStart)
+        return !isGitObjectSha(test.text)
+            ? `${codeSpan(test.test)} ${codeSpan(test.name)} did not exist at this run's start commit.`
+            : `${codeSpan(test.test)} ${codeSpan(test.name)} run-start lines are blob ${test.text} (the file at this run's start commit). Inspect it with \`git show ${test.text}\`.`;
     const baseline = test.fromChange ? "recorded change" : "recorded red";
     return !isGitObjectSha(test.text)
         ? `${codeSpan(test.test)} ${codeSpan(test.name)} has no recorded file blob. Read its TASK ${test.task} red record before restoring it.`

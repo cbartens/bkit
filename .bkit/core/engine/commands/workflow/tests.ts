@@ -36,6 +36,7 @@ import {
   statusTimestamp,
   validateCiSelection,
   testRunProblem,
+  tsCompare,
   type LocalEvidenceRef,
 } from "../../ledgers/status.js";
 import {
@@ -744,6 +745,8 @@ export interface TouchedDetail extends TouchedTest {
   fromChange: boolean;
   /** True when no per-test block exists, so the whole file's blob stands in for the test. */
   wholeFile: boolean;
+  /** True when `text` is the test file at the active run's start commit, not the recorded one. */
+  runStart: boolean;
 }
 
 /** The lock's baseline for one planned test: its latest red or recorded change. */
@@ -756,6 +759,8 @@ export interface LockBaseline extends RedTest {
   text: string | null;
   /** The blob of the chain's first baseline (what `tests green` diffs against); null when unknown. */
   origin: string | null;
+  /** The `at` of the newest red row that recorded or moved this baseline. */
+  recordedAt?: string;
 }
 
 /**
@@ -770,12 +775,13 @@ export function lockBaselines(
 ): Map<string, LockBaseline> {
   const out = new Map<string, LockBaseline>();
   /** The newest blob any red recorded per test file (a later tests step's additions included). */
-  const newestBlob = new Map<string, string>();
+  const newestBlob = new Map<string, { blob: string; at: string | undefined }>();
   for (const row of rows) {
     if (row.type !== "step-done") continue;
     if (row.step === RED_STEP && typeof row.group === "number") {
+      const recordedAt = typeof row.at === "string" ? row.at : undefined;
       for (const t of redTestsOf(row)) {
-        if (isGitObjectSha(t.blob)) newestBlob.set(t.test, t.blob);
+        if (isGitObjectSha(t.blob)) newestBlob.set(t.test, { blob: t.blob, at: recordedAt });
         const key = redKey(t.task, t.test, t.testName);
         if (planned !== null && !planned.has(key)) continue;
         const earlier = out.get(key);
@@ -785,13 +791,15 @@ export function lockBaselines(
           !RED_PROVEN.has(t.state) &&
           typeof earlier.block === "string" &&
           earlier.block === t.block;
-        if (!keepsProof)
+        if (keepsProof) earlier.recordedAt = recordedAt;
+        else
           out.set(key, {
             ...t,
             reasons: earlier?.reasons ?? [],
             fromChange: false,
             text: t.blob,
             origin: t.blob,
+            recordedAt,
           });
         // A later task's entry, whatever its state and with or without `from`, is the new
         // baseline of every earlier key of another task naming the same test: the earlier
@@ -806,17 +814,19 @@ export function lockBaselines(
               fromChange: false,
               text: t.blob,
               origin: t.blob,
+              recordedAt,
             });
       }
     }
   }
   // A test no line names (block null) is locked by its whole file, against the file's newest red blob.
   for (const b of out.values()) {
-    const blob = newestBlob.get(b.test);
-    if (b.fromChange || b.block !== null || blob === undefined || b.blob === null) continue;
-    b.blob = blob;
-    b.text = blob;
-    b.origin = blob;
+    const newest = newestBlob.get(b.test);
+    if (b.fromChange || b.block !== null || newest === undefined || b.blob === null) continue;
+    b.blob = newest.blob;
+    b.text = newest.blob;
+    b.origin = newest.blob;
+    b.recordedAt = newest.at;
   }
   return out;
 }
@@ -943,7 +953,10 @@ export function plannedKeys(plan: string | undefined): Set<string> | null {
  * test whose own lines (`testBlock`) no longer hash to the recorded block. A record with no
  * block (written before per-test locking, or when no line carried the name) derives the block
  * from the recorded blob (a `changedTests` record from its `after` blob); when that holds no
- * block either, the whole file's blob is compared.
+ * block either, the whole file's blob is compared. A baseline recorded before the active run's
+ * `workflow-started` row, with no `workflow-failed` row between the two, is compared at the run's
+ * start commit instead when the test's lines (or its whole file) differ there and that commit is
+ * readable, so only this run's edits touch it.
  * Other edits to a test file are free. With `plan` (the plan's text), only tests a `TEST FIRST`
  * line still names are checked: a name the plan dropped locks nothing. Each result carries the
  * test's task, its current block and the reasons already recorded, for `finish`.
@@ -968,8 +981,37 @@ export function touchedTests(
     : fs.existsSync(path.join(top, file))
       ? path.join(top, file)
       : path.resolve(file);
-  for (const t of lockBaselines(workflowRows(statusAbs, workflow), plannedKeys(plan)).values()) {
+  const rows = workflowRows(statusAbs, workflow);
+  const start = activeRunStart(statusAbs, workflow);
+  const startSha =
+    typeof start?.parentSha === "string" &&
+    runGit(top, ["cat-file", "-e", `${start.parentSha}^{commit}`]).ok
+      ? start.parentSha
+      : undefined;
+  const failedAts = rows.filter((r) => r.type === "workflow-failed").map((r) => r.at);
+  const startFiles = new Map<string, { blob: string | null; text: string | null }>();
+  /**
+   * The test file at the active run's start commit, for a baseline recorded before that run
+   * started by a run that did not fail: a failed run's handover commits its edits, which the
+   * next run's start commit then holds.
+   */
+  const atRunStart = (t: LockBaseline) => {
+    if (startSha === undefined || typeof t.recordedAt !== "string") return undefined;
+    const recordedAt = t.recordedAt;
+    if (tsCompare(recordedAt, start?.at) >= 0) return undefined;
+    if (failedAts.some((at) => tsCompare(at, recordedAt) >= 0 && tsCompare(at, start?.at) < 0))
+      return undefined;
+    if (!startFiles.has(t.test)) {
+      const blob = git(top, ["rev-parse", "--verify", "-q", `${startSha}:${t.test}`]);
+      startFiles.set(t.test, { blob, text: blobText(top, blob) });
+    }
+    return startFiles.get(t.test);
+  };
+  for (const t of lockBaselines(rows, plannedKeys(plan)).values()) {
     const now = blockHash(textOf(t.test), t.testName);
+    const startFile = atRunStart(t);
+    let text = t.text;
+    let runStart = false;
     const hit = (wholeFile: boolean) =>
       touched.push({
         test: t.test,
@@ -977,10 +1019,11 @@ export function touchedTests(
         task: t.task,
         block: now,
         reasons: t.reasons,
-        text: t.text,
+        text,
         origin: t.origin,
         fromChange: t.fromChange,
         wholeFile,
+        runStart,
       });
     let block = t.block ?? null;
     if (block === null) block = blockHash(blobText(top, t.blob ?? t.text), t.testName);
@@ -989,8 +1032,24 @@ export function touchedTests(
         if (now !== null && t.reasons.length > 0) hit(true);
         continue;
       }
-      if (git(top, ["hash-object", "--", t.test]) !== t.blob) hit(true);
+      // A file that differs at the run start from an earlier run's red is locked at its run-start blob.
+      let blob = t.blob;
+      if (startFile !== undefined && startFile.blob !== blob) {
+        blob = startFile.blob;
+        text = startFile.blob;
+        runStart = true;
+      }
+      if (git(top, ["hash-object", "--", t.test]) !== blob) hit(true);
       continue;
+    }
+    // A test whose lines differ at the run start from an earlier run's red is locked at its run-start lines.
+    if (startFile !== undefined) {
+      const startBlock = blockHash(startFile.text, t.testName);
+      if (startBlock !== block) {
+        block = startBlock;
+        text = startFile.blob;
+        runStart = true;
+      }
     }
     if (now !== block) hit(false);
   }

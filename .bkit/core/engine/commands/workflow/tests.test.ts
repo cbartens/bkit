@@ -7259,3 +7259,195 @@ describe("lockBaselines across build restarts", () => {
     });
   });
 });
+
+describe("touchedTests across build runs", () => {
+  const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const git = (...args: string[]) => {
+    const res = spawnSync("git", args, { cwd, env: GIT_ENV, encoding: "utf-8" });
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout.trim();
+  };
+  const TEST = "src/a.test.ts";
+  const NAME = "adds a row";
+  const STATUS = "logs/status.jsonl";
+  const body = (n: number) => `it('${NAME}', () => {\n  expect(rows()).toBe(${n});\n});\n`;
+  const started = (at: string, parentSha = git("rev-parse", "HEAD")) =>
+    JSON.stringify({
+      type: "workflow-started",
+      workflow: "build",
+      at,
+      parentSha,
+      decisionLayout: "rows",
+    });
+  const red = (at: string, n: number, name = NAME) =>
+    JSON.stringify({
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      status: "DONE",
+      at,
+      parentSha: git("rev-parse", "HEAD"),
+      group: 1,
+      attempt: 1,
+      enforced: true,
+      artifacts: ["logs/build-tests-red-1-1.md"],
+      tests: [
+        {
+          task: 1,
+          test: TEST,
+          testName: name,
+          state: "red",
+          blob: git("hash-object", "-w", TEST),
+          block: blockHash(body(n), name),
+        },
+      ],
+    });
+  const append = (...lines: string[]) =>
+    fs.appendFileSync(path.join(cwd, STATUS), `${lines.join("\n")}\n`);
+  const commit = (message: string) => {
+    git("add", "-A");
+    git("commit", "-q", "-m", message);
+  };
+  /** Run 1 records the red of body(1); `dev` then lands body(2) before run 2 starts. */
+  const reopened = () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    commit("feat: landed on dev");
+    append(started("2026-11-02T04:00:00Z"));
+    commit("chore(1-x): run 2 start");
+  };
+  /** Run 1 records the red of body(1); run 2 starts at a commit this clone does not hold. */
+  const reopenedAtMissingCommit = () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    append(started("2026-11-02T04:00:00Z", "1".repeat(40)));
+    commit("chore(1-x): run 2 start");
+  };
+
+  it("an earlier run's planned test that dev changed before this run started is not touched", () => {
+    reopened();
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+  });
+
+  it("an earlier run's planned test this run then edits is touched, against its run-start lines", () => {
+    reopened();
+    const runStartBlob = git("rev-parse", `HEAD:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), body(3));
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([NAME]);
+    expect(touched[0]).toMatchObject({ task: 1, test: TEST, text: runStartBlob, runStart: true });
+  });
+
+  it("an earlier run's planned test this run puts back to its recorded red lines is touched", () => {
+    reopened();
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    expect(touchedTests(cwd, STATUS, "build").map((t) => t.name)).toEqual([NAME]);
+  });
+
+  it("within one run, a change after the red is touched even when it is committed", () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    commit("feat(1-x): code step");
+    expect(touchedTests(cwd, STATUS, "build").map((t) => t.name)).toEqual([NAME]);
+  });
+
+  it("within one run, a red that updated a test the run start held stays the baseline", () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    append(red("2026-11-01T05:00:00Z", 2));
+    commit("chore(1-x): tests-red group 1");
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    expect(touchedTests(cwd, STATUS, "build").map((t) => t.name)).toEqual([NAME]);
+  });
+
+  it("an earlier run that failed after its red keeps the red as the baseline for the edit its abort committed", () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    const redBlob = git("rev-parse", `HEAD:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    append(
+      JSON.stringify({ type: "workflow-failed", workflow: "build", at: "2026-11-01T06:00:00Z" }),
+    );
+    commit("docs(1-x): build aborted");
+    append(started("2026-11-02T04:00:00Z"));
+    commit("chore(1-x): run 2 start");
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([NAME]);
+    expect(touched[0]).toMatchObject({ text: redBlob, runStart: false });
+  });
+
+  it("an unreadable run-start commit keeps the red as the baseline of an unchanged test", () => {
+    reopenedAtMissingCommit();
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+  });
+
+  it("an unreadable run-start commit keeps the red as the baseline of a test this run deletes", () => {
+    reopenedAtMissingCommit();
+    const redBlob = git("rev-parse", `HEAD~1:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), "it('other', () => {});\n");
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([NAME]);
+    expect(touched[0]).toMatchObject({ text: redBlob, runStart: false });
+  });
+
+  it("a whole-file lock from an earlier run follows the file dev changed before this run started", () => {
+    const UNNAMED = "a name no line carries";
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1, UNNAMED));
+    commit("chore(1-x): tests-red group 1");
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    commit("feat: landed on dev");
+    append(started("2026-11-02T04:00:00Z"));
+    commit("chore(1-x): run 2 start");
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+    const runStartBlob = git("rev-parse", `HEAD:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), body(3));
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([UNNAMED]);
+    expect(touched[0]).toMatchObject({ wholeFile: true, text: runStartBlob, runStart: true });
+  });
+});

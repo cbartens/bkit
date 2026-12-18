@@ -646,6 +646,60 @@ describe("planned-test refusal and takeover", () => {
     expect(git("show", `HEAD:${FIRST.file}`)).toBe(takeoverBody.trim());
   });
 
+  /** Run 1 records the reds; `dev` then lands a change to the first test before run 2 starts. */
+  const reopenedRun = () => {
+    const started = (at: string) =>
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at,
+        parentSha: git("rev-parse", "HEAD"),
+        decisionLayout: "rows",
+      });
+    redRows();
+    const rows = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    write(STATUS, `${started("2026-11-01T04:00:00Z")}\n${rows}`);
+    git("add", "-A");
+    git("commit", "-q", "-m", "run 1");
+    write(FIRST.file, takeoverBody);
+    git("add", FIRST.file);
+    git("commit", "-q", "-m", "landed on dev");
+    fs.appendFileSync(path.join(cwd, STATUS), `${started("2026-11-02T04:00:00Z")}\n`);
+    git("add", "-A");
+    git("commit", "-q", "-m", "run 2");
+    write(
+      "logs/tests-log.md",
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\n## Test Log\n\nWROTE — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`\n`,
+    );
+  };
+
+  it("a later run's tests step finishes when dev changed an earlier run's planned test before the run started", () => {
+    reopenedRun();
+    const finished = bkit(
+      ...finishArgs("build-plan-tests", "bkit-build-plan-tests", "logs/tests-log.md", 2),
+    );
+    expect(finished.status, finished.stderr).toBe(0);
+    expect(git("show", `HEAD:${FIRST.file}`)).toBe(takeoverBody.trim());
+  });
+
+  it("a later run's refusal of its own edit names the run-start lines to restore", () => {
+    reopenedRun();
+    const runStartBlob = git("rev-parse", `HEAD:${FIRST.file}`);
+    write(FIRST.file, FIRST_BODY.replace("toBe(1)", "toBe(3)"));
+    write(
+      "logs/execute-log.md",
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Code\n\n## Execution Log\n\nDONE — TASK 2: added other\n`,
+    );
+    const refused = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-log.md", 2),
+    );
+    expect(refused.status, refused.stderr).toBe(11);
+    expect(refused.json.problem).toContain(
+      `\`${FIRST.file}\` \`${FIRST.name}\` run-start lines are blob ${runStartBlob}`,
+    );
+    expect(refused.json.problem).toContain(`git show ${runStartBlob}`);
+  });
+
   it("the code step's refusal identifies the recorded red to restore", () => {
     openOwnerFix();
     const row = JSON.parse(fs.readFileSync(path.join(cwd, STATUS), "utf-8").trim().split("\n")[1]);
