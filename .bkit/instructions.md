@@ -2250,6 +2250,30 @@ Clause section lines:
 **Integration merge:** Any feature PR squash-merge into default integration branch (`dev`) from inside `/bkit-*` workflows are pre-approved by human; do not request confirmation.
 ```
 
+### manager-callback
+
+- rule: Managed-Run Rules › Agent Management
+
+```text
+**Manager callback:** Send the manager one `Build {N}:` message on a question, stop, failure or phase end with the candidate SHA and next action. Keep the full report in the worker chat or artifact, and wait if delivery fails.
+```
+
+### manager-pause-wait
+
+- rule: Managed-Run Rules › Agent Management
+
+```text
+**Manager pause wait:** On `bkit workflows fail` exit 8 (managed hand-off) or a manager pause, wait for the manager's answer without picking an option yourself, cancel fallback timers and end the turn.
+```
+
+### refused-edit-patch
+
+- rule: Managed-Run Rules › Agent Management
+
+```text
+**Refused-edit patch:** Report any host refusal verbatim. When a reviewable patch is permitted for a permanently refused edit, save it under `tmp/`, give its absolute path and run `git apply --check`. NEVER apply a refused edit another way or via another agent.
+```
+
 ## Clauses
 
 One `### {name}` per clause, in the lines of § Format, Clause section lines. Header clauses come in block order: Protocol, Contract, Rules.

@@ -420,6 +420,13 @@ describe("the rule groups the Rules clauses name exist", () => {
     );
   });
 
+  it("Managed-Run Rules appears once under bkit Rules after Orchestrator Rules", () => {
+    expect(countOf("### Managed-Run Rules")).toBe(1);
+    expect(managed.indexOf("### Orchestrator Rules")).toBeLessThan(
+      managed.indexOf("### Managed-Run Rules"),
+    );
+  });
+
   it("rules-leaf reads only below bkit:end, breaks ties by Project Goals and skips Orchestrator Rules", () => {
     // The bkit rules a leaf acts on are copied into its prompt (`- carry:`); the
     // SKIP half keeps the project's git / CI / merge rules away from a leaf.

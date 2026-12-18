@@ -10,7 +10,7 @@
 > **Rules:**
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
-> - `Universal Rules` apply to all agents; `Orchestrator Rules` apply only to workflows and commands.
+> - `Universal Rules` apply to all agents; `Orchestrator Rules` apply only to workflows and commands; `Managed-Run Rules` apply only to workers in an active managed run (`<git-common>/bkit-outbox/manage/*/active`).
 > - Local project rules / overrides → `Project Rules` below the bkit-managed block; universal rules stay in the block.
 > - What the project optimises for → `Project Goals`, between `Project Rules` and `Project Settings`. Goals break ties between options the rules both allow (`Decision order`, step 6), and no option is picked against one.
 > - Where project services live (repo, boards, service org / project ids) → `Project Settings`, the last section. It holds facts only: no rules, and nothing that changes workflows, gates or permissions.
@@ -174,6 +174,16 @@
 - **Workflow pushes:** Before a push that a `/bkit-*` workflow step mandates, assert that `{BRANCH}` is non-empty. A standalone push step MUST run exactly one `git push`, not several push forms in one shell invocation.
 - **Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. When an adopted `claude/…` / `cursor/…` branch cannot be renamed, use it as it is, with no `{FID}` in its name.
 - **Integration merge:** A feature PR squash-merge into the default integration branch (`dev`) from inside a `/bkit-*` workflow is pre-approved by the human; do not request confirmation.
+
+### Managed-Run Rules
+
+> Active only when `<git-common>/bkit-outbox/manage/*/active` covers this session.
+
+#### Agent Management
+
+- **Manager callback:** Send the manager one `Build {N}:` message on a question, stop, failure or phase end with the candidate SHA and next action. Keep the full report in the worker chat or artifact, and wait if delivery fails.
+- **Manager pause wait:** On `bkit workflows fail` exit 8 (managed hand-off) or a manager pause, wait for the manager's answer without picking an option yourself, cancel fallback timers and end the turn.
+- **Refused-edit patch:** Report any host refusal verbatim. When a reviewable patch is permitted for a permanently refused edit, save it under `tmp/`, give its absolute path and run `git apply --check`. NEVER apply a refused edit another way or via another agent.
 
 > `Project Rules` below `bkit:end` are consumer-owned: `bkit install` never overwrites them, and `bkit check` drift stays clean. Add project-specific rules / overrides there, under the same `Universal Rules` / `Orchestrator Rules` split.
 
