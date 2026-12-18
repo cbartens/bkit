@@ -134,6 +134,7 @@ bkit antigravity  # /Applications/Antigravity.app/Contents/MacOS/Antigravity
 - **Cursor:** the verb passes the repo `cwd` as a positional argument.
 - **OpenCode:** the verb passes no positional argument, and OpenCode reads `opencode.json` from `cwd`.
 - **Antigravity:** the verb spawns detached with no positional argument and `cwd` inherited, so `run_command` subprocesses and stdio MCP servers inherit `.bkit/.env`.
+- **Claude and Codex:** no GUI launcher verb (`bkit claude` / `bkit codex`). Both are CLI-first hosts that inherit `direnv` from the terminal; Dock-launched Claude Desktop and Codex Desktop sessions use the `launchd` tip instead.
 
 **`bkit doctor` check:** reports each `.bkit/.env` key that has a non-empty value in the file but is absent from `process.env`, which marks a Dock / Finder session. Its advisory points to `bkit cursor` / `bkit opencode` / `bkit antigravity`.
 
@@ -331,7 +332,7 @@ Per-action gates on all five hosts, subagents included, enforced by each host's 
 | Claude Code 2.1.317 | Proven in headless mode with `--permission-mode acceptEdits` and with `--permission-mode auto`, and from a subagent started through the `Agent` tool: the first call is refused with the reason, the identical retry runs, and no prompt appears. Headless mode shows no prompt, so a desktop `auto` session is not proven. An untrusted workspace ignores the `permissions.allow` rules of `.claude/settings.json`, so the retry also needs an allow rule for the command (an `--allowedTools` flag or a trusted workspace); without one the permission system itself blocks the retry with "This command requires approval" | Headless mode returns the guard's production refusal for `git push origin main`; the native ask prompt is not seen | `~/.claude/settings.json` |
 | Codex 0.166.0 | Not proven: the scratch `.codex/` layer is untrusted, so the hook never fired and the command ran on the first call. Persisted hook trust or `--dangerously-bypass-hook-trust` is needed, and the check does not use the bypass. Trusting the scratch folder per run with `-c 'projects."<scratch>".trust_level="trusted"'` fails: Codex prints "Codex is ignoring 1 unrecognized configuration setting ... `projects."<scratch>"` is ignored" and the command still runs on the first call | Not proven | `~/.codex/config.toml` |
 | Cursor (`cursor-agent`) | Not proven: `Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.` | Not proven | `~/.cursor/cli-config.json` (keys `permissions.allow`, `permissions.deny`, `approvalMode`) |
-| OpenCode 2.1.4 | Proven with `opencode run --standalone --auto -m opencode/big-pickle` started in the scratch consumer with the process directory and `$PWD` both set to it: the first call is refused with the reason and the identical retry runs. OpenCode loads the plugins of every `.opencode/plugin/` folder from the project up through its parent directories and keeps only the first plugin per `id`, so a consumer nested inside another checkout that holds an older `bkit-guardrails.js` runs that older copy (no refusal) until the copies share one bkit version. OpenCode takes its working directory from `$PWD`, not the process directory | Proven with the same `opencode run` command in the scratch consumer (process directory and `$PWD` both set to it, probe prompt passed from a file) for `gh pr merge 12 --squash`: OpenCode shows no prompt, and the first call fails with `Blocked by bkit OpenCode guardrails: gh pr merge. NEVER run a production command from a workflow, a bkit-manage run or a host that cannot prompt. Run it from a direct Claude Code or Cursor chat. Rule gh-pr-merge: repeating the call does not run it.` | `~/.config/opencode/opencode.jsonc` (a `.jsonc` file) |
+| OpenCode 2.1.4 | Proven with `opencode run --standalone --auto -m opencode/big-pickle` started in the scratch consumer with the process directory and `$PWD` both set to it: the first call is refused with the reason and the identical retry runs. OpenCode loads the plugins of every `.opencode/plugin/` folder from the project up through its parent directories and keeps only the first plugin per `id`, so a consumer nested inside another checkout that holds an older `bkit-guardrails.js` runs that older copy (no refusal) until the copies share one bkit version. OpenCode takes its working directory from `$PWD`, not the process directory | Proven with the same `opencode run` command in the scratch consumer (process directory and `$PWD` both set to it, probe prompt passed from a file) for `gh pr merge 12 --squash`: OpenCode shows no prompt, and the first call fails with `Blocked by bkit OpenCode guardrails: gh pr merge. NEVER run a production command from a workflow, a bkit-manage run or a host that cannot prompt. Run it from a direct Claude Code or Cursor chat. Rule gh-pr-merge: repeating the call does not run it.` | `~/.config/opencode/opencode.jsonc` (a `.jsonc` file; no separate global permission-mode preset outside its permission rules) |
 | Antigravity (`agy` 1.5.19) | Not proven: `RESOURCE_EXHAUSTED (code 429): Individual quota reached` | Not proven; Antigravity stays out of `PROMPTING_HOSTS` | `~/.gemini/config/config.json`, key `userSettings.permissionPreset` (value `AGENT_PERMISSION_PRESET_TURBO` on the checked machine) |
 
 ---
@@ -1094,6 +1095,25 @@ Every supported host offers a question tool in at least some interactive session
 ## Tool name parity
 
 Subagent `tools:` and command bodies use the Claude spelling (`Bash`, `Edit`, `Read`, etc.). Cursor uses different identifiers (`terminal`, `edit_file`, `read_file`, `apply_diff`). T3 (`applyT3`, `.bkit/core/engine/render/hosts.ts`) passes `tools:` through unchanged, with no name mapping. Cursor CLI 2026.10.01 does not enforce `tools:` (measured, § Architectural note — `readonly` reconciled), so the spelling has no effect there.
+
+---
+
+## Verified host limitations
+
+Every deliberate non-parity boundary across the five supported hosts is listed here with its canonical section. Any host gap outside this table is a defect.
+
+<!-- prettier-ignore -->
+| Host / provider | Limitation | Effect in bkit | Canonical section |
+| --- | --- | --- | --- |
+| Cursor | Local databases and transcripts store no per-call token counts and no per-call timestamps (chat start and end only) | `outcome.context`, `outcome.usage` and live compaction size are absent; `time.split.idle` stays `null` | § Context compaction, `.bkit/jsonl.md` |
+| Cursor, Codex | Per-agent `tools:` allowlists are not enforced at runtime | Safety relies on guardrails and GateGuard | § Codex CLI — three deviations, § Architectural note — `readonly` reconciled |
+| Codex, OpenCode, Antigravity | Hooks cannot show an interactive `ask` prompt | Refused-once commands run on identical retry; production commands stay hard-denied | § Guardrails |
+| Claude, Codex | CLI-first hosts launched from a `direnv`-active terminal | No `bkit claude` or `bkit codex` GUI launcher verb; Dock-launched desktop apps use the `launchd` tip | § macOS GUI-isolation |
+| Codex, OpenCode, Antigravity | No cloud session-start issue-injection hook (`LINEAR_ISSUE_ID` / `GITHUB_ISSUE_ID`); OpenCode has no `SessionStart` event | No `bkit-preflight.sh` tracker guard (all three deliver the rules-read advisory via `bkit-rules.*`; `bkit-cloud.yml` gates in `bkit_gate`) | `.bkit/cloud.md` § Session guard per tracker |
+| OpenCode | No separate global permission-mode preset outside its permission rules (`permission` map / `permissions` array) | User-level alignment checks inspect permission `ask` rules only | § Guardrails |
+| OpenCode (`ollama`) | Provider rejects any `variant:` effort field | Agent frontmatter and raised fix-loop pins omit `variant:` | § Frontmatter |
+| Antigravity | No GitHub Actions runner CLI (cloud runs use Google Remote Agents only) | No `--auto=antigravity` value and no `bkit-cloud.yml` runner job | `.bkit/cloud.md` § Cloud-agent support matrix |
+| Antigravity | Transcript-only conversations (no `.db` entry) store no parent link | Subagent conversations known only by `transcript.jsonl` are not rolled up under their parent chat | § Antigravity — installs as a workspace plugin |
 
 ---
 
