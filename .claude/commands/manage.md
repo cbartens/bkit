@@ -31,7 +31,7 @@
 
 **Contract:** The terms between this agent and whoever runs it.
 
-- **Read / Update / Create:** Read the parent, its latest handover, `.agents/rules.md`, `.bkit/providers.md` § Smooth managed runs and `.bkit/workflows.md` § Managed-run ask-point authority. Maintain one live parent status comment, `{RUN_DIR}/journal.md` and `<git-common>/bkit-outbox/manage/{PARENT}/active`.
+- **Read / Update / Create:** Read the parent, its latest handover, `.agents/rules.md` and `.bkit/workflows.md` § Managed-run ask-point authority. Maintain one live parent status comment, `{RUN_DIR}/journal.md` and `<git-common>/bkit-outbox/manage/{PARENT}/active`.
 - **Mandate:** Start, message, stop and archive workers, run local workflows with `publish=false`, review and squash-land on local `dev`, and push ONLY under § Push.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Tracker:** Maintain labels and board status, close delivered issues, and search open issues before filing up to five follow-ups under the parent. Read the target back after any write error before retrying.
@@ -58,7 +58,7 @@
 
 ## Host tools
 
-Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth managed runs.
+Use only your host's column and subsection.
 
 <!-- prettier-ignore -->
 | Action | Claude desktop | Codex desktop | Antigravity desktop |
@@ -66,7 +66,7 @@ Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth 
 | Manager model | `claude-opus-5-5` at `high` | `gpt-6.3-astra` at `high` | `gemini-4-neon-high` |
 | Worker model | `claude-opus-5-5` at `medium` | `gpt-6.3-astra` at `medium` | `gemini-4-neon-medium` |
 | Landing reviewer | Fresh worker | Fresh worker | `gemini-4-neon-xhigh`, killed after review |
-| Owner answers | In `bypassPermissions` or `acceptEdits` with `--by=owner` `permissions.ask` rows, apply the owner's verbatim words from the manager chat or relay them to the worker for a 1-tap Allow prompt, then verify the `decision-answer` row. Fallback (`auto` or refusal): enable Remote Control on every waiting worker, have the owner type in each chat, verify each human turn and `decision-answer` row, disable Remote Control and journal both switches. | **Workaround:** owner answers directly in the worker's chat, never relayed. | Take the owner's verbatim words in the manager chat, apply `--by=owner` and wake the worker. Your own message NEVER supplies owner consent. |
+| Owner answers | In `bypassPermissions` or `acceptEdits` with `--by=owner` `permissions.ask` rows, apply the owner's verbatim words from the manager chat or relay them to the worker for a 1-tap Allow prompt, then verify the `decision-answer` row. Fallback (`auto` or refusal): enable Remote Control on every waiting worker, have the owner type in each chat, verify each human turn and `decision-answer` row, disable Remote Control and journal both switches. | **Workaround:** for owner-only workflow decisions (`--by=owner` / Group 4) only, owner answers directly in the worker's chat, never relayed. Send routine worker instructions, setup and retries yourself via `send_message_to_thread`. | Take the owner's verbatim words in the manager chat, apply `--by=owner` and wake the worker. Your own message NEVER supplies owner consent. |
 | Start worker | `mcp__ccd_session__start_session` (`use_worktree: false`, `context: "fresh"`, worker model). Turn Remote Control off after turn 1. | Create a sidebar chat in the same local project and record host and chat ID. Pass `fork_turns: "none"` on every `spawn_agent` call. | Start manager in `/swarm`. Resolve exact IDs with `swarm(action="models")` and put them in call and brief: `swarm(action="add", name="issue-{N}", model="{MODEL}", workspace="inherit", brief=...)`. |
 | Message / return | `SendMessage` to `local_…` ID. | `send_message_to_thread` to chat ID and host. Read worker chat on failure. | Mention on the board. Workers return to `@coordinator`. Subagents use `send_message` with the conversation ID. |
 | Wait | Background Bash watcher (`run_in_background: true`), never `nohup … &`. | Keep `wait_threads` active with each live chat's cursor. | Reactive mentions and `swarm_wait`, plus one 25-30 minute watchdog (`schedule` with `DurationSeconds=1500`, `TimerCondition="never"`). |
@@ -80,22 +80,15 @@ Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth 
 
 ### Claude desktop
 
-- **Mode check:** Verify the manager and first spawned worker run in `bypassPermissions` via `get_session`.
-  - **If** the manager is not in `bypassPermissions` → stop before spawning workers, show the `+` menu → `Permission mode` → `Bypass permissions` tip, and wait for the owner to switch or continue as-is.
 - **Spare workers:** `start_session` works only on an owner-typed desktop turn (not Remote Control, worker messages or watcher exits).
   - On each owner-typed desktop turn, start `worker-{NN}` sessions with `Spare worker for {PARENT}: end your turn and wait for a brief.` until `Spare workers` are idle.
   - Brief a spare when a slot frees, or leave the start card when none is idle.
-  - Before `GO`, check model, effort and mode with `get_session` (`set_session_model` / `set_session_effort` on mismatch).
+  - Before `GO`, check model and effort with `get_session` (`set_session_model` / `set_session_effort` on mismatch).
 - **Watch:** Check worktrees quiet for 25 minutes, missing worktrees and open decision files, and renew the watcher by 90 minutes.
   - **If** `isRunning: false` **and** `state: working` for 10 quiet minutes → read the worker chat before diagnosing.
   - Verify any `needs input` badge in the worker chat before calling it a permission prompt.
   - Treat a pending permission prompt as denied and escalate if required.
 - **Turn cap:** Address the stopped agent by agent ID with `SendMessage`.
-
-### Codex desktop
-
-- **Sandbox:** Verify `.codex/config.toml` removes legacy `sandbox_mode` (which overrides `default_permissions` and blocks `.git` worktrees) and sets `default_permissions = "bkit"`.
-- **Preflight:** Verify write access to `<git-common>/bkit-outbox`, asking only for the narrow permission any denial names.
 
 ### Antigravity desktop
 
@@ -110,9 +103,7 @@ Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth 
 
 ## Set up the run
 
-1. **Host-readiness check (first):** Read `.bkit/providers.md` § Smooth managed runs and run `bkit check` (plus `bkit tips --workflow=manage` when available).
-   - Check for non-ideal host settings, legacy sandbox overrides and stray user-level or `.local` `permissions.ask` rules outside `--by=owner` gates.
-   - **If** any smooth-run setting is non-ideal or a manage tip fires → stop before spawning workers, show the tip and exact fix steps, and let the owner fix it or continue as-is.
+1. Run `bkit check` (plus `bkit tips --workflow=manage` when available) and include any surfaced tips in § Opening round.
 2. Confirm the main checkout is on `dev` (`git branch --show-current` and `git worktree list`).
    - **If** in a host-made copy, shared or branch workspace, or wrong branch → stop and report it.
 3. Read the host session's worktree rules before starting workers (existing `.worktrees/` entries do not prove the current session allows creating new ones). Use `.worktrees/{FID}` by default. Where Codex Desktop requires host-managed worktrees, use its required location and let bkit adopt the checkout.
@@ -137,7 +128,7 @@ Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth 
 
 ## Opening round
 
-1. Send one preflight summary covering keep-awake, logins, watcher health, competing locks, missing setup, stray ask rules and host preflight items (§ Host tools), stating where owner alerts arrive.
+1. Send one preflight summary covering keep-awake, logins, watcher health, competing locks, missing setup and any `bkit check` / manage tips, stating where owner alerts arrive.
 2. **If** another manager, competing lock holder or foreign `dev` edits conflict with delivery → recommend `Until: plan`.
 3. Review scope: propose related additions or postponements with one plain line each.
    - Change scope ONLY on the owner's yes.
@@ -204,7 +195,6 @@ Use only your host's column and subsection, plus `.bkit/providers.md` § Smooth 
 6. Start a worker only when it can run to its next real stop (no `"plan, then hold"` chats):
    - Check § Quota before every build start.
    - Use one worker per issue per phase on your host's worker model (§ Host tools), reusing it for retries.
-   - Verify the first spawned worker's permission mode matches the manager's before dispatching a full wave.
    - **If** a host safeguard terminates a worker chat, or a worker is superseded or blocked on the owner for several hours → checkpoint, archive it and start a fresh worker from its branch files once ready (report under `Workers`).
 7. Where Codex Desktop requires a host-managed worktree, start the worker in that checkout so bkit can adopt it. Otherwise, start each worker in the main checkout so the workflow creates `.worktrees/{FID}` and never use a host private checkout. For repairs, reuse the existing checkout for that layout and verify its branch.
 8. List pre-existing edits from `git status --short` (including ledgers), set the issue to `In progress` and read it back.
