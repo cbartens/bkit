@@ -1027,3 +1027,5 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-19T13:16:59Z","noun":"fids","verb":"design","flags":["fid","month","prompt-file","description-file"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-19T13:17:08Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-19T13:17:12Z","noun":"ledgers","verb":"commit","flags":["root","only-if-dirty-tracked","scope","mode","month","fid","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-19T13:17:13Z","noun":"worktrees","verb":"setup","flags":["workflow","fid","month","detect"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-19T21:55:07Z","noun":"branches","verb":"land","flags":["workflow","fid","month","token","issue","branch"]}
