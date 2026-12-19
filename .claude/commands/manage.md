@@ -216,7 +216,8 @@ Use only your host's column and subsection.
 6. Fill permitted slots in the same turn, counting cross-repo lock holders via lock and queue files or `ps -p {PID} -o pid,comm` and holding each slot until its gate exits.
    - Model-only work runs at any load.
    - Require >= 40 GB free disk space before creating a new worktree.
-7. On macOS, **If** `fseventsd` exceeds 100% CPU across three checks 1 minute apart **and** 1-minute load exceeds 15 → recheck load and give the owner `sudo killall fseventsd` (agent shells hard-deny `sudo`). Refer other hung services to the owner.
+7. On macOS, **If** tests or a push stall on the load limit (or 1-minute load exceeds 15) → measure load, swap usage, `fseventsd` CPU and resident memory, and heavy non-bkit watchers (`ps -o pid,pcpu,rss,comm`).
+   - **If** `fseventsd` exceeds 100% CPU across three checks 1 minute apart **or** exceeds 1 GB resident memory while load is above the test limit (or swap is heavily used) → hold off starting new test-heavy builds and send the owner one alert with the measurements, `sudo killall fseventsd` (plus the one-time Time Machine rescan / brief Spotlight re-index cost) and any heavy non-bkit watchers to quit (e.g. OrbStack, other coding-app helpers); never run `sudo` or quit user apps yourself, and re-measure before resuming once the owner acts. Refer other hung services to the owner.
 8. Answer status requests or stop an owner-named issue, then continue other eligible work.
 
 ## Findings, convergence and unsticking
