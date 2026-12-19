@@ -655,18 +655,22 @@ export const CONTEXT_HOSTS: ReadonlySet<string> = new Set([
   "claude-code",
   "antigravity",
   "opencode",
+  "codex",
 ]);
 
 /**
- * The run's subagents, per agent type: `runs` = subagents of that type with a model call in
- * the run, `peak` = the largest context (input + cache write + cache read tokens of one model
- * call) any of them reached in it. On Antigravity 2.0 and OpenCode, `byAgent.orchestrator`
- * records the orchestrator conversation's peak context (`input + cacheRead`).
+ * The run's context peaks, per agent type: `runs` = chats of that type with a model call in
+ * the run, `peak` = the largest context of one model call any of them reached in it.
+ * `byAgent.orchestrator` is the run's orchestrator chats: on Claude Code, input + cache write +
+ * cache read of the main chat's calls; on Codex, Antigravity 2.0 and OpenCode, `input +
+ * cacheRead`. Every other key is a subagent type (`unknown` for a name outside
+ * `MODEL_ENTRY_AGENT`); a descendant of a chat the run names is a subagent; an unnamed sibling
+ * and its children are left out.
  * `host` = where the counts came from. On `recommend-once` hosts, the three optional
  * compaction-advice counts record distinct chats in the run.
  */
 export interface ContextBlock {
-  host: "claude-code" | "antigravity" | "opencode";
+  host: "claude-code" | "antigravity" | "opencode" | "codex";
   byAgent: Record<string, { peak: number; runs: number }>;
   compactions?: number;
   compactionRulesRereads?: number;
@@ -2170,7 +2174,7 @@ export function validate(event: unknown): ValidationResult {
         return {
           ok: false,
           reason:
-            "outcome context needs host claude-code|antigravity|opencode and a byAgent object",
+            "outcome context needs host claude-code|codex|antigravity|opencode and a byAgent object",
         };
       }
       for (const [agent, a] of Object.entries(byAgent)) {

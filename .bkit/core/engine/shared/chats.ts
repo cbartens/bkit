@@ -115,6 +115,8 @@ export type ContextSizeResult =
 
 interface Member {
   id: string;
+  /** The id of the chat that spawned this one; null for the entry's root. */
+  parent: string | null;
   agent: string | null;
   read: () => ChatRecord[];
 }
@@ -774,6 +776,7 @@ function groupByRoot(platform: Platform, raws: Raw[]): ChatEntry[] {
       ids: all.map((e) => e.id),
       members: all.map((e) => ({
         id: e.id,
+        parent: e === root ? null : e.parent,
         agent: e === root ? null : e.agent,
         read: e.read,
       })),
@@ -912,9 +915,10 @@ function listClaude(home: string, opts: ListOptions): ChatEntry[] {
         cwd: () => str(headLines(mainFile, 200).find((d) => str(d.cwd))?.cwd),
         ids: [sessionId],
         members: [
-          { id: sessionId, agent: null, read: () => claudeRecords(mainFile) },
+          { id: sessionId, parent: null, agent: null, read: () => claudeRecords(mainFile) },
           ...subFiles.map((file) => ({
             id: `${sessionId}/${path.basename(file, ".jsonl")}`,
+            parent: sessionId,
             agent: claudeAgent(file),
             read: () => claudeRecords(file),
           })),
@@ -1629,6 +1633,25 @@ function agyMetaOrNull(db: DatabaseSync, id: string): AgyMeta | null {
   }
 }
 
+/** The varints of a packed repeated field; a run cut short in a varint gives none. */
+function packedVarints(buf: Buffer): number[] {
+  const out: number[] = [];
+  let i = 0;
+  while (i < buf.length) {
+    let r = 0;
+    let s = 1;
+    let x: number;
+    do {
+      if (i >= buf.length) return [];
+      x = buf[i++];
+      r += (x & 0x7f) * s;
+      s *= 128;
+    } while (x & 0x80);
+    out.push(r);
+  }
+  return out;
+}
+
 function agyRecords(
   file: string | null,
   rootDir: string,
@@ -1654,7 +1677,7 @@ function agyRecords(
       if (!b) continue;
       const { model, effort } = splitModel(pbStr(b, "1.19"), pbStr(b, "1.21"));
       const time = pbAll(b, "2")
-        .filter((v): v is number => typeof v === "number")
+        .flatMap((v) => (typeof v === "number" ? [v] : packedVarints(v)))
         .map((idx) => stepTime.get(idx))
         .find((t) => t !== undefined && Number.isFinite(t));
       const input = nonNegSafeInt(pbNum(b, "1.4.2"));

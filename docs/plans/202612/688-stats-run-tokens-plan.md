@@ -124,7 +124,7 @@ Two things record what a workflow run cost. The workflow close (`bkit workflows 
 | A subagent whose agent name is missing, or outside `MODEL_ENTRY_AGENT` (letters, digits and `._:-`, 1-128 characters) | Filed under `unknown` on every host, Claude Code included; the dropped name is never logged or written |
 | An OpenCode fork that the run's `session` rows or the closing chat name | Counted as the orchestrator; the entry's root session it was forked from is not read (today's behaviour), even when that root calls the model inside the run, so it is neither the orchestrator nor a subagent |
 | The primary non-Claude chat's only in-run calls are a subagent's | The block keeps that host with the subagent entry and does not fall back to another host |
-| A child session that the run does not name (OpenCode fork or subagent, Antigravity or Codex subagent) | Counted as a subagent under its own agent name |
+| A child session that the run does not name (OpenCode fork or subagent, Antigravity or Codex subagent) | Counted as a subagent under its own agent name when it descends from a chat the run names, or from the entry's root when the run names none; an unnamed sibling of a named child chat, and that sibling's own children, are left out of `byAgent` and `outcome.models` |
 | `recommend-once` compaction counts on Antigravity and OpenCode | Count orchestrator chats only, exactly as today; subagent peaks never change `windowCrossedAdvised`, `windowCrossedUnadvised` or `sizeUnreadable` |
 | The run ran on Cursor | No `context` block; `.bkit/jsonl.md` states that local Cursor files hold no per-call token counts |
 | An outcome row with `context.host: "cursor"` or an unknown host | `validate` still refuses it |
@@ -160,6 +160,11 @@ The Cursor row and the transcript-only Antigravity row are folded into the `cont
 | A run whose `session` rows name only Claude Code reads no Codex chat under `CODEX_HOME`, while a run that names Codex does | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 3 |
 | `validate` accepts `context.host: "codex"` and still refuses `cursor` and unknown hosts | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` | 3 |
 | Real CLI: `workflows close` from a Codex chat writes a `codex` context block that `.bkit/stats.jsonl` accepts | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 3 |
+| agentContextBlock tests point CODEX_HOME at a temporary folder | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 5 |
+| agentContextBlock leaves out the subagents of an unnamed sibling of the run's named child chat | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 6 |
+| agentContextBlock files a subagent named orchestrator under unknown, apart from the orchestrator chats | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 7 |
+| agentContextBlock counts a subagent named after an Object.prototype property without polluting built-ins | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 8 |
+| listChatsSync gives a Claude Code main chat no parent and each subagent chat its session id as parent | Unit | `.bkit/core/engine/shared/chats.test.ts` | 9 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -471,7 +476,7 @@ One group within the `bkit.workflows.tasks` caps: 4 tasks and 16 `TEST FIRST` te
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Time Antigravity `.db` model calls from packed step indices
+- [x] **TASK 1:** Time Antigravity `.db` model calls from packed step indices
   - **UPDATE:** `agyRecords` in `.bkit/core/engine/shared/chats.ts`: read `gen_metadata` field 2 as a packed varint run when `pbAll` returns a Buffer, and as one index when it returns a number; a malformed run gives no index, and the reader never throws
   - **READ:** `pbFields` in `.bkit/core/engine/shared/chats.ts`: the varint decode to mirror
   - **UPDATE:** `.bkit/core/engine/shared/chats.test.ts`: the `agyDb` fixture gains an option that writes field 2 packed; the new test below
@@ -491,7 +496,7 @@ One group within the `bkit.workflows.tasks` caps: 4 tasks and 16 `TEST FIRST` te
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Record Antigravity and OpenCode subagent peaks and a Claude Code orchestrator peak beside the existing entries, with bounded agent keys
+- [x] **TASK 2:** Record Antigravity and OpenCode subagent peaks and a Claude Code orchestrator peak beside the existing entries, with bounded agent keys
   - **UPDATE:** `hostContextBlock` in `.bkit/core/engine/commands/workflow/run-facts.ts`: in the non-Claude branch, named members (else the root) feed `byAgent.orchestrator`, `entrySessions` and `peakBySession` as today; when a member is named but the root (`members[0]`, `agent: null`) is not, the root is skipped and is neither orchestrator nor subagent; every other member's in-run calls go to `byAgent[agent]`; subagents with model calls but none timed log `[bkit-telemetry] {host} subagent chat has no timed model calls; left out of outcome.context` once per host per close, however many there are; in both branches a key failing `MODEL_ENTRY_AGENT` becomes `unknown`
   - **UPDATE:** `hostContextBlock` in `.bkit/core/engine/commands/workflow/run-facts.ts`: in the Claude Code branch, `chat.main` from the existing `readChatSync(entry)` call goes through `callsInRun` with host `claude-code` (input + cache write + cache read); each main chat with a call in the run adds 1 to `byAgent.orchestrator.runs`, and `peak` is the largest such call; `peakBySession` stays unfed, because Claude Code's compaction state is `native`
   - **READ:** `readChatSync` in `.bkit/core/engine/shared/chats.ts`: `main` is the entry's first member's records, timed `model-call` records with `tokens`
@@ -536,7 +541,7 @@ One group within the `bkit.workflows.tasks` caps: 4 tasks and 16 `TEST FIRST` te
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Add Codex to `outcome.context`
+- [x] **TASK 3:** Add Codex to `outcome.context`
   - **UPDATE:** `ContextSource` in `.bkit/core/engine/commands/workflow/run-facts.ts`: adds `codexThreadId?: string`
   - **UPDATE:** `contextSource` in `.bkit/core/engine/commands/workflow/run-facts.ts`: sets `codexThreadId` when `chat.platform === "codex"`
   - **UPDATE:** `ContextHost` in `.bkit/core/engine/commands/workflow/run-facts.ts`: adds `"codex"`
@@ -587,7 +592,7 @@ One group within the `bkit.workflows.tasks` caps: 4 tasks and 16 `TEST FIRST` te
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Rebuild `dist/` and re-render the mirrors
+- [x] **TASK 4:** Rebuild `dist/` and re-render the mirrors
   - **UPDATE:** `dist/shared/chats.js`: rebuilt by `pnpm build`
   - **UPDATE:** `dist/commands/workflow/run-facts.js`: rebuilt by `pnpm build`
   - **UPDATE:** `dist/ledgers/telemetry.js`: rebuilt by `pnpm build`
@@ -602,6 +607,58 @@ One group within the `bkit.workflows.tasks` caps: 4 tasks and 16 `TEST FIRST` te
 <!-- bkit:task 4 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 5 start -->
+
+- [x] **TASK 5:** A unit-test run on a machine with Codex installed walks the developer's real `~/.codex` store and times out the local gate
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.test.ts:2308` · **Round:** 1
+  - **DONE WHEN:** every `agentContextBlock` test that sets `codexThreadId` or can open the Codex host points `CODEX_HOME` at a temporary folder (a describe-level `beforeEach` stub or a per-test stub), the named test runs in milliseconds whatever `~/.codex` holds, and no `run-facts.test.ts` case reads the developer's real Codex store.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock tests point CODEX_HOME at a temporary folder` fails on `process.env.CODEX_HOME` being unset inside the `agentContextBlock` describe, so the unreadable-only fallback test lists the real `~/.codex` rollouts
+
+<!-- bkit:task 5 end -->
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** A run worked inside a spawned child chat (a Codex worker thread, an Antigravity swarm worker, an OpenCode task session or fork) records its sibling workers and their subagents as its own subagents
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:1086` · **Round:** 1
+  - **DONE WHEN:** the `Member` type in `.bkit/core/engine/shared/chats.ts` carries the id of the member's parent chat (null for the root), filled on every host that links chats (Codex `parent_thread_id`, Antigravity spawner link, OpenCode `parentID`, Claude Code subagent files under their main chat); `agentContextBlock` counts as subagents only the descendants of the run's orchestrator chats, so an unnamed sibling of a named child chat and that sibling's own children are left out of `byAgent`; a run that names the root chat, or names no chat, still counts every other member as before; `.bkit/core/.bkit/jsonl.md` § Per-Kind Fields `outcome` `context?` says subagents are the descendants of the run's chats; `scripts/harvest/bkit-harvest.mjs`, which imports `listChatsSync` from the same module, is updated where it reads members and `pnpm test:harvest` passes.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock leaves out the subagents of an unnamed sibling of the run's named child chat` fails on `byAgent` holding the sibling worker's agent and its `explore` grandchild when an OpenCode root `ses_mgr` has a named child `ses_w1` and an unnamed child `ses_w2` whose `explore` child calls inside the run
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** A consumer subagent named `orchestrator` merges its peak and run count into the orchestrator entry, and on Claude Code makes a block with real subagent data look orchestrator-only
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:1061` · **Round:** 1
+  - **DONE WHEN:** a subagent whose agent name is `orchestrator` is filed under `unknown` (the Q2 bound, decision `688-context-agent-keys-bounded`, extended to the reserved key) on all four hosts; `byAgent.orchestrator` holds only orchestrator chats; a Claude Code block whose subagent is named `orchestrator` passes `hasAgents`; `.bkit/core/.bkit/jsonl.md` names the reserved key beside the `MODEL_ENTRY_AGENT` bound.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock files a subagent named orchestrator under unknown, apart from the orchestrator chats` fails on `byAgent.orchestrator` taking the subagent's peak and a second run on OpenCode, and on a Claude Code block whose only subagent is named `orchestrator` falling back to an OpenCode chat the run names
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** A subagent whose host-file agent name equals an inherited `Object.prototype` property passes the new key bound, pollutes `Object.prototype` in the close process and drops its own peak from `outcome.context`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:1056` · **Round:** 1
+  - **DONE WHEN:** a subagent whose agent name is `__proto__`, `constructor` or any other `Object.prototype` property name is counted in `outcome.context.byAgent` (under `unknown`, or under its own key on a prototype-free map), and neither `Object.prototype` nor `Object` nor any built-in function gains a property during `agentContextBlock`, on every host branch (Claude Code, Codex, Antigravity, OpenCode).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock counts a subagent named after an Object.prototype property without polluting built-ins` fails on `byAgent` holding no entry for the OpenCode child sessions with agent `__proto__` and `constructor` that call inside the run, and on `Object.hasOwn(Object.prototype, "runs")` being true afterwards (the test deletes `runs` and `peak` from `Object.prototype` and `Object` in a `finally`, so later tests stay clean)
+  - **TEST EXCEPTION:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock counts a subagent named after an Object.prototype property without polluting built-ins` fails on `byAgent` holding no entry for the OpenCode child sessions with agent `__proto__` and `constructor` that call inside the run, and on `Object.hasOwn(Object.prototype, "runs")` being true afterwards — only the test's `finally` clean-up changed after its recorded failure (`Reflect.deleteProperty` replaced the casts a type-escape gate flagged), and the assertions that failed before the code are unchanged, so the recorded failure still describes this test (owner, 2026-12-20)
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Claude Code chat members record their parent chat, proven by a test
+  - **DONE WHEN:** `listChatsSync(home, { platforms: ["claude-code"] })` over a Claude Code fixture with a main transcript and subagent transcripts gives the main member `parent: null` and each subagent member `parent` equal to the main chat's session id, and a test asserts it.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/shared/chats.test.ts` `listChatsSync gives a Claude Code main chat no parent and each subagent chat its session id as parent` fails on a subagent member whose `parent` is not the main chat's session id
+
+<!-- bkit:task 9 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

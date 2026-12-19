@@ -661,11 +661,13 @@ export type ContextSource = Partial<ClaudeTranscripts> &
   OpencodeTranscripts & {
     /** Present and true only when `AGY_CLI_AUTO_COMPACT_OVERRIDE` is non-empty. */
     overrideSet?: boolean;
+    /** The running Codex thread's id; omitted outside Codex. */
+    codexThreadId?: string;
   };
 
 /**
  * The transcripts the close reads for context peaks: the closing chat's id goes to
- * `agentContextBlock` only when `chat` (`hostChat`) names Claude Code, Antigravity 2.0, or
+ * `agentContextBlock` only when `chat` (`hostChat`) names Claude Code, Codex, Antigravity 2.0, or
  * OpenCode, so a chat-id variable inherited from an outer host's shell names no closing chat.
  */
 export function contextSource(
@@ -680,6 +682,7 @@ export function contextSource(
     ...(chat.platform === "opencode" && chat.id !== undefined
       ? { opencodeSessionId: chat.id }
       : {}),
+    ...(chat.platform === "codex" && chat.id !== undefined ? { codexThreadId: chat.id } : {}),
     ...(appDataDir === undefined ? {} : { appDataDir }),
     ...(overrideSet ? { overrideSet: true } : {}),
   };
@@ -946,7 +949,8 @@ interface RunCalls {
  * Skips `model-call` records with `tokens: null` (or `tokens.input === null` on `antigravity`/
  * `opencode`), counting them in `tokenless` so `no-tokens` chats classify as `sizeUnreadable`
  * instead of `peak: 0`. Computes `input + cacheRead` for `antigravity` and `opencode` (matching
- * live readers) and `input + cacheWrite + cacheRead` for `claude-code`.
+ * live readers) and for `codex` (whose `input` excludes the cached tokens), and
+ * `input + cacheWrite + cacheRead` for `claude-code`.
  */
 function callsInRun(
   records: readonly ChatRecord[],
@@ -972,7 +976,7 @@ function callsInRun(
   return { calls, tokenless };
 }
 
-type ContextHost = "claude-code" | "antigravity" | "opencode";
+type ContextHost = "claude-code" | "antigravity" | "opencode" | "codex";
 
 export interface CompactionContextOptions {
   rows: readonly Record<string, unknown>[];
@@ -1001,6 +1005,39 @@ export function undeliveredCompactionAdvice(
     }
   }
   return [...unclosed.entries()].map(([session, step]) => ({ step, session }));
+}
+
+/**
+ * The members of a chat entry that count for the run, in member order. Each member
+ * the run names (a `linked` fingerprint) is an orchestrator; with none named, the entry's root is.
+ * Every descendant of an orchestrator is a subagent; an unnamed root and unnamed siblings with
+ * their children are left out.
+ */
+function countedMembers(
+  entry: ChatEntry,
+  linked: ReadonlySet<string>,
+): Array<{ member: ChatEntry["members"][number]; role: "orchestrator" | "subagent" }> {
+  const root = entry.members[0];
+  const matched = entry.members.filter((m) => linked.has(chatFingerprint(entry.platform, m.id)));
+  const orchestrators = matched.length > 0 ? matched : root === undefined ? [] : [root];
+  const parentOf = new Map(entry.members.map((m) => [m.id, m.parent]));
+  const isDescendant = (m: ChatEntry["members"][number]): boolean => {
+    const seen = new Set<string>();
+    let up = m.parent;
+    while (up !== null && !seen.has(up)) {
+      if (orchestrators.some((o) => o.id === up)) return true;
+      seen.add(up);
+      up = parentOf.get(up) ?? null;
+    }
+    return false;
+  };
+  const out: Array<{ member: ChatEntry["members"][number]; role: "orchestrator" | "subagent" }> =
+    [];
+  for (const member of entry.members) {
+    if (orchestrators.includes(member)) out.push({ member, role: "orchestrator" });
+    else if (member !== root && isDescendant(member)) out.push({ member, role: "subagent" });
+  }
+  return out;
 }
 
 /** The context block of one host's chats linked to the run, from `listChatsSync` and `readChatSync`. */
@@ -1049,6 +1086,19 @@ function hostContextBlock(
   const byAgent: ContextBlock["byAgent"] = {};
   const peakBySession = new Map<string, number>();
   const entrySessions = new Set<string>();
+  const add = (key: string, peak: number) => {
+    const a = (byAgent[key] ??= { peak: 0, runs: 0 });
+    a.runs++;
+    a.peak = Math.max(a.peak, peak);
+  };
+  const agentKey = (agent: string | null): string =>
+    agent !== null &&
+    MODEL_ENTRY_AGENT.test(agent) &&
+    agent !== "orchestrator" &&
+    !(agent in Object.prototype)
+      ? agent
+      : "unknown";
+  let untimedLogged = false;
   for (const entry of entries) {
     if (host === "claude-code") {
       let chat: ChatContents;
@@ -1058,23 +1108,18 @@ function hostContextBlock(
         log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
         continue;
       }
+      const main = callsInRun(chat.main, startMs, endMs, host);
+      if (main.calls.length > 0) add("orchestrator", Math.max(...main.calls.map(([, c]) => c)));
       for (const sub of chat.subs) {
         const inRun = callsInRun(sub.records, startMs, endMs, host);
         if (inRun.calls.length === 0) continue;
-        const peak = Math.max(...inRun.calls.map(([, c]) => c));
-        const a = (byAgent[sub.agent || "unknown"] ??= { peak: 0, runs: 0 });
-        a.runs++;
-        a.peak = Math.max(a.peak, peak);
+        add(agentKey(sub.agent), Math.max(...inRun.calls.map(([, c]) => c)));
       }
       continue;
     }
 
-    const matched = entry.members.filter((m) => linkedSessions.has(chatFingerprint(host, m.id)));
-    const membersToRead =
-      matched.length > 0 ? matched : entry.members.length > 0 ? [entry.members[0]] : [];
-    for (const member of membersToRead) {
-      const fp = chatFingerprint(host, member.id);
-      entrySessions.add(fp);
+    for (const { member, role } of countedMembers(entry, linkedSessions)) {
+      const isOrchestrator = role === "orchestrator";
       let records: ChatRecord[];
       try {
         records = member.read();
@@ -1083,12 +1128,26 @@ function hostContextBlock(
         continue;
       }
       const inRun = callsInRun(records, startMs, endMs, host);
-      if (inRun.calls.length === 0) continue;
-      const peak = Math.max(...inRun.calls.map(([, c]) => c));
-      const a = (byAgent.orchestrator ??= { peak: 0, runs: 0 });
-      a.runs++;
-      a.peak = Math.max(a.peak, peak);
-      peakBySession.set(fp, Math.max(peakBySession.get(fp) ?? 0, peak));
+      if (isOrchestrator) {
+        const fp = chatFingerprint(host, member.id);
+        entrySessions.add(fp);
+        if (inRun.calls.length === 0) continue;
+        const peak = Math.max(...inRun.calls.map(([, c]) => c));
+        add("orchestrator", peak);
+        peakBySession.set(fp, Math.max(peakBySession.get(fp) ?? 0, peak));
+        continue;
+      }
+      if (inRun.calls.length > 0) {
+        add(agentKey(member.agent), Math.max(...inRun.calls.map(([, c]) => c)));
+      } else if (!untimedLogged) {
+        const calls = records.filter((r) => r.kind === "model-call");
+        if (calls.length > 0 && calls.every((r) => r.time === null)) {
+          untimedLogged = true;
+          log?.(
+            `[bkit-telemetry] ${host} subagent chat has no timed model calls; left out of outcome.context`,
+          );
+        }
+      }
     }
   }
 
@@ -1144,11 +1203,19 @@ function hostContextBlock(
 }
 
 /**
- * The run's context peaks per agent type, from the chats `shared/chats.ts` reads:
- * - Claude Code: each subagent chat of a linked chat, under its agent type (`unknown` without
- *   one); context = input + cache-write + cache-read tokens.
- * - Antigravity 2.0 and OpenCode: each linked conversation's model calls under
- *   `byAgent.orchestrator`; context = input + cache-read tokens.
+ * The run's context peaks per agent type, from the chats `shared/chats.ts` reads. Each host's
+ * members are the main chat first, then its subagent chats (`unknown` for an agent name that is
+ * missing, outside `MODEL_ENTRY_AGENT`, the reserved `orchestrator`, or an `Object.prototype`
+ * property name):
+ * - Claude Code: the main chat's calls under `byAgent.orchestrator` (input + cache-write +
+ *   cache-read tokens of the largest call), and each subagent chat under its agent type.
+ * - Codex, Antigravity 2.0 and OpenCode: each chat the run names (else the entry's root) under
+ *   `byAgent.orchestrator`, and each descendant of those chats under its agent type; context =
+ *   input + cache-read tokens. Unnamed siblings and their children are left out. A member named
+ *   while the entry's root is not leaves the root out. A
+ *   primary block whose only in-run calls are a subagent's passes `hasAgents` and does not fall
+ *   back.
+ * - Cursor: no block, because local Cursor files hold no per-call token counts.
  * Each model call goes by its own timestamp in [startMs, endMs], across the chat running the
  * close and each chat whose fingerprint `chats` holds (the run's `session` rows). Undefined when
  * no chat is known, no transcript is found or no model call fell in the run (except on
@@ -1187,7 +1254,10 @@ export function agentContextBlock(
   const block = (host: ContextHost, chatId: string | null) =>
     hostContextBlock(host, startMs, endMs, src, chatId, wanted, log, compaction);
   const hasAgents = (b: ContextBlock | undefined): b is ContextBlock =>
-    b !== undefined && Object.keys(b.byAgent).length > 0;
+    b !== undefined &&
+    Object.keys(b.byAgent).some((k) => b.host !== "claude-code" || k !== "orchestrator");
+  const orchestratorOnly = (b: ContextBlock | undefined): boolean =>
+    b !== undefined && b.host === "claude-code" && Object.keys(b.byAgent).join() === "orchestrator";
   const pickWithFallback = (
     primaryHost: ContextHost,
     primaryId: string,
@@ -1196,41 +1266,59 @@ export function agentContextBlock(
     const primary = block(primaryHost, primaryId);
     if (hasAgents(primary)) return primary;
     let fallbackUnreadable: ContextBlock | undefined;
+    let fallbackOrchestratorOnly: ContextBlock | undefined;
     if (hasLinkedChats) {
       for (const fb of fallbacks) {
         if (!named(fb)) continue;
         const candidate = block(fb, null);
         if (hasAgents(candidate)) return candidate;
-        if (candidate !== undefined && fallbackUnreadable === undefined) {
+        if (orchestratorOnly(candidate)) fallbackOrchestratorOnly ??= candidate;
+        else if (candidate !== undefined && fallbackUnreadable === undefined) {
           fallbackUnreadable = candidate;
         }
       }
     }
-    return primary ?? fallbackUnreadable;
+    return orchestratorOnly(primary)
+      ? (fallbackUnreadable ?? primary)
+      : (primary ?? fallbackUnreadable ?? fallbackOrchestratorOnly);
   };
   if (src.sessionId !== undefined && src.sessionId !== "") {
     if (!SESSION_ID.test(src.sessionId)) return undefined;
-    return pickWithFallback("claude-code", src.sessionId, ["antigravity", "opencode"]);
+    return pickWithFallback("claude-code", src.sessionId, ["antigravity", "opencode", "codex"]);
   }
   if (src.conversationId !== undefined && src.conversationId !== "") {
     if (!SESSION_ID.test(src.conversationId)) return undefined;
-    return pickWithFallback("antigravity", src.conversationId, ["claude-code", "opencode"]);
+    return pickWithFallback("antigravity", src.conversationId, [
+      "claude-code",
+      "opencode",
+      "codex",
+    ]);
   }
   if (src.opencodeSessionId !== undefined && src.opencodeSessionId !== "") {
     if (!SESSION_ID.test(src.opencodeSessionId)) return undefined;
-    return pickWithFallback("opencode", src.opencodeSessionId, ["claude-code", "antigravity"]);
+    return pickWithFallback("opencode", src.opencodeSessionId, [
+      "claude-code",
+      "antigravity",
+      "codex",
+    ]);
+  }
+  if (src.codexThreadId !== undefined && src.codexThreadId !== "") {
+    if (!SESSION_ID.test(src.codexThreadId)) return undefined;
+    return pickWithFallback("codex", src.codexThreadId, ["claude-code", "antigravity", "opencode"]);
   }
   if (!hasLinkedChats) return undefined;
   let fallbackUnreadable: ContextBlock | undefined;
-  for (const host of ["claude-code", "antigravity", "opencode"] as const) {
+  let orchestratorOnlyBlock: ContextBlock | undefined;
+  for (const host of ["claude-code", "codex", "antigravity", "opencode"] as const) {
     if (!named(host)) continue;
     const candidate = block(host, null);
     if (hasAgents(candidate)) return candidate;
-    if (candidate !== undefined && fallbackUnreadable === undefined) {
+    if (orchestratorOnly(candidate)) orchestratorOnlyBlock ??= candidate;
+    else if (candidate !== undefined && fallbackUnreadable === undefined) {
       fallbackUnreadable = candidate;
     }
   }
-  return fallbackUnreadable;
+  return fallbackUnreadable ?? orchestratorOnlyBlock;
 }
 
 /** What `modelsBlock` reads the run's hosts, models and efforts from. */
@@ -1343,9 +1431,10 @@ function plainEntry(e: ModelEntry, log: ((m: string) => void) | undefined): Mode
  * - The run's chats are those `listChatsSync` links to it: by the run's `session` fingerprints
  *   or the closing chat's id (`read`), else by a start of the run's workflow for its issue, in
  *   its repo, made inside the run (`matched`).
- * - Each linked chat gives one `main` entry, with the model and effort of most of its model
- *   calls inside the run, and one `subagent` entry per subagent chat with a model call inside the
- *   run, with that chat's model, effort and agent.
+ * - Each chat the run names (else the entry's root) gives one `main` entry, with the model and
+ *   effort of most of its model calls inside the run; each descendant of those chats with a model
+ *   call inside the run gives one `subagent` entry, with that chat's model, effort and agent. An
+ *   unnamed root and unnamed siblings with their children are left out.
  * - A subagent call in a main chat whose subagent chat was not read gets a `configured` entry
  *   from the agent file installed for that host (`configuredModel`); a call naming no agent
  *   gets none. The entry names its agent only when that file was found, because the name is
@@ -1398,32 +1487,44 @@ export function modelsBlock(o: ModelsInput): ModelEntry[] {
   }
   const out: ModelEntry[] = [];
   const found = new Set<string>();
+  const linked = new Set<string>(sessions);
+  if (chatId !== undefined) linked.add(chatFingerprint(chatId.platform, chatId.id));
+  const readMember = (host: string, member: ChatEntry["members"][number]): ChatRecord[] => {
+    try {
+      return member.read();
+    } catch (err) {
+      o.log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
+      return [];
+    }
+  };
   for (const entry of entries) {
     const host = entry.platform;
     const source = entry.link ?? "read";
-    found.add(chatFingerprint(host, entry.id));
     found.add(host);
-    let chat: ChatContents = { main: [], subs: [] };
-    try {
-      chat = readChatSync(entry);
-    } catch (err) {
-      o.log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
-    }
-    out.push({
-      role: "main",
-      host,
-      ...mostUsed(runCalls(chat.main, startMs, endMs)),
-      agent: null,
-      source,
-    });
+    const counted = countedMembers(entry, linked);
+    const mainRecords: ChatRecord[] = [];
     const readAgents = new Map<string, number>();
-    for (const sub of chat.subs) {
-      const calls = runCalls(sub.records, startMs, endMs);
+    for (const { member, role } of counted) {
+      const records = readMember(host, member);
+      if (role === "orchestrator") {
+        found.add(chatFingerprint(host, member.id));
+        mainRecords.push(...records);
+        out.push({
+          role: "main",
+          host,
+          ...mostUsed(runCalls(records, startMs, endMs)),
+          agent: null,
+          source,
+        });
+        continue;
+      }
+      const calls = runCalls(records, startMs, endMs);
       if (calls.length === 0) continue;
-      out.push({ role: "subagent", host, ...mostUsed(calls), agent: sub.agent, source });
-      if (sub.agent !== null) readAgents.set(sub.agent, (readAgents.get(sub.agent) ?? 0) + 1);
+      out.push({ role: "subagent", host, ...mostUsed(calls), agent: member.agent, source });
+      if (member.agent !== null)
+        readAgents.set(member.agent, (readAgents.get(member.agent) ?? 0) + 1);
     }
-    for (const agent of agentCallsInRun(chat.main, startMs, endMs)) {
+    for (const agent of agentCallsInRun(mainRecords, startMs, endMs)) {
       const left = readAgents.get(agent) ?? 0;
       if (left > 0) {
         readAgents.set(agent, left - 1);

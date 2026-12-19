@@ -969,3 +969,109 @@ describe("plan review reminders real-CLI integration", () => {
     });
   });
 });
+
+/**
+ * A Codex shell for the real CLI: a temporary HOME (`cliEnv(home)`), `CODEX_THREAD_ID` and a
+ * temporary `CODEX_HOME` set, every other host's chat variable removed, and a private `TMPDIR`
+ * holding the session-start hook record that confirms the host (state dir mode 0700), so the
+ * close does not depend on which host program runs the suite.
+ */
+function codexShell(home: string, codexHome: string, privateTmp: string, thread: string) {
+  const stateDir = path.join(privateTmp, `bkit-rules-advisory-${String(process.getuid?.())}`);
+  fs.mkdirSync(stateDir, { mode: 0o700 });
+  fs.chmodSync(stateDir, 0o700);
+  fs.writeFileSync(path.join(stateDir, `${thread}.json`), JSON.stringify({ host: "codex" }));
+  const env: NodeJS.ProcessEnv = {
+    ...cliEnv(home),
+    CODEX_THREAD_ID: thread,
+    CODEX_HOME: codexHome,
+    TMPDIR: privateTmp,
+  };
+  for (const name of [
+    "CLAUDE_CODE_SESSION_ID",
+    "OPENCODE_SESSION_ID",
+    "CURSOR_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+  ])
+    delete env[name];
+  return env;
+}
+
+function runCliIn(cwd: string, env: NodeJS.ProcessEnv, args: string[]) {
+  const res = spawnSync(requireTsx(), [CLI, ...args, "--json"], { cwd, env, encoding: "utf-8" });
+  return { code: res.status ?? -1, stdout: res.stdout, stderr: res.stderr };
+}
+
+const jsonRows = (text: string) =>
+  text
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+describe("workflows close real-CLI context block", () => {
+  it("workflows close from a Codex chat writes a codex context block the stats ledger accepts", () => {
+    const { cwd, home } = gitRepo("bkit-codex-close-");
+    const codexHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-codex-home-")));
+    const privateTmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-codex-tmp-")));
+    dirs.push(codexHome, privateTmp);
+    const thread = "0199a1b2-0000-7000-8000-0000000000c1";
+    const fid = "688-codex-close";
+    const month = "202612";
+    const statusFile = `docs/plans/${month}/logs/${fid}/status.jsonl`;
+    const env = codexShell(home, codexHome, privateTmp, thread);
+
+    const started = runCliIn(cwd, env, [
+      "workflows",
+      "start",
+      "--workflow=design",
+      `--fid=${fid}`,
+      `--month=${month}`,
+    ]);
+    expect(started.code, started.stderr).toBe(0);
+    const rows = jsonRows(read(cwd, statusFile));
+    // The start recorded this chat as a Codex one.
+    expect(rows.find((r) => r.type === "session")).toMatchObject({ platform: "codex" });
+    // The start row's own time is inside the run whatever the clock does between the two commands.
+    const callAt = String(rows.find((r) => r.type === "workflow-started")?.at);
+    expect(callAt).toMatch(/^\d{4}-/);
+
+    const line = (type: string, payload: unknown) =>
+      JSON.stringify({ timestamp: callAt, type, payload }) + "\n";
+    write(
+      codexHome,
+      `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${thread}.jsonl`,
+      line("session_meta", { id: thread, cwd, cli_version: "0.146.0", source: "cli" }) +
+        line("turn_context", { turn_id: "t1", cwd, model: "gpt-5.5-codex", effort: "high" }) +
+        line("event_msg", {
+          type: "token_count",
+          info: {
+            total_token_usage: { total_tokens: 12_445 },
+            last_token_usage: {
+              input_tokens: 12_345,
+              cached_input_tokens: 2000,
+              output_tokens: 100,
+              total_tokens: 12_445,
+            },
+          },
+        }),
+    );
+
+    const closed = runCliIn(cwd, env, [
+      "workflows",
+      "close",
+      "--workflow=design",
+      `--fid=${fid}`,
+      `--month=${month}`,
+      `--file=${statusFile}`,
+      "--record-step",
+    ]);
+    expect(closed.code, `${closed.stdout}\n${closed.stderr}`).toBe(0);
+
+    const outcome = jsonRows(read(cwd, ".bkit/stats.jsonl")).find((r) => r.kind === "outcome");
+    expect(outcome, closed.stderr).toBeTruthy();
+    expect(outcome?.context).toEqual({
+      host: "codex",
+      byAgent: { orchestrator: { peak: 12_345, runs: 1 } },
+    });
+  });
+});

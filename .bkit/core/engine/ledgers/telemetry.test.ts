@@ -4105,7 +4105,24 @@ describe("validate — outcome context host and compaction advice counts", () =>
       ),
     ).toEqual({ ok: true });
 
-    for (const host of ["cursor", "codex", "unknown-host", ""]) {
+    // Codex records per-call tokens, so its context block is accepted.
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_306,
+          run: { parentSha: "sha-codex-ok" },
+          context: {
+            host: "codex",
+            byAgent: {
+              orchestrator: { peak: 20_000, runs: 1 },
+              "codex-guardian": { peak: 7000, runs: 1 },
+            },
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    for (const host of ["cursor", "unknown-host", ""]) {
       const res = validate(
         outcomeEvent({
           ts: 6_304,

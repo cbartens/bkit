@@ -24,6 +24,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 ## bkit
 
 _(refreshed 2026-12-19T21:55:11Z)_
+_(refreshed 2026-12-19T22:58:06Z)_
 
 ### Design
 
@@ -49,7 +50,6 @@ _(refreshed 2026-12-19T21:55:11Z)_
 | 504-example-project | 504-example-project | 1791870640742 |
 | 546-knowledge-store-ledger | 546-knowledge-store-ledger | 1793687664562 |
 | 651-sops-env-backup | 651-sops-env-backup | 1792633642892 |
-| 688-stats-run-tokens | Feature 688-stats-run-tokens reached PLANNED after plan close. | 1797640042323 |
 | 803-close-codex-opencode | 803-close-codex-opencode | 1794355498634 |
 | 836-record-host-model | 836-record-host-model | 1793671481372 |
 | 849-keep-local-dev | 849-keep-local-dev | 1794294240802 |
@@ -127,6 +127,7 @@ _(refreshed 2026-12-19T21:55:11Z)_
 | 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
 | 1257-feature-unblock-bkit | Feature 1257-feature-unblock-bkit reached BUILT after build close. | 1797432092619 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
+| 688-stats-run-tokens | Feature 688-stats-run-tokens reached BUILT after build close. | 1797721086060 |
 | 787-show-authoring-rules | Feature 787-show-authoring-rules reached BUILT after build close. | 1797670473132 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |

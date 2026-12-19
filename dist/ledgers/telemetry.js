@@ -317,6 +317,7 @@ export const CONTEXT_HOSTS = new Set([
     "claude-code",
     "antigravity",
     "opencode",
+    "codex",
 ]);
 export const MODEL_ENTRY_ROLES = new Set(["main", "subagent"]);
 export const MODEL_ENTRY_SOURCES = new Set(["read", "matched", "configured"]);
@@ -1370,7 +1371,7 @@ export function validate(event) {
                 !isObj(byAgent)) {
                 return {
                     ok: false,
-                    reason: "outcome context needs host claude-code|antigravity|opencode and a byAgent object",
+                    reason: "outcome context needs host claude-code|codex|antigravity|opencode and a byAgent object",
                 };
             }
             for (const [agent, a] of Object.entries(byAgent)) {

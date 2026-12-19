@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type StatusEvent, type StatusRow, appendLine, recordAction } from "../../ledgers/status";
 import { foldFrom, SCHEMA, totalsProblem, validate } from "../../ledgers/telemetry";
@@ -842,6 +842,12 @@ describe("restateOutcome", () => {
 });
 
 describe("agentContextBlock", () => {
+  beforeEach(() => {
+    vi.stubEnv("CODEX_HOME", tmp());
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   const SID = "bd405f8d-04d5-5a84-a4a1-4aeb49608fa9";
   const T0 = Date.parse("2026-10-24T10:00:00.000Z");
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -865,11 +871,15 @@ describe("agentContextBlock", () => {
   const claudeDir = (
     agents: Array<{ name: string; type?: string; lines: string[] }>,
     proj = "-tmp-repo",
+    mainLines: string[] = [],
   ) => {
     const dir = tmp();
     const sub = path.join(dir, "projects", proj, SID, "subagents");
     fs.mkdirSync(sub, { recursive: true });
-    fs.writeFileSync(path.join(dir, "projects", proj, `${SID}.jsonl`), "");
+    fs.writeFileSync(
+      path.join(dir, "projects", proj, `${SID}.jsonl`),
+      mainLines.length === 0 ? "" : mainLines.join("\n") + "\n",
+    );
     for (const a of agents) {
       fs.writeFileSync(path.join(sub, `${a.name}.jsonl`), a.lines.join("\n") + "\n");
       if (a.type !== undefined)
@@ -1427,6 +1437,10 @@ describe("agentContextBlock", () => {
     sessions: Array<{
       id: string;
       parentId?: string | null;
+      /** The session's agent name; `build` when omitted, no name at all for `null`. */
+      agent?: string | null;
+      /** The model id of the session's messages; Opus 5.5 when omitted. */
+      model?: string;
       messages: Array<{
         id: string;
         seq: number;
@@ -1445,11 +1459,18 @@ describe("agentContextBlock", () => {
       create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
       time_updated integer, data text)`);
     const insSession = db.prepare(
-      "insert into session_v2 values (?, 'p', ?, '/tmp/repo', 't', '2.1.2', 'build', ?, ?, ?, 'succeeded')",
+      "insert into session_v2 values (?, 'p', ?, '/tmp/repo', 't', '2.1.2', ?, ?, ?, ?, 'succeeded')",
     );
     const insMsg = db.prepare("insert into session_message values (?, ?, 'assistant', ?, ?, ?, ?)");
     for (const s of sessions) {
-      insSession.run(s.id, s.parentId ?? null, T0, T0 + 10_000, T0 + 10_000);
+      insSession.run(
+        s.id,
+        s.parentId ?? null,
+        s.agent === undefined ? "build" : s.agent,
+        T0,
+        T0 + 10_000,
+        T0 + 10_000,
+      );
       for (const m of s.messages) {
         insMsg.run(
           m.id,
@@ -1460,7 +1481,11 @@ describe("agentContextBlock", () => {
           JSON.stringify({
             id: m.id,
             agent: "build",
-            model: { id: "anthropic/claude-opus-5.5", providerID: "openrouter", variant: "high" },
+            model: {
+              id: s.model ?? "anthropic/claude-opus-5.5",
+              providerID: "openrouter",
+              variant: "high",
+            },
             tokens: {
               input: m.input,
               output: 50,
@@ -2038,6 +2063,1008 @@ describe("agentContextBlock", () => {
       sizeUnreadable: 0,
     });
   });
+
+  /** An OpenCode message at `time` whose context is `input + cacheRead`. */
+  const ocMsg = (id: string, time: number, input: number, cacheRead: number) => ({
+    id,
+    seq: Number(id.replace(/\D/g, "") || 1),
+    time,
+    input,
+    cacheRead,
+  });
+  const AFTER_RUN = T0 + 120_000;
+
+  /**
+   * One Antigravity conversation `<appDataDir>/conversations/<id>.db`, its model calls written with
+   * field 2 packed, as current builds do. A call with `ms: null` names a step the database does
+   * not hold, so the call has no time. `agent` and `spawner` make it a subagent of `spawner`.
+   */
+  const agyChatDb = (
+    appDataDir: string,
+    id: string,
+    o: {
+      spawner?: string;
+      agent?: string;
+      calls: Array<{ ms: number | null; input: number; cacheRead: number }>;
+    },
+  ) => {
+    const file = path.join(appDataDir, "conversations", `${id}.db`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec(`create table steps (idx integer primary key, step_type integer, status integer, metadata blob, step_payload blob);
+      create table gen_metadata (idx integer primary key, data blob, size integer);
+      create table trajectory_metadata_blob (id text primary key, data blob)`);
+    db.prepare("insert into trajectory_metadata_blob values ('main', ?)").run(
+      pbEncode([2, pbTimestamp(T0 + 500)], [6, id]),
+    );
+    const step = db.prepare("insert into steps values (?, ?, 3, ?, ?)");
+    step.run(0, 14, pbEncode([1, pbTimestamp(T0 + 600)]), pbEncode([19, pbEncode([2, "go"])]));
+    const brief =
+      o.spawner === undefined
+        ? pbEncode([19, pbEncode([2, "hi"])])
+        : pbEncode([
+            114,
+            pbEncode([
+              4,
+              pbEncode(
+                [3, o.spawner],
+                [
+                  4,
+                  o.agent === undefined
+                    ? "Summarise the diff."
+                    : `Read and follow .agents/plugins/bkit/agents/${o.agent}.md.`,
+                ],
+              ),
+            ]),
+          ]);
+    step.run(1, o.spawner === undefined ? 14 : 101, pbEncode([1, pbTimestamp(T0 + 700)]), brief);
+    const gen = db.prepare("insert into gen_metadata values (?, ?, 0)");
+    o.calls.forEach((c, i) => {
+      const idx = 2 + i;
+      if (c.ms !== null)
+        step.run(idx, 15, pbEncode([1, pbTimestamp(c.ms)]), pbEncode([20, pbEncode([3, "done"])]));
+      gen.run(
+        i,
+        pbEncode(
+          [
+            1,
+            pbEncode(
+              [19, "gemini-3.5-flash"],
+              [4, pbEncode([2, c.input], [3, 10], [5, c.cacheRead])],
+            ),
+          ],
+          [2, Buffer.from([idx, idx])],
+        ),
+      );
+    });
+    db.close();
+  };
+
+  it("agentContextBlock records OpenCode subagent peaks by agent type beside the orchestrator across the run's named chats", () => {
+    const dbPath = opencodeDbFile([
+      {
+        id: "ses_main",
+        messages: [ocMsg("m1", T0 + 1000, 200_000, 120_000), ocMsg("m2", T0 + 2000, 10, 10)],
+      },
+      {
+        id: "ses_sub_a",
+        parentId: "ses_main",
+        agent: "explore",
+        // The call after the run's end is left out; the call inside it counts.
+        messages: [ocMsg("a1", T0 + 3000, 300_000, 100_000), ocMsg("a2", AFTER_RUN, 900_000, 0)],
+      },
+      {
+        id: "ses_sub_b",
+        parentId: "ses_main",
+        agent: "explore",
+        messages: [ocMsg("b1", T0 + 4000, 50_000, 1000)],
+      },
+      {
+        id: "ses_sub_c",
+        parentId: "ses_main",
+        agent: "review",
+        messages: [ocMsg("c1", T0 + 5000, 70_000, 0)],
+      },
+      // A second chat the run's session rows name, with its own subagent.
+      { id: "ses_main2", messages: [ocMsg("n1", T0 + 6000, 60_000, 40_000)] },
+      {
+        id: "ses_sub_d",
+        parentId: "ses_main2",
+        agent: "review",
+        messages: [ocMsg("d1", T0 + 7000, 80_000, 5000)],
+      },
+    ]);
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: "ses_main", opencodeDb: dbPath },
+      [chatFingerprint("opencode", "ses_main"), chatFingerprint("opencode", "ses_main2")],
+      undefined,
+      ["opencode"],
+      { rows: [], window: 300_000, overrideSet: false },
+    );
+    expect(block).toEqual({
+      host: "opencode",
+      byAgent: {
+        orchestrator: { peak: 320_000, runs: 2 },
+        explore: { peak: 400_000, runs: 2 },
+        review: { peak: 85_000, runs: 2 },
+      },
+      // What the orchestrator chats alone give: a subagent over the window adds nothing.
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 1,
+      sizeUnreadable: 0,
+    });
+  });
+
+  it("agentContextBlock records Antigravity subagent peaks by agent type beside the orchestrator across the run's named chats", () => {
+    const MAIN = "a1a1a1a1-1111-2222-3333-444455556666";
+    const MAIN2 = "a2a2a2a2-1111-2222-3333-444455556666";
+    const OTHER = "a3a3a3a3-1111-2222-3333-444455556666";
+    const SUB_A = "b1b1b1b1-1111-2222-3333-444455556666";
+    const SUB_B = "b2b2b2b2-1111-2222-3333-444455556666";
+    const SUB_C = "b3b3b3b3-1111-2222-3333-444455556666";
+    const SUB_D = "b4b4b4b4-1111-2222-3333-444455556666";
+    // A transcript-only conversation the run names: no database, so no spawner link.
+    const dir = antigravityDir([{ id: OTHER, lines: [plannerTurn(T0 + 8000, 50_000, 500)] }]);
+    agyChatDb(dir, MAIN, {
+      calls: [
+        { ms: T0 + 1000, input: 200_000, cacheRead: 120_000 },
+        { ms: T0 + 2000, input: 10, cacheRead: 10 },
+      ],
+    });
+    agyChatDb(dir, SUB_A, {
+      spawner: MAIN,
+      agent: "bkit-build-plan-tasks",
+      calls: [
+        { ms: T0 + 3000, input: 300_000, cacheRead: 100_000 },
+        { ms: AFTER_RUN, input: 900_000, cacheRead: 0 },
+      ],
+    });
+    agyChatDb(dir, SUB_B, {
+      spawner: MAIN,
+      agent: "bkit-build-plan-tasks",
+      calls: [{ ms: T0 + 4000, input: 50_000, cacheRead: 1000 }],
+    });
+    agyChatDb(dir, SUB_C, {
+      spawner: MAIN,
+      agent: "bkit-build-plan-verify",
+      calls: [{ ms: T0 + 5000, input: 70_000, cacheRead: 0 }],
+    });
+    agyChatDb(dir, MAIN2, { calls: [{ ms: T0 + 6000, input: 60_000, cacheRead: 40_000 }] });
+    agyChatDb(dir, SUB_D, {
+      spawner: MAIN2,
+      agent: "bkit-build-plan-verify",
+      calls: [{ ms: T0 + 7000, input: 80_000, cacheRead: 5000 }],
+    });
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      antigravitySrc(MAIN, dir),
+      [
+        chatFingerprint("antigravity", MAIN),
+        chatFingerprint("antigravity", MAIN2),
+        chatFingerprint("antigravity", OTHER),
+      ],
+      undefined,
+      ["antigravity"],
+      { rows: [], window: 300_000, overrideSet: false },
+    );
+    expect(block).toEqual({
+      host: "antigravity",
+      byAgent: {
+        // MAIN, MAIN2 and the transcript-only OTHER: each its own entry, none rolled up.
+        orchestrator: { peak: 320_000, runs: 3 },
+        "bkit-build-plan-tasks": { peak: 400_000, runs: 2 },
+        "bkit-build-plan-verify": { peak: 85_000, runs: 2 },
+      },
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 1,
+      sizeUnreadable: 0,
+    });
+  });
+
+  it("agentContextBlock counts only the in-run calls of an OpenCode subagent that began before the run", () => {
+    const dbPath = opencodeDbFile([
+      { id: "ses_main", messages: [ocMsg("m1", T0 + 1000, 200_000, 120_000)] },
+      {
+        id: "ses_sub_a",
+        parentId: "ses_main",
+        agent: "explore",
+        messages: [ocMsg("a1", T0 - 5000, 900_000, 0), ocMsg("a2", T0 + 3000, 30_000, 10_000)],
+      },
+    ]);
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: "ses_main", opencodeDb: dbPath },
+      [chatFingerprint("opencode", "ses_main")],
+      undefined,
+      ["opencode"],
+      { rows: [], window: 300_000, overrideSet: false },
+    );
+    expect(block?.byAgent).toEqual({
+      orchestrator: { peak: 320_000, runs: 1 },
+      explore: { peak: 40_000, runs: 1 },
+    });
+  });
+
+  it("agentContextBlock counts only the in-run calls of an Antigravity subagent that began before the run", () => {
+    const MAIN = "a1a1a1a1-1111-2222-3333-444455556666";
+    const SUB = "b1b1b1b1-1111-2222-3333-444455556666";
+    const dir = antigravityDir([]);
+    agyChatDb(dir, MAIN, { calls: [{ ms: T0 + 1000, input: 200_000, cacheRead: 120_000 }] });
+    agyChatDb(dir, SUB, {
+      spawner: MAIN,
+      agent: "bkit-build-plan-tasks",
+      calls: [
+        { ms: T0 - 5000, input: 900_000, cacheRead: 0 },
+        { ms: T0 + 3000, input: 30_000, cacheRead: 10_000 },
+      ],
+    });
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      antigravitySrc(MAIN, dir),
+      [chatFingerprint("antigravity", MAIN)],
+      undefined,
+      ["antigravity"],
+      { rows: [], window: 300_000, overrideSet: false },
+    );
+    expect(block?.byAgent).toEqual({
+      orchestrator: { peak: 320_000, runs: 1 },
+      "bkit-build-plan-tasks": { peak: 40_000, runs: 1 },
+    });
+  });
+
+  it("agentContextBlock prefers a later host's unreadable-only block over an orchestrator-only Claude Code fallback", () => {
+    const dir = claudeDir([], "-tmp-repo", [turn(T0 + 1000, "p1", 5, 5, 90)]);
+    const dbPath = opencodeDbFile([{ id: "ses_other", messages: [ocMsg("m1", T0 + 2000, 40, 2)] }]);
+    const fp = chatFingerprint("opencode", "ses_gone");
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { codexThreadId: CX(1), claudeDir: dir, opencodeDb: dbPath },
+      [chatFingerprint("claude-code", SID), fp],
+      undefined,
+      ["claude-code", "opencode"],
+      {
+        rows: [
+          {
+            type: "compaction-advice",
+            step: "build-plan-tasks",
+            platform: "opencode",
+            session: fp,
+            result: "unreadable",
+            reason: "missing",
+          },
+        ],
+        window: 300_000,
+        overrideSet: false,
+      },
+    );
+    expect(block?.host).toBe("opencode");
+    expect(block?.byAgent).toEqual({});
+    expect(block?.sizeUnreadable).toBe(1);
+  });
+
+  it("agentContextBlock files a subagent with no agent name or an unsafe one under unknown on Claude Code and OpenCode", () => {
+    const logs: string[] = [];
+    const unsafe = "bad name; rm -rf /";
+    const claude = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      {
+        sessionId: SID,
+        claudeDir: claudeDir([
+          { name: "agent-u1", type: unsafe, lines: [turn(T0 + 1000, "u1", 0, 0, 30)] },
+          { name: "agent-u2", lines: [turn(T0 + 2000, "u2", 0, 0, 40)] },
+          { name: "agent-u3", type: "good-type", lines: [turn(T0 + 3000, "u3", 0, 0, 5)] },
+        ]),
+      },
+      [],
+      (m) => logs.push(m),
+    );
+    expect(claude).toEqual({
+      host: "claude-code",
+      byAgent: { unknown: { peak: 40, runs: 2 }, "good-type": { peak: 5, runs: 1 } },
+    });
+    const dbPath = opencodeDbFile([
+      { id: "ses_root", messages: [ocMsg("r1", T0 + 1000, 10, 0)] },
+      {
+        id: "ses_c1",
+        parentId: "ses_root",
+        agent: "bad key; DROP TABLE",
+        messages: [ocMsg("c1", T0 + 2000, 20, 0)],
+      },
+      {
+        id: "ses_c2",
+        parentId: "ses_root",
+        agent: null,
+        messages: [ocMsg("c2", T0 + 3000, 30, 0)],
+      },
+      {
+        id: "ses_c3",
+        parentId: "ses_root",
+        agent: "ok-agent",
+        messages: [ocMsg("c3", T0 + 4000, 40, 0)],
+      },
+    ]);
+    const opencode = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: "ses_root", opencodeDb: dbPath },
+      [chatFingerprint("opencode", "ses_root")],
+      (m) => logs.push(m),
+      ["opencode"],
+    );
+    expect(opencode).toEqual({
+      host: "opencode",
+      byAgent: {
+        orchestrator: { peak: 10, runs: 1 },
+        unknown: { peak: 30, runs: 2 },
+        "ok-agent": { peak: 40, runs: 1 },
+      },
+    });
+    for (const raw of ["rm -rf", "bad key", "DROP TABLE"]) {
+      expect(JSON.stringify([claude, opencode])).not.toContain(raw);
+      expect(logs.join("\n")).not.toContain(raw);
+    }
+  });
+
+  it("agentContextBlock logs once per host for subagent chats whose model calls carry no time", () => {
+    const MAIN = "c1c1c1c1-1111-2222-3333-444455556666";
+    const dir = tmp();
+    agyChatDb(dir, MAIN, { calls: [{ ms: T0 + 1000, input: 10, cacheRead: 5 }] });
+    for (const [n, id] of ["d1d1d1d1", "d2d2d2d2"].entries())
+      agyChatDb(dir, `${id}-1111-2222-3333-444455556666`, {
+        spawner: MAIN,
+        agent: `bkit-agent-${n}`,
+        // The call names a step the database does not hold: it has no time.
+        calls: [{ ms: null, input: 100, cacheRead: 0 }],
+      });
+    const logs: string[] = [];
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      antigravitySrc(MAIN, dir),
+      [chatFingerprint("antigravity", MAIN)],
+      (m) => logs.push(m),
+      ["antigravity"],
+    );
+    expect(block).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 15, runs: 1 } },
+    });
+    expect(logs.filter((m) => m.includes("subagent chat has no timed model calls"))).toEqual([
+      "[bkit-telemetry] antigravity subagent chat has no timed model calls; left out of outcome.context",
+    ]);
+  });
+
+  it("agentContextBlock files a named OpenCode fork's other children as subagents and leaves its unnamed root out", () => {
+    const dbPath = opencodeDbFile([
+      // The unnamed root calls the model inside the run, and is neither orchestrator nor subagent.
+      { id: "ses_fk_root", messages: [ocMsg("r1", T0 + 1000, 500_000, 0)] },
+      {
+        id: "ses_fk_fork",
+        parentId: "ses_fk_root",
+        messages: [ocMsg("f1", T0 + 2000, 260_000, 60_000)],
+      },
+      {
+        id: "ses_fk_kid",
+        parentId: "ses_fk_fork",
+        agent: "explore",
+        messages: [ocMsg("k1", T0 + 3000, 50_000, 10_000)],
+      },
+    ]);
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: "ses_fk_fork", opencodeDb: dbPath },
+      [chatFingerprint("opencode", "ses_fk_fork")],
+      undefined,
+      ["opencode"],
+    );
+    expect(block).toEqual({
+      host: "opencode",
+      byAgent: {
+        orchestrator: { peak: 320_000, runs: 1 },
+        explore: { peak: 60_000, runs: 1 },
+      },
+    });
+  });
+
+  it("agentContextBlock keeps a primary OpenCode block whose only in-run calls are a subagent's", () => {
+    const dbPath = opencodeDbFile([
+      // The orchestrator called the model only after the run ended.
+      { id: "ses_po_main", messages: [ocMsg("m1", AFTER_RUN, 100, 0)] },
+      {
+        id: "ses_po_sub",
+        parentId: "ses_po_main",
+        agent: "explore",
+        messages: [ocMsg("s1", T0 + 1000, 30_000, 2000)],
+      },
+    ]);
+    // A Claude Code chat the run names has subagent calls inside the run: no fallback to it.
+    const dir = claudeDir([{ name: "agent-cc", type: "x", lines: [turn(T0 + 10, "x1", 1, 1, 1)] }]);
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: "ses_po_main", opencodeDb: dbPath, claudeDir: dir },
+      [chatFingerprint("opencode", "ses_po_main"), chatFingerprint("claude-code", SID)],
+      undefined,
+      ["opencode", "claude-code"],
+    );
+    expect(block).toEqual({
+      host: "opencode",
+      byAgent: { explore: { peak: 32_000, runs: 1 } },
+    });
+  });
+
+  it("agentContextBlock records the Claude Code orchestrator peak from the main chat's calls inside the run beside its subagents", () => {
+    const dir = claudeDir(
+      [{ name: "agent-a", type: "x", lines: [turn(T0 + 1000, "s1", 0, 0, 30)] }],
+      "-tmp-repo",
+      [
+        // Before the run: left out. Inside: input + cache write + cache read.
+        turn(T0 - 1000, "p0", 0, 0, 900_000),
+        turn(T0 + 2000, "p1", 5, 10, 1000),
+        turn(T0 + 3000, "p2", 100, 200, 3000),
+      ],
+    );
+    const OTHER = "0a0b0c0d-1111-2222-3333-444455556666";
+    fs.writeFileSync(
+      path.join(dir, "projects", "-tmp-repo", `${OTHER}.jsonl`),
+      turn(T0 + 4000, "o1", 1, 2, 4997) + "\n",
+    );
+    const src = { sessionId: SID, claudeDir: dir };
+    expect(agentContextBlock(T0, T0 + 60_000, src)).toEqual({
+      host: "claude-code",
+      byAgent: { x: { peak: 30, runs: 1 }, orchestrator: { peak: 3300, runs: 1 } },
+    });
+    // A second chat named on the run's session rows adds its main calls.
+    expect(
+      agentContextBlock(T0, T0 + 60_000, src, [chatFingerprint("claude-code", OTHER)]),
+    ).toEqual({
+      host: "claude-code",
+      byAgent: { x: { peak: 30, runs: 1 }, orchestrator: { peak: 5000, runs: 2 } },
+    });
+  });
+
+  it("agentContextBlock falls back from a Claude Code block holding only orchestrator and keeps it when no other host gives a block", () => {
+    const dir = claudeDir([], "-tmp-repo", [turn(T0 + 1000, "p1", 5, 5, 90)]);
+    const dbPath = opencodeDbFile([{ id: "ses_fb", messages: [ocMsg("m1", T0 + 2000, 40, 2)] }]);
+    const src = { sessionId: SID, claudeDir: dir, opencodeDb: dbPath };
+    // An OpenCode chat the run names gives a block: the orchestrator-only Claude Code block yields.
+    expect(
+      agentContextBlock(T0, T0 + 60_000, src, [chatFingerprint("opencode", "ses_fb")], undefined, [
+        "claude-code",
+        "opencode",
+      ]),
+    ).toEqual({ host: "opencode", byAgent: { orchestrator: { peak: 42, runs: 1 } } });
+    // No other host gives a block: the Claude Code block is returned with its orchestrator.
+    expect(
+      agentContextBlock(T0, T0 + 60_000, src, [chatFingerprint("claude-code", SID)], undefined, [
+        "claude-code",
+      ]),
+    ).toEqual({ host: "claude-code", byAgent: { orchestrator: { peak: 100, runs: 1 } } });
+  });
+
+  /**
+   * One Codex rollout under `<codexHome>/sessions`: a `session_meta` line (`meta` adds to its
+   * payload, which is how a subagent names its parent), then one `token_count` per call whose
+   * `last_token_usage.input_tokens` is the call's context.
+   */
+  const codexRollout = (
+    codexHome: string,
+    id: string,
+    o: {
+      startMs: number;
+      meta?: Record<string, unknown>;
+      calls: Array<{ ms: number; input: number; cached: number }>;
+    },
+  ) => {
+    const ev = (ms: number, type: string, payload: unknown) =>
+      JSON.stringify({ timestamp: iso(ms), type, payload }) + "\n";
+    let total = 0;
+    const body =
+      ev(o.startMs, "session_meta", {
+        id,
+        cwd: "/tmp/repo",
+        cli_version: "0.146.0",
+        source: "cli",
+        ...o.meta,
+      }) +
+      ev(o.startMs, "turn_context", {
+        turn_id: "t1",
+        cwd: "/tmp/repo",
+        model: "gpt-5.5-codex",
+        effort: "high",
+      }) +
+      o.calls
+        .map((c) => {
+          total += c.input + 100;
+          return ev(c.ms, "event_msg", {
+            type: "token_count",
+            info: {
+              total_token_usage: { total_tokens: total },
+              last_token_usage: {
+                input_tokens: c.input,
+                cached_input_tokens: c.cached,
+                output_tokens: 100,
+                total_tokens: c.input + 100,
+              },
+            },
+          });
+        })
+        .join("");
+    const file = path.join(
+      codexHome,
+      "sessions",
+      "2026",
+      "10",
+      "24",
+      `rollout-2026-10-24T10-00-00-${id}.jsonl`,
+    );
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  };
+  const CX = (n: number) => `0199a1b2-0000-7000-8000-0000000000a${n}`;
+
+  it("context block counts calls by their own time across the run's Codex chats", () => {
+    const codexHome = tmp();
+    // The closing chat: a call before the run is left out; the context is last_token_usage.input_tokens.
+    codexRollout(codexHome, CX(1), {
+      startMs: T0 - 1000,
+      calls: [
+        { ms: T0 - 500, input: 900_000, cached: 0 },
+        { ms: T0 + 1000, input: 5000, cached: 1000 },
+        { ms: T0 + 2000, input: 20_000, cached: 15_000 },
+      ],
+    });
+    // Started before the run, called the model inside it: only the call inside counts.
+    codexRollout(codexHome, CX(2), {
+      startMs: T0 - 5000,
+      meta: {
+        parent_thread_id: CX(1),
+        source: { subagent: { thread_spawn: { parent_thread_id: CX(1), agent_role: "worker" } } },
+      },
+      calls: [
+        { ms: T0 - 4000, input: 900_000, cached: 0 },
+        { ms: T0 + 3000, input: 60_000, cached: 50_000 },
+      ],
+    });
+    codexRollout(codexHome, CX(3), {
+      startMs: T0 + 100,
+      meta: { parent_thread_id: CX(1), source: { subagent: "guardian" } },
+      calls: [{ ms: T0 + 4000, input: 7000, cached: 0 }],
+    });
+    // A second Codex chat named on the run's session rows.
+    codexRollout(codexHome, CX(4), {
+      startMs: T0 + 4500,
+      calls: [{ ms: T0 + 5000, input: 30_000, cached: 10_000 }],
+    });
+    vi.stubEnv("CODEX_HOME", codexHome);
+    try {
+      const src = { codexThreadId: CX(1) };
+      expect(agentContextBlock(T0, T0 + 60_000, src, [], undefined, ["codex"])).toEqual({
+        host: "codex",
+        byAgent: {
+          orchestrator: { peak: 20_000, runs: 1 },
+          worker: { peak: 60_000, runs: 1 },
+          "codex-guardian": { peak: 7000, runs: 1 },
+        },
+      });
+      expect(
+        agentContextBlock(T0, T0 + 60_000, src, [chatFingerprint("codex", CX(4))], undefined, [
+          "codex",
+        ]),
+      ).toEqual({
+        host: "codex",
+        byAgent: {
+          orchestrator: { peak: 30_000, runs: 2 },
+          worker: { peak: 60_000, runs: 1 },
+          "codex-guardian": { peak: 7000, runs: 1 },
+        },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("agentContextBlock falls back to a Codex chat the run's session rows name when the closing Claude Code chat has no subagent calls", () => {
+    const codexHome = tmp();
+    codexRollout(codexHome, CX(5), {
+      startMs: T0,
+      calls: [{ ms: T0 + 1000, input: 8000, cached: 3000 }],
+    });
+    vi.stubEnv("CODEX_HOME", codexHome);
+    try {
+      expect(
+        agentContextBlock(
+          T0,
+          T0 + 60_000,
+          { sessionId: SID, claudeDir: claudeDir([]) },
+          [chatFingerprint("claude-code", SID), chatFingerprint("codex", CX(5))],
+          undefined,
+          ["claude-code", "codex"],
+        ),
+      ).toEqual({ host: "codex", byAgent: { orchestrator: { peak: 8000, runs: 1 } } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("agentContextBlock reads the Codex store only for a run whose session rows name Codex", () => {
+    const codexHome = tmp();
+    codexRollout(codexHome, CX(6), {
+      startMs: T0,
+      calls: [{ ms: T0 + 1000, input: 8000, cached: 3000 }],
+    });
+    vi.stubEnv("CODEX_HOME", codexHome);
+    try {
+      const src = { sessionId: SID, claudeDir: claudeDir([]) };
+      // The session rows name only Claude Code: the Codex fixture is not read, so no block.
+      expect(
+        agentContextBlock(T0, T0 + 60_000, src, [chatFingerprint("claude-code", SID)], undefined, [
+          "claude-code",
+        ]),
+      ).toBeUndefined();
+      // The same fixture gives a block to the run that names Codex.
+      expect(
+        agentContextBlock(
+          T0,
+          T0 + 60_000,
+          src,
+          [chatFingerprint("claude-code", SID), chatFingerprint("codex", CX(6))],
+          undefined,
+          ["claude-code", "codex"],
+        ),
+      ).toEqual({ host: "codex", byAgent: { orchestrator: { peak: 8000, runs: 1 } } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("agentContextBlock tests point CODEX_HOME at a temporary folder", () => {
+    const codexHome = process.env.CODEX_HOME;
+    expect(codexHome).toBeTruthy();
+    const inTmp = [os.tmpdir(), fs.realpathSync(os.tmpdir())].some((t) =>
+      path.resolve(String(codexHome)).startsWith(path.resolve(t) + path.sep),
+    );
+    expect(inTmp).toBe(true);
+    expect(path.resolve(String(codexHome))).not.toBe(path.join(os.homedir(), ".codex"));
+  });
+
+  it("agentContextBlock leaves out the subagents of an unnamed sibling of the run's named child chat", () => {
+    const dbPath = opencodeDbFile([
+      { id: "ses_mgr", messages: [ocMsg("r1", T0 + 500, 900_000, 0)] },
+      // The run's own chat, a child of the manager, with one subagent of its own.
+      {
+        id: "ses_w1",
+        parentId: "ses_mgr",
+        messages: [ocMsg("w1", T0 + 1000, 100_000, 20_000)],
+      },
+      {
+        id: "ses_w1_kid",
+        parentId: "ses_w1",
+        agent: "review",
+        messages: [ocMsg("k1", T0 + 2000, 30_000, 0)],
+      },
+      // An unnamed sibling worker and its own subagent belong to another run.
+      {
+        id: "ses_w2",
+        parentId: "ses_mgr",
+        agent: "planner",
+        messages: [ocMsg("w2", T0 + 3000, 400_000, 0)],
+      },
+      {
+        id: "ses_w2_kid",
+        parentId: "ses_w2",
+        agent: "explore",
+        messages: [ocMsg("x1", T0 + 4000, 500_000, 0)],
+      },
+    ]);
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: "ses_w1", opencodeDb: dbPath },
+      [chatFingerprint("opencode", "ses_w1")],
+      undefined,
+      ["opencode"],
+    );
+    expect(block).toEqual({
+      host: "opencode",
+      byAgent: {
+        orchestrator: { peak: 120_000, runs: 1 },
+        review: { peak: 30_000, runs: 1 },
+      },
+    });
+    // A run that names the root chat still counts every other member.
+    const rootBlock = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: "ses_mgr", opencodeDb: dbPath },
+      [chatFingerprint("opencode", "ses_mgr")],
+      undefined,
+      ["opencode"],
+    );
+    expect(Object.keys({ ...rootBlock?.byAgent }).sort()).toEqual(
+      ["build", "explore", "orchestrator", "planner", "review"].sort(),
+    );
+  });
+
+  it("modelsBlock records a run worked in a named child chat with that chat as main and leaves out its unnamed root and siblings", () => {
+    const dbPath = opencodeDbFile([
+      { id: "ses_mgr", model: "mgr-model", messages: [ocMsg("r1", T0 + 500, 900_000, 0)] },
+      {
+        id: "ses_w1",
+        parentId: "ses_mgr",
+        model: "w1-model",
+        messages: [ocMsg("w1", T0 + 1000, 100_000, 20_000)],
+      },
+      {
+        id: "ses_w1_kid",
+        parentId: "ses_w1",
+        agent: "review",
+        model: "w1-kid-model",
+        messages: [ocMsg("k1", T0 + 2000, 30_000, 0)],
+      },
+      {
+        id: "ses_w2",
+        parentId: "ses_mgr",
+        agent: "planner",
+        model: "w2-model",
+        messages: [ocMsg("w2", T0 + 3000, 400_000, 0)],
+      },
+      {
+        id: "ses_w2_kid",
+        parentId: "ses_w2",
+        agent: "explore",
+        model: "w2-kid-model",
+        messages: [ocMsg("x1", T0 + 4000, 500_000, 0)],
+      },
+    ]);
+    const home = tmp();
+    const dbDir = path.join(home, ".local", "share", "opencode");
+    fs.mkdirSync(dbDir, { recursive: true });
+    fs.renameSync(dbPath, path.join(dbDir, "opencode.db"));
+    const models = modelsBlock({
+      rows: [
+        {
+          type: "session",
+          workflow: "build",
+          at: new Date(T0 + 1000).toISOString(),
+          platform: "opencode",
+          session: chatFingerprint("opencode", "ses_w1"),
+        },
+      ],
+      startMs: T0,
+      endMs: T0 + 60_000,
+      chat: { platform: "opencode", id: "ses_w1" },
+      root: tmp(),
+      home,
+    });
+    expect(models).toEqual([
+      {
+        role: "main",
+        host: "opencode",
+        model: "w1-model",
+        effort: "high",
+        agent: null,
+        source: "read",
+      },
+      {
+        role: "subagent",
+        host: "opencode",
+        model: "w1-kid-model",
+        effort: "high",
+        agent: "review",
+        source: "read",
+      },
+    ]);
+  });
+  it("agentContextBlock files a subagent named orchestrator under unknown, apart from the orchestrator chats", () => {
+    const dbPath = opencodeDbFile([
+      { id: "ses_o_root", messages: [ocMsg("r1", T0 + 1000, 10_000, 0)] },
+      {
+        id: "ses_o_kid",
+        parentId: "ses_o_root",
+        agent: "orchestrator",
+        messages: [ocMsg("k1", T0 + 2000, 70_000, 0)],
+      },
+    ]);
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        { opencodeSessionId: "ses_o_root", opencodeDb: dbPath },
+        [chatFingerprint("opencode", "ses_o_root")],
+        undefined,
+        ["opencode"],
+      ),
+    ).toEqual({
+      host: "opencode",
+      byAgent: {
+        orchestrator: { peak: 10_000, runs: 1 },
+        unknown: { peak: 70_000, runs: 1 },
+      },
+    });
+    // On Claude Code a block whose only subagent is named orchestrator has subagent data, so it
+    // does not fall back to the OpenCode chat the run names.
+    const dir = claudeDir([
+      { name: "agent-o", type: "orchestrator", lines: [turn(T0 + 1000, "o1", 0, 0, 30)] },
+    ]);
+    const other = opencodeDbFile([
+      { id: "ses_o_other", messages: [ocMsg("m1", T0 + 2000, 40, 2)] },
+    ]);
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        { sessionId: SID, claudeDir: dir, opencodeDb: other },
+        [chatFingerprint("claude-code", SID), chatFingerprint("opencode", "ses_o_other")],
+        undefined,
+        ["claude-code", "opencode"],
+      ),
+    ).toEqual({ host: "claude-code", byAgent: { unknown: { peak: 30, runs: 1 } } });
+  });
+
+  it("agentContextBlock counts a subagent named after an Object.prototype property without polluting built-ins", () => {
+    const hasPolluted = () =>
+      [Object.prototype, Object]
+        .flatMap((o) => ["runs", "peak"].map((k) => Object.hasOwn(o, k)))
+        .includes(true);
+    /** Everything the block files for subagents, whichever key it sits under. */
+    const subagents = (byAgent: Record<string, { peak: number; runs: number }> | undefined) => {
+      const e = Object.entries({ ...byAgent }).filter(([k]) => k !== "orchestrator");
+      return {
+        runs: e.reduce((n, [, v]) => n + v.runs, 0),
+        peak: Math.max(0, ...e.map(([, v]) => v.peak)),
+      };
+    };
+    const codexHome = tmp();
+    try {
+      const dbPath = opencodeDbFile([
+        { id: "ses_p_root", messages: [ocMsg("r1", T0 + 1000, 10, 0)] },
+        {
+          id: "ses_p_a",
+          parentId: "ses_p_root",
+          agent: "__proto__",
+          messages: [ocMsg("a1", T0 + 2000, 20, 0)],
+        },
+        {
+          id: "ses_p_b",
+          parentId: "ses_p_root",
+          agent: "constructor",
+          messages: [ocMsg("b1", T0 + 3000, 30, 0)],
+        },
+      ]);
+      const oc = agentContextBlock(
+        T0,
+        T0 + 60_000,
+        { opencodeSessionId: "ses_p_root", opencodeDb: dbPath },
+        [chatFingerprint("opencode", "ses_p_root")],
+        undefined,
+        ["opencode"],
+      );
+      expect(subagents(oc?.byAgent)).toEqual({ runs: 2, peak: 30 });
+      expect(hasPolluted()).toBe(false);
+
+      const cc = agentContextBlock(
+        T0,
+        T0 + 60_000,
+        {
+          sessionId: SID,
+          claudeDir: claudeDir([
+            { name: "agent-p1", type: "__proto__", lines: [turn(T0 + 1000, "p1", 0, 0, 25)] },
+            { name: "agent-p2", type: "constructor", lines: [turn(T0 + 2000, "p2", 0, 0, 35)] },
+          ]),
+        },
+        [],
+      );
+      expect(subagents(cc?.byAgent)).toEqual({ runs: 2, peak: 35 });
+      expect(hasPolluted()).toBe(false);
+
+      codexRollout(codexHome, CX(1), {
+        startMs: T0 - 1000,
+        calls: [{ ms: T0 + 1000, input: 5, cached: 0 }],
+      });
+      codexRollout(codexHome, CX(2), {
+        startMs: T0,
+        meta: {
+          parent_thread_id: CX(1),
+          source: {
+            subagent: { thread_spawn: { parent_thread_id: CX(1), agent_role: "__proto__" } },
+          },
+        },
+        calls: [{ ms: T0 + 2000, input: 45, cached: 0 }],
+      });
+      vi.stubEnv("CODEX_HOME", codexHome);
+      const cx = agentContextBlock(T0, T0 + 60_000, { codexThreadId: CX(1) }, [], undefined, [
+        "codex",
+      ]);
+      expect(subagents(cx?.byAgent)).toEqual({ runs: 1, peak: 45 });
+      expect(hasPolluted()).toBe(false);
+    } finally {
+      for (const k of ["runs", "peak"]) {
+        Reflect.deleteProperty(Object.prototype, k);
+        Reflect.deleteProperty(Object, k);
+      }
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("agentContextBlock files a Codex subagent named orchestrator under unknown", () => {
+    const codexHome = tmp();
+    try {
+      codexRollout(codexHome, CX(1), {
+        startMs: T0 - 1000,
+        calls: [{ ms: T0 + 1000, input: 10, cached: 0 }],
+      });
+      codexRollout(codexHome, CX(2), {
+        startMs: T0,
+        meta: {
+          parent_thread_id: CX(1),
+          source: {
+            subagent: { thread_spawn: { parent_thread_id: CX(1), agent_role: "orchestrator" } },
+          },
+        },
+        calls: [{ ms: T0 + 2000, input: 70, cached: 0 }],
+      });
+      vi.stubEnv("CODEX_HOME", codexHome);
+      expect(
+        agentContextBlock(T0, T0 + 60_000, { codexThreadId: CX(1) }, [], undefined, ["codex"]),
+      ).toEqual({
+        host: "codex",
+        byAgent: { orchestrator: { peak: 10, runs: 1 }, unknown: { peak: 70, runs: 1 } },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("agentContextBlock files Antigravity subagents named orchestrator or after an Object.prototype property under unknown without polluting built-ins", () => {
+    const MAIN = "a1a1a1a1-1111-2222-3333-444455556666";
+    const dir = tmp();
+    agyChatDb(dir, MAIN, { calls: [{ ms: T0 + 1000, input: 10, cacheRead: 0 }] });
+    agyChatDb(dir, "b1b1b1b1-1111-2222-3333-444455556666", {
+      spawner: MAIN,
+      agent: "orchestrator",
+      calls: [{ ms: T0 + 2000, input: 70, cacheRead: 0 }],
+    });
+    agyChatDb(dir, "b2b2b2b2-1111-2222-3333-444455556666", {
+      spawner: MAIN,
+      agent: "__proto__",
+      calls: [{ ms: T0 + 3000, input: 20, cacheRead: 0 }],
+    });
+    agyChatDb(dir, "b3b3b3b3-1111-2222-3333-444455556666", {
+      spawner: MAIN,
+      agent: "constructor",
+      calls: [{ ms: T0 + 4000, input: 30, cacheRead: 0 }],
+    });
+    try {
+      const block = agentContextBlock(
+        T0,
+        T0 + 60_000,
+        antigravitySrc(MAIN, dir),
+        [chatFingerprint("antigravity", MAIN)],
+        undefined,
+        ["antigravity"],
+      );
+      expect(block).toEqual({
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 10, runs: 1 }, unknown: { peak: 70, runs: 3 } },
+      });
+      for (const o of [Object.prototype, Object])
+        for (const k of ["runs", "peak"]) expect(Object.hasOwn(o, k)).toBe(false);
+    } finally {
+      for (const k of ["runs", "peak"]) {
+        Reflect.deleteProperty(Object.prototype, k);
+        Reflect.deleteProperty(Object, k);
+      }
+    }
+  });
 });
 
 describe("claudeTranscripts", () => {
@@ -2072,8 +3099,17 @@ describe("contextSource", () => {
     expect(contextSource(env, { platform: "codex", id: "cx" })).toEqual({
       sessionId: undefined,
       conversationId: undefined,
+      codexThreadId: "cx",
       appDataDir: "/a",
     });
+    // A Cursor chat passes no chat id of any host.
+    const cursor = contextSource(env, { platform: "cursor", id: "cu" });
+    expect(cursor).toEqual({
+      sessionId: undefined,
+      conversationId: undefined,
+      appDataDir: "/a",
+    });
+    expect(Object.values(cursor)).not.toContain("cu");
     expect(contextSource({ CLAUDE_CODE_SESSION_ID: "cl" }, { platform: "unknown" })).toEqual({
       sessionId: undefined,
       conversationId: undefined,
@@ -2950,7 +3986,14 @@ describe("modelsBlock", TIMEOUT, () => {
   function agyConversation(
     home: string,
     id: string,
-    o: { model: string; label?: string; spawner?: string; brief?: string },
+    o: {
+      model: string;
+      label?: string;
+      spawner?: string;
+      brief?: string;
+      /** Model calls written with field 2 packed, as current Antigravity builds do; replaces the one default call. */
+      packedCalls?: Array<{ model: string; label?: string; min: number }>;
+    },
   ) {
     const file = path.join(home, ".gemini", "antigravity", "conversations", `${id}.db`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -2972,6 +4015,21 @@ describe("modelsBlock", TIMEOUT, () => {
         : pb([114, pb([4, pb([3, o.spawner], [4, o.brief ?? ""])])]);
     step.run(1, o.spawner === undefined ? 14 : 101, pb([1, pbTime(mMs(1.5))]), briefPay);
     step.run(2, 15, pb([1, pbTime(mMs(2))]), pb([20, pb([3, "done"])]));
+    if (o.packedCalls !== undefined) {
+      const gen = db.prepare("insert into gen_metadata values (?, ?, 0)");
+      o.packedCalls.forEach((c, i) => {
+        step.run(3 + i, 15, pb([1, pbTime(mMs(c.min))]), pb([20, pb([3, "done"])]));
+        const fields: Field[] = [
+          [19, c.model],
+          ...(c.label === undefined ? [] : ([[21, c.label]] as Field[])),
+          [4, pb([2, 100], [3, 10], [5, 50])],
+        ];
+        // One packed run holding the step index twice: the call takes that step's time.
+        gen.run(i, pb([1, pb(...fields)], [2, Buffer.from([3 + i, 3 + i])]));
+      });
+      db.close();
+      return;
+    }
     const inner: Field[] = [
       [19, o.model],
       ...(o.label === undefined ? [] : ([[21, o.label]] as Field[])),
@@ -3040,6 +4098,29 @@ describe("modelsBlock", TIMEOUT, () => {
       home: badHome,
     });
     expect(unread).toEqual([entry("main", "antigravity", null, null, null, "read")]);
+  });
+
+  it("modelsBlock leaves out a packed Antigravity call timed outside the run", () => {
+    const home = tmp();
+    const MAIN = "a9a9a9a9-1111-2222-3333-444455556666";
+    // Two flash calls before the run started, one pro call inside it. The chat's span overlaps
+    // the run, so counting by the chat's span would count all three and pick flash.
+    agyConversation(home, MAIN, {
+      model: "gemini-3.5-flash",
+      packedCalls: [
+        { model: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Low)", min: -30 },
+        { model: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Low)", min: -20 },
+        { model: "gemini-3.5-pro", label: "Gemini 3.5 Pro (High)", min: 5 },
+      ],
+    });
+    const models = modelsBlock({
+      rows: runRows(["antigravity", MAIN]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+    });
+    expect(models).toEqual([entry("main", "antigravity", "gemini-3.5-pro", "high", null, "read")]);
   });
 
   it("an empty Cursor CLI store.db does not blank the Claude Code chat's model and effort", () => {

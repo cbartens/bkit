@@ -285,6 +285,25 @@ describe("shared/chats: Claude Code", () => {
     expect(calls(recordsOf(named))[0]).toMatchObject({ id: "s1", model: "claude-sonnet-5-5" });
   });
 
+  it("listChatsSync gives a Claude Code main chat no parent and each subagent chat its session id as parent", () => {
+    const sid = "11111111-2222-3333-4444-555555555555";
+    writeClaude(
+      sid,
+      claudeUser(0, "go") + claudeAssistant(1, "m1", "claude-opus-5-5", usage(1000)),
+      [
+        { name: "agent-a", body: claudeAssistant(2, "a1", "claude-sonnet-5-5", usage(2000)) },
+        { name: "agent-b", body: claudeAssistant(3, "b1", "claude-sonnet-5-5", usage(2000)) },
+      ],
+    );
+    const [entry] = listChatsSync(home, { platforms: ["claude-code"] });
+    expect(entry.id).toBe(sid);
+    expect(entry.members).toHaveLength(3);
+    const [main, ...subs] = entry.members;
+    expect(main.id).toBe(sid);
+    expect(main.parent).toBeNull();
+    expect(subs.map((m) => m.parent)).toEqual([sid, sid]);
+  });
+
   it("readChat returns tool-call and tool-result records with the shell command, read path and error flag", async () => {
     const sid = "11111111-2222-3333-4444-555555555555";
     const main =
@@ -989,11 +1008,18 @@ type Gen = {
   cacheRead: number;
   thinking?: number;
   steps: number[];
+  /** Raw bytes written as the packed field 2, replacing the encoded step indices. */
+  rawRun?: Buffer;
 };
 
 function agyDb(
   file: string,
-  { steps = [] as Step[], gens = [] as Gen[], parentSummary = "" } = {},
+  {
+    steps = [] as Step[],
+    gens = [] as Gen[],
+    parentSummary = "",
+    packed = false,
+  }: { steps?: Step[]; gens?: Gen[]; parentSummary?: string; packed?: boolean } = {},
 ) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -1029,7 +1055,10 @@ function agyDb(
       [4, pb(...usageFields)],
       ...g.steps.map((s): Field => [2, s]),
     ];
-    gen.run(i, pb([1, pb(...inner)], ...g.steps.map((s): Field => [2, s])));
+    const stepFields: Field[] = packed
+      ? [[2, g.rawRun ?? Buffer.concat(g.steps.map(varint))]]
+      : g.steps.map((s): Field => [2, s]);
+    gen.run(i, pb([1, pb(...inner)], ...stepFields));
   });
   db.close();
 }
@@ -1098,6 +1127,36 @@ describe("shared/chats: Antigravity", () => {
     // Context is input + cache-read.
     expect(got.map(ctxOf)).toEqual([5000, 5200]);
     expect(got.map((r) => r.time)).toEqual([ms(1), ms(4)]);
+  });
+
+  it("readChat times an Antigravity model call from packed step indices in gen_metadata", async () => {
+    agyDb(agyFile("antigravity", "ag-packed"), {
+      packed: true,
+      steps: [
+        { idx: 0, type: 14 },
+        { idx: 1, type: 15, time: 7 },
+        { idx: 2, type: 15, time: 9 },
+      ],
+      gens: [
+        // One packed run of two step indices: the call takes its first step's time.
+        { model: "gemini-3.8-flash", input: 10, output: 1, cacheRead: 5, steps: [1, 2] },
+        // A packed run cut short in the middle of a varint gives no index, and no throw.
+        {
+          model: "gemini-3.8-flash",
+          input: 20,
+          output: 1,
+          cacheRead: 5,
+          steps: [],
+          rawRun: Buffer.from([0x81]),
+        },
+      ],
+    });
+    const [entry] = await list("antigravity");
+    const got = calls((await read(entry)).main);
+    expect(got).toHaveLength(2);
+    expect(got[0].time).toBe(ms(7));
+    expect(got[1].time).toBeNull();
+    expect(got[1].tokens).toMatchObject({ input: 20 });
   });
 
   const brief = (text: string) => pb([114, pb([4, pb([3, "ag-spawner"], [4, text])])]);
