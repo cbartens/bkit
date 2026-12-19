@@ -1,0 +1,62 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:76` — `bkit check` keeps only one `retired-settings-entry` advisory, so the per-file reporting the plan promises cannot appear. `runPostInstallCheck` drops every module advisory whose `id` it has already seen, so when `.claude/settings.json`, `.opencode/opencode.json` and `.agents/plugins/bkit/hooks.json` each push a `retired-settings-entry` advisory, the checklist and `.bkit/advisories.md` show only the first one.
+  - **Status:** open
+- **P1-2** [CRITICAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:466` — Task 1 never tells `findRetiredSettingsEntries` to skip a retired key that the rendered template ships, so seven shipped OpenCode rules would be reported as edited on every upgrade. The plan's edge case, Process Sketch line 5 and decision row `985-retired-entry-shipped-by-template-is-kept` all say such a key is neither pruned nor reported.
+  - **Status:** open
+- **P1-3** [CRITICAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:34` — The plan says any future retirement on any host takes one list row, but a list row cannot name a hook entry. A list row matches a string in an array or a key in a map.
+  - **Status:** open
+- **P1-4** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:490` — The report merges findings that share a value, so a run that removes many OpenCode keys names only one of them. `reportRetiredSettingsEntries` drops duplicates by `value` alone.
+  - **Status:** open
+- **P1-5** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:490` — A moved hook in `.claude/settings.json` would get the advice for removed grants. Task 2 runs `keepRemovedGrantAdvice` for every finding in `.claude/settings.json`, and Task 3 sends moved-hook findings through the same report.
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:474` — Looking up a `docs/migrations.md` row by key alone can land on the wrong row. The existing test takes the first line containing the entry's value.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:306` — A knowledge row goes stale, but the plan says knowledge needs no change. The ACTIVE row `changed-generated-shell-permission-rows-linger-as-consumer-rows` names `RETIRED_OPENCODE_BASH_ENTRIES`, which Task 1 deletes.
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:533` — Task 4 leaves the `docs/testing.md` row for the upgrade tests unchanged, though Tasks 2 and 3 add cases there. The `upgrade.test.ts` / `upgrade.integration.test.ts` row already describes the #985 upgrade behaviour (removed grants, dry-run `would remove` lines, the check exit code).
+  - **Status:** open
+- **P1-9** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md:34` — The plan says it is the one mechanism, but it never mentions the fourth removal path in `claude.ts`. `enrichClaudeSettingsAllows` removes derived Claude grants by provenance (`.bkit/version` `claudeAllowDerived`) and reports `derived-grants-pruned`.
+  - **Status:** open
+- **P1-10** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/related-decisions.md:24179` — An agent decision row records answers that are still open questions for the owner. `985-one-retired-entry-list-for-every-host-settings-file` (decided by agent, step 5) states that the moved-hook rule reports through the same channel (Q1 option A) and that any future retirement is one list row.
+  - **Status:** open
+- **P1-11** [OPTIONAL] `docs/plans/202611/logs/985-install-settings-merge/plan-related-issues.md` — The related-issue cross-check could not run, so step 10 is inconclusive, not clean. `plan-related-issues.md` holds only "Search unavailable.", and the GitHub MCP returned HTTP 401 (credential expired) in this session.
+  - **Status:** open
+- **P1-12** [CRITICAL] `.bkit/core/engine/checks/after/index.ts:533` — `bkit check` keeps only the first `retired-settings-entry` advisory, so one advisory per file never reaches the output. `runPostInstallCheck` dedupes `ctx.advisories` by `id` before the checklist and `.bkit/advisories.md` are written.
+  - **Status:** open
+- **P1-13** [CRITICAL] `.bkit/core/engine/install/write.ts:736` — The existing report dedupes findings by `value`, so every retired OpenCode key with the same value collapses into one name. `reportRetiredSettingsEntries` builds `new Map(found.retired.map((e) => [e.value, e]))`.
+  - **Status:** open
+- **P1-14** [CRITICAL] `.bkit/core/engine/install/write.ts:707` — Template-shipped OpenCode keys that hold another value would be warned about as "edited" on every `bkit upgrade`. The rendered OpenCode template generates `git * --no-verify`, `git * --no-verify *`, `git commit -n*`, `git commit * -n`, `git commit * -n *`, `sudo *`, `doas *` and `gh repo delete*` as `"deny"` (`appendOpencodeDenyEntries`).
+  - **Status:** open
+- **P1-15** [CRITICAL] `.bkit/core/engine/install/write.ts:754` — A moved `bkit-*` hook in `.claude/settings.json` would print the Claude grant-keeping advice, and no matrix row covers that file. Task 2 runs `keepRemovedGrantAdvice` for any `.claude/settings.json` report.
+  - **Status:** open
+- **P1-16** [OPTIONAL] `.bkit/core/engine/install/write.ts:848` — High-risk shared utility: `writeTier2JsonContained` serves five host modules and upgrade. Task 1 changes its prune input and Task 3 its reporting for Claude, Cursor, Codex, Antigravity and upgrade at once.
+  - **Status:** open
+- **P1-17** [OPTIONAL] `.bkit/core/engine/install/write.ts:640` — Security guard: "a row's identity includes its `key`" invites a rewrite that would loosen `assertRetirableEntry`. `REGISTERED_RETIRED_ENTRIES` is an object-identity `Set`, so adding `key` needs no change, and `throws on an injected map-key row the list does not register` already passes once the type allows `key`.
+  - **Status:** open
+- **P1-18** [OPTIONAL] `.bkit/core/engine/install/write.ts:756` — The edited warning wording is array-only. `write.ts:756-759` prints "starts like the retired entry … bkit removes exact matches only", which does not describe a map key held with another value.
+  - **Status:** open
+- **P1-19** [OPTIONAL] `.bkit/core/engine/install/write.ts:313` — The moved-hook finding names one target event, but a bkit hook file can run under several. `bkit-readguard.cjs` runs under both `PreToolUse` and `PreCompact` in the Claude template.
+  - **Status:** open
+- **P1-20** [OPTIONAL] `.bkit/core/engine/commands/install/upgrade.integration.test.ts:3384` — Moved-hook reporting on `.codex/hooks.json` has no test, though legacy installs hold moved hooks there. The `#1117` codex case seeds `bkit-rules.cjs` under `PreToolUse` and runs unchanged.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `.bkit/core/engine/install/write.test.ts:2029` — The `retired settings list — docs/migrations.md` lookup by key needs the file and key on one row. `l.includes(key)` on short keys (`*`, `sudo *`) first hits the purpose box (`docs/migrations.md:4`) or a Claude row (`:53`).
+  - **Status:** open
+- **P1-22** [OPTIONAL] `docs/knowledge.jsonl` — An active knowledge row names a constant this plan deletes. Row `changed-generated-shell-permission-rows-linger-as-consumer-rows` names `RETIRED_OPENCODE_BASH_ENTRIES` in its root cause; the plan lists `docs/knowledge.jsonl` as "None".
+  - **Status:** open
+- **P1-23** [OPTIONAL] `.bkit/core/engine/install/write.ts:892` — `liveList` filters retired rows by `value`. `write.ts:892` drops a row whose `value` is in `derivedKeep`.
+  - **Status:** open
+- **P1-24** [OPTIONAL] — Evidence gaps in this review. No command was run in this review (no shell), so every finding comes from reading code, not from an observed test run.
+  - **Status:** open
+- **P1-25** [OPTIONAL] ``docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md` § Agent Execution Runbook, TASK 2` — The planned reporting would name only one OpenCode key per value, and no planned test would notice. `reportRetiredSettingsEntries` removes duplicate findings by `e.value` alone, so once every OpenCode map-key row has the value `"ask"` or `"deny"`, a file holding many retired keys gets one advisory entry and one `removed` line per value, not one per key.
+  - **Status:** open
+- **P1-26** [OPTIONAL] ``docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md` § Derived Test Matrix row 4; TASK 1 DONE WHEN / TEST FIRST` — The rule that an injected map-key row must throw is checked only in DONE WHEN, not in TEST FIRST. Derived Test Matrix row "A caller-supplied list with an unregistered map-key row throws and removes nothing" is new behaviour: today all OpenCode rows share the same path and value, so a guard that compares only `file`/`path`/`value` would let an unregistered key through.
+  - **Status:** open
+- **P1-27** [OPTIONAL] ``docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md` § Edge Cases, § Derived Test Matrix` — The Derived Test Matrix has no row for some new edge cases. The following Edge Cases rows describe behaviour this plan introduces, but no test row covers them: "A retired OpenCode key holding an object or another non-matching value: kept; only an exact value match is removed" (the new deep-equality match, which Security & Privacy also relies on), and "The file already holds the whole template (contained): the retired entry is still removed, and key and entry order stay as they are" for `.opencode/opencode.json` and moved hooks (today it is tested for Claude only).
+  - **Status:** open
+- **P1-28** [OPTIONAL] ``docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md` § Open Questions & Assumptions, Q1 and Q2` — The open questions name identifiers before giving their plain-English reasons, and Q1 is routed to the wrong person. Both `Recommended` lines open with `Decision order` step numbers and a ledger key (`787-mergemanagedjson-cannot-retire-shipped-list-entries-accepted`) instead of first saying in plain English why A is better.
+  - **Status:** open
+- **P1-29** [OPTIONAL] ``docs/plans/202611/logs/985-install-settings-merge/plan-v1-draft.md` § Architecture & Component Changes, `[MODIFY] .bkit/core/engine/install/modules/opencode.ts`` — What the OpenCode report passes as `derivedKeep` is not stated. `reportRetiredSettingsEntries` requires a `derivedKeep` argument.
+  - **Status:** open
