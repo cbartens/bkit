@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-18T15:21:22Z)_
+_(refreshed 2026-12-19T00:27:22Z)_
 
 ### Design
 
@@ -47,6 +47,7 @@ _(refreshed 2026-12-18T15:21:22Z)_
 | 504-example-project | 504-example-project | 1791870640742 |
 | 546-knowledge-store-ledger | 546-knowledge-store-ledger | 1793687664562 |
 | 651-sops-env-backup | 651-sops-env-backup | 1792633642892 |
+| 688-stats-run-tokens | Feature 688-stats-run-tokens reached PLANNED after plan close. | 1797640042323 |
 | 803-close-codex-opencode | 803-close-codex-opencode | 1794355498634 |
 | 836-record-host-model | 836-record-host-model | 1793671481372 |
 | 849-keep-local-dev | 849-keep-local-dev | 1794294240802 |
