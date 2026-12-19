@@ -1023,3 +1023,7 @@
 {"type":"owner-pause","workflow":"build","at":"2026-12-05T03:13:57Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2026-12-05T05:12:09Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-05T05:14:36Z","noun":"worktrees","verb":"remove","flags":["fid","branch"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-19T13:16:55Z","noun":"locks","verb":"acquire","flags":["kind","workflow","fid"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-19T13:16:59Z","noun":"fids","verb":"design","flags":["fid","month","prompt-file","description-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-19T13:17:08Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-19T13:17:12Z","noun":"ledgers","verb":"commit","flags":["root","only-if-dirty-tracked","scope","mode","month","fid","message"]}
