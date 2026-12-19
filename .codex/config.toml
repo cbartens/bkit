@@ -14,6 +14,8 @@ extends = ":workspace"
 network.enabled = true
 
 [permissions.bkit.filesystem]
+"~/.cache/bkit" = "write"
+"~/.local/share/direnv/allow" = "write"
 "~/Library/pnpm/store" = "write"
 "~/.local/share/pnpm/store" = "write"
 
