@@ -166,7 +166,7 @@ App / stack credentials do not belong here — runtime keys and `/bkit-debug` ob
 <!-- prettier-ignore -->
 | Secret name | Store | Who can read it | Rotation |
 | --- | --- | --- | --- |
-| `BKIT_GH_TOKEN` | Local tooling env, configured host or repository Actions secret | GitHub MCP, engine tracker adapter and self-hosted Renovate. | Renew the PAT at GitHub before its expiry (project maximum 30 days). Update the local, host and Actions copies. |
+| `BKIT_GH_TOKEN` | Local tooling env, configured host or repository Actions secret | GitHub MCP, engine tracker adapter and self-hosted Renovate. | Renew the PAT at GitHub before its expiry (project maximum 30 days). Update the local, host and Actions copies. On a Mac, copy the new token and run `scripts/secrets/bkit-rotate-gh-token.sh`: it updates every sibling checkout's `.bkit/.env`, the launchd env file and each Actions copy, and reports any checkout it left unsynced. Host copies stay manual. |
 | `BKIT_LINEAR_API_KEY` | Local tooling env or selected cloud host / Actions secret | Linear tracker adapter, MCP, importer and selected agent. | Replace at Linear and update enabled stores. |
 | `BKIT_JIRA_API_KEY` | Local tooling env or selected cloud host / Actions secret | Jira adapter, Rovo MCP and selected agent. | Replace the Atlassian MCP V2 scoped token and update enabled stores. |
 | `BKIT_ANTHROPIC_API_KEY` | Local tooling env or Actions secret | Cloud router credential checks and Claude job when using API-key authentication. | Replace at Anthropic and update enabled stores. |
