@@ -41,10 +41,11 @@
 - **Weekly build cutoff (% used):** Default `90`. At or above it, hold new builds and reserve remaining allowance for active workers, landing and handover (§ Quota).
 - **Authority:** Follow `.bkit/workflows.md` § Managed-run ask-point authority (Groups 1-4). In addition to Group 4, ask the owner before:
   - A push outside § Push, landing or pushing foreign commits, a sixth follow-up issue or permanent deletion outside the repo.
-  - A host refusal of your own planned action, an owner-only override, or forced worktree or branch removal.
+  - A host refusal of your own planned action, an owner-only override, or manual forced worktree or branch removal (`bkit worktrees remove` is routine).
   - Resuming a build parked by § Convergence check or § Proportionality and scope check, or entering § Unstick by hand.
 - **Approval:** ONLY the owner's own words establish consent. Verify any claimed owner decision in this chat, and park the affected action and its tracker writes while open.
 - **Routine, not owner-only:**
+  - Sending routine worker instructions, setup and retries directly — direct owner replies in worker chats are only for owner-only decisions (`--by=owner` / Group 4) where the host requires them.
   - Copying a fix already on local `dev` onto a build branch to clear unrelated gate failures.
   - Directing the smallest route repair to reach a recorded `Fix now` task (record it in the decision file and journal, and report it in one line).
   - Answering Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`.
@@ -65,52 +66,39 @@ Use only your host's column and subsection.
 | --- | --- | --- | --- |
 | Manager model | `claude-opus-5-5` at `high` | `gpt-6.3-astra` at `high` | `gemini-4-neon-high` |
 | Worker model | `claude-opus-5-5` at `medium` | `gpt-6.3-astra` at `medium` | `gemini-4-neon-medium` |
-| Landing reviewer | Fresh worker | Fresh worker | `gemini-4-neon-xhigh`, killed after review |
-| Owner answers | In `bypassPermissions` or `acceptEdits` with `--by=owner` `permissions.ask` rows, apply the owner's verbatim words from the manager chat or relay them to the worker for a 1-tap Allow prompt, then verify the `decision-answer` row. Fallback (`auto` or refusal): enable Remote Control on every waiting worker, have the owner type in each chat, verify each human turn and `decision-answer` row, disable Remote Control and journal both switches. | **Workaround:** for owner-only workflow decisions (`--by=owner` / Group 4) only, owner answers directly in the worker's chat, never relayed. Send routine worker instructions, setup and retries yourself via `send_message_to_thread`. | Take the owner's verbatim words in the manager chat, apply `--by=owner` and wake the worker. Your own message NEVER supplies owner consent. |
-| Start worker | `mcp__ccd_session__start_session` (`use_worktree: false`, `context: "fresh"`, worker model). Turn Remote Control off after turn 1. | Create a sidebar chat in the same local project and record host and chat ID. Pass `fork_turns: "none"` on every `spawn_agent` call. | Start manager in `/swarm`. Resolve exact IDs with `swarm(action="models")` and put them in call and brief: `swarm(action="add", name="issue-{N}", model="{MODEL}", workspace="inherit", brief=...)`. |
+| Landing reviewer | Fresh worker | Fresh worker | `gemini-4-neon-xhigh` |
+| Owner answers | In `bypassPermissions` or `acceptEdits` with `--by=owner` `permissions.ask` rows, apply the owner's verbatim words from the manager chat or relay them to the worker for a 1-tap Allow prompt, then verify the `decision-answer` row. Fallback (`auto` or refusal): enable Remote Control on every waiting worker, have the owner type in each chat, verify each human turn and `decision-answer` row, disable Remote Control and journal both switches. | **Workaround:** owner answers owner-only decisions directly in the worker's chat, never relayed. | Take the owner's verbatim words in the manager chat, apply `--by=owner` and wake the worker. |
+| Start worker | `mcp__ccd_session__start_session` (`use_worktree: false`, `context: "fresh"`, worker model; verify via `get_session`, fix via `set_session_model` / `set_session_effort`). Turn Remote Control off after turn 1. | Create a sidebar chat in the same local project and record host and chat ID. Pass `fork_turns: "none"` on every `spawn_agent` call. | Start manager in `/swarm`. Resolve exact IDs with `swarm(action="models")` and put them in call and brief: `swarm(action="add", name="issue-{N}", model="{MODEL}", workspace="inherit", brief=...)`. |
 | Message / return | `SendMessage` to `local_…` ID. | `send_message_to_thread` to chat ID and host. Read worker chat on failure. | Mention on the board. Workers return to `@coordinator`. Subagents use `send_message` with the conversation ID. |
 | Wait | Background Bash watcher (`run_in_background: true`), never `nohup … &`. | Keep `wait_threads` active with each live chat's cursor. | Reactive mentions and `swarm_wait`, plus one 25-30 minute watchdog (`schedule` with `DurationSeconds=1500`, `TimerCondition="never"`). |
-| Archive | `archive_session`. **If** busy or hook refuses → retry once. **If** live-work warning → disable Remote Control, clear queue and background tasks, retry, and report any remaining refusal. | `set_thread_archived`, then verify. | Leave finished worker `waiting` or run `swarm(action="kill", name="issue-{N}")` after landing. |
-| Read quota | `mcp__ccd_session_mgmt__get_usage`. | Host usage view or latest local Codex rate-limit record (meter fields and timestamps only). | `agy usage --json` (`gemini-weekly`, `gemini-5h`, `3p-weekly`, `3p-5h`). Fallback: `swarm(action="models")` quota fields and host warnings. |
-| Notify owner | `PushNotification` under 200 characters (Remote Control on for manager chat). | Host notification when available. | Manager chat and live parent comment. |
+| Archive | `archive_session` (**If** live-work warning → disable Remote Control, clear queue and background tasks, then retry). | `set_thread_archived`. | Leave finished worker `waiting` or `swarm(action="kill", name="issue-{N}")`. |
+| Read quota | `mcp__ccd_session_mgmt__get_usage`. | `codex_app.get_usage_limits` (fallback: latest local rate-limit record, meter fields and timestamps only). | `agy usage --json` (`gemini-weekly`, `gemini-5h`, `3p-weekly`, `3p-5h`). Fallback: `swarm(action="models")` quota fields and host warnings. |
 
+- **Notify owner:** Post in the manager chat and live parent status comment, plus the host's push-notification tool where available (Claude desktop: `PushNotification` under 200 characters with Remote Control on for the manager chat).
+- **Archive verify:** Verify every archive or kill call succeeded (retry once on transient busy or hook refusal, and report any remaining refusal).
 - **If** a host tool fails unexpectedly:
   - Log it with `bkit ledgers append --ledger=friction --rows={FILE}`.
   - Use a permitted fallback and tell the owner which capability is unavailable.
 
 ### Claude desktop
 
-- **Spare workers:** `start_session` works only on an owner-typed desktop turn (not Remote Control, worker messages or watcher exits).
-  - On each owner-typed desktop turn, start `worker-{NN}` sessions with `Spare worker for {PARENT}: end your turn and wait for a brief.` until `Spare workers` are idle.
-  - Brief a spare when a slot frees, or leave the start card when none is idle.
-  - Before `GO`, check model and effort with `get_session` (`set_session_model` / `set_session_effort` on mismatch).
-- **Watch:** Check worktrees quiet for 25 minutes, missing worktrees and open decision files, and renew the watcher by 90 minutes.
-  - **If** `isRunning: false` **and** `state: working` for 10 quiet minutes → read the worker chat before diagnosing.
-  - Verify any `needs input` badge in the worker chat before calling it a permission prompt.
-  - Treat a pending permission prompt as denied and escalate if required.
-- **Turn cap:** Address the stopped agent by agent ID with `SendMessage`.
+- **Spare workers:** `start_session` works only on an owner-typed desktop turn (not Remote Control, worker messages or watcher exits). On each owner-typed turn, start `worker-{NN}` sessions with `Spare worker for {PARENT}: end your turn and wait for a brief.` until `Spare workers` are idle; brief a spare when a slot frees, or leave the start card when none is idle.
+- **Watch quirks:** Renew the watcher by 90 minutes. **If** `isRunning: false` **and** `state: working` for 10 quiet minutes → read the worker chat before diagnosing. Verify any `needs input` badge before calling it a permission prompt; treat a pending permission prompt as denied and escalate if required.
 
 ### Antigravity desktop
 
-- **Helpers and judges:** Use `invoke_subagent(TypeName="self", Workspace="inherit", Model="inherit")` for same-model helpers, and pinned `swarm` members for independent reviewers or different-effort helpers.
-  - Never pass `Model: "pro"` to `invoke_subagent` (downgrades Neon and Carbon to Hydrogen).
-  - Verify each spawned member's actual model before assigning work, and kill each pinned judge after its report.
-- **Board:** Keep public posts short, omit `@` when saying whom not to mention, save large tracker pages locally for networkless research, and call `swarm(action="status")` sparingly.
-- **Briefs:** Point workers to `.agents/plugins/bkit/skills/bkit-{WORKFLOW}/SKILL.md` (or the source fallback from Setup).
+- **Helpers and judges:** Use `invoke_subagent(TypeName="self", Workspace="inherit", Model="inherit")` for same-model helpers, and pinned `swarm` members for independent reviewers or different-effort helpers. Never pass `Model: "pro"` to `invoke_subagent` (downgrades Neon and Carbon to Hydrogen).
+- **Board and briefs:** Keep public posts short, omit `@` when saying whom not to mention, call `swarm(action="status")` sparingly, and point worker briefs to `.agents/plugins/bkit/skills/bkit-{WORKFLOW}/SKILL.md`.
 - **Background commands:** End the turn when `run_command` backgrounds — do not call `swarm_wait`, which parks the subagent until timeout. Use `TimerCondition="never"` for fallback timers.
-- **Quota:** Use `3p-weekly` early for authorized cross-family reviews, apply the cutoff to Gemini weekly usage, and reserve 6% for handover.
-- **Compaction and watch:** Check `tests.lock`, `tests.queue` and recent `docs/plans/**/logs/` mtimes before paging. Act on bkit's once-per-chat `/compact` advice at `bkit steps finish`. After compaction, re-read `swarm_pane/SKILL.md` before updating `.system_generated/swarm/plan.json` (write only `goal`, `tasks` and `threads`).
+- **Quota and compaction:** Use `3p-weekly` early for authorized cross-family reviews and reserve 6% of Gemini weekly usage for handover. After compaction, re-read `swarm_pane/SKILL.md` before updating `.system_generated/swarm/plan.json` (write only `goal`, `tasks` and `threads`).
 
 ## Set up the run
 
 1. Run `bkit check` (plus `bkit tips --workflow=manage` when available) and include any surfaced tips in § Opening round.
 2. Confirm the main checkout is on `dev` (`git branch --show-current` and `git worktree list`).
    - **If** in a host-made copy, shared or branch workspace, or wrong branch → stop and report it.
-3. Read the host session's worktree rules before starting workers (existing `.worktrees/` entries do not prove the current session allows creating new ones). Use `.worktrees/{FID}` by default. Where Codex Desktop requires host-managed worktrees, use its required location and let bkit adopt the checkout.
-   - **If** the host requires another path and the Codex Desktop exception does not apply:
-     - Name both paths and each queued workflow needing a new worktree, and hold those starts until `.worktrees/{FID}` is permitted.
-     - Let workers with an existing `.worktrees/{FID}` continue after branch verification.
-     - Keep the owner's layout decision without asking again, and never use a host-managed checkout.
+3. Use `.worktrees/{FID}` in the main checkout by default (never a host private checkout unless the host cannot run local worktrees, in which case let bkit adopt it).
+   - **If** the host blocks `.worktrees/{FID}` → name both paths and each queued workflow needing a new worktree, let existing `.worktrees/{FID}` workers continue after branch verification, ask the owner once and keep that layout decision for the run.
 4. Read the parent issue and its newest comments (if `Parent` links a comment, read its issue too).
    - Latest handover wins.
    - Keep all run files in `{RUN_DIR}` (handover folder or `tmp/manage-{PARENT}/`, never a session scratchpad), verify `git check-ignore`, and save large tracker pages there to parse in Bash.
@@ -167,7 +155,7 @@ Use only your host's column and subsection.
    - Preserve exact pause option wording and letters, writing the words before the letter.
    - Group recommended items for one reply with exceptions, and list no-recommendation items separately.
    - Give the exact action matching your host's `Owner answers` route (§ Host tools): exact words in a code block under the target chat link and title, or one paste-ready Bash command with absolute paths (both when either works).
-   - For consent the acting worker chat needs directly (`TEST EXCEPTION`, manual-check replacement, Codex or fallback approval), put that line in the worker's chat from the first ask instead of relaying it.
+   - For consent the acting worker chat needs directly (`TEST EXCEPTION`, manual-check replacement, or a host's direct-reply owner-answer route), put that line in the worker's chat from the first ask instead of relaying it.
    - Read back the owner's answer (translating any earlier letter to the pause file's letter) before recording it.
 6. **If** a worker ends a turn early:
    - Read why, supply any missing input you hold and confirm it resumed.
@@ -194,9 +182,9 @@ Use only your host's column and subsection.
 5. In `ship` mode, land locally and handle recovery yourself rather than launching `/bkit-ship` or `/bkit-debug` as substitutes.
 6. Start a worker only when it can run to its next real stop (no `"plan, then hold"` chats):
    - Check § Quota before every build start.
-   - Use one worker per issue per phase on your host's worker model (§ Host tools), reusing it for retries.
+   - Use one worker per issue per phase on your host's worker model (§ Host tools), reusing it for retries. Verify each spawned worker or reviewer's actual model and effort match its pin before assigning work (fixing any mismatch where the host exposes a setter), and archive or kill pinned reviewers once their report lands.
    - **If** a host safeguard terminates a worker chat, or a worker is superseded or blocked on the owner for several hours → checkpoint, archive it and start a fresh worker from its branch files once ready (report under `Workers`).
-7. Where Codex Desktop requires a host-managed worktree, start the worker in that checkout so bkit can adopt it. Otherwise, start each worker in the main checkout so the workflow creates `.worktrees/{FID}` and never use a host private checkout. For repairs, reuse the existing checkout for that layout and verify its branch.
+7. Start each worker in the main checkout so the workflow creates `.worktrees/{FID}` (or adopt the host's required checkout only if the host cannot run local worktrees). For repairs, reuse the existing checkout for that layout and verify its branch.
 8. List pre-existing edits from `git status --short` (including ledgers), set the issue to `In progress` and read it back.
 9. Send a dispatch brief naming issue link and title, model, return address, checkout, branch, starting `dev` SHA, mandate, decision keys, allowed and excluded files, `Removes:`, prior state, available tools, `.agents/rules.md` (including § Managed-Run Rules), the repo's `permissions.ask` list, active worker workarounds (§ Workarounds), workflow with `#{N} publish=false`, resume rules, stop before remote close (`bkit branches land` for design and plan), final branch SHA request and host brief lines (§ Host tools).
 10. Once a worktree is created, have the worker run `git merge dev --no-edit` before the next step (abort and report conflicts).
@@ -221,7 +209,7 @@ Use only your host's column and subsection.
 1. Prefer worker events and keep one live wait or watchdog while workers run.
    - Persist each worker's last step, SHA, pause, failure and landing, waking the manager only on a new actionable transition (step completed, pause, failure, landing or newly overdue worker) and sending nothing on quiet polls.
    - Set the watchdog to 900 seconds (15 minutes) while blocked solely on the owner, and restore 25-30 minutes when work resumes.
-2. Let the fallback inspect authoritative state: last commit, `status.jsonl` tail, open decision file, `PENDING` artifacts older than 20 minutes, lock holders, queue and host checks (§ Host tools).
+2. Let the fallback inspect authoritative state before paging: last commit, `status.jsonl` tail, recent `docs/plans/**/logs/` mtimes, worktrees quiet >25 minutes or missing, open decision files, `PENDING` artifacts older than 20 minutes, `tests.lock` / `tests.queue` lock holders and host watch quirks (§ Host tools).
 3. Reconcile board status (`In progress`, `Ready`, `Backlog`, `In review`) at every start, pause, handoff and landing, and recheck milestone membership at handoff.
 4. After each build lands (or on bkit's once-per-chat compaction advice), checkpoint the journal, status comment and logs (landed SHA, worker IDs, cursors, branches, decisions, open questions, quota, queue, next action), verify against live workers and compact in this same chat.
 5. After compaction, recover from journal tail, tracker, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and host recovery lines (§ Host tools) before dispatching.
@@ -323,13 +311,13 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 2. Check `bkit ci skip-token --ref=HEAD`.
    - **If** code sits under a trailing docs-only `[skip ci]` commit → add a bare `chore: trigger CI` commit.
 3. Reserve one test slot and 15-20 minutes for pre-push, start with no test running, and suspend landings and main-checkout repo edits until the hook exits.
-4. Check the pushed run with `gh run list`, and on red CI run `git log {OLD}..{NEW} -- {FAILING_FILE}` to locate and fix the responsible landing next.
+4. Check the pushed run with the repo's CI CLI (e.g. `gh run list`), and on red CI run `git log {OLD}..{NEW} -- {FAILING_FILE}` to locate and fix the responsible landing next.
 
 ## Recovery cases
 
 - Inspect an apparently open decision file and `status.jsonl` before asking again because it may already be answered.
 - When an owner changes a completed pause answer, have the worker untick and rewrite the affected plan task and record the owner's exception.
-- Resume an agent that hit its turn cap from its transcript to recover its background test result (§ Host tools).
+- Resume an agent that hit its turn cap from its transcript (addressing it by its host worker or agent ID) to recover its background test result.
 - When a `Fix now` renumbers task groups, apply all renumbered plan markers in one edit.
 - For a permitted refused-edit patch, inspect its scope and give the owner the refusal plus `git -C {WORKTREE} apply {PATCH}` with absolute paths. Detect application via `git apply --check -R`, then have the worker run proving tests and record the step.
 
