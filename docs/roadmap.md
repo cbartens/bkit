@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-19T10:37:30Z)_
+_(refreshed 2026-12-19T21:55:11Z)_
 
 ### Design
 
@@ -43,6 +43,7 @@ _(refreshed 2026-12-19T10:37:30Z)_
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
 | 1041-host-neutral-install | Feature 1041-host-neutral-install reached PLANNED after plan close. | 1797676505549 |
+| 1143-guard-refuse-instead | Feature 1143-guard-refuse-instead reached PLANNED after plan close. | 1797717311685 |
 | 1156-update-step-engine | Feature 1156-update-step-engine reached PLANNED after plan close. | 1797462631040 |
 | 1168-stop-copying-docs | Feature 1168-stop-copying-docs reached PLANNED after plan close. | 1797461971726 |
 | 504-example-project | 504-example-project | 1791870640742 |
