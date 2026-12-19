@@ -330,6 +330,24 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 | Manager | CLI: `agy --model gemini-4-neon-high`. App 2.0: `gemini-4-neon` at `high` thinking. |
 | Subagent delegation | Resolve the effective `model` and `effort` from `.agents/plugins/bkit/agents/<name>.md` and any explicit dispatch pin. Spawn through `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`) only when the session matches both model and effort; otherwise spawn through `swarm` (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) and repeat `<model>-<effort>` in the brief (if `swarm` is unavailable, report the missing `<model>-<effort>` and leave the role pending). Never pass `Model: "pro"` to `invoke_subagent`, because `"pro"` resolves to `gemini-4-hydrogen` and downgrades `gemini-4-carbon` and `gemini-4-neon`. |
 
+**Cursor session setup:** the orchestrator runs on the session model. Subagents ignore it, because each `.cursor/agents/*.md` sets its own `model:` and `effort:`.
+
+<!-- prettier-ignore -->
+| Goal | How |
+| --- | --- |
+| Workflow model | Select the `Cursor` cell above (`cursor-grok-4.5-high`) in the Cursor chat model picker before the first prompt → `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. |
+| Manager | The same `cursor-grok-4.5-high`, because Cursor sets effort in the model-ID suffix. |
+| CLI | `cursor-agent --model cursor-grok-4.5-high` or `agent --model cursor-grok-4.5-high`, whichever binary is on `PATH`. |
+
+**OpenCode session setup:** the orchestrator runs on the session model. Subagents ignore it, because each `.opencode/agents/*.md` sets its own `model:`.
+
+<!-- prettier-ignore -->
+| Goal | How |
+| --- | --- |
+| Workflow model | Pick the installed provider's cell above, prefixed with the provider: `openrouter/deepseek/deepseek-v4.1-flash-1017`, `ollama/deepseek-v4.1-flash:1017`, `opencode/deepseek-v4.1-flash` (Zen) or `opencode-go/deepseek-v4.1-flash` (Go). Select it in the OpenCode TUI model picker, or set it as the top-level `model` in `.opencode/opencode.json`, before `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. |
+| Manager | The same model, because the OpenCode columns pin one model for every row. |
+| One headless run | `opencode run -m <provider>/<model> "<message>"`. The interactive `opencode` command has no model flag. |
+
 ## Design Phase
 
 <!-- prettier-ignore -->

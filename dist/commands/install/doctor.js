@@ -15,7 +15,16 @@ import { parseDotenv } from "../../install/cloud-env.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { ANTIGRAVITY_AGENTS_DIR, ANTIGRAVITY_PLUGIN_DIR, } from "../../install/modules/antigravity.js";
 import { parseFrontmatter } from "../../render/hosts.js";
-function readAgentModelPins(agentsDir) {
+function readMdModelPin(text) {
+    const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    return fm ? parseFrontmatter(fm[1]).get("model")?.trim() : undefined;
+}
+/** Only the keys before `developer_instructions` are top-level, so its text never counts. */
+function readTomlModelPin(text) {
+    const head = text.split(/^developer_instructions\b/m)[0];
+    return head.match(/^model\s*=\s*"([^"]*)"\s*$/m)?.[1]?.trim();
+}
+function readAgentModelPins(agentsDir, kind = ".md") {
     if (!fs.existsSync(agentsDir) ||
         !fs.statSync(agentsDir, { throwIfNoEntry: false })?.isDirectory()) {
         return [];
@@ -25,7 +34,7 @@ function readAgentModelPins(agentsDir) {
         return [];
     const counts = new Map();
     for (const name of dir.names) {
-        if (!name.endsWith(".md"))
+        if (!name.endsWith(kind))
             continue;
         const filePath = path.join(agentsDir, name);
         if (!fs.existsSync(filePath) || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
@@ -34,8 +43,7 @@ function readAgentModelPins(agentsDir) {
         const read = readTextFile(filePath);
         if (!read.ok)
             continue;
-        const fm = read.text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-        const model = fm ? parseFrontmatter(fm[1]).get("model")?.trim() : undefined;
+        const model = kind === ".toml" ? readTomlModelPin(read.text) : readMdModelPin(read.text);
         if (model)
             counts.set(model, (counts.get(model) ?? 0) + 1);
     }
@@ -85,11 +93,13 @@ export function runStatus(cwd, logPrefix) {
                 claudeModel = settings.model;
         }
     }
-    console.log(`${logPrefix} claude:  ${claudePresent ? "INSTALLED" : "absent"}  (provider: anthropic / ${claudeModel})`);
+    const claudePins = formatAgentModelPins(readAgentModelPins(path.join(claudeDir, "agents")), ".claude/agents");
+    console.log(`${logPrefix} claude:  ${claudePresent ? `INSTALLED  (provider: anthropic / ${claudeModel}; ${claudePins})` : `absent  (provider: anthropic / ${claudeModel})`}`);
     // --- cursor host ---
     const cursorDir = path.join(cwd, ".cursor");
     const cursorPresent = fs.existsSync(cursorDir);
-    console.log(`${logPrefix} cursor:  ${cursorPresent ? "INSTALLED" : "absent"}`);
+    const cursorPins = formatAgentModelPins(readAgentModelPins(path.join(cursorDir, "agents")), ".cursor/agents");
+    console.log(`${logPrefix} cursor:  ${cursorPresent ? `INSTALLED  (provider: cursor / ${cursorPins})` : "absent"}`);
     // --- opencode host ---
     const opencodeDir = path.join(cwd, ".opencode");
     const opencodePresent = detectInstalledHostModules(cwd).has("opencode");
@@ -131,6 +141,7 @@ export function runStatus(cwd, logPrefix) {
     // --- codex host ---
     const codexDir = path.join(cwd, ".codex");
     const codexPresent = fs.existsSync(codexDir);
+    const codexPins = formatAgentModelPins(readAgentModelPins(path.join(codexDir, "agents"), ".toml"), ".codex/agents");
     // --- antigravity host ---
     const antigravityPresent = detectInstalledHostModules(cwd).has("antigravity");
     const antigravityModel = formatAgentModelPins(readAgentModelPins(path.join(cwd, ANTIGRAVITY_AGENTS_DIR)), ANTIGRAVITY_AGENTS_DIR);
@@ -138,7 +149,7 @@ export function runStatus(cwd, logPrefix) {
         ? `INSTALLED  (${providerLabel}: ${opencodeProviderDisplay} / ${opencodeModel})`
         : "absent (run: bkit install --opencode=<provider>)";
     console.log(`${logPrefix} opencode: ${opencodeStatus}`);
-    console.log(`${logPrefix} codex:   ${codexPresent ? "INSTALLED  (provider: openai)" : "absent (run: bkit install --codex)"}`);
+    console.log(`${logPrefix} codex:   ${codexPresent ? `INSTALLED  (provider: openai / ${codexPins})` : "absent (run: bkit install --codex)"}`);
     const antigravityStatus = antigravityPresent
         ? `INSTALLED  (provider: google / ${antigravityModel})`
         : "absent (run: bkit install --antigravity)";
@@ -152,6 +163,13 @@ export function runStatus(cwd, logPrefix) {
         antigravityPresent ? "antigravity" : null,
     ].filter(Boolean);
     console.log(`${logPrefix} Installed hosts: ${installedHosts.length > 0 ? installedHosts.join(", ") : "none"}`);
+}
+/** The path `which` prints for `name`, or `null` when it is not on PATH. Never throws. */
+async function whichBinary(name) {
+    const { spawnSync } = await import("node:child_process");
+    const result = spawnSync("which", [name], { encoding: "utf-8" });
+    const found = result.status === 0 && typeof result.stdout === "string" ? result.stdout.trim() : "";
+    return found.length > 0 ? found : null;
 }
 export async function runDoctor(modules, opencodeProvider) {
     setLogPrefix("[bkit-doctor]");
@@ -249,6 +267,41 @@ export async function runDoctor(modules, opencodeProvider) {
         const hooksJsonRel = `${ANTIGRAVITY_PLUGIN_DIR}/hooks.json`;
         const hooksJsonPresent = fs.existsSync(path.join(process.cwd(), ANTIGRAVITY_PLUGIN_DIR, "hooks.json"));
         console.log(`${LOG_PREFIX} ${hooksJsonRel}: ${hooksJsonPresent ? "PRESENT" : "ABSENT (run: bkit install --antigravity)"}`);
+    }
+    // claude, codex and cursor host diagnostics: the CLI binary on PATH and each config or
+    // hook file bkit installs. Cursor's CLI ships as `cursor-agent` or `agent`, so both print.
+    const HOST_DIAGNOSTICS = [
+        {
+            host: "claude",
+            binaries: ["claude"],
+            missingHint: "install Claude Code or add claude to PATH",
+            files: [".claude/settings.json"],
+        },
+        {
+            host: "codex",
+            binaries: ["codex"],
+            missingHint: "install Codex CLI or add codex to PATH",
+            files: [".codex/hooks.json"],
+        },
+        {
+            host: "cursor",
+            binaries: ["cursor-agent", "agent"],
+            missingHint: "install Cursor CLI or add it to PATH",
+            files: [".cursor/hooks.json"],
+        },
+    ];
+    for (const diag of HOST_DIAGNOSTICS) {
+        if (!installedModules.has(diag.host) && !modules.has(diag.host))
+            continue;
+        console.log(`${LOG_PREFIX} --- ${diag.host} host diagnostics ---`);
+        for (const binary of diag.binaries) {
+            const found = await whichBinary(binary);
+            console.log(`${LOG_PREFIX} ${binary} binary: ${found ? `FOUND (${found})` : `NOT FOUND (${diag.missingHint})`}`);
+        }
+        for (const rel of diag.files) {
+            const present = fs.existsSync(path.join(process.cwd(), rel));
+            console.log(`${LOG_PREFIX} ${rel}: ${present ? "PRESENT" : `ABSENT (run: bkit install --${diag.host})`}`);
+        }
     }
     // GUI-isolation check: flag any .bkit/.env keys that are set (non-empty) in the
     // file but absent or empty in process.env. This happens when the app was launched

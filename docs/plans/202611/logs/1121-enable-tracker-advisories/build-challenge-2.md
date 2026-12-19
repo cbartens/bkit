@@ -5,7 +5,7 @@ Failures: 0
 
 # Build Challenge
 
-Lens: Security — auth, secrets, input validation, data exposure, OWASP, data-access policies / tenancy.
+Lens: Security — auth, secrets, input validation, data exposure, OWASP, data-access policies, tenancy.
 
 ## Findings Log
 

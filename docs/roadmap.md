@@ -24,6 +24,8 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 ## bkit
 
 _(refreshed 2026-12-19T00:27:22Z)_
+_(refreshed 2026-12-18T14:47:38Z)_
+_(refreshed 2026-12-18T15:21:22Z)_
 
 ### Design
 
@@ -97,7 +99,7 @@ _(refreshed 2026-12-19T00:27:22Z)_
 | 1118-fix-antigravity-readguard | 1118-fix-antigravity-readguard | 1795951794447 |
 | 1119-fix-antigravity-skill | 1119-fix-antigravity-skill | 1795955439717 |
 | 1120-add-bkit-antigravity | 1120-add-bkit-antigravity | 1795961343464 |
-| 1121-enable-tracker-advisories | 1121-enable-tracker-advisories | 1795975641049 |
+| 1121-enable-tracker-advisories | Feature 1121-enable-tracker-advisories reached BUILT after build close. | 1797605258490 |
 | 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
 | 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
 | 1135-keep-next-labels | Feature 1135-keep-next-labels reached BUILT after build close. | 1796906605513 |

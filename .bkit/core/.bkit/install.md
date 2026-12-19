@@ -471,7 +471,7 @@ Use `bkit doctor` to:
 - Surface the `bkit-version-pin-stale` advisory (installed version ahead of `.bkit/version`).
 - Preview all the advisories `bkit install` would show after install, without triggering writes.
 - Verify the environment is ready before `bkit install` on a new machine.
-- Check Antigravity host diagnostics (`agy` binary on `PATH` and `.agents/plugins/bkit/hooks.json` presence) when Antigravity is installed.
+- Check host diagnostics for every installed host, and for each host whose module flag you pass: its CLI binary on `PATH` and the presence of the config or hook files bkit installs for it.
 - Detect macOS GUI-isolation (`bkit cursor` / `bkit opencode` / `bkit antigravity`): see `.bkit/providers.md` § macOS GUI-isolation.
 
 `bkit doctor` always exits 0. When it finds advisories, it prints them in the same checklist banner format as `bkit install`. When it finds none, it prints `[bkit-doctor] No advisories found.`

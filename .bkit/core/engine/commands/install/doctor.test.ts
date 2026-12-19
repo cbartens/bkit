@@ -209,6 +209,96 @@ describe("runStatus — read-only host/provider status", () => {
       "antigravity: INSTALLED  (provider: google / model: none pinned in .agents/plugins/bkit/agents/)",
     );
   });
+
+  const writeMdAgent = (agentsRelDir: string, name: string, model: string | null): void => {
+    const dir = path.join(cwd, agentsRelDir);
+    fs.mkdirSync(dir, { recursive: true });
+    const modelLine = model === null ? "" : `model: ${model}\n`;
+    fs.writeFileSync(
+      path.join(dir, name),
+      `---\nname: ${name.replace(/\.md$/, "")}\ndescription: Test agent.\n${modelLine}effort: high\n---\n\nBody.\n`,
+      "utf-8",
+    );
+  };
+
+  it("runStatus summarizes claude agent model pins", () => {
+    fs.mkdirSync(path.join(cwd, ".claude"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, ".claude", "settings.json"),
+      JSON.stringify({ model: "claude-opus-4-8" }),
+      "utf-8",
+    );
+    writeMdAgent(".claude/agents", "bkit-a.md", "claude-opus-5-5");
+    writeMdAgent(".claude/agents", "bkit-b.md", "claude-opus-5-5");
+    writeMdAgent(".claude/agents", "bkit-c.md", "claude-sonnet-5");
+    writeMdAgent(".claude/agents", "bkit-d.md", null);
+    runStatus(cwd, "[bkit]");
+    expect(out()).toContain(
+      "claude:  INSTALLED  (provider: anthropic / claude-opus-4-8; models: claude-opus-5-5 (2 agents), claude-sonnet-5 (1 agent))",
+    );
+
+    logSpy.mockClear();
+    fs.rmSync(path.join(cwd, ".claude", "agents"), { recursive: true, force: true });
+    runStatus(cwd, "[bkit]");
+    expect(out()).toContain(
+      "claude:  INSTALLED  (provider: anthropic / claude-opus-4-8; model: none pinned in .claude/agents/)",
+    );
+  });
+
+  it("runStatus summarizes cursor agent model pins", () => {
+    writeMdAgent(".cursor/agents", "bkit-a.md", "cursor-grok-4.5-high");
+    writeMdAgent(".cursor/agents", "bkit-b.md", "cursor-grok-4.5-high");
+    writeMdAgent(".cursor/agents", "bkit-c.md", "cursor-composer-2");
+    writeMdAgent(".cursor/agents", "bkit-d.md", null);
+    runStatus(cwd, "[bkit]");
+    expect(out()).toContain(
+      "cursor:  INSTALLED  (provider: cursor / models: cursor-grok-4.5-high (2 agents), cursor-composer-2 (1 agent))",
+    );
+
+    logSpy.mockClear();
+    fs.rmSync(path.join(cwd, ".cursor", "agents"), { recursive: true, force: true });
+    writeMdAgent(".cursor/agents", "bkit-only.md", "cursor-grok-4.5-high");
+    runStatus(cwd, "[bkit]");
+    expect(out()).toContain("cursor:  INSTALLED  (provider: cursor / model: cursor-grok-4.5-high)");
+  });
+
+  const writeTomlAgent = (name: string, model: string | null): void => {
+    const dir = path.join(cwd, ".codex", "agents");
+    fs.mkdirSync(dir, { recursive: true });
+    const modelLine = model === null ? "" : `model = "${model}"\n`;
+    fs.writeFileSync(
+      path.join(dir, name),
+      `# <!-- bkit:managed -->\nname = "${name.replace(/\.toml$/, "")}"\ndescription = "Test agent."\n${modelLine}model_reasoning_effort = "high"\ndeveloper_instructions = """\n**Role:** Test agent.\n\nmodel = "ignored-model"\n"""\n`,
+      "utf-8",
+    );
+  };
+
+  it("runStatus summarizes codex agent model pins from toml", () => {
+    const dir = path.join(cwd, ".codex", "agents");
+    writeTomlAgent("bkit-a.toml", "gpt-6.1-sol");
+    writeTomlAgent("bkit-b.toml", "gpt-6.1-sol");
+    writeTomlAgent("bkit-c.toml", "gpt-6.1-mini");
+    // Only the `developer_instructions` text names a model here: no pin to count.
+    writeTomlAgent("bkit-d.toml", null);
+    // A frontmatter-style `.md` file in the Codex agents dir is not a Codex agent.
+    fs.writeFileSync(path.join(dir, "notes.md"), "---\nmodel: md-ignored\n---\n", "utf-8");
+    runStatus(cwd, "[bkit]");
+    const o = out();
+    expect(o).toContain(
+      "codex:   INSTALLED  (provider: openai / models: gpt-6.1-sol (2 agents), gpt-6.1-mini (1 agent))",
+    );
+    expect(o).not.toContain("ignored-model");
+    expect(o).not.toContain("md-ignored");
+
+    logSpy.mockClear();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    writeTomlAgent("bkit-d.toml", null);
+    runStatus(cwd, "[bkit]");
+    expect(out()).toContain(
+      "codex:   INSTALLED  (provider: openai / model: none pinned in .codex/agents/)",
+    );
+  });
 });
 
 describe("readOpencodeModelPins / formatOpencodeModelPins", () => {
@@ -314,5 +404,139 @@ describe("runDoctor — antigravity host diagnostics", () => {
     expect(flagOut).toContain("--- antigravity host diagnostics ---");
     expect(flagOut).toContain("agy binary: NOT FOUND");
     expect(flagOut).toMatch(/\.agents\/plugins\/bkit\/hooks\.json[^\n]*\bABSENT\b/);
+  });
+
+  const mockWhich = (found: Readonly<Record<string, string>>): void => {
+    spawnSync.mockImplementation((cmd: string, args?: readonly string[]) => {
+      const name = args?.[0];
+      if (cmd === "which" && name !== undefined && Object.hasOwn(found, name)) {
+        return { status: 0, stdout: `${found[name]}\n`, stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "" };
+    });
+  };
+
+  it("runDoctor prints claude host diagnostics when claude is installed", async () => {
+    await runDoctor(new Set(), null);
+    expect(out()).not.toContain("--- claude host diagnostics ---");
+
+    logSpy.mockClear();
+    fs.mkdirSync(path.join(cwd, ".claude", "agents"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".claude", "settings.json"), "{}", "utf-8");
+    mockWhich({ claude: "/usr/local/bin/claude" });
+    await runDoctor(new Set(), null);
+    const foundOut = out();
+    expect(foundOut).toContain("--- claude host diagnostics ---");
+    expect(foundOut).toContain("claude binary: FOUND (/usr/local/bin/claude)");
+    expect(foundOut).toContain(".claude/settings.json: PRESENT");
+
+    logSpy.mockClear();
+    fs.unlinkSync(path.join(cwd, ".claude", "settings.json"));
+    mockWhich({});
+    await expect(runDoctor(new Set(), null)).resolves.toBeUndefined();
+    const missingOut = out();
+    expect(missingOut).toContain("--- claude host diagnostics ---");
+    expect(missingOut).toContain("claude binary: NOT FOUND");
+    expect(missingOut).toContain(".claude/settings.json: ABSENT (run: bkit install --claude)");
+
+    logSpy.mockClear();
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true, force: true });
+    await expect(runDoctor(new Set(["claude"]), null)).resolves.toBeUndefined();
+    const flagOut = out();
+    expect(flagOut).toContain("--- claude host diagnostics ---");
+    expect(flagOut).toContain("claude binary: NOT FOUND");
+    expect(flagOut).toContain(".claude/settings.json: ABSENT (run: bkit install --claude)");
+  });
+
+  it("runDoctor prints codex host diagnostics when codex is installed", async () => {
+    await runDoctor(new Set(), null);
+    expect(out()).not.toContain("--- codex host diagnostics ---");
+
+    logSpy.mockClear();
+    fs.mkdirSync(path.join(cwd, ".codex", "agents"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".codex", "hooks.json"), '{"hooks":{}}', "utf-8");
+    mockWhich({ codex: "/usr/local/bin/codex" });
+    await runDoctor(new Set(), null);
+    const hooksOnlyOut = out();
+    expect(hooksOnlyOut).toContain("--- codex host diagnostics ---");
+    expect(hooksOnlyOut).toContain("codex binary: FOUND (/usr/local/bin/codex)");
+    expect(hooksOnlyOut).toContain(".codex/hooks.json: PRESENT");
+    expect(hooksOnlyOut).not.toContain(".codex/config.toml: ABSENT (run: bkit install --codex)");
+
+    logSpy.mockClear();
+    fs.unlinkSync(path.join(cwd, ".codex", "hooks.json"));
+    fs.writeFileSync(path.join(cwd, ".codex", "config.toml"), 'model = "gpt-6.1-sol"\n', "utf-8");
+    mockWhich({});
+    await expect(runDoctor(new Set(), null)).resolves.toBeUndefined();
+    const configOnlyOut = out();
+    expect(configOnlyOut).toContain("--- codex host diagnostics ---");
+    expect(configOnlyOut).toContain("codex binary: NOT FOUND");
+    expect(configOnlyOut).toContain(".codex/hooks.json: ABSENT (run: bkit install --codex)");
+
+    logSpy.mockClear();
+    fs.rmSync(path.join(cwd, ".codex"), { recursive: true, force: true });
+    await expect(runDoctor(new Set(["codex"]), null)).resolves.toBeUndefined();
+    const flagOut = out();
+    expect(flagOut).toContain("--- codex host diagnostics ---");
+    expect(flagOut).toContain(".codex/hooks.json: ABSENT (run: bkit install --codex)");
+    expect(flagOut).not.toContain(".codex/config.toml: ABSENT (run: bkit install --codex)");
+  });
+
+  it("runDoctor never advises bkit install --codex for the consumer-owned .codex/config.toml", async () => {
+    // A correct Codex install: bkit writes .codex/agents/ and .codex/hooks.json, never
+    // .codex/config.toml, so the doctor must not send the user to `bkit install --codex` for it.
+    fs.mkdirSync(path.join(cwd, ".codex", "agents"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".codex", "hooks.json"), '{"hooks":{}}', "utf-8");
+    mockWhich({ codex: "/usr/local/bin/codex" });
+    await runDoctor(new Set(), null);
+    const installedOut = out();
+    expect(installedOut).toContain("--- codex host diagnostics ---");
+    expect(installedOut).toContain(".codex/hooks.json: PRESENT");
+    expect(installedOut).not.toContain(".codex/config.toml: ABSENT (run: bkit install --codex)");
+    expect(installedOut).not.toMatch(/\.codex\/config\.toml[^\n]*bkit install --codex/);
+
+    logSpy.mockClear();
+    fs.rmSync(path.join(cwd, ".codex"), { recursive: true, force: true });
+    mockWhich({});
+    await runDoctor(new Set(["codex"]), null);
+    const flagOut = out();
+    expect(flagOut).toContain("--- codex host diagnostics ---");
+    expect(flagOut).toContain(".codex/hooks.json: ABSENT (run: bkit install --codex)");
+    expect(flagOut).not.toMatch(/\.codex\/config\.toml[^\n]*bkit install --codex/);
+  });
+
+  it("runDoctor prints cursor host diagnostics when cursor is installed", async () => {
+    await runDoctor(new Set(), null);
+    expect(out()).not.toContain("--- cursor host diagnostics ---");
+
+    logSpy.mockClear();
+    fs.mkdirSync(path.join(cwd, ".cursor", "agents"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".cursor", "hooks.json"), '{"hooks":{}}', "utf-8");
+    mockWhich({ agent: "/usr/local/bin/agent" });
+    await runDoctor(new Set(), null);
+    const agentOut = out();
+    expect(agentOut).toContain("--- cursor host diagnostics ---");
+    // Two separate lines: `cursor-agent binary: ...` must not satisfy the `agent binary:` check.
+    expect(agentOut).toMatch(/^\[bkit-doctor\] cursor-agent binary: NOT FOUND/m);
+    expect(agentOut).toMatch(/^\[bkit-doctor\] agent binary: FOUND \(\/usr\/local\/bin\/agent\)$/m);
+    expect(agentOut).toContain(".cursor/hooks.json: PRESENT");
+
+    logSpy.mockClear();
+    fs.unlinkSync(path.join(cwd, ".cursor", "hooks.json"));
+    mockWhich({ "cursor-agent": "/usr/local/bin/cursor-agent" });
+    await expect(runDoctor(new Set(), null)).resolves.toBeUndefined();
+    const cursorAgentOut = out();
+    expect(cursorAgentOut).toMatch(
+      /^\[bkit-doctor\] cursor-agent binary: FOUND \(\/usr\/local\/bin\/cursor-agent\)$/m,
+    );
+    expect(cursorAgentOut).toMatch(/^\[bkit-doctor\] agent binary: NOT FOUND/m);
+    expect(cursorAgentOut).toContain(".cursor/hooks.json: ABSENT (run: bkit install --cursor)");
+
+    logSpy.mockClear();
+    fs.rmSync(path.join(cwd, ".cursor"), { recursive: true, force: true });
+    await expect(runDoctor(new Set(["cursor"]), null)).resolves.toBeUndefined();
+    const flagOut = out();
+    expect(flagOut).toContain("--- cursor host diagnostics ---");
+    expect(flagOut).toContain(".cursor/hooks.json: ABSENT (run: bkit install --cursor)");
   });
 });
