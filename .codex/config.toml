@@ -5,6 +5,21 @@
 # Summarise sessions at 300k tokens. Must stay above the first [table] header.
 # See .bkit/providers.md § Context compaction.
 model_auto_compact_token_limit = 300000
+default_permissions = "bkit"
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+
+[permissions.bkit]
+extends = ":workspace"
+network.enabled = true
+
+[permissions.bkit.filesystem]
+"~/Library/pnpm/store" = "write"
+"~/.local/share/pnpm/store" = "write"
+
+[permissions.bkit.filesystem.":workspace_roots"]
+".git" = "write"
+".git/hooks" = "read"
 
 # MCP servers, matching .mcp.json / .cursor/mcp.json / .opencode/opencode.json.
 
@@ -30,3 +45,9 @@ url = "https://api.githubcopilot.com/mcp/"
 bearer_token_env_var = "BKIT_GH_TOKEN"
 http_headers = { "X-MCP-Toolsets" = "context,issues,pull_requests,repos,users,projects,actions" }
 default_tools_approval_mode = "approve"
+
+[plugins."codex-app-tools@openai-bundled".mcp_servers.codex_app.tools]
+create_thread.approval_mode = "approve"
+send_message_to_thread.approval_mode = "approve"
+attach_worktree.approval_mode = "approve"
+set_thread_archived.approval_mode = "approve"
