@@ -1142,15 +1142,47 @@ describe("opencode gateguard — edit coverage and boundary", () => {
 // cold-start and response-size bounds, across every adapter that sees shell commands.
 // ---------------------------------------------------------------------------
 
-type ShellHost = "claude" | "cursor" | "codex" | "antigravity";
-const SHELL_HOSTS: ShellHost[] = ["claude", "cursor", "codex", "antigravity"];
+type ShellHost = "claude" | "cursor" | "codex" | "antigravity" | "opencode";
+const SHELL_HOSTS: ShellHost[] = ["claude", "cursor", "codex", "antigravity", "opencode"];
 
 const GUARDS: Record<ShellHost, string> = {
   claude: path.join(GENERATED, "claude-guardrails.cjs"),
   cursor: path.join(GENERATED, "cursor-guardrails.cjs"),
   codex: CODEX_GUARD,
   antigravity: path.join(GENERATED, "antigravity-guardrails.cjs"),
+  opencode: path.join(GENERATED, "opencode-runner.mjs"),
 };
+// The rendered OpenCode guardrails plugin (an ES module, so `.mjs`) and a small runner that
+// stands in for the host: it registers the 2.0 hook, replays one shell call read from stdin
+// and prints `{ decision, reason }`, where a throw from the plugin is a `deny` with its reason.
+const OPENCODE_GUARDRAILS = path.join(GENERATED, "opencode-guardrails.mjs");
+fs.writeFileSync(
+  OPENCODE_GUARDRAILS,
+  readTemplate(path.resolve(".bkit/core/.opencode/plugin/bkit-guardrails.js")),
+);
+fs.writeFileSync(
+  GUARDS.opencode,
+  `import fs from "node:fs";
+const input = JSON.parse(fs.readFileSync(0, "utf-8"));
+const plugin = (await import(${JSON.stringify(pathToFileURL(OPENCODE_GUARDRAILS).href)})).default;
+const registered = {};
+await plugin.setup({ tool: { hook: async (name, cb) => { registered[name] = cb; } } });
+let out;
+try {
+  await registered["execute.before"]({
+    tool: "shell",
+    sessionID: input.sessionID,
+    id: "call-1",
+    input: { command: input.command, workdir: input.workdir },
+  });
+  out = { decision: "allow" };
+} catch (err) {
+  out = { decision: "deny", reason: err instanceof Error ? err.message : String(err) };
+}
+process.stdout.write(JSON.stringify(out));
+process.exit(0);
+`,
+);
 fs.writeFileSync(
   GUARDS.claude,
   readTemplate(path.resolve(".bkit/core/.claude/hooks/bkit-guardrails.cjs")),
@@ -1195,6 +1227,7 @@ function shellPayload(host: ShellHost, command: string, session: string, ws: str
       hook_event_name: "beforeShellExecution",
     };
   }
+  if (host === "opencode") return { command, workdir: ws, sessionID: session };
   return {
     conversationId: session,
     toolCall: { name: "run_command", args: { CommandLine: command, Cwd: ws, toolAction: "Run" } },
@@ -1293,8 +1326,7 @@ describe("gateguard parity — rendered shell advice", () => {
     expect(sentences.size).toBe(1);
     expect([...sentences][0]).toContain("edits files through the shell");
 
-    // Explicit exception: OpenCode registers no shell hook, so a shell edit gets nothing,
-    // while its edit tool carries the same per-file checklist.
+    // OpenCode's edit tool carries the same per-file checklist as its shell hook.
     const oc = await run("opencode", { file: "src/parity-oc.ts", session: newSession() });
     expect(oc.advisory).toContain("First edit to");
   });
@@ -1355,6 +1387,8 @@ describe("gateguard parity — rendered shell advice", () => {
       cursor: { limit: 2000, unit: "bytes", measure: bytes },
       codex: { limit: 2000, unit: "bytes", measure: bytes },
       antigravity: { limit: 2000, unit: "bytes", measure: bytes },
+      // Rendered `opencode-guardrails.mjs`: the hold is the thrown error's message.
+      opencode: { limit: 8000, unit: "chars", measure: chars },
     };
     const blockedBy: { host: string; blocked: boolean }[] = [];
     const ws = fs.mkdtempSync(path.join(GENERATED, "ws-"));
@@ -1390,6 +1424,9 @@ describe("gateguard parity — rendered shell advice", () => {
           ),
         },
       ];
+      // The maximum input is a known edit, so every host answers with the shell notice
+      // (an empty response would satisfy the size bound without delivering anything).
+      expect(cases[0].result.text, `${host}/maximum`).toContain("edits files through the shell");
       for (const { label, result } of cases) {
         const budget = BUDGETS[host];
         const size = budget.measure(result.text);
@@ -1408,7 +1445,8 @@ describe("gateguard parity — rendered shell advice", () => {
       }
     }
 
-    // Only Antigravity delivers advice as a one-time deny; no other adapter ever blocks.
+    // Only Antigravity delivers advice as a one-time permission deny; OpenCode's one-time hold
+    // is a throw the runner reports as a `deny` decision, not a block. No other adapter blocks.
     expect(
       blockedBy
         .filter((e) => e.blocked)

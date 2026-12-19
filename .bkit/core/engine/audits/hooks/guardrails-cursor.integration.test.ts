@@ -984,6 +984,53 @@ describe("cursor guardrails.cjs — shell edit advice for known writers", () => 
     expect(r.text).toContain("src/fetch-edit.ts");
   });
 
+  it("keeps the fetch hold when package.json cannot be parsed", () => {
+    const dir = workDir("fetchpkg");
+    fs.mkdirSync(path.join(dir, ".bkit", "templates"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".bkit", "templates", "notes.md"), "# notes\n");
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      '{\n<<<<<<< HEAD\n  "name": "x",\n=======\n  "name": "y",\n>>>>>>> feature\n}\n',
+    );
+    const r = advise(
+      "curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md",
+      dir,
+    );
+    expect(r.permission).toBe("deny");
+    expect(r.text).toContain("outbound fetch");
+    expect(r.text).toContain("edits files through the shell");
+  });
+
+  it("keeps the fetch hold when package.json is a FIFO", () => {
+    const dir = workDir("fetchfifo");
+    fs.mkdirSync(path.join(dir, ".bkit", "templates"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".bkit", "templates", "notes.md"), "# notes\n");
+    // A FIFO with no writer: a blocking open of package.json waits forever.
+    expect(spawnSync("mkfifo", [path.join(dir, "package.json")]).status).toBe(0);
+    const r = advise(
+      "curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md",
+      dir,
+    );
+    expect(r.permission).toBe("deny");
+    expect(r.text).toContain("outbound fetch");
+  });
+
+  it("keeps the fetch hold when package.json is a named pipe", () => {
+    const dir = workDir("fetchpipe");
+    fs.mkdirSync(path.join(dir, ".bkit", "templates"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".bkit", "templates", "notes.md"), "# notes\n");
+    expect(spawnSync("mkfifo", [path.join(dir, "package.json")]).status).toBe(0);
+    const r = advise(
+      "curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md",
+      dir,
+    );
+    expect(r.permission).toBe("deny");
+    expect(r.text).toContain("outbound fetch");
+    expect(r.text).toContain("edits files through the shell");
+    // Normal hook time, well inside the helper's 20-second spawn timeout.
+    expect(r.ms).toBeLessThan(10_000);
+  });
+
   it("guardrails-shell.js is at most 1433 lines", () => {
     const text = fs.readFileSync(path.resolve(".bkit/core/hooks/guardrails-shell.js"), "utf-8");
     expect(text.split("\n").length - 1).toBeLessThanOrEqual(1433);

@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-19T08:54:33Z)_
 _(refreshed 2026-12-19T00:27:22Z)_
 _(refreshed 2026-12-18T14:47:38Z)_
 _(refreshed 2026-12-18T15:21:22Z)_
@@ -126,6 +127,7 @@ _(refreshed 2026-12-18T15:21:22Z)_
 | 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
 | 1257-feature-unblock-bkit | Feature 1257-feature-unblock-bkit reached BUILT after build close. | 1797432092619 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
+| 787-show-authoring-rules | Feature 787-show-authoring-rules reached BUILT after build close. | 1797670473132 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |
 | 819-build-pre-commit | 819-build-pre-commit | 1794987291593 |

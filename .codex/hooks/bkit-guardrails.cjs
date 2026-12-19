@@ -174,10 +174,51 @@ const GATE_CONFIG_PATTERNS = [
 // that folder is the template source and stays guarded.
 const TEMPLATE_COPIES_DIR = ".bkit/templates/";
 
+const PACKAGE_JSON_MAX_BYTES = 64 * 1024;
+
+// Opens without blocking and reads only a regular file of at most 64 KiB, so a FIFO,
+// a device or an oversized package.json never stalls the hook. Null means unreadable.
+function readPackageJson(file) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
+  let fd;
+  try {
+    fd = fs.openSync(file, flags);
+  } catch (err) {
+    // every filesystem error (missing, no permission, symlink loop) means unreadable
+    if (err && typeof err.code === "string") return null;
+    throw err;
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return null;
+    const cap = PACKAGE_JSON_MAX_BYTES + 1;
+    const buf = Buffer.allocUnsafe(cap);
+    let total = 0;
+    while (total < cap) {
+      const bytes = fs.readSync(fd, buf, total, cap - total, total);
+      if (bytes === 0) break;
+      total += bytes;
+    }
+    if (total > PACKAGE_JSON_MAX_BYTES) return null;
+    return buf.toString("utf-8", 0, total);
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function isBkitRepo(root) {
-  const pkg = path.join(root, "package.json");
-  if (!fs.existsSync(pkg)) return false;
-  return JSON.parse(fs.readFileSync(pkg, "utf-8")).name === "@cbartens/bkit";
+  const text = readPackageJson(path.join(root, "package.json"));
+  if (text === null) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    // an unparseable package.json (mid-edit, BOM, conflict markers) names no package
+    if (err instanceof SyntaxError) return false;
+    throw err;
+  }
+  return parsed !== null && typeof parsed === "object" && parsed.name === "@cbartens/bkit";
 }
 
 function isTemplateCopy(filePath) {
@@ -496,14 +537,21 @@ function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
 // Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
 // relative to `root`, the evidence root the shell analysis used; they normalize to the same
 // absolute identity the edit tools record, so both channels share one warning. A shell
-// edit is advisory only and never a new-file reuse check: the file may not exist yet.
+// edit is advisory only and never a new-file reuse check: the file may not exist yet. A target
+// whose block cannot be prepared gets none, so the caller's fetch note and notice still apply.
 function shellTargetBlocks(targets, root, sessionId, agentId) {
   const base = root || process.cwd();
   const sid = dedupKey(sessionId, agentId);
   const blocks = [];
   const seen = new Set();
   for (const t of targets || []) {
-    const prepared = prepareAdvice(t, sid, false, base);
+    let prepared;
+    try {
+      prepared = prepareAdvice(t, sid, false, base);
+    } catch {
+      // the per-file block is advisory: an unpreparable target is skipped, not fatal
+      continue;
+    }
     if (!prepared || seen.has(prepared.key)) continue;
     seen.add(prepared.key);
     // The record carries only the normalized path: the relative spelling is shell-local.

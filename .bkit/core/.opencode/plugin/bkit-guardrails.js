@@ -7,7 +7,9 @@
 // `guardrails-cmd.js`, `guardrails-shell.js`, `guardrails-deny.js`, `guardrails-tiers.js`). Deny-tier and
 // production-tier commands throw every time; a refuse-once command throws on its first call
 // and its identical retry in the same session runs, through the hold-once store
-// (`antigravity-hook.js`) and the private retry log (`guardrails-retry.js`).
+// (`antigravity-hook.js`) and the private retry log (`guardrails-retry.js`). A shell edit
+// is held once the same way, carrying the shell-edit notice and the per-file authoring
+// checklist (`gateguard-engine.js`), and its identical retry runs.
 //
 // CONTRACT — do not regress:
 //   - REFUSE BY THROWING: the before-execute hook is block-or-allow (return = allow,
@@ -33,7 +35,13 @@ const require = createRequire(import.meta.url);
 // opencode terminal tool names: `shell` in v2, `bash` before v2.
 const SHELL_TOOLS = new Set(["shell", "bash"]);
 
+// The plugin process outlives a tool call, so a warned file whose state file cannot be
+// written is remembered in process.
+const GATEGUARD_PROCESS_PERSISTS = true;
+
 // {{BKIT_PART guardrails-advice.js}}
+
+// {{BKIT_PART gateguard-engine.js}}
 
 // {{BKIT_PART shell-lex.js}}
 
@@ -106,8 +114,8 @@ function guardFetch(input, sessionID) {
 
 /**
  * Takes the tool name, its arguments and optional session id; returns the refusal text
- * for a command `classifyShell` blocks or holds once, a `read` or `webfetch` it refuses,
- * or null when allowed.
+ * for a command `classifyShell` blocks or holds once (a shell edit included), a `read` or
+ * `webfetch` it refuses, or null when allowed.
  */
 function bkitGuardrails(toolName, args, sessionID) {
   const input = args && typeof args === "object" ? args : null;
@@ -126,11 +134,18 @@ function bkitGuardrails(toolName, args, sessionID) {
   const advice = composeAdvice(v, "opencode", ADVICE_BUDGETS.opencode, {
     command: c,
     ctx,
+    session: sessionID,
     reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.opencode.unit),
   });
   if (v.tier === "deny") return advice.text;
-  if (v.tier !== "refuse-once") return null;
   const dir = workdir ? path.resolve(workdir) : process.cwd();
+  if (v.tier === "edit") {
+    const sent = adviseOnceDelivery("guardrails", sessionID, JSON.stringify([dir, c]), advice.text);
+    if (!sent.delivered) return null;
+    acknowledgeSelected(advice.selected);
+    return sent.decision.reason;
+  }
+  if (v.tier !== "refuse-once") return null;
   const held = holdOrRetry(
     "guardrails",
     sessionID,
@@ -139,7 +154,9 @@ function bkitGuardrails(toolName, args, sessionID) {
     { host: "opencode", session: sessionID, cwd: dir, fid: ctx.guard.fid, rule: v.id, command: c },
     ctx.guard,
   );
-  return held.allow ? null : held.reason;
+  if (held.allow) return null;
+  acknowledgeSelected(advice.selected);
+  return held.reason;
 }
 
 // bkit:end
