@@ -122,7 +122,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 | Claude | `claude-opus-5-5` · bar **72.8** | `claude-sonnet-5-5` · bar **62.5** |
 | Codex | `gpt-6-astra` · 74.7; `gpt-6.1-sol` · 64.7 for the builders | `gpt-6.1-sol` · 64.7 |
 | Antigravity | `gemini-4-neon` · 82.6 | `gemini-4-neon` · 82.6 |
-| Cursor | `cursor-grok-4.5-high` · not measured | `composer-2.5` · not measured |
+| Cursor | `grok-4.7` · 45.3 | `composer-2.5` · not measured |
 | OpenCode + OpenRouter | `deepseek/deepseek-v4.1-flash-1214` · 45.8; `openai/gpt-6.1-sol` · 64.7 for the four key gates | `deepseek/deepseek-v4.1-flash-1214` · 45.8 |
 | OpenCode + Ollama | `deepseek-v4.1-flash:1214` · 45.8 | `deepseek-v4.1-flash:1214` · 45.8 |
 | OpenCode + OpenCode Zen | `deepseek-v4.1-flash` · 45.8; `gpt-6.1-sol` · 64.7 for the four key gates | `deepseek-v4.1-flash` · 45.8 |
@@ -133,7 +133,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 - **Every score comes from the same benchmark.** `claude-opus-5-5` scores **72.8** and `claude-sonnet-5-5` **62.5** on Long Agentic: the bars every OpenCode pick is measured against.
 - **Four key gates get the strongest model the budget carries.** These are the checks where a miss reaches the merge unnoticed: `bkit-build-plan-verify` (decides a build is done), `bkit-ship-deferred-sweep` (last check before merge), `bkit-debug-failure-diagnose` (picks the root cause the fix chases) and `bkit-build-challenge-2` (the security review). On OpenCode that is `gpt-6.1-sol` on OpenRouter and Zen, `gemini-4-argon` on Go, which has no Sol, and DeepSeek on Ollama, which has nothing stronger.
 - **DeepSeek thinks at its maximum on every OpenCode agent**, because it sits under the Claude bar. `gpt-6.1-sol` already sits near the bar, so it keeps the agent's own Claude effort: effort only goes as high as it takes to get close to Claude, never past it.
-- **On Cursor, bkit pins Cursor's own models**, the ones its plan includes: `cursor-grok-4.5-high` and `composer-2.5`. Neither is measured on LiveBench 2.0 — the catalogue offers no Grok 4.6/4.7 and no Opus 5.5 / Sonnet 5.5, re-probed 2026-10-28. Claude and GPT models in Cursor spend paid API credits, so they're opt-in through [Model Overrides](.bkit/prompts.md#model-overrides).
+- **On Cursor, bkit pins Cursor's own models**, the ones its plan includes: `grok-4.7` and `composer-2.5`. `grok-4.7` scores 45.3 on LiveBench 2.0; `composer-2.5` is not measured. Claude and GPT models in Cursor spend paid API credits, so they're opt-in through [Model Overrides](.bkit/prompts.md#model-overrides).
 - **"Not measured" means LiveBench 2.0 hasn't scored that model.** Those Cursor picks follow each vendor's own description of the model. Check them before you rely on them.
 - **Ollama needs a paid plan for every column.** The free models are not scored.
 - **Want a different model for one agent?** On Antigravity, Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).

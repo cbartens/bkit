@@ -194,7 +194,7 @@ Three **parent labels** (`branch`, `model`, `repo`) take sub-labels that set the
 | Parent | Example sub-labels in this workspace | What it controls |
 | --- | --- | --- |
 | `branch` | `dev` | git branch the agent works on |
-| `model` | `cursor-grok-4.5-high` (default); API Opus etc. via `prompts.md` § Model Overrides paste block | Cursor model the orchestrator runs on |
+| `model` | `grok-4.7` (default); API Opus etc. via `prompts.md` § Model Overrides paste block | Cursor model the orchestrator runs on |
 | `repo` | `<owner>/<consumer-repo>` | repo the agent operates in |
 
 Per-agent model assignments are in `.bkit/prompts.md` § Models. Cursor reads each subagent's frontmatter `model:` directly. Linear `model:*` sub-labels set the orchestrator session's model only. Keep them in sync with `.bkit/providers.md` § Cursor model catalog.

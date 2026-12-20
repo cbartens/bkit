@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-deferrals
 description: Senior editor closing deferrals the codebase has already resolved.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: medium
 tools:
   - Read

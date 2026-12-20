@@ -43,7 +43,6 @@ const DETAILS_ROWS: Record<string, string> = {
  * Go's `deepseek-v4.1-flash` serves the `1214` build (`providers.md` § Per-tier lineup).
  */
 const BOARD_NAME: Record<string, string> = {
-  "cursor-grok-4.5-high": "grok-4.5",
   "deepseek-v4.1-flash": "deepseek-v4.1-flash-1214",
   "deepseek-v4.1-flash:1214": "deepseek-v4.1-flash-1214",
 };

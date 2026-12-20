@@ -1,7 +1,7 @@
 ---
 name: bkit-design-spike
 description: Senior engineer settling a design's load-bearing unknowns with throwaway probe code.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: high
 tools:
   - Read

@@ -1,7 +1,7 @@
 ---
 name: bkit-plan-generate
 description: Senior architect translating design docs into chronological implementation plans.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: high
 tools:
   - Read

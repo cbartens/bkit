@@ -1,7 +1,7 @@
 ---
 name: bkit-ship-deferred-sweep
 description: Senior reviewer gating ships on intended-vs-actual completeness and resurfacing declared deferred work.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: xhigh
 tools:
   - Read

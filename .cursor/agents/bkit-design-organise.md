@@ -1,7 +1,7 @@
 ---
 name: bkit-design-organise
 description: Senior architect decomposing reviewed designs into dependency-annotated workstreams and plans.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: high
 tools:
   - Read

@@ -1,7 +1,7 @@
 ---
 name: bkit-design-update
 description: Senior architect merging design-review critiques into the design, no scope expansion.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: high
 tools:
   - Read

@@ -1,7 +1,7 @@
 ---
 name: bkit-debug-failure-diagnose
 description: Senior debug engineer specialising in CI / runtime failure root-cause analysis.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: high
 tools:
   - Read

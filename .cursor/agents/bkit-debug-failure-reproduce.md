@@ -1,7 +1,7 @@
 ---
 name: bkit-debug-failure-reproduce
 description: Senior QE engineer turning bug reports into failing tests that reproduce them, before any fix.
-model: cursor-grok-4.5-high
+model: grok-4.7
 effort: high
 tools:
   - Read
