@@ -1,7 +1,7 @@
 ---
 name: bkit-design-brainstorm-ideate-1
 description: Senior architect proposing 2-3 pragmatic design approaches with explicit trade-offs.
-model: grok-4.7
+model: grok-4.7-high
 effort: high
 tools:
   - Read

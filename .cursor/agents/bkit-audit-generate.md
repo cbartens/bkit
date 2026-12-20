@@ -1,7 +1,7 @@
 ---
 name: bkit-audit-generate
 description: Senior auditor running one audit template into a report.
-model: grok-4.7
+model: grok-4.7-high
 effort: high
 tools:
   - Read

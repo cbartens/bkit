@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-decisions
 description: Senior editor correcting decisions the docs or codebase have since contradicted.
-model: grok-4.7
+model: grok-4.7-medium
 effort: medium
 tools:
   - Read

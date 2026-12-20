@@ -40,11 +40,15 @@ const DETAILS_ROWS: Record<string, string> = {
  * Catalog id → the name the parity board lists the model under, where a catalog spells the
  * same model differently (Ollama's `…:1214` for the board's `…-1214`). The board scores one
  * snapshot per row, so an undated slug maps to the dated row of the build it serves: Zen and
- * Go's `deepseek-v4.1-flash` serves the `1214` build (`providers.md` § Per-tier lineup).
+ * Go's `deepseek-v4.1-flash` serves the `1214` build (`providers.md` § Per-tier lineup). A Cursor
+ * effort variant (`grok-4.7-high`) reads its model's row.
  */
 const BOARD_NAME: Record<string, string> = {
   "deepseek-v4.1-flash": "deepseek-v4.1-flash-1214",
   "deepseek-v4.1-flash:1214": "deepseek-v4.1-flash-1214",
+  "grok-4.7-high": "grok-4.7",
+  "grok-4.7-medium": "grok-4.7",
+  "grok-4.7-xhigh": "grok-4.7",
 };
 
 /** Cells of the first markdown table after `heading`; header row first, separator row dropped. */

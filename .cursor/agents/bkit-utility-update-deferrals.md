@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-deferrals
 description: Senior editor closing deferrals the codebase has already resolved.
-model: grok-4.7
+model: grok-4.7-medium
 effort: medium
 tools:
   - Read

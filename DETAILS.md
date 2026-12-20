@@ -122,7 +122,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 | Claude | `claude-opus-5-5` · bar **72.8** | `claude-sonnet-5-5` · bar **62.5** |
 | Codex | `gpt-6-astra` · 74.7; `gpt-6.1-sol` · 64.7 for the builders | `gpt-6.1-sol` · 64.7 |
 | Antigravity | `gemini-4-neon` · 82.6 | `gemini-4-neon` · 82.6 |
-| Cursor | `grok-4.7` · 45.3 | `composer-2.5` · not measured |
+| Cursor | `grok-4.7-high` · 45.3; `grok-4.7-xhigh` · 45.3 for reviews; `grok-4.7-medium` · 45.3 for ledger updates | `composer-2.5` · not measured |
 | OpenCode + OpenRouter | `deepseek/deepseek-v4.1-flash-1214` · 45.8; `openai/gpt-6.1-sol` · 64.7 for the four key gates | `deepseek/deepseek-v4.1-flash-1214` · 45.8 |
 | OpenCode + Ollama | `deepseek-v4.1-flash:1214` · 45.8 | `deepseek-v4.1-flash:1214` · 45.8 |
 | OpenCode + OpenCode Zen | `deepseek-v4.1-flash` · 45.8; `gpt-6.1-sol` · 64.7 for the four key gates | `deepseek-v4.1-flash` · 45.8 |

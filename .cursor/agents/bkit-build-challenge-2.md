@@ -1,7 +1,7 @@
 ---
 name: bkit-build-challenge-2
 description: Veteran security researcher probing diffs for auth holes, exploits and data exposure.
-model: grok-4.7
+model: grok-4.7-xhigh
 effort: xhigh
 tools:
   - Read

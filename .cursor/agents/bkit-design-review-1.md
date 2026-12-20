@@ -1,7 +1,7 @@
 ---
 name: bkit-design-review-1
 description: Senior engineer assessing whether designs are buildable with the approved stack.
-model: grok-4.7
+model: grok-4.7-xhigh
 effort: xhigh
 tools:
   - Read
