@@ -61,7 +61,7 @@ const HAIKU_PROMPTS = (() => {
   const real = fs.readFileSync(path.join(getBkitDocsRoot(), "prompts.md"), "utf-8");
   const header = real.indexOf("| Prompt | Anthropic |");
   const afterSeparator = real.indexOf("\n", real.indexOf("\n", header) + 1) + 1;
-  const row = `| \`${HAIKU_FIXTURE}\` | \`claude-haiku-5-5\` | \`gpt-6-luna\` | \`gemini-3.8-flash\` | \`composer-2.5\` | \`z-ai/glm-5.3-flash\` | \`deepseek-v4.1-flash:1017\` | \`glm-5.3-flash\` | \`deepseek-v4.1-flash\` | \`high\` | 50 | test fixture |\n`;
+  const row = `| \`${HAIKU_FIXTURE}\` | \`claude-haiku-5-5\` | \`gpt-6-luna\` | \`gemini-3.8-flash\` | \`composer-2.5\` | \`z-ai/glm-5.3-flash\` | \`deepseek-v4.1-flash:1214\` | \`glm-5.3-flash\` | \`deepseek-v4.1-flash\` | \`high\` | 50 | test fixture |\n`;
   const file = path.join(os.tmpdir(), `haiku-prompts-${process.pid}.md`);
   fs.writeFileSync(file, real.slice(0, afterSeparator) + row + real.slice(afterSeparator));
   return file;
@@ -231,10 +231,10 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
   // Tier anchors: ideate-1 = opus, ideate-2 = sonnet, HAIKU_FIXTURE = haiku,
   // build-challenge-2 / debug-failure-diagnose = key gates (the strongest model the cap carries).
   // OpenRouter opus+sonnet collapse onto V4.1 Flash; haiku stays on the cheapest sufficient pin.
-  it("openrouter: v4.1-flash-1017 opus+sonnet, glm-5.3-flash haiku, gpt-6.1-sol key gates", () => {
+  it("openrouter: v4.1-flash-1214 opus+sonnet, glm-5.3-flash haiku, gpt-6.1-sol key gates", () => {
     const lookup = buildOpencodeModelLookup(HAIKU_PROMPTS, "openrouter");
-    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek/deepseek-v4.1-flash-1017");
-    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek/deepseek-v4.1-flash-1017");
+    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek/deepseek-v4.1-flash-1214");
+    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek/deepseek-v4.1-flash-1214");
     expect(lookup.get(HAIKU_FIXTURE)).toBe("z-ai/glm-5.3-flash");
     expect(lookup.get("bkit-build-challenge-2")).toBe("openai/gpt-6.1-sol");
     expect(lookup.get("bkit-debug-failure-diagnose")).toBe("openai/gpt-6.1-sol");
@@ -252,7 +252,7 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     expect(pins).not.toContain("deepseek/deepseek-v4-pro-0813");
     expect(pins).not.toContain("moonshotai/kimi-k3");
     expect(pins.filter((m) => m === "openai/gpt-6.1-sol")).toHaveLength(4);
-    expect(pins.some((m) => m === "deepseek/deepseek-v4.1-flash-1017")).toBe(true);
+    expect(pins.some((m) => m === "deepseek/deepseek-v4.1-flash-1214")).toBe(true);
     expect(pins.some((m) => m === "z-ai/glm-5.3-flash")).toBe(true);
   });
 
@@ -267,15 +267,15 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     }
   });
 
-  it("ollama (cloud): deepseek-v4.1-flash:1017 on every tier and the key gates", () => {
+  it("ollama (cloud): deepseek-v4.1-flash:1214 on every tier and the key gates", () => {
     const lookup = buildOpencodeModelLookup(HAIKU_PROMPTS, "ollama");
-    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get(HAIKU_FIXTURE)).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get("bkit-build-challenge-2")).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("deepseek-v4.1-flash:1017");
+    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get(HAIKU_FIXTURE)).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get("bkit-build-challenge-2")).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("deepseek-v4.1-flash:1214");
     expect(formatModelPin("opencode", "ollama", lookup.get(HAIKU_FIXTURE)!)).toBe(
-      "ollama/deepseek-v4.1-flash:1017",
+      "ollama/deepseek-v4.1-flash:1214",
     );
   });
 
@@ -565,7 +565,7 @@ describe("configuredModel — the installed agent file's model and effort", () =
 
   it("configuredModel reads OpenCode variant and Codex model_reasoning_effort as the effort", () => {
     const root = checkout({
-      [`.opencode/agents/${AGENT}.md`]: `---\nmode: subagent\nname: ${AGENT}\ndescription: Writes planned tests.\nmodel: openrouter/deepseek/deepseek-v4.1-flash-1017\nvariant: max\ntools:\n  read: true\n---\n\nBody.\n`,
+      [`.opencode/agents/${AGENT}.md`]: `---\nmode: subagent\nname: ${AGENT}\ndescription: Writes planned tests.\nmodel: openrouter/deepseek/deepseek-v4.1-flash-1214\nvariant: max\ntools:\n  read: true\n---\n\nBody.\n`,
       [`.codex/agents/${AGENT}.toml`]: [
         "# <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->",
         `name = "${AGENT}"`,
@@ -586,7 +586,7 @@ describe("configuredModel — the installed agent file's model and effort", () =
     try {
       noExit(() => {
         expect(configuredModel(root, "opencode", AGENT)).toEqual({
-          model: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+          model: "openrouter/deepseek/deepseek-v4.1-flash-1214",
           effort: "max",
         });
         expect(configuredModel(root, "codex", AGENT)).toEqual({

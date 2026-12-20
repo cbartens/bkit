@@ -1610,7 +1610,7 @@ describe("outcome — shape and inline-jq parity", () => {
       sub,
       { ...sub, agent: "a".repeat(128) },
       { ...sub, agent: "plugin:agent.v2-x" },
-      { ...sub, model: "openrouter/deepseek/deepseek-v4.1-flash-1017", effort: "max" },
+      { ...sub, model: "openrouter/deepseek/deepseek-v4.1-flash-1214", effort: "max" },
     ];
     for (const m of accepted) {
       expect(validate(outcomeEvent({ models: [m] })), JSON.stringify(m)).toEqual({ ok: true });

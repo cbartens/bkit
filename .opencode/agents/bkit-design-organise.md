@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-design-organise
 description: Senior architect decomposing reviewed designs into dependency-annotated workstreams and plans.
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
   read: true

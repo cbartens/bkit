@@ -38,13 +38,13 @@ const DETAILS_ROWS: Record<string, string> = {
 
 /**
  * Catalog id → the name the parity board lists the model under, where a catalog spells the
- * same model differently (Ollama's `…:1017` for the board's `…-1017`). The board scores one
+ * same model differently (Ollama's `…:1214` for the board's `…-1214`). The board scores one
  * snapshot per row: an undated slug that serves a different snapshot (Zen and Go's
  * `deepseek-v4.1-flash` is the 2026-09-10 one) maps to no dated row and reads `not measured`.
  */
 const BOARD_NAME: Record<string, string> = {
   "cursor-grok-4.5-high": "grok-4.5",
-  "deepseek-v4.1-flash:1017": "deepseek-v4.1-flash-1017",
+  "deepseek-v4.1-flash:1214": "deepseek-v4.1-flash-1214",
 };
 
 /** Cells of the first markdown table after `heading`; header row first, separator row dropped. */
@@ -194,7 +194,7 @@ describe("DETAILS § Which model does each job", () => {
   it("an undated slug documented as a different snapshot does not inherit a dated board row", () => {
     expect(boardName("deepseek-v4.1-flash")).toBe("deepseek-v4.1-flash");
     expect(boardScores.has("deepseek-v4.1-flash")).toBe(false);
-    expect(boardName("deepseek-v4.1-flash:1017")).toBe("deepseek-v4.1-flash-1017");
+    expect(boardName("deepseek-v4.1-flash:1214")).toBe("deepseek-v4.1-flash-1214");
   });
 
   it("gives every other model its parity-board score, or `not measured` when the board has none", () => {

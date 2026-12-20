@@ -1275,7 +1275,7 @@ describe("clampOpencodeVariant — the variant a model actually exposes on its g
   });
 
   it("keeps a supported value and passes unknown models and gateways through", () => {
-    expect(clampOpencodeVariant("openrouter", "deepseek/deepseek-v4.1-flash-1017", "max")).toBe(
+    expect(clampOpencodeVariant("openrouter", "deepseek/deepseek-v4.1-flash-1214", "max")).toBe(
       "max",
     );
     expect(clampOpencodeVariant("openrouter", "vendor/unlisted-model", "max")).toBe("max");
@@ -1290,7 +1290,7 @@ describe("clampOpencodeVariant — the variant a model actually exposes on its g
   it("clamps none to low for deepseek-v4.1-flash on opencode-zen and opencode-go", () => {
     expect(clampOpencodeVariant("opencode-zen", "deepseek-v4.1-flash", "none")).toBe("low");
     expect(clampOpencodeVariant("opencode-go", "deepseek-v4.1-flash", "none")).toBe("low");
-    expect(clampOpencodeVariant("openrouter", "deepseek/deepseek-v4.1-flash-1017", "none")).toBe(
+    expect(clampOpencodeVariant("openrouter", "deepseek/deepseek-v4.1-flash-1214", "none")).toBe(
       "none",
     );
   });
@@ -1316,7 +1316,7 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
         "variant: low\n",
       );
     }
-    const openrouterLookup = new Map([["build-plan", "deepseek/deepseek-v4.1-flash-1017"]]);
+    const openrouterLookup = new Map([["build-plan", "deepseek/deepseek-v4.1-flash-1214"]]);
     expect(applyOpencodeAgent(lowAgent, openrouterLookup, effortMap, "openrouter")).toContain(
       "variant: none\n",
     );
@@ -1341,7 +1341,7 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
   });
 
   it("raises a model under the sonnet bar to its top rung", () => {
-    const lookup = new Map([["judge", "deepseek/deepseek-v4.1-flash-1017"]]);
+    const lookup = new Map([["judge", "deepseek/deepseek-v4.1-flash-1214"]]);
     expect(applyOpencodeAgent(agentAt("medium"), lookup, effortMap, "openrouter")).toContain(
       "variant: max\n",
     );

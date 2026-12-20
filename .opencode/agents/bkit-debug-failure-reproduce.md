@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-debug-failure-reproduce
 description: Senior QE engineer turning bug reports into failing tests that reproduce them, before any fix.
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
   read: true

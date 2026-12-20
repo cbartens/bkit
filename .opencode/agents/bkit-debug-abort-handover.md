@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-debug-abort-handover
 description: Senior incident commander writing failure and stop handovers.
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/deepseek/deepseek-v4.1-flash-1214
 variant: max
 tools:
   read: true

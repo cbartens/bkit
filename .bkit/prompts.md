@@ -168,7 +168,7 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 
 > **Context-window note:** Claude `model:` is the API ID. `claude-opus-5-5` and `claude-sonnet-5-5` are 1M context. Haiku pins `claude-haiku-5-5` (1M context).
 >
-> **OpenCode model IDs:** one column per provider. Each cell holds the bare model ID that provider serves (e.g. `moonshotai/kimi-k3`, `deepseek-v4.1-flash:1017`). `bkit install --opencode=<provider>` reads the column and adds the OpenCode provider prefix (`formatModelPin`), so `moonshotai/kimi-k3` is written as `openrouter/moonshotai/kimi-k3`. Allowlisted: `openrouter`, `ollama`, `opencode-zen` + `opencode-go` (both `BKIT_OPENCODE_API_KEY`). All four ship curated columns below. Zen's models.dev id is `opencode/<id>`, and Go's is `opencode-go/<id>`. Both gateways are built-ins (apiKey only). The `/zen/v1/models` REST probe cannot see Go-only models, so models.dev is the source of truth. See `.bkit/providers.md` § Provider models.
+> **OpenCode model IDs:** one column per provider. Each cell holds the bare model ID that provider serves (e.g. `moonshotai/kimi-k3`, `deepseek-v4.1-flash:1214`). `bkit install --opencode=<provider>` reads the column and adds the OpenCode provider prefix (`formatModelPin`), so `moonshotai/kimi-k3` is written as `openrouter/moonshotai/kimi-k3`. Allowlisted: `openrouter`, `ollama`, `opencode-zen` + `opencode-go` (both `BKIT_OPENCODE_API_KEY`). All four ship curated columns below. Zen's models.dev id is `opencode/<id>`, and Go's is `opencode-go/<id>`. Both gateways are built-ins (apiKey only). The `/zen/v1/models` REST probe cannot see Go-only models, so models.dev is the source of truth. See `.bkit/providers.md` § Provider models.
 >
 > **Metered columns target the Claude bar; subscription columns spend the plan.** The OpenCode columns use Claude as the yardstick: each cell is the cheapest model closest to its tier's Claude bar (`providers.md` § Selecting pins). `Anthropic`, `OpenAI` and `Google` instead take each vendor's best value inside the plan. Any cell can be re-pinned.
 >
@@ -176,10 +176,10 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 >
 > **Per-tier quality targets; cheapest sufficient pin.** Each OpenCode cell is the cheapest model closest to its tier's Claude bar on LiveBench 2.0 Long Agentic: opus 72.8, sonnet 62.5 and haiku 47.9, the `claude-opus-5.5` / `claude-sonnet-5.5` / `claude-haiku-5.5` scores on the 2026-11-06 release (`providers.md` § LiveBench 2.0 board; process in § Selecting pins). A cell under its bar records the gap. **Any vendor may pin on an OpenCode column; cost is the limit** (`providers.md` § Budget band), and cost is what keeps Claude models off them.
 >
-> - **builders** → `openrouter` `deepseek-v4.1-flash-1017` + `ollama` `deepseek-v4.1-flash:1017` (38.8, which is 34.0 under opus and 23.7 under sonnet); `opencode-zen` + `opencode-go` `deepseek-v4.1-flash` (not measured, because the undated slug serves the 2026-09-10 snapshot, not the `1017` row; Zen bills it $0.30/$1.20). Opus and sonnet collapse onto it, because the budget carries only four key-gate slots at the $0.10 cache-read tier.
-> - **key gates** → `openrouter` `openai/gpt-6.1-sol` + `opencode-zen` `gpt-6.1-sol` (64.7, 8.1 under opus); `opencode-go` `gemini-4-argon` (58.5, because Go serves no sol or newer Gemini 4); `ollama` `deepseek-v4.1-flash:1017` (nothing stronger in its catalog).
+> - **builders** → `openrouter` `deepseek-v4.1-flash-1214` + `ollama` `deepseek-v4.1-flash:1214` (45.8, which is 27.0 under opus and 16.7 under sonnet); `opencode-zen` + `opencode-go` `deepseek-v4.1-flash` (not measured, because the undated slug serves the 2026-09-10 snapshot, not the `1214` row; Zen bills it $0.30/$1.20). Opus and sonnet collapse onto it, because the budget carries only four key-gate slots at the $0.10 cache-read tier.
+> - **key gates** → `openrouter` `openai/gpt-6.1-sol` + `opencode-zen` `gpt-6.1-sol` (64.7, 8.1 under opus); `opencode-go` `gemini-4-argon` (58.5, because Go serves no sol or newer Gemini 4); `ollama` `deepseek-v4.1-flash:1214` (nothing stronger in its catalog).
 > - **The other eight judges** → the column's DeepSeek pin.
-> - **haiku** → no agent runs the tier (Haiku note above). `providers.md` § Per-tier lineup across providers holds its cells: `ollama` `deepseek-v4.1-flash:1017` (38.8, -9.1), `opencode-go` `deepseek-v4.1-flash` (not measured), `openrouter` + `opencode-zen` `glm-5.3-flash` (20.7, 27.2 under the bar). `OpenAI` `gpt-6-luna` (24.7) waits for the tier.
+> - **haiku** → no agent runs the tier (Haiku note above). `providers.md` § Per-tier lineup across providers holds its cells: `ollama` `deepseek-v4.1-flash:1214` (45.8, -2.1), `opencode-go` `deepseek-v4.1-flash` (not measured), `openrouter` + `opencode-zen` `glm-5.3-flash` (20.7, 27.2 under the bar). `OpenAI` `gpt-6-luna` (24.7) waits for the tier.
 > - **`kimi-k3` pinned nowhere:** 36.0 at a $0.19 cache read.
 > - **gpt-oss pinned nowhere:** `gpt-oss-120b` is not on the 2.0 board, so nothing measures it against a target.
 >
@@ -188,46 +188,46 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 <!-- prettier-ignore -->
 | Prompt | Anthropic | OpenAI | Google | Cursor | OpenRouter | Ollama | OpenCode Zen | OpenCode Go | Effort | Max Turns | Role |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `bkit-design-brainstorm-ideate-1` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | parallel slot 1 (pragmatic lens) |
-| `bkit-design-brainstorm-ideate-2` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | parallel slot 2 (optimal trade-off lens; Composer vs Grok siblings on Cursor; cross-tier on Claude) |
-| `bkit-design-brainstorm-ideate-3` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | parallel slot 3 (risk-premortem lens) |
-| `bkit-design-generate` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | generate design from brainstorms (top-of-pipeline synthesizer; whole-doc rewrite) |
-| `bkit-design-review-1` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | design review slot 1 (web search + feasibility analysis) |
-| `bkit-design-review-2` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | design review slot 2 (Composer vs Grok sibling on Cursor; cross-tier on Claude) |
-| `bkit-design-spike` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | settle review-named unknowns with throwaway probe code (conditional step) |
-| `bkit-design-update` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | merge review critiques into design (whole-doc rewrite — needs depth) |
-| `bkit-design-organise` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | decompose reviewed design into dependency-annotated workstreams grouped into plans; coverage self-verify + DAG cycle detection |
-| `bkit-plan-generate` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 400 | plan draft generator (top-of-pipeline synthesizer) |
-| `bkit-plan-review-1` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | review slot 1 (tightness + dependency order + design-coverage; reads the plan) |
-| `bkit-plan-review-2` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | review slot 2 (regression-risk + design-coverage; reads the code) |
-| `bkit-plan-scope-check` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | scope audit (template, criteria, verification; mechanical audit — medium effort, depth-sensitive — opus) |
-| `bkit-plan-update` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | merge review + scope critiques into plan (whole-doc rewrite — needs depth) |
-| `bkit-build-plan-convert` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 50 | write an issue or a free-form plan as task blocks (single-doc writer with one check command) |
-| `bkit-build-plan-current` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 200 | judge plan vs changes landed since its base commit |
-| `bkit-build-install-skills` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | installs matching skills under the registry's activation boundaries |
-| `bkit-build-plan-tests` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | writes one task group's planned tests before its code (test files only); uses the machine lock for shared services |
-| `bkit-build-plan-tasks` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | task executor for one task group (source modifier with test loop); uses the machine lock for shared services; re-runs tests-lock waits |
-| `bkit-build-plan-verify` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1017` | `gpt-6.1-sol` | `gemini-4-argon` | `high` | 100 | verify one group, or the whole plan once, vs the plan; re-runs tests-lock waits |
-| `bkit-build-plan-gaps-remediate` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | fix one group's, or the holistic pass's, verification gaps (source modifier with test loop); uses the machine lock for shared services; re-runs group-gate and changed-test lock waits |
-| `bkit-build-challenge-1` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 200 | parallel slot 1 (bug-hunting lens) |
-| `bkit-build-challenge-2` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1017` | `gpt-6.1-sol` | `gemini-4-argon` | `xhigh` | 200 | parallel slot 2 (security lens; depth-sensitive — both opus) |
-| `bkit-debug-failure-reproduce` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | failing tests from a bug report, no fix; opus over the sonnet test-writer tier — an off-symptom test sends the fix loop after the wrong bug |
-| `bkit-debug-failure-diagnose` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1017` | `gpt-6.1-sol` | `gemini-4-argon` | `high` | 200 | failure diagnosis (retry attempts especially benefit from depth before human handover) |
-| `bkit-debug-failure-remediate` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 200 | implement diagnosis fixes (source modifier with test loop); re-runs tests-lock waits |
-| `bkit-debug-failure-soak` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 200 | soak fix — one accumulating-context instrument-or-fix step per iteration against the live boundary (orchestrator re-runs tests + loops) |
-| `bkit-debug-abort-handover` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | handover writer |
-| `bkit-ship-conflict-resolve` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 200 | mechanical merge-conflict resolver (source modifier with test loop) |
-| `bkit-ship-deferred-sweep` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1017` | `gpt-6.1-sol` | `gemini-4-argon` | `xhigh` | 200 | pre-merge completeness gate — intended-vs-actual + declared-deferral resurface |
-| `bkit-ship-update-docs` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | sync cataloged docs (multi-doc writer) |
-| `bkit-audit-generate` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 400 | audit report from one template (top-of-pipeline synthesizer) |
-| `bkit-utility-update-deferrals` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | deferrals update |
-| `bkit-utility-update-failures` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | failures update |
-| `bkit-utility-update-decisions` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | decisions update |
-| `bkit-utility-update-knowledge` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | knowledge update |
-| `bkit-utility-update-roadmap` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | roadmap analysis |
-| `bkit-utility-update-tracker` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | tracker update |
-| `bkit-utility-compress-markdown` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | token-optimize markdown |
-| `bkit-utility-update-documentation` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 400 | doc sync (multi-doc writer) |
+| `bkit-design-brainstorm-ideate-1` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | parallel slot 1 (pragmatic lens) |
+| `bkit-design-brainstorm-ideate-2` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | parallel slot 2 (optimal trade-off lens; Composer vs Grok siblings on Cursor; cross-tier on Claude) |
+| `bkit-design-brainstorm-ideate-3` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | parallel slot 3 (risk-premortem lens) |
+| `bkit-design-generate` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | generate design from brainstorms (top-of-pipeline synthesizer; whole-doc rewrite) |
+| `bkit-design-review-1` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | design review slot 1 (web search + feasibility analysis) |
+| `bkit-design-review-2` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | design review slot 2 (Composer vs Grok sibling on Cursor; cross-tier on Claude) |
+| `bkit-design-spike` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | settle review-named unknowns with throwaway probe code (conditional step) |
+| `bkit-design-update` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | merge review critiques into design (whole-doc rewrite — needs depth) |
+| `bkit-design-organise` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 100 | decompose reviewed design into dependency-annotated workstreams grouped into plans; coverage self-verify + DAG cycle detection |
+| `bkit-plan-generate` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 400 | plan draft generator (top-of-pipeline synthesizer) |
+| `bkit-plan-review-1` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | review slot 1 (tightness + dependency order + design-coverage; reads the plan) |
+| `bkit-plan-review-2` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 100 | review slot 2 (regression-risk + design-coverage; reads the code) |
+| `bkit-plan-scope-check` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | scope audit (template, criteria, verification; mechanical audit — medium effort, depth-sensitive — opus) |
+| `bkit-plan-update` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | merge review + scope critiques into plan (whole-doc rewrite — needs depth) |
+| `bkit-build-plan-convert` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 50 | write an issue or a free-form plan as task blocks (single-doc writer with one check command) |
+| `bkit-build-plan-current` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 200 | judge plan vs changes landed since its base commit |
+| `bkit-build-install-skills` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | installs matching skills under the registry's activation boundaries |
+| `bkit-build-plan-tests` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | writes one task group's planned tests before its code (test files only); uses the machine lock for shared services |
+| `bkit-build-plan-tasks` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | task executor for one task group (source modifier with test loop); uses the machine lock for shared services; re-runs tests-lock waits |
+| `bkit-build-plan-verify` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1214` | `gpt-6.1-sol` | `gemini-4-argon` | `high` | 100 | verify one group, or the whole plan once, vs the plan; re-runs tests-lock waits |
+| `bkit-build-plan-gaps-remediate` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | fix one group's, or the holistic pass's, verification gaps (source modifier with test loop); uses the machine lock for shared services; re-runs group-gate and changed-test lock waits |
+| `bkit-build-challenge-1` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 200 | parallel slot 1 (bug-hunting lens) |
+| `bkit-build-challenge-2` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1214` | `gpt-6.1-sol` | `gemini-4-argon` | `xhigh` | 200 | parallel slot 2 (security lens; depth-sensitive — both opus) |
+| `bkit-debug-failure-reproduce` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | failing tests from a bug report, no fix; opus over the sonnet test-writer tier — an off-symptom test sends the fix loop after the wrong bug |
+| `bkit-debug-failure-diagnose` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1214` | `gpt-6.1-sol` | `gemini-4-argon` | `high` | 200 | failure diagnosis (retry attempts especially benefit from depth before human handover) |
+| `bkit-debug-failure-remediate` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 200 | implement diagnosis fixes (source modifier with test loop); re-runs tests-lock waits |
+| `bkit-debug-failure-soak` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `xhigh` | 200 | soak fix — one accumulating-context instrument-or-fix step per iteration against the live boundary (orchestrator re-runs tests + loops) |
+| `bkit-debug-abort-handover` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | handover writer |
+| `bkit-ship-conflict-resolve` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 200 | mechanical merge-conflict resolver (source modifier with test loop) |
+| `bkit-ship-deferred-sweep` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `openai/gpt-6.1-sol` | `deepseek-v4.1-flash:1214` | `gpt-6.1-sol` | `gemini-4-argon` | `xhigh` | 200 | pre-merge completeness gate — intended-vs-actual + declared-deferral resurface |
+| `bkit-ship-update-docs` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 200 | sync cataloged docs (multi-doc writer) |
+| `bkit-audit-generate` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 400 | audit report from one template (top-of-pipeline synthesizer) |
+| `bkit-utility-update-deferrals` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | deferrals update |
+| `bkit-utility-update-failures` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | failures update |
+| `bkit-utility-update-decisions` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | decisions update |
+| `bkit-utility-update-knowledge` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | knowledge update |
+| `bkit-utility-update-roadmap` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | roadmap analysis |
+| `bkit-utility-update-tracker` | `claude-opus-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 400 | tracker update |
+| `bkit-utility-compress-markdown` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | 100 | token-optimize markdown |
+| `bkit-utility-update-documentation` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-neon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | 400 | doc sync (multi-doc writer) |
 
 **Effort vs maxTurns vs model — three independent knobs:**
 
@@ -240,7 +240,7 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 
 ### Live model-ID verification
 
-> **Verified against live provider APIs** (`providers.md` § Per-provider live model lookup). Last verification: 2026-11-29 (Google / Antigravity — `agy models`, models.dev `google` / `opencode` / `opencode-go`, OpenRouter `/api/v1/models` + `/endpoints` for Gemini 4); 2026-10-28 (all four OpenCode columns — existence via OpenRouter `/api/v1/models`, Ollama `/v1/models` and models.dev; tool-call smoke refused: the OpenRouter key is past its monthly limit, no Ollama or OpenCode key); 2026-10-09 (Claude; haiku cells of every column — existence only, no tool-call smoke: Ollama needs a paid plan, Zen balance zero, no Go subscription, no OpenAI key); 2026-10-06 (Cursor); 2026-07-25 (remaining columns).
+> **Verified against live provider APIs** (`providers.md` § Per-provider live model lookup). Last verification: 2026-12-20 (OpenRouter and Ollama DeepSeek `1214` — OpenRouter `/api/v1/models` + `/endpoints`, Ollama library tags, models.dev `ollama-cloud`; existence only, no tool-call smoke); 2026-11-29 (Google / Antigravity — `agy models`, models.dev `google` / `opencode` / `opencode-go`, OpenRouter `/api/v1/models` + `/endpoints` for Gemini 4); 2026-10-28 (all four OpenCode columns — existence via OpenRouter `/api/v1/models`, Ollama `/v1/models` and models.dev; tool-call smoke refused: the OpenRouter key is past its monthly limit, no Ollama or OpenCode key); 2026-10-09 (Claude; haiku cells of every column — existence only, no tool-call smoke: Ollama needs a paid plan, Zen balance zero, no Go subscription, no OpenAI key); 2026-10-06 (Cursor); 2026-07-25 (remaining columns).
 >
 > - **Claude** (`/v1/models`) — pins `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-5-5`. Opus 5, Sonnet 5 and Haiku 4.5 remain listed; not pinned.
 > - **Cursor** (`/v0/models`) — the defaults come from the first-party pool only: `cursor-grok-4.5-high` (depth / synthesizers / parallel diversity / every orchestrator) + `composer-2.5` (volume). The catalog has no `cursor-grok-4.7` and no Opus 5.5 / Sonnet 5.5 IDs. API-pool IDs that are present but not pinned: `claude-opus-5-thinking-high`, `claude-sonnet-5-thinking-high`/`-xhigh`, `gpt-5.6-*`, `claude-fable-5-thinking-high`/`-xhigh`. Opt in through § Model Overrides.
@@ -248,12 +248,12 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 >
 > **OpenAI-compatible providers curated** (tool-call smoke = a `tools:` chat / completions round-trip per pin that confirms `tool_calls`, because `/models` existence != tool-calls; the 2026-10-28 pins are existence-only):
 >
-> - **OpenRouter** (`/api/v1/models`, public) — the overflow default in § Model Presets: `deepseek/deepseek-v4.1-flash-1017` (builders and eight judges, 38.8, 36 endpoints) and `openai/gpt-6.1-sol` (the four key gates, 64.7, 8 endpoints). Option 2 adds five more judges on `openai/gpt-6.1-sol` against the A$140 cap. DeepSeek auto-caches. (Existence via `/api/v1/models` 2026-10-28; Gemini 4 endpoints verified 2026-11-29.)
-> - **Ollama** (`/v1/models`) — `deepseek-v4.1-flash:1017` on all 40 (38.8, because nothing stronger is in the catalog). Every tier needs a paid plan, and the A$ caps do not apply to a plan-billed gateway.
+> - **OpenRouter** (`/api/v1/models`, public) — the overflow default in § Model Presets: `deepseek/deepseek-v4.1-flash-1214` (builders and eight judges, 45.8, 62 endpoints) and `openai/gpt-6.1-sol` (the four key gates, 64.7, 8 endpoints). Option 2 adds five more judges on `openai/gpt-6.1-sol` against the A$140 cap. DeepSeek auto-caches. (Existence via `/api/v1/models` 2026-10-28; Gemini 4 endpoints verified 2026-11-29; DeepSeek `1214` existence and endpoints verified 2026-12-20.)
+> - **Ollama** (`/v1/models`) — `deepseek-v4.1-flash:1214` on all 40 (45.8, because nothing stronger is in the catalog). Every tier needs a paid plan, and the A$ caps do not apply to a plan-billed gateway.
 >
 > **OpenCode gateways — two providers; catalogs from models.dev (not `/zen/v1/models`).** `/zen/v1/models` = Zen only, and it cannot see Go-only models, so models.dev is the source of truth (`opencode` = Zen, `opencode-go` = Go).
 >
-> - **`opencode-zen`** (`https://opencode.ai/zen/v1`) — `deepseek-v4.1-flash` (builders; the 2026-09-10 snapshot, not measured on 2.0, because the 38.8 row is the `1017` refresh), `gpt-6.1-sol` (the four key gates, 64.7). Validated on models.dev.
+> - **`opencode-zen`** (`https://opencode.ai/zen/v1`) — `deepseek-v4.1-flash` (builders; the 2026-09-10 snapshot, not measured on 2.0, because the 45.8 row is the `1214` refresh), `gpt-6.1-sol` (the four key gates, 64.7). Validated on models.dev.
 > - **`opencode-go`** (`https://opencode.ai/zen/**go**/v1`) — `deepseek-v4.1-flash` (builders; the same 2026-09-10 snapshot, not measured), `gemini-4-argon` (the four key gates, 58.5, because Go serves no sol or newer Gemini 4 as of 2026-11-29). Prefer pins inside the Go 5h window. DeepSeek models need the workspace privacy setting on "Global regions".
 
 ### Orchestrators (slash commands)
@@ -263,12 +263,12 @@ The files in `.bkit/core/workflows/*.md` are the workflow orchestrators: they di
 <!-- prettier-ignore -->
 | Orchestrator | Anthropic | OpenAI | Google | Cursor | OpenRouter | Ollama | OpenCode Zen | OpenCode Go | Effort | Role |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/design` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Synthesizes conflicting brainstorms; resolves design ambiguity. |
-| `/plan` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merges review (pair) + scope-check critiques in one pass; fixes what `tests plan-check` refuses after each plan write. |
-| `/build` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Fixed pipeline: dispatch → verify → challenge → tests → summary. Routes verify gaps, challenge findings and Failure Path branches. |
-| `/debug` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Picks remediation path under uncertainty; retry and soak escalation. |
-| `/ship` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merge + archive + parallel docs / summary. Routes the conflict-resolve and deferred-sweep verdicts before the merge. |
-| Manager | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | Starts the `/bkit-*` sessions, watches them and answers their routine pauses. |
+| `/design` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Synthesizes conflicting brainstorms; resolves design ambiguity. |
+| `/plan` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merges review (pair) + scope-check critiques in one pass; fixes what `tests plan-check` refuses after each plan write. |
+| `/build` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Fixed pipeline: dispatch → verify → challenge → tests → summary. Routes verify gaps, challenge findings and Failure Path branches. |
+| `/debug` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Picks remediation path under uncertainty; retry and soak escalation. |
+| `/ship` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merge + archive + parallel docs / summary. Routes the conflict-resolve and deferred-sweep verdicts before the merge. |
+| Manager | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1214` | `deepseek-v4.1-flash:1214` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | Starts the `/bkit-*` sessions, watches them and answers their routine pauses. |
 
 **Rule:** Every orchestrator runs on its host's top model, the one closest to `claude-opus-5-5` that the host offers: the five workflow orchestrators at `medium`, and the manager at `high`.
 
@@ -344,7 +344,7 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 <!-- prettier-ignore -->
 | Goal | How |
 | --- | --- |
-| Workflow model | Pick the installed provider's cell above, prefixed with the provider: `openrouter/deepseek/deepseek-v4.1-flash-1017`, `ollama/deepseek-v4.1-flash:1017`, `opencode/deepseek-v4.1-flash` (Zen) or `opencode-go/deepseek-v4.1-flash` (Go). Select it in the OpenCode TUI model picker, or set it as the top-level `model` in `.opencode/opencode.json`, before `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. |
+| Workflow model | Pick the installed provider's cell above, prefixed with the provider: `openrouter/deepseek/deepseek-v4.1-flash-1214`, `ollama/deepseek-v4.1-flash:1214`, `opencode/deepseek-v4.1-flash` (Zen) or `opencode-go/deepseek-v4.1-flash` (Go). Select it in the OpenCode TUI model picker, or set it as the top-level `model` in `.opencode/opencode.json`, before `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. |
 | Manager | The same model, because the OpenCode columns pin one model for every row. |
 | One headless run | `opencode run -m <provider>/<model> "<message>"`. The interactive `opencode` command has no model flag. |
 
@@ -628,8 +628,8 @@ Two settings for OpenRouter, the overflow column, which covers the days after th
 <!-- prettier-ignore -->
 | Preset | Judges (12) | Builders (27) | 2-day gap | Cap |
 | --- | --- | --- | --- | --- |
-| **Option 1 — default** | `deepseek-v4.1-flash-1017` 38.8 on eight; `gpt-6.1-sol` 64.7 · $0.10 on the four key gates | `deepseek-v4.1-flash-1017` 38.8 · $0.003 | **A$74 (US$52)** | A$70/week |
-| **Option 2 — spend more** | `gpt-6.1-sol` 64.7 on nine; `deepseek-v4.1-flash-1017` on three | `deepseek-v4.1-flash-1017` | **A$137 (US$96)** | A$140/week |
+| **Option 1 — default** | `deepseek-v4.1-flash-1214` 45.8 on eight; `gpt-6.1-sol` 64.7 · $0.10 on the four key gates | `deepseek-v4.1-flash-1214` 45.8 · $0.003 | **A$74 (US$52)** | A$70/week |
+| **Option 2 — spend more** | `gpt-6.1-sol` 64.7 on nine; `deepseek-v4.1-flash-1214` on three | `deepseek-v4.1-flash-1214` | **A$137 (US$96)** | A$140/week |
 
 **Option 1 spends the cap on the four key gates.** `gpt-6.1-sol` is the cheapest over-sonnet-bar model per LiveBench task ($115.59) that the cap carries. It costs about A$13 per agent per gap against DeepSeek's A$0.62, so the cap holds about four. They go where a miss passes downstream unchecked, and the other eight judges and all builders run DeepSeek. A$74 sits A$4 over the A$70 cap, which is accepted. Option 2 adds five judges on sol for A$137. `design-review-1`, `plan-review-1` and `build-challenge-1` stay on DeepSeek in both, and all twelve on sol would land at A$175. Sol beats `gemini-4-argon` at the same token price: +6.2 Long Agentic and $115.59 per LiveBench task against $159.75, because Gemini burns more tokens to finish the same work.
 
@@ -637,55 +637,55 @@ Two settings for OpenRouter, the overflow column, which covers the days after th
 
 - Sol bills cache writes at $2.50/Mtok against $2 for plain input (A$78 and A$146 if every fresh input token is written).
 - Past a 272k-token prompt, every sol rate doubles, cache reads included.
-- `deepseek-v4.1-flash-1017` doubles on weekdays 01:00-04:00 and 06:00-10:00 UTC.
+- `deepseek-v4.1-flash-1214` doubles on weekdays 01:00-04:00 and 06:00-10:00 UTC.
 
 Measure one gap on your repo under Option 2 to replace these estimates.
 
-OpenRouter IDs: `gpt-6.1-sol` = `openai/gpt-6.1-sol`, `deepseek-v4.1-flash-1017` = `deepseek/deepseek-v4.1-flash-1017`. **Bold** marks a cell that differs from the default.
+OpenRouter IDs: `gpt-6.1-sol` = `openai/gpt-6.1-sol`, `deepseek-v4.1-flash-1214` = `deepseek/deepseek-v4.1-flash-1214`. **Bold** marks a cell that differs from the default.
 
 <!-- prettier-ignore -->
 | Agent | Shipped today | Option 1 — default | Option 2 — spend more |
 | --- | --- | --- | --- |
-| `bkit-design-brainstorm-ideate-1` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-design-brainstorm-ideate-2` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-design-brainstorm-ideate-3` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | **gpt-6.1-sol** |
-| `bkit-design-generate` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-design-review-1` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-design-review-2` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-design-spike` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-design-update` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-design-organise` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-plan-generate` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-plan-review-1` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-plan-review-2` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | **gpt-6.1-sol** |
-| `bkit-plan-scope-check` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | **gpt-6.1-sol** |
-| `bkit-plan-update` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-build-plan-convert` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-build-plan-current` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | **gpt-6.1-sol** |
-| `bkit-build-install-skills` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-build-plan-tests` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-build-plan-tasks` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
+| `bkit-design-brainstorm-ideate-1` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-design-brainstorm-ideate-2` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-design-brainstorm-ideate-3` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | **gpt-6.1-sol** |
+| `bkit-design-generate` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-design-review-1` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-design-review-2` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-design-spike` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-design-update` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-design-organise` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-plan-generate` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-plan-review-1` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-plan-review-2` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | **gpt-6.1-sol** |
+| `bkit-plan-scope-check` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | **gpt-6.1-sol** |
+| `bkit-plan-update` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-build-plan-convert` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-build-plan-current` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | **gpt-6.1-sol** |
+| `bkit-build-install-skills` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-build-plan-tests` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-build-plan-tasks` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
 | `bkit-build-plan-verify` | gpt-6.1-sol | gpt-6.1-sol | gpt-6.1-sol |
-| `bkit-build-plan-gaps-remediate` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-build-challenge-1` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
+| `bkit-build-plan-gaps-remediate` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-build-challenge-1` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
 | `bkit-build-challenge-2` | gpt-6.1-sol | gpt-6.1-sol | gpt-6.1-sol |
-| `bkit-debug-failure-reproduce` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
+| `bkit-debug-failure-reproduce` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
 | `bkit-debug-failure-diagnose` | gpt-6.1-sol | gpt-6.1-sol | gpt-6.1-sol |
-| `bkit-debug-failure-remediate` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-debug-failure-soak` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | **gpt-6.1-sol** |
-| `bkit-debug-abort-handover` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-ship-conflict-resolve` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
+| `bkit-debug-failure-remediate` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-debug-failure-soak` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | **gpt-6.1-sol** |
+| `bkit-debug-abort-handover` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-ship-conflict-resolve` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
 | `bkit-ship-deferred-sweep` | gpt-6.1-sol | gpt-6.1-sol | gpt-6.1-sol |
-| `bkit-ship-update-docs` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-audit-generate` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-update-deferrals` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-update-failures` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-update-decisions` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-update-knowledge` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-update-roadmap` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-update-tracker` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-compress-markdown` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
-| `bkit-utility-update-documentation` | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 | deepseek-v4.1-flash-1017 |
+| `bkit-ship-update-docs` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-audit-generate` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-update-deferrals` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-update-failures` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-update-decisions` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-update-knowledge` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-update-roadmap` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-update-tracker` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-compress-markdown` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
+| `bkit-utility-update-documentation` | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 | deepseek-v4.1-flash-1214 |
 
 **Option 2 — spend more.** Five more judges move to `openai/gpt-6.1-sol`, so nine of twelve run 64.7, which is 25.9 above the DeepSeek workhorse. Copy into § Model Overrides:
 
