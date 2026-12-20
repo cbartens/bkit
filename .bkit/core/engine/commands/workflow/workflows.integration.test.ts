@@ -1075,3 +1075,175 @@ describe("workflows close real-CLI context block", () => {
     });
   });
 });
+
+describe("workflows start", () => {
+  const fid = "1286-rebuilt";
+  const month = "202612";
+  const logDir = `docs/plans/${month}/logs/${fid}`;
+  const statusFile = `${logDir}/status.jsonl`;
+  const planFile = `docs/plans/${month}/${fid}-plan.md`;
+
+  const closedBuildRun = (day: string) => [
+    { type: "workflow-started", workflow: "build", at: `2026-12-${day}T00:00:00Z`, limits: {} },
+    { type: "workflow-done", workflow: "build", at: `2026-12-${day}T01:00:00Z` },
+  ];
+
+  const startBuild = (cwd: string, home: string) => {
+    const res = runCliJson(cwd, home, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      `--fid=${fid}`,
+      `--month=${month}`,
+    ]);
+    // Free the lock so the next start in the same test can take it.
+    const lock = res.json?.lock as { path?: string } | undefined;
+    fs.rmSync(String(lock?.path), { force: true });
+    return res;
+  };
+
+  const topLevelBuildFiles = (cwd: string) =>
+    fs
+      .readdirSync(path.join(cwd, logDir))
+      .filter((f) => f.startsWith("build-") && fs.statSync(path.join(cwd, logDir, f)).isFile())
+      .sort();
+
+  const task = (n: number) => [
+    `<!-- bkit:task ${n} start -->`,
+    "",
+    `- [ ] **TASK ${n}:** Do thing ${n}`,
+    `  - **UPDATE:** \`src/t${n}.ts\`: task ${n} code`,
+    `  - **DONE WHEN:** task ${n} works`,
+    `  - **TEST FIRST:** n/a — docs only`,
+    "",
+    `<!-- bkit:task ${n} end -->`,
+    "",
+  ];
+
+  it("a new build run moves the earlier run's build files into build-run-1", () => {
+    const { cwd, home } = gitRepo("bkit-start-move-");
+    write(cwd, statusFile, jsonl(closedBuildRun("01")));
+    write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "DONE — TASK 1\n");
+    write(cwd, `${logDir}/build-brief-1-1.md`, "brief\n");
+    write(cwd, `${logDir}/plan-summary.md`, "plan\n");
+
+    const res = startBuild(cwd, home);
+
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.json).toMatchObject({ resumed: false, run: 2 });
+    expect(topLevelBuildFiles(cwd)).toEqual([]);
+    expect(fs.readdirSync(path.join(cwd, logDir, "build-run-1")).sort()).toEqual([
+      "build-brief-1-1.md",
+      "build-plan-tasks-1-log.md",
+    ]);
+    expect(read(cwd, `${logDir}/build-run-1/build-plan-tasks-1-log.md`)).toBe("DONE — TASK 1\n");
+    expect(read(cwd, `${logDir}/build-run-1/build-brief-1-1.md`)).toBe("brief\n");
+    expect(read(cwd, `${logDir}/plan-summary.md`)).toBe("plan\n");
+    expect(fs.existsSync(path.join(cwd, statusFile))).toBe(true);
+    const moveLines = res.stderr.split("\n").filter((l) => /build-run-1.*\b2\b/.test(l));
+    expect(moveLines).toHaveLength(1);
+  });
+
+  it("a resumed build run moves nothing", () => {
+    const { cwd, home } = gitRepo("bkit-start-resume-");
+    write(cwd, statusFile, jsonl(closedBuildRun("01")));
+    write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "DONE — TASK 1\n");
+
+    const second = startBuild(cwd, home);
+    expect(second.code, second.stderr).toBe(0);
+    expect(second.json).toMatchObject({ resumed: false, run: 2 });
+    expect(read(cwd, `${logDir}/build-run-1/build-plan-tasks-1-log.md`)).toBe("DONE — TASK 1\n");
+
+    // The second run is open and writes its own files.
+    write(cwd, `${logDir}/build-brief-1-1.md`, "run 2 brief\n");
+    const resumed = startBuild(cwd, home);
+
+    expect(resumed.code, resumed.stderr).toBe(0);
+    expect(resumed.json).toMatchObject({ resumed: true, run: 2 });
+    expect(topLevelBuildFiles(cwd)).toEqual(["build-brief-1-1.md"]);
+    expect(fs.readdirSync(path.join(cwd, logDir, "build-run-1"))).toEqual([
+      "build-plan-tasks-1-log.md",
+    ]);
+    expect(fs.existsSync(path.join(cwd, logDir, "build-run-2"))).toBe(false);
+  });
+
+  it("a third run moves run 2's files into build-run-2", () => {
+    const { cwd, home } = gitRepo("bkit-start-third-");
+    write(cwd, statusFile, jsonl([...closedBuildRun("01"), ...closedBuildRun("10")]));
+    write(cwd, `${logDir}/build-run-1/build-plan-tasks-1-log.md`, "run 1 log\n");
+    write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "run 2 log\n");
+    write(cwd, `${logDir}/build-summary.md`, "run 2 summary\n");
+
+    const res = startBuild(cwd, home);
+
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.json).toMatchObject({ resumed: false, run: 3 });
+    expect(topLevelBuildFiles(cwd)).toEqual([]);
+    expect(fs.readdirSync(path.join(cwd, logDir, "build-run-2")).sort()).toEqual([
+      "build-plan-tasks-1-log.md",
+      "build-summary.md",
+    ]);
+    expect(read(cwd, `${logDir}/build-run-2/build-plan-tasks-1-log.md`)).toBe("run 2 log\n");
+    expect(fs.readdirSync(path.join(cwd, logDir, "build-run-1"))).toEqual([
+      "build-plan-tasks-1-log.md",
+    ]);
+    expect(read(cwd, `${logDir}/build-run-1/build-plan-tasks-1-log.md`)).toBe("run 1 log\n");
+  });
+
+  it("a name clash in build-run-n fails the start and moves nothing", () => {
+    const { cwd, home } = gitRepo("bkit-start-clash-");
+    const before = jsonl(closedBuildRun("01"));
+    write(cwd, statusFile, before);
+    write(cwd, `${logDir}/build-brief-1-1.md`, "top level\n");
+    write(cwd, `${logDir}/build-summary.md`, "summary\n");
+    write(cwd, `${logDir}/build-run-1/build-brief-1-1.md`, "already archived\n");
+
+    const res = startBuild(cwd, home);
+
+    expect(res.code).not.toBe(0);
+    expect(topLevelBuildFiles(cwd)).toEqual(["build-brief-1-1.md", "build-summary.md"]);
+    expect(read(cwd, `${logDir}/build-brief-1-1.md`)).toBe("top level\n");
+    expect(fs.readdirSync(path.join(cwd, logDir, "build-run-1"))).toEqual(["build-brief-1-1.md"]);
+    expect(read(cwd, `${logDir}/build-run-1/build-brief-1-1.md`)).toBe("already archived\n");
+    expect(read(cwd, statusFile)).toBe(before);
+  });
+
+  it("context brief --next returns group 1 after the move", () => {
+    const { cwd, home } = gitRepo("bkit-start-brief-");
+    write(
+      cwd,
+      planFile,
+      [
+        "# Rebuilt Plan",
+        "",
+        "## Agent Execution Runbook",
+        "",
+        "<!-- bkit:group 1 start -->",
+        "",
+        "### GROUP 1: First",
+        "",
+        ...task(1),
+        ...task(2),
+        "<!-- bkit:group 1 end -->",
+        "",
+      ].join("\n"),
+    );
+    write(cwd, statusFile, jsonl(closedBuildRun("01")));
+    // The earlier run's log reuses the new plan's task numbers.
+    write(cwd, `${logDir}/build-plan-tasks-1-log.md`, "DONE — TASK 1\nDONE — TASK 2\n");
+
+    const started = startBuild(cwd, home);
+    expect(started.code, started.stderr).toBe(0);
+
+    const brief = runCliJson(cwd, home, [
+      "context",
+      "brief",
+      `--plan=${planFile}`,
+      "--next",
+      `--dir=${logDir}`,
+    ]);
+
+    expect(brief.code, brief.stderr).toBe(0);
+    expect(brief.json).toMatchObject({ group: 1, tasks: [1, 2] });
+  });
+});

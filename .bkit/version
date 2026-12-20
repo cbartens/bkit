@@ -211,7 +211,7 @@
     ".bkit/providers.md": "41d4d67347b7459a6bbf78ed8c470c6910a62b287c4dc2fa62b864336d5325be",
     ".bkit/prompts.md": "2d50e4de69c3761013ce07de577b2d95e94200b2c0da69aad28bef5aa9f8c0c6",
     ".bkit/trackers.md": "d0605ccb89c909f5668151034fea3025841b64b78ea16d1dbb87bfa1fae63734",
-    ".bkit/workflows.md": "045c8c846150b4c814fa36c058c0757332d0275c50b8008732a43e5274c8e231",
+    ".bkit/workflows.md": "94542011e21de1d7392e1273ef32331649483ec4fb97227f786bdbd44c2ecdff",
     ".bkit/README.md": "71e10895871c0d5f499660f9ba4e877f9b8530c5068485ee02c8563113079119",
     ".cursor/rules/bkit-rules.mdc": "2827aff70e507fe2c146d0803b4d8e0d2d38568e92389d08cbaef20cc549f33a",
     ".claude/hooks/bkit-gateguard.cjs": "1b06a7428f513d22bbfff68bb85b53b87fe3f96f9e7b52a6b38938b53255a4fd",

@@ -18,7 +18,7 @@ import { branchesCommand } from "./branches";
 import { EXIT_LOCK_BUSY, locksCommand } from "./locks";
 import { chatFingerprint, restateOutcome } from "./run-facts";
 import { sessionPublication } from "./tracker";
-import { workflowsCommand } from "./workflows";
+import { artifactLinks, workflowsCommand } from "./workflows";
 
 useGateRunner();
 
@@ -8062,5 +8062,19 @@ describe("bkit workflows start & fail — manager escalate limits and Failure Pa
     const granted = await runCounters(cwd, argv.slice(1));
     expect(granted.code, granted.err).toBe(0);
     expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+  });
+});
+
+describe("artifactLinks", () => {
+  it("leaves out files under build-run-*/", () => {
+    const cwd = repo();
+    write(cwd, `${REL}/build-summary.md`, "current\n");
+    write(cwd, `${REL}/build-run-1/build-summary.md`, "archived\n");
+    write(cwd, `${REL}/build-run-1/build-plan-tasks-1-log.md`, "archived\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "docs");
+    const links = artifactLinks(cwd, "HEAD", M, FID, "build", "cbartens/bkit");
+    expect(links.map((l) => l.path)).toEqual([`${REL}/build-summary.md`]);
+    expect(links.some((l) => l.url.includes("build-run-"))).toBe(false);
   });
 });

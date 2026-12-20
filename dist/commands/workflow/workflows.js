@@ -1395,12 +1395,36 @@ function previousRunWarning(file, resumed) {
         return null;
     }
 }
+/**
+ * Moves every top-level `build-*` file in `dir` into `build-run-{n}/`, so a new build run sees
+ * only its own step files. A name already present in the target refuses the whole move.
+ */
+function archiveBuildRun(dir, n, log) {
+    const names = fs
+        .readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isFile() && e.name.startsWith("build-"))
+        .map((e) => e.name);
+    if (names.length === 0)
+        return;
+    const folder = `build-run-${n}`;
+    const target = path.join(dir, folder);
+    for (const name of names) {
+        if (fs.existsSync(path.join(target, name))) {
+            throw new CommandError(EXIT.USAGE, `${folder}/${name} already exists; nothing moved. Rename or remove it, then start again`);
+        }
+    }
+    fs.mkdirSync(target, { recursive: true });
+    for (const name of names)
+        fs.renameSync(path.join(dir, name), path.join(target, name));
+    log(`moved the build files of run ${n} into ${folder}/: ${names.length} file(s)`);
+}
 /** Markdown link per feature doc and per log of this workflow, as on `ref`. */
 export function artifactLinks(root, ref, month, fid, workflow, ownerRepo) {
     const list = (dir) => (git(root, ["ls-tree", "-r", "--name-only", ref, "--", dir]) ?? "").split("\n").filter(Boolean);
     const docs = list(`docs/plans/${month}/`).filter((f) => path.posix.dirname(f) === `docs/plans/${month}` &&
         path.posix.basename(f).startsWith(`${fid}-`));
-    const logs = list(`docs/plans/${month}/logs/${fid}/`).filter((f) => path.posix.basename(f).startsWith(`${workflow}-`));
+    const logs = list(`docs/plans/${month}/logs/${fid}/`).filter((f) => path.posix.dirname(f) === `docs/plans/${month}/logs/${fid}` &&
+        path.posix.basename(f).startsWith(`${workflow}-`));
     // The URL names the branch, never the remote-tracking ref it was read from.
     const urlRef = ref.replace(/^origin\//, "");
     return [...docs, ...logs].map((f) => ({
@@ -2602,6 +2626,11 @@ export const workflowsCommand = {
                     ctx.log(holeyWarning);
                 let row = null;
                 if (!resumed) {
+                    if (workflow === "build") {
+                        const earlier = fold(readStatusEvents(file)).filter((r) => r.workflow === "build").length;
+                        if (earlier > 0)
+                            archiveBuildRun(path.dirname(file), earlier, ctx.log);
+                    }
                     // The run's limits, frozen here: `counters route` and `counters escalate` read them for the whole run.
                     const asks = readBkitConfig(where.tree).asks;
                     const limits = Object.fromEntries(ASK_POINTS.filter((p) => p.startsWith(`${workflow}.`)).map((p) => [p, asks[p]]));
