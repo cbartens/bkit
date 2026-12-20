@@ -13075,7 +13075,7 @@ Preserve `bkit:*` and reviewed queues.
 **Else if** no workflow label → use `REPORT`, then roadmap command, then `.bkit/trackers.md` § Issue shapes. Preserve one `next:*` unless `REPORT` corrects it.
 **If** the issue is a settled single-PR change with no `/bkit-plan` trigger → add `next:build`. **Else** → follow its shape.
 The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
-**If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
+**If** the type label is missing → add it (§ Issue shapes). `REPORT` label corrections apply.
 **If** a label is not in the repo or team labels → `Unapplied`.
 **Status:**
 **If** finished (including in review), failed or merged → set `REVIEW_STATE`.

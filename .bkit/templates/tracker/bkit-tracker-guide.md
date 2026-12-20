@@ -94,10 +94,28 @@ Each Feature, Task and Bug has one delivery parent: Features sit under their Are
 
 ## File an issue
 
-1. Choose the role and parent below. The parent owns the outcome. The assignee does the work. **If** the parent is full → roll it over first (§ Rank and close issues, **Roll over a full parent**).
+1. Choose the role (§ Choose Feature, Task or Bug) and the parent below. The parent owns the outcome. The assignee does the work. **If** the parent is full → roll it over first (§ Rank and close issues, **Roll over a full parent**).
 2. Give the issue a title of at most 70 characters (about two mobile lines).
 3. Assign the earliest milestone that needs the outcome. Keep a feature and its open and closed children together. Split later work when it has an independent outcome.
 4. Set the role, type, label, parent, assignee, milestone, status, priority, applicable size estimate and blockers. Preserve unrelated metadata.
+
+### Choose Feature, Task or Bug
+
+Take the first row that matches. Size decides between Feature and Task. Readiness and whether a user would notice the change do not, because readiness only picks the `next:*` label.
+
+| Order | When                                                                                                                                                      | Role                       |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| 1     | Something that worked, or that a doc, test or spec promises, does not work.                                                                               | Bug, however large the fix |
+| 2     | The work needs more than one PR, or open-ended design (`next:design`) before anyone can say how many.                                                     | Feature                    |
+| 3     | Anything else: one PR with one verifiable change, including a small visible change, docs, a refactor, an investigation, a review or a decision to record. | Task                       |
+
+- File each PR of a Feature as a child Task or Bug.
+- **If** a Bug's fix needs more than one PR → keep the Bug and file each PR as a child Task.
+- Keep the role as the work becomes settled: a plan-ready Feature stays a Feature.
+- **If** a Task turns out to need more than one PR → change its type and label to Feature, and file each PR as a child.
+- **If** a Feature turns out to fit in one PR and has no children → change its type and label to Task.
+
+Example: "Let users export a report as CSV" fits one PR, so it is a Task. "Let users export, schedule and email reports" needs three PRs, so it is a Feature with three child Tasks.
 
 | Role       | Type and label                                                              | Parent and milestone                                                                                        | Assignee, status, priority, size and closure                                                                                                                                                                                                                  |
 | ---------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -120,10 +138,10 @@ Match area names, responsibilities and boundaries to `docs/areas.md` when presen
 
 ## Choose a filing template
 
-Choose the evidence shape from what is known, independently of the issue's role and readiness:
+Choose the form by the role from § Choose Feature, Task or Bug:
 
-- Use `bkit-feature.yml` (**Feature**) when framing an outcome, or use the change headings from `bkit-task.yml` on a Feature whose requirements are already settled or plan-ready while keeping `type: Feature` and label `feature`.
-- Use `bkit-task.yml` (**Task**) for a well-defined executable change (`type: Task`, label `task`).
+- Use `bkit-feature.yml` (**Feature**) to frame the outcome. A plan-ready Feature can use the change headings from `bkit-task.yml` instead, while keeping `type: Feature` and label `feature`.
+- Use `bkit-task.yml` (**Task**) for a one-PR change (`type: Task`, label `task`).
 - Use `bkit-bug.yml` (**Bug**) for a defect (`type: Bug`, label `bug`).
 - Verify the saved role, native type, role label and `next:*` routing label after filing. For standing issues, use the role table above.
 

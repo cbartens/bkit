@@ -1860,7 +1860,7 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     expect(gaps).toEqual([]);
   });
 
-  it("a settled Feature can use change evidence and enter planning", () => {
+  it("a settled Feature can use change evidence and enter planning; one-PR work becomes a Task", () => {
     const feature = readShippedIssueForm("bkit-feature.yml");
     const featureIntro = formIntroMarkdown(feature);
     expect(feature.type).toBe("Feature");
@@ -1868,8 +1868,16 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     expect(featureIntro).toContain("/bkit-design");
     expect(featureIntro).toContain("/bkit-build");
     expect(featureIntro).toContain("/bkit-plan");
-    expect(featureIntro).toContain("<= 10");
-    expect(featureIntro).toMatch(/1-3/);
+    expect(featureIntro).toMatch(
+      /fits in one PR → change this issue to a Task \(`type: Task`, label `task`\)/,
+    );
+
+    const guide = fs.readFileSync(
+      path.resolve(".bkit/templates/tracker/bkit-tracker-guide.md"),
+      "utf-8",
+    );
+    expect(guide).toContain("### Choose Feature, Task or Bug");
+    expect(guide).toMatch(/needs more than one PR[^|]*\|\s*Feature/);
 
     const trackersDoc = fs.readFileSync(path.join(getBkitDocsRoot(), "trackers.md"), "utf-8");
     expect(trackersDoc).toContain("bkit-feature.yml");

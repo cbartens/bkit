@@ -81,7 +81,7 @@ developer_instructions = """
        - `bkit:debug` → `next:ship` for a PR run, or none for a direct `dev` run.
        - **If** the design plan count or debug mode is unknown → record `Unapplied` and preserve intent.
      - The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
-     - **If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
+     - **If** the type label is missing → add it (§ Issue shapes). `REPORT` label corrections apply.
      - **If** a label is not in the repo or team labels → `Unapplied`.
    - **Status:**
      - **If** finished (including in review), failed or merged → set `REVIEW_STATE`.
