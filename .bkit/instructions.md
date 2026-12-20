@@ -1023,6 +1023,14 @@ Clause section lines:
 **Discovered gotchas:** Record each discovered gotcha instead of dropping it silently: append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
 ```
 
+### human-run-commands
+
+- rule: Universal Rules › Workflows & Process
+
+```text
+**Human-run commands:** Give each command that only the human can run as one line in a fenced `bash` block, starting with `cd` into the right checkout, using absolute paths and joining steps with `&&`. Add one sentence on what it changes and what happens next.
+```
+
 ### tracker-issue-creation
 
 - rule: Universal Rules › Workflows & Process
