@@ -116,6 +116,10 @@ const NON_ASK_RULE_ALLOWLIST: Readonly<Record<string, { guard: RegExp; reason: s
     guard: /\b(?:ask|asks|asking|human|owner|confirm(?:ation|ed)?|approv(?:al|ed|e))\b|\bSTOP\b/i,
     reason: "defines worktree setup and forbids --force removal without raising a human ask",
   },
+  "human-run-commands": {
+    guard: /\b(?:ask|asks|asking|owner|confirm(?:ation|ed)?|approv(?:al|ed|e))\b|\bSTOP\b/i,
+    reason: "formats a command only the human can run, without raising a new ask",
+  },
 };
 
 /** Manager-delegation tokens forbidden on Group 4 rules and prompt clauses. */
