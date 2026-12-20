@@ -25,7 +25,6 @@
 // `bkit.advisories.ignore` entry silences both.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { stripVTControlCharacters } from "node:util";
 import { machineStepsPath, REPO_STEPS } from "../../commands/workflow/disk.js";
 import { detectContextFetchMissing } from "../before/context-fetch.js";
 import { detectBlankDotenvKeys, detectDirenvMissing, detectDirenvNotAllowed, detectMissingDotenv, isCloudOrCi, } from "../before/env.js";
@@ -34,7 +33,7 @@ import { buildTrackerSetupAdvisory } from "../after/github.js";
 import { buildDepUpdaterSetupAdvisory, detectProjectDocs } from "../after/tools.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { CONFIG_DEFAULTS, readBkitConfig } from "../../shared/settings.js";
-import { anyWorkflowMentions, claudeSettingsHas, claudeSettingsValue, codexTopLevelValue, codexUnapprovedMcpServers, exists, hasJsTestRunner, hasLintStagedConfig, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, missingMcpHosts, readsBkitText, unlockedMcpServers, } from "./detect.js";
+import { anyWorkflowMentions, claudeSettingsHas, claudeSettingsValue, codexTopLevelValue, codexUnapprovedMcpServers, exists, hasJsTestRunner, hasLintStagedConfig, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, missingMcpHosts, readsBkitText, stripUnsafeTipChars, stripUnsafeTipPath, unlockedMcpServers, } from "./detect.js";
 const hosts = (cwd) => detectInstalledHostModules(cwd);
 /** Every phase workflow. A value import of `COMPLY_PHASES` would cycle through cli.ts. */
 export const ALL_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
@@ -83,24 +82,6 @@ function serenaTipText(cwd) {
         ask: `${setup}, then ${joinAnd(targets)} (details: .bkit/templates.md § Serena).`,
         steps: SERENA_STEPS,
     };
-}
-function isUnsafeTipCodePoint(code) {
-    return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
-}
-function stripUnsafeTipChars(raw) {
-    const noAnsi = stripVTControlCharacters(raw);
-    let out = "";
-    for (const ch of noAnsi) {
-        const code = ch.codePointAt(0) ?? 0;
-        if (isUnsafeTipCodePoint(code) || ch === "`" || ch === '"' || ch === "'") {
-            continue;
-        }
-        out += ch;
-    }
-    return out.trim();
-}
-function stripUnsafeTipPath(raw) {
-    return stripUnsafeTipChars(raw).replace(/[\s[\]()*<>]+/g, "");
 }
 function formatCodexMcpTableRef(name) {
     const clean = stripUnsafeTipChars(name);
@@ -272,8 +253,8 @@ export const SETUP_TIPS = [
         title: "Give bkit its GitHub token",
         line: "You chose GitHub as your tracker, but bkit has no GitHub token, so every attempt to read an issue or open a pull request will fail. Add the token.",
         why: "Choosing GitHub only tells bkit where your issues live. The token is what lets it actually sign in. Without it the setting looks right but nothing works, which is confusing to track down.",
-        ask: "Add my GitHub token as `BKIT_GH_TOKEN` in .bkit/.env, check .mcp.json has the `github` server, then run `direnv allow` and tell me to restart the editor.",
-        steps: "`.bkit/install.md` § Local env setup. The `github` server entry belongs in `.mcp.json` / `.cursor/mcp.json` (`.bkit/cloud.md` § MCP issue-tracker integration).",
+        ask: "Add my GitHub token as `BKIT_GH_TOKEN` in .bkit/.env, check your host's MCP config has the `github` server (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json` or `.codex/config.toml`, or for Antigravity add it with `agy mcp add`), then run `direnv allow` and tell me to restart the editor.",
+        steps: "`.bkit/install.md` § Local env setup. The `github` server entry belongs in `.mcp.json` (Claude), `.cursor/mcp.json` (Cursor), `.opencode/opencode.json` (OpenCode) or `.codex/config.toml` (Codex); for Antigravity, `agy mcp add` writes it to `~/.gemini/config/mcp_config.json` (`.bkit/cloud.md` § MCP issue-tracker integration).",
         advisories: ["gh-mcp-token-unset-shell", "gh-mcp-token-empty-shell"],
         fires: (cwd) => readBkitConfig(cwd).issueTracker === "github" &&
             (!hasGithubMcpServer(cwd) ||

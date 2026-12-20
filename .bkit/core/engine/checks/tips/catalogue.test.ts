@@ -216,6 +216,24 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("gh-mcp").fires(cwd)).toBe(false);
   });
 
+  it("gh-mcp tip stays quiet for an OpenCode-only github server with the token set", () => {
+    pkg({ tracker: { default: "github" } });
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { github: { type: "remote", url: "https://x" } } }),
+    );
+    vi.stubEnv("CI", "");
+    vi.stubEnv("BKIT_GH_TOKEN", "tok");
+    expect(tip("gh-mcp").fires(cwd)).toBe(false);
+    expect(tip("gh-mcp").steps).toContain(".opencode/opencode.json");
+    expect(tip("gh-mcp").steps).toContain(".codex/config.toml");
+  });
+
+  it("gh-mcp tip names the Antigravity route, agy mcp add", () => {
+    expect(tip("gh-mcp").ask).toContain("agy mcp add");
+    expect(tip("gh-mcp").steps).toContain("agy mcp add");
+  });
+
   it("gh-mcp stays quiet about the token inside the pre-push hook's inner run", () => {
     pkg({ tracker: { default: "github" } });
     write(".mcp.json", JSON.stringify({ mcpServers: { github: { url: "https://x" } } }));

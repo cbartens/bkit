@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { ModuleFlag } from "../../cli.js";
 import { git } from "../../commands/lib.js";
 import { extractMcpServers } from "../../install/cloud-env.js";
@@ -60,6 +61,7 @@ interface CodexMcpTable {
   url: string | null;
   enabled: boolean;
   approvalMode: string | null;
+  headers: Record<string, string>;
 }
 
 type TomlMultilineQuote = '"""' | "'''";
@@ -387,13 +389,20 @@ function splitInlineTableEntries(inner: string): string[] {
 function getOrCreateMcpTable(tables: Map<string, CodexMcpTable>, name: string): CodexMcpTable {
   const existing = tables.get(name);
   if (existing) return existing;
-  const created: CodexMcpTable = { name, url: null, enabled: true, approvalMode: null };
+  const created: CodexMcpTable = {
+    name,
+    url: null,
+    enabled: true,
+    approvalMode: null,
+    headers: {},
+  };
   tables.set(name, created);
   return created;
 }
 
 function applyMcpAssignment(
   tables: Map<string, CodexMcpTable>,
+  headers: Map<string, Record<string, string>>,
   pathKeys: readonly string[],
   rhs: string,
 ): void {
@@ -408,7 +417,16 @@ function applyMcpAssignment(
       if (!parsed) continue;
       const eq = parsed.rest.trimStart();
       if (!eq.startsWith("=")) continue;
-      applyMcpAssignment(tables, [...pathKeys, ...parsed.keys], eq.slice(1));
+      applyMcpAssignment(tables, headers, [...pathKeys, ...parsed.keys], eq.slice(1));
+    }
+    return;
+  }
+  if (pathKeys.length === 4 && pathKeys[2] === "http_headers" && pathKeys[1] && pathKeys[3]) {
+    const lit = parseTomlStringLiteral(trimmedRhs);
+    if (lit && lit.rest.trim() === "") {
+      const forServer = headers.get(pathKeys[1]) ?? {};
+      forServer[pathKeys[3]] = lit.value;
+      headers.set(pathKeys[1], forServer);
     }
     return;
   }
@@ -435,6 +453,7 @@ function applyMcpAssignment(
 /** Enabled Codex `mcp_servers` definitions across standard, dotted, and inline TOML tables. */
 function parseCodexMcpTables(toml: string): CodexMcpTable[] {
   const tables = new Map<string, CodexMcpTable>();
+  const headers = new Map<string, Record<string, string>>();
   let scope: string[] | null = [];
   for (const stmt of splitTomlStatements(toml)) {
     if (stmt.startsWith("[[") && stmt.endsWith("]]")) {
@@ -466,14 +485,33 @@ function parseCodexMcpTables(toml: string): CodexMcpTable[] {
     if (!lhs) continue;
     const eq = lhs.rest.trimStart();
     if (!eq.startsWith("=")) continue;
-    applyMcpAssignment(tables, [...scope, ...lhs.keys], eq.slice(1));
+    applyMcpAssignment(tables, headers, [...scope, ...lhs.keys], eq.slice(1));
   }
+  for (const table of tables.values()) Object.assign(table.headers, headers.get(table.name));
   return [...tables.values()].filter((table) => table.enabled);
 }
 
-/** Codex `[mcp_servers.<name>]` tables and their `url` keys. */
-function codexMcpServers(toml: string): Array<{ name: string; url: string | null }> {
-  return parseCodexMcpTables(toml).map(({ name, url }) => ({ name, url }));
+function isUnsafeTipCodePoint(code: number): boolean {
+  return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+}
+
+/** Strips ANSI, control characters, backticks and quotes from untrusted text shown in tips and advisories. */
+export function stripUnsafeTipChars(raw: string): string {
+  const noAnsi = stripVTControlCharacters(raw);
+  let out = "";
+  for (const ch of noAnsi) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (isUnsafeTipCodePoint(code) || ch === "`" || ch === '"' || ch === "'") {
+      continue;
+    }
+    out += ch;
+  }
+  return out.trim();
+}
+
+/** `stripUnsafeTipChars` plus whitespace and bracket removal, for a file path named in prose. */
+export function stripUnsafeTipPath(raw: string): string {
+  return stripUnsafeTipChars(raw).replace(/[\s[\]()*<>]+/g, "");
 }
 
 /** Active MCP server entries from a host JSON map (`mcpServers` or `mcp`). */
@@ -508,15 +546,15 @@ export function listAntigravityGlobalMcpServers(): McpServerEntry[] {
   return mcpEntriesFromMap(globalPath, readJsonObjectAt(globalPath)?.["mcpServers"]);
 }
 
-/** Active MCP server entries across enabled `.agents/plugins/<name>/mcp_config.json` files. */
-function antigravityPluginMcpServers(cwd: string): McpServerEntry[] {
+/** `mcpServers` maps of enabled `.agents/plugins/<name>/mcp_config.json` files, with each file's path. */
+function antigravityPluginMcpMaps(cwd: string): Array<{ file: string; map: unknown }> {
   const agentsDir = path.join(cwd, ".agents");
   if (!hasLocalKind(agentsDir, "dir")) return [];
   const pluginsDir = path.join(agentsDir, "plugins");
   if (!hasLocalKind(pluginsDir, "dir")) return [];
   const dir = readDirNames(pluginsDir);
   if (!dir.ok) return [];
-  const out: McpServerEntry[] = [];
+  const out: Array<{ file: string; map: unknown }> = [];
   for (const pluginName of [...dir.names].sort()) {
     const pluginDir = path.join(pluginsDir, pluginName);
     if (!hasLocalKind(pluginDir, "dir")) continue;
@@ -530,9 +568,34 @@ function antigravityPluginMcpServers(cwd: string): McpServerEntry[] {
     const mcp = readJsonFile(mcpPath);
     if (!mcp.ok || !isRecord(mcp.value)) continue;
     const relFile = path.posix.join(".agents", "plugins", pluginName, "mcp_config.json");
-    out.push(...mcpEntriesFromMap(relFile, mcp.value["mcpServers"]));
+    out.push({ file: relFile, map: mcp.value["mcpServers"] });
   }
   return out;
+}
+
+/** One repo-local MCP config: a JSON server map or the parsed Codex TOML tables. */
+type McpSource =
+  | { file: string; kind: "json"; map: unknown }
+  | { file: string; kind: "codex"; tables: CodexMcpTable[] };
+
+/** Repo-local MCP configs of every host, in the order `listMcpServers` reports them. */
+function repoMcpSources(cwd: string): McpSource[] {
+  const json = (file: string, key: string): McpSource => ({
+    file,
+    kind: "json",
+    map: readJsonObject(cwd, file)?.[key],
+  });
+  return [
+    json(".mcp.json", "mcpServers"),
+    json(".cursor/mcp.json", "mcpServers"),
+    json(".opencode/opencode.json", "mcp"),
+    {
+      file: ".codex/config.toml",
+      kind: "codex",
+      tables: parseCodexMcpTables(readText(cwd, ".codex/config.toml")),
+    },
+    ...antigravityPluginMcpMaps(cwd).map((m): McpSource => ({ ...m, kind: "json" })),
+  ];
 }
 
 /**
@@ -542,21 +605,38 @@ function antigravityPluginMcpServers(cwd: string): McpServerEntry[] {
  * plugins (`.agents/plugins/<name>/mcp_config.json`).
  */
 export function listMcpServers(cwd: string): McpServerEntry[] {
-  const out: McpServerEntry[] = [
-    ...mcpEntriesFromMap(".mcp.json", readJsonObject(cwd, ".mcp.json")?.["mcpServers"]),
-    ...mcpEntriesFromMap(
-      ".cursor/mcp.json",
-      readJsonObject(cwd, ".cursor/mcp.json")?.["mcpServers"],
-    ),
-    ...mcpEntriesFromMap(
-      ".opencode/opencode.json",
-      readJsonObject(cwd, ".opencode/opencode.json")?.["mcp"],
-    ),
-  ];
-  for (const s of codexMcpServers(readText(cwd, ".codex/config.toml"))) {
-    out.push({ file: ".codex/config.toml", ...s });
+  const out: McpServerEntry[] = [];
+  for (const src of repoMcpSources(cwd)) {
+    if (src.kind === "json") out.push(...mcpEntriesFromMap(src.file, src.map));
+    else for (const { name, url } of src.tables) out.push({ file: src.file, name, url });
   }
-  out.push(...antigravityPluginMcpServers(cwd));
+  return out;
+}
+
+/**
+ * Value of request header `header` on the active MCP server `name`, one entry per
+ * repo-local host config that sets it to a string. Reads the same sources as
+ * `listMcpServers`; skips disabled entries and the user-global Antigravity config.
+ */
+export function listMcpServerHeaders(
+  cwd: string,
+  name: string,
+  header: string,
+): Array<{ file: string; value: string }> {
+  const out: Array<{ file: string; value: string }> = [];
+  for (const src of repoMcpSources(cwd)) {
+    if (src.kind === "codex") {
+      const value = src.tables.find((t) => t.name === name)?.headers[header];
+      if (typeof value === "string") out.push({ file: src.file, value });
+      continue;
+    }
+    if (!isRecord(src.map)) continue;
+    const entry = src.map[name];
+    if (!isRecord(entry) || entry["disabled"] === true || entry["enabled"] === false) continue;
+    const headers = entry["headers"];
+    const value = isRecord(headers) ? headers[header] : undefined;
+    if (typeof value === "string") out.push({ file: src.file, value });
+  }
   return out;
 }
 

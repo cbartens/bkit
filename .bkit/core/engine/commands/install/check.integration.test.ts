@@ -304,6 +304,119 @@ describe("bkit check — antigravity detected from any plugin file", () => {
   );
 });
 
+describe("#1041 — host-neutral MCP and drift checks", () => {
+  /** `bkit check` with `CI` and `BKIT_GH_TOKEN` removed: the token advisory stays silent when `CI` is set. */
+  function runCheckNoToken(): string {
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_NO_WARNINGS: "1" };
+    delete env["CI"];
+    delete env["BKIT_GH_TOKEN"];
+    const r = spawnSync(requireTsx(), [getInstallPath(), "check"], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env,
+      timeout: 90_000,
+    });
+    return combinedOutput(r);
+  }
+
+  const readJson = (rel: string): Record<string, unknown> =>
+    JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8")) as Record<string, unknown>;
+  const writeJson = (rel: string, doc: unknown) =>
+    fs.writeFileSync(path.join(tmpDir, rel), JSON.stringify(doc, null, 2) + "\n");
+
+  it(
+    "opencode-only github install with BKIT_GH_TOKEN unset reports gh-mcp-token-unset-shell",
+    () => {
+      expect(runBkit(["install", "--opencode=openrouter", "--tracker=github"]).status).toBe(0);
+      expect(runCheckNoToken()).toContain("gh-mcp-token-unset-shell");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "cursor-only board install without the projects toolset names .cursor/mcp.json",
+    () => {
+      expect(runBkit(["install", "--cursor", "--tracker=github"]).status).toBe(0);
+      const pkgPath = path.join(tmpDir, "package.json");
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as {
+        bkit: { tracker: Record<string, unknown> };
+      };
+      pkg.bkit.tracker["github"] = { project: "https://github.com/orgs/acme/projects/7" };
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+
+      const clean = combinedOutput(runBkit(["check"]));
+      expect(clean).not.toContain("github-project-board-sync-unconfigured");
+
+      const mcp = readJson(".cursor/mcp.json") as {
+        mcpServers: { github: { headers: Record<string, string> } };
+      };
+      mcp.mcpServers.github.headers["X-MCP-Toolsets"] = "context,issues,pull_requests";
+      writeJson(".cursor/mcp.json", mcp);
+      const out = combinedOutput(runBkit(["check"]));
+      expect(out).toContain("github-project-board-sync-unconfigured");
+      expect(out).toContain(".cursor/mcp.json");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "codex hooks.json drift names the file and missing keys",
+    () => {
+      expect(runBkit(["install", "--codex"]).status).toBe(0);
+      expect(runBkit(["check"]).status).toBe(0);
+      const doc = readJson(".codex/hooks.json") as { hooks: Record<string, unknown> };
+      delete doc.hooks["SessionStart"];
+      writeJson(".codex/hooks.json", doc);
+      const check = runBkit(["check"]);
+      expect(check.status).toBe(1);
+      const out = combinedOutput(check);
+      expect(out).toContain(".codex/hooks.json is missing bkit-owned content");
+      expect(out).toContain("SessionStart");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "clean --codex --antigravity install checks with exit 0 and no drift explanation",
+    () => {
+      expect(runBkit(["install", "--codex", "--antigravity"]).status).toBe(0);
+      const check = runBkit(["check"]);
+      expect(check.status).toBe(0);
+      const out = combinedOutput(check);
+      expect(out).not.toContain("is missing bkit-owned content");
+      expect(out).not.toContain("has a bkit-managed block missing");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "antigravity hooks.json and GEMINI.md drift are both explained",
+    () => {
+      expect(runBkit(["install", "--antigravity"]).status).toBe(0);
+      expect(runBkit(["check"]).status).toBe(0);
+      const doc = readJson(".agents/plugins/bkit/hooks.json") as { hooks: Record<string, unknown> };
+      const firstEvent = Object.keys(doc.hooks)[0]!;
+      delete doc.hooks[firstEvent];
+      writeJson(".agents/plugins/bkit/hooks.json", doc);
+      const gemini = path.join(tmpDir, "GEMINI.md");
+      fs.writeFileSync(
+        gemini,
+        fs
+          .readFileSync(gemini, "utf-8")
+          .split("\n")
+          .filter((l) => l.trim() !== "- Never save a snapshot of an issue's state here.")
+          .join("\n"),
+      );
+      const check = runBkit(["check"]);
+      expect(check.status).toBe(1);
+      const out = combinedOutput(check);
+      expect(out).toContain(".agents/plugins/bkit/hooks.json is missing bkit-owned content");
+      expect(out).toContain("GEMINI.md has a bkit-managed block missing");
+    },
+    localLimit(180_000),
+  );
+});
+
 // ---------------------------------------------------------------------------
 // check-owned-hooks
 // ---------------------------------------------------------------------------

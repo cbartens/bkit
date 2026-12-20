@@ -7,8 +7,9 @@ import { execFileSync } from "node:child_process";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { ISSUE_TRACKERS } from "../../install/manifest.js";
 import { MCP_TOOLSETS_HEADER, parseToolsets } from "../../install/write.js";
-import { parseJson, readJsonFile } from "../../shared/json.js";
+import { parseJson } from "../../shared/json.js";
 import { readBkitConfig } from "../../shared/settings.js";
+import { listMcpServerHeaders, stripUnsafeTipPath } from "../tips/detect.js";
 import { isCloudOrCi } from "../before/env.js";
 /**
  * Detect whether branch protection is configured on `main`.
@@ -90,7 +91,7 @@ export function buildTrackerSetupAdvisory(cwd) {
             id: "tracker-setup-github",
             severity: "advisory",
             detect: "bkit tracker is configured as `github`. GitHub Issues + Projects v2 is the active tracker.",
-            action: "GitHub tracker: the GitHub MCP server authenticates with `BKIT_GH_TOKEN` (fine-grained PAT for one owner, classic PAT across owners) — set it in `.bkit/.env`, then `direnv allow`. Unset → every tracker and PR MCP call fails. The `gh` CLI signs in separately: run `gh auth login` once. Ensure the `github` MCP server is configured in `.mcp.json` and `.cursor/mcp.json`.",
+            action: "GitHub tracker: the GitHub MCP server authenticates with `BKIT_GH_TOKEN` (fine-grained PAT for one owner, classic PAT across owners) — set it in `.bkit/.env`, then `direnv allow`. Unset → every tracker and PR MCP call fails. The `gh` CLI signs in separately: run `gh auth login` once. Ensure the `github` MCP server is configured in your host's MCP config: `.mcp.json` (Claude), `.cursor/mcp.json` (Cursor), `.opencode/opencode.json` (OpenCode), `.codex/config.toml` (Codex) or, for Antigravity, `agy mcp add` (writes `~/.gemini/config/mcp_config.json`).",
         };
     }
     if (tracker === "linear") {
@@ -136,30 +137,29 @@ function readGithubProjectConfig(cwd) {
         return "configured";
     return projectUrl === null ? "absent" : "invalid";
 }
+/** Repo-local MCP configs whose `github` server lists, or omits, the `projects` toolset. */
+function projectsToolsetFiles(cwd) {
+    const listing = [];
+    const omitting = [];
+    for (const { file, value } of listMcpServerHeaders(cwd, "github", MCP_TOOLSETS_HEADER)) {
+        (parseToolsets(value).includes("projects") ? listing : omitting).push(file);
+    }
+    return { listing, omitting };
+}
 /**
- * Inspect the root `.mcp.json` github server's `X-MCP-Toolsets` header for the
- * `projects` toolset (required for Projects v2 board sync):
- *   - "present" → header lists `projects`
- *   - "missing" → github server has a toolset header that omits `projects`
- *                 (installs predating the toolset addition)
- *   - "unknown" → no `.mcp.json`, no github server, or no header (can't judge)
+ * Inspect the `X-MCP-Toolsets` header of the `github` server in every repo-local host
+ * MCP config for the `projects` toolset (required for Projects v2 board sync):
+ *   - "present" → at least one header found and every one lists `projects`
+ *   - "missing" → some header omits `projects`
+ *   - "unknown" → no config sets the header (can't judge)
  *
- * Scoped to root `.mcp.json` only.
+ * The user-global Antigravity config is not read.
  */
 export function detectProjectsToolset(cwd) {
-    const mcpPath = path.join(cwd, ".mcp.json");
-    if (!fs.existsSync(mcpPath))
-        return "unknown";
-    const cfg = readJsonFile(mcpPath);
-    if (!cfg.ok || typeof cfg.value !== "object" || cfg.value === null)
-        return "unknown";
-    const servers = cfg.value.mcpServers;
-    const gh = servers?.github;
-    const headers = gh?.headers;
-    const toolsets = headers?.[MCP_TOOLSETS_HEADER];
-    if (typeof toolsets !== "string")
-        return "unknown";
-    return parseToolsets(toolsets).includes("projects") ? "present" : "missing";
+    const { listing, omitting } = projectsToolsetFiles(cwd);
+    if (omitting.length > 0)
+        return "missing";
+    return listing.length > 0 ? "present" : "unknown";
 }
 /**
  * GitHub Projects v2 board-sync prerequisite advisory. Board status sync needs
@@ -171,9 +171,11 @@ export function detectProjectsToolset(cwd) {
  *
  * Gates: at least one host module installed (`detectInstalledHostModules(cwd).size > 0`) AND tracker === "github".
  * Stays quiet on explicit opt-out (`bkit.tracker.github.project: false`) or when both
- * detectable prerequisites are satisfied (only `--claude` writes root `.mcp.json`, so
- * `toolset === "unknown"` satisfies the toolset check when `claude` is not installed;
- * PAT scope can't be checked locally).
+ * detectable prerequisites are satisfied (`toolset === "unknown"`, no config sets the
+ * header, satisfies the toolset check unless `claude` is installed; PAT scope can't be
+ * checked locally). When `claude` is installed, the toolset counts as satisfied only if
+ * `.mcp.json` exists and lists `projects`; otherwise the advisory names `.mcp.json`,
+ * whatever another host's config lists.
  */
 export function buildGithubProjectAdvisory(cwd) {
     const hosts = detectInstalledHostModules(cwd);
@@ -185,8 +187,11 @@ export function buildGithubProjectAdvisory(cwd) {
     if (configState === "opted-out")
         return null;
     const toolset = detectProjectsToolset(cwd);
+    const { listing, omitting } = projectsToolsetFiles(cwd);
+    const claudeLacksProjects = hosts.has("claude") && !listing.includes(".mcp.json");
+    const lacking = claudeLacksProjects && !omitting.includes(".mcp.json") ? [".mcp.json", ...omitting] : omitting;
     const configOk = configState === "configured";
-    const toolsetOk = toolset === "present" || (toolset === "unknown" && !hosts.has("claude"));
+    const toolsetOk = toolset !== "missing" && !claudeLacksProjects;
     if (configOk && toolsetOk)
         return null;
     const missing = [];
@@ -194,8 +199,10 @@ export function buildGithubProjectAdvisory(cwd) {
         missing.push("`bkit.tracker.github.project` is empty or absent in package.json");
     if (configState === "invalid")
         missing.push("`bkit.tracker.github.project` is not a GitHub Projects board URL");
-    if (toolset === "missing")
-        missing.push("the `projects` toolset is missing from `.mcp.json` `X-MCP-Toolsets`");
+    if (lacking.length > 0)
+        missing.push(`the \`projects\` toolset is missing from \`X-MCP-Toolsets\` in ${lacking
+            .map((f) => `\`${stripUnsafeTipPath(f)}\``)
+            .join(", ")}`);
     const missingPhrase = missing.length > 0 ? `: ${missing.join("; ")}` : "";
     return {
         id: "github-project-board-sync-unconfigured",
@@ -211,8 +218,9 @@ export function buildGithubProjectAdvisory(cwd) {
             "       }\n\n" +
             "   Workflows set the board's Status field by option name: `In progress` when a phase starts, `In review` at hand-off. " +
             'A board whose Status options are named differently sets `"progress"` and `"review"` beside `"project"` to its own names.\n\n' +
-            "2. Ensure the root `.mcp.json` github server enables the `projects` toolset:\n\n" +
+            "2. Ensure the `github` server in each host's MCP config enables the `projects` toolset (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml`, an Antigravity plugin `mcp_config.json`) by setting the header:\n\n" +
             '       "X-MCP-Toolsets": "context,issues,pull_requests,repos,users,projects,actions"\n\n' +
+            '   In `.codex/config.toml` set it inline: `http_headers = { "X-MCP-Toolsets" = "context,issues,pull_requests,repos,users,projects,actions" }`.\n\n' +
             "3. The `BKIT_GH_TOKEN` PAT needs Projects read & write (repo scope is not enough): a fine-grained PAT gets it as an " +
             "organization permission, so it reaches organization boards only; a classic PAT with the `project` scope reaches " +
             "organization and personal boards.\n\n" +

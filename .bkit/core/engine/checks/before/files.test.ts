@@ -4,7 +4,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getSharedRoot, getTemplatesRoot, templateRelPath } from "../../shared/package-roots";
+import {
+  findTemplateSource,
+  getSharedRoot,
+  getTemplatesRoot,
+  templateRelPath,
+} from "../../shared/package-roots";
 import {
   stripBkitBlock,
   detectGitignoreBlockDuplicates,
@@ -13,6 +18,7 @@ import {
   detectCloudBootstrapFingerprintMissing,
   redactUrlParts,
   MARKERED_TEXT_DRIFT_PATHS,
+  JSON_DRIFT_PATHS,
   detectTier2TextDrift,
 } from "./files";
 import { runPreflight } from "./index";
@@ -73,6 +79,15 @@ describe("templates are never drift-checked", () => {
     ).toEqual([]);
   });
 
+  it("JSON_DRIFT_PATHS holds no template path and each entry resolves to a shipped source", () => {
+    expect(
+      JSON_DRIFT_PATHS.filter((p) =>
+        fs.existsSync(path.join(getTemplatesRoot(), templateRelPath(p))),
+      ),
+    ).toEqual([]);
+    expect(JSON_DRIFT_PATHS.filter((p) => findTemplateSource(p) === null)).toEqual([]);
+  });
+
   it("an adopted .prettierignore, .vale.ini or bkit-ci.yml raises no drift or marker advisory", () => {
     fs.writeFileSync(path.join(tmpDir, "package.json"), '{"name":"test"}', "utf-8");
     fs.writeFileSync(path.join(tmpDir, ".prettierignore"), "node_modules\n", "utf-8");
@@ -86,6 +101,83 @@ describe("templates are never drift-checked", () => {
     const ids = advisories.map((f) => f.id);
     expect(ids).not.toContain("tier2-text-drift");
     expect(ids.some((id) => id.startsWith("prettierignore-"))).toBe(false);
+  });
+});
+
+describe("runPreflight — host-neutral drift paths", () => {
+  const driftDetects = (id: string): string[] => {
+    fs.writeFileSync(path.join(tmpDir, "package.json"), '{"name":"test"}', "utf-8");
+    return runPreflight(makeModules("core"), tmpDir)
+      .advisories.filter((f) => f.id === id)
+      .map((f) => f.detect);
+  };
+  const writeDrifted = (rel: string) => {
+    fs.mkdirSync(path.dirname(path.join(tmpDir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, rel), "{}\n");
+  };
+
+  it("runPreflight reports tier2-json-drift for .codex/hooks.json", () => {
+    writeDrifted(".codex/hooks.json");
+    expect(driftDetects("tier2-json-drift")).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(".codex/hooks.json is missing bkit-owned content"),
+      ]),
+    );
+  });
+
+  it("runPreflight reports tier2-json-drift for the Antigravity plugin hooks.json", () => {
+    writeDrifted(".agents/plugins/bkit/hooks.json");
+    expect(driftDetects("tier2-json-drift")).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(".agents/plugins/bkit/hooks.json is missing bkit-owned content"),
+      ]),
+    );
+  });
+
+  it("runPreflight reports tier2-json-drift for the Antigravity plugin.json", () => {
+    writeDrifted(".agents/plugins/bkit/plugin.json");
+    expect(driftDetects("tier2-json-drift")).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(".agents/plugins/bkit/plugin.json is missing bkit-owned content"),
+      ]),
+    );
+  });
+
+  it("runPreflight reports no tier2-json-drift when the consumer adds their own group to .codex/hooks.json", () => {
+    const shipped = JSON.parse(
+      fs.readFileSync(findTemplateSource(".codex/hooks.json") as string, "utf-8"),
+    ) as { hooks: Record<string, unknown[]> };
+    const event = Object.keys(shipped.hooks)[0] as string;
+    shipped.hooks[event] = [
+      ...(shipped.hooks[event] as unknown[]),
+      { hooks: [{ type: "command", command: "echo mine" }] },
+    ];
+    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, ".codex/hooks.json"), JSON.stringify(shipped));
+    expect(driftDetects("tier2-json-drift")).toEqual([]);
+  });
+
+  it("runPreflight reports no tier2-text-drift for a GEMINI.md with no bkit markers", () => {
+    fs.writeFileSync(path.join(tmpDir, "GEMINI.md"), "# My own notes\n");
+    expect(driftDetects("tier2-text-drift")).toEqual([]);
+  });
+
+  it("runPreflight reports tier2-text-drift for GEMINI.md", () => {
+    const shipped = fs.readFileSync(path.join(getSharedRoot(), "GEMINI.md"), "utf-8");
+    const dropped = "- Never save a snapshot of an issue's state here.";
+    expect(shipped).toContain(dropped);
+    fs.writeFileSync(
+      path.join(tmpDir, "GEMINI.md"),
+      shipped
+        .split("\n")
+        .filter((l) => l.trim() !== dropped)
+        .join("\n"),
+    );
+    expect(driftDetects("tier2-text-drift")).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("GEMINI.md has a bkit-managed block missing"),
+      ]),
+    );
   });
 });
 

@@ -249,5 +249,17 @@ export function detectTier2TextDrift(cwd, relPath) {
 export const MARKERED_TEXT_DRIFT_PATHS = [
     "AGENTS.md",
     "CLAUDE.md",
+    "GEMINI.md",
     ".gitignore",
+];
+/**
+ * Consumer JSON files `detectTier2JsonDrift` checks by deep containment against the raw
+ * shipped template. Per-tracker or per-provider renders are not on it.
+ */
+export const JSON_DRIFT_PATHS = [
+    ".claude/settings.json",
+    ".cursor/hooks.json",
+    ".codex/hooks.json",
+    ".agents/plugins/bkit/hooks.json",
+    ".agents/plugins/bkit/plugin.json",
 ];

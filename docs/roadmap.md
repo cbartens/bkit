@@ -23,8 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-19T21:55:11Z)_
-_(refreshed 2026-12-19T22:58:06Z)_
+_(refreshed 2026-12-20T04:45:03Z)_
 
 ### Design
 
@@ -43,7 +42,6 @@ _(refreshed 2026-12-19T22:58:06Z)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
-| 1041-host-neutral-install | Feature 1041-host-neutral-install reached PLANNED after plan close. | 1797676505549 |
 | 1143-guard-refuse-instead | Feature 1143-guard-refuse-instead reached PLANNED after plan close. | 1797717311685 |
 | 1156-update-step-engine | Feature 1156-update-step-engine reached PLANNED after plan close. | 1797462631040 |
 | 1168-stop-copying-docs | Feature 1168-stop-copying-docs reached PLANNED after plan close. | 1797461971726 |
@@ -78,6 +76,7 @@ _(refreshed 2026-12-19T22:58:06Z)_
 | 1036-build-resume-commits | 1036-build-resume-commits | 1795164287838 |
 | 1038-retry-failed-gate | 1038-retry-failed-gate | 1795690077292 |
 | 1039-ledger-query-status | 1039-ledger-query-status | 1794984068525 |
+| 1041-host-neutral-install | Feature 1041-host-neutral-install reached BUILT after build close. | 1797741903405 |
 | 1042-ship-s-pr | 1042-ship-s-pr | 1795145667439 |
 | 1048-pre-push-dist | 1048-pre-push-dist | 1795072108927 |
 | 1050-host-made-worktrees | 1050-host-made-worktrees | 1795081458715 |

@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import type { PreflightFinding } from "../before/index.js";
-import { readJsonFile } from "../../shared/json.js";
+import { listMcpServers } from "../tips/detect.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { OPENCODE_PROVIDER_DEFAULTS } from "../../shared/egress.js";
 
@@ -29,23 +29,18 @@ export function detectShellGhMcpToken(): TokenPresence {
 }
 
 /**
- * True when a `github` MCP server is configured in `.mcp.json` or
- * `.cursor/mcp.json` — i.e. BKIT_GH_TOKEN is actually consumed for MCP auth. Used to
- * gate the BKIT_GH_TOKEN shell advisory so it never fires in repos that use bkit for
- * CI only (no agent workflows / MCP servers).
+ * True when an enabled `github` MCP server is configured in a Claude (`.mcp.json`),
+ * Cursor (`.cursor/mcp.json`), OpenCode (`.opencode/opencode.json`) or Codex
+ * (`.codex/config.toml`) repo-local config — i.e. BKIT_GH_TOKEN is actually consumed
+ * for MCP auth. A disabled entry does not count, and an Antigravity plugin server is
+ * skipped because plugin config does not expand `${BKIT_GH_TOKEN}`. Used to gate the
+ * BKIT_GH_TOKEN shell advisory so it never fires in repos that use bkit for CI only
+ * (no agent workflows / MCP servers).
  */
 export function hasGithubMcpServer(cwd: string): boolean {
-  for (const rel of [".mcp.json", path.join(".cursor", "mcp.json")]) {
-    const p = path.join(cwd, rel);
-    if (!fs.existsSync(p)) continue;
-    // Malformed config — ignore; a JSON-drift advisory covers that separately.
-    const cfg = readJsonFile(p);
-    if (!cfg.ok || typeof cfg.value !== "object" || cfg.value === null) continue;
-    const servers = (cfg.value as Record<string, unknown>).mcpServers as
-      Record<string, unknown> | undefined;
-    if (servers?.github) return true;
-  }
-  return false;
+  return listMcpServers(cwd).some(
+    (s) => s.name === "github" && !s.file.startsWith(".agents/plugins/"),
+  );
 }
 
 /**

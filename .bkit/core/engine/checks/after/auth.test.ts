@@ -122,6 +122,57 @@ describe("hasGithubMcpServer", () => {
     fs.writeFileSync(path.join(tmpDir, ".mcp.json"), "{ not json");
     expect(hasGithubMcpServer(tmpDir)).toBe(false);
   });
+
+  it("returns true for a github server only in .opencode/opencode.json", () => {
+    fs.mkdirSync(path.join(tmpDir, ".opencode"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".opencode", "opencode.json"),
+      JSON.stringify({ mcp: { github: { type: "remote", url: "https://example.test/mcp" } } }),
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(true);
+  });
+
+  it("returns true for a github server only in .codex/config.toml", () => {
+    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".codex", "config.toml"),
+      '[mcp_servers.github]\nurl = "https://example.test/mcp"\n',
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(true);
+  });
+
+  it("returns false when the only github entry is disabled", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { github: { type: "http", disabled: true } } }),
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(false);
+  });
+
+  it("returns false for a github server only in an Antigravity plugin", () => {
+    const pluginDir = path.join(tmpDir, ".agents", "plugins", "bkit");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, "plugin.json"), JSON.stringify({ name: "bkit" }));
+    fs.writeFileSync(
+      path.join(pluginDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { github: { serverUrl: "https://example.test/mcp" } } }),
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(false);
+  });
+
+  it("returns false when github is only in the user-global Antigravity config", () => {
+    const globalConfig = path.join(tmpDir, "global-mcp_config.json");
+    fs.writeFileSync(
+      globalConfig,
+      JSON.stringify({ mcpServers: { github: { serverUrl: "https://example.test/mcp" } } }),
+    );
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", globalConfig);
+    try {
+      expect(hasGithubMcpServer(tmpDir)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

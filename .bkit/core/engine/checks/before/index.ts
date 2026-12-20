@@ -38,6 +38,7 @@ import {
   detectCloudBootstrapFingerprintMissing,
   detectTier2JsonDrift,
   detectTier2TextDrift,
+  JSON_DRIFT_PATHS,
 } from "./files.js";
 import { detectBkitVersionMajorDowngrade, detectBkitVersionPinStale } from "./version.js";
 import {
@@ -120,7 +121,7 @@ export function runPreflight(
 
   // --- Advisory detectors ---
   // Phase 1: JSON containment drift advisory
-  for (const relPath of [".claude/settings.json", ".cursor/hooks.json"]) {
+  for (const relPath of JSON_DRIFT_PATHS) {
     const driftAdvisory = detectTier2JsonDrift(cwd, relPath);
     if (driftAdvisory) advisories.push(driftAdvisory);
   }
