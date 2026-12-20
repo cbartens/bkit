@@ -176,10 +176,10 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 >
 > **Per-tier quality targets; cheapest sufficient pin.** Each OpenCode cell is the cheapest model closest to its tier's Claude bar on LiveBench 2.0 Long Agentic: opus 72.8, sonnet 62.5 and haiku 47.9, the `claude-opus-5.5` / `claude-sonnet-5.5` / `claude-haiku-5.5` scores on the 2026-11-06 release (`providers.md` § LiveBench 2.0 board; process in § Selecting pins). A cell under its bar records the gap. **Any vendor may pin on an OpenCode column; cost is the limit** (`providers.md` § Budget band), and cost is what keeps Claude models off them.
 >
-> - **builders** → `openrouter` `deepseek-v4.1-flash-1214` + `ollama` `deepseek-v4.1-flash:1214` (45.8, which is 27.0 under opus and 16.7 under sonnet); `opencode-zen` + `opencode-go` `deepseek-v4.1-flash` (not measured, because the undated slug serves the 2026-09-10 snapshot, not the `1214` row; Zen bills it $0.30/$1.20). Opus and sonnet collapse onto it, because the budget carries only four key-gate slots at the $0.10 cache-read tier.
+> - **builders** → `openrouter` `deepseek-v4.1-flash-1214` + `ollama` `deepseek-v4.1-flash:1214` (45.8, which is 27.0 under opus and 16.7 under sonnet); `opencode-zen` + `opencode-go` `deepseek-v4.1-flash` (45.8, because the undated slug serves the `1214` build on both; Zen bills it $0.12/$0.48 at 60% off). Opus and sonnet collapse onto it, because the budget carries only four key-gate slots at the $0.10 cache-read tier.
 > - **key gates** → `openrouter` `openai/gpt-6.1-sol` + `opencode-zen` `gpt-6.1-sol` (64.7, 8.1 under opus); `opencode-go` `gemini-4-argon` (58.5, because Go serves no sol or newer Gemini 4); `ollama` `deepseek-v4.1-flash:1214` (nothing stronger in its catalog).
 > - **The other eight judges** → the column's DeepSeek pin.
-> - **haiku** → no agent runs the tier (Haiku note above). `providers.md` § Per-tier lineup across providers holds its cells: `ollama` `deepseek-v4.1-flash:1214` (45.8, -2.1), `opencode-go` `deepseek-v4.1-flash` (not measured), `openrouter` + `opencode-zen` `glm-5.3-flash` (20.7, 27.2 under the bar). `OpenAI` `gpt-6-luna` (24.7) waits for the tier.
+> - **haiku** → no agent runs the tier (Haiku note above). `providers.md` § Per-tier lineup across providers holds its cells: `ollama` `deepseek-v4.1-flash:1214` (45.8, -2.1), `opencode-go` `deepseek-v4.1-flash` (45.8, -2.1), `openrouter` + `opencode-zen` `glm-5.3-flash` (20.7, 27.2 under the bar). `OpenAI` `gpt-6-luna` (24.7) waits for the tier.
 > - **`kimi-k3` pinned nowhere:** 36.0 at a $0.19 cache read.
 > - **gpt-oss pinned nowhere:** `gpt-oss-120b` is not on the 2.0 board, so nothing measures it against a target.
 >
@@ -253,8 +253,8 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 >
 > **OpenCode gateways — two providers; catalogs from models.dev (not `/zen/v1/models`).** `/zen/v1/models` = Zen only, and it cannot see Go-only models, so models.dev is the source of truth (`opencode` = Zen, `opencode-go` = Go).
 >
-> - **`opencode-zen`** (`https://opencode.ai/zen/v1`) — `deepseek-v4.1-flash` (builders; the 2026-09-10 snapshot, not measured on 2.0, because the 45.8 row is the `1214` refresh), `gpt-6.1-sol` (the four key gates, 64.7). Validated on models.dev.
-> - **`opencode-go`** (`https://opencode.ai/zen/**go**/v1`) — `deepseek-v4.1-flash` (builders; the same 2026-09-10 snapshot, not measured), `gemini-4-argon` (the four key gates, 58.5, because Go serves no sol or newer Gemini 4 as of 2026-11-29). Prefer pins inside the Go 5h window. DeepSeek models need the workspace privacy setting on "Global regions".
+> - **`opencode-zen`** (`https://opencode.ai/zen/v1`) — `deepseek-v4.1-flash` (builders; serves the `1214` build, 45.8, per Zen's `/zen/v1/models` `canonical_id` on 2026-12-20), `gpt-6.1-sol` (the four key gates, 64.7). Validated on models.dev.
+> - **`opencode-go`** (`https://opencode.ai/zen/**go**/v1`) — `deepseek-v4.1-flash` (builders; the same `1214` build, 45.8, per OpenCode's Go console page on 2026-12-20), `gemini-4-argon` (the four key gates, 58.5, because Go serves no sol or newer Gemini 4 as of 2026-11-29). Prefer pins inside the Go 5h window. DeepSeek models need the workspace privacy setting on "Global regions".
 
 ### Orchestrators (slash commands)
 

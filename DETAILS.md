@@ -125,8 +125,8 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 | Cursor | `cursor-grok-4.5-high` · not measured | `composer-2.5` · not measured |
 | OpenCode + OpenRouter | `deepseek/deepseek-v4.1-flash-1214` · 45.8; `openai/gpt-6.1-sol` · 64.7 for the four key gates | `deepseek/deepseek-v4.1-flash-1214` · 45.8 |
 | OpenCode + Ollama | `deepseek-v4.1-flash:1214` · 45.8 | `deepseek-v4.1-flash:1214` · 45.8 |
-| OpenCode + OpenCode Zen | `deepseek-v4.1-flash` · not measured; `gpt-6.1-sol` · 64.7 for the four key gates | `deepseek-v4.1-flash` · not measured |
-| OpenCode + OpenCode Go | `deepseek-v4.1-flash` · not measured; `gemini-4-argon` · 58.5 for the four key gates | `deepseek-v4.1-flash` · not measured |
+| OpenCode + OpenCode Zen | `deepseek-v4.1-flash` · 45.8; `gpt-6.1-sol` · 64.7 for the four key gates | `deepseek-v4.1-flash` · 45.8 |
+| OpenCode + OpenCode Go | `deepseek-v4.1-flash` · 45.8; `gemini-4-argon` · 58.5 for the four key gates | `deepseek-v4.1-flash` · 45.8 |
 
 **Reading the table:**
 
