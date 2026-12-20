@@ -135,7 +135,7 @@ The npm package contains the built CLI and its install payload. A consumer insta
 | Operational, authoring and maintenance scripts | `scripts/` | Group under the existing function, such as `ci/`, `gate/`, `graphify/`, `harvest/`, `readme/`, `secrets/` or `serena/`. |
 | Workflow automation, issue forms and dependency configuration | `.github/` | `workflows/*.yml`, issue templates and `renovate.json5`. |
 | Git hooks, dependency patches and local tool rules | `.husky/`, `patches/`, `.vale/`, `.serena/` and repository root | Use the tool's native name. Root configs include `vitest.*.ts`, TypeScript configs, the package manifest and lockfile. |
-| Published guides and local architecture viewer | Repository root and `floorplan/` | Root README, full guide, changelog and license. The viewer, graph and editable descriptions follow `floorplan/README.md`. |
+| Published guides | Repository root | Root README, full guide, changelog and license. |
 | Maintainer-local cross-repository reports and scratch work | `harvest/` and `tmp/` | Report names from `scripts/harvest/` and per-task scratch directories. |
 
 ## Environments

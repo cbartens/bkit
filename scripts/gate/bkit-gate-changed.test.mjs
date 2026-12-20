@@ -208,7 +208,7 @@ test("planChanged excludes .md files outside bkit:lint:prose globs and non-markd
     "docs/audits/202612/audit.md",
     ".agents/skills/bash-scripting/SKILL.md",
     "scripts/gate/probe.md",
-    "floorplan/README.md",
+    "notes/README.md",
     "docs/testing.ts",
     "package.json",
     "README.txt",

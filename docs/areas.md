@@ -242,7 +242,6 @@ Feature proposals and delivery state belong in the tracker and [roadmap](roadmap
 | --- | --- |
 | [Architecture](architecture.md) | How is bkit implemented, packaged and installed? |
 | [Capabilities](capabilities.md) | Where are registered implementation capabilities owned, and do callers bypass their owners? |
-| [Repository floorplan](../floorplan/README.md) | How can I explore the files, connections and guided flows interactively? |
 | [Workflow catalog](../.bkit/workflows.md) | Which workflow should I run, and what does it do? |
 | [Host and provider catalog](../.bkit/providers.md) | Which assistants and model gateways can run the process, and how do their integrations differ? |
 | [Template catalog](../.bkit/templates.md) | Which starter tools can a project adopt, and how? |

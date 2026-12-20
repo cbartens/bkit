@@ -752,7 +752,7 @@ The dotted arrows:
 
 Follow the removable population guide in `.bkit/templates/docs/areas.md` to fill in `docs/areas.md`. It covers evidence gathering for existing and planned repositories, area selection and neighbouring handoffs, optional tracker links, example rows, document registration and completion checks.
 
-The project owns the populated document. Installation and upgrades establish `docs/areas.md` (migrating a legacy responsibility map when present or creating the starter on a fresh project) and refresh `.bkit/templates/docs/areas.md` without overwriting the adopted copy. Neither graphify nor Floorplan is required; the template's rules header defines the boundaries between the purpose-based overview and other documentation.
+The project owns the populated document. Installation and upgrades establish `docs/areas.md` (migrating a legacy responsibility map when present or creating the starter on a fresh project) and refresh `.bkit/templates/docs/areas.md` without overwriting the adopted copy. Graphify is not required; the template's rules header defines the boundaries between the purpose-based overview and other documentation.
 
 ## graphify — map
 
