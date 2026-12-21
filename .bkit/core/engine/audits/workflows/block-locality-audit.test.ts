@@ -178,8 +178,37 @@ export function maskNonExpansions(text: string): string {
     out = out.slice(0, from) + blank(out.slice(from, to)) + out.slice(to);
   }
 
-  // '...' — single-quoted, multiline
-  out = out.replace(/'[^']*'/g, (m) => blank(m));
+  return maskSingleQuotes(out);
+}
+
+/**
+ * Blank single-quoted spans ('...', multiline). A `#` that starts a word
+ * outside quotes opens a comment to the end of the line, and a backslash
+ * escapes the next character, so an apostrophe in either opens no quote.
+ */
+function maskSingleQuotes(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "\\") {
+      out += text.slice(i, i + 2);
+      i += 2;
+    } else if (c === "#" && (i === 0 || /[\s;&|()<>]/.test(text[i - 1]))) {
+      const nl = text.indexOf("\n", i);
+      const end = nl === -1 ? text.length : nl;
+      out += text.slice(i, end);
+      i = end;
+    } else if (c === "'") {
+      const close = text.indexOf("'", i + 1);
+      const end = close === -1 ? text.length : close + 1;
+      out += close === -1 ? text.slice(i) : blank(text.slice(i, end));
+      i = end;
+    } else {
+      out += c;
+      i += 1;
+    }
+  }
   return out;
 }
 
@@ -409,6 +438,16 @@ describe("#440: the detector itself works", () => {
       `jq -nc --arg t "now" '{at:$t}'`,
       "```",
     ].join("\n");
+    expect(auditContent("t.md", md)).toEqual([]);
+  });
+
+  it("keeps an assignment that follows an apostrophe in a # comment", () => {
+    const md = ["```bash", "# don't drop this", "X=1", `echo 'a'; echo "$X"`, "```"].join("\n");
+    expect(auditContent("t.md", md)).toEqual([]);
+  });
+
+  it("still masks a single-quoted span that holds a #", () => {
+    const md = ["```bash", "F=x.json", `jq -r '.a # $w' "$F"`, "```"].join("\n");
     expect(auditContent("t.md", md)).toEqual([]);
   });
 

@@ -14,6 +14,15 @@ describe("scrubSecrets", () => {
     );
   });
 
+  it("keeps the values of the D-Bus and macOS security session variables", () => {
+    vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus");
+    vi.stubEnv("SECURITYSESSIONID", "186a7");
+    vi.stubEnv("APP_SESSION_SECRET", "sessionsecret42");
+    expect(
+      scrubSecrets("bus unix:path=/run/user/1000/bus id 186a7 key sessionsecret42", process.cwd()),
+    ).toBe("bus unix:path=/run/user/1000/bus id 186a7 key <APP_SESSION_SECRET>");
+  });
+
   it("redacts the password in a URL", () => {
     expect(scrubSecrets("clone https://user:hunter2pw@example.com/x.git", process.cwd())).toBe(
       "clone https://user:<redacted>@example.com/x.git",

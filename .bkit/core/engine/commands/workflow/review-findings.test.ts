@@ -22,6 +22,7 @@ import {
   orderReportPaths,
   parseFindings,
   parseSectionFindings,
+  reviewSectionText,
   reviewVerdict,
   snapshotFindings,
   type FindingCheckRow,
@@ -2007,5 +2008,13 @@ describe("review-findings code spans that end in a backslash", () => {
     });
     expect(parsed[0]?.title).toContain("`C:\\dir\\`");
     expect(parsed[0]?.title).not.toContain("Location");
+  });
+
+  it("reviewSectionText strips a comment after a code span that ends in a backslash", () => {
+    const report = "The folder is `C:\\dir\\` <!-- reviewer note --> and `x` stays.";
+    expect(reviewSectionText(report)).toEqual({
+      text: "The folder is `C:\\dir\\`  and `x` stays.",
+      openComment: false,
+    });
   });
 });

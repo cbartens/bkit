@@ -7,7 +7,7 @@ const CREDENTIAL_NAME =
   /TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL|WEBHOOK|SESSION|(?:KEY|PASS|AUTH|PAT)$|PWD$/i;
 /** Desktop and terminal session variables: they name a login session, not a credential. */
 const SESSION_LABEL_NAME =
-  /^(?:XDG_SESSION_[A-Z]+|DESKTOP_SESSION|GDMSESSION|SESSION_MANAGER|(?:TERM|ITERM)_SESSION_ID)$/;
+  /^(?:XDG_SESSION_[A-Z]+|DESKTOP_SESSION|GDMSESSION|SESSION_MANAGER|(?:TERM|ITERM)_SESSION_ID|DBUS_SESSION_BUS_ADDRESS|SECURITYSESSIONID)$/;
 const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]*:[^\s/@]+@/i;
 
 /** Token-shaped values scrubbed whatever the environment holds. */

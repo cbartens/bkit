@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CommandError, git } from "../lib.js";
-import { ANY_SPAN, nextFence, parsePlanBlocks, TASK_HEAD, } from "./plan-blocks.js";
+import { nextFence, parsePlanBlocks, TASK_HEAD } from "./plan-blocks.js";
 /** Exit code: a report is not in task-block form or carries an invalid field value. */
 export const EXIT_OLD_FORMAT = 22;
 export const SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
@@ -197,7 +197,8 @@ export function reportSection(text, heading) {
     const end = lines.findIndex((l, i) => i > start && !fenced[i] && /^## /.test(l));
     return { body: lines.slice(start + 1, end < 0 ? undefined : end).join("\n"), line: start + 2 };
 }
-const REVIEW_SPAN_OR_COMMENT = new RegExp(`${ANY_SPAN.source}|<!--.*?(?:-->|$)`, "g");
+/** A code span as `maskInlineCode` reads it, or an HTML comment; whichever starts first wins. */
+const REVIEW_SPAN_OR_COMMENT = new RegExp(`${MARKDOWN_CODE_SPAN.source}|<!--.*?(?:-->|$)`, "g");
 /**
  * Read section evidence outside comments, leaving quoted inline examples intact. Fenced
  * lines read as blank, or as written when `keepFenced`; the line count never changes.

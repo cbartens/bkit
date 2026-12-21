@@ -225,7 +225,8 @@ export function checkRules(store, masters, exists) {
 }
 /**
  * Copy each changed rules.md bullet into its entry's `text` block and move the old text
- * to the front of its `retired` block. Entries are matched by position; a deleted or
+ * to the front of its `retired` block, which then holds neither the new text nor a second
+ * copy of the old one. Entries are matched by position; a deleted or
  * added bullet is fixed by hand.
  */
 export function syncRules(store, masters) {
@@ -253,8 +254,11 @@ export function syncRules(store, masters) {
             let j = after + 1;
             while (j < lines.length && lines[j] === "")
                 j++;
-            if (lines[j] === "```retired")
-                lines.splice(j + 1, 0, old);
+            if (lines[j] === "```retired") {
+                const end = lines.indexOf("```", j + 1);
+                const kept = lines.slice(j + 1, end).filter((l) => l !== bullet && l !== old);
+                lines.splice(j + 1, end - j - 1, old, ...kept);
+            }
             else
                 lines.splice(after + 1, 0, "", "```retired", old, "```");
             i = after;

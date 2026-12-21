@@ -143,6 +143,11 @@ function hold(
   return { child, locked, done };
 }
 
+/** The pid in `file`, or 0 while the file is missing or still empty. */
+function pidOrZero(file: string): number {
+  return fs.existsSync(file) ? Number(fs.readFileSync(file, "utf-8").trim()) : 0;
+}
+
 /** git in `cwd`, failing the test on a non-zero exit. */
 function git(cwd: string, args: string[]): void {
   const r = spawnSync(
@@ -623,9 +628,9 @@ describe("bkit-machine-lock.sh", { timeout: BUDGET.testTimeout }, () => {
       ],
       { env, stdio: "ignore" },
     );
-    await expect.poll(() => fs.existsSync(pidFile), { timeout: BUDGET.hookTimeout }).toBe(true);
-    const gatePid = Number(fs.readFileSync(pidFile, "utf-8").trim());
-    expect(gatePid).toBeGreaterThan(0);
+    // The shell creates the pid file before it writes the pid, so wait for the pid itself.
+    await expect.poll(() => pidOrZero(pidFile), { timeout: BUDGET.hookTimeout }).toBeGreaterThan(0);
+    const gatePid = pidOrZero(pidFile);
     try {
       expect(commandRun(["before cancellation", "--lock", "tests", "--", "true"], env).status).toBe(
         75,

@@ -5,13 +5,7 @@ import * as path from "node:path";
 
 import type { StatusRow } from "../../ledgers/status.js";
 import { CommandError, git } from "../lib.js";
-import {
-  ANY_SPAN,
-  nextFence,
-  parsePlanBlocks,
-  TASK_HEAD,
-  type PlanTaskBlock,
-} from "./plan-blocks.js";
+import { nextFence, parsePlanBlocks, TASK_HEAD, type PlanTaskBlock } from "./plan-blocks.js";
 
 /** Exit code: a report is not in task-block form or carries an invalid field value. */
 export const EXIT_OLD_FORMAT = 22;
@@ -313,7 +307,8 @@ export function reportSection(text: string, heading: string): { body: string; li
   return { body: lines.slice(start + 1, end < 0 ? undefined : end).join("\n"), line: start + 2 };
 }
 
-const REVIEW_SPAN_OR_COMMENT = new RegExp(`${ANY_SPAN.source}|<!--.*?(?:-->|$)`, "g");
+/** A code span as `maskInlineCode` reads it, or an HTML comment; whichever starts first wins. */
+const REVIEW_SPAN_OR_COMMENT = new RegExp(`${MARKDOWN_CODE_SPAN.source}|<!--.*?(?:-->|$)`, "g");
 
 /**
  * Read section evidence outside comments, leaving quoted inline examples intact. Fenced

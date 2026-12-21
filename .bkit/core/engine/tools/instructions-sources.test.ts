@@ -144,6 +144,20 @@ describe("Rules", () => {
     expect(syncRules(synced, reworded)).toBe(synced);
   });
 
+  it("a rule reworded back and forth retires neither its current text nor a duplicate", () => {
+    const original = { bkit: RULES_MD };
+    const reworded = { bkit: RULES_MD.replace("second rule.", "the second rule.") };
+    const back = syncRules(syncRules(STORE_MD, reworded), original);
+    const twoBack = parseRuleEntries(back, "Rules")[1]!;
+    expect(twoBack.text).toBe("**Two:** second rule.");
+    expect(twoBack.retired).toEqual(["**Two:** the second rule."]);
+    const again = syncRules(back, reworded);
+    const twoAgain = parseRuleEntries(again, "Rules")[1]!;
+    expect(twoAgain.text).toBe("**Two:** the second rule.");
+    expect(twoAgain.retired).toEqual(["**Two:** second rule."]);
+    expect(checkRules(again, reworded, yes)).toEqual([]);
+  });
+
   it("a refs section that does not exist fails", () => {
     const missing = (_ref: string, section?: string) => section !== "Project Rules";
     expect(checkRules(STORE_MD, FIXTURE, missing).join("\n")).toMatch(
