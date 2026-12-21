@@ -570,7 +570,7 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("claude-connectors").fires(cwd)).toBe(true);
     write(
       ".claude/settings.json",
-      JSON.stringify({ autoCompactWindow: 300000, disableClaudeAiConnectors: false }),
+      JSON.stringify({ autoCompactWindow: 400000, disableClaudeAiConnectors: false }),
     );
     expect(tip("compaction-window").fires(cwd)).toBe(false);
     expect(tip("claude-connectors").fires(cwd)).toBe(false);

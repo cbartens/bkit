@@ -11,7 +11,7 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
+autoCompactWindow: 400000
 ---
 
 **Role:** Senior release engineer promoting a bkit version dev → main and publishing its npm tag.

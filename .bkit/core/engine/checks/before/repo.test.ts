@@ -279,12 +279,12 @@ describe("detectInvalidAutoCompactWindow", () => {
     expect(finding!.detect).toContain("package.json");
     expect(finding!.detect).toContain("`bkit.autoCompactWindow`");
     expect(finding!.detect).toContain("50000");
-    expect(finding!.detect).toContain("300000");
+    expect(finding!.detect).toContain("400000");
     expect(finding!.action).toContain("package.json");
     expect(finding!.action).toContain("`bkit.autoCompactWindow`");
     expect(finding!.action).toContain("100,000");
     expect(finding!.action).toContain("1,000,000");
-    expect(finding!.action).toContain("300000");
+    expect(finding!.action).toContain("400000");
 
     pkg({ autoCompactWindow: "300k" });
     const stringFinding = detectInvalidAutoCompactWindow(tmpDir);

@@ -17,7 +17,7 @@ tools:
   - mcp__github__search_issues
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
+autoCompactWindow: 400000
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

@@ -13,7 +13,7 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
+autoCompactWindow: 400000
 ---
 
 **Role:** Senior pre-release reviewer auditing a bkit candidate against what it advertises.

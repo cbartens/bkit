@@ -98,7 +98,7 @@ export const CONFIG_DEFAULTS = {
     issueTrackerExplicit: false,
     issueTrackerUnknown: null,
     cloudAgentsExplicit: false,
-    autoCompactWindow: 300000,
+    autoCompactWindow: 400000,
 };
 const nonEmptyString = (v) => typeof v === "string" && v.trim() !== "";
 const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};

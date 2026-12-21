@@ -11,7 +11,7 @@ tools:
   - Edit
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
+autoCompactWindow: 400000
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 

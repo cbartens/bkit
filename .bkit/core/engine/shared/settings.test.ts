@@ -483,12 +483,12 @@ describe("readBkitConfig", () => {
     expect(read([2])).toBe(1);
   });
 
-  it("defaults autoCompactWindow to 300000 and reads valid integers", () => {
+  it("defaults autoCompactWindow to 400000 and reads valid integers", () => {
     expect(AUTO_COMPACT_WINDOW_MIN).toBe(100_000);
     expect(AUTO_COMPACT_WINDOW_MAX).toBe(1_000_000);
-    expect(CONFIG_DEFAULTS.autoCompactWindow).toBe(300000);
-    expect(readBkitConfig(root()).autoCompactWindow).toBe(300000);
-    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).autoCompactWindow).toBe(300000);
+    expect(CONFIG_DEFAULTS.autoCompactWindow).toBe(400000);
+    expect(readBkitConfig(root()).autoCompactWindow).toBe(400000);
+    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).autoCompactWindow).toBe(400000);
     expect(
       readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: 250000 } })))
         .autoCompactWindow,
@@ -510,13 +510,13 @@ describe("readBkitConfig", () => {
     expect(invalidAutoCompactWindow(1_000_000)).toBe(false);
   });
 
-  it("falls back to 300000 on out-of-range or non-integer autoCompactWindow", () => {
+  it("falls back to 400000 on out-of-range or non-integer autoCompactWindow", () => {
     for (const bad of [99_999, 1_000_001, 250_000.5, "300k", "300000", null, true, Number.NaN]) {
       expect(invalidAutoCompactWindow(bad)).toBe(true);
       expect(
         readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: bad } })))
           .autoCompactWindow,
-      ).toBe(300000);
+      ).toBe(400000);
     }
   });
 

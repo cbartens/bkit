@@ -14,6 +14,7 @@ import type { ModuleContext } from "./index";
 import type { WriteSet } from "../write";
 import { resolveNetworkAllowlist } from "../cloud-env";
 import type { PreflightFinding } from "../../checks/before/index";
+import { CONFIG_DEFAULTS } from "../../shared/settings";
 
 describe("enrichClaudeSettingsAllows — recording contract and prune (T8, T15)", () => {
   let dir: string;
@@ -214,7 +215,7 @@ describe("renderClaudeAgentsCommands & applyClaudeAutoCompactWindow", () => {
     }
   });
 
-  it("applyClaudeAutoCompactWindow produces default 300000 frontmatter byte-identical to prior layout", () => {
+  it("applyClaudeAutoCompactWindow produces default 400000 frontmatter byte-identical to prior layout", () => {
     const windowFree = [
       "---",
       "name: bkit-sample",
@@ -240,14 +241,16 @@ describe("renderClaudeAgentsCommands & applyClaudeAutoCompactWindow", () => {
       "  - Read",
       "permissionMode: acceptEdits",
       "maxTurns: 200",
-      "autoCompactWindow: 300000",
+      "autoCompactWindow: 400000",
       "---",
       "",
       "**Role:** Sample.",
       "",
     ].join("\n");
 
-    expect(applyClaudeAutoCompactWindow(windowFree, 300000)).toBe(priorLayout);
+    expect(applyClaudeAutoCompactWindow(windowFree, CONFIG_DEFAULTS.autoCompactWindow)).toBe(
+      priorLayout,
+    );
   });
 
   it("isAutoCompactWindowOnlyDiff returns true only for single-line autoCompactWindow changes", () => {

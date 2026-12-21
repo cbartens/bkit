@@ -201,7 +201,7 @@ export interface BkitConfig {
   issueTrackerUnknown: string | null;
   /** `bkit.cloud.agent` is set, so `none` is a choice; absent or `""` (what install seeds) = undecided. */
   cloudAgentsExplicit: boolean;
-  /** Compaction window in tokens (`bkit.autoCompactWindow`); integer 100,000-1,000,000, default 300000. */
+  /** Compaction window in tokens (`bkit.autoCompactWindow`); integer 100,000-1,000,000, default 400000. */
   autoCompactWindow: number;
 }
 
@@ -267,7 +267,7 @@ export const CONFIG_DEFAULTS: Readonly<BkitConfig> = {
   issueTrackerExplicit: false,
   issueTrackerUnknown: null,
   cloudAgentsExplicit: false,
-  autoCompactWindow: 300000,
+  autoCompactWindow: 400000,
 };
 
 const nonEmptyString = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
