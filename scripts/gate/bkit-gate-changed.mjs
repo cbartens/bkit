@@ -49,15 +49,17 @@ export const VITEST_CONFIG_FILES = new Set([
 const CEILING_PATHS = [
   ".bkit/core/workflows",
   ".bkit/core/prompts",
+  ".bkit/core/.agents/rules.md",
   "scripts/gate/bkit-text-ceiling.json",
 ];
 
 const touchesCeiling = (f) =>
   f.startsWith(".bkit/core/workflows/") ||
   f.startsWith(".bkit/core/prompts/") ||
+  f === ".bkit/core/.agents/rules.md" ||
   f === "scripts/gate/bkit-text-ceiling.json";
 
-/** True when any tracked workflow, prompt or ceiling-record file under `root` is deleted against HEAD. */
+/** True when any tracked workflow, prompt, rules-master or ceiling-record file under `root` is deleted against HEAD. */
 function hasDeletedCeilingPath(root) {
   const env = { ...process.env };
   delete env.GIT_DIR;
@@ -104,8 +106,8 @@ function readProseGlobs(root) {
 
 /**
  * Stage plan for a list of repo-relative changed paths under `root`.
- * Reads `git -C <root> diff --name-only --diff-filter=D HEAD` for deleted workflow, prompt or
- * ceiling-record files, reads `scripts["bkit:lint:prose"]` globs from `package.json`, and checks
+ * Reads `git -C <root> diff --name-only --diff-filter=D HEAD` for deleted workflow, prompt,
+ * rules-master or ceiling-record files, reads `scripts["bkit:lint:prose"]` globs from `package.json`, and checks
  * whether `CEILING_TEST` exists under `root`.
  */
 export function planChanged(files, root = ROOT) {

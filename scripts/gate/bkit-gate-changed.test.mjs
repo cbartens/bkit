@@ -101,6 +101,18 @@ test("a changed workflow or prompt file runs the text ceiling test", () => {
   }
 });
 
+test("a changed or deleted rules master runs the text ceiling test", (t) => {
+  assert.equal(planChanged([".bkit/core/.agents/rules.md"], root).touchesCeiling, true);
+  assert.equal(planChanged([".bkit/core/.agents/docs.md"], root).touchesCeiling, false);
+  const repo = gitRepo(t, {
+    ".bkit/core/.agents/rules.md": "hello\n",
+    ".bkit/core/engine/audits/repo/agent-text-ceiling.test.ts": "// test\n",
+    ".bkit/prompts.md": "# Prompts\n",
+  });
+  rmSync(join(repo, ".bkit/core/.agents/rules.md"));
+  assert.equal(planChanged([".bkit/prompts.md"], repo).touchesCeiling, true);
+});
+
 function gitRepo(t, files) {
   mkdirSync(join(root, "tmp"), { recursive: true });
   const dir = mkdtempSync(join(root, "tmp", "gate-changed-git-"));

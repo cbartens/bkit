@@ -1,8 +1,8 @@
 // audits/repo/agent-text-ceiling.test.ts — #1028 — repo-only word ceiling for the text agents read.
 //
 // Runs scripts/gate/bkit-text-ceiling.mjs as a real process against fixture folders under
-// os.tmpdir(). The record holds one ceiling per folder: { workflows: { ceiling, reason },
-// prompts: { ceiling, reason } }.
+// os.tmpdir(). The record holds one ceiling per counted source: { prompts: { ceiling, reason },
+// rules: { ceiling, reason }, workflows: { ceiling, reason } }.
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -26,10 +26,14 @@ interface Fixture {
   record: string;
 }
 
+const RULES_FILE = ".bkit/core/.agents/rules.md";
+/** Words in the fixture's rules file, and its ceiling unless a test names another. */
+const RULES_WORDS = 7;
+
 function makeFixture(
   workflowFiles: Record<string, number>,
   promptFiles: Record<string, number>,
-  ceilings?: { workflows: number; prompts: number },
+  ceilings?: { workflows: number; prompts: number; rules?: number },
 ): Fixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-text-ceiling-"));
   made.push(root);
@@ -41,6 +45,8 @@ function makeFixture(
     fs.writeFileSync(path.join(wf, name), words(n));
   for (const [name, n] of Object.entries(promptFiles))
     fs.writeFileSync(path.join(pr, name), words(n));
+  fs.mkdirSync(path.dirname(path.join(root, RULES_FILE)), { recursive: true });
+  fs.writeFileSync(path.join(root, RULES_FILE), words(RULES_WORDS));
   const sum = (o: Record<string, number>): number => Object.values(o).reduce((a, b) => a + b, 0);
   const c = ceilings ?? { workflows: sum(workflowFiles), prompts: sum(promptFiles) };
   const record = path.join(root, "scripts/gate/bkit-text-ceiling.json");
@@ -50,6 +56,7 @@ function makeFixture(
     JSON.stringify(
       {
         prompts: { ceiling: c.prompts, reason: "prompts reason" },
+        rules: { ceiling: c.rules ?? RULES_WORDS, reason: "rules reason" },
         workflows: { ceiling: c.workflows, reason: "workflows reason" },
       },
       null,
@@ -57,6 +64,13 @@ function makeFixture(
     ) + "\n",
   );
   return { root, record };
+}
+
+/** Rewrites the fixture's record without a `rules` entry: the shape written before rules.md was counted. */
+function dropRulesEntry(fx: Fixture): void {
+  const rec = JSON.parse(fs.readFileSync(fx.record, "utf-8"));
+  delete rec.rules;
+  fs.writeFileSync(fx.record, JSON.stringify(rec, null, 2) + "\n");
 }
 
 /** process.env without the git variables a hook can leak, so git only sees the fixture repo. */
@@ -164,6 +178,7 @@ async function callUpdate(opts: UpdateOptions): Promise<void> {
 function readRecord(fx: Fixture): {
   workflows: { ceiling: number; reason: string };
   prompts: { ceiling: number; reason: string };
+  rules: { ceiling: number; reason: string };
 } {
   return JSON.parse(fs.readFileSync(fx.record, "utf-8"));
 }
@@ -538,8 +553,8 @@ describe("bkit-text-ceiling lower on the staged text", () => {
     const fx = makeFixture({ "a.md": 10 }, { "p1.md": 5 });
     const git = gitIn(fx);
     expect(git("init", "-q", "-b", "main").status).toBe(0);
-    expect(git("add", "--", ".bkit/core/workflows", RECORD).status).toBe(0);
-    expect(git("commit", "-q", "-m", "workflows only").status).toBe(0);
+    expect(git("add", "--", ".bkit/core/workflows", RULES_FILE, RECORD).status).toBe(0);
+    expect(git("commit", "-q", "-m", "workflows and rules only").status).toBe(0);
     const before = fs.readFileSync(fx.record);
     const r = run(["lower"], fx);
     expect(r.status).toBe(1);
@@ -1018,12 +1033,135 @@ function scratchDir(): string {
   return dir;
 }
 
+describe("bkit-text-ceiling on the rules file", () => {
+  it("check fails above the rules ceiling and names the rules file", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    fs.writeFileSync(path.join(fx.root, RULES_FILE), words(RULES_WORDS + 4));
+    const r = run(["check"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(
+      /^rules: 11 words is above the ceiling of 7, over the ceiling by 4 words/m,
+    );
+    expect(r.out).toContain(RULES_FILE);
+    expect(r.out).toContain("pnpm bkit:text:ceiling update --reason");
+  });
+
+  it("check passes at the rules ceiling and reports the rules total", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    const r = run(["check"], fx);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("rules 7");
+  });
+
+  it("check fails and lower refuses when the rules file is missing, naming it", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    fs.rmSync(path.join(fx.root, RULES_FILE));
+    const before = fs.readFileSync(fx.record, "utf-8");
+    for (const args of [["check"], ["lower"]]) {
+      const r = run(args, fx);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain(RULES_FILE);
+      expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+    }
+  });
+
+  it("check fails on a record without a rules ceiling, and update adds one at the current total", async () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    dropRulesEntry(fx);
+    const c = run(["check"], fx);
+    expect(c.status).toBe(1);
+    expect(c.out).toContain("rules: no ceiling");
+    const shown: string[] = [];
+    await callUpdate({
+      root: fx.root,
+      record: fx.record,
+      reason: "count rules.md",
+      confirm: (...a) => {
+        shown.push(JSON.stringify(a));
+        return true;
+      },
+    });
+    const preview = shown.join("\n");
+    expect(preview).toContain("rules:     ceiling none -> new ->  7");
+    const at = (row: string) => preview.indexOf(`${row}:`);
+    expect(at("rules")).toBeLessThan(at("prompts"));
+    expect(at("prompts")).toBeLessThan(at("workflows"));
+    const rec = readRecord(fx);
+    expect(Object.keys(rec)).toEqual(["rules", "prompts", "workflows"]);
+    expect(rec.rules).toEqual({ ceiling: RULES_WORDS, reason: "count rules.md" });
+    expect(rec.prompts).toEqual({ ceiling: 5, reason: "prompts reason" });
+    expect(run(["check"], fx).status).toBe(0);
+  });
+
+  it("lower counts a staged edit to the rules file", () => {
+    const { fx, git } = repoFixture();
+    fs.writeFileSync(path.join(fx.root, RULES_FILE), words(4));
+    expect(git("add", "--", RULES_FILE).status).toBe(0);
+    const r = run(["lower"], fx);
+    expect(r.status, r.out).toBe(0);
+    expect(readRecord(fx).rules).toEqual({ ceiling: 4, reason: "rules reason" });
+  });
+
+  it.each(["merge", "rebase"] as const)(
+    "lower settles a %s between a record without a rules ceiling and one with it",
+    async (mode) => {
+      const fx = makeFixture({ "a.md": 10 }, { "p1.md": 5, "p2.md": 5 });
+      dropRulesEntry(fx);
+      const git = gitIn(fx);
+      expect(git("init", "-q", "-b", "main").status).toBe(0);
+      expect(git("add", "-A").status).toBe(0);
+      expect(git("commit", "-q", "-m", "baseline without a rules ceiling").status).toBe(0);
+      expect(git("branch", "old").status).toBe(0);
+      // main: rules gains its ceiling and p1 shrinks; old: p2 shrinks under the old record shape.
+      fs.writeFileSync(promptFile(fx, "p1.md"), words(3));
+      fs.writeFileSync(
+        fx.record,
+        JSON.stringify(
+          {
+            prompts: { ceiling: 8, reason: "prompts reason" },
+            rules: { ceiling: RULES_WORDS, reason: "count rules.md" },
+            workflows: { ceiling: 10, reason: "workflows reason" },
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      expect(git("commit", "-q", "-am", "count rules").status).toBe(0);
+      expect(git("checkout", "-q", "old").status).toBe(0);
+      fs.writeFileSync(promptFile(fx, "p2.md"), words(4));
+      fs.writeFileSync(
+        fx.record,
+        JSON.stringify(
+          {
+            prompts: { ceiling: 9, reason: "prompts reason" },
+            workflows: { ceiling: 10, reason: "workflows reason" },
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      expect(git("commit", "-q", "-am", "old shrink").status).toBe(0);
+      const op =
+        mode === "merge" ? git("merge", "-q", "--no-edit", "main") : git("rebase", "-q", "main");
+      expect(op.status).not.toBe(0);
+      expect(git("diff", "--name-only", "--diff-filter=U").out.trim()).toBe(RECORD);
+      const r = run(["lower"], fx);
+      expect(r.status, r.out).toBe(0);
+      const rec = readRecord(fx);
+      expect(rec.rules).toEqual({ ceiling: RULES_WORDS, reason: "count rules.md" });
+      expect(rec.prompts.ceiling).toBe(7);
+      expect(rec.workflows.ceiling).toBe(10);
+    },
+  );
+});
+
 describe("bkit-text-ceiling on the real repo", () => {
-  it("bkit's own workflow and prompt folders sit exactly at the committed ceilings", () => {
+  it("bkit's own workflow, prompt and rules text sits exactly at the committed ceilings", () => {
     const r = spawnSync("node", [SCRIPT, "check"], { encoding: "utf-8", cwd: path.resolve(".") });
     const out = `${r.stdout}${r.stderr}`;
     expect(out).not.toContain("update --reason");
     expect(out).not.toMatch(/^prompts: \d+ words is above the ceiling/m);
+    expect(out).not.toMatch(/^rules: \d+ words is above the ceiling/m);
     expect(out).not.toMatch(/^workflows: \d+ words is above the ceiling/m);
     expect(r.status, out).toBe(0);
     expect(r.stdout).toContain("[bkit:text:ceiling] ok");

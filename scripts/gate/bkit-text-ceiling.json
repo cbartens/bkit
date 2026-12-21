@@ -1,4 +1,8 @@
 {
+  "rules": {
+    "ceiling": 5591,
+    "reason": "count rules.md (.bkit/core/.agents/rules.md) under the word ceiling"
+  },
   "prompts": {
     "ceiling": 86042,
     "reason": "#1238 plan and design reviews on shared findings engine"
