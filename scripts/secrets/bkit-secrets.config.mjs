@@ -52,8 +52,7 @@ export default {
   //   "eas:secret"                                             per-store option (EAS visibility)
   // Preview-only value: leave it out of the production env file; production stores then delete it.
   secrets: {
-    // Read by claude.yml and the bkit-cloud.yml claude job; the env key carries the BKIT_ prefix.
-    ANTHROPIC_API_KEY: { to: "github", from: "BKIT_ANTHROPIC_API_KEY" },
+    BKIT_ANTHROPIC_API_KEY: "github",
     // Write token (fine-grained one owner / classic across owners): self-hosted Renovate's platform auth (opens PRs, pushes renovate/* branches).
     BKIT_GH_TOKEN: "github",
   },

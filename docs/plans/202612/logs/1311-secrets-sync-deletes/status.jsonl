@@ -1,0 +1,25 @@
+{"type":"workflow-started","workflow":"debug","at":"2026-12-21T12:01:49Z","parentSha":"2e781011cb3576d868049aeea90ece36a054d8a4","progress":"4bdc05f19671c6f9b56486a63971e9de2683966147540691892dd0d0cb3ee1dc","limits":{"debug.fix":{"ask":false,"max":2},"debug.soak":{"ask":false,"max":2},"debug.escalate":{"ask":true,"maxEscalate":2}}}
+{"type":"session","workflow":"debug","at":"2026-12-21T12:01:49Z","platform":"codex","session":"fp:f4cd54e840c1"}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:01:55Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:01:55Z","noun":"status","verb":"route","flags":["file","workflow","prompt-file"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:02Z","noun":"runs","verb":"locate","flags":["prompt-file","issue-text-file","branch","repo","file","selection-out"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:09Z","noun":"status","verb":"meta","flags":["file","workflow","ci-selection-file"]}
+{"type":"workflow-meta","workflow":"debug","at":"2026-12-21T12:02:09Z","ciSelection":{"mode":"local","reason":"automatic-no-red"},"ciGeneration":1}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:09Z","noun":"status","verb":"route","flags":["file","workflow","prompt-file"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:10Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"debug","at":"2026-12-21T12:02:10Z","runtime":"LOCAL","runtimeWorktrees":true,"runtimeDevPushes":true,"runtimeGithubCli":true,"runtimeGithubCliExit":0,"runtimeGithubCliErr":"","baseSha":""}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:11Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:11Z","noun":"steps","verb":"done","flags":["file","workflow","step","commit"]}
+{"type":"step-done","workflow":"debug","step":"debug-start-workflow","status":"DONE","at":"2026-12-21T12:02:11Z","parentSha":"2e781011cb3576d868049aeea90ece36a054d8a4","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:11Z","noun":"status","verb":"meta","flags":["file","workflow","debug-attempt","debug-mode","push-mode"]}
+{"type":"workflow-meta","workflow":"debug","at":"2026-12-21T12:02:11Z","debugMode":"NORMAL","pushMode":"LOCAL","debugAttempt":1}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:15Z","noun":"steps","verb":"finish","flags":["file","workflow","step","required-derived-artifact","field","message","number","post","title","tree"]}
+{"type":"engine-action","action":"comment","key":"debug/1/debug-worktree-setup/-/-/comment","hash":"1c7b38bf66806092313f7064bc7441c3efcb3bd7a58559224e4ef2fe4812d4ce","ref":"https://github.com/cbartens/bkit/issues/1311#issuecomment-7911339238","at":"2026-12-21T12:02:16Z"}
+{"type":"step-done","workflow":"debug","step":"debug-worktree-setup","status":"DONE","at":"2026-12-21T12:02:16Z","parentSha":"2e781011cb3576d868049aeea90ece36a054d8a4","artifacts":["docs/plans/202612/logs/1311-secrets-sync-deletes/debug-input-1.md"],"debugMode":"NORMAL","pushMode":"LOCAL"}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:27Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:02:27Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:06:42Z","noun":"workflows","verb":"fail","flags":["post","issue","workflow","fid","month","token","label","step-number","step-title","sub-step","error-file","session-dir"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:07:51Z","noun":"counters","verb":"escalate","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"debug","at":"2026-12-21T12:11:54Z","noun":"workflows","verb":"fail","flags":["post","issue","workflow","fid","month","token","label","step-number","step-title","sub-step","error-file","session-dir","escalate-declined"]}
+{"type":"workflow-failed","workflow":"debug","at":"2026-12-21T12:11:54Z","parentSha":"f38a4c376d4230ceb23bac2576ad17a774eac1d9","cause":"ci-failed","stepNumber":"3","stepTitle":"Run Tests","subStep":"1","lastStep":"debug-worktree-setup"}
+{"type":"engine-action","action":"comment","key":"debug/1/failure/3/1/comment","hash":"b8dffc9fa909394be41e53f4b287b2b22fc923acd6985fa6554f8b02c23b481f","ref":"https://github.com/cbartens/bkit/issues/1311#issuecomment-7911608034","at":"2026-12-21T12:13:02Z"}

@@ -169,7 +169,7 @@ App / stack credentials do not belong here — runtime keys and `/bkit-debug` ob
 | `BKIT_GH_TOKEN` | Local tooling env, configured host or repository Actions secret | GitHub MCP, engine tracker adapter and self-hosted Renovate. | Renew the PAT at GitHub before its expiry (project maximum 30 days). Update the local, host and Actions copies. On a Mac, copy the new token and run `scripts/secrets/bkit-rotate-gh-token.sh`: it updates every sibling checkout's `.bkit/.env`, the launchd env file and each Actions copy, and reports any checkout it left unsynced. Host copies stay manual. |
 | `BKIT_LINEAR_API_KEY` | Local tooling env or selected cloud host / Actions secret | Linear tracker adapter, MCP, importer and selected agent. | Replace at Linear and update enabled stores. |
 | `BKIT_JIRA_API_KEY` | Local tooling env or selected cloud host / Actions secret | Jira adapter, Rovo MCP and selected agent. | Replace the Atlassian MCP V2 scoped token and update enabled stores. |
-| `BKIT_ANTHROPIC_API_KEY` | Local tooling env or Actions secret | Cloud router credential checks and Claude job when using API-key authentication. | Replace at Anthropic and update enabled stores. |
+| `BKIT_ANTHROPIC_API_KEY` | Local tooling env and repository Actions secret under the same name | Cloud router credential checks and Claude job when using API-key authentication. | Replace at Anthropic and update enabled stores. |
 | `BKIT_OPENAI_API_KEY` | Local tooling env or Actions secret | Router credential checks and Codex job. Excluded from generated cloud dashboard blocks. | Replace at OpenAI and update enabled stores. |
 | `BKIT_CURSOR_API_KEY` | Local tooling env or configured host | Cursor cloud tooling and the optional Cursor sync adapter. | Replace at Cursor and update enabled stores. |
 | `BKIT_OPENCODE_API_KEY` | Local tooling env or Actions secret | OpenCode Zen / Go provider and router credential checks. | Replace at OpenCode and update enabled stores. |
@@ -179,7 +179,7 @@ App / stack credentials do not belong here — runtime keys and `/bkit-debug` ob
 | `GITHUB_TOKEN` | GitHub Actions runtime | Only the current job, with its declared permissions. Also exposed as `github.token`. | GitHub issues a token for each job. |
 | `GH_TOKEN` | Process environment | `gh` receives the selected tracker PAT locally or the GitHub job token in Actions. | Follows the source token. |
 | `GH_PROJECT_TOKEN` | Operator environment | Optional override for the maintainer's Linear importer. Otherwise the importer reads the stored `gh` login. | Replace the GitHub credential or renew its CLI login. |
-| `ANTHROPIC_API_KEY` | The GitHub store mapping in `scripts/secrets/bkit-secrets.config.mjs` | Sync derives it from the prefixed local key. The current router expects the prefixed Actions name. | Follows the source Anthropic key. Resolve the mapping in § Open questions. |
+| `ANTHROPIC_API_KEY` | Claude job environment | The Claude step receives the `BKIT_ANTHROPIC_API_KEY` Actions secret under this name. | Follows `BKIT_ANTHROPIC_API_KEY`. |
 | `CURSOR_API_KEY` | Operator environment or env file | Optional Cursor sync adapter. It also accepts the prefixed key. | Replace at Cursor. |
 | `VERCEL_TOKEN` | Operator environment, app env file or stored Vercel CLI login | Optional Vercel sync adapter when that store is enabled. | Replace at Vercel or renew the CLI login. |
 | `SUPABASE_ACCESS_TOKEN` | Operator environment or app env file | Optional Supabase sync adapter when that store is enabled. | Replace at Supabase. |
@@ -314,6 +314,6 @@ Not applicable, because bkit has no database.
 
 ## Open questions
 
-- Which router secrets should this repository provision and protect during sync? The owner can reconcile the selected cloud jobs with `scripts/secrets/bkit-secrets.config.mjs`. Its only mapped GitHub names are `BKIT_GH_TOKEN` and `ANTHROPIC_API_KEY`. Sync can remove unlisted, unprotected secrets.
+- Which other router secrets should this repository provision or protect during sync? `scripts/secrets/bkit-secrets.config.mjs` maps only `BKIT_GH_TOKEN` and `BKIT_ANTHROPIC_API_KEY` to GitHub.
 - Which published release lines currently receive fixes? The maintainer's disclosure policy in `.github/SECURITY.md` names 5.x, while `package.json` names 6.2.0.
 - What rotation interval applies to each optional provider key, and what retention period applies to the private outbox and harvest? The provider account and checkout owners control these settings.
