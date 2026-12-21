@@ -981,7 +981,6 @@ export function activeCheckRows(
 export interface StaleEvidenceResult {
   staleIds: Set<string>;
   staleFiles: string[];
-  diffFailed: boolean;
 }
 
 const HEX_SHA_RE = /^[0-9a-f]{4,64}$/i;
@@ -1004,8 +1003,7 @@ export function checkStaleEvidence(
 ): StaleEvidenceResult {
   const staleIds = new Set<string>();
   const staleFilesSet = new Set<string>();
-  let diffFailed = false;
-  if (checks.length === 0) return { staleIds, staleFiles: [], diffFailed };
+  if (checks.length === 0) return { staleIds, staleFiles: [] };
 
   const root = checkoutRoot(cwd);
 
@@ -1023,13 +1021,12 @@ export function checkStaleEvidence(
 
   for (const c of checks) {
     if (!isHexSha(c.sha)) {
-      diffFailed = true;
       const label = typeof c.sha === "string" && c.sha !== "" ? c.sha : "missing";
       warn?.(
         `[bkit-review] stale-evidence git diff failed for ${label}: treating all checked findings as stale`,
       );
       for (const row of checks) staleIds.add(row.id);
-      return { staleIds, staleFiles: allEvidenceFiles(), diffFailed };
+      return { staleIds, staleFiles: allEvidenceFiles() };
     }
   }
 
@@ -1046,12 +1043,11 @@ export function checkStaleEvidence(
       },
     );
     if (res.status !== 0 || res.error) {
-      diffFailed = true;
       warn?.(
         `[bkit-review] stale-evidence git diff failed for ${sha}: treating all checked findings as stale`,
       );
       for (const c of checks) staleIds.add(c.id);
-      return { staleIds, staleFiles: allEvidenceFiles(), diffFailed };
+      return { staleIds, staleFiles: allEvidenceFiles() };
     }
     const files = new Set(
       (res.stdout ?? "")
@@ -1076,7 +1072,7 @@ export function checkStaleEvidence(
       }
     }
   }
-  return { staleIds, staleFiles: [...staleFilesSet].sort(), diffFailed };
+  return { staleIds, staleFiles: [...staleFilesSet].sort() };
 }
 
 /**
@@ -1122,7 +1118,6 @@ export function evaluateStaleRejectedChecks(opts: {
   return {
     staleIds: new Set<string>([...currentStale.staleIds, ...priorStale.staleIds]),
     staleFiles: [...new Set([...currentStale.staleFiles, ...priorStale.staleFiles])].sort(),
-    diffFailed: currentStale.diffFailed || priorStale.diffFailed,
   };
 }
 

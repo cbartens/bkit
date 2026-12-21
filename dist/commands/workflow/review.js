@@ -4,11 +4,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { clampLogPath } from "../../ledgers/clamp-log.js";
 import { appendLine, parseStatusLines, statusTimestamp, } from "../../ledgers/status.js";
-import { CommandError, EXIT } from "../lib.js";
+import { CommandError, EXIT, git } from "../lib.js";
 import { oneLine } from "../../shared/text.js";
 import { appendRecord, DIFF_GUARD, PARTIAL_MARK, rawDirFor, tryWriteDiffArtifact, } from "./context.js";
 import { resolveAcceptedFindings } from "./challenge.js";
-import { defaultRange } from "./feature-base.js";
+import { defaultRange, featureBase } from "./feature-base.js";
 import { FID_PATTERNS } from "./fids.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
 import { REVIEW_SEVERITY_ORDER, activeCheckRows, activeRunRows, checkoutRoot, checkStaleEvidence, deriveFindingStatuses, evaluateStaleRejectedChecks, isHexSha, mapPlanTasksByFindingKey, normalizeEvidenceFile, snapshotFindings, } from "./review-findings.js";
@@ -151,6 +151,33 @@ function refResolves(cwd, ref) {
         encoding: "utf-8",
     });
     return res.status === 0;
+}
+/**
+ * The files the branch's own commits changed since `base`, repository-root relative: its
+ * non-merge commits on the first-parent chain, plus each file a merge commit on that chain
+ * left different from git's automatic merge (a hand-resolved conflict). Files a merge only
+ * brought in are not listed. Null when git fails.
+ */
+function ownChangedFiles(cwd, base) {
+    const out = git(cwd, [
+        "-c",
+        "core.quotepath=false",
+        "log",
+        "--first-parent",
+        "--diff-merges=remerge",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        "--format=",
+        `${base}..HEAD`,
+    ]);
+    if (out === null)
+        return null;
+    const files = out
+        .split("\0")
+        .map((f) => f.replace(/^\n+/, ""))
+        .filter(Boolean);
+    return [...new Set(files)].sort();
 }
 function sameFiles(a, b) {
     if (a.length !== b.length)
@@ -475,18 +502,30 @@ export const reviewCommand = {
                                 ? r1Row.commit
                                 : "";
                         let range;
-                        if (commitResolves(ctx.cwd, baseSha)) {
-                            range = `${baseSha}..HEAD`;
+                        let widenedBase;
+                        // Round 2+ reads the files the branch's own commits changed since round 1, each
+                        // diffed against the feature base, so a dev merge between rounds adds nothing.
+                        // Widened stale-evidence files diff that base against the working tree.
+                        const ownFiles = commitResolves(ctx.cwd, baseSha)
+                            ? ownChangedFiles(ctx.cwd, baseSha)
+                            : undefined;
+                        if (ownFiles !== undefined && ownFiles !== null) {
+                            const feature = featureBase(ctx.cwd, ctx.log);
+                            widenedBase = refResolves(ctx.cwd, feature) ? feature : baseSha;
+                            range = `${widenedBase}..HEAD`;
                         }
                         else {
                             fallbackWholeDiff = true;
-                            ctx.log(`round-${targetRound} base commit "${baseSha || "missing"}" unresolved; falling back to whole-run diff`);
+                            ctx.log(ownFiles === null
+                                ? `round-${targetRound} files changed since base commit "${baseSha}" unreadable; falling back to whole-run diff`
+                                : `round-${targetRound} base commit "${baseSha || "missing"}" unresolved; falling back to whole-run diff`);
                             try {
                                 const fallback = defaultRange(ctx.cwd);
                                 if (!refResolves(ctx.cwd, fallback.base)) {
                                     throw new Error(`fallback base "${fallback.base}" does not resolve`);
                                 }
                                 range = fallback.range;
+                                widenedBase = range;
                             }
                             catch (err) {
                                 const detail = err instanceof Error ? err.message : String(err);
@@ -494,7 +533,7 @@ export const reviewCommand = {
                             }
                         }
                         fs.mkdirSync(path.dirname(artifactAbs), { recursive: true });
-                        const written = tryWriteDiffArtifact(ctx.cwd, artifactAbs, artifactArg, range, undefined, { rawDir: rawDirFor(ctx.cwd, fid) });
+                        const written = tryWriteDiffArtifact(ctx.cwd, artifactAbs, artifactArg, range, undefined, { rawDir: rawDirFor(ctx.cwd, fid) }, ownFiles ?? undefined);
                         if (!written.ok) {
                             if (fs.existsSync(artifactAbs))
                                 fs.rmSync(artifactAbs, { force: true });
@@ -511,24 +550,10 @@ export const reviewCommand = {
                         }
                         let widenedRemaining = DIFF_GUARD.totalLines;
                         let widenedTruncated = false;
-                        const widenedPrimary = fallbackWholeDiff ? range : baseSha;
-                        let widenedFallback;
-                        if (fallbackWholeDiff) {
-                            widenedFallback = "HEAD";
-                        }
-                        else if (stale.diffFailed) {
-                            try {
-                                const fb = defaultRange(ctx.cwd);
-                                if (refResolves(ctx.cwd, fb.base))
-                                    widenedFallback = fb.range;
-                            }
-                            catch {
-                                widenedFallback = undefined;
-                            }
-                        }
+                        const widenedFallback = fallbackWholeDiff ? "HEAD" : undefined;
                         for (const file of stale.staleFiles) {
                             const budget = Math.min(DIFF_GUARD.perFileLines, widenedRemaining);
-                            const w = readWidenedDiff(ctx.cwd, widenedPrimary, file, budget, widenedFallback);
+                            const w = readWidenedDiff(ctx.cwd, widenedBase, file, budget, widenedFallback);
                             widenedRemaining = Math.max(0, widenedRemaining - w.linesUsed);
                             if (w.truncated)
                                 widenedTruncated = true;

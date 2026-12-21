@@ -890,19 +890,32 @@ function gitBytes(cwd: string, args: string[]): Buffer {
   return res.status === 0 ? (res.stdout ?? Buffer.alloc(0)) : Buffer.alloc(0);
 }
 
-const excludeSpec = (): string[] => ["--", ".", ...DIFF_EXCLUDES.map((e) => `:(exclude)${e}`)];
+/** The pathspec: the whole tree, or only `paths` (repository-root relative, taken literally), less the excludes. */
+const excludeSpec = (paths?: readonly string[]): string[] => [
+  "--",
+  ...(paths === undefined ? ["."] : paths.map((p) => `:(top,literal)${p}`)),
+  ...DIFF_EXCLUDES.map((e) => `:(exclude)${e}`),
+];
 
-/** Per-file `--numstat` rows over the range and excludes; a binary file counts with no lines. */
+/**
+ * Per-file `--numstat` rows over the range and excludes; a binary file counts with no lines.
+ * `paths` limits the rows to those files; an empty list yields no rows.
+ */
 export function diffNumstat(
   cwd: string,
   range: string,
+  paths?: readonly string[],
 ): { files: { path: string; lines: number }[]; stat: DiffStat } {
   const files: { path: string; lines: number }[] = [];
   let linesAdded = 0;
   let linesDeleted = 0;
-  const rows = gitBytes(cwd, ["diff", "--numstat", "--no-renames", range, ...excludeSpec()])
-    .toString("utf-8")
-    .split("\n");
+  const rows = (
+    paths?.length === 0
+      ? ""
+      : gitBytes(cwd, ["diff", "--numstat", "--no-renames", range, ...excludeSpec(paths)]).toString(
+          "utf-8",
+        )
+  ).split("\n");
   for (const row of rows) {
     if (row === "") continue;
     const [a, d, ...rest] = row.split("\t");
@@ -938,7 +951,10 @@ export function tryWriteDiffArtifact(
   }
 }
 
-/** Write the range's diff to `out`: whole under the guard, else a per-file budget; the record says which. */
+/**
+ * Write the range's diff to `out`: whole under the guard, else a per-file budget; the record says which.
+ * `paths` limits the diff to those files (repository-root relative); an empty list is an empty diff.
+ */
 export function writeDiffArtifact(
   cwd: string,
   out: string,
@@ -946,24 +962,27 @@ export function writeDiffArtifact(
   range: string,
   guard: DiffGuard = DIFF_GUARD,
   keep: Provenance = { rawDir: null },
+  paths?: readonly string[],
 ): DiffArtifact {
   const fetchedAt = utcNow();
-  const { files, stat } = diffNumstat(cwd, range);
-  const full = gitBytes(cwd, ["diff", range, ...excludeSpec()]);
+  const { files, stat } = diffNumstat(cwd, range, paths);
+  const full =
+    paths?.length === 0 ? Buffer.alloc(0) : gitBytes(cwd, ["diff", range, ...excludeSpec(paths)]);
   const diffLines = records(full).length;
+  const scope = paths === undefined ? "" : ` to the ${paths.length} listed files`;
   let content: Buffer;
   let partial = false;
   let ceilingHit = false;
   const omitted: string[] = [];
   if (diffLines === 0) {
-    content = lineOf(`No changes in ${range} outside ${DIFF_EXCLUDES.join(", ")}.`);
+    content = lineOf(`No changes in ${range}${scope} outside ${DIFF_EXCLUDES.join(", ")}.`);
   } else if (diffLines <= guard.fullLines) {
     content = full;
   } else {
     partial = true;
     const ranked = [...files].sort((a, b) => b.lines - a.lines || a.path.localeCompare(b.path));
     const shown = ranked.slice(0, guard.topFiles);
-    const stat0 = gitBytes(cwd, ["diff", "--stat", range, ...excludeSpec()]);
+    const stat0 = gitBytes(cwd, ["diff", "--stat", range, ...excludeSpec(paths)]);
     // Header, omitted-files line, a blank, --stat and a blank count toward the total.
     const room0 = guard.totalLines - (4 + records(stat0).length);
     const body: Buffer[] = [];
@@ -1022,7 +1041,7 @@ export function writeDiffArtifact(
     lineCapped: 0,
     ceilingHit,
     raw: raw === null ? null : outboxRel(cwd, raw),
-    source: `git diff ${range} -- . ${DIFF_EXCLUDES.map((e) => `':(exclude)${e}'`).join(" ")}`,
+    source: `git diff ${range} -- ${paths === undefined ? "." : `<${paths.length} listed files>`} ${DIFF_EXCLUDES.map((e) => `':(exclude)${e}'`).join(" ")}`,
     fetchedAt,
   };
   return { range, stat, diffLines, partial, omitted, record };

@@ -824,7 +824,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
     });
 
     const stale = checkStaleEvidence([checkA, checkB], dir);
-    expect(stale.diffFailed).toBe(false);
     expect(stale.staleIds.has("C1-1")).toBe(true);
     expect(stale.staleIds.has("C1-2")).toBe(false);
     expect(stale.staleFiles).toEqual(["src/a.ts"]);
@@ -839,7 +838,7 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       dir,
       (m) => warnings.push(m),
     );
-    expect(failed.diffFailed).toBe(true);
+    expect(failed.staleFiles).toEqual(["src/a.ts", "src/b.ts"]);
     expect(failed.staleIds.has("C1-1")).toBe(true);
     expect(failed.staleIds.has("C1-2")).toBe(true);
     expect(warnings.some((w) => w.includes("[bkit-review]"))).toBe(true);
@@ -1098,7 +1097,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       dir,
       (m) => failWarnings.push(m),
     );
-    expect(failRes.diffFailed).toBe(true);
     expect(failRes.staleIds.has("C1-2")).toBe(true);
     expect(failRes.staleFiles).toEqual(["src/a.ts", "src/b.ts"]);
     expect(failWarnings.some((w) => w.includes("[bkit-review]"))).toBe(true);
@@ -1117,7 +1115,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       ],
       dir,
     );
-    expect(unicodeRes.diffFailed).toBe(false);
     expect(unicodeRes.staleIds.has("C1-3")).toBe(true);
     expect(unicodeRes.staleFiles).toEqual([unicodeRel]);
   });
@@ -1142,7 +1139,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       (m) => dashWarnings.push(m),
     );
     expect(fs.readFileSync(victim, "utf-8")).toBe("original content\n");
-    expect(dashRes.diffFailed).toBe(true);
     expect(dashRes.staleIds.has("C1-1")).toBe(true);
     expect(dashRes.staleFiles).toEqual(["src/a.ts"]);
     expect(dashWarnings.some((w) => w.includes("[bkit-review]"))).toBe(true);
@@ -1161,7 +1157,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       dir,
       (m) => emptyWarnings.push(m),
     );
-    expect(emptyRes.diffFailed).toBe(true);
     expect(emptyRes.staleIds.has("C1-2")).toBe(true);
     expect(emptyRes.staleFiles).toEqual(["src/b.ts"]);
     expect(emptyWarnings.some((w) => w.includes("[bkit-review]"))).toBe(true);
@@ -1357,7 +1352,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       ],
       extWtReal,
     );
-    expect(extStale.diffFailed).toBe(false);
     expect(extStale.staleIds.has("C1-1")).toBe(true);
     expect(extStale.staleFiles).toEqual(["src/a.ts"]);
 
@@ -1389,7 +1383,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       ],
       subDir,
     );
-    expect(subStale.diffFailed).toBe(false);
     expect(subStale.staleIds.has("C1-2")).toBe(true);
     expect(subStale.staleFiles).toEqual(["packages/app/src/sub.ts"]);
 
@@ -1429,7 +1422,6 @@ describe("review-findings Task 2: status derivation, binding, red-test join, mat
       ],
       subDir,
     );
-    expect(stale.diffFailed).toBe(false);
     expect(stale.staleIds.has("C1-1")).toBe(true);
     expect(stale.staleFiles).toEqual(["packages/app/src/a.ts"]);
   });

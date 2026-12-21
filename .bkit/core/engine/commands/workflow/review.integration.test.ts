@@ -262,6 +262,123 @@ describe("bkit review CLI integration", () => {
     expect(fallback.stderr).toContain("[bkit-review]");
   });
 
+  /** Commit `files` on `dev`, move `origin/dev` there, and merge it into the feature branch. */
+  function devCommitThenMerge(files: Record<string, string>, resolve?: Record<string, string>) {
+    git("checkout", "-q", "dev");
+    for (const [rel, body] of Object.entries(files)) write(rel, body);
+    git("add", ".");
+    git("commit", "-q", "-m", "dev work");
+    git("update-ref", "refs/remotes/origin/dev", "dev");
+    git("checkout", "-q", "feat/1237-review-int");
+    const merged = spawnSync("git", ["merge", "-q", "--no-edit", "origin/dev"], {
+      cwd,
+      env,
+      encoding: "utf-8",
+    });
+    if (resolve === undefined) {
+      if (merged.status !== 0) throw new Error(`merge failed: ${merged.stderr}`);
+      return;
+    }
+    for (const [rel, body] of Object.entries(resolve)) write(rel, body);
+    git("add", ".");
+    git("commit", "-q", "--no-edit");
+  }
+
+  function roundTwoArtifact(r1Sha: string, extraRows: object[] = []): string {
+    writeStatusRows([
+      { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-12-14T10:05:00Z",
+        round: 1,
+        attempt: 1,
+        parentSha: r1Sha,
+        verdict: "CONCERNS",
+        challengeFindings: [],
+      },
+      ...extraRows,
+    ]);
+    const artifactRel = `${LOG_DIR}/build-review-open-r2.md`;
+    const res = bkit(
+      "review",
+      "open",
+      "--step=build-challenge",
+      `--file=${STATUS}`,
+      "--round=2",
+      `--artifact=${artifactRel}`,
+    );
+    expect(res.status, res.stderr).toBe(0);
+    return fs.readFileSync(path.join(cwd, artifactRel), "utf-8");
+  }
+
+  it("round-2 scope leaves out a file only a dev merge changed", () => {
+    write("src/a.ts", "export const a = 2;\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "round 1 change");
+    const r1Sha = git("rev-parse", "HEAD");
+    devCommitThenMerge({ "src/devonly.ts": "export const devOnly = 1;\n" });
+    write("src/b.ts", "export const b = 3;\n");
+    git("add", "src/b.ts");
+    git("commit", "-q", "-m", "round 2 fix");
+
+    const key = findingKey("src/devonly.ts:1", "HIGH", "Dev-only finding");
+    const artifact = roundTwoArtifact(r1Sha, [
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-12-14T10:06:00Z",
+        id: "C1-1",
+        key,
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "read",
+        why: "not the feature's file",
+        evidence: { run: "read src/devonly.ts", files: ["src/devonly.ts"] },
+        sha: r1Sha,
+      },
+    ]);
+    expect(artifact).toContain("+export const b = 3;");
+    expect(artifact).toContain("- `src/devonly.ts`");
+    expect(artifact).not.toContain("diff --git a/src/devonly.ts");
+    expect(artifact).not.toContain("+export const devOnly = 1;");
+  });
+
+  it("round-2 scope keeps a feature change to a file dev also changed", () => {
+    write("src/a.ts", "export const a = 2;\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "round 1 change");
+    const r1Sha = git("rev-parse", "HEAD");
+    devCommitThenMerge({ "src/b.ts": "export const b = 2;\nexport const devB = 3;\n" });
+    write("src/b.ts", "export const b = 42;\nexport const devB = 3;\n");
+    git("add", "src/b.ts");
+    git("commit", "-q", "-m", "round 2 fix");
+
+    const artifact = roundTwoArtifact(r1Sha);
+    expect(artifact).toContain("diff --git a/src/b.ts");
+    expect(artifact).toContain("+export const b = 42;");
+    expect(artifact).not.toContain("+export const devB = 3;");
+  });
+
+  it("round-2 scope keeps a file a merge commit resolved", () => {
+    write("src/a.ts", "export const a = 10;\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "round 1 change");
+    const r1Sha = git("rev-parse", "HEAD");
+    devCommitThenMerge(
+      { "src/a.ts": "export const a = 20;\n" },
+      { "src/a.ts": "export const a = 30;\n" },
+    );
+
+    const artifact = roundTwoArtifact(r1Sha);
+    expect(artifact).toContain("diff --git a/src/a.ts");
+    expect(artifact).toContain("+export const a = 30;");
+  });
+
   it("review check records finding-check row with scrubbed capped why and normalised evidence files", () => {
     const sha = git("rev-parse", "HEAD");
     const key1 = findingKey("src/a.ts:1", "HIGH", "Leak check");

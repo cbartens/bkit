@@ -776,9 +776,8 @@ export function isHexSha(value) {
 export function checkStaleEvidence(checks, cwd, warn) {
     const staleIds = new Set();
     const staleFilesSet = new Set();
-    let diffFailed = false;
     if (checks.length === 0)
-        return { staleIds, staleFiles: [], diffFailed };
+        return { staleIds, staleFiles: [] };
     const root = checkoutRoot(cwd);
     const allEvidenceFiles = () => {
         const out = new Set();
@@ -794,12 +793,11 @@ export function checkStaleEvidence(checks, cwd, warn) {
     };
     for (const c of checks) {
         if (!isHexSha(c.sha)) {
-            diffFailed = true;
             const label = typeof c.sha === "string" && c.sha !== "" ? c.sha : "missing";
             warn?.(`[bkit-review] stale-evidence git diff failed for ${label}: treating all checked findings as stale`);
             for (const row of checks)
                 staleIds.add(row.id);
-            return { staleIds, staleFiles: allEvidenceFiles(), diffFailed };
+            return { staleIds, staleFiles: allEvidenceFiles() };
         }
     }
     const shas = [...new Set(checks.map((c) => c.sha))];
@@ -810,11 +808,10 @@ export function checkStaleEvidence(checks, cwd, warn) {
             encoding: "utf-8",
         });
         if (res.status !== 0 || res.error) {
-            diffFailed = true;
             warn?.(`[bkit-review] stale-evidence git diff failed for ${sha}: treating all checked findings as stale`);
             for (const c of checks)
                 staleIds.add(c.id);
-            return { staleIds, staleFiles: allEvidenceFiles(), diffFailed };
+            return { staleIds, staleFiles: allEvidenceFiles() };
         }
         const files = new Set((res.stdout ?? "")
             .split(/\r?\n/)
@@ -837,7 +834,7 @@ export function checkStaleEvidence(checks, cwd, warn) {
             }
         }
     }
-    return { staleIds, staleFiles: [...staleFilesSet].sort(), diffFailed };
+    return { staleIds, staleFiles: [...staleFilesSet].sort() };
 }
 /**
  * Evaluate staleness only on the latest current-round `rejected` checks and unsuperseded
@@ -875,7 +872,6 @@ export function evaluateStaleRejectedChecks(opts) {
     return {
         staleIds: new Set([...currentStale.staleIds, ...priorStale.staleIds]),
         staleFiles: [...new Set([...currentStale.staleFiles, ...priorStale.staleFiles])].sort(),
-        diffFailed: currentStale.diffFailed || priorStale.diffFailed,
     };
 }
 /** Build a map of `findingKey -> PlanTaskBlock` for challenge tasks in the plan. */
