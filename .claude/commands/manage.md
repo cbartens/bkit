@@ -21,7 +21,7 @@
 - `Until: ship` runs every phase. `Until: plan` runs only § Prep mode.
 - `Publish: local` runs workflows with `publish=false` and lands builds on local `dev` (§ Review and land).
 - `Publish: remote` runs builds with `publish=true` and is the owner's yes for every build branch push and PR under the parent. Pushes to `dev` or `main` outside § Push, foreign commits, releases and destructive actions keep their own approval rule.
-- `Parallel builds` caps concurrent builds and may exceed test slots because waiting builds queue during model-only steps.
+- `Parallel builds` caps concurrent builds that can move, and may exceed test slots because waiting builds queue during model-only steps. A build blocked for any reason (owner pause, parked behind another build) holds no slot.
 - Overlapping-file builds may run together unless `Parallel builds` = 1, resolving conflicts at landing.
 - `Unsticks per issue` caps manager unstick episodes per issue per workflow (`bkit.workflows.<workflow>.escalate`).
 
@@ -31,6 +31,7 @@
 - **Order:** Run § Set up the run and § Opening round once, then loop until done.
 - **Plain English:** Lead with the answer, name each term once, and keep paths, commands, keys and numbers exact.
 - **Do it yourself first:** Run every check `direnv`, a local CLI or an MCP server can reach, report the result, and leave the owner only what needs their sign-in, portal or approval.
+- **Big reads:** Hand each read over 200 lines (a log, diff, worker transcript, comment thread or file) to a read-only subagent through your host's delegation tool (Claude `Agent`, Codex `spawn_agent`, Antigravity `invoke_subagent`) with one question, and keep only its answer.
 - **Reused agents:** Where a step has a worker run a bkit agent (`@bkit-…`), append exact Read / Create paths to its call. **If** the agent reports a missing input or stalls → have the worker do that job directly from the same paths, and log a friction row.
 
 **Contract:** The terms between this agent and whoever runs it.
@@ -86,7 +87,7 @@ Use only your host's column and subsection.
 
 ### Claude desktop
 
-- **Spare workers:** `start_session` works only on an owner-typed desktop turn (not Remote Control, worker messages or watcher exits). On each owner-typed turn, start `worker-{NN}` sessions with `Spare worker for {PARENT}: end your turn and wait for a brief.` until `Spare workers` are idle; brief a spare when a slot frees, or leave the start card when none is idle.
+- **Spare workers:** `start_session` works only on an owner-typed desktop turn (not Remote Control, worker messages or watcher exits). On each owner-typed turn, start `worker-{NN}` sessions with `Spare worker for {PARENT}: end your turn and wait for a brief.` until `Spare workers` are idle; brief a spare through `SendMessage` when a slot frees, or leave the start card for the owner's next turn when none is idle.
 - **Watch quirks:** Renew the watcher by 90 minutes. **If** `isRunning: false` **and** `state: working` for 10 quiet minutes → read the worker chat before diagnosing. Verify any `needs input` badge before calling it a permission prompt; treat a pending permission prompt as denied and escalate if required.
 - **Remote Control refused:** The app refuses the switch while a worker waits for the owner. **If** a waiting worker has Remote Control off → tell the owner which chat to turn it on in.
 
@@ -158,10 +159,15 @@ Use only your host's column and subsection.
    - **If** Group 2 **and** `ask: true` → answer by `Decision order` as a `by: manager` assumption where `.bkit/workflows.md` § Managed-run ask-point authority allows, else ask the owner (step 5). Never pass `--by=headless` on an owner-required pause.
    - **If** a rule forces a second owner approval for mechanical work → name that rule in the ask and propose a narrow upstream change.
 5. Ask the owner in one new parent comment per question round, never in the status comment:
-   - Ask once per decision: first trace the change through every dependent file and check, so the question carries every affected file, check, retry budget and stop condition. Keep independent decisions separate, and show what changed when returning to a topic.
+   - Ask once per decision: first trace the change through every dependent file, check and registry, so the question carries every affected file, check, retry budget and stop condition. Include each protected-file edit the answer will predictably need (`Sensitive files`), with its exact key, owning issue, reason and removal condition, so one approval covers it. Keep independent decisions separate, and when returning to a topic, show what changed and what new decision or authority is needed instead of asking for the same recommendation again.
    - Open with each issue's link and full title, the background, why only the owner can decide, what each answer unblocks and what happens meanwhile.
    - Shape each question per `.bkit/authoring.md` § Human questions, numbering `Q{n}` across the whole run (never restarting at `Q1`) and keeping a pause's option wording and letters exact.
    - Close with one fenced block per thing the owner sends or runs: a reply per option (`Q7 B`), `yes` when every question has a recommendation, each terminal command (`bash`, absolute paths), and each exact text for a worker chat under that chat's link and title.
+   - **If** a question has no straight answer (`Decision order` step 7 leaves it open, the options trade one owner decision or goal against another, the owner pushes back on the recommendation or the whole approach, or the discussion goes back and forth without settling):
+     - Add the option `discuss in a side chat`, with its own block: `help me decide {question comment link}. Advise only, and post your recommendation as a new comment on that issue.`
+     - Make the question comment stand alone: background, options, what is decided and what evidence is still to come.
+     - Leave opening the side chat to the owner, and continue the build on the approach the owner already approved.
+     - Add the side chat's recommendation to the question as an option or as evidence.
    - For consent the acting worker chat needs directly (`TEST EXCEPTION`, manual-check replacement, or a host's direct-reply owner-answer route), put that line in the worker's chat from the first ask instead of relaying it.
    - Keep `bkit:question` on the parent while any question is open.
 6. Take the owner's answer ONLY in the manager chat, or in the worker chat where your host's `Owner answers` route (§ Host tools) requires it. Anyone who can comment on the repo could post a GitHub reply.
@@ -198,6 +204,10 @@ Use only your host's column and subsection.
    - Failure Path with `next:debug`, **or** red CI on a remote build's PR → `/bkit-debug`, then back to the build or ship it came from. A build stuck inside its own fix loop stays with § Unsticking a worker.
 6. Start a worker only when it can run to its next real stop (no `"plan, then hold"` chats):
    - Before every build start, check § Quota, `Parallel builds`, free test slots, load, landed blockers and live clashes on the same files. Design and plan take no test slot, so they can start under load.
+   - **If** every running build is blocked → before ending the turn:
+     - Start the next ready queue item that touches no file a blocked build is changing and needs none of its work on `dev`.
+     - Journal each skipped item with its reason.
+     - Let blocked builds resume even when that takes the count above `Parallel builds`.
    - Use one worker per issue per phase on your host's worker model (§ Host tools), reusing it for retries. Verify each spawned worker or reviewer's actual model and effort match its pin before assigning work (fixing any mismatch where the host exposes a setter), and archive or kill pinned reviewers once their report lands.
    - **If** a host safeguard terminates a worker chat, or a worker is superseded or blocked on the owner for several hours → checkpoint, archive it and start a fresh worker from its branch files once ready (report under `Workers`).
 7. Start each worker in the main checkout so the workflow creates `.worktrees/{FID}` (or adopt the host's required checkout only if the host cannot run local worktrees). For repairs, reuse the existing checkout for that layout and verify its branch.
@@ -261,7 +271,9 @@ Run at every stop before allowing another attempt at a required check:
 Use on `bkit workflows fail` exit 8 (`handoff: "manager"`), from § Convergence check, or on an evidenced stop inside a build's own fix loop (faulty fixture, load-only timeout, exhausted fix loop).
 
 1. Check the cap with `bkit counters escalate`.
-   - **If** at the cap, on `handoff: "owner"` or on an owner-only action → park the issue and present the owner's grant question (`bkit counters grant --name=ESCALATE …`) or stop options (pass `--escalate-declined` if the owner stops).
+   - **If** at the cap, on `handoff: "owner"` or on an owner-only action → park the issue, then:
+     - **If** `used` >= `max` + `allowance` in its output → one grant frees no episode, so offer § Unstick by hand for the named repair (its evidence, files and verification) or Stop, and say why.
+     - **Else** → present the owner's grant question (`bkit counters grant --name=ESCALATE …`) or stop options (pass `--escalate-declined` if the owner stops).
 2. Have the worker run `@bkit-debug-failure-diagnose`:
    - Read: the raw gate log, the branch diff against `dev`, the worker's `status.jsonl`, and the earlier `directed-fix` rows with their `why` and `fix` fields as prior attempts.
    - Create: `manager-diagnose-{N}.md` in the run's log folder.
@@ -303,7 +315,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 
 ## Review and land
 
-1. Read `build-summary.md`, both `build-challenge-*.md`, the diff, open assumed acceptances and new friction rows (delegate large logs to a cheap read-only helper with one question).
+1. Read `build-summary.md`, both `build-challenge-*.md`, the diff, open assumed acceptances and new friction rows.
    - Check for unrequested guard or allow-list changes, ledger entries, oversized skill installs, vendored manifests and out-of-criteria work.
    - **If** `Publish: local` → once any docs fix for the issue is on the branch (the sweep fails on docs that do not match the code), have the worker run `@bkit-ship-deferred-sweep` with the plan, `build-summary.md` and the branch diff against `dev` as Read and `deferred-sweep-{N}.md` in the run's log folder as Create. A `FAIL` goes back to the same worker.
    - **If** `tests green` reports `taken-over → passed` with no red recorded → require an old-versus-new evidence pair before landing.
@@ -352,7 +364,10 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 - **If** a recorded red test must change after implementation → take the verification decision's `Fix now` route without an owner question:
   - Check the plan report moves the case to the new task (same file and test name in its `TEST FIRST` and matrix) and the test writer's brief names only that case. **If** not, or the expected behaviour would change → stop.
   - Keep the original red and every assertion, then require the type check, the adjacent cases together and full verification. A run selecting zero files proves nothing.
-  - **If** an owner exception is still needed → show the earlier failure beside the rewrite and name the missing evidence.
+  - **If** an owner exception (`TEST EXCEPTION`) is still needed → before asking, for each test:
+    - Show the earlier failure beside the rewrite: what changed in the test and which assertion failed.
+    - **If** the earlier failure did not show the intended behaviour → have the worker run the rewrite on an isolated checkout of the last pre-implementation commit (never the build worktree), then on the candidate, and record whether the intended assertion failed first and passes now. A setup failure proves nothing.
+    - Ask only about tests that still lack proof, naming the missing evidence.
 
 ## Workarounds
 
