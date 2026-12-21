@@ -592,8 +592,14 @@ export function computeBuildTimeSplit(rows) {
     const lockWait = [];
     const ownerWait = [];
     const idle = [];
+    const idleByHost = Object.create(null);
     for (const r of splitRows) {
         const s = r.time.split;
+        const host = (r.models ?? []).find((m) => m.role === "main")?.host ?? "unknown";
+        const byHost = (idleByHost[host] ??= { runs: 0, idleMeasuredRuns: 0 });
+        byHost.runs++;
+        if (typeof s.idle === "number")
+            byHost.idleMeasuredRuns++;
         agentWork.push(s.agentWork);
         tests.push(s.tests);
         lockWait.push(s.lockWait);
@@ -604,6 +610,7 @@ export function computeBuildTimeSplit(rows) {
     return {
         runs: splitRows.length,
         idleMeasuredRuns: idle.length,
+        idleByHost: { ...idleByHost },
         agentWork: percentiles(agentWork),
         tests: percentiles(tests),
         lockWait: percentiles(lockWait),

@@ -134,7 +134,7 @@ import {
   buildBlock,
   chatFingerprint,
   ciList,
-  claudeChatTimestamps,
+  chatTimestamps,
   contextSource,
   hostChat,
   modelsBlock,
@@ -575,10 +575,10 @@ function appendFailedOutcome(
     startKnown === undefined
       ? undefined
       : agentContextBlock(startKnown, runEndMs, ctxSrc, runChatFps, log, runHostList);
-  const chatTimestamps =
+  const runStamps =
     startKnown === undefined
       ? null
-      : claudeChatTimestamps(startKnown, runEndMs, ctxSrc, runChatFps, log, runHostList);
+      : chatTimestamps(startKnown, runEndMs, ctxSrc, runChatFps, log, runHostList);
   const cleanStep = o.failedStep
     ?.split(/[\r\n]+/)
     .map((part) => part.trim())
@@ -596,7 +596,7 @@ function appendFailedOutcome(
         ? null
         : timeBlock(startKnown, runEndMs, {
             rows: runRowsOf,
-            chatTimestamps,
+            chatTimestamps: runStamps,
             closeOpenAtMs: runEndMs,
           }),
     ending: "failed" as const,
@@ -604,7 +604,7 @@ function appendFailedOutcome(
     ...(cleanStep ? { failedStep: cleanStep } : {}),
     lines,
     ...(runRowsOf.length > 0
-      ? { steps: stepsBlock(runRowsOf, { chatTimestamps, closeOpenAtMs: runEndMs }) }
+      ? { steps: stepsBlock(runRowsOf, { chatTimestamps: runStamps, closeOpenAtMs: runEndMs }) }
       : {}),
     ...(ci.length > 0 ? { ci } : {}),
     ledgers: ledgerCounts(tree, workflow, startKnown),
@@ -2005,10 +2005,10 @@ export function closeWorkflow(
   for (const u of undeliveredCompactionAdvice(runRowsOf)) {
     log(`compaction advice: undelivered recommendation from step ${u.step} for chat ${u.session}`);
   }
-  const chatTimestamps =
+  const runStamps =
     startKnown === undefined
       ? null
-      : claudeChatTimestamps(startKnown, runEndMs, ctxSource, runChatFps, log, runHostList);
+      : chatTimestamps(startKnown, runEndMs, ctxSource, runChatFps, log, runHostList);
   const issue = issueIdOf(o.fid, "github");
   const models =
     startKnown === undefined
@@ -2058,11 +2058,13 @@ export function closeWorkflow(
     time:
       startKnown === undefined
         ? null
-        : timeBlock(startKnown, runEndMs, { rows: runRowsOf, chatTimestamps }),
+        : timeBlock(startKnown, runEndMs, { rows: runRowsOf, chatTimestamps: runStamps }),
     ending,
     ...(o.publish === undefined ? {} : { publish: o.publish }),
     lines,
-    ...(runRowsOf.length > 0 ? { steps: stepsBlock(runRowsOf, { chatTimestamps }) } : {}),
+    ...(runRowsOf.length > 0
+      ? { steps: stepsBlock(runRowsOf, { chatTimestamps: runStamps }) }
+      : {}),
     ...(ci.length > 0 ? { ci } : {}),
     ledgers: ledgerCounts(where.tree, workflow, startKnown),
     ...(plan === undefined ? {} : { plan }),

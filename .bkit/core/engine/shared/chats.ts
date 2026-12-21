@@ -193,8 +193,28 @@ function skipped<T>(what: string, err: unknown, value: T, file?: string): T {
 }
 
 /** `skipped` for a chat file that could not be read. */
-const unread = <T>(file: string, err: unknown, value: T): T =>
-  skipped(`chat file ${path.basename(file)} not read`, err, value, file);
+const unread = <T>(file: string, err: unknown, value: T): T => {
+  unreadFileCount += 1;
+  return skipped(`chat file ${path.basename(file)} not read`, err, value, file);
+};
+
+let unreadFileCount = 0;
+
+/** How many chat files existed but could not be read since the process started; a missing file does not count. */
+export const unreadFiles = (): number => unreadFileCount;
+
+const unreadListed: Array<{ fingerprint: string | null; mtime: number }> = [];
+
+/** An unreadable rollout hides its parent, so an in-window change may belong to a subagent. */
+export const unreadCodexRollout = (
+  linked: ReadonlySet<string>,
+  startMs: number,
+  endMs: number,
+): boolean =>
+  unreadListed.some(
+    ({ fingerprint, mtime }) =>
+      (fingerprint !== null && linked.has(fingerprint)) || (mtime >= startMs && mtime <= endMs),
+  );
 
 /** A missing file reads as no records, silently; any other read error is logged. */
 function readBytes(file: string): Buffer | null {
@@ -1049,12 +1069,26 @@ function listCodex(home: string): ChatEntry[] {
       ? process.env.CODEX_HOME
       : path.join(home, ".codex");
   const entries = new Map<string, Raw>();
+  unreadListed.length = 0;
   for (const file of ["sessions", "archived_sessions"].flatMap((d) =>
     walkFiles(path.join(codexHome, d), isRollout),
   )) {
+    const unreadBefore = unreadFileCount;
     const head = headLines(file, 1)[0];
     const meta = head?.type === "session_meta" && isObj(head.payload) ? head.payload : null;
     const id = str(meta?.id);
+    if (unreadFileCount > unreadBefore) {
+      const failed = sizeOf(file);
+      if (failed) {
+        const rolloutId = path
+          .basename(file)
+          .match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl(?:\.zst)?$/)?.[1];
+        unreadListed.push({
+          fingerprint: rolloutId ? chatFingerprint("codex", rolloutId) : null,
+          mtime: failed.mtime,
+        });
+      }
+    }
     if (!meta || !id) continue;
     const st = sizeOf(file);
     if (!st) continue;

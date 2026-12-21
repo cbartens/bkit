@@ -62,7 +62,16 @@ function skipped(what, err, value, file) {
     return value;
 }
 /** `skipped` for a chat file that could not be read. */
-const unread = (file, err, value) => skipped(`chat file ${path.basename(file)} not read`, err, value, file);
+const unread = (file, err, value) => {
+    unreadFileCount += 1;
+    return skipped(`chat file ${path.basename(file)} not read`, err, value, file);
+};
+let unreadFileCount = 0;
+/** How many chat files existed but could not be read since the process started; a missing file does not count. */
+export const unreadFiles = () => unreadFileCount;
+const unreadListed = [];
+/** An unreadable rollout hides its parent, so an in-window change may belong to a subagent. */
+export const unreadCodexRollout = (linked, startMs, endMs) => unreadListed.some(({ fingerprint, mtime }) => (fingerprint !== null && linked.has(fingerprint)) || (mtime >= startMs && mtime <= endMs));
 /** A missing file reads as no records, silently; any other read error is logged. */
 function readBytes(file) {
     try {
@@ -883,10 +892,24 @@ function listCodex(home) {
         ? process.env.CODEX_HOME
         : path.join(home, ".codex");
     const entries = new Map();
+    unreadListed.length = 0;
     for (const file of ["sessions", "archived_sessions"].flatMap((d) => walkFiles(path.join(codexHome, d), isRollout))) {
+        const unreadBefore = unreadFileCount;
         const head = headLines(file, 1)[0];
         const meta = head?.type === "session_meta" && isObj(head.payload) ? head.payload : null;
         const id = str(meta?.id);
+        if (unreadFileCount > unreadBefore) {
+            const failed = sizeOf(file);
+            if (failed) {
+                const rolloutId = path
+                    .basename(file)
+                    .match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl(?:\.zst)?$/)?.[1];
+                unreadListed.push({
+                    fingerprint: rolloutId ? chatFingerprint("codex", rolloutId) : null,
+                    mtime: failed.mtime,
+                });
+            }
+        }
         if (!meta || !id)
             continue;
         const st = sizeOf(file);

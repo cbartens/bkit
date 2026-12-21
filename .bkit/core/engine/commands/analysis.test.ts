@@ -1393,6 +1393,62 @@ describe("computeRunFigures — failed-run aggregation", () => {
     expect(failLine).toContain("5");
   });
 
+  it("computeBuildTimeSplit counts measured idle runs per host and overall", () => {
+    const T0 = 1_700_000_000_000;
+    const statsPath = path.join(tmpDir, "stats-split-hosts.jsonl");
+    const split = (idle: number | null) => ({
+      agentWork: 10,
+      tests: 2,
+      lockWait: 0,
+      ownerWait: 0,
+      idle,
+    });
+    const sub = {
+      role: "subagent",
+      host: "other",
+      model: null,
+      effort: null,
+      agent: "bkit-build-plan-tasks",
+      source: "read",
+    };
+    const main = (host: string) => ({
+      role: "main",
+      host,
+      model: null,
+      effort: null,
+      source: "read",
+    });
+    const onHost = (models: unknown[], idx: number, idle: number | null) => ({
+      ...makeSplitBuildOutcome(T0, idx, idx * 30, idx * 30 + 20, "done", split(idle)),
+      models,
+    });
+    const rows = [
+      onHost([sub, main("codex")], 1, 3),
+      onHost([main("codex")], 2, 4),
+      onHost([main("codex")], 3, null),
+      onHost([main("claude-code")], 4, 5),
+      // Cursor holds no per-call times, so its idle is unmeasured.
+      onHost([main("cursor")], 5, null),
+      // No main model entry: counted under unknown.
+      onHost([sub], 6, 6),
+    ];
+    fs.writeFileSync(statsPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+
+    const stats = Reflect.get(runAnalysis([statsPath]).runs.workflow, "buildTimeSplit") as Record<
+      string,
+      unknown
+    >;
+    // Overall counts stay as they were.
+    expect(stats).toMatchObject({ runs: 6, idleMeasuredRuns: 4 });
+    // Per host: split build runs and the ones with measured idle; the subagent's host is ignored.
+    expect(stats["idleByHost"]).toEqual({
+      codex: { runs: 3, idleMeasuredRuns: 2 },
+      "claude-code": { runs: 1, idleMeasuredRuns: 1 },
+      cursor: { runs: 1, idleMeasuredRuns: 0 },
+      unknown: { runs: 1, idleMeasuredRuns: 1 },
+    });
+  });
+
   it("computes build five-way p50/p90, idle coverage, tests-lock busy share and concurrency advice", () => {
     const T0 = 1_700_000_000_000;
     const statsPath = path.join(tmpDir, "stats-split.jsonl");

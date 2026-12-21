@@ -46,6 +46,8 @@ import {
   type ChatRecord,
   type ModelCall,
   type Platform,
+  unreadFiles,
+  unreadCodexRollout,
 } from "../../shared/chats.js";
 import { git, readAncestry } from "../lib.js";
 import { appendLedgerRows } from "./ledgers.js";
@@ -663,6 +665,8 @@ export type ContextSource = Partial<ClaudeTranscripts> &
     overrideSet?: boolean;
     /** The running Codex thread's id; omitted outside Codex. */
     codexThreadId?: string;
+    /** True when the closing chat runs on Cursor, whose files hold no record times. */
+    cursorChat?: true;
   };
 
 /**
@@ -683,6 +687,7 @@ export function contextSource(
       ? { opencodeSessionId: chat.id }
       : {}),
     ...(chat.platform === "codex" && chat.id !== undefined ? { codexThreadId: chat.id } : {}),
+    ...(chat.platform === "cursor" ? { cursorChat: true as const } : {}),
     ...(appDataDir === undefined ? {} : { appDataDir }),
     ...(overrideSet ? { overrideSet: true } : {}),
   };
@@ -861,62 +866,123 @@ export function hostChat(
 
 export { chatFingerprint };
 
+/** The host's chat id in `src`, when the closing chat is on that host. */
+function srcChatId(src: ContextSource, host: Platform): string | undefined {
+  const id =
+    host === "claude-code"
+      ? src.sessionId
+      : host === "codex"
+        ? src.codexThreadId
+        : host === "opencode"
+          ? src.opencodeSessionId
+          : host === "antigravity"
+            ? src.conversationId
+            : undefined;
+  return id !== undefined && id !== "" ? id : undefined;
+}
+
 /**
- * Numeric event timestamps in `[startMs, endMs]` from Claude Code main and subagent transcripts
- * linked to the run, read via `shared/chats.ts` (never reading prompt text or paths).
- * Returns `null` on non-Claude hosts or when no matching Claude transcript can be read.
+ * Numeric record times in `[startMs, endMs]` from the run's chats on Claude Code, Codex,
+ * OpenCode and Antigravity (orchestrator and subagent chats merged), read via `shared/chats.ts`
+ * (never reading prompt text or paths). The hosts read are those in `hosts` plus the closing
+ * chat's own host in `src`; Claude Code when both are empty. Cursor is never read: its
+ * files hold only a chat's start and end, so a run that names Cursor, or closes on a Cursor chat, returns `null`. On Codex,
+ * OpenCode and Antigravity only the members `countedMembers` returns are read. Returns `null`
+ * when no chat can be read or fewer than 2 times fall in the window.
  */
-export function claudeChatTimestamps(
+export function chatTimestamps(
   startMs: number,
   endMs: number,
-  src: Partial<ClaudeTranscripts> & Partial<AntigravityTranscripts>,
+  src: ContextSource,
   chats: readonly string[] = [],
   log?: (m: string) => void,
   hosts: readonly string[] = [],
 ): number[] | null {
-  const wanted = new Set(chats);
-  const hasSessionId = src.sessionId !== undefined && src.sessionId !== "";
-  if (hasSessionId && !SESSION_ID.test(src.sessionId!)) return null;
-  if (!hasSessionId) {
-    if (wanted.size === 0) return null;
-    if (hosts.length > 0 && !hosts.includes("claude-code")) return null;
-  }
-  let entries: ChatEntry[] = [];
-  try {
-    entries = listChatsSync(os.homedir(), {
-      platforms: ["claude-code"],
-      ...(src.claudeDir === undefined ? {} : { claudeDir: src.claudeDir }),
-      run: {
-        sessions: [...wanted],
-        start: startMs,
-        ...(hasSessionId ? { chat: { platform: "claude-code", id: src.sessionId! } } : {}),
-      },
-    });
-  } catch (err) {
-    log?.(`[bkit-telemetry] claude-code chats not listed: ${(err as Error).message}`);
+  if (hosts.includes("cursor") || src.cursorChat === true) {
+    log?.("[bkit-telemetry] run has a Cursor chat: idle left unmeasured");
     return null;
   }
-  if (entries.length === 0) return null;
+  const wanted = new Set(chats);
+  const named = PLATFORMS.filter(
+    (p) => p !== "cursor" && (hosts.includes(p) || srcChatId(src, p) !== undefined),
+  );
+  const platforms: readonly Platform[] =
+    hosts.length === 0 && named.length === 0 ? ["claude-code"] : named;
   const stamps: number[] = [];
-  for (const entry of entries) {
-    let chat: ChatContents;
+  for (const host of platforms) {
+    const id = srcChatId(src, host);
+    const chatId = id !== undefined && SESSION_ID.test(id) ? id : undefined;
+    if (chatId === undefined && wanted.size === 0) continue;
+    let entries: ChatEntry[] = [];
     try {
-      chat = readChatSync(entry);
+      entries = listChatsSync(os.homedir(), {
+        platforms: [host],
+        ...(host === "claude-code" && src.claudeDir !== undefined
+          ? { claudeDir: src.claudeDir }
+          : {}),
+        ...(host === "antigravity" && src.appDataDir !== undefined
+          ? { antigravityDir: src.appDataDir }
+          : {}),
+        ...(host === "opencode" && src.opencodeDb !== undefined
+          ? { opencodeDb: src.opencodeDb }
+          : {}),
+        run: {
+          sessions: [...wanted],
+          start: startMs,
+          ...(chatId === undefined ? {} : { chat: { platform: host, id: chatId } }),
+        },
+      });
     } catch (err) {
-      log?.(`[bkit-telemetry] claude-code chat not read: ${(err as Error).message}`);
+      log?.(`[bkit-telemetry] ${host} chats not listed: ${(err as Error).message}`);
       continue;
     }
-    const parts = [chat.main, ...chat.subs.map((sub) => sub.records)];
-    for (const records of parts) {
-      for (const r of records) {
-        if (r.kind === "time" && r.time >= startMs && r.time <= endMs) {
-          stamps.push(r.time);
+    const linked = new Set<string>(wanted);
+    if (chatId !== undefined) linked.add(chatFingerprint(host, chatId));
+    const hostStamps: number[] = [];
+    const unreadBefore = unreadFiles();
+    let readFailed = false;
+    for (const entry of entries) {
+      const parts: ChatRecord[][] = [];
+      if (host === "claude-code") {
+        try {
+          const chat = readChatSync(entry);
+          parts.push(chat.main, ...chat.subs.map((sub) => sub.records));
+        } catch (err) {
+          log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
+          readFailed = true;
+          continue;
+        }
+      } else {
+        for (const { member } of countedMembers(entry, linked)) {
+          if (host === "codex") linked.add(chatFingerprint(host, member.id));
+          try {
+            parts.push(member.read());
+          } catch (err) {
+            log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
+            readFailed = true;
+          }
+        }
+      }
+      for (const records of parts) {
+        for (const r of records) {
+          if (r.kind === "time" && r.time >= startMs && r.time <= endMs) {
+            hostStamps.push(r.time);
+          }
         }
       }
     }
+    if (
+      readFailed ||
+      unreadFiles() > unreadBefore ||
+      (host === "codex" && unreadCodexRollout(linked, startMs, endMs))
+    ) {
+      log?.(`[bkit-telemetry] ${host} chat not read`);
+      continue;
+    }
+    stamps.push(...hostStamps);
   }
-  if (stamps.length === 0) {
-    log?.("[bkit-telemetry] claude-code chats yielded no timestamps in run window");
+  if (stamps.length < 2) {
+    log?.("[bkit-telemetry] chats yielded fewer than 2 timestamps in run window");
     return null;
   }
   return stamps.sort((a, b) => a - b);

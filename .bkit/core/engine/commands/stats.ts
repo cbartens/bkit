@@ -133,7 +133,13 @@ function runFigureSections(f: RunFigures, source: RowSource): string[] {
         ],
       ),
     );
-    out.push(`Idle measured on ${split.idleMeasuredRuns} of ${split.runs} split build runs.`, "");
+    const byHost = Object.entries(split.idleByHost)
+      .map(([host, c]) => `${host} ${c.idleMeasuredRuns} of ${c.runs}`)
+      .join(", ");
+    out.push(
+      `Idle measured on ${split.idleMeasuredRuns} of ${split.runs} split build runs${byHost === "" ? "" : ` (${byHost})`}.`,
+      "",
+    );
   }
 
   const lock = f.testsLockBusy;

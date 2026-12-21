@@ -486,6 +486,43 @@ describe("bkit stats", () => {
     expect(workflow).toMatch(/queueing starts at about/i);
   });
 
+  it("renderStatsMarkdown shows measured idle counts per host and overall", () => {
+    const T0 = 1_700_000_000_000;
+    const MIN = 60_000;
+    const mainModel = (host: string) => [
+      { role: "main", host, model: null, effort: null, source: "read" },
+    ];
+    const run = (idx: number, host: string, idle: number | null) =>
+      row(T0 + idx * 30 * MIN, "outcome", {
+        schema: 3,
+        summary: `Build run #${idx}.`,
+        run: { parentSha: `${idx}`.repeat(40) },
+        models: mainModel(host),
+        time: {
+          start: T0 + idx * 30 * MIN - 20 * MIN,
+          end: T0 + idx * 30 * MIN,
+          totalMinutes: 20,
+          split: { agentWork: 10, tests: 4, lockWait: 0, ownerWait: 0, idle },
+          activeSpans: [[T0, T0 + 20 * MIN]],
+        },
+        ending: "done",
+        ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      });
+    const file = path.join(root, ".bkit", "stats-idle-hosts.jsonl");
+    fs.writeFileSync(
+      file,
+      [run(1, "codex", 3), run(2, "codex", 4), run(3, "claude-code", null)].join("\n") + "\n",
+    );
+
+    const md = renderStatsMarkdown(runAnalysis([file]), "bkit stats", "header");
+    // The overall count stays, and the same line names each host with its measured and total runs.
+    expect(md).toContain("Idle measured on 2 of 3 split build runs");
+    const idleLine = md.split("\n").find((l) => l.startsWith("Idle measured on"));
+    expect(idleLine).toBeDefined();
+    expect(idleLine).toMatch(/codex[^0-9]*2 of 2/);
+    expect(idleLine).toMatch(/claude-code[^0-9]*0 of 1/);
+  });
+
   it("renderStatsMarkdown prints advised, unadvised, and unreadable compaction counts together and omits section when runs is zero", () => {
     const emptyFile = path.join(root, ".bkit", "stats-empty.jsonl");
     fs.writeFileSync(

@@ -96,7 +96,10 @@ function runFigureSections(f, source) {
             ["Owner wait", fmtMin(split.ownerWait.p50), fmtMin(split.ownerWait.p90)],
             ["Idle", fmtMin(split.idle.p50), fmtMin(split.idle.p90)],
         ]));
-        out.push(`Idle measured on ${split.idleMeasuredRuns} of ${split.runs} split build runs.`, "");
+        const byHost = Object.entries(split.idleByHost)
+            .map(([host, c]) => `${host} ${c.idleMeasuredRuns} of ${c.runs}`)
+            .join(", ");
+        out.push(`Idle measured on ${split.idleMeasuredRuns} of ${split.runs} split build runs${byHost === "" ? "" : ` (${byHost})`}.`, "");
     }
     const lock = f.testsLockBusy;
     if (lock.runs > 0) {

@@ -79,6 +79,7 @@ _(refreshed 2026-12-20T04:45:03Z)_
 | 1039-ledger-query-status | 1039-ledger-query-status | 1794984068525 |
 | 1041-host-neutral-install | Feature 1041-host-neutral-install reached BUILT after build close. | 1797741903405 |
 | 1042-ship-s-pr | 1042-ship-s-pr | 1795145667439 |
+| 1046-measure-idle-time | Feature 1046-measure-idle-time reached BUILT after build close. | 1797836124556 |
 | 1048-pre-push-dist | 1048-pre-push-dist | 1795072108927 |
 | 1050-host-made-worktrees | 1050-host-made-worktrees | 1795081458715 |
 | 1051-build-code-step | 1051-build-code-step | 1795136027376 |

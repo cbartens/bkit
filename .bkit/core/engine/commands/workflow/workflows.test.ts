@@ -2769,6 +2769,67 @@ describe("bkit workflows close", () => {
       expect(writtenOutcome(cwd)).not.toHaveProperty("context");
     });
 
+    it("closeWorkflow records measured idle minutes on every host the reader returns records for, and null fail-open otherwise", async () => {
+      const CXT = "019a0b0c-1111-7222-8333-777788889999";
+      const codexHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-codex-")));
+      dirs.push(codexHome);
+      const rolloutLine = (iso: string, type: string, payload: unknown) =>
+        JSON.stringify({ timestamp: iso, type, payload }) + "\n";
+      const tokenCount = {
+        type: "token_count",
+        info: {
+          total_token_usage: { total_tokens: 100 },
+          last_token_usage: {
+            input_tokens: 10,
+            cached_input_tokens: 0,
+            output_tokens: 5,
+            total_tokens: 15,
+          },
+        },
+      };
+      // The run opens at 2020-01-01T00:00:00Z: the chat is active for 2 minutes, then silent for
+      // 28 minutes, then active again.
+      const file = path.join(
+        codexHome,
+        "sessions",
+        "2020",
+        "01",
+        "01",
+        `rollout-2020-01-01T00-00-00-${CXT}.jsonl`,
+      );
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        rolloutLine("2020-01-01T00:00:01Z", "session_meta", { id: CXT, cwd: "/tmp/repo" }) +
+          rolloutLine("2020-01-01T00:01:00Z", "event_msg", tokenCount) +
+          rolloutLine("2020-01-01T00:02:00Z", "event_msg", tokenCount) +
+          rolloutLine("2020-01-01T00:30:00Z", "event_msg", tokenCount) +
+          rolloutLine("2020-01-01T00:31:00Z", "event_msg", tokenCount),
+      );
+      vi.stubEnv("CODEX_HOME", codexHome);
+      launchedBy(["/bin/zsh", "/opt/homebrew/bin/codex"]);
+      vi.stubEnv("CODEX_THREAD_ID", CXT);
+      const measuredCwd = closable();
+      const measured = await run(measuredCwd, wf("close", "build"));
+      expect(measured.code, measured.err).toBe(0);
+      const measuredOutcome = writtenOutcome(measuredCwd);
+      expect(measuredOutcome?.time).toMatchObject({
+        split: { idle: expect.any(Number) },
+      });
+      expect((measuredOutcome?.time as { split: { idle: number } }).split.idle).toBeGreaterThan(0);
+      expect(validate(measuredOutcome)).toEqual({ ok: true });
+
+      // Fail-open: the reader finds no chat records for the run, so idle is null (never 0).
+      vi.stubEnv(
+        "CODEX_HOME",
+        fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-cx0-"))),
+      );
+      const emptyCwd = closable();
+      const empty = await run(emptyCwd, wf("close", "build"));
+      expect(empty.code, empty.err).toBe(0);
+      expect(writtenOutcome(emptyCwd)?.time).toMatchObject({ split: { idle: null } });
+    });
+
     it("records no context block, and still closes, outside a Claude Code session", async () => {
       vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");

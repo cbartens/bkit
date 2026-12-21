@@ -17,7 +17,7 @@ import {
   buildBlock,
   chatFingerprint,
   ciEntry,
-  claudeChatTimestamps,
+  chatTimestamps,
   claudeTranscripts,
   ciList,
   contextSource,
@@ -3107,6 +3107,7 @@ describe("contextSource", () => {
     expect(cursor).toEqual({
       sessionId: undefined,
       conversationId: undefined,
+      cursorChat: true,
       appDataDir: "/a",
     });
     expect(Object.values(cursor)).not.toContain("cu");
@@ -4636,7 +4637,7 @@ describe("five-way time split helpers in run-facts", () => {
       [msg(5, "user"), msg(9, "assistant")].join("\n") + "\n",
     );
 
-    const stamps = claudeChatTimestamps(T0, T0 + 20 * MIN, { sessionId: SID, claudeDir: dir });
+    const stamps = chatTimestamps(T0, T0 + 20 * MIN, { sessionId: SID, claudeDir: dir });
     expect(stamps).not.toBeNull();
     expect(stamps).toEqual(
       expect.arrayContaining([T0, T0 + 3 * MIN, T0 + 5 * MIN, T0 + 9 * MIN, T0 + 18 * MIN]),
@@ -4645,28 +4646,413 @@ describe("five-way time split helpers in run-facts", () => {
     expect(stamps).not.toContain(T0 + 25 * MIN);
 
     // Also resolves Claude session via recorded chat fingerprints when sessionId is undefined.
-    const fromChats = claudeChatTimestamps(
-      T0,
-      T0 + 20 * MIN,
-      { sessionId: undefined, claudeDir: dir },
-      [chatFingerprint("claude-code", SID)],
-    );
+    const fromChats = chatTimestamps(T0, T0 + 20 * MIN, { sessionId: undefined, claudeDir: dir }, [
+      chatFingerprint("claude-code", SID),
+    ]);
     expect(fromChats).not.toBeNull();
     expect(fromChats).toEqual(expect.arrayContaining([T0, T0 + 5 * MIN]));
 
     // Non-Claude host (Antigravity) or missing transcripts returns null.
     expect(
-      claudeChatTimestamps(T0, T0 + 20 * MIN, {
+      chatTimestamps(T0, T0 + 20 * MIN, {
         conversationId: SID,
         appDataDir: tmp(),
       }),
     ).toBeNull();
     expect(
-      claudeChatTimestamps(T0, T0 + 20 * MIN, {
+      chatTimestamps(T0, T0 + 20 * MIN, {
         sessionId: SID,
         claudeDir: path.join(dir, "missing"),
       }),
     ).toBeNull();
+  });
+
+  /** One Codex rollout under `<codexHome>/sessions`; every line carries a timestamp. */
+  const writeRollout = (
+    codexHome: string,
+    id: string,
+    startMin: number,
+    eventMins: number[],
+    meta: Record<string, unknown> = {},
+  ) => {
+    const line = (min: number, type: string, payload: unknown) =>
+      JSON.stringify({ timestamp: isoAt(min), type, payload }) + "\n";
+    const body =
+      line(startMin, "session_meta", { id, cwd: "/tmp/repo", cli_version: "0.146.0", ...meta }) +
+      eventMins
+        .map((m) =>
+          line(m, "event_msg", {
+            type: "token_count",
+            info: {
+              total_token_usage: { total_tokens: 100 },
+              last_token_usage: {
+                input_tokens: 10,
+                cached_input_tokens: 0,
+                output_tokens: 5,
+                total_tokens: 15,
+              },
+            },
+          }),
+        )
+        .join("");
+    const file = path.join(
+      codexHome,
+      "sessions",
+      "2026",
+      "12",
+      "01",
+      `rollout-2026-12-01T10-00-00-${id}.jsonl`,
+    );
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+    return file;
+  };
+  const CXID = (n: number) => `0199a1b2-0000-7000-8000-0000000000b${n}`;
+
+  it("Idle minutes from shared/chats.ts record times merge orchestrator and subagent chats, keep only the run window, and feed #952's shared 5-minute calculator", () => {
+    const codexHome = tmp();
+    // The closing Codex chat: lines before (-2) and after (25) the run are left out.
+    writeRollout(codexHome, CXID(1), -2, [1, 2, 15, 25]);
+    // A subagent chat of the closing chat, with its own times inside the run.
+    writeRollout(codexHome, CXID(2), 4, [5], {
+      parent_thread_id: CXID(1),
+      source: { subagent: { thread_spawn: { parent_thread_id: CXID(1), agent_role: "worker" } } },
+    });
+    vi.stubEnv("CODEX_HOME", codexHome);
+    try {
+      const stamps = chatTimestamps(T0, T0 + 20 * MIN, { codexThreadId: CXID(1) }, [], undefined, [
+        "codex",
+      ]);
+      expect(stamps).not.toBeNull();
+      expect(stamps).toEqual(
+        expect.arrayContaining([T0 + MIN, T0 + 2 * MIN, T0 + 4 * MIN, T0 + 5 * MIN, T0 + 15 * MIN]),
+      );
+      expect(stamps).not.toContain(T0 - 2 * MIN);
+      expect(stamps).not.toContain(T0 + 25 * MIN);
+      expect([...stamps!].sort((a, b) => a - b)).toEqual(stamps);
+
+      // The same times feed the shared 5-minute calculator: measured idle, never null.
+      const tb = timeBlock(T0, T0 + 20 * MIN, { rows: [], chatTimestamps: stamps });
+      expect(tb.split?.idle).not.toBeNull();
+      expect(tb.split!.idle!).toBeGreaterThan(0);
+      expect(tb.split!.idle!).toBeLessThan(20);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("ignores unreadable Codex rollouts outside the run window unless the run names them", () => {
+    const codexHome = tmp();
+    writeRollout(codexHome, CXID(1), 0, [1, 15]);
+    const other = writeRollout(codexHome, CXID(2), 45, []);
+    const compressed = `${other}.zst`;
+    fs.renameSync(other, compressed);
+    vi.stubEnv("CODEX_HOME", codexHome);
+    const stamps = (sessions: string[]) =>
+      chatTimestamps(T0, T0 + 20 * MIN, { codexThreadId: CXID(1) }, sessions, undefined, ["codex"]);
+    try {
+      for (const minute of [45, -1]) {
+        fs.utimesSync(compressed, new Date(T0), new Date(T0 + minute * MIN));
+        expect(stamps([])).toEqual([T0, T0 + MIN, T0 + 15 * MIN]);
+        expect(stamps([chatFingerprint("codex", CXID(2))])).toBeNull();
+      }
+      fs.utimesSync(compressed, new Date(T0), new Date(T0 + 20 * MIN));
+      expect(stamps([])).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps an unreadable archived copy of a known Codex descendant in scope after close", () => {
+    const codexHome = tmp();
+    writeRollout(codexHome, CXID(1), 0, [1, 15]);
+    const child = writeRollout(codexHome, CXID(2), 4, [5], { parent_thread_id: CXID(1) });
+    const archive = path.join(codexHome, "archived_sessions");
+    fs.mkdirSync(archive);
+    const copy = path.join(archive, `${path.basename(child)}.zst`);
+    fs.copyFileSync(child, copy);
+    fs.utimesSync(copy, new Date(T0), new Date(T0 + 45 * MIN));
+    vi.stubEnv("CODEX_HOME", codexHome);
+    try {
+      expect(
+        chatTimestamps(T0, T0 + 20 * MIN, { codexThreadId: CXID(1) }, [], undefined, ["codex"]),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("A Codex rollout that cannot be read while listing makes the host's idle null", () => {
+    const codexHome = tmp();
+    writeRollout(codexHome, CXID(1), -2, [1, 2, 15]);
+    writeRollout(codexHome, CXID(2), 4, [5], {
+      parent_thread_id: CXID(1),
+      source: { subagent: { thread_spawn: { parent_thread_id: CXID(1), agent_role: "worker" } } },
+    });
+    const child = path.join(
+      codexHome,
+      "sessions",
+      "2026",
+      "12",
+      "01",
+      `rollout-2026-12-01T10-00-00-${CXID(2)}.jsonl`,
+    );
+    // Plain JSONL under a compressed rollout name fails decoding even for root.
+    fs.renameSync(child, `${child}.zst`);
+    fs.utimesSync(`${child}.zst`, new Date(T0), new Date(T0 + 5 * MIN));
+    vi.stubEnv("CODEX_HOME", codexHome);
+    const logs: string[] = [];
+    try {
+      expect(
+        chatTimestamps(T0, T0 + 20 * MIN, { codexThreadId: CXID(1) }, [], (m) => logs.push(m), [
+          "codex",
+        ]),
+      ).toBeNull();
+      expect(logs).toContain("[bkit-telemetry] codex chat not read");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("Cursor chats return null without feeding chat start/end timestamps into the idle gap calculator", () => {
+    const SID = "33333333-4444-5555-6666-777777777777";
+    const dir = tmp();
+    const proj = path.join(dir, "projects", "-tmp-repo");
+    fs.mkdirSync(proj, { recursive: true });
+    // The one Claude Code chat holds a single timestamp inside the run.
+    fs.writeFileSync(
+      path.join(proj, `${SID}.jsonl`),
+      JSON.stringify({
+        type: "user",
+        timestamp: isoAt(3),
+        message: { role: "user", content: [{ type: "text", text: "ok" }] },
+      }) + "\n",
+    );
+    // A Cursor chat the run names must add no stamps: Cursor holds only a start and an end time.
+    const cursorFp = chatFingerprint("cursor", "cursor-chat-1");
+    expect(
+      chatTimestamps(
+        T0,
+        T0 + 20 * MIN,
+        { sessionId: SID, claudeDir: dir },
+        [chatFingerprint("claude-code", SID), cursorFp],
+        undefined,
+        ["claude-code", "cursor"],
+      ),
+    ).toBeNull();
+    // A Cursor-only run is unmeasured.
+    expect(chatTimestamps(T0, T0 + 20 * MIN, {}, [cursorFp], undefined, ["cursor"])).toBeNull();
+  });
+
+  it("No records, < 2 timestamps and unreadable chats return null (never 0)", () => {
+    const logs: string[] = [];
+    const log = (m: string) => logs.push(m);
+
+    // Codex: a rollout with a single line inside the run window gives one stamp: null.
+    const codexHome = tmp();
+    writeRollout(codexHome, CXID(3), -5, [10]);
+    vi.stubEnv("CODEX_HOME", codexHome);
+    try {
+      expect(
+        chatTimestamps(T0, T0 + 20 * MIN, { codexThreadId: CXID(3) }, [], log, ["codex"]),
+      ).toBeNull();
+      // No records: a Codex chat id that no rollout holds.
+      expect(
+        chatTimestamps(T0, T0 + 20 * MIN, { codexThreadId: CXID(9) }, [], log, ["codex"]),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    // Claude Code: a single timestamp inside the window is not enough to measure a gap.
+    const SID = "44444444-5555-6666-7777-888888888888";
+    const dir = tmp();
+    const proj = path.join(dir, "projects", "-tmp-repo");
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(
+      path.join(proj, `${SID}.jsonl`),
+      [-3, 7, 30]
+        .map((min) =>
+          JSON.stringify({
+            type: "user",
+            timestamp: isoAt(min),
+            message: { role: "user", content: [{ type: "text", text: "ok" }] },
+          }),
+        )
+        .join("\n") + "\n",
+    );
+    expect(
+      chatTimestamps(T0, T0 + 20 * MIN, { sessionId: SID, claudeDir: dir }, [], log),
+    ).toBeNull();
+
+    // OpenCode: a database file that does not exist.
+    expect(
+      chatTimestamps(
+        T0,
+        T0 + 20 * MIN,
+        { opencodeSessionId: "ses_none", opencodeDb: path.join(tmp(), "missing.db") },
+        [],
+        log,
+        ["opencode"],
+      ),
+    ).toBeNull();
+
+    // Downstream: null stays unmeasured, never 0 idle.
+    const tb = timeBlock(T0, T0 + 20 * MIN, { rows: [], chatTimestamps: null });
+    expect(tb.split?.idle).toBeNull();
+  });
+
+  it("Antigravity conversation record times feed the idle calculator through AntigravityTranscripts", () => {
+    const CONV = "5a5b5c5d-1111-2222-3333-444455556666";
+    const appDataDir = tmp();
+    const logDir = path.join(appDataDir, "brain", CONV, ".system_generated", "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(logDir, "transcript.jsonl"),
+      [-5, 1, 3, 6, 30]
+        .map((min) =>
+          JSON.stringify({
+            type: "PLANNER_RESPONSE",
+            created_at: isoAt(min),
+            input_tokens: 100,
+            cache_read_tokens: 10,
+            output_tokens: 5,
+          }),
+        )
+        .join("\n") + "\n",
+    );
+    const stamps = chatTimestamps(
+      T0,
+      T0 + 20 * MIN,
+      antigravityTranscripts({
+        ANTIGRAVITY_CONVERSATION_ID: CONV,
+        ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+      }),
+      [],
+      undefined,
+      ["antigravity"],
+    );
+    expect(stamps).not.toBeNull();
+    expect(stamps).toEqual(expect.arrayContaining([T0 + MIN, T0 + 3 * MIN, T0 + 6 * MIN]));
+    expect(stamps).not.toContain(T0 - 5 * MIN);
+    expect(stamps).not.toContain(T0 + 30 * MIN);
+    const tb = timeBlock(T0, T0 + 20 * MIN, { rows: [], chatTimestamps: stamps });
+    expect(tb.split?.idle).not.toBeNull();
+  });
+
+  it("chatTimestamps leaves out the times of an unnamed root and sibling worker chats", () => {
+    const dbPath = path.join(tmp(), "opencode.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+      version text, agent text, time_created integer, time_updated integer, time_idle integer, idle_outcome text);
+      create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
+      time_updated integer, data text)`);
+    const insSession = db.prepare(
+      "insert into session_v2 values (?, 'p', ?, '/tmp/repo', 't', '2.1.2', 'build', ?, ?, ?, 'succeeded')",
+    );
+    const insMsg = db.prepare("insert into session_message values (?, ?, 'assistant', ?, ?, ?, ?)");
+    const sessions: Array<{ id: string; parentId: string | null; mins: number[] }> = [
+      { id: "ses_mgr", parentId: null, mins: [5, 6] },
+      { id: "ses_w1", parentId: "ses_mgr", mins: [1, 3] },
+      { id: "ses_w1_kid", parentId: "ses_w1", mins: [2] },
+      { id: "ses_w2", parentId: "ses_mgr", mins: [8, 9] },
+      { id: "ses_w2_kid", parentId: "ses_w2", mins: [10] },
+    ];
+    let seq = 1;
+    for (const s of sessions) {
+      insSession.run(s.id, s.parentId, T0, T0 + 10_000, T0 + 10_000);
+      for (const m of s.mins) {
+        const time = T0 + m * MIN;
+        insMsg.run(
+          `${s.id}_m${seq}`,
+          s.id,
+          seq,
+          time,
+          time,
+          JSON.stringify({
+            id: `${s.id}_m${seq}`,
+            agent: "build",
+            model: { id: "anthropic/claude-opus-5.5", providerID: "openrouter", variant: "high" },
+            tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
+            content: [],
+          }),
+        );
+        seq++;
+      }
+    }
+    db.close();
+
+    const stamps = chatTimestamps(
+      T0,
+      T0 + 20 * MIN,
+      { opencodeSessionId: "ses_w1", opencodeDb: dbPath },
+      [chatFingerprint("opencode", "ses_w1")],
+      undefined,
+      ["opencode"],
+    );
+    expect(stamps).not.toBeNull();
+    // The named child chat and its own subagent count.
+    expect(stamps).toEqual(expect.arrayContaining([T0 + MIN, T0 + 2 * MIN, T0 + 3 * MIN]));
+    // The unnamed root and the unnamed sibling (with its subagent) add no stamps.
+    for (const m of [5, 6, 8, 9, 10]) expect(stamps).not.toContain(T0 + m * MIN);
+  });
+
+  it("chatTimestamps returns null for a run that also ran on Cursor", () => {
+    const codexHome = tmp();
+    // A Codex rollout with 3 stamps late in the run window: measurable on its own.
+    writeRollout(codexHome, CXID(4), 12, [14, 16]);
+    vi.stubEnv("CODEX_HOME", codexHome);
+    const logs: string[] = [];
+    try {
+      const codexOnly = chatTimestamps(
+        T0,
+        T0 + 20 * MIN,
+        { codexThreadId: CXID(4) },
+        [chatFingerprint("codex", CXID(4))],
+        undefined,
+        ["codex"],
+      );
+      expect(codexOnly).not.toBeNull();
+      expect(codexOnly!.length).toBeGreaterThanOrEqual(3);
+
+      // The same run with a Cursor chat is unmeasured: the Cursor stretch would count as idle.
+      expect(
+        chatTimestamps(
+          T0,
+          T0 + 20 * MIN,
+          { codexThreadId: CXID(4) },
+          [chatFingerprint("codex", CXID(4)), chatFingerprint("cursor", "cursor-chat-2")],
+          (m) => logs.push(m),
+          ["codex", "cursor"],
+        ),
+      ).toBeNull();
+      expect(logs.some((m) => m.startsWith("[bkit-telemetry]"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("chatTimestamps returns null when the closing chat is on Cursor", () => {
+    const codexHome = tmp();
+    writeRollout(codexHome, CXID(4), 12, [14, 16]);
+    vi.stubEnv("CODEX_HOME", codexHome);
+    const logs: string[] = [];
+    try {
+      const src = contextSource({}, { platform: "cursor", id: "cursor-chat-2" });
+      expect(
+        chatTimestamps(
+          T0,
+          T0 + 20 * MIN,
+          { ...src, codexThreadId: CXID(4) },
+          [chatFingerprint("codex", CXID(4))],
+          (m) => logs.push(m),
+          ["codex"],
+        ),
+      ).toBeNull();
+      expect(logs.some((m) => m.startsWith("[bkit-telemetry]"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("populates run and per-step five-way splits, activeSpans and testsLock when split options are supplied", () => {
@@ -4886,7 +5272,38 @@ describe("five-way time split helpers in run-facts", () => {
     expect(validate(outcomeRow)).toEqual({ ok: true });
   });
 
-  it("claudeChatTimestamps returns null when Claude transcript files are unreadable or contain no timestamps", () => {
+  it("chatTimestamps returns null when a subagent chat of a single-host run cannot be read", () => {
+    const SID = "33333333-4444-5555-6666-777777777777";
+    const dir = tmp();
+    const proj = path.join(dir, "projects", "-tmp-sub-unreadable");
+    const sub = path.join(proj, SID, "subagents");
+    fs.mkdirSync(sub, { recursive: true });
+    const msg = (min: number, role: "user" | "assistant") =>
+      JSON.stringify({
+        type: role,
+        timestamp: isoAt(min),
+        message: { role, content: [{ type: "text", text: "ok" }] },
+      });
+    fs.writeFileSync(
+      path.join(proj, `${SID}.jsonl`),
+      [msg(1, "user"), msg(2, "assistant"), msg(15, "assistant")].join("\n") + "\n",
+    );
+    const subFile = path.join(sub, "agent-1.jsonl");
+    fs.writeFileSync(
+      subFile,
+      [msg(5, "user"), msg(8, "assistant"), msg(11, "assistant")].join("\n") + "\n",
+    );
+    fs.chmodSync(subFile, 0o000);
+    let stamps: number[] | null;
+    try {
+      stamps = chatTimestamps(T0, T0 + 20 * MIN, { sessionId: SID, claudeDir: dir });
+    } finally {
+      fs.chmodSync(subFile, 0o644);
+    }
+    expect(stamps).toBeNull();
+  });
+
+  it("chatTimestamps returns null when Claude transcript files are unreadable or contain no timestamps", () => {
     const SID = "22222222-3333-4444-5555-666666666666";
 
     // Case 1: unreadable transcript file (0o000)
@@ -4905,7 +5322,7 @@ describe("five-way time split helpers in run-facts", () => {
     fs.chmodSync(unreadableFile, 0o000);
     let unreadableStamps: number[] | null;
     try {
-      unreadableStamps = claudeChatTimestamps(T0, T0 + 20 * MIN, {
+      unreadableStamps = chatTimestamps(T0, T0 + 20 * MIN, {
         sessionId: SID,
         claudeDir: dirUnreadable,
       });
@@ -4925,7 +5342,7 @@ describe("five-way time split helpers in run-facts", () => {
         "not-valid-json",
       ].join("\n") + "\n",
     );
-    const noTsStamps = claudeChatTimestamps(T0, T0 + 20 * MIN, {
+    const noTsStamps = chatTimestamps(T0, T0 + 20 * MIN, {
       sessionId: SID,
       claudeDir: dirNoTs,
     });
