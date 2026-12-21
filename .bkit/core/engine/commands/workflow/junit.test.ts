@@ -165,7 +165,7 @@ describe("runGateUnderLock", () => {
     const dir = tmp();
     fs.writeFileSync(
       path.join(dir, "package.json"),
-      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore: 0.000001 } } }),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore: 0.000001 } } }),
     );
     const marker = path.join(dir, "ran");
     const log = path.join(dir, "logs", "gate.log");
@@ -195,7 +195,7 @@ describe("runGateUnderLock", () => {
     const dir = tmp();
     fs.writeFileSync(
       path.join(dir, "package.json"),
-      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore: 100000 } } }),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore: 100000 } } }),
     );
     const log = path.join(dir, "gate.log");
     const run = runGateUnderLock(
@@ -814,7 +814,7 @@ describe("waitForRoom", () => {
     const dir = tmp();
     fs.writeFileSync(
       path.join(dir, "package.json"),
-      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore } } }),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore } } }),
     );
     return dir;
   };
@@ -1017,7 +1017,7 @@ describe("runTestFile", () => {
     const dir = tmp();
     fs.writeFileSync(
       path.join(dir, "package.json"),
-      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore: 0.000001 } } }),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore: 0.000001 } } }),
     );
     const log = path.join(dir, "logs", "file.log");
     const base: NodeJS.ProcessEnv = {

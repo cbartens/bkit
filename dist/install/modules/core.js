@@ -523,6 +523,7 @@ export const SEEDED_BKIT_DEFAULTS = {
         // What bkit writes (ship's bookkeeping allow-list, the plans tree, docs/audits/**) is always a min push;
         // the seed adds nothing, because a project doc can be a test's input.
         minPushPaths: [...CONFIG_DEFAULTS.minPushPaths],
+        maxLoadPerCore: CONFIG_DEFAULTS.maxLoadPerCore,
         ciWorkflow: CONFIG_DEFAULTS.ciWorkflow,
         ciCapstone: CONFIG_DEFAULTS.capstoneJob,
         ciRequired: [...CONFIG_DEFAULTS.ciRequired],
@@ -535,7 +536,6 @@ export const SEEDED_BKIT_DEFAULTS = {
     },
     workflows: {
         minFreeGb: CONFIG_DEFAULTS.diskMinFreeGb,
-        maxLoadPerCore: CONFIG_DEFAULTS.maxLoadPerCore,
         worktree: { copy: [...CONFIG_DEFAULTS.worktreeCopy], install: CONFIG_DEFAULTS.worktreeInstall },
         tasks: { ...CONFIG_DEFAULTS.tasks },
         ...withBuildPublish(askBlocks()),

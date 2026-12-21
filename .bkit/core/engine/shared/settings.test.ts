@@ -466,9 +466,9 @@ describe("readBkitConfig", () => {
     expect(invalidBuildPublish({ publish: [1] })).toEqual(["build.publish"]);
   });
 
-  it("readBkitConfig reads workflows.maxLoadPerCore as a finite number 0 or more, else 1", () => {
+  it("readBkitConfig reads testing.maxLoadPerCore as a finite number 0 or more, else 1", () => {
     const read = (v: unknown) =>
-      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { maxLoadPerCore: v } } })))
+      readBkitConfig(root(JSON.stringify({ bkit: { testing: { maxLoadPerCore: v } } })))
         .maxLoadPerCore;
     expect(CONFIG_DEFAULTS.maxLoadPerCore).toBe(1);
     expect(readBkitConfig(root()).maxLoadPerCore).toBe(1);

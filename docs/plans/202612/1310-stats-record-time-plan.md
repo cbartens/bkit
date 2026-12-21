@@ -23,7 +23,7 @@ Decision order step 3 corrects the issue's temporal assumption: `runGateUnderLoc
 
 ### Narrative
 
-Before any test command, gate or push, bkit waits until the machine's 1-minute load is under `bkit.workflows.maxLoadPerCore` × CPU cores (`.bkit/workflows.md` § Machine load limit). How long it waited is never recorded, so `bkit stats` can't show how much build time goes to waiting for the machine.
+Before any test command, gate or push, bkit waits until the machine's 1-minute load is under `bkit.testing.maxLoadPerCore` × CPU cores (`.bkit/workflows.md` § Machine load limit). How long it waited is never recorded, so `bkit stats` can't show how much build time goes to waiting for the machine.
 
 ### Success Criteria
 

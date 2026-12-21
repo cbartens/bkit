@@ -791,7 +791,7 @@ describe("pushToDev", { timeout: tierTimeouts(true).testTimeout }, () => {
     const { root, remote, dir } = fixture();
     const pkgPath = path.join(root, "package.json");
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
-    pkg.bkit = { workflows: { maxLoadPerCore: 0.000001 } };
+    pkg.bkit = { testing: { maxLoadPerCore: 0.000001 } };
     fs.writeFileSync(pkgPath, JSON.stringify(pkg));
     git(root, "add", "package.json");
     git(root, "commit", "-qm", "set low load limit");

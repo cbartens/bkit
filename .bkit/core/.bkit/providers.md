@@ -693,7 +693,7 @@ Unattended multi-issue managed runs depend as much on each host's execution sett
 - **Stray ask rules:** User-level and `.local` `permissions.ask` or prompt rules still pause a run even in permissive modes (`Bypass permissions` included). Keep only intentional owner-consent gates (such as `--by=owner`) there and check `bkit check` advisories before starting a run.
 - **Matching manager and worker modes:** Manager and workers must share the same permission class so cross-session messages and wakes are not held or dropped. Verify the first spawned worker's mode before dispatching a full wave.
 - **Workflow defaults and authority:** Keep non-grill workflow ask points at `ask: false`, settle fact- and goal-decided open questions by `Decision order`, and apply `.bkit/workflows.md` § Managed-run ask-point authority so routine pauses resolve without interrupting the owner.
-- **Local environment hygiene:** Run from the main checkout on `dev`, keep feature worktrees under `.worktrees/{FID}`, respect the machine load limit (`bkit.workflows.maxLoadPerCore`) and shared test or database locks, and maintain at least 40 GB of free disk space before creating new worktrees.
+- **Local environment hygiene:** Run from the main checkout on `dev`, keep feature worktrees under `.worktrees/{FID}`, respect the machine load limit (`bkit.testing.maxLoadPerCore`) and shared test or database locks, and maintain at least 40 GB of free disk space before creating new worktrees.
 
 ---
 

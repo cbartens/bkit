@@ -561,7 +561,7 @@ describe("tests changed", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         scripts: { [BKIT_GATE_CHANGED_SCRIPT]: "x" },
-        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
       }),
     );
     commit("set low load limit");
@@ -585,7 +585,7 @@ describe("tests changed", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         scripts: { [BKIT_GATE_CHANGED_SCRIPT]: "x" },
-        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
       }),
     );
     commit("set low load limit");

@@ -285,11 +285,11 @@ export function readBkitConfig(root) {
     const testing = record(bkit.testing);
     const workflows = record(bkit.workflows);
     const worktree = record(workflows.worktree);
+    const maxLoadPerCore = testing.maxLoadPerCore;
     const ciSkip = testing.ciSkipPaths;
     const generated = testing.ciGenerated;
     const copy = worktree.copy;
     const minFreeGb = workflows.minFreeGb;
-    const maxLoadPerCore = workflows.maxLoadPerCore;
     const lanes = testing.ciRequired;
     const book = testing.minPushPaths;
     const provider = opencode.default;

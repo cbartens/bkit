@@ -168,6 +168,7 @@
       "minPushPaths": [
         "docs/**"
       ],
+      "maxLoadPerCore": 3,
       "ciWorkflow": "bkit-ci.yml",
       "ciCapstone": "bkit-tests-check",
       "ciRequired": [],
@@ -258,7 +259,6 @@
           "maxEscalate": 2
         }
       },
-      "maxLoadPerCore": 3,
       "plan": {
         "escalate": {
           "ask": true,

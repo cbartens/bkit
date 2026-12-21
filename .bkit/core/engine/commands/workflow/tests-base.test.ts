@@ -787,7 +787,7 @@ describe("tests base — load limit", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" },
-        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
       }),
     );
     fs.writeFileSync(
@@ -929,7 +929,7 @@ describe("tests base — load limit", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" },
-        bkit: { workflows: { maxLoadPerCore: opts.maxLoadPerCore } },
+        bkit: { testing: { maxLoadPerCore: opts.maxLoadPerCore } },
       }),
     );
     const failingXml = `<testsuite>${opts.files
@@ -1076,7 +1076,7 @@ describe("tests base — load limit", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" },
-        bkit: { workflows: { maxLoadPerCore: 0 } },
+        bkit: { testing: { maxLoadPerCore: 0 } },
       }),
     );
     const res = await invoke(["base", `--log=${log}`, `--file=${status}`, "--workflow=build"]);

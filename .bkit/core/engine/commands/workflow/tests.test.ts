@@ -6764,7 +6764,7 @@ describe("bkit tests red / green", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         scripts: { [BKIT_TEST_FILE_SCRIPT]: "runner", [BKIT_LINT_FILE_SCRIPT]: "linter" },
-        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
       }),
     );
     const argsLog = path.join(tmp("bkit-red-load-args-"), "args.log");
@@ -6794,7 +6794,7 @@ describe("bkit tests red / green", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         scripts: { [BKIT_TEST_FILE_SCRIPT]: "runner" },
-        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
       }),
     );
     const argsLog = path.join(tmp("bkit-green-load-args-"), "args.log");

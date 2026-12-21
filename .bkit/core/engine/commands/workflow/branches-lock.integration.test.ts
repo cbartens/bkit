@@ -207,7 +207,7 @@ describe("branches push through a real pre-push lock", () => {
       JSON.stringify({
         private: true,
         scripts: { "bkit:gate:static-unit": "node hook-gate.mjs" },
-        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
       }),
     );
     checkedGit("add", "package.json");

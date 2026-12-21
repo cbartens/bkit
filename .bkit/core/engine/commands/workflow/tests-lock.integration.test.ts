@@ -538,7 +538,7 @@ describe("tests lock through a consumer's wrapped gate", () => {
     const setMaxLoad = (maxLoadPerCore: number) => {
       const pkgPath = path.join(cwd, "package.json");
       const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
-      pkg.bkit = { workflows: { maxLoadPerCore } };
+      pkg.bkit = { testing: { maxLoadPerCore } };
       fs.writeFileSync(pkgPath, JSON.stringify(pkg));
     };
     delete env.BKIT_LOAD_CHECKED;
