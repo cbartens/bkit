@@ -154,6 +154,7 @@
     "cloud": {
       "agent": "claude"
     },
+    "autoCompactWindow": 300000,
     "providers": {
       "opencode": {
         "default": "openrouter",
