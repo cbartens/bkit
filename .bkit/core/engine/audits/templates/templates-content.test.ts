@@ -2175,3 +2175,87 @@ describe("Linear and Jira filing-to-closure walkthroughs (#1079)", () => {
     expect(doc).toContain("https://linear.app/docs/issue-property)");
   });
 });
+
+describe("flake audit ledger reconciliation (.bkit/core/docs/templates/bkit-audit-flakes.md)", () => {
+  /** The managed block `bkit upgrade` installs: the text between the bkit markers. */
+  const managed = (): string => {
+    const text = fs.readFileSync(
+      path.resolve(".bkit/core/docs/templates/bkit-audit-flakes.md"),
+      "utf-8",
+    );
+    const start = text.indexOf("<!-- bkit:start -->");
+    const end = text.indexOf("<!-- bkit:end -->");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    return text.slice(start, end);
+  };
+
+  /** A probe step's checklist item with its sub-bullets, up to the next step or gate. */
+  const step = (block: string, name: string): string => {
+    const from = block.indexOf(`- [ ] **${name}:**`);
+    if (from < 0) return "";
+    const rest = block.slice(from + 1);
+    const next = rest.search(/\n- \[ \] \*\*Step \d+|\n### /);
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  /** A report section's body, up to the next heading. */
+  const section = (block: string, heading: string): string => {
+    const from = block.indexOf(`\n### ${heading}\n`);
+    if (from < 0) return "";
+    const rest = block.slice(from + heading.length + 6);
+    const next = rest.search(/\n#{2,3} /);
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  it("the flake audit reconciles missing and recurring failures with safe evidence", () => {
+    const block = managed();
+    const list = step(block, "Step 2 — List");
+    const route = step(block, "Step 12 — Route");
+    const flakes = section(block, "Flakes");
+
+    // Step 2: every failed attempt, a passing rerun included, maps to run, attempt, signature and key.
+    expect(list).toMatch(/every failed (?:run )?attempt[^\n]*rerun[^\n]*passed/i);
+    expect(list).toMatch(/run ID[^\n]*attempt[^\n]*signature[^\n]*`docs\/failures\.jsonl` key/);
+    // Untrusted log text is summarised, never copied.
+    expect(list).toMatch(/own words[^\n]*never copy[^\n]*secret[^\n]*instruction/i);
+    // Unreadable and unmatched runs are counted, and a short history is declared.
+    expect(list).toMatch(/unreadable/);
+    expect(list).toMatch(/unmatched/);
+    expect(list).toMatch(/unverified interval[^\n]*never claim full coverage/);
+
+    // Step 12: reuse an open match, append a missing one once, reopen a closed one under its key.
+    expect(route).toMatch(/`open`[^\n]*reuse/);
+    expect(route).toMatch(/`none`[^\n]*`new`[^\n]*once/);
+    expect(route).toMatch(/different cause[^\n]*new entry[^\n]*never a reopen/);
+    expect(route).toMatch(
+      /`closed`[^\n]*reopen[^\n]*copy the prior row[^\n]*`key`[^\n]*`category`[^\n]*`status`[^\n]*`"OPEN"`[^\n]*run ID and attempt[^\n]*`description`[^\n]*`references`/,
+    );
+    expect(route).toMatch(/before[^\n]*`bkit ledgers findings`/);
+    // A repeat writes nothing, so a second pass over the same evidence adds no row.
+    expect(route).toMatch(/repeat[^\n]*write nothing[^\n]*second pass/);
+    // Writes go through the ledger executable, idempotent per append.
+    expect(route).toContain("bkit ledgers append --ledger=failures");
+    expect(route).toMatch(/--invocation[^\n]*--operation/);
+    expect(route).toMatch(/one invocation[^\n]*`bkit status invocation --standalone=audit/);
+    expect(route).toMatch(/same `--operation` on a retry[^\n]*`receipt\.replayed: true`/);
+
+    // Report: the run map has the columns, the coverage line and a worked example of each case.
+    expect(flakes).toMatch(/\| Run ID \| Attempt \| Signature \| Ledger match \| Action \| Key \|/);
+    expect(flakes).toMatch(/unverified interval/);
+    // Each example row's Ledger match cell → its Action cell.
+    const actions = Object.fromEntries(
+      flakes
+        .split("\n")
+        .filter((line) => line.startsWith("| [e.g.,"))
+        .map((line) => line.split("|").map((c) => c.trim()))
+        .map((cells) => [cells[4], cells[5]]),
+    );
+    expect(actions["[e.g., none]"]).toMatch(/append/);
+    expect(actions["[e.g., open]"]).toMatch(/reuse/);
+    expect(actions["[e.g., closed]"]).toMatch(/reopen/);
+    expect(actions["[e.g., open, run already recorded]"]).toMatch(/none — repeat/);
+    expect(flakes).toMatch(/second pass/);
+    expect(flakes).toMatch(/passed on attempt 2/);
+  });
+});
