@@ -1,9 +1,9 @@
 Verdict: CONCERNS
 Failures: 1
 Fixable: true
-Tasks: none
+Tasks: 11
 Loosened: none
-Fingerprint: 2c354cb70d1124d10ba59cef4cf9e98933713bfe21beca4fe697ad4f1c0fa2d8
+
 <!-- verdict:end -->
 
 # Plan Verification
@@ -22,23 +22,20 @@ None
 
 ## Previously Attempted
 
-None
+None. This is the first verification of group 4.
 
 ## Notes
 
-Task 8 code is in place: `RETIRED_SETTINGS_ENTRIES` (`.bkit/core/engine/install/write.ts:364`) holds the ten `mcp__claude_ai_Linear__<tool>` strings; `findRetiredSettingsEntries` skips listed values when detecting edited copies, so they report as `retired`; `writeTier2JsonContained` prunes them through `liveList`; `dist/install/write.js` matches; the `docs/migrations.md` row names each value and its tags (the list-versus-migrations test passes). Both TEST FIRST tests and the five rewritten tests pass (`write.test.ts`, `claude.integration.test.ts`: 133 passed). Test-first audit: Enforced true, 0 gaps, no Taken over / Unproven / Changed by a code step / Updated tests / Already landed sections. The five rewritten earlier-task tests belong to takeover tasks 9-13 (group 5, commit `b59e312ec`), not judged here. Decision record `build-decision-1-1.md` (Task 7, `Decision: Fix now`, assumed by the orchestrator, not the owner's answer) bears on no group 4 gap. One gap open: the plan's Concrete Example still uses `mcp__claude_ai_Linear__get_issue` as the edited example, so Task 8 is not ticked. `docs/testing.md` and `docs/observability.md` present; the change adds no error path.
+- Task 11 `DONE WHEN` is met. `oneLine` in `.bkit/core/engine/shared/text.ts` now folds C0, DEL, C1 (U+0080 to U+009F, which includes U+0085), U+2028 and U+2029. `dist/shared/text.js` is rebuilt to match. Every string from the person's file that `reportRetiredSettingsEntries` names goes through `oneLine` (`write.ts:839`, `:864`, `:865`, `:887`, `:898`). That covers the moved-hook command and an edited entry's held value through `findingLabel`, and the `hooks` event key through `e.path`. `e.movedTo`, `e.retired` and the edited branch's `e.path` come from the template or the list, not from the person's file. A string without these characters folds byte for byte as before, because the change only adds characters to the fold set.
+- Task 11 `TEST FIRST` test `writeTier2JsonContained — retired settings entries > a moved bkit hook command holding a Unicode line separator is named on one line in the advisory and the removed line` exists. The test-first audit shows it red, then green. Run here on its own, it passed (1 passed). `vitest run` over the `oneLine` callers' test files (`write.test.ts`, `shared/text.test.ts`, `commands/workflow/review.test.ts`, `audits/templates/insert-ignore.test.ts`) gave 4 files and 250 tests passed.
+- Task 11 is on the `Tasks` line because its `DONE WHEN` holds and it has no test-first audit gap. The one logged gap is the test catalogue: `docs/testing.md:927` names the group 2 one-line tests but not this task's new test. Remediation adds one test title to that row.
+- Test-first audit, Task 10 `not-green` gap (`tests/shell/bkit-rotate-gh-token.bats` missing): no gap. Decision record `build-decision-2-3.md` Q1 is the owner's Accept (`by: owner`, `assumed: false`, 2026-12-20). The finding becomes an out-of-goal deferral, the plan ticks Task 10 `[x]`, and the brief shows it as done.
+- Test-first audit `Unproven`: Task 10 `tests/shell/bkit-rotate-gh-token.bats` "runs no bkit-secrets.mjs from a folder outside the trusted checkouts". The owner answers it once, at the end of the build. No gap.
+- `build-decision-2-3.md` Q2 (Fix now, `headless`, `fixTask: 11`) is the source of Task 11.
+- The test-first audit has no `Taken over`, `Updated tests`, `Already landed` or `delete-still-referenced` sections.
+- The diff does not change `bkit-text-ceiling.json`. The `.bkit/friction.jsonl` rows in the diff are orchestrator ledger appends and outside any task.
+- The docs (`.bkit/core/.bkit/install.md:233`, `docs/migrations.md:55`) say "named on one line". That wording still matches the wider fold, so they need no edit.
 
 ## Identified Gaps Log
 
-1 gap.
-
-TASK 8: `docs/plans/202611/985-install-settings-merge-plan.md:45` Concrete Example still uses `mcp__claude_ai_Linear__get_issue` as the person's edited example (Setup line 45, step 2 line 50), a string bkit shipped in v0.4.0-v2.2.3 and that `bkit upgrade` now removes, so the example describes the wrong outcome; DONE WHEN requires a string no release shipped there — Fixable: true
-
-## Findings Log
-
-<!-- bkit:task 1 start -->
-- [ ] **TASK 1:** TASK 8: plan Concrete Example still uses a retired string as the edited example
-  **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `docs/plans/202611/985-install-settings-merge-plan.md:45` · **Round:** 1
-  - **DONE WHEN:** The plan's Concrete Example (Setup line 45 and step 2 line 50) uses as the person's edited example a string no release shipped (for example mcp__claude_ai_Linear__my_own_tool), not mcp__claude_ai_Linear__get_issue, which is now a retired entry that bkit upgrade removes.
-  - **TEST FIRST:**
-<!-- bkit:task 1 end -->
+TASK 11: `docs/testing.md:927` (`write.test.ts` row) names the one-line naming tests of `writeTier2JsonContained — retired settings entries` by title but not the test this task added (`a moved bkit hook command holding a Unicode line separator is named on one line in the advisory and the removed line`), so the catalogue omits a test the build added, the same doc gap decision `build-decision-2-2.md` Q2 sent back for group 2 — Fixable: true

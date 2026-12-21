@@ -2,7 +2,7 @@
 // the provider-templated `opencode.json`.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { writeTier2, deepMergeJson, ensureDir, isJsonObject, mergeTrackerEntry, RETIRED_OPENCODE_BASH_ENTRIES, RETIRED_OPENCODE_PERMISSION_ENTRIES, } from "../write.js";
+import { writeTier2, deepMergeJson, ensureDir, isJsonObject, mergeTrackerEntry, RETIRED_SETTINGS_ENTRIES, findRetiredSettingsEntries, pruneRetiredSettingsEntries, reportRetiredSettingsEntries, } from "../write.js";
 import { buildOpencodeShellPermissions } from "../shell-permissions.js";
 import { stampManagedVersion } from "../version-file.js";
 import { applyOpencodeAgent, applyOpencodeCommand } from "../../render/hosts.js";
@@ -308,7 +308,7 @@ function injectOpencodeDerivedAllows(parsed, cwd) {
  * Mirrors writeTier2JsonContained's contract (first-install write, idempotent no-op via
  * final equality, else merge), so dry-run and real runs compute the identical writeset.
  */
-export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws) {
+export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws, options) {
     const template = JSON.parse(renderedTemplate);
     if (!fs.existsSync(relDst)) {
         // First install — write template as-is.
@@ -325,7 +325,7 @@ export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws) {
     if (existing === null) {
         throw new Error(`[bkit] ${relDst} is malformed JSON — fix manually before running bkit install`);
     }
-    const prunedExisting = pruneRetiredOpencodeBashEntries(existing, template);
+    const prunedExisting = pruneRetiredSettingsEntries(relDst, existing, RETIRED_SETTINGS_ENTRIES, template);
     const merged = deepMergeJson(prunedExisting, template);
     // A permission the template ships as a plain string (`"webfetch": "allow"`) must not replace
     // a per-pattern map holding a choice of the consumer's: the merge above lets the plain value
@@ -382,45 +382,26 @@ export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws) {
         merged.provider = orderedProv;
     }
     const mergedStr = JSON.stringify(merged, null, 2) + "\n";
-    if (mergedStr === fs.readFileSync(relDst, "utf-8"))
-        return; // idempotent guard
-    if (!dryRun) {
+    const unchanged = mergedStr === fs.readFileSync(relDst, "utf-8"); // idempotent guard
+    if (!unchanged && !dryRun) {
         fs.writeFileSync(relDst, mergedStr, "utf-8");
     }
-    ws.writes.push({ path: relDst, action: "update" });
-}
-/** Drop the retired `retired[key] === value` entries of one `permission` map the template no longer ships. */
-function pruneRetiredPermissionMap(held, shipped, retired) {
-    let changed = false;
-    const next = {};
-    for (const [k, v] of Object.entries(held)) {
-        if (!(k in shipped) && retired[k] === v) {
-            changed = true;
-            continue;
-        }
-        next[k] = v;
+    if (options?.reportRetired !== false) {
+        const found = findRetiredSettingsEntries(relDst, existing, template, RETIRED_SETTINGS_ENTRIES);
+        // A held value the merge replaced is not kept, so it gets no is-kept warning.
+        const keptEdited = found.edited.filter((e) => {
+            if (e.key === undefined)
+                return true;
+            let node = merged;
+            for (const part of e.path.split(".")) {
+                node = isJsonObject(node) ? node[part] : undefined;
+            }
+            return isJsonObject(node) && Object.hasOwn(node, e.key);
+        });
+        reportRetiredSettingsEntries(relDst, { retired: found.retired, edited: keptEdited }, dryRun, options?.advisories, []);
     }
-    return changed ? next : undefined;
-}
-function pruneRetiredOpencodeBashEntries(existing, template) {
-    if (!isJsonObject(existing.permission))
-        return existing;
-    const tmplPermission = isJsonObject(template.permission) ? template.permission : {};
-    const retiredByMap = {
-        bash: RETIRED_OPENCODE_BASH_ENTRIES,
-        ...RETIRED_OPENCODE_PERMISSION_ENTRIES,
-    };
-    let permission = existing.permission;
-    for (const [name, retired] of Object.entries(retiredByMap)) {
-        const held = permission[name];
-        if (!isJsonObject(held))
-            continue;
-        const shipped = isJsonObject(tmplPermission[name]) ? tmplPermission[name] : {};
-        const next = pruneRetiredPermissionMap(held, shipped, retired);
-        if (next)
-            permission = { ...permission, [name]: next };
-    }
-    return permission === existing.permission ? existing : { ...existing, permission };
+    if (!unchanged)
+        ws.writes.push({ path: relDst, action: "update" });
 }
 /**
  * Remove exactly one bkit-seeded provider block from the consumer's opencode.json.
@@ -480,7 +461,7 @@ export function runOpencodeModule(ctx) {
             // `.bkit-staging` scratch file.
             const rendered = renderOpencodeJson(jsonSrc, issueTracker, provider, process.cwd());
             const prevLen = ws.writes.length;
-            reconcileOpencodeJson(rendered, jsonDst, dryRun, ws);
+            reconcileOpencodeJson(rendered, jsonDst, dryRun, ws, { advisories });
             if (ws.writes.length > prevLen) {
                 console.log(`${logPrefix} ${tag}opencode: ${jsonDst}`);
             }

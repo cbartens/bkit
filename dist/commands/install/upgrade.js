@@ -195,7 +195,7 @@ export function runUpgrade(candidates, options) {
                     reconcileOpencodeJson(contentOverride, absolutePath, options.dryRun, ws);
                 }
                 else {
-                    writeTier2JsonContained(templatePath, absolutePath, options.dryRun, ws, undefined, resolveClaudeDerivedAllows(cwd), contentOverride);
+                    writeTier2JsonContained(templatePath, absolutePath, options.dryRun, ws, undefined, resolveClaudeDerivedAllows(cwd), contentOverride, cwd);
                 }
             }
             else {
@@ -574,7 +574,9 @@ export async function runUpgradeCommand(upgradeFlags) {
                 const upgradeWs = { writes: [] };
                 for (const provider of otherProviders) {
                     const rendered = renderOpencodeJson(jsonSrc, upgradeTracker, provider, process.cwd());
-                    reconcileOpencodeJson(rendered, OPENCODE_JSON_DST, upgradeFlags.dryRun, upgradeWs);
+                    reconcileOpencodeJson(rendered, OPENCODE_JSON_DST, upgradeFlags.dryRun, upgradeWs, {
+                        reportRetired: false,
+                    });
                 }
                 for (const w of upgradeWs.writes) {
                     console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: additional provider ${w.path}`);

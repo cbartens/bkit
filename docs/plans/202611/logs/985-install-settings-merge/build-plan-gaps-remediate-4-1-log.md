@@ -1,5 +1,4 @@
 Verdict: PASS
-Strategy: STANDARD
 Fixed: 1
 
 <!-- verdict:end -->
@@ -7,4 +6,5 @@ Fixed: 1
 # Plan Gaps
 
 ## Remediation Log
-DONE — Gap 1: TASK 8 Concrete Example used retired get_issue as edited example — replaced with mcp__claude_ai_Linear__my_own_tool on plan lines 45 and 50 (docs/plans/202611/985-install-settings-merge-plan.md)
+
+DONE — Gap 1: Task 11 docs/testing.md:927 omitted the Unicode line separator test — added its title to the write.test.ts row (docs/testing.md)

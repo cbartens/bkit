@@ -165,6 +165,11 @@ When a release retires a shipped grant, `bkit upgrade` removes it from a project
 | A caller-supplied hook-command row whose command names no `bkit-*` hook file throws and removes nothing | Unit | `.bkit/core/engine/install/write.test.ts` | 4 |
 | A hook-command finding is named by its command and event in the `retired-settings-entry` advisory and the `removed` line, with no grant-keeping advice | Unit | `.bkit/core/engine/install/write.test.ts` | 4 |
 | A real upgrade over a temporary consumer, with a stand-in hook-command row registered, strips the retired `bkit-*` hook from its group, drops a group the removal empties, keeps the person's own hook, and its `retired-settings-entry` output (the `removed` line) names the command and its event | Integration | `.bkit/core/engine/commands/install/upgrade.integration.test.ts` | 4 |
+| writeTier2JsonContained — retired settings entries > a moved bkit hook command holding a line break is named on one line in the advisory and the removed line | Unit | `.bkit/core/engine/install/write.test.ts` | 6 |
+| reconcileOpencodeJson — retired entries reporting > a failed opencode.json write prints no removed line and leaves the retired key in the file | Integration | `.bkit/core/engine/install/modules/opencode.integration.test.ts` | 7 |
+| reconcileOpencodeJson — retired entries reporting > a permission.webfetch map the run replaces with the shipped value gets no is-kept warning | Integration | `.bkit/core/engine/install/modules/opencode.integration.test.ts` | 7 |
+| runs no bkit-secrets.mjs from a folder outside the trusted checkouts | Unit | `tests/shell/bkit-rotate-gh-token.bats` | 10 |
+| writeTier2JsonContained — retired settings entries > a moved bkit hook command holding a Unicode line separator is named on one line in the advisory and the removed line | Unit | `.bkit/core/engine/install/write.test.ts` | 11 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -205,7 +210,7 @@ When a release retires a shipped grant, `bkit upgrade` removes it from a project
 
 - [x] confirmed — `.bkit/core/engine/install/write.ts`: the retired list gains the 58 OpenCode map-key rows and loses the two OpenCode constants; prune and find handle map keys and skip what the template ships, on both the `retired` and the `edited` branch; the moved-hook rule reports what it strips; `reportRetiredSettingsEntries` is exported, names each finding once by file, path, key and value, adds a file's entries to a `retired-settings-entry` advisory already in the list, and gives the grant-keeping advice to `.claude/settings.json` array-member findings only; `writeTier2JsonContained`'s `liveList` filters rows by file before it drops a derived value; the list gains the hook-command row shape (Task 4): its prune strips the command from its group through the group filter it now shares with the moved-hook rule, skips a command the rendered template runs under that event, and a caller-supplied hook-command row whose command names no `bkit-*` hook file throws.
 - [x] confirmed — `.bkit/core/engine/install/modules/opencode.ts`: `reconcileOpencodeJson` prunes and reports through the one list and takes an options object; the two OpenCode prune helpers are deleted.
-- [x] confirmed — `.bkit/core/engine/commands/install/upgrade.ts`: the additional-provider `reconcileOpencodeJson` call passes `{ reportRetired: false }`.
+- [x] confirmed — `.bkit/core/engine/commands/install/upgrade.ts`: the additional-provider `reconcileOpencodeJson` call passes `{ reportRetired: false }`; the json-candidate writeTier2JsonContained call passes cwd as projectRoot, so a moved hook is named by its repo-relative file. "all as per your recommendations" (owner, 2026-12-21, via manager)
 - [x] confirmed — `dist/install/write.js`, `dist/install/modules/opencode.js`, `dist/commands/install/upgrade.js`: rebuilt by `pnpm build` from the three sources above, no hand edit.
 - Owner answer of 2026-12-19 (`docs/plans/202611/logs/985-install-settings-merge/plan-answers-1.md`): the owner approved the changes to `.bkit/core/engine/install/write.ts`, `.bkit/core/engine/install/modules/opencode.ts`, `.bkit/core/engine/commands/install/upgrade.ts` and their `dist/` rebuilds. Task 4 changes only `write.ts` from this list and adds no other sensitive file.
 - No settings template, hook file, `bkit check` code under `.bkit/core/engine/checks/**` (the first-per-id dedupe in `dedupeById` stays), CI workflow or `.husky/*` file changes.
@@ -499,7 +504,7 @@ One group of five tasks, in build order: the one list and its prune (Task 1), Op
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Move the OpenCode retired keys into the one list and prune both shapes through it
+- [x] **TASK 1:** Move the OpenCode retired keys into the one list and prune both shapes through it
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, § Test first
   - **READ:** `docs/security.md`: § Trust boundaries (the registered-row guard stays)
   - **READ:** `pruneRetiredOpencodeBashEntries` in `.bkit/core/engine/install/modules/opencode.ts`: the exact-value and template-key rules being moved
@@ -521,17 +526,17 @@ One group of five tasks, in build order: the one list and its prune (Task 1), Op
   - **UPDATE:** `docs/migrations.md`: the "Retired OpenCode permission asks removed" row lists every retired key with its value and release tag, and its `Where` cell names `RETIRED_SETTINGS_ENTRIES` and `pruneRetiredSettingsEntries`
   - **DONE WHEN:** `rg -n "RETIRED_OPENCODE_|pruneRetiredPermissionMap|pruneRetiredOpencodeBashEntries" .bkit/core/engine` finds nothing; the new `write.test.ts` cases pass, including `throws on an injected map-key row the list does not register` and `keeps a retired map key holding an object or another non-matching value`; `does not remove a deny rule named by an injected retired list` passes unchanged; `retired settings list — docs/migrations.md` passes with the OpenCode rows; every case in `reconcileOpencodeJson — retired permission.bash keys` in `.bkit/core/engine/install/modules/opencode.integration.test.ts` passes unchanged, and `a contained opencode.json still loses its retired key and keeps key order` passes; the whole of `.bkit/core/engine/install/write.test.ts` and `.bkit/core/engine/install/modules/claude.integration.test.ts` passes, since `writeTier2JsonContained` serves Claude, Cursor, Codex, Antigravity and upgrade; `pnpm typecheck` passes.
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › prunes a retired map key whose value matches and keeps the person's keys` fails on the retired `curl *` key still being in `permission.bash` after the prune
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › keeps a retired member or key the rendered template still ships` fails on the shipped member being removed
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › finds a retired curl key and gives no finding for sudo, which the rendered OpenCode template ships as deny` fails on `retired` holding no `curl *` finding, and after the map-key find lands, on `"sudo *": "deny"` from the real `renderOpencodeJson` output showing up as `retired` or `edited`
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › reports a retired map key held with another value as edited and keeps it` fails on the `edited` findings being empty
-    - `.bkit/core/engine/install/write.test.ts` `retired settings list — shipped settings › retired settings list holds the 55 OpenCode bash keys, 2 read keys and the webfetch wildcard` fails on the OpenCode bash row count "expected 0 to be 55"
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > prunes a retired map key whose value matches and keeps the person's keys` fails on the retired `curl *` key still being in `permission.bash` after the prune
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > keeps a retired member or key the rendered template still ships` fails on the shipped member being removed
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > finds a retired curl key and gives no finding for sudo, which the rendered OpenCode template ships as deny` fails on `retired` holding no `curl *` finding, and after the map-key find lands, on `"sudo *": "deny"` from the real `renderOpencodeJson` output showing up as `retired` or `edited`
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > reports a retired map key held with another value as edited and keeps it` fails on the `edited` findings being empty
+    - `.bkit/core/engine/install/write.test.ts` `retired settings list — shipped settings > retired settings list holds the 55 OpenCode bash keys, 2 read keys and the webfetch wildcard` fails on the OpenCode bash row count "expected 0 to be 55"
 
 <!-- bkit:task 1 end -->
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Report retired OpenCode keys through `retired-settings-entry`
+- [x] **TASK 2:** Report retired OpenCode keys through `retired-settings-entry`
   - **READ:** `docs/observability.md`: § Log Format, § Advisory Checklist Output
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?
   - **READ:** `dedupeById` in `.bkit/core/engine/checks/before/index.ts`: keeps the first advisory per id, so the report adds to one shared advisory; this file does not change
@@ -546,17 +551,17 @@ One group of five tasks, in build order: the one list and its prune (Task 1), Op
   - **DEPENDS ON:** 1
   - **DONE WHEN:** a `bkit check` dry run over a seeded `.opencode/opencode.json` records one `retired-settings-entry` advisory naming the file and each of `curl *` and `wget *`; with a `.claude/settings.json` advisory already in the list, the list still holds one `retired-settings-entry` advisory, naming both files; a clean file records none; the cases below pass; `a retired value held twice is named once, in the printed lines and in the advisory` and the existing `claude.integration.test.ts` case `runClaudeModule dry run reports retired settings entries` still pass.
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries › a second file's retired entries join the retired-settings-entry advisory already in the list` fails on the advisory list holding two advisories with id `retired-settings-entry`
-    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting › a dry run with an advisory list reports a retired key as a retired-settings-entry advisory` fails on no advisory with id `retired-settings-entry` being recorded, or on the advisory naming only one of `curl *` and `wget *`
-    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting › a real run names each key it removed` fails on the output holding no line that names the removed `curl *` key, or no separate line that names the removed `wget *` key
-    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting › a run without an advisory list warns once that a retired key with another value is kept` fails on no warning being printed for the edited key, or on the warning not saying that the key holds another value than the retired one
-    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant › upgrade dry run with two OpenCode providers names each retired key once` fails on the retired key's line count "expected 0 to be 1"
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a second file's retired entries join the retired-settings-entry advisory already in the list` fails on the advisory list holding two advisories with id `retired-settings-entry`
+    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting > a dry run with an advisory list reports a retired key as a retired-settings-entry advisory` fails on no advisory with id `retired-settings-entry` being recorded, or on the advisory naming only one of `curl *` and `wget *`
+    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting > a real run names each key it removed` fails on the output holding no line that names the removed `curl *` key, or no separate line that names the removed `wget *` key
+    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting > a run without an advisory list warns once that a retired key with another value is kept` fails on no warning being printed for the edited key, or on the warning not saying that the key holds another value than the retired one
+    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant > upgrade dry run with two OpenCode providers names each retired key once` fails on the retired key's line count "expected 0 to be 1"
 
 <!-- bkit:task 2 end -->
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Report moved `bkit-*` hooks through the same channel, and prove the five hosts end to end
+- [x] **TASK 3:** Report moved `bkit-*` hooks through the same channel, and prove the five hosts end to end
   - **READ:** `pruneMovedBkitHooks` in `.bkit/core/engine/install/write.ts`: the strip rule that gains a collector
   - **READ:** `.bkit/core/engine/commands/install/upgrade.integration.test.ts`: the `#1117 — upgrade retires stale Antigravity hook drivers and PreToolUse rules group` seed for the Antigravity moved hook
   - **READ:** `docs/observability.md`: § Advisory Checklist Output
@@ -568,18 +573,25 @@ One group of five tasks, in build order: the one list and its prune (Task 1), Op
   - **DEPENDS ON:** 1, 2
   - **DONE WHEN:** a dry run over a hooks file holding a moved `bkit-*` hook records a `retired-settings-entry` advisory naming the command; the consumer-hook case and the cases below pass; the `#1117` suite passes unchanged; the whole of `.bkit/core/engine/install/write.test.ts` and `.bkit/core/engine/install/modules/claude.integration.test.ts` passes, since `writeTier2JsonContained` serves Claude, Cursor, Codex, Antigravity and upgrade.
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries › a dry run reports a moved bkit hook as a retired-settings-entry advisory` fails on no advisory naming the moved hook command
-    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries › a real run names the moved bkit hook, its old event and every event the template runs it under` fails on the output holding no line that names `hooks.PreToolUse`
-    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries › a moved bkit hook in .claude/settings.json is named without the grant-keeping advice` fails on the output holding no `removed` line for the moved hook, or on a line that points to `settings.local.json`
-    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries › a contained hooks file still loses and reports a moved bkit hook` fails on no `retired-settings-entry` advisory naming the moved hook when the file already holds the whole template
-    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant › check over five installed hosts names each file holding a retired entry and exits 1` fails on `.agents/plugins/bkit/hooks.json` missing from the `retired-settings-entry` advisory, or on the checklist holding more than one `retired-settings-entry` advisory
-    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant › upgrade over five installed hosts removes and names each retired entry and a second check is clean` fails on the upgrade output not naming the moved Antigravity hook
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a dry run reports a moved bkit hook as a retired-settings-entry advisory` fails on no advisory naming the moved hook command
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a real run names the moved bkit hook, its old event and every event the template runs it under` fails on the output holding no line that names `hooks.PreToolUse`
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a moved bkit hook in .claude/settings.json is named without the grant-keeping advice` fails on the output holding no `removed` line for the moved hook, or on a line that points to `settings.local.json`
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a contained hooks file still loses and reports a moved bkit hook` fails on no `retired-settings-entry` advisory naming the moved hook when the file already holds the whole template
+    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant > check over five installed hosts names each file holding a retired entry and exits 1` fails on `.agents/plugins/bkit/hooks.json` missing from the `retired-settings-entry` advisory, or on the checklist holding more than one `retired-settings-entry` advisory
+    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant > upgrade over five installed hosts removes and names each retired entry and a second check is clean` fails on the upgrade output not naming the moved Antigravity hook
+  - **TEST EXCEPTION:**
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a dry run reports a moved bkit hook as a retired-settings-entry advisory` fails on no advisory naming the moved hook command — Accept all (owner, 2026-12-20)
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a real run names the moved bkit hook, its old event and every event the template runs it under` fails on the output holding no line that names `hooks.PreToolUse` — Accept all (owner, 2026-12-20)
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a moved bkit hook in .claude/settings.json is named without the grant-keeping advice` fails on the output holding no `removed` line for the moved hook, or on a line that points to `settings.local.json` — Accept all (owner, 2026-12-20)
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a contained hooks file still loses and reports a moved bkit hook` fails on no `retired-settings-entry` advisory naming the moved hook when the file already holds the whole template — Accept all (owner, 2026-12-20)
+    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant > check over five installed hosts names each file holding a retired entry and exits 1` fails on `.agents/plugins/bkit/hooks.json` missing from the `retired-settings-entry` advisory, or on the checklist holding more than one `retired-settings-entry` advisory — Accept all (owner, 2026-12-20)
+    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant > upgrade over five installed hosts removes and names each retired entry and a second check is clean` fails on the upgrade output not naming the moved Antigravity hook — Accept all (owner, 2026-12-20)
 
 <!-- bkit:task 3 end -->
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Add the hook-command row shape, so one list row takes back a `bkit-*` hook a release removes outright
+- [x] **TASK 4:** Add the hook-command row shape, so one list row takes back a `bkit-*` hook a release removes outright
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need?, § Test first
   - **READ:** `docs/security.md`: § Trust boundaries (a hook-command row never removes the person's hook or a hook the template still runs)
   - **READ:** `groupCommands` in `.bkit/core/engine/install/write.ts`: how a group's commands are read
@@ -597,18 +609,18 @@ One group of five tasks, in build order: the one list and its prune (Task 1), Op
   - **DEPENDS ON:** 1, 2, 3
   - **DONE WHEN:** the cases below pass, the `upgrade.integration.test.ts` hook-command case included; `throws on an injected hook-command row whose command names no bkit hook file` passes (it cannot fail first: today an injected row with a path other than `permissions.allow` already throws); the Task 3 moved-hook cases and the `#1117 — upgrade retires stale Antigravity hook drivers and PreToolUse rules group` suite pass unchanged, since the moved-hook rule now calls the shared group filter; `retired settings list — docs/migrations.md` passes unchanged; the whole of `.bkit/core/engine/install/write.test.ts` and `.bkit/core/engine/install/modules/claude.integration.test.ts` passes; `pnpm typecheck` passes.
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › prunes a retired hook command from its group and keeps the person's hook beside it` fails on the prune refusing the hook-command row, or on the retired command still being under `hooks.PreToolUse`
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › drops a hook group the retired hook command emptied` fails on an empty group being left under `hooks.PreToolUse`
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › keeps a retired hook command the rendered template still runs under that event` fails on the hook the template still runs being removed, or on the prune refusing the hook-command row
-    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › finds a retired hook command under its event and gives no finding for a command that only starts like it` fails on `retired` holding no finding for the retired command
-    - `.bkit/core/engine/install/write.test.ts` `reportRetiredSettingsEntries — hook-command rows › names a retired hook command by its event in the advisory and the removed line, with no grant-keeping advice` fails on the advisory or the `removed` line not naming the command under `hooks.PreToolUse`, or on a line that points to `settings.local.json`
-    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant › upgrade strips a retired hook command a registered hook-command row names, drops the emptied group and keeps the person's hook` fails on the upgrade refusing the stand-in hook-command row, on the stand-in command still being under `hooks.PreToolUse`, on the emptied group being left, on the person's `consumer-audit.cjs` hook being removed, or on the upgrade output holding no `removed` line that names the command and `hooks.PreToolUse`
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > prunes a retired hook command from its group and keeps the person's hook beside it` fails on the prune refusing the hook-command row, or on the retired command still being under `hooks.PreToolUse`
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > drops a hook group the retired hook command emptied` fails on an empty group being left under `hooks.PreToolUse`
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > keeps a retired hook command the rendered template still runs under that event` fails on the hook the template still runs being removed, or on the prune refusing the hook-command row
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune > finds a retired hook command under its event and gives no finding for a command that only starts like it` fails on `retired` holding no finding for the retired command
+    - `.bkit/core/engine/install/write.test.ts` `reportRetiredSettingsEntries — hook-command rows > names a retired hook command by its event in the advisory and the removed line, with no grant-keeping advice` fails on the advisory or the `removed` line not naming the command under `hooks.PreToolUse`, or on a line that points to `settings.local.json`
+    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `#985 — upgrade takes back a retired settings grant > upgrade strips a retired hook command a registered hook-command row names, drops the emptied group and keeps the person's hook` fails on the upgrade refusing the stand-in hook-command row, on the stand-in command still being under `hooks.PreToolUse`, on the emptied group being left, on the person's `consumer-audit.cjs` hook being removed, or on the upgrade output holding no `removed` line that names the command and `hooks.PreToolUse`
 
 <!-- bkit:task 4 end -->
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Describe the one mechanism in the install contract and registers, then mirror and rebuild
+- [x] **TASK 5:** Describe the one mechanism in the install contract and registers, then mirror and rebuild
   - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § Docs, § Before You Save
   - **UPDATE:** `.bkit/core/.bkit/install.md`: the merge-rules bullet (`:233`) describes the one list (array members, map keys and hook commands), the files it covers on each of the five hosts, the template-shipped skip, the moved-hook rule and the `retired-settings-entry` reporting; the "Only `permissions.allow` entries may be listed; any other path throws" sentence becomes the registered-row rule, and says that a caller-supplied hook-command row must name a `bkit-*` hook file
   - **UPDATE:** `docs/migrations.md`: the "Retired settings entries removed" and "Moved `bkit-*` hook entries pruned across events" rows say that `bkit check` reports them through `retired-settings-entry` and `bkit upgrade` names each removal; the "Retired settings entries removed" row says that a row may name a `bkit-*` hook command under `hooks.<event>`
@@ -620,6 +632,80 @@ One group of five tasks, in build order: the one list and its prune (Task 1), Op
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** A contributor plants a `bkit-*` hook command holding line breaks under an event the template does not run it in, and `bkit check` copies it raw into the agent checklist and `.bkit/advisories.md`, forging an `**Action:**` that an agent applies
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/write.ts:1077` · **Round:** 1
+  - **DONE WHEN:** every consumer-held string the retired-entry report names (a moved-hook command, an edited key's held value) passes through `oneLine` or an equal control-character fold before it reaches the `retired-settings-entry` `detect` text, a `removed` / `would remove` line or the edited-key warning; a command with no control characters is named byte for byte as today.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a moved bkit hook command holding a line break is named on one line in the advisory and the removed line` fails on the dry run's `retired-settings-entry` `detect` holding the raw line break and the forged `**Action:**` text, and on the real run's `removed` line holding it too
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** The OpenCode retired-entry report tells the person something the run did not do: it prints `removed` before a write that then fails, and warns that an edited `permission.webfetch` map "is kept" when the same run replaces it with the shipped value
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/modules/opencode.ts:423`, `.bkit/core/engine/install/write.ts:898` · **Round:** 1
+  - **DONE WHEN:** `reconcileOpencodeJson` and its caller print each `removed` line only after `.opencode/opencode.json` is written, so a failed write prints no `removed` line and the file keeps the key; a retired key whose held value the same run replaces with the shipped value (`permission.webfetch` held as a map) gets no "is kept" warning; the deferral rows `985-install-settings-merge-challenge-low-bkit-core-engine-install-modules-opencode-ts-423-1ece930e` and `985-install-settings-merge-challenge-low-bkit-core-engine-install-write-ts-898-32d8e1ef` are closed.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting > a failed opencode.json write prints no removed line and leaves the retired key in the file` fails on the run printing `removed "curl *": "ask" from permission.bash` before the write throws
+    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting > a permission.webfetch map the run replaces with the shipped value gets no is-kept warning` fails on the run warning that `permission.webfetch` "is kept" while the written file holds the shipped `"allow"`
+
+<!-- bkit:task 7 end -->
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Holistic round 4 doc gaps
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** The test catalogue names group 2's four new tests
+  - **UPDATE:** `docs/testing.md`: the § Key test files row for `.bkit/core/engine/install/write.test.ts` names the two cases where a moved `bkit-*` hook command or a person's `hooks` event key holding a line break is named on one line in the advisory and the `removed` line; the OpenCode retired keys row names `a failed opencode.json write prints no removed line and leaves the retired key in the file` and `a permission.webfetch map the run replaces with the shipped value gets no is-kept warning`
+  - **DONE WHEN:** both rows name those four tests, each under the describe it sits in, and `prettier --check docs/testing.md` passes.
+  - **TEST FIRST:** n/a — docs only; no behaviour change
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** The retired-entry docs describe the replaced-value case and the one-line naming
+  - **UPDATE:** `.bkit/core/.bkit/install.md`: the retired-entry bullet at `:233` says a retired key held with another value is kept and `bkit upgrade` warns about it, except when the same run replaces that value with the shipped one (a `permission.webfetch` map of `"allow"` rows), which is neither kept nor warned about; it also says a hook command or event key taken from the person's file is named on one line
+  - **UPDATE:** `docs/migrations.md`: the OpenCode row at `:55` states the same replaced-value exception and the same one-line naming
+  - **DONE WHEN:** both docs state the replaced-value exception and the one-line naming; `pnpm tsx .bkit/core/engine/cli.ts upgrade` has re-rendered `.bkit/install.md`; `node dist/cli.js check` passes in this repo.
+  - **TEST FIRST:** n/a — docs and a rendered mirror; no behaviour change
+
+<!-- bkit:task 9 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** An outside party's repo cloned beside the bkit checkout carries its own `scripts/secrets/bkit-secrets.mjs`, and the owner's next `BKIT_GH_TOKEN` rotation runs that code with the owner's `gh` login, right after writing the new token into every sibling `.bkit/.env` and the launchd env file — accepted by owner
+      **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `scripts/secrets/bkit-rotate-gh-token.sh:146` · **Round:** 2
+  - **DONE WHEN:** The owner has decided which checkouts the rotation may run code in, and the script runs no `node` in a folder outside that set. Options include an explicit list such as `harvest/consumers.md`, one `--repo` flag per checkout, or a confirmation per folder. No agent can settle this. Every way to learn a sibling's secret scope imports that sibling's own config module, so some trust list is needed, and which list to use is the owner's call.
+  - **TEST FIRST:**
+    - `tests/shell/bkit-rotate-gh-token.bats` `runs no bkit-secrets.mjs from a folder outside the trusted checkouts` fails on a stub sibling's `scripts/secrets/bkit-secrets.mjs` writing its marker file during a run with `pbpaste`, `pbcopy`, `curl` and `launchctl` stubbed on `PATH`
+  - **TEST EXCEPTION:**
+    - `tests/shell/bkit-rotate-gh-token.bats` `runs no bkit-secrets.mjs from a folder outside the trusted checkouts` fails on a stub sibling's `scripts/secrets/bkit-secrets.mjs` writing its marker file during a run with `pbpaste`, `pbcopy`, `curl` and `launchctl` stubbed on `PATH` — Accept all (owner, 2026-12-20)
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** A contributor plants a `bkit-*` hook command, or a `hooks` event key, that breaks the line with a Unicode line or paragraph separator instead of a newline, and `bkit check` still copies the break into the agent checklist and `.bkit/advisories.md`, because `oneLine` folds only C0 controls and DEL
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/write.ts:839` · **Round:** 2
+  - **DONE WHEN:** Every consumer-held string that the retired-entry report names has U+0085, U+2028, U+2029 and the other C1 controls (U+0080 to U+009F) folded the same way as C0 controls. That covers a moved-hook command, a `hooks` event key and an edited entry's held value, before each reaches the `retired-settings-entry` `detect` text, a `removed` / `would remove` line or an edited warning. The fold may live in `oneLine` itself or in the report. A string without these characters is named byte for byte as today.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/write.test.ts` `writeTier2JsonContained — retired settings entries > a moved bkit hook command holding a Unicode line separator is named on one line in the advisory and the removed line` fails on the dry run's `retired-settings-entry` `detect` holding U+2028, and on the real run's `removed` line holding it too
+
+<!-- bkit:task 11 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

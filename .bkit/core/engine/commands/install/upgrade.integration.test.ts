@@ -4,12 +4,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runUpgrade, updateCanonicalHashesAfterUpgrade, type UpgradeCandidate } from "./upgrade";
 import { listFilesRecursive, remapTemplateDest } from "../../install/template-copies";
 import { listStampedFiles } from "../../install/modules/index";
 import { readInstallingVersion } from "../../shared/package-json";
-import { getTemplatesRoot } from "../../shared/package-roots";
+import { getSharedRoot, getTemplatesRoot } from "../../shared/package-roots";
+import { RETIRED_SETTINGS_ENTRIES } from "../../install/write";
 import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import {
   detectMarkerStyle,
@@ -2991,6 +2992,209 @@ describe("#985 — upgrade takes back a retired settings grant", () => {
     expect(combinedOutput(dry)).toContain(`would remove "${RETIRED}" from permissions.allow`);
     expect(fs.readFileSync(file, "utf-8")).toBe(before);
     expect(before).toContain(RETIRED);
+  });
+
+  it("upgrade dry run with two OpenCode providers names each retired key once", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    expect(runCli(["install", "--opencode=openrouter", "--tracker=github"]).status).toBe(0);
+    expect(runCli(["install", "--opencode=ollama", "--tracker=github"]).status).toBe(0);
+    const ocPath = path.join(tmpDir, ".opencode", "opencode.json");
+    const doc = JSON.parse(fs.readFileSync(ocPath, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    doc.permission.bash["curl *"] = "ask";
+    fs.writeFileSync(ocPath, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+
+    const dry = runCli(["upgrade", "--dry-run"]);
+    expect(dry.status, combinedOutput(dry)).toBe(0);
+    const named = combinedOutput(dry)
+      .split("\n")
+      .filter((l) => l.includes("curl *"))
+      .filter((l) => l.includes("would remove"));
+    expect(named).toHaveLength(1);
+  });
+
+  describe("five installed hosts", () => {
+    const OWN_HOOK = "node scripts/consumer-audit.cjs";
+    const MOVED_RULES = `f=hooks/bkit-rules.cjs; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true`;
+    const HOOKS = {
+      claude: path.join(".claude", "settings.json"),
+      opencode: path.join(".opencode", "opencode.json"),
+      antigravity: path.join(".agents", "plugins", "bkit", "hooks.json"),
+      cursor: path.join(".cursor", "hooks.json"),
+      codex: path.join(".codex", "hooks.json"),
+    };
+
+    function readJson(rel: string): Record<string, any> {
+      return JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8")) as Record<string, any>;
+    }
+    function writeJson(rel: string, doc: unknown): void {
+      fs.writeFileSync(path.join(tmpDir, rel), JSON.stringify(doc, null, 2) + "\n", "utf-8");
+    }
+
+    /** Every host installed, then one retired entry per host that has a retired list plus the person's own entries. */
+    function seedFiveHosts(): void {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+        "utf-8",
+      );
+      const install = runCli([
+        "install",
+        "--claude",
+        "--cursor",
+        "--codex",
+        "--antigravity",
+        "--opencode=openrouter",
+        "--tracker=github",
+      ]);
+      expect(install.status, combinedOutput(install)).toBe(0);
+
+      const claude = readJson(HOOKS.claude);
+      claude.permissions.allow.push(RETIRED, "mcp__person__*");
+      writeJson(HOOKS.claude, claude);
+
+      const opencode = readJson(HOOKS.opencode);
+      opencode.permission.bash["curl *"] = "ask";
+      opencode.permission.bash["my-custom-tool *"] = "ask";
+      writeJson(HOOKS.opencode, opencode);
+
+      const antigravity = readJson(HOOKS.antigravity);
+      antigravity.hooks.PreToolUse.push({
+        matcher: "write_to_file|replace_file_content|view_file|run_command",
+        hooks: [{ type: "command", command: MOVED_RULES, statusMessage: "bkit rules" }],
+      });
+      writeJson(HOOKS.antigravity, antigravity);
+
+      const cursor = readJson(HOOKS.cursor);
+      const cursorEvent = Object.keys(cursor.hooks)[0]!;
+      cursor.hooks[cursorEvent].push({ command: OWN_HOOK });
+      writeJson(HOOKS.cursor, cursor);
+
+      const codex = readJson(HOOKS.codex);
+      const codexEvent = Object.keys(codex.hooks)[0]!;
+      codex.hooks[codexEvent].push({
+        matcher: "Bash",
+        hooks: [{ type: "command", command: OWN_HOOK }],
+      });
+      writeJson(HOOKS.codex, codex);
+    }
+
+    it("check over five installed hosts names each file holding a retired entry and exits 1", () => {
+      seedFiveHosts();
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(1);
+      const checklist = fs.readFileSync(path.join(tmpDir, ".bkit", "advisories.md"), "utf-8");
+      const retired = checklist
+        .split(/^## /m)
+        .filter((block) => /^\d+\/\d+ \[advisory\] retired-settings-entry\n/.test(block));
+      expect(retired).toHaveLength(1);
+      const detect = retired[0]!;
+      expect(detect).toContain(".claude/settings.json");
+      expect(detect).toContain(".opencode/opencode.json");
+      expect(detect).toContain(".agents/plugins/bkit/hooks.json");
+      expect(detect).not.toContain(".cursor/hooks.json");
+      expect(detect).not.toContain(".codex/hooks.json");
+    });
+
+    it("upgrade over five installed hosts removes and names each retired entry and a second check is clean", () => {
+      seedFiveHosts();
+      const upgrade = runCli(["upgrade", "--auto-apply"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const out = combinedOutput(upgrade);
+      expect(out).toContain(`removed "${RETIRED}" from permissions.allow`);
+      expect(
+        out
+          .split("\n")
+          .filter((l) => l.includes("curl *"))
+          .filter((l) => l.includes("removed")),
+      ).toHaveLength(1);
+      const movedLines = out
+        .split("\n")
+        .filter((l) => l.includes("bkit-rules.cjs"))
+        .filter((l) => l.includes("removed"));
+      expect(movedLines).toHaveLength(1);
+      expect(movedLines[0]).toContain("hooks.PreToolUse");
+
+      expect(readJson(HOOKS.claude).permissions.allow).not.toContain(RETIRED);
+      expect(readJson(HOOKS.claude).permissions.allow).toContain("mcp__person__*");
+      const bash = readJson(HOOKS.opencode).permission.bash as Record<string, string>;
+      expect(bash["curl *"]).toBeUndefined();
+      expect(bash["my-custom-tool *"]).toBe("ask");
+      const ag = readJson(HOOKS.antigravity);
+      expect(JSON.stringify(ag.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
+      expect(JSON.stringify(ag.hooks.SessionStart)).toContain("bkit-rules.cjs");
+      expect(JSON.stringify(readJson(HOOKS.cursor))).toContain(OWN_HOOK);
+      expect(JSON.stringify(readJson(HOOKS.codex))).toContain(OWN_HOOK);
+
+      const check = runCli(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+      expect(combinedOutput(check)).not.toContain("retired-settings-entry");
+    });
+  });
+
+  it("upgrade strips a retired hook command a registered hook-command row names, drops the emptied group and keeps the person's hook", () => {
+    const STAND_IN = "node .claude/hooks/bkit-retired-stand-in.cjs";
+    const OWN = "node scripts/consumer-audit.cjs";
+    const file = seedOldShapeSettings();
+    const doc = JSON.parse(fs.readFileSync(file, "utf-8")) as {
+      hooks: { PreToolUse: { matcher?: string; hooks: { type: string; command: string }[] }[] };
+    };
+    const shippedGroups = doc.hooks.PreToolUse.length;
+    doc.hooks.PreToolUse.push(
+      {
+        matcher: "Bash",
+        hooks: [
+          { type: "command", command: STAND_IN },
+          { type: "command", command: OWN },
+        ],
+      },
+      { matcher: "Read", hooks: [{ type: "command", command: STAND_IN }] },
+    );
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+
+    const row = {
+      file: ".claude/settings.json",
+      path: "hooks.PreToolUse",
+      value: STAND_IN,
+      hook: true,
+    };
+    Array.prototype.push.call(RETIRED_SETTINGS_ENTRIES, row);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      runUpgrade(
+        [
+          {
+            relPath: ".claude/settings.json",
+            templatePath: path.join(getSharedRoot(), ".claude", "settings.json"),
+            format: "json",
+          },
+        ],
+        { nonInteractive: true, dryRun: false, cwd: tmpDir },
+      );
+      const out = [...log.mock.calls, ...warn.mock.calls].map((c) => c.join(" "));
+      const removed = out.filter((l) => l.includes(STAND_IN)).filter((l) => l.includes("removed"));
+      expect(removed).toHaveLength(1);
+      expect(removed[0]).toContain("hooks.PreToolUse");
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+      const at = RETIRED_SETTINGS_ENTRIES.indexOf(row);
+      Array.prototype.splice.call(RETIRED_SETTINGS_ENTRIES, at, 1);
+    }
+
+    const after = JSON.parse(fs.readFileSync(file, "utf-8")) as typeof doc;
+    expect(JSON.stringify(after.hooks.PreToolUse)).not.toContain(STAND_IN);
+    expect(JSON.stringify(after.hooks.PreToolUse)).toContain(OWN);
+    expect(after.hooks.PreToolUse.every((g) => g.hooks.length > 0)).toBe(true);
+    expect(after.hooks.PreToolUse).toHaveLength(shippedGroups + 1);
   });
 });
 

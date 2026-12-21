@@ -12,15 +12,10 @@ Plan: `docs/plans/202611/985-install-settings-merge-plan.md`
 <!-- prettier-ignore -->
 | Task | Test | Red | Green |
 | --- | --- | --- | --- |
-| 3 | `.bkit/core/engine/install/modules/claude.integration.test.ts` "dry run over a seeded old-shape settings file reports the file as drift and names the retired entry" | red | passed |
-| 3 | `.bkit/core/engine/install/modules/claude.integration.test.ts` "dry run over a clean settings file records no drift and no retired-settings-entry advisory" | passed-accepted | passed |
-| 3 | `.bkit/core/engine/install/modules/claude.integration.test.ts` "dry run names an edited variant as kept" | red | passed |
-| 4 | `.bkit/core/engine/install/write.test.ts` "every entry on the retired settings list has a docs/migrations.md row naming its source tags" | red | passed |
+| 6 | `.bkit/core/engine/install/write.test.ts` "writeTier2JsonContained — retired settings entries > a moved bkit hook command holding a line break is named on one line in the advisory and the removed line" | red | passed |
+| 7 | `.bkit/core/engine/install/modules/opencode.integration.test.ts` "reconcileOpencodeJson — retired entries reporting > a failed opencode.json write prints no removed line and leaves the retired key in the file" | red | passed |
+| 7 | `.bkit/core/engine/install/modules/opencode.integration.test.ts` "reconcileOpencodeJson — retired entries reporting > a permission.webfetch map the run replaces with the shipped value gets no is-kept warning" | red | passed |
 
 ## Gaps
 
 None.
-
-## Already landed
-
-- Task 3 `.bkit/core/engine/install/modules/claude.integration.test.ts` "dry run over a clean settings file records no drift and no retired-settings-entry advisory" — passed at the group's red, and the tests step accepted it: no advisory exists yet and a clean file has no write, so it guards against a false advisory once the code lands; no red is due

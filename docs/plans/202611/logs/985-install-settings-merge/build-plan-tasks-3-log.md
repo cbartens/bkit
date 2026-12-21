@@ -6,5 +6,5 @@ Verdict: PASS
 
 ## Execution Log
 
-DONE — TASK 6: derived allows kept — writeTier2JsonContained takes derivedKeep from resolveClaudeDerivedAllows (claude.ts, upgrade.ts; write.ts)
-DONE — TASK 7: retired list limited to permissions.allow — prune and find throw naming entry and path (write.ts)
+DONE — TASK 8: The test catalogue names group 2 tests — both docs/testing.md rows name the four tests under their describes; prettier passes (docs/testing.md)
+DONE — TASK 9: Retired-entry docs describe replaced-value case and one-line naming — .bkit/core/.bkit/install.md and docs/migrations.md updated, upgrade re-rendered .bkit/install.md, check exits 0 (.bkit/core/.bkit/install.md)

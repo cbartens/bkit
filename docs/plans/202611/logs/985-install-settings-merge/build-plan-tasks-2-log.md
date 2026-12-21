@@ -6,6 +6,5 @@ Verdict: PASS
 
 ## Execution Log
 
-DONE — TASK 3: report retired entry in dry run — writeTier2JsonContained takes advisories, four host modules pass it, retired-settings-entry advisory (.bkit/core/engine/install/write.ts)
-DONE — TASK 4: migrations row, install.md, testing.md, deferral CLOSED row (docs/migrations.md; no files.ts detectRetiredSettingsEntries exists, row names write.ts functions)
-DONE — TASK 5: pnpm build ok, upgrade run, text ceiling ok, bkit check no drift (dist/, .bkit/install.md)
+DONE — TASK 6: moved-hook command with line breaks named on one line — findingLabel and the edited-key warning fold held strings through oneLine (.bkit/core/engine/install/write.ts)
+DONE — TASK 7: OpenCode retired-entry report runs after the write; edited key the merge replaced gets no is-kept warning; two deferral rows closed (.bkit/core/engine/install/modules/opencode.ts, docs/deferrals.jsonl)

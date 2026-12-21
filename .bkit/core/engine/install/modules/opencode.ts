@@ -9,8 +9,10 @@ import {
   ensureDir,
   isJsonObject,
   mergeTrackerEntry,
-  RETIRED_OPENCODE_BASH_ENTRIES,
-  RETIRED_OPENCODE_PERMISSION_ENTRIES,
+  RETIRED_SETTINGS_ENTRIES,
+  findRetiredSettingsEntries,
+  pruneRetiredSettingsEntries,
+  reportRetiredSettingsEntries,
   type WriteSet,
   type JsonValue,
 } from "../write.js";
@@ -377,6 +379,12 @@ export function reconcileOpencodeJson(
   relDst: string,
   dryRun: boolean,
   ws: WriteSet,
+  options?: {
+    /** A `bkit check` run's advisory list: a dry run adds one `retired-settings-entry` advisory. */
+    advisories?: PreflightFinding[];
+    /** `false` for a repeat call over the same file, which another call already reported. */
+    reportRetired?: boolean;
+  },
 ): void {
   const template = JSON.parse(renderedTemplate) as Record<string, JsonValue>;
 
@@ -399,7 +407,12 @@ export function reconcileOpencodeJson(
     );
   }
 
-  const prunedExisting = pruneRetiredOpencodeBashEntries(existing, template);
+  const prunedExisting = pruneRetiredSettingsEntries(
+    relDst,
+    existing as JsonValue,
+    RETIRED_SETTINGS_ENTRIES,
+    template as JsonValue,
+  ) as Record<string, JsonValue>;
   const merged = deepMergeJson(prunedExisting as JsonValue, template as JsonValue) as Record<
     string,
     JsonValue
@@ -462,50 +475,35 @@ export function reconcileOpencodeJson(
   }
 
   const mergedStr = JSON.stringify(merged, null, 2) + "\n";
-  if (mergedStr === fs.readFileSync(relDst, "utf-8")) return; // idempotent guard
-  if (!dryRun) {
+  const unchanged = mergedStr === fs.readFileSync(relDst, "utf-8"); // idempotent guard
+  if (!unchanged && !dryRun) {
     fs.writeFileSync(relDst, mergedStr, "utf-8");
   }
-  ws.writes.push({ path: relDst, action: "update" });
-}
-
-/** Drop the retired `retired[key] === value` entries of one `permission` map the template no longer ships. */
-function pruneRetiredPermissionMap(
-  held: Record<string, JsonValue>,
-  shipped: Record<string, JsonValue>,
-  retired: Readonly<Record<string, string>>,
-): Record<string, JsonValue> | undefined {
-  let changed = false;
-  const next: Record<string, JsonValue> = {};
-  for (const [k, v] of Object.entries(held)) {
-    if (!(k in shipped) && retired[k] === v) {
-      changed = true;
-      continue;
-    }
-    next[k] = v;
+  if (options?.reportRetired !== false) {
+    const found = findRetiredSettingsEntries(
+      relDst,
+      existing as JsonValue,
+      template as JsonValue,
+      RETIRED_SETTINGS_ENTRIES,
+    );
+    // A held value the merge replaced is not kept, so it gets no is-kept warning.
+    const keptEdited = found.edited.filter((e) => {
+      if (e.key === undefined) return true;
+      let node: JsonValue | undefined = merged as JsonValue;
+      for (const part of e.path.split(".")) {
+        node = isJsonObject(node) ? node[part] : undefined;
+      }
+      return isJsonObject(node) && Object.hasOwn(node, e.key);
+    });
+    reportRetiredSettingsEntries(
+      relDst,
+      { retired: found.retired, edited: keptEdited },
+      dryRun,
+      options?.advisories,
+      [],
+    );
   }
-  return changed ? next : undefined;
-}
-
-function pruneRetiredOpencodeBashEntries(
-  existing: Record<string, JsonValue>,
-  template: Record<string, JsonValue>,
-): Record<string, JsonValue> {
-  if (!isJsonObject(existing.permission)) return existing;
-  const tmplPermission = isJsonObject(template.permission) ? template.permission : {};
-  const retiredByMap: Record<string, Readonly<Record<string, string>>> = {
-    bash: RETIRED_OPENCODE_BASH_ENTRIES,
-    ...RETIRED_OPENCODE_PERMISSION_ENTRIES,
-  };
-  let permission = existing.permission;
-  for (const [name, retired] of Object.entries(retiredByMap)) {
-    const held = permission[name];
-    if (!isJsonObject(held)) continue;
-    const shipped = isJsonObject(tmplPermission[name]) ? tmplPermission[name] : {};
-    const next = pruneRetiredPermissionMap(held, shipped, retired);
-    if (next) permission = { ...permission, [name]: next };
-  }
-  return permission === existing.permission ? existing : { ...existing, permission };
+  if (!unchanged) ws.writes.push({ path: relDst, action: "update" });
 }
 
 /**
@@ -571,7 +569,7 @@ export function runOpencodeModule(ctx: ModuleContext): void {
       // `.bkit-staging` scratch file.
       const rendered = renderOpencodeJson(jsonSrc, issueTracker, provider, process.cwd());
       const prevLen = ws.writes.length;
-      reconcileOpencodeJson(rendered, jsonDst, dryRun, ws);
+      reconcileOpencodeJson(rendered, jsonDst, dryRun, ws, { advisories });
       if (ws.writes.length > prevLen) {
         console.log(`${logPrefix} ${tag}opencode: ${jsonDst}`);
       }

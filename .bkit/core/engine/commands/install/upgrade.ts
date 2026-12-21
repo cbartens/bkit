@@ -373,6 +373,7 @@ export function runUpgrade(candidates: UpgradeCandidate[], options: UpgradeOptio
             undefined,
             resolveClaudeDerivedAllows(cwd),
             contentOverride,
+            cwd,
           );
         }
       } else {
@@ -824,7 +825,9 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         const upgradeWs: WriteSet = { writes: [] };
         for (const provider of otherProviders) {
           const rendered = renderOpencodeJson(jsonSrc, upgradeTracker, provider, process.cwd());
-          reconcileOpencodeJson(rendered, OPENCODE_JSON_DST, upgradeFlags.dryRun, upgradeWs);
+          reconcileOpencodeJson(rendered, OPENCODE_JSON_DST, upgradeFlags.dryRun, upgradeWs, {
+            reportRetired: false,
+          });
         }
         for (const w of upgradeWs.writes) {
           console.log(

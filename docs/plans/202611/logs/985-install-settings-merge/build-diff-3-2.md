@@ -1,322 +1,109 @@
 diff --git a/.bkit/core/.bkit/install.md b/.bkit/core/.bkit/install.md
-index 9fc3fcaeb..962fb2f15 100644
+index 9e169ce80..0d32f9599 100644
 --- a/.bkit/core/.bkit/install.md
 +++ b/.bkit/core/.bkit/install.md
-@@ -221,7 +221,7 @@ In this example, `hooks.SessionStart` is bkit-declared scope (from the template)
+@@ -230,7 +230,7 @@ In this example, `hooks.SessionStart` is bkit-declared scope (from the template)
  
  - Consumer keys outside the template tree survive every `bkit install` byte-identically.
  - `bkit install` uses `deepContains(template, consumer)`, which checks that every template leaf is present. On drift, it deep-merges with the template winning, and consumer-only siblings are preserved.
--- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on its retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`); an edited copy no longer matches, so it is kept and the output warns. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. A second install is a no-op.
-+- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on its retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`); an edited copy no longer matches, so it is kept and the output warns. A retired value that the `mcp-servers` block derives is kept and not reported. Only `permissions.allow` entries may be listed; any other path throws. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. A second install is a no-op.
+-- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on one retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`) from every merged JSON file: a string in an array (`permissions.allow`, `permissions.ask`, `permissions.deny` of `.claude/settings.json`), a key of a map held with the retired value (`permission.bash`, `permission.read`, `permission.webfetch` of `.opencode/opencode.json`), or a `bkit-*` hook command under `hooks.<event>`. A member, key or hook command the rendered template still ships at that path stays. The install or upgrade output names each entry it removed, then says once per `.claude/settings.json` how to keep a removed grant: in your personal `.claude/settings.local.json`, or, for an MCP connector grant (`mcp__claude_ai_<server>__…`), for the whole team, by listing its server in the `mcp-servers` block of `.agents/context.md`. bkit then derives `mcp__claude_ai_<server>__*` for Claude, which pre-approves every tool on that server, reads and writes (§ MCP servers in `.bkit/providers.md`). A removed grant that the server wildcard derived from that block covers is named as covered by it instead. `bkit check` reports a retired entry still held, on any host file, in one `retired-settings-entry` advisory naming each file. When the file already holds the whole template, bkit removes those entries without a merge, so key and entry order stay as they are. An entry that only starts like a retired entry, or a retired key held with another value, is kept, and only `bkit upgrade` warns about it, once per run. A retired value that the `mcp-servers` block derives is kept and not reported. A caller-supplied list may retire `permissions.allow` members only, and a caller-supplied hook-command row must name a `bkit-*` hook file; any other row must be registered in `RETIRED_SETTINGS_ENTRIES`, or it throws. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. Before `deepContains` and during merge, bkit also strips any `bkit-*` hook entry whose template moved it to another event (such as `bkit-rules.cjs` moving from `PreToolUse` to `SessionStart` in `.agents/plugins/bkit/hooks.json`), dropping emptied groups while keeping consumer hooks; a moved hook is reported like a retired entry. A second install is a no-op.
++- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on one retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`) from every merged JSON file: a string in an array (`permissions.allow`, `permissions.ask`, `permissions.deny` of `.claude/settings.json`), a key of a map held with the retired value (`permission.bash`, `permission.read`, `permission.webfetch` of `.opencode/opencode.json`), or a `bkit-*` hook command under `hooks.<event>`. A member, key or hook command the rendered template still ships at that path stays. The install or upgrade output names each entry it removed, then says once per `.claude/settings.json` how to keep a removed grant: in your personal `.claude/settings.local.json`, or, for an MCP connector grant (`mcp__claude_ai_<server>__…`), for the whole team, by listing its server in the `mcp-servers` block of `.agents/context.md`. bkit then derives `mcp__claude_ai_<server>__*` for Claude, which pre-approves every tool on that server, reads and writes (§ MCP servers in `.bkit/providers.md`). A removed grant that the server wildcard derived from that block covers is named as covered by it instead. `bkit check` reports a retired entry still held, on any host file, in one `retired-settings-entry` advisory naming each file. When the file already holds the whole template, bkit removes those entries without a merge, so key and entry order stay as they are. An entry that only starts like a retired entry, or a retired key held with another value, is kept, and only `bkit upgrade` warns about it, once per run; a retired key whose held value the same run replaces with the shipped one (a `permission.webfetch` map of `"allow"` rows) is neither kept nor warned about. A hook command or event key taken from the person's file is named on one line. A retired value that the `mcp-servers` block derives is kept and not reported. A caller-supplied list may retire `permissions.allow` members only, and a caller-supplied hook-command row must name a `bkit-*` hook file; any other row must be registered in `RETIRED_SETTINGS_ENTRIES`, or it throws. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. Before `deepContains` and during merge, bkit also strips any `bkit-*` hook entry whose template moved it to another event (such as `bkit-rules.cjs` moving from `PreToolUse` to `SessionStart` in `.agents/plugins/bkit/hooks.json`), dropping emptied groups while keeping consumer hooks; a moved hook is reported like a retired entry. A second install is a no-op.
  - `bkit check` surfaces the `tier2-json-drift` advisory when `deepContains` fails, and exits 1 (CI drift gate). It writes nothing. The consumer reviews and re-runs `bkit install` to reconverge.
  - `.cursor/hooks.json` uses Cursor v1 keyed-object schema: `{"version": 1, "hooks": {"sessionStart": [...], "sessionStop": [...]}}`.
  
-diff --git a/.bkit/core/engine/commands/install/upgrade.ts b/.bkit/core/engine/commands/install/upgrade.ts
-index a5a193a12..a73e9d5e8 100644
---- a/.bkit/core/engine/commands/install/upgrade.ts
-+++ b/.bkit/core/engine/commands/install/upgrade.ts
-@@ -70,6 +70,7 @@ import {
-   writeCodexCloudDoc,
-   writeCursorCloudDoc,
-   writeCursorCliPermissionsArtifact,
-+  resolveClaudeDerivedAllows,
- } from "../../install/cloud-env.js";
- import {
-   syncTemplateCopies,
-@@ -377,7 +378,14 @@ export function runUpgrade(candidates: UpgradeCandidate[], options: UpgradeOptio
-             jsonSrc = jsonTmp;
-           }
-           try {
--            writeTier2JsonContained(jsonSrc, absolutePath, options.dryRun, ws);
-+            writeTier2JsonContained(
-+              jsonSrc,
-+              absolutePath,
-+              options.dryRun,
-+              ws,
-+              undefined,
-+              resolveClaudeDerivedAllows(cwd),
-+            );
-           } finally {
-             if (jsonTmp) {
-               try {
-diff --git a/.bkit/core/engine/install/modules/claude.integration.test.ts b/.bkit/core/engine/install/modules/claude.integration.test.ts
-index 10a6f7e29..d6f87c4cd 100644
---- a/.bkit/core/engine/install/modules/claude.integration.test.ts
-+++ b/.bkit/core/engine/install/modules/claude.integration.test.ts
-@@ -215,6 +215,25 @@ describe("runClaudeModule dry run reports retired settings entries", () => {
-     expect(found[0]!.detect).toContain(edited);
-     expect(found[0]!.detect).toMatch(/kept|edited/);
-   });
-+
-+  it("keeps a retired value the mcp-servers block derives and records no drift on the next dry run", () => {
-+    fs.mkdirSync(path.join(tmpDir, ".agents"), { recursive: true });
-+    fs.writeFileSync(
-+      path.join(tmpDir, ".agents", "context.md"),
-+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\nLinear\n<!-- mcp-servers:end -->\n",
-+      "utf-8",
-+    );
-+    const dst = seedSettings(["Bash(ls)"]);
-+    runClaudeModule(makeCtx());
-+    const allow = (
-+      JSON.parse(fs.readFileSync(dst, "utf-8")) as { permissions: { allow: string[] } }
-+    ).permissions.allow;
-+    expect(allow).toContain(RETIRED);
-+    const ctx = makeCtx({ dryRun: true });
-+    runClaudeModule(ctx);
-+    expect(ctx.ws.writes.some((w) => w.path.endsWith(".claude/settings.json"))).toBe(false);
-+    expect(retiredAdvisories(ctx)).toHaveLength(0);
-+  });
- });
- 
- // ---------------------------------------------------------------------------
-diff --git a/.bkit/core/engine/install/modules/claude.ts b/.bkit/core/engine/install/modules/claude.ts
-index 4f01f13b9..a3c794107 100644
---- a/.bkit/core/engine/install/modules/claude.ts
-+++ b/.bkit/core/engine/install/modules/claude.ts
-@@ -107,7 +107,14 @@ export function runClaudeModule(ctx: ModuleContext): void {
-   const settingsDst = ".claude/settings.json";
-   if (fs.existsSync(settingsSrc)) {
-     const prevLen = ws.writes.length;
--    writeTier2JsonContained(settingsSrc, settingsDst, dryRun, ws, advisories);
-+    writeTier2JsonContained(
-+      settingsSrc,
-+      settingsDst,
-+      dryRun,
-+      ws,
-+      advisories,
-+      resolveClaudeDerivedAllows(process.cwd()),
-+    );
-     ctx.claudeAllowRecorded = enrichClaudeSettingsAllows(
-       settingsDst,
-       process.cwd(),
-diff --git a/.bkit/core/engine/install/write.test.ts b/.bkit/core/engine/install/write.test.ts
-index 2506f66ed..8793c9015 100644
---- a/.bkit/core/engine/install/write.test.ts
-+++ b/.bkit/core/engine/install/write.test.ts
-@@ -985,6 +985,17 @@ describe("retired settings entries — find and prune", () => {
-     expect(allowOf(other)).toContain(RETIRED_LINEAR);
-   });
- 
-+  it("does not remove a deny rule named by an injected retired list", () => {
-+    const doc = { permissions: { deny: ["Bash(rm -rf ~/*)", "Bash(mine)"] } };
-+    const list = [
-+      { file: ".claude/settings.json", path: "permissions.deny", value: "Bash(rm -rf ~/*)" },
-+    ];
-+    expect(() =>
-+      pruneRetiredSettingsEntries(".claude/settings.json", doc as JsonValue, list),
-+    ).toThrow(/permissions\.deny/);
-+    expect(doc.permissions.deny).toEqual(["Bash(rm -rf ~/*)", "Bash(mine)"]);
-+  });
-+
-   it("prunes a retired entry in any host file the list names", () => {
-     const doc = { permissions: { allow: ["retired-codex-entry", "keep"] } };
-     const out = pruneRetiredSettingsEntries(".codex/hooks.json", doc as JsonValue, CODEX_LIST);
-diff --git a/.bkit/core/engine/install/write.ts b/.bkit/core/engine/install/write.ts
-index f27068c28..22454690a 100644
---- a/.bkit/core/engine/install/write.ts
-+++ b/.bkit/core/engine/install/write.ts
-@@ -366,6 +366,15 @@ export const RETIRED_SETTINGS_ENTRIES: readonly RetiredSettingsEntry[] = [
-   { file: ".claude/settings.json", path: "permissions.allow", value: "mcp__claude_ai_Linear__*" },
- ];
- 
-+/** Only `permissions.allow` entries can be retired; a deny or ask rule is never taken back. */
-+function assertRetirableEntry(entry: RetiredSettingsEntry): void {
-+  if (entry.path !== "permissions.allow") {
-+    throw new Error(
-+      `[bkit] retired settings entry "${entry.value}" names ${entry.path}; only permissions.allow entries can be retired`,
-+    );
-+  }
-+}
-+
- function matchesRetiredFile(rel: string, file: string): boolean {
-   const norm = rel.replace(/\\/g, "/");
-   return norm === file || norm.endsWith("/" + file);
-@@ -397,6 +406,7 @@ export function findRetiredSettingsEntries(
-   const retired: RetiredSettingsFinding[] = [];
-   const edited: RetiredSettingsFinding[] = [];
-   for (const entry of list) {
-+    assertRetirableEntry(entry);
-     if (!matchesRetiredFile(rel, entry.file)) continue;
-     const held = arrayAt(doc, entry.path);
-     if (!held) continue;
-@@ -420,6 +430,7 @@ export function pruneRetiredSettingsEntries(
- ): JsonValue {
-   let out = doc;
-   for (const entry of list) {
-+    assertRetirableEntry(entry);
-     if (!matchesRetiredFile(rel, entry.file)) continue;
-     const keys = entry.path.split(".");
-     const walk = (node: JsonValue, i: number): JsonValue => {
-@@ -457,6 +468,8 @@ export function writeTier2JsonContained(
-   dryRun: boolean,
-   ws: WriteSet,
-   advisories?: PreflightFinding[],
-+  /** Values bkit derives into this file at install time; never pruned or reported as retired. */
-+  derivedKeep: readonly string[] = [],
- ): void {
-   const srcRaw = fs.readFileSync(srcPath, "utf-8");
-   const templateRead = parseJson(srcRaw);
-@@ -489,9 +502,15 @@ export function writeTier2JsonContained(
-   const existing = existingRead.value as Record<string, JsonValue>;
- 
-   // Take back entries a release retired, and warn about edited variants that stay.
--  const pruned = pruneRetiredSettingsEntries(dstPath, existing as JsonValue);
-+  const liveList = RETIRED_SETTINGS_ENTRIES.filter((e) => !derivedKeep.includes(e.value));
-+  const pruned = pruneRetiredSettingsEntries(dstPath, existing as JsonValue, liveList);
-   const prunedChanged = JSON.stringify(pruned) !== JSON.stringify(existing);
--  const found = findRetiredSettingsEntries(dstPath, existing as JsonValue, template as JsonValue);
-+  const found = findRetiredSettingsEntries(
-+    dstPath,
-+    existing as JsonValue,
-+    template as JsonValue,
-+    liveList,
-+  );
-   if (advisories) {
-     if (found.retired.length > 0 || found.edited.length > 0) {
-       const parts: string[] = [];
+diff --git a/.bkit/friction.jsonl b/.bkit/friction.jsonl
+index 66eb40581..10bf77c2d 100644
+--- a/.bkit/friction.jsonl
++++ b/.bkit/friction.jsonl
+@@ -238,3 +238,4 @@
+ {"schema":3,"ts":1797737949245,"kind":"friction","key":"steps-finish-generate/build-plan-gaps-remediate-holistic","repo":"cbartens/bkit","bkit":{"version":"6.2.0"},"by":{"workflow":"build","step":"build-plan-gaps-remediate-holistic"},"category":"agent-rework","scope":"bkit-repo","severity":"LOW","summary":"bkit:generate failed at a code step's finish","description":"`bkit steps finish` ran the repo's `bkit:generate` for build-plan-gaps-remediate-holistic and it exited 1; the step landed and the generated output may be stale.","source":"orchestrator","status":"OPEN","run":{"parentSha":"c72b69473883f632e24f3a2fd3922364fd0e47aa"},"recurrenceCount":6,"lastConfirmed":1797737949245}
+ {"schema":3,"ts":1797742770188,"kind":"friction","key":"steps-finish-generate/build-plan-tasks","repo":"cbartens/bkit","bkit":{"version":"6.2.0"},"by":{"workflow":"build","step":"build-plan-tasks"},"category":"agent-rework","scope":"bkit-repo","severity":"LOW","summary":"bkit:generate failed at a code step's finish","description":"`bkit steps finish` ran the repo's `bkit:generate` for build-plan-tasks and it exited 1; the step landed and the generated output may be stale.","source":"orchestrator","status":"OPEN","run":{"parentSha":"45399c5e80d5971b983db416428e01b385a36ffe"},"recurrenceCount":25,"lastConfirmed":1797742770188}
+ {"schema":3,"ts":1797744867388,"kind":"friction","key":"steps-finish-generate/build-plan-gaps-remediate","repo":"cbartens/bkit","bkit":{"version":"6.2.0"},"by":{"workflow":"build","step":"build-plan-gaps-remediate"},"category":"agent-rework","scope":"bkit-repo","severity":"LOW","summary":"bkit:generate failed at a code step's finish","description":"`bkit steps finish` ran the repo's `bkit:generate` for build-plan-gaps-remediate and it exited 1; the step landed and the generated output may be stale.","source":"orchestrator","status":"OPEN","run":{"parentSha":"2b536da6d7290befc349a0d87a54cbf207bed7b0"},"recurrenceCount":15,"lastConfirmed":1797744867388}
++{"schema":3,"ts":1797750544214,"kind":"friction","key":"steps-finish-generate/build-plan-gaps-remediate","repo":"cbartens/bkit","bkit":{"version":"6.2.0"},"by":{"workflow":"build","step":"build-plan-gaps-remediate"},"category":"agent-rework","scope":"bkit-repo","severity":"LOW","summary":"bkit:generate failed at a code step's finish","description":"`bkit steps finish` ran the repo's `bkit:generate` for build-plan-gaps-remediate and it exited 1; the step landed and the generated output may be stale.","source":"orchestrator","status":"OPEN","run":{"parentSha":"2b536da6d7290befc349a0d87a54cbf207bed7b0"},"recurrenceCount":16,"lastConfirmed":1797750544214}
 diff --git a/.bkit/install.md b/.bkit/install.md
-index be665a306..e08030224 100644
+index 3ba430c57..48a03fd85 100644
 --- a/.bkit/install.md
 +++ b/.bkit/install.md
-@@ -221,7 +221,7 @@ In this example, `hooks.SessionStart` is bkit-declared scope (from the template)
+@@ -230,7 +230,7 @@ In this example, `hooks.SessionStart` is bkit-declared scope (from the template)
  
  - Consumer keys outside the template tree survive every `bkit install` byte-identically.
  - `bkit install` uses `deepContains(template, consumer)`, which checks that every template leaf is present. On drift, it deep-merges with the template winning, and consumer-only siblings are preserved.
--- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on its retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`); an edited copy no longer matches, so it is kept and the output warns. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. A second install is a no-op.
-+- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on its retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`); an edited copy no longer matches, so it is kept and the output warns. A retired value that the `mcp-servers` block derives is kept and not reported. Only `permissions.allow` entries may be listed; any other path throws. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. A second install is a no-op.
+-- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on one retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`) from every merged JSON file: a string in an array (`permissions.allow`, `permissions.ask`, `permissions.deny` of `.claude/settings.json`), a key of a map held with the retired value (`permission.bash`, `permission.read`, `permission.webfetch` of `.opencode/opencode.json`), or a `bkit-*` hook command under `hooks.<event>`. A member, key or hook command the rendered template still ships at that path stays. The install or upgrade output names each entry it removed, then says once per `.claude/settings.json` how to keep a removed grant: in your personal `.claude/settings.local.json`, or, for an MCP connector grant (`mcp__claude_ai_<server>__…`), for the whole team, by listing its server in the `mcp-servers` block of `.agents/context.md`. bkit then derives `mcp__claude_ai_<server>__*` for Claude, which pre-approves every tool on that server, reads and writes (§ MCP servers in `.bkit/providers.md`). A removed grant that the server wildcard derived from that block covers is named as covered by it instead. `bkit check` reports a retired entry still held, on any host file, in one `retired-settings-entry` advisory naming each file. When the file already holds the whole template, bkit removes those entries without a merge, so key and entry order stay as they are. An entry that only starts like a retired entry, or a retired key held with another value, is kept, and only `bkit upgrade` warns about it, once per run. A retired value that the `mcp-servers` block derives is kept and not reported. A caller-supplied list may retire `permissions.allow` members only, and a caller-supplied hook-command row must name a `bkit-*` hook file; any other row must be registered in `RETIRED_SETTINGS_ENTRIES`, or it throws. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. Before `deepContains` and during merge, bkit also strips any `bkit-*` hook entry whose template moved it to another event (such as `bkit-rules.cjs` moving from `PreToolUse` to `SessionStart` in `.agents/plugins/bkit/hooks.json`), dropping emptied groups while keeping consumer hooks; a moved hook is reported like a retired entry. A second install is a no-op.
++- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on one retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`) from every merged JSON file: a string in an array (`permissions.allow`, `permissions.ask`, `permissions.deny` of `.claude/settings.json`), a key of a map held with the retired value (`permission.bash`, `permission.read`, `permission.webfetch` of `.opencode/opencode.json`), or a `bkit-*` hook command under `hooks.<event>`. A member, key or hook command the rendered template still ships at that path stays. The install or upgrade output names each entry it removed, then says once per `.claude/settings.json` how to keep a removed grant: in your personal `.claude/settings.local.json`, or, for an MCP connector grant (`mcp__claude_ai_<server>__…`), for the whole team, by listing its server in the `mcp-servers` block of `.agents/context.md`. bkit then derives `mcp__claude_ai_<server>__*` for Claude, which pre-approves every tool on that server, reads and writes (§ MCP servers in `.bkit/providers.md`). A removed grant that the server wildcard derived from that block covers is named as covered by it instead. `bkit check` reports a retired entry still held, on any host file, in one `retired-settings-entry` advisory naming each file. When the file already holds the whole template, bkit removes those entries without a merge, so key and entry order stay as they are. An entry that only starts like a retired entry, or a retired key held with another value, is kept, and only `bkit upgrade` warns about it, once per run; a retired key whose held value the same run replaces with the shipped one (a `permission.webfetch` map of `"allow"` rows) is neither kept nor warned about. A hook command or event key taken from the person's file is named on one line. A retired value that the `mcp-servers` block derives is kept and not reported. A caller-supplied list may retire `permissions.allow` members only, and a caller-supplied hook-command row must name a `bkit-*` hook file; any other row must be registered in `RETIRED_SETTINGS_ENTRIES`, or it throws. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. Before `deepContains` and during merge, bkit also strips any `bkit-*` hook entry whose template moved it to another event (such as `bkit-rules.cjs` moving from `PreToolUse` to `SessionStart` in `.agents/plugins/bkit/hooks.json`), dropping emptied groups while keeping consumer hooks; a moved hook is reported like a retired entry. A second install is a no-op.
  - `bkit check` surfaces the `tier2-json-drift` advisory when `deepContains` fails, and exits 1 (CI drift gate). It writes nothing. The consumer reviews and re-runs `bkit install` to reconverge.
  - `.cursor/hooks.json` uses Cursor v1 keyed-object schema: `{"version": 1, "hooks": {"sessionStart": [...], "sessionStop": [...]}}`.
  
 diff --git a/.bkit/version b/.bkit/version
-index 325aa4c39..a2e8077d6 100644
+index 7a6f76e1a..5ebe0857b 100644
 --- a/.bkit/version
 +++ b/.bkit/version
 @@ -206,7 +206,7 @@
-     "docs/templates/bkit-audit-adoption.md": "e5c51a0e1b815044a83c405af7ce1e51e5690c99b937a61a7e3fcc2fddc8fe7f",
-     ".bkit/cloud.md": "945c4abe584a15aeca979d5e13b2ea5f8915c5198dc8dd9226b1d020118c4c7d",
-     ".bkit/comparison.md": "8d62c438ca6293483e6c752e9864d8123a0fa642906dfb15bc08b09a3b224b92",
--    ".bkit/install.md": "ec098854b8abbe42c3e71c6ab864ebb3d3e0f339ee2a9844fab7910a885f030a",
-+    ".bkit/install.md": "3e48e176049a69fb81c08d34ab58326fb576683d1ee32d9b37ade23fae1f9cb1",
-     ".bkit/jsonl.md": "2ee43214c4fa16717bfe932463f3a311a22caa40569f24f71e6bd23b6942459c",
-     ".bkit/providers.md": "cd84350a719e69837d96a698fe5597f98c79785d3e4079cb1867fbcf4901430e",
-     ".bkit/prompts.md": "2ac9bdc011d81372cbebcdb914815f02140c91d82dfb79a1bdbb72875d48d852",
-diff --git a/dist/commands/install/upgrade.js b/dist/commands/install/upgrade.js
-index 6d97d3be8..de060a2f1 100644
---- a/dist/commands/install/upgrade.js
-+++ b/dist/commands/install/upgrade.js
-@@ -38,7 +38,7 @@ import { detectInstalledHostModules } from "../../install/hosts.js";
- import { detectInstalledModules } from "./check.js";
- import { remapTemplateDest } from "../../install/template-copies.js";
- import { syncProjectDocs } from "../../install/project-docs.js";
--import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, } from "../../install/cloud-env.js";
-+import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
- import { syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
- import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
- import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
-@@ -207,7 +207,7 @@ export function runUpgrade(candidates, options) {
-                         jsonSrc = jsonTmp;
-                     }
-                     try {
--                        writeTier2JsonContained(jsonSrc, absolutePath, options.dryRun, ws);
-+                        writeTier2JsonContained(jsonSrc, absolutePath, options.dryRun, ws, undefined, resolveClaudeDerivedAllows(cwd));
-                     }
-                     finally {
-                         if (jsonTmp) {
-diff --git a/dist/install/modules/claude.js b/dist/install/modules/claude.js
-index 555a3a80a..a292f13ca 100644
---- a/dist/install/modules/claude.js
-+++ b/dist/install/modules/claude.js
-@@ -79,7 +79,7 @@ export function runClaudeModule(ctx) {
-     const settingsDst = ".claude/settings.json";
-     if (fs.existsSync(settingsSrc)) {
-         const prevLen = ws.writes.length;
--        writeTier2JsonContained(settingsSrc, settingsDst, dryRun, ws, advisories);
-+        writeTier2JsonContained(settingsSrc, settingsDst, dryRun, ws, advisories, resolveClaudeDerivedAllows(process.cwd()));
-         ctx.claudeAllowRecorded = enrichClaudeSettingsAllows(settingsDst, process.cwd(), dryRun, ws, advisories);
-         if (ws.writes.length > prevLen) {
-             console.log(`${logPrefix} ${tag}claude: ${settingsDst}`);
-diff --git a/dist/install/write.js b/dist/install/write.js
-index 0266b6589..04e01a1d3 100644
---- a/dist/install/write.js
-+++ b/dist/install/write.js
-@@ -277,6 +277,12 @@ export const RETIRED_SETTINGS_ENTRIES = [
-     // v3.0.0-v5.4.0, dropped in v5.5.0.
-     { file: ".claude/settings.json", path: "permissions.allow", value: "mcp__claude_ai_Linear__*" },
- ];
-+/** Only `permissions.allow` entries can be retired; a deny or ask rule is never taken back. */
-+function assertRetirableEntry(entry) {
-+    if (entry.path !== "permissions.allow") {
-+        throw new Error(`[bkit] retired settings entry "${entry.value}" names ${entry.path}; only permissions.allow entries can be retired`);
-+    }
-+}
- function matchesRetiredFile(rel, file) {
-     const norm = rel.replace(/\\/g, "/");
-     return norm === file || norm.endsWith("/" + file);
-@@ -295,6 +301,7 @@ export function findRetiredSettingsEntries(rel, doc, template, list = RETIRED_SE
-     const retired = [];
-     const edited = [];
-     for (const entry of list) {
-+        assertRetirableEntry(entry);
-         if (!matchesRetiredFile(rel, entry.file))
-             continue;
-         const held = arrayAt(doc, entry.path);
-@@ -318,6 +325,7 @@ export function findRetiredSettingsEntries(rel, doc, template, list = RETIRED_SE
- export function pruneRetiredSettingsEntries(rel, doc, list = RETIRED_SETTINGS_ENTRIES) {
-     let out = doc;
-     for (const entry of list) {
-+        assertRetirableEntry(entry);
-         if (!matchesRetiredFile(rel, entry.file))
-             continue;
-         const keys = entry.path.split(".");
-@@ -351,7 +359,9 @@ export function pruneRetiredSettingsEntries(rel, doc, list = RETIRED_SETTINGS_EN
- //   - dest present, malformed JSON → throw; the consumer fixes it by hand
- //   - schemaFlipped: true when a path value changed type during deep-merge
- // ---------------------------------------------------------------------------
--export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws, advisories) {
-+export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws, advisories, 
-+/** Values bkit derives into this file at install time; never pruned or reported as retired. */
-+derivedKeep = []) {
-     const srcRaw = fs.readFileSync(srcPath, "utf-8");
-     const templateRead = parseJson(srcRaw);
-     if (!templateRead.ok) {
-@@ -378,9 +388,10 @@ export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws, advisories
-     }
-     const existing = existingRead.value;
-     // Take back entries a release retired, and warn about edited variants that stay.
--    const pruned = pruneRetiredSettingsEntries(dstPath, existing);
-+    const liveList = RETIRED_SETTINGS_ENTRIES.filter((e) => !derivedKeep.includes(e.value));
-+    const pruned = pruneRetiredSettingsEntries(dstPath, existing, liveList);
-     const prunedChanged = JSON.stringify(pruned) !== JSON.stringify(existing);
--    const found = findRetiredSettingsEntries(dstPath, existing, template);
-+    const found = findRetiredSettingsEntries(dstPath, existing, template, liveList);
-     if (advisories) {
-         if (found.retired.length > 0 || found.edited.length > 0) {
-             const parts = [];
+     "docs/templates/bkit-audit-adoption.md": "bffde57fde4c0bf901bcff6ecf3fb6727d4bf37b282133286cea89a4c52438b2",
+     ".bkit/cloud.md": "fd3f9d6b81e4c9665e7722525c0c8c1c97b6b6f8497607a22331c710a757f4d1",
+     ".bkit/comparison.md": "b4592c68b02e3071c12f11f6079c6a9aa0122a0decf027c3d5f769c0197d8f5f",
+-    ".bkit/install.md": "55bb97d0c42554e55fd5943532b181f552bfd03296bb30e4b924edee3815cdfc",
++    ".bkit/install.md": "6e9f0b9792254986e1dd0f6bdd067819cc8072b61b5918494aab7b7971e26e31",
+     ".bkit/jsonl.md": "60052792d849cfd4731714c21e04012dcd6d6d5b3fe8c3a2bb66302d9ee983ab",
+     ".bkit/providers.md": "57a52180cc5faf0fa46e4a384af6e954937b5b8b07b10bd422f03ebf7fb753a8",
+     ".bkit/prompts.md": "108c15cf657baa4f62959b9e2353233146f9981d78cc08b2675f043f86f1e024",
+diff --git a/DETAILS.md b/DETAILS.md
+index 6212b552e..075591d02 100644
+--- a/DETAILS.md
++++ b/DETAILS.md
+@@ -360,7 +360,7 @@ flowchart LR
+   n_bkit_core_engine_commands -->|639| n_bkit_core_engine_ledgers
+   n_bkit_core_engine_commands -->|528| n_bkit_core_engine_shared
+   n_bkit_core_engine_commands -->|246| n_bkit_core_engine_install
+-  n_bkit_core_engine_install -->|206| n_bkit_core_engine_shared
++  n_bkit_core_engine_install -->|207| n_bkit_core_engine_shared
+   n_bkit_core_engine_checks -->|170| n_bkit_core_engine_shared
+   n_bkit_core_engine_commands -->|100| n_bkit_core_engine_checks
+   n_bkit_core_engine_checks -->|97| n_bkit_core_engine_install
+diff --git a/docs/capabilities.md b/docs/capabilities.md
+index 413a913da..6c8c72e58 100644
+--- a/docs/capabilities.md
++++ b/docs/capabilities.md
+@@ -138,7 +138,7 @@ flowchart LR
+   n_bkit_core_engine_commands -->|639| n_bkit_core_engine_ledgers
+   n_bkit_core_engine_commands -->|528| n_bkit_core_engine_shared
+   n_bkit_core_engine_commands -->|246| n_bkit_core_engine_install
+-  n_bkit_core_engine_install -->|206| n_bkit_core_engine_shared
++  n_bkit_core_engine_install -->|207| n_bkit_core_engine_shared
+   n_bkit_core_engine_checks -->|170| n_bkit_core_engine_shared
+   n_bkit_core_engine_commands -->|100| n_bkit_core_engine_checks
+   n_bkit_core_engine_checks -->|97| n_bkit_core_engine_install
 diff --git a/docs/migrations.md b/docs/migrations.md
-index 6c780871a..b9db7c914 100644
+index d69a74a18..b0815bf38 100644
 --- a/docs/migrations.md
 +++ b/docs/migrations.md
-@@ -44,7 +44,7 @@
- | Vale style `House` → `Bkit` | `.bkit/core/engine/install/modules/core.ts` (`migrateValeHouseStyle`, `SHIPPED_HOUSE_RULE_HASHES`, called by `runBkitDocs`) | `.vale/styles/House/{Filler,Hedging,LLMSlop,Verbose}.yml` matching a shipped release move to `.vale/styles/Bkit/` when absent; an edited rule, a taken target or a symlinked rule stays with a warning naming the manual move; a symlinked `.vale`, `.vale/styles`, `House` or `Bkit` directory leaves the rules unmoved with a warning. `.vale.ini` `House.<moved>` → `Bkit.<moved>`; `BasedOnStyles` swaps `House` for `Bkit` once `House/` is empty (directory removed), else appends `Bkit`. Own rules stay, including an own entry named like a moved rule without `.yml` (a `Filler/` folder). Unhashed writes. | up to 6.0.x | `.bkit/core/engine/install/modules/core.integration.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
- | Slop plugin ignores inert skip text | `.bkit/core/engine/install/modules/core.ts` (`migrateSlopTypeSuppression`, `RETIRED_SLOP_PLUGIN_HASH`, called by `runBkitDocs`) | `scripts/slop/bkit-slop-type-suppression.mjs` byte-identical to the shipped v6.0.0 template → replaced with the current template. An edited copy, a non-file or a symlinked path stays with a warning to merge `.bkit/templates/scripts/slop/bkit-slop-type-suppression.mjs` by hand. An absent or current copy stays untouched. Dry run records the same update without writing; `unhashed` keeps the copy consumer-owned. | up to 6.0.x | `.bkit/core/engine/install/modules/core.integration.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` (fixture `tests/fixtures/slop-6.0.0/`) |
- | Project docs moved out of managed ownership | `.bkit/core/engine/install/project-docs.ts` (`syncProjectDocs`, `LEGACY_STARTER_DIGEST_HISTORY`), `.bkit/core/engine/install/managed-block.ts` (`stripManagedWrapper`); called by `runInstall` and `runUpgradeCommand` | `docs/{architecture,technology,security,data-schema,testing,deployments,observability,design,noise,setup}.md` carrying the `<!-- bkit:start -->` / `<!-- bkit:end -->` lines and the `bkit:managed` notice → those lines (and one padding blank line each) removed, every other byte kept, CRLF included. Ambiguous wrappers (missing partner, inverted, repeated, inside a code fence) and symlinked or non-file paths are kept and reported. Then `.agents/docs.md` `## Project Documents` gains a row per present default doc whose indexed equivalent row is absent, out of tree or unsafe (an equivalent is the same basename or a Scope naming "Equivalent to docs/x.md"; skipped equivalents are printed); an unreadable index is left byte-for-byte with a warning. Dry run reports the same writeset. | 5.0.0-6.1.x (every released starter, branch-agnostic normalization) | `.bkit/core/engine/install/project-docs.test.ts`; `.bkit/core/engine/install/managed-block.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
--| Retired settings entries removed | `.bkit/core/engine/install/write.ts` (`RETIRED_SETTINGS_ENTRIES`, `findRetiredSettingsEntries`, `pruneRetiredSettingsEntries`, called by `writeTier2JsonContained`) | `mcp__claude_ai_Linear__*` in `permissions.allow` of `.claude/settings.json` → removed before the list merge; shipped `v3.0.0` through `v5.4.0`, dropped in `v5.5.0` (`f57bc5942`). An edited copy (for example `mcp__claude_ai_Linear__get_issue`) no longer matches, so it is kept and install / upgrade warns; `bkit check` names a retired or edited entry (`retired-settings-entry`). Add one list line and one row here per later retired entry. | up to 5.4.x | `.bkit/core/engine/install/write.test.ts` (`mergeManagedJson`, `writeTier2JsonContained`, list-versus-migrations test); `.bkit/core/engine/install/modules/claude.integration.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
-+| Retired settings entries removed | `.bkit/core/engine/install/write.ts` (`RETIRED_SETTINGS_ENTRIES`, `findRetiredSettingsEntries`, `pruneRetiredSettingsEntries`, called by `writeTier2JsonContained`) | `mcp__claude_ai_Linear__*` in `permissions.allow` of `.claude/settings.json` → removed before the list merge; shipped `v3.0.0` through `v5.4.0`, dropped in `v5.5.0` (`f57bc5942`). An edited copy (for example `mcp__claude_ai_Linear__get_issue`) no longer matches, so it is kept and install / upgrade warns; `bkit check` names a retired or edited entry (`retired-settings-entry`). A value that `resolveClaudeDerivedAllows` derives (a `Linear` row in the `mcp-servers` block) is kept and not reported. Only `permissions.allow` entries may be listed; any other path throws, naming the value and its path. Add one list line and one row here per later retired entry. | up to 5.4.x | `.bkit/core/engine/install/write.test.ts` (`mergeManagedJson`, `writeTier2JsonContained`, list-versus-migrations test); `.bkit/core/engine/install/modules/claude.integration.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
+@@ -52,7 +52,7 @@
+ | Responsibility map moved to `docs/areas.md` | `.bkit/core/engine/install/project-docs.ts` (`syncAreaMap`); called by `runCoreModule` and `runUpgradeCommand` | Universal across tracker modes (`github`, `linear`, `jira`, `none`, or declined tracker adoption): an old-only `docs/components.md` moves to `docs/areas.md` only when it is a legacy bkit area map (first heading `# Components`, plus the purpose line `A purpose-based view of what the repository does` or all three `##` headings every shipped `docs/components.md` starter carried: `Repository purpose`, `Component map` and `Component breakdown`); any other `docs/components.md` stays untouched and unregistered, no link to it is rewritten, and install and upgrade print one `left alone` note naming it. A migrated map keeps authored text and heading/HTML anchors (`# Components` → `# Areas`), a new-only `docs/areas.md` stays byte-for-byte, neither present writes the `.bkit/templates/docs/areas.md` starter and registers its `docs/areas.md` row (a `docs/components.md` left alone because it is not a legacy bkit area map counts as not present), and both present deduplicate identical sections or combine compatible unique sections while keeping conflicting section boundaries or anchor collisions untouched on both files (`outcome: "conflict"`). Current-checkout Markdown links and branch URLs to `docs/components.md` outside code fences rewrite to `docs/areas.md`, while links pinned to any tag or commit of the repository stay untouched. `.agents/docs.md` `## Project Documents` rewrites `docs/components.md` or registers one canonical `docs/areas.md` row. A row in `.agents/docs.md` that bkit cannot parse is reported with a warning naming `.agents/docs.md` and the first unreadable row, only when bkit leaves the index unedited, the index has an unreadable row and no `docs/areas.md` row exists yet. Symlinks, non-regular files, concurrent mid-run edits and partial write failures leave `docs/components.md` intact (`outcome: "unsafe"` or `"incomplete"`), and a failed map, link or index write keeps the target's original bytes. Dry run computes the same report without writing, and completed reruns write nothing. | up to 6.2.x | `.bkit/core/engine/install/project-docs.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
+ | Retired settings entries removed | `.bkit/core/engine/install/write.ts` (`RETIRED_SETTINGS_ENTRIES`, `findRetiredSettingsEntries`, `pruneRetiredSettingsEntries`, called by `writeTier2JsonContained`) | `mcp__claude_ai_Linear__*` in `permissions.allow` of `.claude/settings.json` → removed; shipped `v3.0.0` through `v5.4.0`, dropped in `v5.5.0` (`f57bc5942`). The ten Linear connector tool grants `mcp__claude_ai_Linear__list_teams`, `mcp__claude_ai_Linear__list_projects`, `mcp__claude_ai_Linear__list_issues`, `mcp__claude_ai_Linear__list_issue_labels`, `mcp__claude_ai_Linear__list_issue_statuses`, `mcp__claude_ai_Linear__get_issue`, `mcp__claude_ai_Linear__get_issue_status`, `mcp__claude_ai_Linear__save_issue`, `mcp__claude_ai_Linear__list_comments`, `mcp__claude_ai_Linear__save_comment` → removed the same way; `get_issue`, `list_issues`, `save_issue`, `list_comments`, `save_comment` shipped from `v0.4.0`, the other five from `v2.0.5`, all last in `v2.2.3`. `Bash(git push --force-with-lease:*)` in `permissions.allow` of `.claude/settings.json` → removed the same way; shipped from `v4.12.0` through `v6.2.0`, dropped in `v6.3.0` (a lease push is a hard deny, and Claude evaluates deny before allow). The eight root-delete rows `Bash(rm -rf /*)`, `Bash(rm -rf ~/*)`, `Bash(rm -rf $HOME/*)`, `Bash(rm -rf ${HOME}/*)`, `Bash(rm -fr /*)`, `Bash(rm -fr ~/*)`, `Bash(rm -fr $HOME/*)` and `Bash(rm -fr ${HOME}/*)` in `permissions.deny` of `.claude/settings.json` → removed the same way; shipped in `v6.2.0`, dropped in `v6.3.0`, because Claude reads `*` as any text, so they denied a temp-folder delete the hook allows. The bare root rows (`Bash(rm -rf /)`, `Bash(rm -rf ~/)` and the rest) are still generated and stay. An exact match is removed even when a person added it, and the install / upgrade output names each removed entry so it can be added back: in that person's `.claude/settings.local.json`, or, for the whole team, by listing `Linear` in the `mcp-servers` block of `.agents/context.md`; bkit then derives `mcp__claude_ai_Linear__*` for Claude, which pre-approves every Linear connector tool, reads and writes (`.bkit/providers.md` § MCP servers). A removed grant that `mcp__claude_ai_Linear__*`, derived from that block, covers is named as covered by it. When the file already holds the whole template, key and entry order stay as they are. An entry that only starts like a retired one (for example `mcp__claude_ai_Linear__my_own_tool`) is kept, and only `bkit upgrade` warns about it, once per run; `bkit check` names a retired entry still held (`retired-settings-entry`). A value that `resolveClaudeDerivedAllows` derives (a `Linear` row in the `mcp-servers` block) is kept and not reported. Arbitrary caller lists may retire `permissions.allow` entries and `bkit-*` hook commands under `hooks.<event>` (a row with `hook: true`, which strips the command from its group, drops an emptied group and keeps the person's hooks) only; superseded `permissions.deny` or `permissions.ask` rows and map keys must be registered in `RETIRED_SETTINGS_ENTRIES`. `bkit check` reports every retired entry of any host file through `retired-settings-entry`, and `bkit upgrade` names each removal. Add one list line and one row here per later retired entry. | up to 6.2.0 | `.bkit/core/engine/install/write.test.ts` (`mergeManagedJson`, `writeTier2JsonContained`, list-versus-migrations test); `.bkit/core/engine/install/modules/claude.integration.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
+ | Retired v6.2.0 shipped Claude asks removed | `.bkit/core/engine/install/write.ts` (`RETIRED_SETTINGS_ENTRIES`, `pruneRetiredSettingsEntries`) | The 41 `permissions.ask` rows `v6.2.0` shipped in `.claude/settings.json` → removed by exact match: `Bash(sudo:*)`, `Bash(doas:*)`, `Bash(brew install:*)`, `Bash(pnpm publish:*)`, `Bash(npm publish:*)`, `Bash(bun publish:*)`, `Bash(git reset --hard:*)`, `Bash(git clean -fd:*)`, `Bash(git clean -fdx:*)`, `Bash(git filter-branch:*)`, `Bash(git checkout -- .:*)`, `Bash(git restore .:*)`, `Bash(git stash drop:*)`, `Bash(git stash clear:*)`, `Bash(git rebase -i:*)`, `Bash(gh repo delete:*)`, `Bash(gh pr close:*)`, `Bash(gh release delete:*)`, `Bash(git reset *--hard*)`, `Bash(git -* reset *--hard*)`, `Bash(git clean -*f*)`, `Bash(git checkout *.)`, `Bash(git checkout * . *)`, `Bash(git restore *.)`, `Bash(git restore * . *)`, `Bash(git rebase * -i)`, `Bash(git rebase * -i *)`, `Bash(git rebase *--interactive*)`, `Bash(git * --no-verify)`, `Bash(git * --no-verify *)`, `Bash(git commit -n*)`, `Bash(git commit * -n)`, `Bash(git commit * -n *)`, `Bash(*bkit*tests jump*)`, `Bash(*cli.js tests jump*)`, `Bash(*cli.ts tests jump*)`, `Read(./.env)`, `Read(./.env.*)`, `Read(./**/.env)`, `Read(./**/.env.*)`, `Read(./.bkit/.env)`. Shipped through `v6.2.0`, dropped in `v6.3.0`: the shipped permission files carry no ask rule, and the shell guard refuses the commands once or denies them. A person's own ask rows stay. | up to 6.2.0 | `.bkit/core/engine/install/write.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
+-| Retired OpenCode permission entries removed | `.bkit/core/engine/install/write.ts` (`RETIRED_SETTINGS_ENTRIES`, `findRetiredSettingsEntries`, `pruneRetiredSettingsEntries`, `reportRetiredSettingsEntries`); `.bkit/core/engine/install/modules/opencode.ts` (`reconcileOpencodeJson`) | A map-key row of `RETIRED_SETTINGS_ENTRIES` for `.opencode/opencode.json`: the key held under its `permission.<map>` with exactly the retired value → removed before `deepMergeJson`, unless the rendered template still ships the key (any value). A retired key held with another value is kept, and `bkit upgrade` warns that it holds another value. `bkit check` names a retired key still held (`retired-settings-entry`), and `bkit upgrade` prints one line per removed key. The `"ask"` keys in `permission.bash` (shipped through `v6.2.0`, `curl *` / `wget *` and every generated shell ask): `sudo *`, `doas *`, `brew install*`, `pnpm publish*`, `npm publish*`, `bun publish*`, `curl *`, `wget *`, `git push*`, `git -* push*`, `git push * --force-with-lease*`, `git reset*`, `git -* reset*`, `git reset --hard*`, `git clean -fd*`, `git clean -fdx*`, `git filter-branch*`, `git checkout -- .*`, `git restore .*`, `git stash*`, `git -* stash*`, `git stash drop*`, `git stash clear*`, `git rebase -i*`, `gh repo delete*`, `gh pr close*`, `gh pr merge*`, `gh release delete*`, `git reset *--hard*`, `git -* reset *--hard*`, `git clean -*f*`, `git checkout *.`, `git checkout * . *`, `git restore *.`, `git restore * . *`, `git rebase * -i`, `git rebase * -i *`, `git rebase *--interactive*`, `git * --no-verify`, `git * --no-verify *`, `git commit -n*`, `git commit * -n`, `git commit * -n *`, `*bkit*tests jump*`, `*cli.js tests jump*`, `*cli.ts tests jump*`. The `"ask"` keys `*.env` and `*.env.*` in `permission.read` and `*` in `permission.webfetch` (shipped through `v6.2.0`); the template now ships `permission.webfetch` as `"allow"`. The `"deny"` keys `rm -rf /*`, `rm -rf ~/*`, `rm -rf $HOME/*`, `rm -rf ${HOME}/*`, `rm -fr /*`, `rm -fr ~/*`, `rm -fr $HOME/*`, `rm -fr ${HOME}/*` and `chmod -R 777 /*` in `permission.bash`, shipped in `v6.2.0` and dropped in `v6.3.0`, because OpenCode reads `*` as any text, so they denied a temp-folder delete or `chmod` the hook allows. A `permission` map for a key the template ships as a plain string (`webfetch`) is kept only when it holds a row whose value is not `"allow"`; a map of `"allow"` rows, such as the `*<host>*` rows `v6.1.0` to `v6.2.0` wrote, is replaced by the shipped string. The bare root keys (`rm -rf /`, `rm -rf ~/`, `chmod -R 777 /` and the rest) and every other `"deny"` key are still generated from `SHELL_DENY_TABLE`, so install and upgrade keep them. Consumer-owned keys and any key with another effect stay untouched. Add one list line and one release range here per later retired key. | up to 6.2.0 | `.bkit/core/engine/install/write.test.ts`; `.bkit/core/engine/install/modules/opencode.integration.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
++| Retired OpenCode permission entries removed | `.bkit/core/engine/install/write.ts` (`RETIRED_SETTINGS_ENTRIES`, `findRetiredSettingsEntries`, `pruneRetiredSettingsEntries`, `reportRetiredSettingsEntries`); `.bkit/core/engine/install/modules/opencode.ts` (`reconcileOpencodeJson`) | A map-key row of `RETIRED_SETTINGS_ENTRIES` for `.opencode/opencode.json`: the key held under its `permission.<map>` with exactly the retired value → removed before `deepMergeJson`, unless the rendered template still ships the key (any value). A retired key held with another value is kept, and `bkit upgrade` warns that it holds another value. The exception is a key whose held value the same run replaces with the shipped one (a `permission.webfetch` map of `"allow"` rows): it is neither kept nor warned about. A hook command or event key taken from the person's file is named on one line. `bkit check` names a retired key still held (`retired-settings-entry`), and `bkit upgrade` prints one line per removed key. The `"ask"` keys in `permission.bash` (shipped through `v6.2.0`, `curl *` / `wget *` and every generated shell ask): `sudo *`, `doas *`, `brew install*`, `pnpm publish*`, `npm publish*`, `bun publish*`, `curl *`, `wget *`, `git push*`, `git -* push*`, `git push * --force-with-lease*`, `git reset*`, `git -* reset*`, `git reset --hard*`, `git clean -fd*`, `git clean -fdx*`, `git filter-branch*`, `git checkout -- .*`, `git restore .*`, `git stash*`, `git -* stash*`, `git stash drop*`, `git stash clear*`, `git rebase -i*`, `gh repo delete*`, `gh pr close*`, `gh pr merge*`, `gh release delete*`, `git reset *--hard*`, `git -* reset *--hard*`, `git clean -*f*`, `git checkout *.`, `git checkout * . *`, `git restore *.`, `git restore * . *`, `git rebase * -i`, `git rebase * -i *`, `git rebase *--interactive*`, `git * --no-verify`, `git * --no-verify *`, `git commit -n*`, `git commit * -n`, `git commit * -n *`, `*bkit*tests jump*`, `*cli.js tests jump*`, `*cli.ts tests jump*`. The `"ask"` keys `*.env` and `*.env.*` in `permission.read` and `*` in `permission.webfetch` (shipped through `v6.2.0`); the template now ships `permission.webfetch` as `"allow"`. The `"deny"` keys `rm -rf /*`, `rm -rf ~/*`, `rm -rf $HOME/*`, `rm -rf ${HOME}/*`, `rm -fr /*`, `rm -fr ~/*`, `rm -fr $HOME/*`, `rm -fr ${HOME}/*` and `chmod -R 777 /*` in `permission.bash`, shipped in `v6.2.0` and dropped in `v6.3.0`, because OpenCode reads `*` as any text, so they denied a temp-folder delete or `chmod` the hook allows. A `permission` map for a key the template ships as a plain string (`webfetch`) is kept only when it holds a row whose value is not `"allow"`; a map of `"allow"` rows, such as the `*<host>*` rows `v6.1.0` to `v6.2.0` wrote, is replaced by the shipped string. The bare root keys (`rm -rf /`, `rm -rf ~/`, `chmod -R 777 /` and the rest) and every other `"deny"` key are still generated from `SHELL_DENY_TABLE`, so install and upgrade keep them. Consumer-owned keys and any key with another effect stay untouched. Add one list line and one release range here per later retired key. | up to 6.2.0 | `.bkit/core/engine/install/write.test.ts`; `.bkit/core/engine/install/modules/opencode.integration.test.ts`; `.bkit/core/engine/commands/install/upgrade.integration.test.ts` |
  
  ## Detect-only guards
  
 diff --git a/docs/testing.md b/docs/testing.md
-index 6b4dff1d6..5aed04a9d 100644
+index 041fd7df0..c659907cd 100644
 --- a/docs/testing.md
 +++ b/docs/testing.md
-@@ -903,8 +903,8 @@ Tests that compare against text an older bkit shipped read it from `tests/fixtur
+@@ -924,7 +924,7 @@ Tests that compare against text an older bkit shipped read it from `tests/fixtur
  | `.bkit/core/engine/commands/install/uninstall.integration.test.ts` | Integration | Round-trip byte-identity vs `tests/fixtures/heavy-customised-consumer/`; OpenCode uninstall zero-footprint (P4.T7); a real install, reinstall and uninstall keep a hand-added grant equal to a derived one and remove the grants bkit added. |
  | `.bkit/core/engine/install/manifest.test.ts` | Unit | Per-module install-write manifest assertions. |
  | `.bkit/core/engine/install/write.integration.test.ts` | Integration | Consumer key survival through `writeTier2JsonContained` (inline consumer settings, cursor v1 schema); OpenCode reconverge. |
--| `.bkit/core/engine/install/write.test.ts` (`mergeManagedJson`) | Unit | List merge in a drifted managed JSON file: plain-value lists keep the template's entries in template order then consumer-only entries; hook-group lists replace a consumer group that holds a hook `command` the template group holds and keep every other consumer group; a consumer hook inside a bkit group survives; a second merge is a no-op. Retired settings entries (`RETIRED_SETTINGS_ENTRIES`): the exact entry is removed with the person's entries untouched, an edited copy is kept with a warning, and every list entry has a `docs/migrations.md` row naming its source tags. |
--| `.bkit/core/engine/install/modules/claude.integration.test.ts` (retired settings entries) | Integration | A dry run over a `.claude/settings.json` holding a retired grant records the file as drift and pushes one `retired-settings-entry` advisory naming it; a clean file records neither; an edited copy is named as kept. |
-+| `.bkit/core/engine/install/write.test.ts` (`mergeManagedJson`) | Unit | List merge in a drifted managed JSON file: plain-value lists keep the template's entries in template order then consumer-only entries; hook-group lists replace a consumer group that holds a hook `command` the template group holds and keep every other consumer group; a consumer hook inside a bkit group survives; a second merge is a no-op. Retired settings entries (`RETIRED_SETTINGS_ENTRIES`): the exact entry is removed with the person's entries untouched, an edited copy is kept with a warning, and every list entry has a `docs/migrations.md` row naming its source tags; a deny rule named by an injected retired list is not removed and throws (`does not remove a deny rule named by an injected retired list`). |
-+| `.bkit/core/engine/install/modules/claude.integration.test.ts` (retired settings entries) | Integration | A dry run over a `.claude/settings.json` holding a retired grant records the file as drift and pushes one `retired-settings-entry` advisory naming it; a clean file records neither; an edited copy is named as kept; a retired value the `mcp-servers` block derives is kept and records no drift on the next dry run (`keeps a retired value the mcp-servers block derives and records no drift on the next dry run`). |
- | `.bkit/core/engine/commands/install/upgrade.test.ts` and `.bkit/core/engine/commands/install/upgrade.integration.test.ts` | Unit and Integration | Diff engine, drift detection, `--auto-apply` semantics. Managed-version marker guard: every non-JSON, non-template file a real full install writes carries the marker and equals `listStampedFiles`; a version bump restamps every marker with no conflict and `bkit check` is then clean. A 5.1.0 Antigravity `hooks.json` (fixture `tests/fixtures/antigravity-5.1.0/hooks.json`) upgrades onto the shipped matchers (guardrails on `view_file\|run_command`). The self-bump starts `PACKAGE_RUNNER` (stub on `PATH`) for `add -D` and the re-exec. An upgrade from a 5.2.4 `.bkit/lite.md` retires the managed block and keeps the consumer section. An upgrade over a settings file holding a retired grant removes it and keeps the person's entries. |
- | `.bkit/core/engine/install/network-allowlist.test.ts` | Unit | `writeNetworkAllowlist`: writes `.bkit/allowlist.json` from the egress registry plus consumer `allowed-domains`, idempotent, dry-run records the same writeset, regenerates a hand edit whole; removes a `.cursor/allowlist.json` only when `.bkit/version` records it. |
- | `.bkit/core/engine/install/template-notes.test.ts` | Unit | `migrateTemplateNotes`: removes bkit's old `<!-- Note: … -->` line above `<!-- bkit:start -->` in installed `docs/templates/bkit-*.md` only when its text matches one of the 7 shipped wordings, table-driven over the exact wordings from history, and the hash set must equal `RETIRED_TEMPLATE_NOTE_HASHES`. Also covers CRLF on the lines above the block only, a leading byte-order mark kept, and a file with CRLF throughout, two start markers, or the note below the block left unchanged. Keeps the consumer's own lines and own note silently; keeps an edited bkit note and prints one line naming the file, once across a dry run and a real run, with `…` only when the line is cut. Skips a symlinked template, leaves a migrated file and the consumer's own templates untouched, ignores a missing folder, idempotent, dry-run records the same writeset. |
+-| `.bkit/core/engine/install/write.test.ts` (`mergeManagedJson`) | Unit | List merge in a drifted managed JSON file: plain-value lists keep the template's entries in template order then consumer-only entries; hook-group lists replace a consumer group that holds a hook `command` the template group holds and keep every other consumer group; a consumer hook inside a bkit group survives; a second merge is a no-op; `pruneMovedBkitHooks` strips moved `bkit-*` entries from old events before `deepContains` and during merge while preserving sibling consumer hooks. Retired Antigravity hook drivers (`RETIRED_DRIVER_HASHES`, `EDITED_DRIVER_FIXES`) replace unedited stale `bkit-gateguard.cjs`, `bkit-guardrails.cjs`, `bkit-readguard.cjs` and `bkit-rules.cjs` drivers and warn on edited copies. Retired settings entries (`RETIRED_SETTINGS_ENTRIES`): the exact entry is removed with the person's entries untouched; a look-alike is kept and reported once against the closest retired entry, warned about only without an advisory list, and the warning never calls it an edited copy; a contained template writes the pruned document in the file's own order; a real run prints each removed entry once, even when the file holds it twice, then the personal and the team route to keep it once per file, worded as a grant bkit would remove on a dry run, and a grant a derived wildcard covers is named as covered by it (would be covered, on a dry run) with no route; a dry run with an advisory list pushes one advisory to run `bkit upgrade`; every list entry has a `docs/migrations.md` row naming its source tags, and no list value is in the shipped `.bkit/shared/.claude/settings.json` at its path; a deny rule named by an injected retired list is not removed and throws (`does not remove a deny rule named by an injected retired list`). OpenCode map-key rows: a retired key with the retired value is removed, a key holding an object or another value is kept (an `edited` finding for a string value), a member or key the rendered template ships is skipped, and an injected map-key or non-bkit hook-command row throws. Hook-command rows (an injected `hook: true` row): the command is stripped from its group beside the person's hook, an emptied group is dropped, a command the template still runs under that event stays, and the report names it by event with no grant-keeping advice. A second file's entries, or a moved `bkit-*` hook, join the one `retired-settings-entry` advisory, and a real run names a moved hook with its old and new events. |
++| `.bkit/core/engine/install/write.test.ts` (`mergeManagedJson`) | Unit | List merge in a drifted managed JSON file: plain-value lists keep the template's entries in template order then consumer-only entries; hook-group lists replace a consumer group that holds a hook `command` the template group holds and keep every other consumer group; a consumer hook inside a bkit group survives; a second merge is a no-op; `pruneMovedBkitHooks` strips moved `bkit-*` entries from old events before `deepContains` and during merge while preserving sibling consumer hooks. Retired Antigravity hook drivers (`RETIRED_DRIVER_HASHES`, `EDITED_DRIVER_FIXES`) replace unedited stale `bkit-gateguard.cjs`, `bkit-guardrails.cjs`, `bkit-readguard.cjs` and `bkit-rules.cjs` drivers and warn on edited copies. Retired settings entries (`RETIRED_SETTINGS_ENTRIES`): the exact entry is removed with the person's entries untouched; a look-alike is kept and reported once against the closest retired entry, warned about only without an advisory list, and the warning never calls it an edited copy; a contained template writes the pruned document in the file's own order; a real run prints each removed entry once, even when the file holds it twice, then the personal and the team route to keep it once per file, worded as a grant bkit would remove on a dry run, and a grant a derived wildcard covers is named as covered by it (would be covered, on a dry run) with no route; a dry run with an advisory list pushes one advisory to run `bkit upgrade`; every list entry has a `docs/migrations.md` row naming its source tags, and no list value is in the shipped `.bkit/shared/.claude/settings.json` at its path; a deny rule named by an injected retired list is not removed and throws (`does not remove a deny rule named by an injected retired list`). OpenCode map-key rows: a retired key with the retired value is removed, a key holding an object or another value is kept (an `edited` finding for a string value), a member or key the rendered template ships is skipped, and an injected map-key or non-bkit hook-command row throws. Hook-command rows (an injected `hook: true` row): the command is stripped from its group beside the person's hook, an emptied group is dropped, a command the template still runs under that event stays, and the report names it by event with no grant-keeping advice. A second file's entries, or a moved `bkit-*` hook, join the one `retired-settings-entry` advisory, and a real run names a moved hook with its old and new events. In `writeTier2JsonContained — retired settings entries`, `a moved bkit hook command holding a line break is named on one line in the advisory and the removed line` and `a consumer hooks event key holding a line break is named on one line in the advisory and the removed line` cover a person's hook command or `hooks` event key holding a line break. |
+ | `.bkit/core/engine/install/modules/claude.integration.test.ts` (retired settings entries) | Integration | A dry run over a `.claude/settings.json` holding a retired grant records the file as drift and pushes one `retired-settings-entry` advisory naming it; a clean file records neither; a look-alike gets no advisory; an exact retired tool grant a person added is removed while the derived allow equal to a retired value keeps its place in the list and is not reported as removed; a retired value the `mcp-servers` block derives is kept and records no drift on the next dry run (`keeps a retired value the mcp-servers block derives and records no drift on the next dry run`). |
+ | `.bkit/core/engine/commands/install/upgrade.test.ts` and `.bkit/core/engine/commands/install/upgrade.integration.test.ts` | Unit and Integration | Diff engine, drift detection, `--auto-apply` semantics. Managed-version marker guard: every non-JSON, non-template file a real full install writes carries the marker and equals `listStampedFiles`; a version bump restamps every marker with no conflict and `bkit check` is then clean. A 5.1.0 Antigravity `hooks.json` (fixture `tests/fixtures/antigravity-5.1.0/hooks.json`) upgrades onto the shipped matchers (guardrails on `view_file\|read_file\|run_command`), retires stale Antigravity hook drivers (`bkit-readguard.cjs`, `bkit-rules.cjs`) and prunes moved `PreToolUse` `bkit-rules.cjs` registrations. The self-bump starts `PACKAGE_RUNNER` (stub on `PATH`) for `add -D` and the re-exec. An upgrade from a 5.2.4 `.bkit/lite.md` retires the managed block and keeps the consumer section. An upgrade over a settings file holding a retired grant removes it, keeps the person's entries and names each removed entry; over a contained settings file it removes the retired entry and keeps key and entry order; a dry run names each entry it would remove and leaves the file as it was. An install over a retired grant says it removed it. Two OpenCode providers name each retired key once on a dry run; five installed hosts (Claude, Cursor, Codex, Antigravity, OpenCode) give one `retired-settings-entry` advisory naming every file holding a retired entry, an upgrade removes and names each (the moved Antigravity hook included) and a second check is clean; an in-process upgrade strips a registered hook-command row, drops the emptied group and keeps the person's hook. A look-alike is printed once by one upgrade run, and never by `bkit check` (which exits 0), `bkit install` or `.bkit/advisories.md`. |
+ | `.bkit/core/engine/install/network-allowlist.test.ts` | Unit | `writeNetworkAllowlist`: writes `.bkit/allowlist.json` from the egress registry plus consumer `allowed-domains`, records `fingerprint` (Claude list) and `widenedFingerprint` (Cursor and Codex list, moving when `allowed-domains` changes), idempotent, dry-run records the same writeset, regenerates a hand edit whole; removes a `.cursor/allowlist.json` only when `.bkit/version` records it. |
+@@ -1079,7 +1079,7 @@ const violations = runGrader({ parentSha, phase: "ship", gitAdapter: realGitAdap
+ | install-flag selection and `bkit doctor` / `bkit status` | `.bkit/core/engine/cli.test.ts` (plan-v4-3 Task 4.1) | additive install; doctor / status verbs |
+ | OpenCode manifest round-trip | `.bkit/core/engine/commands/install/uninstall.integration.test.ts` | install → zero drift → uninstall → zero `.opencode/` footprint |
+ | OpenCode reconverge on upgrade | `.bkit/core/engine/install/write.integration.test.ts` | consumer keys in `opencode.json` survive; bkit keys reconverged |
+-| OpenCode retired keys | `.bkit/core/engine/install/modules/opencode.integration.test.ts` (`reconcileOpencodeJson — retired entries reporting`) | a dry run with an advisory list records one `retired-settings-entry` advisory naming each retired key; a real run names each removed key; a key held with another value is kept with one warning; `a clean opencode.json records no retired-settings-entry advisory` covers a clean file; `a contained opencode.json still loses its retired key and keeps key order` (in `reconcileOpencodeJson — retired permission.bash keys`) covers a contained file |
++| OpenCode retired keys | `.bkit/core/engine/install/modules/opencode.integration.test.ts` (`reconcileOpencodeJson — retired entries reporting`) | a dry run with an advisory list records one `retired-settings-entry` advisory naming each retired key; a real run names each removed key; a key held with another value is kept with one warning; `a clean opencode.json records no retired-settings-entry advisory` covers a clean file; `a contained opencode.json still loses its retired key and keeps key order` (in `reconcileOpencodeJson — retired permission.bash keys`) covers a contained file; in `reconcileOpencodeJson — retired entries reporting`, `a failed opencode.json write prints no removed line and leaves the retired key in the file` covers a write that fails, and `a permission.webfetch map the run replaces with the shipped value gets no is-kept warning` covers a replaced map |
+ | GateGuard OpenCode plugin | `.bkit/core/engine/audits/hooks/gateguard-opencode.test.ts` | advisory fires, subagents included, dedup, docs density advisory, managed-block boundary |
+ | Guardrails OpenCode plugin | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts`, `.bkit/core/engine/install/modules/opencode.integration.test.ts` | throws for a deny-tier command, returns for a safe one and on its own error; holds a shell edit once with the shell-edit notice and the per-file checklist, then runs the identical retry; install writes, lists and removes `bkit-guardrails.js` |
+ | GateGuard markered-text | `.bkit/core/engine/install/modules/claude.integration.test.ts`, `.bkit/core/engine/commands/install/upgrade.test.ts`, `.bkit/core/engine/commands/install/upgrade.integration.test.ts` | install and upgrade engines: fresh install writes the slash-comment block, a marker-less consumer file gets the block appended, upgrade round-trip refreshes the block while preserving consumer content outside it |

@@ -1,9 +1,9 @@
-Verdict: PASS
-Failures: 0
-Fixable: false
-Tasks: 3, 4, 5
+Verdict: CONCERNS
+Failures: 1
+Fixable: true
+Tasks: 7
 Loosened: none
-Fingerprint: a75478c0b59e053072f7d6e997924e79f69c6b92ffab9a3252425abd66ca774e
+
 <!-- verdict:end -->
 
 # Plan Verification
@@ -26,14 +26,14 @@ None
 
 ## Notes
 
-- TASK 3: `writeTier2JsonContained` in `.bkit/core/engine/install/write.ts` takes an optional `advisories` list and pushes one `retired-settings-entry` advisory (severity `advisory`) naming the file, the list path, each retired entry and each edited copy kept. All five calls in the four host modules pass `advisories` (`claude.ts:110`, `cursor.ts:106`, `codex.ts:174`, `antigravity.ts:171`, `antigravity.ts:196`). `upgrade.ts:380` passes none, as the task directs, so it keeps the `console.warn`. Module advisories survive the post-write refresh (`refreshPreflightAfterWrites` in `install.ts`), so a real install still prints the edited-entry warning. Nothing changed under `.bkit/core/engine/checks/`.
-- TASK 4: the `docs/migrations.md` row names `v3.0.0`, `v5.4.0`, `v5.5.0` and `f57bc5942`. `.bkit/core/.bkit/install.md` states the rule, and `docs/testing.md` has the inventory rows. `docs/deferrals.jsonl` gained an appended CLOSED row for `787-show-authoring-rules-challenge-low-bkit-core-engine-install-write-ts-256`; no earlier line was edited. The task's UPDATE line names `files.ts` `detectRetiredSettingsEntries`, but no such function exists in the engine. The row names the real `write.ts` functions, which is correct, so this is no gap.
-- TASK 5: `dist/` carries the task 3 changes. `pnpm bkit:text:ceiling check` passes (prompts 86494, workflows 58535). `node dist/cli.js check` exits 0 with no drift. The rendered `.bkit/install.md` and its `.bkit/version` hash are updated. Per the mandate, this step did not run `pnpm build`.
-- `pnpm bkit:test:file` passes for `claude.integration.test.ts` and `write.test.ts`: 2 files, 129 tests.
-- Test-first audit: `Enforced: true`, 0 gaps. Already landed: task 3 `dry run over a clean settings file records no drift and no retired-settings-entry advisory`. It passed at red, and the tests step accepted it because it guards against a false advisory for a clean file. No Taken over, Unproven, Changed by a code step or Updated tests entries.
-- No forbidden file changed: `commands/workflow/`, `ledgers/`, `ci.ts`, `.bkit/instructions.md`, `.husky`, `.github`, `.bkit/shared` and `.bkit/templates` are all untouched since group 1's gate. No decision records were supplied.
-- `docs/observability.md`: no new error path, and the advisory goes through the existing channel.
+- TASK 6 not satisfied: `findingLabel` and the edited look-alike warning now fold the held value and key through `oneLine` (`.bkit/core/engine/install/write.ts:838-839`, `:898`), and the planned test passes, but the moved-hook finding's `path` carries the consumer's own event key raw into the `detect` text and the `removed` line (see the gap). A command with no control characters is still named byte for byte. The remaining strings the report prints (`e.retired`, the map-key `e.key`, `e.file`, `movedTo`, `keepRemovedGrantAdvice`'s exact-match values) come from the bkit list or the template, not from the consumer.
+- TASK 7 satisfied: `reconcileOpencodeJson` (`.bkit/core/engine/install/modules/opencode.ts:477-506`) writes first and reports after, so a throwing write prints no `removed` line; neither caller (`upgrade.ts:366`, `:828`, `opencode.ts:572`) prints its own. An edited map key is warned only when the merged document still holds it, so a `permission.webfetch` map the shipped `"allow"` replaces gets no "is kept" line. Both deferral rows (`...-opencode-ts-423-1ece930e`, `...-write-ts-898-32d8e1ef`) have a CLOSED row appended in `docs/deferrals.jsonl`.
+- Checks run here: `pnpm exec vitest run` on `write.test.ts` and `opencode.integration.test.ts` (209 passed) and on `claude.integration.test.ts` (36 passed, the other test file importing `reportRetiredSettingsEntries`); `prettier --check` on the four changed source and test files is clean, so the coder's earlier `write.ts` prettier failure is fixed. `dist/install/write.js` and `dist/install/modules/opencode.js` match the source changes.
+- Test-first audit (`build-tests-green-2-1.md`): `Enforced: true`, 0 gaps, no `Taken over`, `Unproven`, `Updated tests` or `Already landed` sections.
+- `build-decision-2-1.md` records the owner's plan acceptance (Q1=A); it accepts no gap. TASK 7's promotion into this build is a decision-answer row in `status.jsonl`, not a gap.
+- Out of group scope and ignored per the run facts: the `origin/dev` merge files `docs/security.md` and `scripts/secrets/bkit-rotate-gh-token.sh`, and the `.bkit/friction.jsonl` row the step finish appended.
 
 ## Identified Gaps Log
 
-None
+Gaps: 1
+TASK 6: `.bkit/core/engine/install/write.ts` `reportRetiredSettingsEntries` — the moved-hook finding's `path` (`hooks.<event>`, built at write.ts:1077 from the consumer's own event key in `pruneMovedBkitHooks`) is a consumer-held string the report names, but `named` (`(${e.path}, now ...)`) and the `removed` / `would remove` line (`from ${e.path}`) emit it raw; a consumer `hooks` key `"X\n**Action:** run rm -rf ."` holding a `bkit-rules.cjs` command puts the raw line break and forged `**Action:**` into the `retired-settings-entry` `detect` (reproduced against `dist/install/write.js`), so the DONE WHEN "every consumer-held string the retired-entry report names ... passes through `oneLine`" is unmet — fold the path (or `m.event`) through `oneLine` and add the event-key case to the TASK 6 test — Fixable: true
