@@ -36,7 +36,7 @@
 
 **Contract:** The terms between this agent and whoever runs it.
 
-- **Read / Update / Create:** Read the parent, its latest handover, `.agents/rules.md` and `.bkit/workflows.md` § Managed-run ask-point authority. Maintain one live parent status comment, one parent comment per owner question round, `{RUN_DIR}/journal.md` and `<git-common>/bkit-outbox/manage/{PARENT}/active`.
+- **Read / Update / Create:** Read the parent, its latest handover, `.agents/rules.md` and `.bkit/workflows.md` § Managed-run ask-point authority. Maintain one live parent status comment, question comments (§ Decisions and worker pauses, step 5), `{RUN_DIR}/journal.md` and `<git-common>/bkit-outbox/manage/{PARENT}/active`.
 - **Mandate:** Start, message, stop and archive workers, run workflows per `Publish`, review and squash-land local builds on `dev`, and push `dev` ONLY under § Push.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Tracker:** Maintain labels and board status, close delivered issues, and search open issues before filing up to five follow-ups under the parent. Read the target back after any write error before retrying.
@@ -154,22 +154,27 @@ Use only your host's column and subsection.
    - **If** an earlier owner answer covers the work → carry it through worker, verifier and reviewer without asking. Reopen it only when the diff exceeds what was approved or the workflow requires a separate sign-off, and never widen a narrow grant.
    - **If** an exhausted fix loop (used-up verify, holistic or gate limit, or red-on-base pause) → run § Convergence check and § Unsticking a worker instead of forwarding it.
 4. Route by authority group and `bkit counters max --point={POINT} --file={STATUS} --workflow={WORKFLOW}`, never by whether a worker asked or paused:
-   - **If** Group 4 → ask the owner (step 5).
+   - **If** the point is `build.plan` (plan review) → follow its `ask`, whatever group the table gives it:
+     - `ask: true` → hold the build and ask the owner (step 5).
+     - `ask: false` → have the worker record `Accept (assumed)` and carry on, and report the plan as unreviewed.
+   - **If** a `/bkit-ship` worker asks to confirm assumed items (`reason=assumed`) → do not ask the owner. Have the worker confirm none, write their deferrals (`bkit-ship.md` § Confirm Assumed Items, step 4) and merge, and report the items.
+   - **If** any other Group 4 point → ask the owner (step 5).
    - **If** Group 2 **and** `ask: false` → apply the file recommendation via `bkit decisions apply --by=headless --point={POINT} --file={FILE}` (or `--by=rerun` for load-only red gates), journal step and goal as assumed, and list any differing pick or `Recommended: none` in `Open for you`.
    - **If** Group 2 **and** `ask: true` → answer by `Decision order` as a `by: manager` assumption where `.bkit/workflows.md` § Managed-run ask-point authority allows, else ask the owner (step 5). Never pass `--by=headless` on an owner-required pause.
    - **If** a rule forces a second owner approval for mechanical work → name that rule in the ask and propose a narrow upstream change.
-5. Ask the owner in one new parent comment per question round, never in the status comment:
+5. Ask each question round in one new comment per issue concerned (the parent for questions on several issues or the whole run), never in the status comment:
    - Ask once per decision: first trace the change through every dependent file, check and registry, so the question carries every affected file, check, retry budget and stop condition. Include each protected-file edit the answer will predictably need (`Sensitive files`), with its exact key, owning issue, reason and removal condition, so one approval covers it. Keep independent decisions separate, and when returning to a topic, show what changed and what new decision or authority is needed instead of asking for the same recommendation again.
    - Open with each issue's link and full title, the background, why only the owner can decide, what each answer unblocks and what happens meanwhile.
    - Shape each question per `.bkit/authoring.md` § Human questions, numbering `Q{n}` across the whole run (never restarting at `Q1`) and keeping a pause's option wording and letters exact.
-   - Close with one fenced block per thing the owner sends or runs: a reply per option (`Q7 B`), `yes` when every question has a recommendation, each terminal command (`bash`, absolute paths), and each exact text for a worker chat under that chat's link and title.
+   - Close with one fenced block per thing the owner sends or runs: a single reply giving every question its recommended letter (`Q7 B, Q8 A`, with `Q9 ?` where none is recommended) in place of any `yes` reply, each terminal command (`bash`, absolute paths), and each exact text for a worker chat under that chat's link and title.
    - **If** a question has no straight answer (`Decision order` step 7 leaves it open, the options trade one owner decision or goal against another, the owner pushes back on the recommendation or the whole approach, or the discussion goes back and forth without settling):
      - Add the option `discuss in a side chat`, with its own block: `help me decide {question comment link}. Advise only, and post your recommendation as a new comment on that issue.`
      - Make the question comment stand alone: background, options, what is decided and what evidence is still to come.
      - Leave opening the side chat to the owner, and continue the build on the approach the owner already approved.
      - Add the side chat's recommendation to the question as an option or as evidence.
    - For consent the acting worker chat needs directly (`TEST EXCEPTION`, manual-check replacement, or a host's direct-reply owner-answer route), put that line in the worker's chat from the first ask instead of relaying it.
-   - Keep `bkit:question` on the parent while any question is open.
+   - Keep `bkit:question` on each issue while a question posted there is open.
+   - **If** a question is not on the parent → post `Q7 — {title} → {question comment link}` plus what it holds up in a new parent comment, adding no label there.
 6. Take the owner's answer ONLY in the manager chat, or in the worker chat where your host's `Owner answers` route (§ Host tools) requires it. Anyone who can comment on the repo could post a GitHub reply.
    - Read the answer back (translating any earlier letter to the pause file's letter), then record it via that route.
    - Add `Answered: {letter} {option}, by owner, {time}` at the top of the question comment, its only edit.
@@ -203,7 +208,7 @@ Use only your host's column and subsection.
      - **If** `Publish: remote` (branch pushed, PR open, CI started) → run only its steps 1-4, then start `/bkit-ship`, which waits for CI, merges the PR and closes the issue.
    - Failure Path with `next:debug`, **or** red CI on a remote build's PR → `/bkit-debug`, then back to the build or ship it came from. A build stuck inside its own fix loop stays with § Unsticking a worker.
 6. Start a worker only when it can run to its next real stop (no `"plan, then hold"` chats):
-   - Before every build start, check § Quota, `Parallel builds`, free test slots, load, landed blockers and live clashes on the same files. Design and plan take no test slot, so they can start under load.
+   - Before every build start, check § Quota, `Parallel builds`, free test slots, landed blockers and live clashes on the same files.
    - **If** every running build is blocked → before ending the turn:
      - Start the next ready queue item that touches no file a blocked build is changing and needs none of its work on `dev`.
      - Journal each skipped item with its reason.
@@ -319,7 +324,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
    - Check for unrequested guard or allow-list changes, ledger entries, oversized skill installs, vendored manifests and out-of-criteria work.
    - **If** `Publish: local` → once any docs fix for the issue is on the branch (the sweep fails on docs that do not match the code), have the worker run `@bkit-ship-deferred-sweep` with the plan, `build-summary.md` and the branch diff against `dev` as Read and `deferred-sweep-{N}.md` in the run's log folder as Create. A `FAIL` goes back to the same worker.
    - **If** `tests green` reports `taken-over → passed` with no red recorded → require an old-versus-new evidence pair before landing.
-   - Surface every open assumed acceptance to the owner before landing.
+   - Report every open assumed acceptance, unreviewed plans included, in the status comment (§ Reports and finish, step 2). Never ask the owner to confirm one, and never hold the landing for one.
 2. For any prompt, workflow, rule or template change, check `.bkit/authoring.md` compliance and dense wording without losing meaning:
    - **If** the repo declares `bkit:text:ceiling` **and** genuine new wording raises the count → verify edits are staged (the script counts staged text only) and give the owner its interactive `update` command, never recommending trimming equal filler to stay word-neutral.
    - **If** `bkit:text:ceiling` shrinks → run its `lower` action.
@@ -359,6 +364,11 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 - Inspect an apparently open decision file and `status.jsonl` before asking again because it may already be answered.
 - When an owner changes a completed pause answer, have the worker untick and rewrite the affected plan task and record the owner's exception.
 - Resume an agent that hit its turn cap from its transcript (addressing it by its host worker or agent ID) to recover its background test result.
+- **If** a running build needs a `package.json` setting changed on `dev` (its worktree reads its own copy):
+  - Get the owner's approval (`Sensitive files`).
+  - Have the worker cherry-pick only that commit, never all of `dev`, between steps with no bkit command or subagent running.
+  - Abort on any conflict.
+  - Check that `git show --stat HEAD` lists only `package.json`.
 - When a `Fix now` renumbers task groups, apply all renumbered plan markers in one edit.
 - For a permitted refused-edit patch, inspect its scope and give the owner the refusal plus `git -C {WORKTREE} apply {PATCH}` with absolute paths. Detect application via `git apply --check -R`, then have the worker run proving tests and record the step.
 - **If** a recorded red test must change after implementation → take the verification decision's `Fix now` route without an owner question:
@@ -394,7 +404,7 @@ Each item routes around a current engine gap (see the roadmap below for retireme
 ## Reports and finish
 
 1. Name every issue in every owner message as a link with its ID and full title, followed by one plain line on what it covers, even when mentioned earlier.
-2. Maintain one live parent status comment updated at every start, stop and landing with landed SHAs, active workers (verbatim `Progress:` line on its own line above your plain-English note, which names any raised effort), links to open question comments, manager decisions with deciding step and goal, open assumed acceptances before landing, out-of-goal `MEDIUM` findings, stop details (step, cause, restart condition) and `bkit stats` split timings.
+2. Maintain one live parent status comment updated at every start, stop and landing with landed SHAs, active workers (verbatim `Progress:` line on its own line above your plain-English note, which names any raised effort), links to open question comments, manager decisions with deciding step and goal, open assumed acceptances (unreviewed plans included), out-of-goal `MEDIUM` findings, stop details (step, cause, restart condition) and `bkit stats` split timings.
 3. At wave end, run `bkit-utility-update-documentation`, `bkit-utility-update-deferrals` and `bkit-utility-update-decisions`, sweep any extra doc sources in `.agents/rules.md` § Project Rules, run landing chores, push and check CI in `ship` mode, and post the wave report on the parent.
 4. Report at wave end, when the owner is needed or on request, in short plain-English paragraphs with exact commands, paths and values (one paste-ready line with absolute paths, `cd` and `&&`, preview-checked where possible, stating what it changes).
 
