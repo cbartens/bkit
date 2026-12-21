@@ -179,6 +179,18 @@
     },
 
     // ─────────────────────────────────────────────────────────────────────
+    // Lock file maintenance has no release timestamp, so `minimumReleaseAge` would
+    // keep its `renovate/stability-days` check pending forever. Only the package
+    // manager can age the packages it locks: pnpm's `minimumReleaseAge` in
+    // `pnpm-workspace.yaml` (0 turns it off). Renovate's own
+    // `security:minimumReleaseAge*` presets carry the same rule.
+    // ─────────────────────────────────────────────────────────────────────
+    {
+      matchUpdateTypes: ["lockFileMaintenance"],
+      minimumReleaseAge: null,
+    },
+
+    // ─────────────────────────────────────────────────────────────────────
     // `renovate-version` in bkit-renovate.yml. Renovate's github-actions manager
     // finds it as a Docker image (ghcr.io/renovatebot/renovate), but ghcr.io tags
     // carry no publish date, so `minimumReleaseAge` would hold every update as
@@ -189,6 +201,19 @@
       matchManagers: ["github-actions"],
       matchDepNames: ["ghcr.io/renovatebot/renovate"],
       enabled: false,
+    },
+
+    // ─────────────────────────────────────────────────────────────────────
+    // The Trivy image in bkit-trivy.yml. GHCR tags carry no publish date, so
+    // `minimumReleaseAge` would hold every update forever. Aqua publishes the
+    // same image, with the same digest, on Docker Hub, which dates each tag: the
+    // lookup reads `aquasec/trivy` and writes the new tag and digest into the
+    // GHCR line. A digest that ever differs fails the pull on the update PR.
+    // ─────────────────────────────────────────────────────────────────────
+    {
+      matchManagers: ["github-actions"],
+      matchDepNames: ["ghcr.io/aquasecurity/trivy"],
+      overridePackageName: "aquasec/trivy",
     },
 
     // ─────────────────────────────────────────────────────────────────────

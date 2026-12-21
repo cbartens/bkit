@@ -601,7 +601,7 @@ misconfigurations:
 - Past `expired_at`, the finding fails again. Keep it within the fix-time policy (`docs/deployments.md` § Dependency updaters).
 - **If** `scripts/ci/bkit-check-dependency-audit.mjs` is adopted → the scan skips `pnpm-lock.yaml`. Accept pnpm advisories in `bkit-accepted-advisories.json` only.
 - Keep `--include-dev-deps`. Without it, Trivy drops npm / yarn / pnpm dev dependencies, and a dev-tooling lockfile scans zero packages and passes.
-- The pin is the image tag plus its `sha256:` digest, and Renovate bumps both.
+- The pin is the image tag plus its `sha256:` digest, and Renovate bumps both. Renovate looks the image up on Docker Hub (`aquasec/trivy`), because GHCR tags carry no publish date for its release-age check.
 - Never use `aquasecurity/trivy-action` or `setup-trivy` by tag, because those tags are known to have pointed at a credential stealer. Never use releases 0.69.4-0.69.6.
 - The `.cursor/Dockerfile` template ends with `USER ubuntu`, so it passes `DS-0002` out of the box. Keep root-only install steps above that line.
 - It reads Dockerfiles, not built images.
