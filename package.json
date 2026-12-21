@@ -258,7 +258,7 @@
           "maxEscalate": 2
         }
       },
-      "maxLoadPerCore": 1,
+      "maxLoadPerCore": 3,
       "plan": {
         "escalate": {
           "ask": true,
