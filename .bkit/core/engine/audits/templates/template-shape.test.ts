@@ -1,9 +1,11 @@
-// audits/templates/template-shape.test.ts — the plan and audit templates hold shape only.
+// audits/templates/template-shape.test.ts — the plan and audit templates hold their fill-in
+// instructions, and the prompts hold the rules for acting on them.
 //
-// A template is copied into every plan and report it seeds, so each instruction line in
-// it is paid for again in every copy and every read of that copy. Instructions live in
-// the prompts that act on them (`.bkit/instructions.md` records who carries what); the
-// templates keep headings, tables, placeholders, checkbox labels and owner callouts.
+// A template is copied into every plan and report it seeds, so each rule line in
+// it is paid for again in every copy and every read of that copy. Rules live in the
+// prompts that act on them (`.bkit/instructions.md` records who carries what); the
+// templates keep headings, tables, placeholders, checkbox labels, owner callouts and the
+// instructions for filling them in. An audit template also carries its procedure.
 // The few lines engine code parses out of a plan stay, and keep their exact form.
 
 import * as fs from "node:fs";
@@ -169,7 +171,7 @@ describe("template shape", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("plan template is shape only", () => {
+  it("plan template holds fill-in instructions, no acting rules", () => {
     const block = planTemplate();
     const found = PLAN_INSTRUCTION_MARKERS.filter((m) => block.includes(m));
     const standing = standingLines(block);
@@ -190,7 +192,7 @@ describe("template shape", () => {
     }
   });
 
-  it("audit templates are shape only", () => {
+  it("audit templates hold their procedure, no shared rules", () => {
     const blocks = auditTemplates().map((name) => ({
       name,
       lines: managed(path.join(templatesDir(), name)).split("\n"),
