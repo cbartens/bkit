@@ -1102,9 +1102,12 @@ describe("bkit-text-ceiling on the rules file", () => {
     expect(readRecord(fx).rules).toEqual({ ceiling: 4, reason: "rules reason" });
   });
 
-  it.each(["merge", "rebase"] as const)(
-    "lower settles a %s between a record without a rules ceiling and one with it",
-    async (mode) => {
+  it.each([
+    { mode: "merge", flags: ["-q", "--no-edit"] },
+    { mode: "rebase", flags: ["-q"] },
+  ])(
+    "lower settles a $mode between a record without a rules ceiling and one with it",
+    ({ mode, flags }) => {
       const fx = makeFixture({ "a.md": 10 }, { "p1.md": 5, "p2.md": 5 });
       dropRulesEntry(fx);
       const git = gitIn(fx);
@@ -1141,8 +1144,7 @@ describe("bkit-text-ceiling on the rules file", () => {
         ) + "\n",
       );
       expect(git("commit", "-q", "-am", "old shrink").status).toBe(0);
-      const op =
-        mode === "merge" ? git("merge", "-q", "--no-edit", "main") : git("rebase", "-q", "main");
+      const op = git(mode, ...flags, "main");
       expect(op.status).not.toBe(0);
       expect(git("diff", "--name-only", "--diff-filter=U").out.trim()).toBe(RECORD);
       const r = run(["lower"], fx);
