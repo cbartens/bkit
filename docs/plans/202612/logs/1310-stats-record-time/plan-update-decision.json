@@ -1,0 +1,10 @@
+[
+  {
+    "kind": "decision",
+    "key": "1310-load-wait-accounting",
+    "references": ["#1310", "docs/plans/202612/logs/1310-stats-record-time/plan-v2-reviewed.md", ".bkit/core/engine/commands/lib.ts", ".bkit/core/engine/commands/workflow/junit.ts", ".bkit/core/engine/commands/workflow/branches.ts"],
+    "summary": "Preserve held execution and forward the original load-check interval through existing timing records.",
+    "description": "Decision order step 3 preserves the prior heldMs correction: load checks precede lock acquisition, so subtract loadWaitMs only from wall fallback. Review traced outer underTestsLock timestamps around Git separately from the nested hook check; existing LockStatus has duration fields but no reliable check origin. Extend existing transport with optional safe epoch-ms load_wait_started_at_ms/loadWaitStartedAt captured from the check's existing starting clock reading, alongside load_wait_ms/loadWaitMs. Carry that origin into spans, union overlapping original intervals once, preserve separate consecutive waits, and clip the same interval to run and step windows. Historical duration-only rows retain startedAt reconstruction and absent duration stays zero. Keep the splitter input optional with an empty-list default and preserve its source-only zero-import contract through the first group. These are measurement-only proposals subject to the unchanged owner-sensitive-file consent question; no wrapper, hook, gate, threshold, budget or exit-code change is authorized.",
+    "status": "ACTIVE"
+  }
+]
