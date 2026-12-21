@@ -63,7 +63,7 @@ const scripts = (s: Record<string, string>) => JSON.stringify({ scripts: s });
  * A checkout declaring `scripts`, and a fake package runner on PATH that echoes
  * the script it was asked for on stdout and stderr, writes FAKE_JUNIT to
  * $BKIT_TEST_REPORT when both are set, writes FAKE_REPORT_A / FAKE_REPORT_B into
- * $BKIT_TEST_REPORT_DIR (B one folder down), prints FAKE_LINES numbered lines,
+ * $BKIT_TEST_REPORT_DIR (B one folder down), prints FAKE_LINES numbered lines and FAKE_OUTPUT,
  * then exits FAKE_EXIT. It appends its arguments to FAKE_ARGS_LOG when set. With FAKE_LOCK_GIVEUP it
  * writes a tests-lock give-up to $LOCAL_STACK_LOCK_STATUS_FILE and exits 75; with FAKE_LOCK_REFUSED it
  * writes a tests-lock refusal there and exits 73; with FAKE_LOCK_HELD it writes a hold-limit stop there and exits 124. Asked for bkit:lint:file, it exits FAKE_LINT_EXIT (default 0) after the echoes.
@@ -91,6 +91,7 @@ beforeEach(() => {
       'if [ -n "$FAKE_REPORT_A" ]; then printf "%s" "$FAKE_REPORT_A" > "$BKIT_TEST_REPORT_DIR/a.xml"; fi\n' +
       'if [ -n "$FAKE_REPORT_B" ]; then mkdir -p "$BKIT_TEST_REPORT_DIR/tier" && printf "%s" "$FAKE_REPORT_B" > "$BKIT_TEST_REPORT_DIR/tier/b.xml"; fi\n' +
       'if [ -n "$FAKE_LINES" ]; then seq 1 "$FAKE_LINES" | sed "s/$/ quiet runner line/"; fi\n' +
+      'if [ -n "$FAKE_OUTPUT" ]; then printf "%s\\n" "$FAKE_OUTPUT"; fi\n' +
       'exit "${FAKE_EXIT:-0}"\n',
     { mode: 0o755 },
   );
@@ -2564,6 +2565,43 @@ describe("judgeRed / judgeGreen — the named test, never the exit code alone", 
     expect(judgeRed(p(failed(`clamp > re${NAME}`)), NAME, FILE).state).toBe("missing");
   });
 
+  describe("a failing case named after the file", () => {
+    const names = [NAME, "second", "third"];
+    const fileLevel = p(failed(FILE, "test failed"));
+
+    it("is missing when the run printed a planned test name: the file ran", () => {
+      const output = `ok ${NAME}\nFAIL second\nFAIL third\n`;
+      for (const want of names) {
+        const judged = judgeRed(fileLevel, want, FILE, { output, names });
+        expect(judged.state).toBe("missing");
+        expect(judged.detail).toContain(`"${want}"`);
+        expect(judged.detail).toContain(`"${FILE}"`);
+      }
+    });
+
+    it("stays red-not-loaded when the output names no planned test: a load error", () => {
+      const output = "Error: Cannot find module './clamp' imported from src/clamp.test.ts\n";
+      const judged = judgeRed(p(failed(FILE, "Cannot find module './clamp'")), NAME, FILE, {
+        output,
+        names,
+      });
+      expect(judged.state).toBe("red-not-loaded");
+      expect(judged.detail).toContain("did not load");
+    });
+
+    it("an error element is judged the same way", () => {
+      const errored = p(`<testcase name="${FILE}"><error message="boom"/></testcase>`);
+      expect(judgeRed(errored, NAME, FILE, { output: "", names }).state).toBe("red-not-loaded");
+      expect(judgeRed(errored, NAME, FILE, { output: `ok ${NAME}`, names }).state).toBe("missing");
+    });
+
+    it("a report with no cases stays red-not-loaded whatever the run printed", () => {
+      expect(judgeRed([], NAME, FILE, { output: `ok ${NAME}`, names }).state).toBe(
+        "red-not-loaded",
+      );
+    });
+  });
+
   it("green needs every case of the named test to pass", () => {
     expect(judgeGreen(p(passed(`a > ${NAME}`)), NAME)).toBeNull();
     expect(judgeGreen(p(skipped(NAME)), NAME)).toContain("skipped");
@@ -4916,6 +4954,33 @@ describe("bkit tests red / green", () => {
     expect(r.code).toBe(0);
     expect(states(r)).toEqual([`${NAME}:red-not-loaded`]);
     expect(redReport()).toContain("red-not-loaded");
+  });
+
+  it("a file that ran but whose report holds only a case named after the file is a missing gap per planned test", async () => {
+    writePlan([
+      testTask(1, [
+        [TEST, NAME],
+        [TEST, "second"],
+        [TEST, "third"],
+      ]),
+    ]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_OUTPUT", `ok ${NAME}\nFAIL second\nFAIL third`);
+    vi.stubEnv("FAKE_JUNIT", junit(failed(TEST, "test failed")));
+    const r = await red();
+    expect(r.code).toBe(1);
+    expect(states(r)).toEqual([`${NAME}:missing`, "second:missing", "third:missing"]);
+    expect(kinds(r)).toEqual(["missing", "missing", "missing"]);
+    expect(r.json.gaps[0].detail).toContain(`"${TEST}"`);
+  });
+
+  it("a report with no cases is red-not-loaded even when the run printed a planned name", async () => {
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_OUTPUT", `ok ${NAME}`);
+    vi.stubEnv("FAKE_JUNIT", junit());
+    const r = await red();
+    expect(r.code).toBe(0);
+    expect(states(r)).toEqual([`${NAME}:red-not-loaded`]);
   });
 
   it("a PASSES line in the writer's log turns a passing test into passed-accepted", async () => {

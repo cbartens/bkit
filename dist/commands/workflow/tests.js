@@ -1075,13 +1075,15 @@ const caseNames = (cases) => cases.length === 0
 /** The stem a load error names: the test file's base name without its extension. */
 const fileStem = (file) => path.posix.basename(file).replace(/\.[^.]*$/, "");
 /**
- * How `want` stood in a red run of `file`, from its JUnit report: `red` (the named test
- * failed or errored), `red-not-loaded` (the file ran no test, or the only cases are failures
- * named after the file itself: a load error, which an import of unwritten code is),
+ * How `want` stood in a red run of `file`, from its JUnit report and the run's printed
+ * `output`: `red` (the named test failed or errored), `red-not-loaded` (the report holds no
+ * case, or only non-passing cases named after the file itself while the output names none of
+ * the file's planned tests `names`: a load error, which an import of unwritten code is),
  * `vacuous` (the named test passed, so it proves nothing before the task's code), `missing`
- * (it did not run, or was skipped) or `no-report`.
+ * (it did not run, was skipped, or the file ran but the report holds no case of that name) or
+ * `no-report`.
  */
-export function judgeRed(cases, want, file) {
+export function judgeRed(cases, want, file, run = { output: "", names: [] }) {
     if (cases === null)
         return {
             state: "no-report",
@@ -1090,10 +1092,17 @@ export function judgeRed(cases, want, file) {
     const named = cases.filter((c) => isNamedCase(c.name, want));
     if (named.length === 0) {
         const stem = fileStem(file);
-        if (cases.length === 0 || cases.every((c) => c.state !== "passed" && c.name.includes(stem)))
+        const fileLevel = cases.every((c) => c.state !== "passed" && c.name.includes(stem));
+        const printed = run.names.find((n) => run.output.includes(n));
+        if (cases.length === 0 || (fileLevel && printed === undefined))
             return {
                 state: "red-not-loaded",
                 detail: `\`${file}\` did not load${cases[0]?.message ? `: ${cases[0].message}` : ""}`,
+            };
+        if (fileLevel)
+            return {
+                state: "missing",
+                detail: `\`${file}\` ran (its output names "${printed}"), but its report has no case "${want}"; ${caseNames(cases)}`,
             };
         return { state: "missing", detail: `"${want}" did not run; ${caseNames(cases)}` };
     }
@@ -3224,10 +3233,9 @@ export const testsCommand = {
                                 slots: ran.slots,
                             });
                         }
-                        outputs.push({
-                            title: `Runner output — \`${file}\``,
-                            text: fs.readFileSync(runLog, "utf-8"),
-                        });
+                        const output = fs.readFileSync(runLog, "utf-8");
+                        outputs.push({ title: `Runner output — \`${file}\``, text: output });
+                        const printed = { output, names: mine.map((t) => t.testName) };
                         if (classifyLockOutcome(exitCode, ran.lockStatus) === "lock-wait") {
                             if (ran.lockStatus?.holder)
                                 ctx.log(`${ran.lockStatus.holder} — not started`);
@@ -3238,7 +3246,7 @@ export const testsCommand = {
                             return EXIT_COULD_NOT_RUN;
                         }
                         for (const t of mine) {
-                            const judged = judgeRed(cases, t.testName, file);
+                            const judged = judgeRed(cases, t.testName, file, printed);
                             if (t.from !== undefined && judged.state === "vacuous") {
                                 const pre = blockAtRunStart(t);
                                 if (pre === null) {
