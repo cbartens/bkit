@@ -147,8 +147,10 @@ describe("boundary/type-suppression slop rule (scripts/slop/bkit-slop-type-suppr
   });
 });
 
-/** Builds a temp corpus, runs the real slop-scan, returns paths flagged by gate-suppression. */
-function scanGateFlagged(): string[] {
+type GateFinding = { path: string; score: number; evidence: string[] };
+
+/** Builds a temp corpus, runs the real slop-scan, returns gate-suppression findings by path. */
+function scanGateFindings(fixtures: Record<string, string>): GateFinding[] {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slop-gate-"));
   tmpDirs.push(dir);
   fs.copyFileSync(PLUGIN_SRC, path.join(dir, "plugin.mjs"));
@@ -161,7 +163,7 @@ function scanGateFlagged(): string[] {
     ],
   };
   fs.writeFileSync(path.join(dir, "slop-scan.config.json"), JSON.stringify(config, null, 2));
-  for (const [rel, content] of Object.entries(GATE_FIXTURES)) {
+  for (const [rel, content] of Object.entries(fixtures)) {
     const dst = path.join(dir, rel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.writeFileSync(dst, content);
@@ -169,11 +171,16 @@ function scanGateFlagged(): string[] {
   const out = execFileSync("npx", ["--no-install", "slop-scan", "scan", dir, "--json"], {
     encoding: "utf8",
   });
-  const report = JSON.parse(out) as { findings: Array<{ ruleId: string; path: string }> };
+  const report = JSON.parse(out) as { findings: Array<GateFinding & { ruleId: string }> };
   return report.findings
     .filter((f) => f.ruleId === "boundary/gate-suppression")
-    .map((f) => f.path)
-    .sort();
+    .map(({ path: p, score, evidence }) => ({ path: p, score, evidence }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Paths flagged by gate-suppression in the shared GATE_FIXTURES corpus. */
+function scanGateFlagged(): string[] {
+  return scanGateFindings(GATE_FIXTURES).map((f) => f.path);
 }
 
 describe("boundary/gate-suppression slop rule (scripts/slop/bkit-slop-type-suppression.mjs)", () => {
@@ -189,6 +196,33 @@ describe("boundary/gate-suppression slop rule (scripts/slop/bkit-slop-type-suppr
       "src/regexp-before.ts",
       "src/skip.ts",
       "src/xit.ts",
+    ]);
+  });
+
+  it("flags blanket oxlint-disable directives and allows targeted per-rule directives", () => {
+    expect(
+      scanGateFindings({
+        "src/ox-blanket.ts": "/* oxlint-disable */\nexport const a = 1;\n",
+        "src/ox-next-line.ts": "// oxlint-disable-next-line\nexport const b = 1;\n",
+        "src/ox-line.ts": "export const c = 1; // oxlint-disable-line\n",
+        "src/ox-targeted.ts": "// oxlint-disable-next-line no-unused-vars\nexport const d = 1;\n",
+      }),
+    ).toEqual([
+      {
+        path: "src/ox-blanket.ts",
+        score: 1.5,
+        evidence: ["line 1: lint-blanket — /* oxlint-disable */"],
+      },
+      {
+        path: "src/ox-line.ts",
+        score: 1.5,
+        evidence: ["line 1: lint-blanket — export const c = 1; // oxlint-disable-line"],
+      },
+      {
+        path: "src/ox-next-line.ts",
+        score: 1.5,
+        evidence: ["line 1: lint-blanket — // oxlint-disable-next-line"],
+      },
     ]);
   });
 });
