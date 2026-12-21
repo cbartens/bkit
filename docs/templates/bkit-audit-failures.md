@@ -276,29 +276,40 @@ PENDING
 
 ### Permissions
 
-- No tool needs an extra allow rule: `gh run list`, `gh run view`, `gh issue view`, `gh repo view`, `mcp__github__search_issues`, Serena reads, `WebFetch` / `WebSearch` and `bkit branches anchor-stamp` all ran without a prompt.
+- No tool needs an extra allow rule: `gh run list`, `gh run view`, `gh issue view`, `gh repo view`, `gh pr list`, `mcp__github__search_issues`, Serena reads, `WebFetch` / `WebSearch`, `bkit ledgers query` and `bkit branches anchor-stamp` all ran without a prompt.
+- The bkit guardrails hook holds once any shell command whose text contains a `jq` path on `.key` (`.[-1].key`, `select(.key == ...)`), reading it as a key file. No allow rule clears it. Use `bkit ledgers query --ledger={ledger} --key={key} --json` for one row, and `jq` filters that do not name `.key` (for example `tostring | test(...)`) on the full query output.
 
 ### Pre-Flight / Dependencies
 
 - Error Tracker: not applicable in this repo. `.agents/context.md` below `bkit:end` has only `github context=ci`, `github context=diff` and `tavily context=web` blocks (and `context-fetch:none e2e`); bkit ships a CLI with no production or preview event stream.
-- Tracker: issue state by number → `gh issue view {N} --repo cbartens/bkit --json state,title`. `mcp__github__search_issues` is semantic: use it to find an issue by topic (and the audit parent), never to read a known number's state.
+- Tracker: issue state by number → `gh issue view {N} --repo cbartens/bkit --json state,title,url`. `mcp__github__search_issues` is semantic: use it to find an issue by topic (and the audit parent), never to read a known number's state. When the GitHub MCP rejects its token (HTTP 401), `gh` covers every read this audit needs.
+- Scratch files: write them to a subfolder of the scratchpad named after this template's slug. Other audits run in parallel on this checkout and share the scratchpad.
 - CI Config: there is no gate on open `CRITICAL` failures. `.bkit/core/engine/audits/repo/ledger-integrity.test.ts` is the live-ledger gate (parse, envelope, kind, shell substitution, future `ts`, whole-second `ts` after its cutoff).
 
 ### Step 3 — Fold
 
-- Fold at `HEAD`: `git show HEAD:docs/failures.jsonl | jq -s -c --argjson now "$(($(date +%s)*1000))" 'to_entries | map(.value + {line: (.key+1)}) | group_by(.key) | map(sort_by(.ts, .line)) | map({key: .[-1].key, status: (.[-1].status // "none"), sev: (.[-1].severity // "none"), cat: (.[-1].category // "none"), firstTs: (map(.firstTs // .ts) | min), line: .[-1].line}) | map(select(.status != "CLOSED"))'`. Then read each open row in full with `sed -n '{line}p'` on the same `git show` output.
+- Fold: `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" ledgers query --ledger=failures --limit=2000 --json </dev/null > {scratch}/q.json`. It returns the winning rows with `firstTs` and `updates`, plus `coverage.status` and `nextCursor`. First check that `git diff --quiet HEAD -- docs/failures.jsonl` holds, because the query reads the working copy. Open rows = `status != "CLOSED"`.
+- In a shell loop over keys, pass `</dev/null` to every `bkit` call: the CLI reads stdin and otherwise consumes the loop's input.
 - Compaction (`bkit ledgers compact`) drops superseded lines, so an entry's append history (re-observations against status-only appends) is only in `git log -p --format='COMMIT %h' -- docs/failures.jsonl`, filtered with `grep -E '^\+\{.*"key":"{key}"'`.
 
 ### Step 4 — Source
 
 - Capability-register rows: read the step result on the latest dev run with `gh run list --workflow bkit-ci.yml --branch dev --limit 5` and `gh run view {id} --json jobs`, rather than running graphify locally.
 - Flaky-test rows: confirm the cited title still exists with `git grep -c -F "{title}" HEAD -- {spec}`, and check `vitest.timeout-budget.ts` (`limitFactor`, `localLimit`, `tierTimeouts`) before calling a timeout row fixed.
-- Engine symbols (`.bkit/core/engine/**/*.ts`): Serena `find_symbol` with `include_body`; workflow and prompt text (`.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`), hooks (`.husky/*`) and templates (`.bkit/templates/**`): `git grep -n ... HEAD --`.
+- Engine symbols (`.bkit/core/engine/**/*.ts`): Serena `find_symbol` with `include_body`; workflow and prompt text (`.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`), hooks (`.husky/*`) and templates (`.bkit/templates/**`): `git grep -n ... HEAD --`. When Serena does not connect, use `git grep -n ... HEAD --` for symbols too, then `git show HEAD:{path} | sed -n '{a},{b}p'`, and record caller chains as `Not Checked`.
+- Timeout rows: compare the row's last observation with the time the current limits landed (`git log -1 --format=%ct -- vitest.timeout-budget.ts`). A row seen only under an older budget describes limits that no longer exist.
+- Renovate rows (`audit-dependencies-*`): read the Dependency Dashboard with `gh issue view 328 --repo cbartens/bkit --json body,updatedAt` and open Renovate PRs with `gh pr list --repo cbartens/bkit --author app/renovate --state open --json number,title`.
+
+### Findings
+
+- `bkit issues comment --post` parses the `Findings` table and refuses a row whose `Location` is not exactly one `path:line` (no ranges, lists or prose). Put extra locations in `Evidence`.
+- A security row's `Location` is its own line in `docs/failures.jsonl` at `HEAD` (`git show HEAD:docs/failures.jsonl | grep -n -F '"key":"{key}"'`), so the code location stays out of the report.
 
 ### Step 6 — Classes
 
-- Knowledge workarounds: `git show HEAD:docs/knowledge.jsonl | jq -s -c 'group_by(.key) | map(sort_by(.ts)[-1]) | map(select((.status // "ACTIVE") == "ACTIVE")) | .[] | select(tostring | test("{pattern}"; "i")) | {key, summary}'`.
+- Knowledge workarounds: `bkit ledgers query --ledger=knowledge --limit=2000 --json </dev/null > {scratch}/kn.json`, then `jq --arg p '{pattern}' '[.rows[] | select(.status=="ACTIVE") | select(tostring | test($p; "i"))] | length' {scratch}/kn.json`. Write regex escapes with one backslash inside single quotes (`components\.md`).
 
 ### Step 8 — Standards
 
 - Pages that return quotable content: `https://sre.google/workbook/postmortem-culture/`, `https://wiki.mozilla.org/BMO/UserGuide/BugStatuses` (resolution definitions and last-edited date), `https://www.peoplecert.org/browse-certifications/it-governance-and-service-management/ITIL-1` (current ITIL version name). `https://www.axelos.com/...` and `https://wiki.mozilla.org/BMO/UserGuide/BugFields` return no edition or resolution text.
+- `wiki.mozilla.org` can answer with an Anubis bot check ("Access Denied"). Record the BMO version as unread in `Not Checked`, and do not retry.
