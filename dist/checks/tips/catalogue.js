@@ -116,8 +116,18 @@ function codexCompactionStatus(cwd, window) {
         current: numberValue !== null ? String(numberValue) : stripUnsafeTipChars(raw) || "invalid value",
     };
 }
-function antigravityCompactionMissing() {
-    return !process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE?.trim();
+/** Antigravity CLI reads its compaction point from the environment of the process running bkit. */
+function antigravityCompactionStatus(window) {
+    const raw = process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE?.trim();
+    if (!raw)
+        return { state: "missing" };
+    const numberValue = /^\d+$/.test(raw) ? Number(raw) : null;
+    if (numberValue === window)
+        return { state: "match" };
+    return {
+        state: "mismatch",
+        current: numberValue !== null ? String(numberValue) : stripUnsafeTipChars(raw) || "invalid value",
+    };
 }
 function defaultCompactionWindowText(window) {
     return {
@@ -153,9 +163,16 @@ function compactionWindowTipText(cwd) {
             stepParts.push(`Codex: \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header.`);
         }
     }
-    if (h.has("antigravity") && antigravityCompactionMissing()) {
-        askParts.push(`For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` in your shell profile.`);
-        stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`);
+    if (h.has("antigravity")) {
+        const st = antigravityCompactionStatus(window);
+        if (st.state === "mismatch") {
+            askParts.push(`Change \`AGY_CLI_AUTO_COMPACT_OVERRIDE\` in your shell profile from ${st.current} to ${window} to match \`bkit.autoCompactWindow\`.`);
+            stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` (currently ${st.current}; differs from \`bkit.autoCompactWindow\`: ${window}).`);
+        }
+        else if (st.state === "missing") {
+            askParts.push(`For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` in your shell profile.`);
+            stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`);
+        }
     }
     const fallback = defaultCompactionWindowText(window);
     if (askParts.length === 0)
@@ -447,7 +464,7 @@ export const SETUP_TIPS = [
             const window = readBkitConfig(cwd).autoCompactWindow;
             return ((h.has("claude") && claudeCompactionStatus(cwd, window).state !== "match") ||
                 (h.has("codex") && codexCompactionStatus(cwd, window).state !== "match") ||
-                (h.has("antigravity") && antigravityCompactionMissing()));
+                (h.has("antigravity") && antigravityCompactionStatus(window).state !== "match"));
         },
     },
     {

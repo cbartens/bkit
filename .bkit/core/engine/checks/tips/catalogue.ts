@@ -183,8 +183,17 @@ function codexCompactionStatus(cwd: string, window: number): HostCompactionStatu
   };
 }
 
-function antigravityCompactionMissing(): boolean {
-  return !process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE?.trim();
+/** Antigravity CLI reads its compaction point from the environment of the process running bkit. */
+function antigravityCompactionStatus(window: number): HostCompactionStatus {
+  const raw = process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE?.trim();
+  if (!raw) return { state: "missing" };
+  const numberValue = /^\d+$/.test(raw) ? Number(raw) : null;
+  if (numberValue === window) return { state: "match" };
+  return {
+    state: "mismatch",
+    current:
+      numberValue !== null ? String(numberValue) : stripUnsafeTipChars(raw) || "invalid value",
+  };
 }
 
 function defaultCompactionWindowText(window: number): {
@@ -245,11 +254,21 @@ function compactionWindowTipText(cwd: string): {
     }
   }
 
-  if (h.has("antigravity") && antigravityCompactionMissing()) {
-    askParts.push(
-      `For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` in your shell profile.`,
-    );
-    stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`);
+  if (h.has("antigravity")) {
+    const st = antigravityCompactionStatus(window);
+    if (st.state === "mismatch") {
+      askParts.push(
+        `Change \`AGY_CLI_AUTO_COMPACT_OVERRIDE\` in your shell profile from ${st.current} to ${window} to match \`bkit.autoCompactWindow\`.`,
+      );
+      stepParts.push(
+        `Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` (currently ${st.current}; differs from \`bkit.autoCompactWindow\`: ${window}).`,
+      );
+    } else if (st.state === "missing") {
+      askParts.push(
+        `For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` in your shell profile.`,
+      );
+      stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`);
+    }
   }
 
   const fallback = defaultCompactionWindowText(window);
@@ -560,7 +579,7 @@ export const SETUP_TIPS: readonly SetupTip[] = [
       return (
         (h.has("claude") && claudeCompactionStatus(cwd, window).state !== "match") ||
         (h.has("codex") && codexCompactionStatus(cwd, window).state !== "match") ||
-        (h.has("antigravity") && antigravityCompactionMissing())
+        (h.has("antigravity") && antigravityCompactionStatus(window).state !== "match")
       );
     },
   },
