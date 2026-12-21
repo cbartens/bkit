@@ -4206,7 +4206,7 @@ export const testsCommand: CommandSpec = {
         plan: "the plan file audited",
         verdict:
           "PASS no gaps | FAIL a gap's fixable is false | CONCERNS every gap's fixable is true | null when a gap needs a diff read, or the audit could not run",
-        gaps: "[{task, kind, detail, fixable, logLine}]: no-test-first | test-first-malformed | test-first-unread (task null: a plan-level format problem) | not-green | exception-refused (a task whose only test field is a TEST EXCEPTION not honoured) | delete-still-referenced (a DELETE line's file still exists, or its name is still found in the tree); fixable is null when the gap needs a diff read; logLine is the line the verifier appends",
+        gaps: "[{task, kind, detail, fixable, logLine}]: no-test-first | test-first-malformed | test-first-unread (task null: a plan-level format problem) | not-green (a missing test file under an honoured TEST EXCEPTION is no gap: the report lists it under the exception as accepted unwritten) | exception-refused (a task whose only test field is a TEST EXCEPTION not honoured) | delete-still-referenced (a DELETE line's file still exists, or its name is still found in the tree); fixable is null when the gap needs a diff read; logLine is the line the verifier appends",
         alreadyLanded:
           "[{task, test, name, reason}]: tests the tests step accepted as passing before any task code (passed-accepted on the red row); no red is due for them",
         unproven:
@@ -4429,9 +4429,16 @@ export const testsCommand: CommandSpec = {
               noRed(`the tests step left it as \`${red.state}\`, not red`);
             }
 
+            // An honoured exception counts only from a human commit, so a test file it
+            // names that does not exist is one the owner accepted as unwritten.
             if (!fs.existsSync(path.join(top, t.test))) {
-              row.green = "file missing";
-              gap("not-green", `\`${t.test}\` does not exist`);
+              if (clearing !== undefined) {
+                row.green = "accepted unwritten";
+                clearing.cleared.push(`the unwritten test \`${t.test}\` "${t.name}"`);
+              } else {
+                row.green = "file missing";
+                gap("not-green", `\`${t.test}\` does not exist`);
+              }
               continue;
             }
             const green = greenRun(t.test);

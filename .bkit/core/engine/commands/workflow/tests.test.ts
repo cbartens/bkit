@@ -6017,6 +6017,63 @@ describe("bkit tests red / green", () => {
       expect(kinds(r)).toEqual(["not-green"]);
     });
 
+    const UNWRITTEN = "never written";
+    const UNWRITTEN_EXCEPTION = `  - **TEST EXCEPTION:** \`${OTHER}\` \`${UNWRITTEN}\` — the planned test stays unwritten; approved by the owner.`;
+    const unprovenNames = (r: { json: Record<string, unknown> }) =>
+      (r.json.unproven as Array<{ name: string }>).map((u) => u.name);
+
+    it("green accepts an honoured exception for a never-written test file", async () => {
+      writePlan([testTask(1, [[OTHER, UNWRITTEN]], [UNWRITTEN_EXCEPTION])]);
+      commit("docs(1-x): accept the unwritten test for TASK 1", ["plan.md"]);
+      const r = await green();
+      expect(kinds(r)).toEqual([]);
+      expect(r.code).toBe(0);
+      expect(r.json.verdict).toBe("PASS");
+      expect(unprovenNames(r)).toEqual([]);
+      expect(report()).toContain(
+        `| 1 | \`${OTHER}\` "${UNWRITTEN}" | no row | accepted unwritten |`,
+      );
+      expect(report()).toContain(
+        `- Task 1 — honoured; cleared the red for \`${OTHER}\` "${UNWRITTEN}", the unwritten test \`${OTHER}\` "${UNWRITTEN}"`,
+      );
+    });
+
+    it("green keeps a missing test file with no exception as not-green", async () => {
+      writePlan([testTask(1, [[OTHER, UNWRITTEN]])]);
+      commit("docs(1-x): plan", ["plan.md"]);
+      const r = await green();
+      expect(kinds(r)).toEqual(["not-green"]);
+      expect(r.json.gaps[0].detail).toBe(`\`${OTHER}\` does not exist`);
+      expect(unprovenNames(r)).toEqual([UNWRITTEN]);
+      expect(report()).not.toContain("accepted unwritten");
+    });
+
+    it("green keeps a missing test file excepted from a step commit as not-green", async () => {
+      writePlan([testTask(1, [[OTHER, UNWRITTEN]], [UNWRITTEN_EXCEPTION])]);
+      statusRow({ step: "build-plan-verify", artifacts: [] });
+      const stepCommit = commit("chore(1-x): plan-verify group 1 attempt 1");
+      const r = await green();
+      expect(kinds(r)).toEqual(["not-green"]);
+      expect(r.json.gaps[0].detail).toBe(`\`${OTHER}\` does not exist`);
+      expect(unprovenNames(r)).toEqual([UNWRITTEN]);
+      expect(report()).toContain(stepCommit.slice(0, 7));
+      expect(report()).toContain("workflow step commit");
+      expect(report()).not.toContain("accepted unwritten");
+    });
+
+    it("green keeps an excepted existing test that fails as not-green", async () => {
+      writePlan([testTask(1, [[TEST, NAME]], [EXCEPTION])]);
+      commit("docs(1-x): accept test order for TASK 1", ["plan.md"]);
+      vi.stubEnv("FAKE_EXIT", "1");
+      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+      const r = await green();
+      expect(kinds(r)).toEqual(["not-green"]);
+      expect(unprovenNames(r)).toEqual([]);
+      expect(report()).toContain(`- Task 1 — honoured; cleared the red for \`${TEST}\` "${NAME}"`);
+      expect(report()).not.toContain("accepted unwritten");
+      expect(report()).not.toContain("the unwritten test");
+    });
+
     const EXCEPTION_ONLY = taskBlock(1, [
       "  - **DONE WHEN:** the generated file exists",
       "  - **TEST EXCEPTION:** a generated file; no test can fail first.",
