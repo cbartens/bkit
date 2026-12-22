@@ -74,11 +74,64 @@ No broad API or inspection denial, permission changes outside approval, other ho
 
 No consumer-facing name or API changes. Keep the shared rule id `opencode-permission-reply`.
 
-**Sensitive-file changes:** None
+**Sensitive-file changes:**
 
-- [ ] **Breaking Changes confirmed:** Owner review is not recorded by this conversion.
+- `.bkit/core/engine/render/hosts.ts` — Update `opencodeToolsBlock` and `applyOpencodeAgent` to disable only omitted built-ins. Preserve absent declarations, omit empty blocks and emit no grants.
+- `.bkit/core/hooks/guardrails-deny.js` — Add `opencode-permission-reply` to deny only permission reply submissions through `opencode api` and HTTP submissions through `curl` or `wget` to `/api/session/*/permission/*/reply`.
+- `.bkit/core/engine/install/shell-permissions.ts` — Map that rule to OpenCode `permission.bash` only. Preserve existing ordering, base entries and other hosts’ permission settings.
+- `dist/render/hosts.js` — Compile the OpenCode renderer change.
+- `dist/install/shell-permissions.js` — Compile the OpenCode shell permission change.
+- `.opencode/agents/bkit-audit-generate.md` — Remove the `tools` block because all eight built-ins are declared.
+- `.opencode/agents/bkit-build-challenge-1.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-challenge-2.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-install-skills.md` — Replace grants with `false` only for `edit`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-plan-convert.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-plan-current.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-plan-gaps-remediate.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-plan-tasks.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-plan-tests.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-build-plan-verify.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-debug-abort-handover.md` — Replace grants with `false` only for `grep`, `glob`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-debug-failure-diagnose.md` — Remove the `tools` block because all eight built-ins are declared.
+- `.opencode/agents/bkit-debug-failure-remediate.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-debug-failure-reproduce.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-debug-failure-soak.md` — Remove the `tools` block because all eight built-ins are declared.
+- `.opencode/agents/bkit-design-brainstorm-ideate-1.md` — Replace grants with `false` only for `edit`, `bash`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-design-brainstorm-ideate-2.md` — Replace grants with `false` only for `edit`, `bash`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-design-brainstorm-ideate-3.md` — Replace grants with `false` only for `edit`, `bash`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-design-generate.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-design-organise.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-design-review-1.md` — Remove the `tools` block because all eight built-ins are declared.
+- `.opencode/agents/bkit-design-review-2.md` — Remove the `tools` block because all eight built-ins are declared.
+- `.opencode/agents/bkit-design-spike.md` — Remove the `tools` block because all eight built-ins are declared.
+- `.opencode/agents/bkit-design-update.md` — Replace grants with `false` only for `write`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-plan-generate.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-plan-review-1.md` — Replace grants with `false` only for `bash`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-plan-review-2.md` — Replace grants with `false` only for `bash`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-plan-scope-check.md` — Replace grants with `false` only for `bash`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-plan-update.md` — Replace grants with `false` only for `write`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-ship-conflict-resolve.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-ship-deferred-sweep.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-ship-update-docs.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-compress-markdown.md` — Replace grants with `false` only for `bash`, `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-update-decisions.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-update-deferrals.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-update-documentation.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-update-failures.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-update-knowledge.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-update-roadmap.md` — Replace grants with `false` only for `webfetch`, `websearch`.
+- `.opencode/agents/bkit-utility-update-tracker.md` — Replace grants with `false` only for `write`, `edit`, `webfetch`, `websearch`.
+- `.opencode/opencode.json` — Regenerate only the submission denials in `permission.bash`.
+- `.claude/hooks/bkit-guardrails.cjs` — Regenerate the shared permission reply rule only.
+- `.codex/hooks/bkit-guardrails.cjs` — Regenerate the shared permission reply rule only.
+- `.cursor/hooks/bkit-guardrails.cjs` — Regenerate the shared permission reply rule only.
+- `.opencode/plugin/bkit-guardrails.js` — Regenerate the shared permission reply rule only.
+- `.agents/plugins/bkit/hooks/bkit-guardrails.cjs` — Regenerate the shared permission reply rule only.
+- `.bkit/core/.bkit/providers.md` — Document inherited OpenCode permissions and the submission-only denial.
+- `.bkit/providers.md` — Mirror the provider guide changes.
+- `.bkit/version` — Refresh only changed existing `canonicalHashes` values for the 40 listed agents, OpenCode config, Claude, Codex, Cursor and OpenCode hooks, and provider mirror. Add no keys.
 
-The input requests protected source and generated-file changes, but it is not an existing owner-confirmed plan. Obtain the workflow's exact-file approval before changing `.bkit/core/hooks/guardrails-deny.js`, `.bkit/core/engine/install/shell-permissions.ts`, permission-affecting rendering in `.bkit/core/engine/render/hosts.ts`, generated OpenCode agents/configuration, all five generated guardrails copies or matching `.bkit/version` hashes. This plan grants no approval.
+- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
 ## Alternative Approaches & Recommendations
 
