@@ -1515,7 +1515,7 @@ describe("tracker filing guide and authoring diagram exception (#1079)", () => {
     expect(guide).toContain("<= 10");
     expect(guide).toMatch(/1-3/);
     expect(guide).toContain("> 10");
-    expect(guide).toContain("bkit.workflows.tasks");
+    expect(guide).toContain("bkit.workflows.plan.tasks");
     expect(guide).toMatch(/0-test/);
 
     const combined = `${trackersDoc}\n${guide}`;
@@ -1819,11 +1819,11 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     expect(taskIntro).toContain("> 10");
 
     const tasksDesc = formFieldDescription(task, "Tasks");
-    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxPerGroup`");
+    expect(tasksDesc).toContain("`bkit.workflows.plan.tasks.maxPerGroup`");
     expect(tasksDesc).toContain("(default 5)");
-    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestsPerGroup`");
-    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestsPerTask`");
-    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestFilesPerTask`");
+    expect(tasksDesc).toContain("`bkit.workflows.plan.tasks.maxTestsPerGroup`");
+    expect(tasksDesc).toContain("`bkit.workflows.plan.tasks.maxTestsPerTask`");
+    expect(tasksDesc).toContain("`bkit.workflows.plan.tasks.maxTestFilesPerTask`");
     expect(tasksDesc).toContain("(default 3)");
     expect(tasksDesc).toMatch(/0-test/);
     const tasksPlaceholder = formFieldPlaceholder(task, "Tasks");
@@ -1844,7 +1844,7 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     expect(formsSection).toContain("`bkit-bug.yml`");
     expect(formsSection).toContain("/bkit-build");
     expect(formsSection).toMatch(/1-3/);
-    expect(formsSection).toContain("bkit.workflows.tasks");
+    expect(formsSection).toContain("bkit.workflows.plan.tasks");
   });
 
   it("shipped and adopted issue forms capture smallest fix and discovery evidence", () => {
@@ -1925,7 +1925,13 @@ describe("adopted tracker guide and audit ownership contracts (#1079)", () => {
     expect(auditPrompt).not.toMatch(/bkit\.tracker\.(?:guide|adopted|adoptGuide)/);
     expect(managedRules).not.toMatch(/bkit\.tracker\.(?:guide|adopted|adoptGuide)/);
 
-    expect(Object.keys(pkg.bkit.tracker).sort()).toEqual(["default", "github", "jira", "linear"]);
+    expect(Object.keys(pkg.bkit.tracker).sort()).toEqual([
+      "comments",
+      "default",
+      "github",
+      "jira",
+      "linear",
+    ]);
   });
 
   it("adopted audit findings have delivery parents and durable audit references", () => {
@@ -1946,7 +1952,7 @@ describe("adopted tracker guide and audit ownership contracts (#1079)", () => {
     expect(shapes).toContain("<= 10");
     expect(shapes).toMatch(/1-3/);
     expect(shapes).toContain("> 10");
-    expect(shapes).toContain("bkit.workflows.tasks");
+    expect(shapes).toContain("bkit.workflows.plan.tasks");
     expect(shapes).toMatch(/0-test/);
 
     expect(workflowsDoc).not.toContain(

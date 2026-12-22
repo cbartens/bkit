@@ -72,7 +72,7 @@ export interface BuildPublish {
   local: boolean;
 }
 
-/** `bkit.workflows.tasks`: the plan caps `tests plan-check` and `challenge merge` enforce. */
+/** `bkit.workflows.plan.tasks`: the plan caps `tests plan-check` and `challenge merge` enforce. */
 export interface TaskCaps {
   /** Tasks in one task group. */
   maxPerGroup: number;
@@ -201,14 +201,14 @@ export interface BkitConfig {
   issueTrackerUnknown: string | null;
   /** `bkit.cloud.agent` is set, so `none` is a choice; absent or `""` (what install seeds) = undecided. */
   cloudAgentsExplicit: boolean;
-  /** Compaction window in tokens (`bkit.autoCompactWindow`); integer 100,000-1,000,000, default 400000. */
+  /** Compaction window in tokens (`bkit.providers.autoCompactWindow`); integer 100,000-1,000,000, default 400000. */
   autoCompactWindow: number;
 }
 
-/** Minimum accepted `bkit.autoCompactWindow` token count. */
+/** Minimum accepted `bkit.providers.autoCompactWindow` token count. */
 export const AUTO_COMPACT_WINDOW_MIN = 100_000;
 
-/** Maximum accepted `bkit.autoCompactWindow` token count. */
+/** Maximum accepted `bkit.providers.autoCompactWindow` token count. */
 export const AUTO_COMPACT_WINDOW_MAX = 1_000_000;
 
 /**
@@ -299,13 +299,13 @@ const validAutoCompactWindow = (v: unknown): v is number =>
   (v as number) >= AUTO_COMPACT_WINDOW_MIN &&
   (v as number) <= AUTO_COMPACT_WINDOW_MAX;
 
-/** True when `bkit.autoCompactWindow` is set to a value outside the integer range 100,000-1,000,000. */
+/** True when `bkit.providers.autoCompactWindow` is set to a value outside the integer range 100,000-1,000,000. */
 export function invalidAutoCompactWindow(raw: unknown): boolean {
   return raw !== undefined && !validAutoCompactWindow(raw);
 }
 
 /**
- * The keys of a `bkit.workflows.tasks` value that fall back to their default: each set key
+ * The keys of a `bkit.workflows.plan.tasks` value that fall back to their default: each set key
  * that is not an integer >= 1, or `["tasks"]` when the value is set but not an object.
  */
 export function invalidTaskCaps(raw: unknown): string[] {
@@ -341,7 +341,13 @@ function buildPublish(raw: unknown): BuildPublish {
   };
 }
 
-/** `bkit.workflows.tasks` read key by key; a missing or invalid key takes its default. */
+/** `bkit.testing.maxLoadPerCore` of a raw `bkit.testing` value; a missing or invalid one takes its default. */
+export function loadPerCoreLimit(testing: unknown): number {
+  const { maxLoadPerCore: v } = record(testing);
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : CONFIG_DEFAULTS.maxLoadPerCore;
+}
+
+/** `bkit.workflows.plan.tasks` read key by key; a missing or invalid key takes its default. */
 export function taskCaps(raw: unknown): TaskCaps {
   const set = record(raw);
   const caps = { ...CONFIG_DEFAULTS.tasks };
@@ -462,15 +468,15 @@ export function readBkitConfig(root: string): BkitConfig {
   const bkit = record(read.ok ? read.pkg.bkit : undefined);
   const tracker = record(bkit.tracker);
   const cloud = record(bkit.cloud);
-  const opencode = record(record(bkit.providers).opencode);
+  const agentHosts = record(bkit.providers);
+  const opencode = record(agentHosts.opencode);
   const testing = record(bkit.testing);
   const workflows = record(bkit.workflows);
-  const worktree = record(workflows.worktree);
-  const maxLoadPerCore = testing.maxLoadPerCore;
+  const worktrees = record(workflows.worktrees);
   const ciSkip = testing.ciSkipPaths;
   const generated = testing.ciGenerated;
-  const copy = worktree.copy;
-  const minFreeGb = workflows.minFreeGb;
+  const copy = worktrees.copy;
+  const minFreeGb = worktrees.minFreeGb;
   const lanes = testing.ciRequired;
   const book = testing.minPushPaths;
   const provider = opencode.default;
@@ -491,15 +497,12 @@ export function readBkitConfig(root: string): BkitConfig {
         ? [...copy]
         : [...CONFIG_DEFAULTS.worktreeCopy],
     worktreeInstall:
-      typeof worktree.install === "boolean" ? worktree.install : CONFIG_DEFAULTS.worktreeInstall,
+      typeof worktrees.install === "boolean" ? worktrees.install : CONFIG_DEFAULTS.worktreeInstall,
     diskMinFreeGb:
       typeof minFreeGb === "number" && Number.isFinite(minFreeGb) && minFreeGb >= 0
         ? minFreeGb
         : CONFIG_DEFAULTS.diskMinFreeGb,
-    maxLoadPerCore:
-      typeof maxLoadPerCore === "number" && Number.isFinite(maxLoadPerCore) && maxLoadPerCore >= 0
-        ? maxLoadPerCore
-        : CONFIG_DEFAULTS.maxLoadPerCore,
+    maxLoadPerCore: loadPerCoreLimit(testing),
     issueTracker: parseIssueTracker(tracker.default) ?? CONFIG_DEFAULTS.issueTracker,
     github: {
       project:
@@ -532,7 +535,7 @@ export function readBkitConfig(root: string): BkitConfig {
       : [],
     cloudAgents: parseCloudAgents(cloud.agent) ?? CONFIG_DEFAULTS.cloudAgents,
     asks: askSettings(workflows),
-    tasks: taskCaps(workflows.tasks),
+    tasks: taskCaps(record(workflows.plan).tasks),
     buildPublish: buildPublish(record(workflows.build).publish),
     depUpdater: parseDepUpdater(record(bkit.dependencies).updater),
     issueTrackerExplicit: tracker.default !== undefined && tracker.default !== "",
@@ -543,8 +546,8 @@ export function readBkitConfig(root: string): BkitConfig {
         ? String(tracker.default)
         : null,
     cloudAgentsExplicit: cloud.agent !== undefined && cloud.agent !== "",
-    autoCompactWindow: validAutoCompactWindow(bkit.autoCompactWindow)
-      ? bkit.autoCompactWindow
+    autoCompactWindow: validAutoCompactWindow(agentHosts.autoCompactWindow)
+      ? agentHosts.autoCompactWindow
       : CONFIG_DEFAULTS.autoCompactWindow,
   };
 }

@@ -2735,7 +2735,7 @@ describe("bkit tests base", () => {
   it("worktreeInstall off reads unknown", async () => {
     const off = {
       ...withTestFile,
-      bkit: { workflows: { worktree: { install: false } } },
+      bkit: { workflows: { worktrees: { install: false } } },
     };
     const f = fixture({ basePackage: off, baseFiles: redOnBase });
     gateReport(f, [["tests/a.test.ts", "x"]]);

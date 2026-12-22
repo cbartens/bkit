@@ -659,7 +659,7 @@ export const reviewCommand = {
                 row: "the finding-check status row",
                 replayed: "true when an identical check row was already recorded in the active run",
                 checksUsed: "number of deduplicated checks used in this round",
-                maxChecksPerRound: "per-round check budget (bkit.workflows.tasks.maxPerGroup)",
+                maxChecksPerRound: "per-round check budget (bkit.workflows.plan.tasks.maxPerGroup)",
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "status.jsonl does not exist",

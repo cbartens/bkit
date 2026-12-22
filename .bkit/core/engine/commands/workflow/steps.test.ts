@@ -2650,7 +2650,7 @@ describe("bkit steps finish", () => {
     write(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { worktree: { copy: [".env", "config/local"] } } } }),
+      JSON.stringify({ bkit: { workflows: { worktrees: { copy: [".env", "config/local"] } } } }),
     );
     git(cwd, "add", "package.json");
     git(cwd, "commit", "-q", "-m", "config");
@@ -2704,7 +2704,7 @@ describe("bkit steps finish", () => {
     write(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { worktree: { copy: [".env", ".bkit/.env"] } } } }),
+      JSON.stringify({ bkit: { workflows: { worktrees: { copy: [".env", ".bkit/.env"] } } } }),
     );
     git(cwd, "add", ".gitignore", "package.json");
     git(cwd, "commit", "-q", "-m", "config");
@@ -4513,7 +4513,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
 
-  it("refuses a bkit.workflows.tasks edit with exit 13 before allocating takeovers or writing plan and status", async () => {
+  it("refuses a bkit.workflows.plan.tasks edit with exit 13 before allocating takeovers or writing plan and status", async () => {
     const { cwd, body } = twoTests();
     const capsPkg = (maxTestsPerGroup: number) =>
       `${JSON.stringify(
@@ -4521,11 +4521,13 @@ describe("bkit steps finish — the tests step touches only tests, the code step
           name: "x",
           bkit: {
             workflows: {
-              tasks: {
-                maxPerGroup: 5,
-                maxTestsPerGroup,
-                maxTestsPerTask: 10,
-                maxTestFilesPerTask: 3,
+              plan: {
+                tasks: {
+                  maxPerGroup: 5,
+                  maxTestsPerGroup,
+                  maxTestsPerTask: 10,
+                  maxTestFilesPerTask: 3,
+                },
               },
             },
           },
@@ -4558,7 +4560,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(cwd, TEST.file, body("2", "5"));
     const r = await run(cwd, [...EXECUTE, "--plan=plan.md"]);
     expect(r.code).toBe(13);
-    expect(r.json.changed).toContain("tasks.maxTestsPerGroup");
+    expect(r.json.changed).toContain("plan.tasks.maxTestsPerGroup");
     expect(planOf(cwd)).toBe(planBefore);
     expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
     expect(stepRows(cwd, "build-takeover")).toEqual([]);
@@ -4676,6 +4678,45 @@ describe("bkit steps finish — a step commit never changes bkit.workflows", () 
     expect(r.err).toContain("build.verify.maxAttempts");
     expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("refuses (exit 13) a commit that would change bkit.testing.maxLoadPerCore, naming it", async () => {
+    const cwd = repo();
+    const load = (maxLoadPerCore?: number) =>
+      `${JSON.stringify({ name: "x", bkit: { testing: { maxLoadPerCore } } }, null, 2)}\n`;
+    write(cwd, "package.json", load(2));
+    git(cwd, "add", "package.json");
+    git(cwd, "commit", "-q", "-m", "config");
+    write(cwd, "package.json", load(9));
+    const head = git(cwd, "rev-parse", "HEAD");
+    const r = await run(cwd, FINISH_SYNC);
+    expect(r.code).toBe(13);
+    expect(r.json.changed).toEqual(["testing.maxLoadPerCore"]);
+    expect(r.err).toContain("bkit.testing.maxLoadPerCore");
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("commits a bkit.testing.maxLoadPerCore written at the default a missing key already means", async () => {
+    const cwd = configured();
+    const verify = { build: { verify: { ask: true, maxAttempts: 2 } } };
+    write(
+      cwd,
+      "package.json",
+      `${JSON.stringify({ name: "x", bkit: { workflows: verify, testing: { maxLoadPerCore: 1 } } }, null, 2)}\n`,
+    );
+    expect((await run(cwd, FINISH_SYNC)).code).toBe(0);
+    expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).toContain("package.json");
+  });
+
+  it("commits a bkit.workflows change that only rewords comments", async () => {
+    const cwd = configured();
+    write(
+      cwd,
+      "package.json",
+      pkg({ comments: "a", build: { comments: "b", verify: { ask: true, maxAttempts: 2 } } }),
+    );
+    expect((await run(cwd, FINISH_SYNC)).code).toBe(0);
+    expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).toContain("package.json");
   });
 
   it("commits a package.json change outside bkit.workflows", async () => {
@@ -6615,7 +6656,7 @@ describe("bkit steps finish — compaction advice", () => {
       path.join(cwd, "package.json"),
       JSON.stringify({
         name: "fixture",
-        bkit: { autoCompactWindow: 300000, tracker: { default: "linear" } },
+        bkit: { providers: { autoCompactWindow: 300000 }, tracker: { default: "linear" } },
       }),
     );
     fs.mkdirSync(path.join(cwd, LOG), { recursive: true });
@@ -6893,14 +6934,14 @@ describe("bkit steps finish — compaction advice", () => {
     expect(readStatus(doneCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
   });
 
-  it("steps finish reads bkit.autoCompactWindow from repo root when invoked from a subdirectory", async () => {
+  it("steps finish reads bkit.providers.autoCompactWindow from repo root when invoked from a subdirectory", async () => {
     setupAgyEnv("conv-subdir-1", { input: 50_000, cacheRead: 150_000 });
     const repoRoot = compactionRepo();
     fs.writeFileSync(
       path.join(repoRoot, "package.json"),
       JSON.stringify({
         name: "fixture",
-        bkit: { autoCompactWindow: 150_000, tracker: { default: "linear" } },
+        bkit: { providers: { autoCompactWindow: 150_000 }, tracker: { default: "linear" } },
       }),
     );
     const subDir = path.join(repoRoot, "docs");

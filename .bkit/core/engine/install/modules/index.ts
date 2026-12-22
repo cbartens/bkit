@@ -117,7 +117,7 @@ export interface ModuleContext {
    */
   installedModules?: ReadonlySet<ModuleFlag>;
   /**
-   * Configured compaction window (`bkit.autoCompactWindow`) for Claude subagent rendering.
+   * Configured compaction window (`bkit.providers.autoCompactWindow`) for Claude subagent rendering.
    * Optional: defaults to `CONFIG_DEFAULTS.autoCompactWindow` (400000) when absent in isolated tests.
    */
   autoCompactWindow?: number;

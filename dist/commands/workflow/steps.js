@@ -21,6 +21,7 @@ import { getPromptsRoot, isBkitOwnRepo } from "../../shared/package-roots.js";
 import { readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, isSharedBranch, parseJson, repoRoot, runGit, } from "../lib.js";
 import { activeRunStart, nextDecisionNumber, savedPointLimit } from "./counters.js";
+import { loadPerCoreLimit } from "../../shared/settings.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { hostChat, planFiles, runStatusRows } from "./run-facts.js";
 import { finalizeCompactionAdvice, prepareCompactionAdvice, } from "./compaction-advice.js";
@@ -132,7 +133,7 @@ export const EXIT_OUTSIDE_DOCS = 9;
 export const EXIT_TESTS_TOUCHED = 11;
 /** finish: a saved artifact holds a later attempt than the one finished. */
 export const EXIT_LATER_ATTEMPT = 12;
-/** finish: the step's commit would change `bkit.workflows` in package.json. */
+/** finish: the step's commit would change `bkit.workflows` or `bkit.testing.maxLoadPerCore` in package.json. */
 export const EXIT_WORKFLOWS_CHANGED = 13;
 /** finish (build plan-tests): the tests step's commit changes a file that is not one of the group's planned tests. */
 export const EXIT_SOURCE_TOUCHED = 15;
@@ -990,10 +991,14 @@ function laterAttempts(cwd, patterns, attempt, startSha) {
     return later.sort((a, b) => a.n - b.n || a.rel.localeCompare(b.rel)).map((l) => l.rel);
 }
 const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-/** Dotted keys whose values differ between two `bkit.workflows` objects, sorted. */
+/**
+ * Dotted keys whose values differ between two `bkit.workflows` objects, sorted. A group's
+ * `comments` is text no reader uses, so a reworded one is no difference.
+ */
 export function changedKeys(a, b, at = "") {
     if (isRecord(a) && isRecord(b))
         return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+            .filter((k) => k !== "comments")
             .sort()
             .flatMap((k) => changedKeys(a[k], b[k], at === "" ? k : `${at}.${k}`));
     return JSON.stringify(a) === JSON.stringify(b) ? [] : [at === "" ? "bkit.workflows" : at];
@@ -1023,6 +1028,12 @@ function rawWorkflows(top, side) {
 /** The `bkit.workflows` object of HEAD's or the working tree's package.json; `{}` when unreadable. */
 function readWorkflows(top, side) {
     return rawWorkflows(top, side) ?? {};
+}
+/** The `bkit.testing.maxLoadPerCore` in force on a side: a missing or invalid value is the default. */
+function loadLimit(top, side) {
+    const pkg = readPackage(top, side);
+    const bkit = isRecord(pkg) ? pkg.bkit : undefined;
+    return loadPerCoreLimit(isRecord(bkit) ? bkit.testing : undefined);
 }
 const errorText = (err) => (err instanceof Error ? err.message : String(err));
 function writeWorkflows(top, workflows) {
@@ -1757,7 +1768,8 @@ async function finish(ctx) {
             return EXIT_LATER_ATTEMPT;
         }
     }
-    // A run never changes its own limits: the step commit may not carry a bkit.workflows edit.
+    // A run never changes its own limits: the step commit may not carry a bkit.workflows edit,
+    // nor one that changes the load limit its tests wait on (bkit.testing.maxLoadPerCore).
     // With a shared-checkout record the commit carries the run's own paths only, so a
     // package.json that was already dirty when the run started stays out of it: a recorded
     // one the run then changed is refused as foreign by the commit itself.
@@ -1770,6 +1782,11 @@ async function finish(ctx) {
         if (own.length > 0) {
             ctx.log(`the step's own edit changes bkit.workflows in package.json (${own.join(", ")}): restore HEAD's values, then finish again (nothing written)`);
             ctx.emit({ pass: false, changed: own });
+            return EXIT_WORKFLOWS_CHANGED;
+        }
+        if (loadLimit(wfTop, "head") !== loadLimit(wfTop, "work")) {
+            ctx.log("the commit would change bkit.testing.maxLoadPerCore in package.json, the load limit the run's tests wait on: restore HEAD's value, then finish again (nothing written)");
+            ctx.emit({ pass: false, changed: ["testing.maxLoadPerCore"] });
             return EXIT_WORKFLOWS_CHANGED;
         }
         const generated = changedKeys(wfBefore, wfAfter);
@@ -2401,7 +2418,7 @@ export const stepsCommand = {
                 contradicts: "[{test, name, from, task, takeover}] the refused recorded planned tests owned by `from` (open or ticked), each with the pure takeover task the engine reused or added (exit 11 on a code step only)",
                 source: "files the tests step's commit would change that are not the group's TEST FIRST files, or add although a CREATE line names them (exit 15 only)",
                 later: "artifacts of a later attempt this run saved (exit 12 only)",
-                changed: "bkit.workflows keys the commit would change, dotted (exit 13 only)",
+                changed: "bkit.workflows keys the commit would change, dotted, or `testing.maxLoadPerCore` (exit 13 only)",
             },
             textOmit: ["row", { key: "checks", when: (_checks, out) => out.pass === true }],
             exitCodes: {
@@ -2416,7 +2433,7 @@ export const stepsCommand = {
                 [EXIT_OUTSIDE_DOCS]: "--docs-only and the step staged a file outside the artifact tree (nothing written)",
                 [EXIT_TESTS_TOUCHED]: "a recorded planned test changed (`tests` names tests, `touched` names files). Re-ask `reask.agent` with `problem` to restore the recorded baseline. The problem names its blob and a git show command. A code or fix refusal assigns the test to an open later pure takeover task or adds a takeover task, including when the current owner is open; `contradicts` names the allocation. The tests step performs the rewrite. No code-step row is written; takeover plan and status records may be written",
                 [EXIT_LATER_ATTEMPT]: "this run saved an artifact of a later attempt (`later`) than the one finished (nothing written)",
-                [EXIT_WORKFLOWS_CHANGED]: "the commit would change bkit.workflows in package.json: the step's own edit, or a change `bkit:generate` made (`changed` names the keys); in bkit's own repository a generated change that only adds keys (a working difference `bkit:generate` reproduces from HEAD's values counts as generated) rides the commit instead and is listed in `generatedWorkflows` (nothing written)",
+                [EXIT_WORKFLOWS_CHANGED]: "the commit would change bkit.workflows in package.json: the step's own edit, or a change `bkit:generate` made (`changed` names the keys); in bkit's own repository a generated change that only adds keys (a working difference `bkit:generate` reproduces from HEAD's values counts as generated) rides the commit instead and is listed in `generatedWorkflows`; a changed `comments` text never counts. Or the commit would change the load limit bkit.testing.maxLoadPerCore (nothing written)",
                 [EXIT_SOURCE_TOUCHED]: "build plan-tests: the tests step changed a file no TEST FIRST line of the group's open tasks names, or added one a CREATE line of the plan names (`source`) (nothing written)",
             },
             run: finish,

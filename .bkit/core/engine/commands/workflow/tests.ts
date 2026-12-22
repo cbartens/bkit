@@ -1492,14 +1492,14 @@ export const TEST_EXCEPTION = "**TEST EXCEPTION:**";
 const asObject = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 
-/** The plan caps `package.json` `bkit.workflows.tasks` sets for the checkout `cwd` sits in (`work` or committed `head`). */
+/** The plan caps `package.json` `bkit.workflows.plan.tasks` sets for the checkout `cwd` sits in (`work` or committed `head`). */
 export function planCaps(cwd: string, side: "work" | "head" = "work"): TaskCaps {
   const top = toplevel(cwd);
   if (side === "work") return readBkitConfig(top).tasks;
   if (!runGit(top, ["cat-file", "-e", "HEAD:package.json"]).ok) return { ...CONFIG_DEFAULTS.tasks };
   const parsed = parseJson(runGit(top, ["show", "HEAD:package.json"]).stdout);
   const workflows = parsed.ok ? asObject(asObject(parsed.value).bkit).workflows : undefined;
-  return taskCaps(asObject(workflows).tasks);
+  return taskCaps(asObject(asObject(workflows).plan).tasks);
 }
 
 /** `ledgers check` on the plan text as plan-check problems: the line absent or unfilled, or each key with no row. */
@@ -4523,7 +4523,7 @@ export const testsCommand: CommandSpec = {
       },
     },
     "plan-check": {
-      summary: `Check a plan's group and task blocks: the block format, DONE WHEN and TEST FIRST on every task, DEPENDS ON order, the caps from package.json \`bkit.workflows.tasks\` (defaults: ${capsText(CONFIG_DEFAULTS.tasks)}), a Reuse Inventory NEW row per CREATE file, a Supersession Inventory row per DELETE, a \`Task\` on every Derived Test Matrix row and a row per test-bearing task, and that each READ / UPDATE / DELETE file and symbol exists; lists each later task's TEST FIRST test an earlier task also names under takeovers, reported only; exit 0 no problems, 1 refused.`,
+      summary: `Check a plan's group and task blocks: the block format, DONE WHEN and TEST FIRST on every task, DEPENDS ON order, the caps from package.json \`bkit.workflows.plan.tasks\` (defaults: ${capsText(CONFIG_DEFAULTS.tasks)}), a Reuse Inventory NEW row per CREATE file, a Supersession Inventory row per DELETE, a \`Task\` on every Derived Test Matrix row and a row per test-bearing task, and that each READ / UPDATE / DELETE file and symbol exists; lists each later task's TEST FIRST test an earlier task also names under takeovers, reported only; exit 0 no problems, 1 refused.`,
       use: "by-hand",
       flags: [
         {

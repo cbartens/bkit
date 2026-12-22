@@ -42,7 +42,7 @@ function initTempRepo(maxPerGroup = 2): { dir: string; sha: string; statusFile: 
   git("config", "commit.gpgsign", "false");
   fs.writeFileSync(
     path.join(dir, "package.json"),
-    JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup } } } }),
+    JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup } } } } }),
   );
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src/a.ts"), "export const a = 1;\n");

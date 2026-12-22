@@ -4,7 +4,7 @@
 // `## Findings Log`, read through `parsePlanBlocks` like the plan's own tasks. The merge
 // dedupes them by location, severity and normalized title, drops the ones an earlier Decision Pause accepted, writes the
 // CRITICAL / HIGH / MEDIUM ones into the plan as task blocks in new last groups (at most
-// `bkit.workflows.tasks.maxPerGroup` tasks and `maxTestsPerGroup` tests each) and writes each LOW one
+// `bkit.workflows.plan.tasks.maxPerGroup` tasks and `maxTestsPerGroup` tests each) and writes each LOW one
 // as a deferral row. Task numbers carry on from the highest in the plan, so they stay
 // unique. A finding at the location, severity and normalized title of an earlier task that is still open
 // reruns that task (its Round value gains this round) rather than adding a twin; one whose
@@ -627,7 +627,7 @@ export const challengeCommand: CommandSpec = {
       ],
       output: {
         route:
-          "validate (unchecked possible HIGH/CRITICAL findings remain; plan unchanged), fix (tasks to run, every one fixable), pause (a task is not fixable, or more than 4 x `bkit.workflows.tasks.maxPerGroup` new tasks) or none (nothing to run)",
+          "validate (unchecked possible HIGH/CRITICAL findings remain; plan unchanged), fix (tasks to run, every one fixable), pause (a task is not fixable, or more than 4 x `bkit.workflows.plan.tasks.maxPerGroup` new tasks) or none (nothing to run)",
         fixTasks:
           "comma-separated task numbers in `plan` this round runs: every task reopened, then every task appended; empty when none",
         fixTaskIds:
@@ -662,7 +662,7 @@ export const challengeCommand: CommandSpec = {
           "set from round 2 when the first round's snapshot was read: `{first}->{now}` in-goal CRITICAL / HIGH / MEDIUM findings, accepted findings dropped from both",
         plan: "the plan file the tasks are in (repo-relative as given)",
         round: "the round, as given",
-        overflow: `set only when the in-goal findings would add more than 4 x \`bkit.workflows.tasks.maxPerGroup\` tasks: how many new CRITICAL / HIGH / MEDIUM findings the Decision Pause must choose from; the plan was not changed, the deferral rows were written`,
+        overflow: `set only when the in-goal findings would add more than 4 x \`bkit.workflows.plan.tasks.maxPerGroup\` tasks: how many new CRITICAL / HIGH / MEDIUM findings the Decision Pause must choose from; the plan was not changed, the deferral rows were written`,
         overflowLocations: "set with overflow: the in-goal findings' locations, comma-separated",
         overflowIds: "set with overflow: the in-goal findings' ids, comma-separated",
         problems: "on exit 23: why the merged plan failed the plan check",

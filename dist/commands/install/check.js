@@ -29,7 +29,7 @@ export function reportCheckDrift(postFindings, totalWrites, missingHooks, drift)
             console.error(`${LOG_PREFIX} check: ${totalWrites} write(s) would occur — DRIFT DETECTED`);
         }
         if (drift?.autoCompactWindowOnlyDrift && drift.autoCompactWindow !== undefined) {
-            console.error(`${LOG_PREFIX} bkit.autoCompactWindow changed to ${drift.autoCompactWindow}: run bkit upgrade`);
+            console.error(`${LOG_PREFIX} bkit.providers.autoCompactWindow changed to ${drift.autoCompactWindow}: run bkit upgrade`);
         }
         if (managedStale) {
             console.error(`${LOG_PREFIX} check: bkit-managed files are stale (managed-version marker drift) — ` +

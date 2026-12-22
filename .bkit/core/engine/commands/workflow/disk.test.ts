@@ -336,7 +336,7 @@ describe("bkit disk prune — lock", () => {
     const check = ensureDiskSpace({ cwd, minFreeGb: 1e9, log: () => {}, pollMs: 10 });
     await new Promise((resolve) => setTimeout(resolve, 50));
     fs.rmSync(lock());
-    expect(await check).toContain("still under bkit.workflows.minFreeGb");
+    expect(await check).toContain("still under bkit.workflows.worktrees.minFreeGb");
     expect(order(cwd)).toEqual(["a"]);
   });
 
@@ -480,7 +480,7 @@ describe("bkit disk prune --auto", () => {
     // Threshold 0 and today's min already started, so nothing is spawned from the test.
     fs.writeFileSync(
       path.join(cwd, "package.json"),
-      JSON.stringify({ bkit: { workflows: { minFreeGb: 0 } } }),
+      JSON.stringify({ bkit: { workflows: { worktrees: { minFreeGb: 0 } } } }),
     );
     plan(cwd, "min", 0);
     const r = await prune(cwd, "--mode=min", "--auto");
@@ -508,7 +508,7 @@ describe("ensureDiskSpace", () => {
     const cwd = repo(marks(["a", "min"], ["b", "max"]));
     const why = await check(cwd, 1e9);
     expect(order(cwd)).toEqual(["a", "b"]);
-    expect(why).toContain("still under bkit.workflows.minFreeGb");
+    expect(why).toContain("still under bkit.workflows.worktrees.minFreeGb");
   });
 });
 

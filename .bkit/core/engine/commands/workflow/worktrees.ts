@@ -506,7 +506,7 @@ export function rebaseNoteFile(wt: string): string | null {
 
 /**
  * bkit's own worktree copy entry, excluded from every bkit commit beside
- * `bkit.workflows.worktree.copy`: it holds the sign-in tokens, and a consumer whose
+ * `bkit.workflows.worktrees.copy`: it holds the sign-in tokens, and a consumer whose
  * `.gitignore` lost bkit's `.bkit/.env` line would otherwise commit a link to them.
  */
 export const BKIT_OWN_COPY: readonly string[] = [".bkit/.env"];
@@ -516,7 +516,7 @@ const insideCheckout = (rel: string) =>
   !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`);
 
 /**
- * Every `bkit.workflows.worktree.copy` entry setup may have copied into `tree`: the
+ * Every `bkit.workflows.worktrees.copy` entry setup may have copied into `tree`: the
  * tree's own `package.json` list and the main checkout's, which setup copies by and
  * which an uncommitted edit or the feature branch can make differ.
  */
@@ -2031,7 +2031,7 @@ export const worktreesCommand: CommandSpec = {
         [EXIT_SHARED_BUSY]:
           "in place on dev: another feature's run holds this checkout (its shared-checkout record has a live workflow lock); nothing written",
         [EXIT_DISK_FULL]:
-          "free disk under bkit.workflows.minFreeGb even after your max cleanup steps (`bkit disk prune`); nothing created",
+          "free disk under bkit.workflows.worktrees.minFreeGb even after your max cleanup steps (`bkit disk prune`); nothing created",
       },
       run: async (ctx) => {
         const f = ctx.flags;

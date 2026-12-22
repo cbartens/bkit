@@ -2110,7 +2110,7 @@ describe("ship", () => {
 
 describe("plan caps", () => {
   // A number written next to tasks, tests, test files or TEST FIRST: the caps are
-  // `bkit.workflows.tasks` settings, so prose names the held value instead.
+  // `bkit.workflows.plan.tasks` settings, so prose names the held value instead.
   const LITERAL_CAP =
     /(?<!Step )\b\d+(?:-\d+)?\s+(?:tasks\b|test files\b|tests\b|`TEST FIRST`|\*\*TEST FIRST\*\*)/;
   const PROMPTS = path.join(REPO_ROOT, ".bkit", "core", "prompts");
@@ -4549,7 +4549,7 @@ describe("orchestrators settle open questions before close", () => {
 
     expect(settle).toContain("Open Questions & Assumptions");
     expect(settle).toContain("## Settled questions");
-    expect(settle).toContain("bkit.workflows.tasks");
+    expect(settle).toContain("bkit.workflows.plan.tasks");
     expect(settle).toContain("{PLAN_FINAL}");
 
     const planCheckLine = planCheckLines.find((line) => line.includes("--existence=refuse"));

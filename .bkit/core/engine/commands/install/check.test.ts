@@ -85,7 +85,7 @@ describe("reportCheckDrift — autoCompactWindow summary line", () => {
     ).toThrow("process.exit(1)");
     const windowLines = errSpy.mock.calls.map((c) => c.join(" "));
     expect(windowLines).toContain(
-      "[bkit-check] bkit.autoCompactWindow changed to 250000: run bkit upgrade",
+      "[bkit-check] bkit.providers.autoCompactWindow changed to 250000: run bkit upgrade",
     );
 
     errSpy.mockClear();
@@ -96,7 +96,7 @@ describe("reportCheckDrift — autoCompactWindow summary line", () => {
       }),
     ).toThrow("process.exit(1)");
     const mixedLines = errSpy.mock.calls.map((c) => c.join(" "));
-    expect(mixedLines.join("\n")).not.toContain("bkit.autoCompactWindow changed to");
+    expect(mixedLines.join("\n")).not.toContain("bkit.providers.autoCompactWindow changed to");
     expect(exitSpy).toHaveBeenCalledTimes(2);
   });
 });

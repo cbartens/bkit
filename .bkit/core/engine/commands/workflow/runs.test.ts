@@ -2895,7 +2895,7 @@ describe(
             "bkit:gate:min":
               "node -e \"process.exit(process.env.BKIT_TEST_GATE_RUNNER === '1' ? 0 : 9)\"",
           },
-          bkit: { workflows: { worktree: { install: false } } },
+          bkit: { workflows: { worktrees: { install: false } } },
         }),
       );
       gitIn(cwd, "add", "package.json");

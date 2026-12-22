@@ -67,13 +67,14 @@ export function detectNotGitRepo(cwd: string, modules: Set<ModuleFlag>): Preflig
 }
 
 /**
- * Advisory: `package.json` `bkit.autoCompactWindow` holds a value outside the integer range
+ * Advisory: `package.json` `bkit.providers.autoCompactWindow` holds a value outside the integer range
  * 100,000-1,000,000. `readBkitConfig` falls back to the default `300000`.
  */
 export function detectInvalidAutoCompactWindow(cwd: string): PreflightFinding | null {
   const bkit = bkitBlock(cwd);
   if (bkit === null) return null;
-  const raw = bkit.autoCompactWindow;
+  const raw = (bkit.providers as { autoCompactWindow?: unknown } | null | undefined)
+    ?.autoCompactWindow;
   if (!invalidAutoCompactWindow(raw)) return null;
   const min = AUTO_COMPACT_WINDOW_MIN.toLocaleString("en-US");
   const max = AUTO_COMPACT_WINDOW_MAX.toLocaleString("en-US");
@@ -81,29 +82,31 @@ export function detectInvalidAutoCompactWindow(cwd: string): PreflightFinding | 
   return {
     id: "bkit-auto-compact-window-invalid",
     severity: "advisory",
-    detect: `package.json \`bkit.autoCompactWindow\` is ${JSON.stringify(raw)}, which is not a whole number from ${min} to ${max}, so the default ${fallback} is used instead.`,
-    action: `Set \`bkit.autoCompactWindow\` in package.json to a whole number from ${min} to ${max}, or delete it to use the default ${fallback}.`,
+    detect: `package.json \`bkit.providers.autoCompactWindow\` is ${JSON.stringify(raw)}, which is not a whole number from ${min} to ${max}, so the default ${fallback} is used instead.`,
+    action: `Set \`bkit.providers.autoCompactWindow\` in package.json to a whole number from ${min} to ${max}, or delete it to use the default ${fallback}.`,
   };
 }
 
 /**
- * Advisory: `package.json` `bkit.workflows.tasks` holds a plan cap that is not an integer >= 1.
+ * Advisory: `package.json` `bkit.workflows.plan.tasks` holds a plan cap that is not an integer >= 1.
  * Each such key falls back to its default in `readBkitConfig`.
  */
 export function detectInvalidTaskCaps(cwd: string): PreflightFinding | null {
   const workflows = bkitWorkflows(cwd);
   if (workflows === null) return null;
-  const bad = invalidTaskCaps(workflows.tasks);
+  const bad = invalidTaskCaps((workflows.plan as { tasks?: unknown } | null | undefined)?.tasks);
   if (bad.length === 0) return null;
   const caps = CONFIG_DEFAULTS.tasks;
   const keys = bad[0] === "tasks" ? (Object.keys(caps) as (keyof typeof caps)[]) : bad;
-  const named = bad.map((k) => `\`bkit.workflows.${k === "tasks" ? k : `tasks.${k}`}\``).join(", ");
+  const named = bad
+    .map((k) => `\`bkit.workflows.plan.${k === "tasks" ? k : `tasks.${k}`}\``)
+    .join(", ");
   return {
     id: "bkit-tasks-invalid",
     severity: "advisory",
     detect: `package.json ${named} is not a whole number of 1 or more, so the plan check uses the default instead.`,
     action: `Set each to a whole number of 1 or more in package.json, or delete it to keep the default: ${keys
-      .map((k) => `\`bkit.workflows.tasks.${k}\` (default ${caps[k as keyof typeof caps]})`)
+      .map((k) => `\`bkit.workflows.plan.tasks.${k}\` (default ${caps[k as keyof typeof caps]})`)
       .join(", ")}.`,
   };
 }
@@ -147,10 +150,10 @@ export function detectBuildPublish(cwd: string): PreflightFinding[] {
   return out;
 }
 
-const TASK_CAP_KEY = /`bkit\.workflows\.tasks\.(\w+)`/g;
+const TASK_CAP_KEY = /`bkit\.workflows\.plan\.tasks\.(\w+)`/g;
 
 /**
- * Each `bkit.workflows.tasks.<key>` the text names with a `(default N)` after it, on the same
+ * Each `bkit.workflows.plan.tasks.<key>` the text names with a `(default N)` after it, on the same
  * line and before the next named key.
  */
 export function taskCapDefaultsNamed(text: string): { key: string; value: number }[] {
@@ -191,7 +194,7 @@ export function detectTaskCapFormStale(cwd: string): PreflightFinding | null {
     .map(
       ({ form, rows }) =>
         `${form} shows plan caps that differ from package.json: ${rows
-          .map(([k, v]) => `\`bkit.workflows.tasks.${k}\` (default ${v}) is ${caps[k]}`)
+          .map(([k, v]) => `\`bkit.workflows.plan.tasks.${k}\` (default ${v}) is ${caps[k]}`)
           .join(", ")}.`,
     )
     .join(" ");
@@ -200,7 +203,8 @@ export function detectTaskCapFormStale(cwd: string): PreflightFinding | null {
       ({ form, rows }) =>
         `In ${form}, change the number in each "(default N)" after the key: ${rows
           .map(
-            ([k, v]) => `\`bkit.workflows.tasks.${k}\` "(default ${v})" → "(default ${caps[k]})"`,
+            ([k, v]) =>
+              `\`bkit.workflows.plan.tasks.${k}\` "(default ${v})" → "(default ${caps[k]})"`,
           )
           .join(", ")}.`,
     )
@@ -210,7 +214,7 @@ export function detectTaskCapFormStale(cwd: string): PreflightFinding | null {
     id: "bkit-tasks-form-stale",
     severity: "advisory",
     detect,
-    action: `${edits} Or set the key in package.json \`bkit.workflows.tasks\` to the number ${plural}.`,
+    action: `${edits} Or set the key in package.json \`bkit.workflows.plan.tasks\` to the number ${plural}.`,
   };
 }
 

@@ -144,8 +144,8 @@ function compactionWindowTipText(cwd) {
     if (h.has("claude")) {
         const st = claudeCompactionStatus(cwd, window);
         if (st.state === "mismatch") {
-            askParts.push(`Update \`"autoCompactWindow"\` in .claude/settings.json (or .claude/settings.local.json) from ${st.current} to ${window} to match \`bkit.autoCompactWindow\`.`);
-            stepParts.push(`Claude Code: set \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\` (currently ${st.current}; differs from \`bkit.autoCompactWindow\`: ${window}).`);
+            askParts.push(`Update \`"autoCompactWindow"\` in .claude/settings.json (or .claude/settings.local.json) from ${st.current} to ${window} to match \`bkit.providers.autoCompactWindow\`.`);
+            stepParts.push(`Claude Code: set \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\` (currently ${st.current}; differs from \`bkit.providers.autoCompactWindow\`: ${window}).`);
         }
         else if (st.state === "missing") {
             askParts.push(`Add \`"autoCompactWindow": ${window}\` to .claude/settings.json.`);
@@ -155,8 +155,8 @@ function compactionWindowTipText(cwd) {
     if (h.has("codex")) {
         const st = codexCompactionStatus(cwd, window);
         if (st.state === "mismatch") {
-            askParts.push(`Update \`model_auto_compact_token_limit\` at the top of .codex/config.toml (above the first \`[section]\`) from ${st.current} to ${window} to match \`bkit.autoCompactWindow\`.`);
-            stepParts.push(`Codex: set \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header (currently ${st.current}; differs from \`bkit.autoCompactWindow\`: ${window}).`);
+            askParts.push(`Update \`model_auto_compact_token_limit\` at the top of .codex/config.toml (above the first \`[section]\`) from ${st.current} to ${window} to match \`bkit.providers.autoCompactWindow\`.`);
+            stepParts.push(`Codex: set \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header (currently ${st.current}; differs from \`bkit.providers.autoCompactWindow\`: ${window}).`);
         }
         else if (st.state === "missing") {
             askParts.push(`For Codex, add \`model_auto_compact_token_limit = ${window}\` at the top of .codex/config.toml, above the first \`[section]\`.`);
@@ -166,8 +166,8 @@ function compactionWindowTipText(cwd) {
     if (h.has("antigravity")) {
         const st = antigravityCompactionStatus(window);
         if (st.state === "mismatch") {
-            askParts.push(`Change \`AGY_CLI_AUTO_COMPACT_OVERRIDE\` in your shell profile from ${st.current} to ${window} to match \`bkit.autoCompactWindow\`.`);
-            stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` (currently ${st.current}; differs from \`bkit.autoCompactWindow\`: ${window}).`);
+            askParts.push(`Change \`AGY_CLI_AUTO_COMPACT_OVERRIDE\` in your shell profile from ${st.current} to ${window} to match \`bkit.providers.autoCompactWindow\`.`);
+            stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` (currently ${st.current}; differs from \`bkit.providers.autoCompactWindow\`: ${window}).`);
         }
         else if (st.state === "missing") {
             askParts.push(`For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` in your shell profile.`);

@@ -55,7 +55,7 @@ describe("readBkitConfig", () => {
               ciCapstone: "decide",
               ciRequired: ["bkit-tests-e2e", ""],
             },
-            workflows: { worktree: { copy: [".env", "apps/web/.env.preview"], install: false } },
+            workflows: { worktrees: { copy: [".env", "apps/web/.env.preview"], install: false } },
             tracker: {
               default: "linear",
               github: { project: "https://github.com/users/me/projects/1/views/2", review: "QA" },
@@ -227,9 +227,9 @@ describe("readBkitConfig", () => {
     }
   });
 
-  it("reads workflows.minFreeGb as a number 0 or more, else the default", () => {
-    const minFree = (workflows: unknown) =>
-      readBkitConfig(root(JSON.stringify({ bkit: { workflows } }))).diskMinFreeGb;
+  it("reads workflows.worktrees.minFreeGb as a number 0 or more, else the default", () => {
+    const minFree = (worktrees: unknown) =>
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { worktrees } } }))).diskMinFreeGb;
     expect(minFree({ minFreeGb: 80 })).toBe(80);
     expect(minFree({ minFreeGb: 0 })).toBe(0);
     for (const bad of [{ minFreeGb: -1 }, { minFreeGb: "80" }, { minFreeGb: null }, {}, 5, null])
@@ -262,7 +262,7 @@ describe("readBkitConfig", () => {
         JSON.stringify({
           bkit: {
             testing: { ciWorkflow: "", ciCapstone: 3 },
-            workflows: { worktree: { copy: [".env", 1], install: "yes" } },
+            workflows: { worktrees: { copy: [".env", 1], install: "yes" } },
           },
         }),
       ),
@@ -409,13 +409,13 @@ describe("readBkitConfig", () => {
       maxTestFilesPerTask: 4,
     };
     expect(
-      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { tasks: set } } }))).tasks,
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { plan: { tasks: set } } } }))).tasks,
     ).toEqual(set);
   });
 
   it("tasks falls back on an invalid value", () => {
     const caps = (tasks: unknown) =>
-      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { tasks } } }))).tasks;
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { plan: { tasks } } } }))).tasks;
     for (const bad of [0, -1, 2.5, "4", null, true, [4]])
       expect(caps({ maxPerGroup: bad, maxTestsPerTask: 12 })).toEqual({
         ...CONFIG_DEFAULTS.tasks,
@@ -490,7 +490,7 @@ describe("readBkitConfig", () => {
     expect(readBkitConfig(root()).autoCompactWindow).toBe(400000);
     expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).autoCompactWindow).toBe(400000);
     expect(
-      readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: 250000 } })))
+      readBkitConfig(root(JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } })))
         .autoCompactWindow,
     ).toBe(250000);
     expect(invalidAutoCompactWindow(undefined)).toBe(false);
@@ -499,12 +499,13 @@ describe("readBkitConfig", () => {
 
   it("accepts autoCompactWindow range bounds 100000 and 1000000", () => {
     expect(
-      readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: 100_000 } })))
+      readBkitConfig(root(JSON.stringify({ bkit: { providers: { autoCompactWindow: 100_000 } } })))
         .autoCompactWindow,
     ).toBe(100_000);
     expect(
-      readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: 1_000_000 } })))
-        .autoCompactWindow,
+      readBkitConfig(
+        root(JSON.stringify({ bkit: { providers: { autoCompactWindow: 1_000_000 } } })),
+      ).autoCompactWindow,
     ).toBe(1_000_000);
     expect(invalidAutoCompactWindow(100_000)).toBe(false);
     expect(invalidAutoCompactWindow(1_000_000)).toBe(false);

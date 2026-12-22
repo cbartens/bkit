@@ -8,7 +8,7 @@
 // runs, and worktree setup checks nothing.
 //
 // `--auto` is the hooks' entry: a mode runs at most once a day, and `max` at most once an
-// hour while free disk is under `bkit.workflows.minFreeGb`. The machine file's steps keep one
+// hour while free disk is under `bkit.workflows.worktrees.minFreeGb`. The machine file's steps keep one
 // limit for the whole machine; each checkout's repo steps keep their own, so a sweep another
 // repo started never uses up this checkout's day. The sweep then runs detached, only for the
 // files that are due, and logs to the bkit cache folder, so the hook does not wait. `bkit
@@ -35,7 +35,7 @@ import { tryCreate } from "./locks.js";
 const MODES = ["min", "max"];
 export const REPO_STEPS = "scripts/cleanup/bkit-disk-prune.mjs";
 const TEMPLATES = ".bkit/templates/scripts/cleanup/";
-const SETTING = "bkit.workflows.minFreeGb";
+const SETTING = "bkit.workflows.worktrees.minFreeGb";
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 /** A lock this old, or whose process is gone, belongs to a sweep that died. */

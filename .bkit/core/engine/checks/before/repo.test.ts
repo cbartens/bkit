@@ -187,11 +187,13 @@ describe("detectInvalidTaskCaps", () => {
     expect(detectInvalidTaskCaps(tmpDir)).toBeNull();
     pkg({
       workflows: {
-        tasks: {
-          maxPerGroup: 4,
-          maxTestsPerGroup: 20,
-          maxTestsPerTask: 12,
-          maxTestFilesPerTask: 4,
+        plan: {
+          tasks: {
+            maxPerGroup: 4,
+            maxTestsPerGroup: 20,
+            maxTestsPerTask: 12,
+            maxTestFilesPerTask: 4,
+          },
         },
       },
     });
@@ -199,14 +201,14 @@ describe("detectInvalidTaskCaps", () => {
   });
 
   it("returns an advisory naming each invalid key and the default it falls back to", () => {
-    pkg({ workflows: { tasks: { maxPerGroup: 0, maxTestsPerTask: 2.5 } } });
+    pkg({ workflows: { plan: { tasks: { maxPerGroup: 0, maxTestsPerTask: 2.5 } } } });
     const finding = detectInvalidTaskCaps(tmpDir);
     expect(finding).toMatchObject({ id: "bkit-tasks-invalid", severity: "advisory" });
-    expect(finding!.detect).toContain("`bkit.workflows.tasks.maxPerGroup`");
-    expect(finding!.detect).toContain("`bkit.workflows.tasks.maxTestsPerTask`");
+    expect(finding!.detect).toContain("`bkit.workflows.plan.tasks.maxPerGroup`");
+    expect(finding!.detect).toContain("`bkit.workflows.plan.tasks.maxTestsPerTask`");
     expect(finding!.detect).not.toContain("maxTestsPerGroup");
-    expect(finding!.action).toContain("`bkit.workflows.tasks.maxPerGroup` (default 5)");
-    expect(finding!.action).toContain("`bkit.workflows.tasks.maxTestsPerTask` (default 10)");
+    expect(finding!.action).toContain("`bkit.workflows.plan.tasks.maxPerGroup` (default 5)");
+    expect(finding!.action).toContain("`bkit.workflows.plan.tasks.maxTestsPerTask` (default 10)");
   });
 });
 
@@ -261,32 +263,32 @@ describe("detectInvalidAutoCompactWindow", () => {
     expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
     pkg({});
     expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
-    pkg({ autoCompactWindow: 100_000 });
+    pkg({ providers: { autoCompactWindow: 100_000 } });
     expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
-    pkg({ autoCompactWindow: 300_000 });
+    pkg({ providers: { autoCompactWindow: 300_000 } });
     expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
-    pkg({ autoCompactWindow: 1_000_000 });
+    pkg({ providers: { autoCompactWindow: 1_000_000 } });
     expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
   });
 
   it("detectInvalidAutoCompactWindow names the key path, bad value, range and default", () => {
-    pkg({ autoCompactWindow: 50_000 });
+    pkg({ providers: { autoCompactWindow: 50_000 } });
     const finding = detectInvalidAutoCompactWindow(tmpDir);
     expect(finding).toMatchObject({
       id: "bkit-auto-compact-window-invalid",
       severity: "advisory",
     });
     expect(finding!.detect).toContain("package.json");
-    expect(finding!.detect).toContain("`bkit.autoCompactWindow`");
+    expect(finding!.detect).toContain("`bkit.providers.autoCompactWindow`");
     expect(finding!.detect).toContain("50000");
     expect(finding!.detect).toContain("400000");
     expect(finding!.action).toContain("package.json");
-    expect(finding!.action).toContain("`bkit.autoCompactWindow`");
+    expect(finding!.action).toContain("`bkit.providers.autoCompactWindow`");
     expect(finding!.action).toContain("100,000");
     expect(finding!.action).toContain("1,000,000");
     expect(finding!.action).toContain("400000");
 
-    pkg({ autoCompactWindow: "300k" });
+    pkg({ providers: { autoCompactWindow: "300k" } });
     const stringFinding = detectInvalidAutoCompactWindow(tmpDir);
     expect(stringFinding).toMatchObject({
       id: "bkit-auto-compact-window-invalid",
@@ -349,14 +351,14 @@ describe("detectTaskCapFormStale", () => {
     fs.mkdirSync(path.join(tmpDir, ".github/ISSUE_TEMPLATE"), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, FORM),
-      `description: groups of up to \`bkit.workflows.tasks.maxPerGroup\` tasks (default ${perGroup}) and \`bkit.workflows.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default 25), 1 to \`bkit.workflows.tasks.maxTestsPerTask\` per task (default ${perTask}) across up to \`bkit.workflows.tasks.maxTestFilesPerTask\` test files (default 3).\n`,
+      `description: groups of up to \`bkit.workflows.plan.tasks.maxPerGroup\` tasks (default ${perGroup}) and \`bkit.workflows.plan.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default 25), 1 to \`bkit.workflows.plan.tasks.maxTestsPerTask\` per task (default ${perTask}) across up to \`bkit.workflows.plan.tasks.maxTestFilesPerTask\` test files (default 3).\n`,
       "utf-8",
     );
   };
   const pkg = (tasks: Record<string, number>) =>
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks } } } }),
       "utf-8",
     );
 
@@ -376,7 +378,7 @@ describe("detectTaskCapFormStale", () => {
     expect(detectTaskCapFormStale(tmpDir)).toBeNull();
     form(4, 10);
     expect(detectTaskCapFormStale(tmpDir)?.detect).toContain(
-      "`bkit.workflows.tasks.maxPerGroup` (default 4) is 5",
+      "`bkit.workflows.plan.tasks.maxPerGroup` (default 4) is 5",
     );
   });
 
@@ -386,16 +388,18 @@ describe("detectTaskCapFormStale", () => {
     const finding = detectTaskCapFormStale(tmpDir);
     expect(finding).toMatchObject({ id: "bkit-tasks-form-stale", severity: "advisory" });
     expect(finding!.detect).toContain(FORM);
-    expect(finding!.detect).toContain("`bkit.workflows.tasks.maxPerGroup` (default 3) is 5");
-    expect(finding!.detect).toContain("`bkit.workflows.tasks.maxTestsPerTask` (default 10) is 8");
+    expect(finding!.detect).toContain("`bkit.workflows.plan.tasks.maxPerGroup` (default 3) is 5");
+    expect(finding!.detect).toContain(
+      "`bkit.workflows.plan.tasks.maxTestsPerTask` (default 10) is 8",
+    );
     expect(finding!.detect).not.toContain("maxTestsPerGroup");
     expect(finding!.detect).not.toContain("maxTestFilesPerTask");
     expect(finding!.action).toContain(`In ${FORM}`);
     expect(finding!.action).toContain(
-      '`bkit.workflows.tasks.maxPerGroup` "(default 3)" → "(default 5)"',
+      '`bkit.workflows.plan.tasks.maxPerGroup` "(default 3)" → "(default 5)"',
     );
     expect(finding!.action).toContain(
-      '`bkit.workflows.tasks.maxTestsPerTask` "(default 10)" → "(default 8)"',
+      '`bkit.workflows.plan.tasks.maxTestsPerTask` "(default 10)" → "(default 8)"',
     );
   });
 
@@ -405,7 +409,7 @@ describe("detectTaskCapFormStale", () => {
       fs.mkdirSync(path.join(tmpDir, ".github/ISSUE_TEMPLATE"), { recursive: true });
       fs.writeFileSync(
         path.join(tmpDir, taskForm),
-        `description: groups of up to \`bkit.workflows.tasks.maxPerGroup\` tasks (default ${perGroup}) and \`bkit.workflows.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default 25), 1 to \`bkit.workflows.tasks.maxTestsPerTask\` per task (default ${perTask}) across up to \`bkit.workflows.tasks.maxTestFilesPerTask\` test files (default 3).\n`,
+        `description: groups of up to \`bkit.workflows.plan.tasks.maxPerGroup\` tasks (default ${perGroup}) and \`bkit.workflows.plan.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default 25), 1 to \`bkit.workflows.plan.tasks.maxTestsPerTask\` per task (default ${perTask}) across up to \`bkit.workflows.plan.tasks.maxTestFilesPerTask\` test files (default 3).\n`,
         "utf-8",
       );
     };
@@ -419,14 +423,16 @@ describe("detectTaskCapFormStale", () => {
     expect(finding).toMatchObject({ id: "bkit-tasks-form-stale", severity: "advisory" });
     expect(finding!.detect).toContain(taskForm);
     expect(finding!.detect).not.toContain(FORM);
-    expect(finding!.detect).toContain("`bkit.workflows.tasks.maxPerGroup` (default 5) is 6");
-    expect(finding!.detect).toContain("`bkit.workflows.tasks.maxTestsPerTask` (default 10) is 12");
+    expect(finding!.detect).toContain("`bkit.workflows.plan.tasks.maxPerGroup` (default 5) is 6");
+    expect(finding!.detect).toContain(
+      "`bkit.workflows.plan.tasks.maxTestsPerTask` (default 10) is 12",
+    );
     expect(finding!.action).toContain(taskForm);
     expect(finding!.action).toContain(
-      '`bkit.workflows.tasks.maxPerGroup` "(default 5)" → "(default 6)"',
+      '`bkit.workflows.plan.tasks.maxPerGroup` "(default 5)" → "(default 6)"',
     );
     expect(finding!.action).toContain(
-      '`bkit.workflows.tasks.maxTestsPerTask` "(default 10)" → "(default 12)"',
+      '`bkit.workflows.plan.tasks.maxTestsPerTask` "(default 10)" → "(default 12)"',
     );
   });
 
@@ -436,7 +442,7 @@ describe("detectTaskCapFormStale", () => {
       fs.mkdirSync(path.join(tmpDir, ".github/ISSUE_TEMPLATE"), { recursive: true });
       fs.writeFileSync(
         path.join(tmpDir, rel),
-        `description: groups of up to \`bkit.workflows.tasks.maxPerGroup\` tasks (default ${perGroup}) and 1 to \`bkit.workflows.tasks.maxTestsPerTask\` per task (default ${perTask}).\n`,
+        `description: groups of up to \`bkit.workflows.plan.tasks.maxPerGroup\` tasks (default ${perGroup}) and 1 to \`bkit.workflows.plan.tasks.maxTestsPerTask\` per task (default ${perTask}).\n`,
         "utf-8",
       );
     };
@@ -448,7 +454,9 @@ describe("detectTaskCapFormStale", () => {
     expect(taskOnlyStale).toMatchObject({ id: "bkit-tasks-form-stale", severity: "advisory" });
     expect(taskOnlyStale!.detect).toContain(taskForm);
     expect(taskOnlyStale!.detect).not.toContain(FORM);
-    expect(taskOnlyStale!.detect).toContain("`bkit.workflows.tasks.maxPerGroup` (default 5) is 7");
+    expect(taskOnlyStale!.detect).toContain(
+      "`bkit.workflows.plan.tasks.maxPerGroup` (default 5) is 7",
+    );
 
     writeFormAt(taskForm, 4, 12);
     writeFormAt(FORM, 3, 9);
@@ -456,9 +464,11 @@ describe("detectTaskCapFormStale", () => {
     expect(bothStale).toMatchObject({ id: "bkit-tasks-form-stale", severity: "advisory" });
     expect(bothStale!.detect).toContain(taskForm);
     expect(bothStale!.detect).toContain(FORM);
-    expect(bothStale!.detect).toContain("`bkit.workflows.tasks.maxPerGroup` (default 4) is 7");
-    expect(bothStale!.detect).toContain("`bkit.workflows.tasks.maxPerGroup` (default 3) is 7");
-    expect(bothStale!.detect).toContain("`bkit.workflows.tasks.maxTestsPerTask` (default 9) is 12");
+    expect(bothStale!.detect).toContain("`bkit.workflows.plan.tasks.maxPerGroup` (default 4) is 7");
+    expect(bothStale!.detect).toContain("`bkit.workflows.plan.tasks.maxPerGroup` (default 3) is 7");
+    expect(bothStale!.detect).toContain(
+      "`bkit.workflows.plan.tasks.maxTestsPerTask` (default 9) is 12",
+    );
     expect(bothStale!.action).toContain(taskForm);
     expect(bothStale!.action).toContain(FORM);
     expect(bothStale!.action).toContain('"(default 4)" → "(default 7)"');
@@ -471,7 +481,7 @@ describe("taskCapDefaultsNamed", () => {
   it("pairs each key with the default after it on its line, before the next key", () => {
     expect(
       taskCapDefaultsNamed(
-        "`bkit.workflows.tasks.maxPerGroup` tasks (default 3) and `bkit.workflows.tasks.maxTestsPerGroup` `TEST FIRST` tests\n(default 15) `bkit.workflows.tasks.maxTestsPerTask` per task (default 10)",
+        "`bkit.workflows.plan.tasks.maxPerGroup` tasks (default 3) and `bkit.workflows.plan.tasks.maxTestsPerGroup` `TEST FIRST` tests\n(default 15) `bkit.workflows.plan.tasks.maxTestsPerTask` per task (default 10)",
       ),
     ).toEqual([
       { key: "maxPerGroup", value: 3 },

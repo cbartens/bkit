@@ -128,7 +128,7 @@ const restoreEnvironment = (name: string, value: string | undefined) => {
 /** A `package.json` whose worktree copy list also names a file outside the checkout. */
 const outsideCopy = {
   ...gatePackage,
-  bkit: { workflows: { worktree: { copy: [".env", "../shared/.env"] } } },
+  bkit: { workflows: { worktrees: { copy: [".env", "../shared/.env"] } } },
 };
 
 async function run(cwd: string, argv: string[]) {
@@ -4208,7 +4208,7 @@ describe("bkit workflows close — commit, outbox, comment", () => {
     expect(git(cwd, "status", "--porcelain")).toBe("");
   });
 
-  it("--message never commits the bkit.workflows.worktree.copy entries (.env)", async () => {
+  it("--message never commits the bkit.workflows.worktrees.copy entries (.env)", async () => {
     const cwd = started();
     write(cwd, ".env", "SECRET=1\n");
     write(cwd, "a.txt", "changed\n");
@@ -4217,7 +4217,7 @@ describe("bkit workflows close — commit, outbox, comment", () => {
     expect(git(cwd, "status", "--porcelain")).toBe("?? .env");
   });
 
-  it("--message commits when bkit.workflows.worktree.copy names a path outside the checkout", async () => {
+  it("--message commits when bkit.workflows.worktrees.copy names a path outside the checkout", async () => {
     const cwd = started();
     write(cwd, "package.json", JSON.stringify(outsideCopy));
     git(cwd, "add", "package.json");
@@ -4428,7 +4428,7 @@ describe("bkit workflows handover", () => {
     });
   });
 
-  it("--push never commits the bkit.workflows.worktree.copy entries (.env), gitignored or not", async () => {
+  it("--push never commits the bkit.workflows.worktrees.copy entries (.env), gitignored or not", async () => {
     const { cwd, remote } = withRemote();
     write(cwd, `${REL}/status.jsonl`, jsonl([{ type: "workflow-failed", workflow: "build" }]));
     write(cwd, ".env", "SECRET=1\n");

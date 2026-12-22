@@ -963,7 +963,7 @@ describe("bkit tasks takeover", () => {
     writeIn(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { tasks: { maxTestsPerGroup: 2 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxTestsPerGroup: 2 } } } } }),
     );
     takeover("old case");
     const text = plan()
@@ -1040,7 +1040,7 @@ describe("bkit tasks takeover", () => {
     writeIn(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 1 } } } } }),
     );
     fs.writeFileSync(path.join(cwd, "plan.md"), PLAN);
     fs.writeFileSync(path.join(cwd, STATUS), "");
@@ -1075,11 +1075,13 @@ describe("bkit tasks takeover", () => {
       JSON.stringify({
         bkit: {
           workflows: {
-            tasks: {
-              maxPerGroup: 3,
-              maxTestsPerGroup: 6,
-              maxTestsPerTask: 2,
-              maxTestFilesPerTask: 1,
+            plan: {
+              tasks: {
+                maxPerGroup: 3,
+                maxTestsPerGroup: 6,
+                maxTestsPerTask: 2,
+                maxTestFilesPerTask: 1,
+              },
             },
           },
         },
@@ -1115,11 +1117,13 @@ describe("bkit tasks takeover", () => {
       JSON.stringify({
         bkit: {
           workflows: {
-            tasks: {
-              maxPerGroup: 2,
-              maxTestsPerGroup: 6,
-              maxTestsPerTask: 3,
-              maxTestFilesPerTask: 2,
+            plan: {
+              tasks: {
+                maxPerGroup: 2,
+                maxTestsPerGroup: 6,
+                maxTestsPerTask: 3,
+                maxTestFilesPerTask: 2,
+              },
             },
           },
         },
@@ -1156,7 +1160,7 @@ describe("bkit tasks takeover", () => {
       cwd,
       "package.json",
       JSON.stringify({
-        bkit: { workflows: { tasks: { maxTestsPerGroup: 2 } } },
+        bkit: { workflows: { plan: { tasks: { maxTestsPerGroup: 2 } } } },
       }),
     );
     fs.writeFileSync(path.join(cwd, STATUS), "");
@@ -1605,11 +1609,13 @@ describe("bkit tasks takeover", () => {
       JSON.stringify({
         bkit: {
           workflows: {
-            tasks: {
-              maxPerGroup: 5,
-              maxTestsPerGroup: 30,
-              maxTestsPerTask: 6,
-              maxTestFilesPerTask: 3,
+            plan: {
+              tasks: {
+                maxPerGroup: 5,
+                maxTestsPerGroup: 30,
+                maxTestsPerTask: 6,
+                maxTestFilesPerTask: 3,
+              },
             },
           },
         },
@@ -1764,7 +1770,7 @@ describe("bkit tasks takeover", () => {
     writeIn(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 1 } } } } }),
     );
     expect(takeover("adds a row")).toEqual([3]);
     expect(takeover("counts rows")).toEqual([4]);

@@ -1466,7 +1466,7 @@ function closeEnding(f) {
  * Grade compliance, append the workflow-done row (and, with `recordStep`, the
  * close step's row first), the counter and outcome telemetry rows, and build the
  * report and artifact links; with `outbox`, write them for the close comment; with
- * `message`, commit everything (`git add -A`, minus the `bkit.workflows.worktree.copy` entries) in the tree, or, in an in-place run
+ * `message`, commit everything (`git add -A`, minus the `bkit.workflows.worktrees.copy` entries) in the tree, or, in an in-place run
  * on a shared branch, only the run's own paths.
  */
 export function closeWorkflow(cwd, o, log) {
@@ -2806,7 +2806,7 @@ export const workflowsCommand = {
                 {
                     name: "push",
                     type: "boolean",
-                    help: "feature branch: git add -A (minus bkit.workflows.worktree.copy entries), commit `docs({fid}): {workflow} aborted bkit [skip ci]`, push --mode=abort; dev / main / detached: lands like --flush, the checkout untouched",
+                    help: "feature branch: git add -A (minus bkit.workflows.worktrees.copy entries), commit `docs({fid}): {workflow} aborted bkit [skip ci]`, push --mode=abort; dev / main / detached: lands like --flush, the checkout untouched",
                 },
                 {
                     name: "flush",
@@ -2891,7 +2891,7 @@ export const workflowsCommand = {
                 {
                     name: "message",
                     type: "string",
-                    help: "then git add -A (minus bkit.workflows.worktree.copy entries) and commit with this message in the tree",
+                    help: "then git add -A (minus bkit.workflows.worktrees.copy entries) and commit with this message in the tree",
                 },
                 {
                     name: "label",

@@ -488,12 +488,12 @@ describe("bkit worktrees setup — mint (create)", () => {
     expect(fs.existsSync(path.join(wtOf(f), ".vale/styles/write-good"))).toBe(false);
   });
 
-  it("reads package.json bkit.workflows.worktree: copy list (files and folders) and install off", async () => {
+  it("reads package.json bkit.workflows.worktrees: copy list (files and folders) and install off", async () => {
     const f = fixture();
     fs.writeFileSync(
       path.join(f.repo, "package.json"),
       JSON.stringify({
-        bkit: { workflows: { worktree: { copy: ["config/local", ".env"], install: false } } },
+        bkit: { workflows: { worktrees: { copy: ["config/local", ".env"], install: false } } },
       }),
     );
     fs.mkdirSync(path.join(f.repo, "config/local"), { recursive: true });
@@ -2006,7 +2006,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     const f = await minted();
     fs.writeFileSync(
       path.join(f.repo, "package.json"),
-      JSON.stringify({ bkit: { workflows: { worktree: { copy: ["../shared/.env", ".env"] } } } }),
+      JSON.stringify({ bkit: { workflows: { worktrees: { copy: ["../shared/.env", ".env"] } } } }),
     );
     writeRecordPlan(wtOf(f), "left behind\n");
     advanceDev(f, "b.txt", "new\n");
@@ -2050,7 +2050,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
       fs.writeFileSync(
         path.join(f.repo, "package.json"),
         JSON.stringify({
-          bkit: { workflows: { worktree: { copy: [entry], install: false } } },
+          bkit: { workflows: { worktrees: { copy: [entry], install: false } } },
         }),
       );
       fs.mkdirSync(path.join(f.repo, ".bkit"), { recursive: true });
@@ -2075,7 +2075,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
       fs.writeFileSync(
         path.join(f.repo, "package.json"),
         JSON.stringify({
-          bkit: { workflows: { worktree: { copy: [entry, "app.env"], install: false } } },
+          bkit: { workflows: { worktrees: { copy: [entry, "app.env"], install: false } } },
         }),
       );
       fs.mkdirSync(path.join(f.repo, ".bkit"), { recursive: true });

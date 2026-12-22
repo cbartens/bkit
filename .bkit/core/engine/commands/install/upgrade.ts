@@ -81,6 +81,11 @@ import {
 } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
+import {
+  migrateBkitLayout,
+  migrateGithubProjectKey,
+  migrateLinearTeamKey,
+} from "../../install/modules/core.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import {
   type ModuleContext,
@@ -695,6 +700,16 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   // drift gate. core + unmanaged files (docs/*.md, no manifest entry) always upgrade; the
   // opt-in modules keep their dest-presence gating just below.
   const installedModules = detectInstalledModules(process.cwd());
+
+  // The package.json key moves run before anything below reads `bkit` settings, as in
+  // install: a value read from its new path only would render its default. The core module
+  // runs the same moves again; each is a no-op once applied. A dry run moves nothing.
+  if (!upgradeFlags.dryRun) {
+    const moveWs: WriteSet = { writes: [] };
+    migrateLinearTeamKey(false, moveWs, LOG_PREFIX);
+    migrateGithubProjectKey(false, moveWs, LOG_PREFIX);
+    migrateBkitLayout(false, moveWs, LOG_PREFIX);
+  }
 
   // Resolve the consumer's tracker so upgrade renders tracker-conditional files
   // (opencode.json, the mcp.json files) the same way install does.

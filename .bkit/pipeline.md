@@ -61,7 +61,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
   9. summary             (engine-written from status rows, tracker-facing)
 
 /bkit-plan ───── output: detailed plan ───────────────────────────────────────
-  1. generate plan       (task groups within bkit.workflows.tasks caps, in build order;
+  1. generate plan       (task groups within bkit.workflows.plan.tasks caps, in build order;
                          engine plan-check right after, one fix retry)
   2. fetch context       (tracker: related issues; ledgers: prior deferrals,
                          prior failures, strongest term-overlap first, top 40
@@ -202,7 +202,7 @@ Output: a PR to `dev`. This is the heaviest phase: most of its steps verify rath
 <!-- prettier-ignore -->
 | Subagent | Lens / focus | What it does |
 | --- | --- | --- |
-| `bkit-build-plan-convert` | Plan writer | Runs only when the plan is missing, has no task markers, or is older than an issue comment. Writes `{FID}-plan.md` as groups of task blocks within the `bkit.workflows.tasks` caps, from the build-input file (prompt and issue) and any existing plan, whose other sections it keeps. Where they disagree, the newer text wins. |
+| `bkit-build-plan-convert` | Plan writer | Runs only when the plan is missing, has no task markers, or is older than an issue comment. Writes `{FID}-plan.md` as groups of task blocks within the `bkit.workflows.plan.tasks` caps, from the build-input file (prompt and issue) and any existing plan, whose other sections it keeps. Where they disagree, the newer text wins. |
 | `bkit-build-plan-current` | Plan freshness | Judges whether changes landed since the plan was written leave it executable; findings feed execute. |
 | `bkit-build-install-skills` | Setup | Installs the skills the plan needs for this build. |
 | `bkit-build-plan-tests` | Test writer | Writes one task group's planned tests from its tests brief, touching test files only; the engine then records each one failing. |

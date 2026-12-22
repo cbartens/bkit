@@ -17,7 +17,7 @@ import { parseJson, readJsonFile } from "../../shared/json.js";
 import { compareSemver } from "../../shared/bkit-latest.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { detectDepUpdater } from "../../shared/dep-updater.js";
-import { ASK_POINTS, CONFIG_DEFAULTS, ESCALATE_WORKFLOWS, SEEDED_ESCALATE_DEFAULTS, ciWorkflowPath, limitKey, } from "../../shared/settings.js";
+import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, SEEDED_ESCALATE_DEFAULTS, ciWorkflowPath, limitKey, } from "../../shared/settings.js";
 import { CI_SCRIPT_UNITS } from "../../checks/after/ci-yml.js";
 import { getCoreRoot, getSharedRoot, getBkitDocsRoot, getTemplatesRoot, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
 import { getInstallManifest, BKIT_GATE_SCRIPTS, BKIT_OPTIONAL_GATES, BKIT_PUSH_GATES, BKIT_GATE_CHANGED_SCRIPT, BKIT_LINT_FILE_SCRIPT, BKIT_TEST_FILE_SCRIPT, } from "../manifest.js";
@@ -490,14 +490,35 @@ export function seedCorePackageJsonScripts(ctx) {
     }
     return written;
 }
+const ESCALATE_COMMENT = "escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.";
+/** `ask` with its limit for each of a workflow's ask points, from the defaults. */
+function askBlocks(workflow) {
+    const out = {};
+    for (const point of ASK_POINTS) {
+        const [owner, name] = point.split(".");
+        if (owner !== workflow)
+            continue;
+        const d = CONFIG_DEFAULTS.asks[point];
+        out[name] = { ask: d.ask, [limitKey(point)]: d.max };
+    }
+    return out;
+}
+/** A workflow's `escalate` block, from the defaults. */
+function escalateBlock(workflow) {
+    const { ask, maxEscalate } = SEEDED_ESCALATE_DEFAULTS[workflow];
+    return { escalate: { ask, maxEscalate } };
+}
 /**
- * Every `bkit.*` setting, written on every install and upgrade so consumers see them all;
- * add-if-missing, nested blocks included. A key with a default gets it; a choice not made
- * yet is `""` or `[]`, which every reader treats as unset. `dependencies.updater` is the one
- * choice install makes: `seedBkitDefaults` fills it from the updater config present.
+ * Every `bkit.*` setting in the order the workflows use them, written on every install and
+ * upgrade so consumers see them all; add-if-missing, nested blocks included. A key with a
+ * default gets it; a choice not made yet is `""` or `[]`, which every reader treats as unset.
+ * `dependencies.updater` is the one choice install makes: `seedBkitDefaults` fills it from the
+ * updater config present. A group's `comments` is bkit's own text: it explains every setting of
+ * the group and says what to read, and each upgrade refreshes it.
  */
 export const SEEDED_BKIT_DEFAULTS = {
     tracker: {
+        comments: "Where issues live. default: github, linear, jira or none. github.project: board URL, false = no board sync. linear.team / project: scope for related issues. jira.site / project: site URL and project key. progress / review: state set when a workflow starts / hands over to you. Read .bkit/trackers.md § Set up the tracker.",
         default: "",
         github: {
             project: "",
@@ -517,52 +538,81 @@ export const SEEDED_BKIT_DEFAULTS = {
             review: CONFIG_DEFAULTS.jira.review,
         },
     },
-    cloud: { agent: "" },
-    providers: { opencode: { default: "", installed: [] } },
+    providers: {
+        comments: `Agent hosts and models. autoCompactWindow: tokens before an agent's chat is summarised (${AUTO_COMPACT_WINDOW_MIN}-${AUTO_COMPACT_WINDOW_MAX}), run \`bkit upgrade\` after a change. opencode.default: provider OpenCode agents use. opencode.installed: all OpenCode providers set up. Read .bkit/providers.md § Context compaction, § Provider models.`,
+        autoCompactWindow: CONFIG_DEFAULTS.autoCompactWindow,
+        opencode: { default: "", installed: [] },
+    },
+    workflows: {
+        comments: "Settings per workflow, in run order; ask points and limits are fixed when a run starts. worktrees: the checkout a run works in. Read .bkit/workflows.md § Ask points.",
+        worktrees: {
+            comments: "Separate checkout per run. minFreeGb: free disk (GB) below which cleanup runs before a worktree is made, and hourly instead of daily in the background. copy: paths copied from the main checkout. install: install dependencies. Read .bkit/workflows.md § Worktree Model, .bkit/templates.md § Disk prune.",
+            minFreeGb: CONFIG_DEFAULTS.diskMinFreeGb,
+            copy: [...CONFIG_DEFAULTS.worktreeCopy],
+            install: CONFIG_DEFAULTS.worktreeInstall,
+        },
+        design: {
+            comments: `grill: interview before the design is written; ask: true = ask you, false = use the recommended answers; maxTurns: most interview turns, final approval included. ${ESCALATE_COMMENT}`,
+            ...askBlocks("design"),
+            ...escalateBlock("design"),
+        },
+        plan: {
+            comments: `tasks: plan size caps, also used when build writes or extends a plan; maxPerGroup: tasks per group; maxTestsPerGroup / maxTestsPerTask: new tests per group / task; maxTestFilesPerTask: test files per task. ${ESCALATE_COMMENT} Read .bkit/workflows.md § Test-first.`,
+            tasks: { ...CONFIG_DEFAULTS.tasks },
+            ...askBlocks("plan"),
+            ...escalateBlock("plan"),
+        },
+        build: {
+            comments: `plan: confirm a plan nobody reviewed. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. ${ESCALATE_COMMENT}`,
+            ...askBlocks("build"),
+            publish: { remote: true, local: true },
+            ...escalateBlock("build"),
+        },
+        debug: {
+            comments: `fix: diagnose-and-fix rounds. soak: add logging and retry when the cause stays unknown. For both, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. ${ESCALATE_COMMENT}`,
+            ...askBlocks("debug"),
+            ...escalateBlock("debug"),
+        },
+        ship: {
+            comments: `merge: merging the PR; ask: true = ask you, false = take the recommendation; maxAttempts: refused or failed merges before the run asks or stops. ${ESCALATE_COMMENT}`,
+            ...askBlocks("ship"),
+            ...escalateBlock("ship"),
+        },
+    },
     testing: {
+        comments: "maxLoadPerCore: tests wait while machine load per core is at or above this, 0 = off. minPushPaths: extra paths that need only the light push check. ciSkipPaths: extra docs ship may push without a CI run. ciWorkflow: CI workflow file. ciCapstone: CI job that must pass before a merge. ciRequired: CI jobs that block a merge when skipped. ciGenerated: CI steps whose failure `bkit:generate` fixes. Read .bkit/workflows.md § Tests lock, § Consumer CI contract, .bkit/templates.md § Git hooks.",
+        maxLoadPerCore: CONFIG_DEFAULTS.maxLoadPerCore,
         // What bkit writes (ship's bookkeeping allow-list, the plans tree, docs/audits/**) is always a min push;
         // the seed adds nothing, because a project doc can be a test's input.
         minPushPaths: [...CONFIG_DEFAULTS.minPushPaths],
-        maxLoadPerCore: CONFIG_DEFAULTS.maxLoadPerCore,
-        ciWorkflow: CONFIG_DEFAULTS.ciWorkflow,
-        ciCapstone: CONFIG_DEFAULTS.capstoneJob,
-        ciRequired: [...CONFIG_DEFAULTS.ciRequired],
         // Project docs ship's [skip ci] bookkeeping commit may carry onto the PR untested; a
         // repo names its own (bkit's: CHANGELOG.md, README.md), so the seed is the empty choice.
         ciSkipPaths: [...CONFIG_DEFAULTS.ciSkipPaths],
+        ciWorkflow: CONFIG_DEFAULTS.ciWorkflow,
+        ciCapstone: CONFIG_DEFAULTS.capstoneJob,
+        ciRequired: [...CONFIG_DEFAULTS.ciRequired],
         // CI steps whose failure bkit:generate fixes, beyond the floor bkit's own template
         // steps form (CI_GENERATED_FLOOR); a repo names its own, so the seed is the empty choice.
         ciGenerated: [...CONFIG_DEFAULTS.ciGenerated],
     },
-    workflows: {
-        minFreeGb: CONFIG_DEFAULTS.diskMinFreeGb,
-        worktree: { copy: [...CONFIG_DEFAULTS.worktreeCopy], install: CONFIG_DEFAULTS.worktreeInstall },
-        tasks: { ...CONFIG_DEFAULTS.tasks },
-        ...withBuildPublish(askBlocks()),
+    cloud: {
+        comments: "agent: cloud agent that takes the next phase after CI: claude, opencode, codex, cursor or none. Read .bkit/cloud.md § Routing decision.",
+        agent: "",
     },
-    // bkit-utility-update-roadmap list length; the prompt falls back to 25 too.
-    prompts: { roadmapNext: 25 },
-    dependencies: { updater: "" },
-    advisories: { ignore: [] },
+    dependencies: {
+        comments: "updater: renovate, dependabot or none; must match the config in the repo. Read .bkit/install.md § Optional post-install decisions.",
+        updater: "",
+    },
+    advisories: {
+        comments: "ignore: ids of bkit tips and advisories to silence. Read .bkit/advisories.md.",
+        ignore: [],
+    },
+    prompts: {
+        comments: "roadmapNext: number of next items the roadmap update lists. Read .bkit/prompts.md.",
+        // The prompt falls back to 25 too.
+        roadmapNext: 25,
+    },
 };
-/** `{design: {grill: ..., escalate: ...}, plan: {escalate: ...}, ...}`, from defaults. */
-function askBlocks() {
-    const out = {};
-    for (const point of ASK_POINTS) {
-        const [workflow, name] = point.split(".");
-        const d = CONFIG_DEFAULTS.asks[point];
-        (out[workflow] ??= {})[name] = { ask: d.ask, [limitKey(point)]: d.max };
-    }
-    for (const workflow of ESCALATE_WORKFLOWS) {
-        const d = SEEDED_ESCALATE_DEFAULTS[workflow];
-        (out[workflow] ??= {}).escalate = { ask: d.ask, maxEscalate: d.maxEscalate };
-    }
-    return out;
-}
-/** Merge the `build.publish` choice beside the build ask blocks. */
-function withBuildPublish(blocks) {
-    return { ...blocks, build: { ...blocks.build, publish: { remote: true, local: true } } };
-}
 const plainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 // Copy each `defaults` key missing from `target`, descending into blocks both sides hold.
 // A present key keeps its value, whatever it is. Pushes each added key's dotted path.
@@ -577,9 +627,31 @@ function addMissingKeys(target, defaults, prefix, added) {
         }
     }
 }
+/** Set each group's `comments` to bkit's current text. Returns the groups whose text changed. */
+function refreshComments(target, defaults, prefix) {
+    return Object.entries(defaults).flatMap(([k, v]) => {
+        if (k === "comments" && target[k] !== v) {
+            target[k] = v;
+            return [prefix.slice(0, -1)];
+        }
+        return plainObject(v) && plainObject(target[k])
+            ? refreshComments(target[k], v, `${prefix}${k}.`)
+            : [];
+    });
+}
+/** `target` with the keys of `defaults` first, in their order, then its own keys as they stood. */
+function inSeededOrder(target, defaults) {
+    const known = Object.keys(defaults).filter((k) => Object.hasOwn(target, k));
+    const own = Object.keys(target).filter((k) => !Object.hasOwn(defaults, k));
+    return Object.fromEntries([...known, ...own].map((k) => {
+        const [value, seeded] = [target[k], defaults[k]];
+        return [k, plainObject(value) && plainObject(seeded) ? inSeededOrder(value, seeded) : value];
+    }));
+}
 // Add each SEEDED_BKIT_DEFAULTS key missing from `package.json` `bkit`, creating the block
-// when absent. Runs after the legacy-key migrations, which test `=== undefined`. Returns
-// true when package.json changed.
+// when absent, refresh the `comments` texts and put the known keys in seeded order. Never
+// changes a set value. Runs after the legacy-key migrations, which test `=== undefined`.
+// Returns true when package.json changed.
 export function seedBkitDefaults(dryRun, ws, logPrefix) {
     const pkgPath = "package.json";
     if (!fs.existsSync(pkgPath))
@@ -594,16 +666,25 @@ export function seedBkitDefaults(dryRun, ws, logPrefix) {
     const cfg = (pkg.bkit ?? {});
     const added = [];
     addMissingKeys(cfg, SEEDED_BKIT_DEFAULTS, "bkit.", added);
+    const refreshed = refreshComments(cfg, SEEDED_BKIT_DEFAULTS, "bkit.");
     const updater = fillDepUpdater(cfg);
-    if (added.length === 0 && !updater)
+    const ordered = inSeededOrder(cfg, SEEDED_BKIT_DEFAULTS);
+    const reordered = JSON.stringify(ordered) !== JSON.stringify(cfg);
+    if (added.length === 0 && refreshed.length === 0 && !updater && !reordered)
         return false;
-    pkg.bkit = cfg;
+    pkg.bkit = ordered;
     ws.writes.push({ path: pkgPath, action: "update" });
     if (!dryRun)
         writePackageJsonLike(raw, pkg);
     const dry = dryRun ? "[dry-run] " : "";
     if (added.length > 0) {
         console.log(`${logPrefix} ${dry}core: added ${added.join(", ")} to package.json`);
+    }
+    if (refreshed.length > 0) {
+        console.log(`${logPrefix} ${dry}core: refreshed the comments of ${refreshed.join(", ")} in package.json`);
+    }
+    if (reordered) {
+        console.log(`${logPrefix} ${dry}core: put the bkit settings in package.json in the order the workflows use them`);
     }
     if (updater) {
         console.log(`${logPrefix} ${dry}core: set bkit.dependencies.updater to "${updater}" (its config is present)`);
@@ -1403,8 +1484,9 @@ export function migrateGithubProjectKey(dryRun, ws, logPrefix) {
         console.log(`${logPrefix} ${tag}core: bkit.githubProject named its ${moment} Status option by id; set bkit.tracker.github.${moment} to that option's name (default "${CONFIG_DEFAULTS.github[moment]}")`);
     return true;
 }
-// Migration (up to 5.5.x installs, `docs/migrations.md`): `bkit` settings sat flat; they
-// are grouped into named sections. Each old key moves to its new path; a value already at
+// Migration (up to 6.3.x installs, `docs/migrations.md`): up to 5.5.x `bkit` settings sat
+// flat, and up to 6.3.x the worktree, plan-cap, load and compaction settings sat outside the
+// group that uses them. Each old key moves to its new path; a value already at
 // the new path wins, and two blocks merge key by key. `loopPause: true|false` becomes
 // `ask` on every point under `workflows.<workflow>`, where an `ask` already set wins.
 // Runs after the linearTeam and githubProject moves, which write the flat keys. Returns
@@ -1423,9 +1505,14 @@ export const BKIT_LAYOUT_MOVES = [
     ["shipGateRequiredLanes", "testing.ciRequired"],
     // 6.0.0 installs named the required-lane list `testing.shipGate`.
     ["testing.shipGate", "testing.ciRequired"],
-    ["disk.minFreeGb", "workflows.minFreeGb"],
-    ["worktree", "workflows.worktree"],
-    ["tasks", "workflows.tasks"],
+    ["disk.minFreeGb", "workflows.worktrees.minFreeGb"],
+    ["workflows.minFreeGb", "workflows.worktrees.minFreeGb"],
+    ["worktree", "workflows.worktrees"],
+    ["workflows.worktree", "workflows.worktrees"],
+    ["tasks", "workflows.plan.tasks"],
+    ["workflows.tasks", "workflows.plan.tasks"],
+    ["workflows.maxLoadPerCore", "testing.maxLoadPerCore"],
+    ["autoCompactWindow", "providers.autoCompactWindow"],
     ["roadmapNext", "prompts.roadmapNext"],
     ["depUpdater", "dependencies.updater"],
     ["ignoreAdvisories", "advisories.ignore"],

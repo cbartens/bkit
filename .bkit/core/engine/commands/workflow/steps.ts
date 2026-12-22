@@ -45,7 +45,7 @@ import {
   type RunContext,
 } from "../lib.js";
 import { activeRunStart, nextDecisionNumber, savedPointLimit } from "./counters.js";
-import type { AskPoint } from "../../shared/settings.js";
+import { loadPerCoreLimit, type AskPoint } from "../../shared/settings.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { hostChat, planFiles, runStatusRows } from "./run-facts.js";
 import {
@@ -231,7 +231,7 @@ export const EXIT_OUTSIDE_DOCS = 9;
 export const EXIT_TESTS_TOUCHED = 11;
 /** finish: a saved artifact holds a later attempt than the one finished. */
 export const EXIT_LATER_ATTEMPT = 12;
-/** finish: the step's commit would change `bkit.workflows` in package.json. */
+/** finish: the step's commit would change `bkit.workflows` or `bkit.testing.maxLoadPerCore` in package.json. */
 export const EXIT_WORKFLOWS_CHANGED = 13;
 /** finish (build plan-tests): the tests step's commit changes a file that is not one of the group's planned tests. */
 export const EXIT_SOURCE_TOUCHED = 15;
@@ -785,7 +785,7 @@ export interface StepRow {
   extras?: Record<string, unknown>;
   /** Default: HEAD now, before this step's commit. */
   parentSha?: string;
-  /** auto: `git add -A` minus the `bkit.workflows.worktree.copy` entries + commit `message` (an in-place shared-branch run: its own paths only); none: the row only. */
+  /** auto: `git add -A` minus the `bkit.workflows.worktrees.copy` entries + commit `message` (an in-place shared-branch run: its own paths only); none: the row only. */
   commit: "auto" | "none";
   message?: string;
 }
@@ -1262,10 +1262,14 @@ function laterAttempts(
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** Dotted keys whose values differ between two `bkit.workflows` objects, sorted. */
+/**
+ * Dotted keys whose values differ between two `bkit.workflows` objects, sorted. A group's
+ * `comments` is text no reader uses, so a reworded one is no difference.
+ */
 export function changedKeys(a: unknown, b: unknown, at = ""): string[] {
   if (isRecord(a) && isRecord(b))
     return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+      .filter((k) => k !== "comments")
       .sort()
       .flatMap((k) => changedKeys(a[k], b[k], at === "" ? k : `${at}.${k}`));
   return JSON.stringify(a) === JSON.stringify(b) ? [] : [at === "" ? "bkit.workflows" : at];
@@ -1300,6 +1304,13 @@ function rawWorkflows(top: string, side: "head" | "work"): unknown {
 /** The `bkit.workflows` object of HEAD's or the working tree's package.json; `{}` when unreadable. */
 function readWorkflows(top: string, side: "head" | "work"): unknown {
   return rawWorkflows(top, side) ?? {};
+}
+
+/** The `bkit.testing.maxLoadPerCore` in force on a side: a missing or invalid value is the default. */
+function loadLimit(top: string, side: "head" | "work"): number {
+  const pkg = readPackage(top, side);
+  const bkit = isRecord(pkg) ? pkg.bkit : undefined;
+  return loadPerCoreLimit(isRecord(bkit) ? bkit.testing : undefined);
 }
 
 /**
@@ -2127,7 +2138,8 @@ async function finish(ctx: RunContext): Promise<number> {
     }
   }
 
-  // A run never changes its own limits: the step commit may not carry a bkit.workflows edit.
+  // A run never changes its own limits: the step commit may not carry a bkit.workflows edit,
+  // nor one that changes the load limit its tests wait on (bkit.testing.maxLoadPerCore).
   // With a shared-checkout record the commit carries the run's own paths only, so a
   // package.json that was already dirty when the run started stays out of it: a recorded
   // one the run then changed is refused as foreign by the commit itself.
@@ -2142,6 +2154,13 @@ async function finish(ctx: RunContext): Promise<number> {
         `the step's own edit changes bkit.workflows in package.json (${own.join(", ")}): restore HEAD's values, then finish again (nothing written)`,
       );
       ctx.emit({ pass: false, changed: own });
+      return EXIT_WORKFLOWS_CHANGED;
+    }
+    if (loadLimit(wfTop, "head") !== loadLimit(wfTop, "work")) {
+      ctx.log(
+        "the commit would change bkit.testing.maxLoadPerCore in package.json, the load limit the run's tests wait on: restore HEAD's value, then finish again (nothing written)",
+      );
+      ctx.emit({ pass: false, changed: ["testing.maxLoadPerCore"] });
       return EXIT_WORKFLOWS_CHANGED;
     }
     const generated = changedKeys(wfBefore, wfAfter);
@@ -2838,7 +2857,8 @@ export const stepsCommand: CommandSpec = {
         source:
           "files the tests step's commit would change that are not the group's TEST FIRST files, or add although a CREATE line names them (exit 15 only)",
         later: "artifacts of a later attempt this run saved (exit 12 only)",
-        changed: "bkit.workflows keys the commit would change, dotted (exit 13 only)",
+        changed:
+          "bkit.workflows keys the commit would change, dotted, or `testing.maxLoadPerCore` (exit 13 only)",
       },
       textOmit: ["row", { key: "checks", when: (_checks, out) => out.pass === true }],
       exitCodes: {
@@ -2863,7 +2883,7 @@ export const stepsCommand: CommandSpec = {
         [EXIT_LATER_ATTEMPT]:
           "this run saved an artifact of a later attempt (`later`) than the one finished (nothing written)",
         [EXIT_WORKFLOWS_CHANGED]:
-          "the commit would change bkit.workflows in package.json: the step's own edit, or a change `bkit:generate` made (`changed` names the keys); in bkit's own repository a generated change that only adds keys (a working difference `bkit:generate` reproduces from HEAD's values counts as generated) rides the commit instead and is listed in `generatedWorkflows` (nothing written)",
+          "the commit would change bkit.workflows in package.json: the step's own edit, or a change `bkit:generate` made (`changed` names the keys); in bkit's own repository a generated change that only adds keys (a working difference `bkit:generate` reproduces from HEAD's values counts as generated) rides the commit instead and is listed in `generatedWorkflows`; a changed `comments` text never counts. Or the commit would change the load limit bkit.testing.maxLoadPerCore (nothing written)",
         [EXIT_SOURCE_TOUCHED]:
           "build plan-tests: the tests step changed a file no TEST FIRST line of the group's open tasks names, or added one a CREATE line of the plan names (`source`) (nothing written)",
       },

@@ -3215,10 +3215,10 @@ describe("shipped task examples", () => {
     for (const field of PLAN_FIELDS) expect(description).toContain(`**${field}**`);
     const { maxPerGroup, maxTestsPerGroup } = CONFIG_DEFAULTS.tasks;
     expect(description).toContain(
-      `\`bkit.workflows.tasks.maxPerGroup\` tasks (default ${maxPerGroup})`,
+      `\`bkit.workflows.plan.tasks.maxPerGroup\` tasks (default ${maxPerGroup})`,
     );
     expect(description).toContain(
-      `\`bkit.workflows.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default ${maxTestsPerGroup})`,
+      `\`bkit.workflows.plan.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default ${maxTestsPerGroup})`,
     );
   });
 
@@ -3256,10 +3256,12 @@ describe("shipped task examples", () => {
 
   it("this repo's task form shows the caps this repo's package.json sets", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf-8")) as {
-      bkit: { workflows: { tasks: Record<string, number> } };
+      bkit: { workflows: { plan: { tasks: Record<string, number> } } };
     };
     const named = capsNamed(path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-task.yml"));
-    expect(named).toEqual(named.map(({ key }) => ({ key, value: pkg.bkit.workflows.tasks[key] })));
+    expect(named).toEqual(
+      named.map(({ key }) => ({ key, value: pkg.bkit.workflows.plan.tasks[key] })),
+    );
   });
 });
 
@@ -3436,7 +3438,7 @@ describe("bkit tests plan-check", () => {
         .filter(
           (v) =>
             !v.context.includes(
-              "Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.",
+              "Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.",
             ),
         )
         .map((v) => v.at),
@@ -3458,7 +3460,7 @@ describe("bkit tests plan-check", () => {
   it("plan-check refuses DEPENDS ON a later group", async () => {
     fs.writeFileSync(
       path.join(cwd, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 1 } } } } }),
     );
     write(
       "plan.md",
@@ -3969,7 +3971,7 @@ describe("bkit tests plan-check", () => {
   it("plan-check report lists groups, not a verdict", async () => {
     fs.writeFileSync(
       path.join(cwd, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 2 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 2 } } } } }),
     );
     write("plan.md", groupBlock(1, okTask(1), okTask(2)), groupBlock(2, okTask(3)));
     const r = await check();
@@ -3990,7 +3992,7 @@ describe("bkit tests plan-check", () => {
     expect(report()).toContain("TASK 2 names 4 test files, over the cap of 3");
   });
 
-  it("plan-check follows bkit.workflows.tasks", async () => {
+  it("plan-check follows bkit.workflows.plan.tasks", async () => {
     const tasks = {
       maxPerGroup: 4,
       maxTestsPerGroup: 20,
@@ -3999,7 +4001,7 @@ describe("bkit tests plan-check", () => {
     };
     fs.writeFileSync(
       path.join(cwd, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks } } } }),
     );
     // Each raised value is accepted: 4 tasks and 20 tests in a group, 12 tests and 4 files in a task.
     write(

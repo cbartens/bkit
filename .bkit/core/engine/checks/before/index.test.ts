@@ -113,13 +113,13 @@ describe("runPreflight", () => {
   it("reports advisory bkit-tasks-form-stale when the change form shows another cap", () => {
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 5 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 5 } } } } }),
       "utf-8",
     );
     fs.mkdirSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE"), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-change.yml"),
-      "description: up to `bkit.workflows.tasks.maxPerGroup` tasks (default 3)\n",
+      "description: up to `bkit.workflows.plan.tasks.maxPerGroup` tasks (default 3)\n",
       "utf-8",
     );
     const { advisories } = runPreflight(makeModules("core"), tmpDir);
@@ -129,20 +129,20 @@ describe("runPreflight", () => {
   it("reports the renamed Task form cap advisory through normal preflight", () => {
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 6 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 6 } } } } }),
       "utf-8",
     );
     fs.mkdirSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE"), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-task.yml"),
-      "description: up to `bkit.workflows.tasks.maxPerGroup` tasks (default 5)\n",
+      "description: up to `bkit.workflows.plan.tasks.maxPerGroup` tasks (default 5)\n",
       "utf-8",
     );
     const { advisories } = runPreflight(makeModules("core"), tmpDir);
     const stale = advisories.filter((f) => f.id === "bkit-tasks-form-stale");
     expect(stale).toHaveLength(1);
     expect(stale[0]!.detect).toContain(".github/ISSUE_TEMPLATE/bkit-task.yml");
-    expect(stale[0]!.detect).toContain("`bkit.workflows.tasks.maxPerGroup` (default 5) is 6");
+    expect(stale[0]!.detect).toContain("`bkit.workflows.plan.tasks.maxPerGroup` (default 5) is 6");
   });
 
   it("collects build publish advisories into advisories", () => {
@@ -162,7 +162,7 @@ describe("runPreflight", () => {
   it("runPreflight collects bkit-auto-compact-window-invalid into advisories", () => {
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
-      JSON.stringify({ bkit: { autoCompactWindow: 50_000 } }),
+      JSON.stringify({ bkit: { providers: { autoCompactWindow: 50_000 } } }),
       "utf-8",
     );
     const { advisories } = runPreflight(makeModules("core"), tmpDir);

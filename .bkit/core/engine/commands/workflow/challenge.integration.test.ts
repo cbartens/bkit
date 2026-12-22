@@ -41,7 +41,7 @@ function repo() {
   write(
     cwd,
     "package.json",
-    JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 3 } } } }),
+    JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 3 } } } } }),
   );
   write(cwd, "src/a.ts", "export const guard = 1;\n");
   write(

@@ -1263,7 +1263,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         jira: { site: "", project: "", progress: "In Progress", review: "In Review" },
       },
       cloud: { agent: "" },
-      providers: { opencode: { default: "", installed: [] } },
+      providers: { autoCompactWindow: 400000, opencode: { default: "", installed: [] } },
       testing: {
         ciWorkflow: "bkit-ci.yml",
         ciCapstone: "bkit-tests-check",
@@ -1273,13 +1273,14 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         ciGenerated: [],
       },
       workflows: {
-        minFreeGb: 40,
-        worktree: { copy: [".env", ".env.local"], install: true },
-        tasks: {
-          maxPerGroup: 5,
-          maxTestsPerGroup: 25,
-          maxTestsPerTask: 10,
-          maxTestFilesPerTask: 3,
+        worktrees: { minFreeGb: 40, copy: [".env", ".env.local"], install: true },
+        plan: {
+          tasks: {
+            maxPerGroup: 5,
+            maxTestsPerGroup: 25,
+            maxTestsPerTask: 10,
+            maxTestFilesPerTask: 3,
+          },
         },
         design: { grill: { ask: true, maxTurns: 6 } },
         build: {
@@ -1300,7 +1301,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
   it("seedBkitDefaults (via seedCorePackageJsonScripts) writes defaults where a key has one and an empty value only for a choice not made", () => {
     expect(SEEDED_BKIT_DEFAULTS).toMatchObject({
       testing: { maxLoadPerCore: 1 },
-      workflows: { minFreeGb: 40 },
+      workflows: { worktrees: { minFreeGb: 40 } },
     });
     seed({});
     run();
@@ -1308,6 +1309,111 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({ bkit: { testing: { maxLoadPerCore: 3 } } });
     run();
     expect(JSON.parse(read()).bkit.testing.maxLoadPerCore).toBe(3);
+  });
+
+  /** Every group of the seeded settings that carries a comment, with its dotted path. */
+  const groups = (
+    block: Record<string, unknown> = SEEDED_BKIT_DEFAULTS,
+    at = "",
+  ): { path: string; block: Record<string, unknown> }[] =>
+    Object.entries(block).flatMap(([k, v]) => {
+      if (v === null || typeof v !== "object" || Array.isArray(v)) return [];
+      const child = v as Record<string, unknown>;
+      return "comments" in child
+        ? [{ path: `${at}${k}`, block: child }, ...groups(child, `${at}${k}.`)]
+        : [];
+    });
+
+  /** Settings of one group, without its nested groups' own. */
+  const settings = (block: Record<string, unknown>): string[] =>
+    Object.entries(block).flatMap(([k, v]) => {
+      if (k === "comments") return [];
+      if (v === null || typeof v !== "object" || Array.isArray(v)) return [k];
+      return "comments" in v ? [] : [k, ...settings(v as Record<string, unknown>)];
+    });
+
+  it("seeds one text comment per group that names every setting in it", () => {
+    expect(groups().map((g) => g.path)).toEqual([
+      "tracker",
+      "providers",
+      "workflows",
+      "workflows.worktrees",
+      "workflows.design",
+      "workflows.plan",
+      "workflows.build",
+      "workflows.debug",
+      "workflows.ship",
+      "testing",
+      "cloud",
+      "dependencies",
+      "advisories",
+      "prompts",
+    ]);
+    for (const { path: at, block } of groups()) {
+      expect(typeof block.comments, at).toBe("string");
+      for (const key of settings(block))
+        expect(block.comments, `${at}: ${key}`).toMatch(new RegExp(`\\b${key}\\b`));
+    }
+  });
+
+  /** Doc references in the seeded comments, each with whether its heading exists. */
+  const docRefs = (): { at: string; ref: string; found: boolean }[] => {
+    const docs = path.resolve(import.meta.dirname, "..", "..", "..", ".bkit");
+    return groups().flatMap(({ path: at, block }) => {
+      const read = /Read (.+)\.$/.exec(String(block.comments))?.[1];
+      // `bkit install` and `bkit check` generate the advisories file, so it has no source to read.
+      if (read === undefined || read === ".bkit/advisories.md") return [];
+      let doc = "";
+      return read.split(", ").map((ref) => {
+        const [, file, heading] = /^(?:\.bkit\/(\S+\.md))?(?: ?§ (.+))?$/.exec(ref) ?? [];
+        if (file !== undefined) doc = fs.readFileSync(path.join(docs, file), "utf-8");
+        const line = heading === undefined ? /./ : new RegExp(`^#+ ${heading}(?: [—(].*)?$`, "m");
+        return { at, ref, found: line.test(doc) };
+      });
+    });
+  };
+
+  it("points each comment only at doc headings that exist", () => {
+    const refs = docRefs();
+    expect(refs.length).toBeGreaterThan(8);
+    expect(refs.filter((r) => !r.found)).toEqual([]);
+  });
+
+  it("upgrade refreshes a stale comment, orders the known keys and keeps values and own keys", () => {
+    seed({
+      bkit: {
+        mine: { b: 1, a: 2 },
+        prompts: { roadmapNext: 7 },
+        workflows: {
+          ship: { merge: { maxAttempts: 4, ask: true } },
+          own: true,
+          design: { comments: "old text" },
+        },
+        tracker: { default: "github" },
+      },
+    });
+    expect(touched(run())).toBe(true);
+    const bkit = JSON.parse(read()).bkit;
+    const seeded = SEEDED_BKIT_DEFAULTS as Record<string, Record<string, unknown>>;
+    expect(Object.keys(bkit)).toEqual([...Object.keys(seeded), "mine"]);
+    expect(Object.keys(bkit.workflows)).toEqual([...Object.keys(seeded.workflows!), "own"]);
+    expect(bkit.workflows.design.comments).toBe(
+      (seeded.workflows!.design as Record<string, unknown>).comments,
+    );
+    expect(JSON.stringify(bkit.workflows.ship.merge)).toBe('{"ask":true,"maxAttempts":4}');
+    expect(bkit.prompts.roadmapNext).toBe(7);
+    expect(JSON.stringify(bkit.mine)).toBe('{"b":1,"a":2}');
+    expect(touched(run())).toBe(false);
+  });
+
+  it("under dry-run records an order-only change and leaves the file", () => {
+    const { tracker, ...rest } = SEEDED_BKIT_DEFAULTS;
+    seed({ bkit: { ...rest, tracker } });
+    const before = read();
+    expect(touched(run(true))).toBe(true);
+    expect(read()).toBe(before);
+    expect(touched(run())).toBe(true);
+    expect(JSON.stringify(JSON.parse(read()).bkit)).toBe(JSON.stringify(SEEDED_BKIT_DEFAULTS));
   });
 
   it("reads back as the same config as an empty bkit block", () => {
@@ -1322,7 +1428,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       bkit: {
         tracker: { default: "github", github: { project: false } },
         testing: { minPushPaths: ["notes/**"] },
-        workflows: { worktree: { copy: [] }, build: { verify: { ask: "yes" } } },
+        workflows: { worktrees: { copy: [] }, build: { verify: { ask: "yes" } } },
       },
     });
     run();
@@ -1334,7 +1440,12 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       review: "In review",
     });
     expect(bkit.testing.minPushPaths).toEqual(["notes/**"]);
-    expect(bkit.workflows.worktree).toEqual({ copy: [], install: true });
+    expect(bkit.workflows.worktrees).toEqual({
+      comments: expect.any(String),
+      minFreeGb: 40,
+      copy: [],
+      install: true,
+    });
     expect(bkit.workflows.build.verify).toEqual({ ask: "yes", maxAttempts: 2 });
     const before = read();
     expect(touched(run())).toBe(false);
@@ -1344,15 +1455,15 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
   it("install writes tasks when missing and keeps a set value", () => {
     seed({ bkit: { cloud: { agent: "" } } });
     run();
-    expect(JSON.parse(read()).bkit.workflows.tasks).toEqual({
+    expect(JSON.parse(read()).bkit.workflows.plan.tasks).toEqual({
       maxPerGroup: 5,
       maxTestsPerGroup: 25,
       maxTestsPerTask: 10,
       maxTestFilesPerTask: 3,
     });
-    seed({ bkit: { workflows: { tasks: { maxPerGroup: 5, maxTestsPerTask: 0 } } } });
+    seed({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 5, maxTestsPerTask: 0 } } } } });
     run();
-    expect(JSON.parse(read()).bkit.workflows.tasks).toEqual({
+    expect(JSON.parse(read()).bkit.workflows.plan.tasks).toEqual({
       maxPerGroup: 5,
       maxTestsPerTask: 0,
       maxTestsPerGroup: 25,
@@ -1376,6 +1487,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({});
     run();
     expect(JSON.parse(read()).bkit.workflows.build).toEqual({
+      comments: expect.any(String),
       plan: { ask: true, maxAttempts: 1 },
       verify: { ask: false, maxAttempts: 2 },
       challenge: { ask: false, maxAttempts: 2 },
@@ -1391,8 +1503,13 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     run();
     const workflows = JSON.parse(read()).bkit.workflows;
     const esc = { ask: true, maxEscalate: 2 };
-    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 }, escalate: esc });
-    expect(workflows.plan).toEqual({ escalate: esc });
+    const comments = expect.any(String);
+    expect(workflows.design).toEqual({
+      comments,
+      grill: { ask: true, maxTurns: 6 },
+      escalate: esc,
+    });
+    expect(workflows.plan).toEqual({ comments, tasks: expect.any(Object), escalate: esc });
     const off = { ask: false, maxAttempts: 2 };
     expect(workflows.build).toMatchObject({
       verify: off,
@@ -1401,8 +1518,8 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       tests: off,
       escalate: esc,
     });
-    expect(workflows.debug).toEqual({ fix: off, soak: off, escalate: esc });
-    expect(workflows.ship).toEqual({ merge: off, escalate: esc });
+    expect(workflows.debug).toEqual({ comments, fix: off, soak: off, escalate: esc });
+    expect(workflows.ship).toEqual({ comments, merge: off, escalate: esc });
   });
 
   it("upgrade keeps an existing consumer ask true on non-grill points", () => {
@@ -1425,9 +1542,9 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       tests: off,
       escalate: esc,
     });
-    expect(workflows.debug).toEqual({ fix: off, soak: off, escalate: esc });
-    expect(workflows.ship).toEqual({ merge: { ask: true, maxAttempts: 2 }, escalate: esc });
-    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 }, escalate: esc });
+    expect(workflows.debug).toMatchObject({ fix: off, soak: off, escalate: esc });
+    expect(workflows.ship).toMatchObject({ merge: { ask: true, maxAttempts: 2 }, escalate: esc });
+    expect(workflows.design).toMatchObject({ grill: { ask: true, maxTurns: 6 }, escalate: esc });
   });
 
   it("install seeds a build.holistic block and keeps an existing one", () => {
@@ -1446,7 +1563,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
   });
 
   it("seeds publish when the bkit block has no build", () => {
-    seed({ bkit: { workflows: { minFreeGb: 10 } } });
+    seed({ bkit: { workflows: { worktrees: { minFreeGb: 10 } } } });
     run();
     const build = JSON.parse(read()).bkit.workflows.build;
     expect(build.publish).toEqual({ remote: true, local: true });
@@ -1684,7 +1801,10 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
         ciWorkflow: "ci.yml",
         ciRequired: ["e2e"],
       },
-      workflows: { minFreeGb: 20, worktree: { install: false }, tasks: { maxPerGroup: 4 } },
+      workflows: {
+        worktrees: { minFreeGb: 20, install: false },
+        plan: { tasks: { maxPerGroup: 4 } },
+      },
       prompts: { roadmapNext: 10 },
       dependencies: { updater: "none" },
       advisories: { ignore: ["x"] },
@@ -1699,6 +1819,30 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     seed({ testing: { shipGate: ["e2e"], ciRequired: [] } });
     expect(touched(run())).toBe(true);
     expect(bkitKey().testing).toEqual({ ciRequired: [] });
+  });
+
+  it("moves the 6.3.x keys to their new groups and keeps every value", () => {
+    seed({
+      autoCompactWindow: 250000,
+      providers: { opencode: { default: "openrouter" } },
+      workflows: {
+        minFreeGb: 20,
+        maxLoadPerCore: 3,
+        worktree: { copy: ["apps/web/.env.local"], install: false },
+        tasks: { maxPerGroup: 4 },
+        plan: { escalate: { ask: false, maxEscalate: 0 } },
+      },
+    });
+    expect(touched(run())).toBe(true);
+    expect(bkitKey()).toEqual({
+      providers: { autoCompactWindow: 250000, opencode: { default: "openrouter" } },
+      workflows: {
+        worktrees: { minFreeGb: 20, copy: ["apps/web/.env.local"], install: false },
+        plan: { tasks: { maxPerGroup: 4 }, escalate: { ask: false, maxEscalate: 0 } },
+      },
+      testing: { maxLoadPerCore: 3 },
+    });
+    expect(touched(run())).toBe(false);
   });
 
   it("a value already at the new path wins; two blocks merge key by key", () => {
@@ -1746,7 +1890,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
   });
 
   it("leaves a config already in the new layout alone", () => {
-    seed({ tracker: { default: "github" }, workflows: { minFreeGb: 40 } });
+    seed({ tracker: { default: "github" }, workflows: { worktrees: { minFreeGb: 40 } } });
     const before = read();
     expect(touched(run())).toBe(false);
     expect(read()).toBe(before);
@@ -1764,8 +1908,9 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     dispatchModules(new Set(["core"]), makeCtx({}));
     const bkit = bkitKey() as Record<string, Record<string, unknown>>;
     expect(bkit.tracker!.default).toBe("github");
-    expect(bkit.workflows!.minFreeGb).toBe(12);
+    expect(bkit.workflows!.worktrees).toMatchObject({ minFreeGb: 12 });
     expect(bkit.workflows!.ship).toEqual({
+      comments: expect.any(String),
       merge: { ask: false, maxAttempts: 2 },
       escalate: { ask: true, maxEscalate: 2 },
     });

@@ -398,14 +398,14 @@ export function rebaseNoteFile(wt) {
 }
 /**
  * bkit's own worktree copy entry, excluded from every bkit commit beside
- * `bkit.workflows.worktree.copy`: it holds the sign-in tokens, and a consumer whose
+ * `bkit.workflows.worktrees.copy`: it holds the sign-in tokens, and a consumer whose
  * `.gitignore` lost bkit's `.bkit/.env` line would otherwise commit a link to them.
  */
 export const BKIT_OWN_COPY = [".bkit/.env"];
 /** A normalized copy entry inside the checkout: neither absolute nor climbing out with `..`. */
 const insideCheckout = (rel) => !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`);
 /**
- * Every `bkit.workflows.worktree.copy` entry setup may have copied into `tree`: the
+ * Every `bkit.workflows.worktrees.copy` entry setup may have copied into `tree`: the
  * tree's own `package.json` list and the main checkout's, which setup copies by and
  * which an uncommitted edit or the feature branch can make differ.
  */
@@ -1744,7 +1744,7 @@ export const worktreesCommand = {
                 [EXIT_REBASE_NOT_STARTED]: "resume rebase could not start, even after committing what an earlier run left (e.g. a commit hook refused that commit)",
                 [EXIT_NOT_A_WORKTREE]: ".worktrees/{fid} exists but is not a registered git worktree",
                 [EXIT_SHARED_BUSY]: "in place on dev: another feature's run holds this checkout (its shared-checkout record has a live workflow lock); nothing written",
-                [EXIT_DISK_FULL]: "free disk under bkit.workflows.minFreeGb even after your max cleanup steps (`bkit disk prune`); nothing created",
+                [EXIT_DISK_FULL]: "free disk under bkit.workflows.worktrees.minFreeGb even after your max cleanup steps (`bkit disk prune`); nothing created",
             },
             run: async (ctx) => {
                 const f = ctx.flags;

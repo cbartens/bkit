@@ -36,7 +36,7 @@ beforeEach(() => {
   // The group arithmetic below assumes a cap of 3 tasks, so the cap is pinned here and does not move with the defaults.
   fs.writeFileSync(
     path.join(cwd, "package.json"),
-    JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 3 } } } }),
+    JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 3 } } } } }),
   );
 });
 afterEach(() => fs.rmSync(cwd, { recursive: true, force: true }));
@@ -918,7 +918,10 @@ describe("bkit challenge merge", () => {
   });
 
   it("challenge merge splits groups at the configured maxPerGroup", async () => {
-    write("package.json", JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 4 } } } }));
+    write(
+      "package.json",
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 4 } } } } }),
+    );
     write(PLAN, plan(11));
     write(
       R1,
@@ -2330,7 +2333,10 @@ describe("bkit challenge merge — shared findings integration", () => {
 
   it("challenge merge proceeds to build over-budget unsettled findings once maxPerGroup checks are spent", async () => {
     write(PLAN, plan(2));
-    write("package.json", JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }));
+    write(
+      "package.json",
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 1 } } } } }),
+    );
     write(
       R1,
       richReport(

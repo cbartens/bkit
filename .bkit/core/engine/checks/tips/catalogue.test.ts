@@ -576,8 +576,8 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("claude-connectors").fires(cwd)).toBe(false);
   });
 
-  it("compaction-window resolve uses configured bkit.autoCompactWindow in ask, steps and caution", () => {
-    write("package.json", JSON.stringify({ bkit: { autoCompactWindow: 250000 } }));
+  it("compaction-window resolve uses configured bkit.providers.autoCompactWindow in ask, steps and caution", () => {
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
     fs.mkdirSync(path.join(cwd, ".codex", "agents"), { recursive: true });
     write(".agents/plugins/bkit/plugin.json", "{}");
     vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "");
@@ -599,7 +599,7 @@ describe("SETUP_TIPS — detection", () => {
   it("compaction-window fires on Antigravity install unless AGY_CLI_AUTO_COMPACT_OVERRIDE is set", () => {
     fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
     write(".agents/plugins/bkit/plugin.json", "{}");
-    write("package.json", JSON.stringify({ bkit: { autoCompactWindow: 250000 } }));
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
 
     // Unset → fires
     delete process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
@@ -626,7 +626,7 @@ describe("SETUP_TIPS — detection", () => {
   it("compaction-window fires on an Antigravity override that differs from the setting and names both values", () => {
     fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
     write(".agents/plugins/bkit/plugin.json", "{}");
-    write("package.json", JSON.stringify({ bkit: { autoCompactWindow: 250000 } }));
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
 
     vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "300000");
     expect(tip("compaction-window").fires(cwd)).toBe(true);
@@ -635,7 +635,7 @@ describe("SETUP_TIPS — detection", () => {
       "Change `AGY_CLI_AUTO_COMPACT_OVERRIDE` in your shell profile from 300000 to 250000",
     );
     expect(resolved.steps).toContain(
-      "Antigravity CLI: export `AGY_CLI_AUTO_COMPACT_OVERRIDE=250000` (currently 300000; differs from `bkit.autoCompactWindow`: 250000).",
+      "Antigravity CLI: export `AGY_CLI_AUTO_COMPACT_OVERRIDE=250000` (currently 300000; differs from `bkit.providers.autoCompactWindow`: 250000).",
     );
 
     vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "not-a-number");
@@ -647,7 +647,7 @@ describe("SETUP_TIPS — detection", () => {
   });
 
   it("compaction-window fires on Claude or Codex value mismatch and names both values", () => {
-    write("package.json", JSON.stringify({ bkit: { autoCompactWindow: 250000 } }));
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
     write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));
     expect(tip("compaction-window").fires(cwd)).toBe(true);
     const claudeMismatch = tip("compaction-window").resolve!(cwd);
@@ -681,7 +681,10 @@ describe("SETUP_TIPS — detection", () => {
     write(
       "package.json",
       JSON.stringify({
-        bkit: { autoCompactWindow: 250000, advisories: { ignore: ["compaction-window"] } },
+        bkit: {
+          providers: { autoCompactWindow: 250000 },
+          advisories: { ignore: ["compaction-window"] },
+        },
       }),
     );
     write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));

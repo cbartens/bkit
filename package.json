@@ -132,6 +132,7 @@
   },
   "bkit": {
     "tracker": {
+      "comments": "Where issues live. default: github, linear, jira or none. github.project: board URL, false = no board sync. linear.team / project: scope for related issues. jira.site / project: site URL and project key. progress / review: state set when a workflow starts / hands over to you. Read .bkit/trackers.md § Set up the tracker.",
       "default": "github",
       "github": {
         "project": "https://github.com/users/cbartens/projects/1",
@@ -151,11 +152,9 @@
         "review": "In Review"
       }
     },
-    "cloud": {
-      "agent": "claude"
-    },
-    "autoCompactWindow": 400000,
     "providers": {
+      "comments": "Agent hosts and models. autoCompactWindow: tokens before an agent's chat is summarised (100000-1000000), run `bkit upgrade` after a change. opencode.default: provider OpenCode agents use. opencode.installed: all OpenCode providers set up. Read .bkit/providers.md § Context compaction, § Provider models.",
+      "autoCompactWindow": 400000,
       "opencode": {
         "default": "openrouter",
         "installed": [
@@ -164,38 +163,19 @@
         ]
       }
     },
-    "testing": {
-      "minPushPaths": [
-        "docs/**"
-      ],
-      "maxLoadPerCore": 3,
-      "ciWorkflow": "bkit-ci.yml",
-      "ciCapstone": "bkit-tests-check",
-      "ciRequired": [],
-      "ciSkipPaths": [
-        "CHANGELOG.md",
-        "README.md"
-      ],
-      "ciGenerated": [
-        "bkit-tests-static/Assert Dist Freshness"
-      ]
-    },
     "workflows": {
-      "minFreeGb": 40,
-      "worktree": {
+      "comments": "Settings per workflow, in run order; ask points and limits are fixed when a run starts. worktrees: the checkout a run works in. Read .bkit/workflows.md § Ask points.",
+      "worktrees": {
+        "comments": "Separate checkout per run. minFreeGb: free disk (GB) below which cleanup runs before a worktree is made, and hourly instead of daily in the background. copy: paths copied from the main checkout. install: install dependencies. Read .bkit/workflows.md § Worktree Model, .bkit/templates.md § Disk prune.",
+        "minFreeGb": 40,
         "copy": [
           ".env",
           ".env.local"
         ],
         "install": true
       },
-      "tasks": {
-        "maxPerGroup": 5,
-        "maxTestsPerGroup": 25,
-        "maxTestsPerTask": 10,
-        "maxTestFilesPerTask": 3
-      },
       "design": {
+        "comments": "grill: interview before the design is written; ask: true = ask you, false = use the recommended answers; maxTurns: most interview turns, final approval included. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "grill": {
           "ask": true,
           "maxTurns": 6
@@ -205,7 +185,25 @@
           "maxEscalate": 2
         }
       },
+      "plan": {
+        "comments": "tasks: plan size caps, also used when build writes or extends a plan; maxPerGroup: tasks per group; maxTestsPerGroup / maxTestsPerTask: new tests per group / task; maxTestFilesPerTask: test files per task. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run. Read .bkit/workflows.md § Test-first.",
+        "tasks": {
+          "maxPerGroup": 5,
+          "maxTestsPerGroup": 25,
+          "maxTestsPerTask": 10,
+          "maxTestFilesPerTask": 3
+        },
+        "escalate": {
+          "ask": true,
+          "maxEscalate": 2
+        }
+      },
       "build": {
+        "comments": "plan: confirm a plan nobody reviewed. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
+        "plan": {
+          "ask": true,
+          "maxAttempts": 1
+        },
         "verify": {
           "ask": false,
           "maxAttempts": 2
@@ -226,16 +224,13 @@
           "remote": true,
           "local": false
         },
-        "plan": {
-          "ask": true,
-          "maxAttempts": 1
-        },
         "escalate": {
           "ask": true,
           "maxEscalate": 2
         }
       },
       "debug": {
+        "comments": "fix: diagnose-and-fix rounds. soak: add logging and retry when the cause stays unknown. For both, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "fix": {
           "ask": false,
           "maxAttempts": 2
@@ -250,6 +245,7 @@
         }
       },
       "ship": {
+        "comments": "merge: merging the PR; ask: true = ask you, false = take the recommendation; maxAttempts: refused or failed merges before the run asks or stops. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "merge": {
           "ask": false,
           "maxAttempts": 2
@@ -258,22 +254,40 @@
           "ask": true,
           "maxEscalate": 2
         }
-      },
-      "plan": {
-        "escalate": {
-          "ask": true,
-          "maxEscalate": 2
-        }
       }
     },
-    "prompts": {
-      "roadmapNext": 25
+    "testing": {
+      "comments": "maxLoadPerCore: tests wait while machine load per core is at or above this, 0 = off. minPushPaths: extra paths that need only the light push check. ciSkipPaths: extra docs ship may push without a CI run. ciWorkflow: CI workflow file. ciCapstone: CI job that must pass before a merge. ciRequired: CI jobs that block a merge when skipped. ciGenerated: CI steps whose failure `bkit:generate` fixes. Read .bkit/workflows.md § Tests lock, § Consumer CI contract, .bkit/templates.md § Git hooks.",
+      "maxLoadPerCore": 3,
+      "minPushPaths": [
+        "docs/**"
+      ],
+      "ciSkipPaths": [
+        "CHANGELOG.md",
+        "README.md"
+      ],
+      "ciWorkflow": "bkit-ci.yml",
+      "ciCapstone": "bkit-tests-check",
+      "ciRequired": [],
+      "ciGenerated": [
+        "bkit-tests-static/Assert Dist Freshness"
+      ]
+    },
+    "cloud": {
+      "comments": "agent: cloud agent that takes the next phase after CI: claude, opencode, codex, cursor or none. Read .bkit/cloud.md § Routing decision.",
+      "agent": "claude"
     },
     "dependencies": {
+      "comments": "updater: renovate, dependabot or none; must match the config in the repo. Read .bkit/install.md § Optional post-install decisions.",
       "updater": "renovate"
     },
     "advisories": {
+      "comments": "ignore: ids of bkit tips and advisories to silence. Read .bkit/advisories.md.",
       "ignore": []
+    },
+    "prompts": {
+      "comments": "roadmapNext: number of next items the roadmap update lists. Read .bkit/prompts.md.",
+      "roadmapNext": 25
     }
   },
   "dependencies": {

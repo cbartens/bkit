@@ -128,7 +128,7 @@ Shared findings engine (`commands/workflow/review.ts`, `commands/workflow/review
 
 Drift-check stderr (`bkit check`). Canonical grep patterns:
 
-- `[bkit-check] bkit.autoCompactWindow changed to {value}: run bkit upgrade` — emitted when every non-version drifting file is an existing `.claude/agents/bkit-*.md` mirror differing solely on its `autoCompactWindow:` frontmatter line, with no independent `.bkit/version`, marker-staleness or missing-hook drift.
+- `[bkit-check] bkit.providers.autoCompactWindow changed to {value}: run bkit upgrade` — emitted when every non-version drifting file is an existing `.claude/agents/bkit-*.md` mirror differing solely on its `autoCompactWindow:` frontmatter line, with no independent `.bkit/version`, marker-staleness or missing-hook drift.
 
 ### `[bkit-comply]` prefix
 

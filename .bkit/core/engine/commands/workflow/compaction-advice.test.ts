@@ -27,7 +27,7 @@ beforeEach(() => {
   fs.mkdirSync(path.join(repoDir, ".git"), { recursive: true });
   fs.writeFileSync(
     path.join(repoDir, "package.json"),
-    JSON.stringify({ name: "fixture", bkit: { autoCompactWindow: 300000 } }),
+    JSON.stringify({ name: "fixture", bkit: { providers: { autoCompactWindow: 300000 } } }),
     "utf8",
   );
   statusPath = path.join(tmp, "status.jsonl");

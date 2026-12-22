@@ -66,7 +66,10 @@ beforeEach(() => {
   };
   git("init", "-q", "-b", "dev");
   git("config", "commit.gpgsign", "false");
-  write("package.json", JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 2 } } } }));
+  write(
+    "package.json",
+    JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 2 } } } } }),
+  );
   write("src/a.ts", "export const a = 1;\n");
   write("src/b.ts", "export const b = 2;\n");
   git("add", ".");

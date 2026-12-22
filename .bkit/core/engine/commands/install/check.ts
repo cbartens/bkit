@@ -58,7 +58,7 @@ export function reportCheckDrift(
     }
     if (drift?.autoCompactWindowOnlyDrift && drift.autoCompactWindow !== undefined) {
       console.error(
-        `${LOG_PREFIX} bkit.autoCompactWindow changed to ${drift.autoCompactWindow}: run bkit upgrade`,
+        `${LOG_PREFIX} bkit.providers.autoCompactWindow changed to ${drift.autoCompactWindow}: run bkit upgrade`,
       );
     }
     if (managedStale) {

@@ -422,7 +422,7 @@ describe("pushToDev", { timeout: tierTimeouts(true).testTimeout }, () => {
       dir,
       build: (d) => {
         const pkg = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8"));
-        pkg.bkit = { workflows: { worktree: { copy: [".env", "notes.txt"] } } };
+        pkg.bkit = { workflows: { worktrees: { copy: [".env", "notes.txt"] } } };
         commitIn(d, "package.json", JSON.stringify(pkg));
         commitIn(d, "notes.txt", "target");
       },
