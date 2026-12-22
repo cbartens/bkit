@@ -149,8 +149,7 @@ describe("multi-host repository MCP parity", () => {
   it("live .codex/config.toml and shipped Serena snippets round-trip cleanly through listMcpServers, missingMcpHosts and codexUnapprovedMcpServers", () => {
     const codexToml = fs.readFileSync(path.join(pkgRoot, ".codex", "config.toml"), "utf-8");
     expect(codexUnapprovedMcpServers(pkgRoot)).toEqual([]);
-    expect(codexToml).toContain("$HOME/.local/bin/serena");
-    expect(codexToml).toContain("/usr/local/bin/serena");
+    expect(codexToml).toContain("scripts/serena/bkit-serena-mcp.sh");
     expect(codexToml).toMatch(/X-MCP-Toolsets[\s\S]*actions/);
 
     const repoServers = listMcpServers(pkgRoot);
@@ -165,17 +164,9 @@ describe("multi-host repository MCP parity", () => {
       ]),
     );
 
-    const antigravitySnippet = path.join(
-      pkgRoot,
-      "scripts",
-      "serena",
-      "bkit-serena.antigravity.json",
-    );
-    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", antigravitySnippet);
-    expect(listAntigravityGlobalMcpServers()).toEqual([
-      { file: antigravitySnippet, name: "serena", url: null },
-    ]);
-    expect(missingMcpHosts(pkgRoot, "serena")).toEqual([]);
+    const globalConfig = path.join(scratch, "absent-global.json");
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", globalConfig);
+    expect(listAntigravityGlobalMcpServers()).toEqual([]);
 
     const consumer = fs.mkdtempSync(path.join(scratch, "consumer-"));
     fs.mkdirSync(path.join(consumer, ".claude", "agents"), { recursive: true });
@@ -204,14 +195,28 @@ describe("multi-host repository MCP parity", () => {
       path.join(pkgRoot, "scripts", "serena", "bkit-serena.opencode.json"),
       path.join(consumer, ".opencode", "opencode.json"),
     );
+    expect(missingMcpHosts(consumer, "serena")).toContain("antigravity");
+    const plugin = ".agents/plugins/bkit-serena";
+    fs.cpSync(path.join(pkgRoot, ".bkit/templates", plugin), path.join(consumer, plugin), {
+      recursive: true,
+    });
 
     expect(listMcpServers(consumer)).toEqual([
       { file: ".mcp.json", name: "serena", url: null },
       { file: ".opencode/opencode.json", name: "serena", url: null },
       { file: ".codex/config.toml", name: "serena", url: null },
+      { file: `${plugin}/mcp_config.json`, name: "serena", url: null },
     ]);
+    expect(fs.existsSync(globalConfig)).toBe(false);
     expect(missingMcpHosts(consumer, "serena")).toEqual([]);
     expect(codexUnapprovedMcpServers(consumer)).toEqual([]);
+
+    const registered = path.join(consumer, plugin, "mcp_config.json");
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", registered);
+    expect(listAntigravityGlobalMcpServers()).toEqual([
+      { file: registered, name: "serena", url: null },
+    ]);
+    expect(missingMcpHosts(pkgRoot, "serena")).toEqual([]);
   });
 
   it("live .opencode/opencode.json mcp.serena matches the bkit-serena.opencode.json fallback command", () => {
@@ -226,8 +231,7 @@ describe("multi-host repository MCP parity", () => {
     expect(live.mcp.serena.type).toBe("local");
     expect(live.mcp.serena.command[0]).toBe("/bin/bash");
     expect(live.mcp.serena.command[1]).toBe("-c");
-    expect(live.mcp.serena.command.join(" ")).toContain("$HOME/.local/bin/serena");
-    expect(live.mcp.serena.command.join(" ")).toContain("/usr/local/bin/serena");
+    expect(live.mcp.serena.command.join(" ")).toContain("scripts/serena/bkit-serena-mcp.sh");
     expect(rawLive).toBe(`${JSON.stringify(JSON.parse(rawLive), null, 2)}\n`);
     expect(live.mcp.github.headers["X-MCP-Toolsets"]?.split(",")).toContain("actions");
 
@@ -240,26 +244,19 @@ describe("multi-host repository MCP parity", () => {
     expect(live.mcp.serena).toEqual(snippet.mcp.serena);
   });
 
-  it("live .cursor/mcp.json mcpServers.serena matches the bkit-serena.antigravity.json fallback command", () => {
+  it("live .cursor/mcp.json mcpServers.serena matches the bkit-serena.cursor.json fallback command", () => {
     const live = JSON.parse(
       fs.readFileSync(path.join(pkgRoot, ".cursor", "mcp.json"), "utf-8"),
     ) as { mcpServers: { serena: { command: string; args: string[] } } };
     const snippet = JSON.parse(
       fs.readFileSync(
-        path.join(
-          pkgRoot,
-          ".bkit",
-          "templates",
-          "scripts",
-          "serena",
-          "bkit-serena.antigravity.json",
-        ),
+        path.join(pkgRoot, ".bkit", "templates", "scripts", "serena", "bkit-serena.cursor.json"),
         "utf-8",
       ),
     ) as { mcpServers: { serena: { command: string; args: string[] } } };
 
     expect(live.mcpServers.serena.command).toBe("/bin/bash");
-    expect(live.mcpServers.serena.args.join(" ")).toContain("/usr/local/bin/serena");
+    expect(live.mcpServers.serena.args.join(" ")).toContain("scripts/serena/bkit-serena-mcp.sh");
     expect(live.mcpServers.serena).toEqual(snippet.mcpServers.serena);
   });
 });

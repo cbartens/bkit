@@ -1,0 +1,45 @@
+# Example. Copy into the repo and own it. bkit install does not write this file.
+# Keep the lookup boundary in force even before a project is active.
+description: Read-only code lookups in the checkout opened by the host.
+prompt: |
+  Use Serena for symbol lookups, references and file overviews in this checkout.
+  For another worktree, use text search scoped to its absolute path.
+  Use the host's own tools for file reads, edits and shell commands.
+
+excluded_tools:
+  - activate_project
+  - create_text_file
+  - delete_lines
+  - delete_memory
+  - edit_memory
+  - execute_shell_command
+  - find_file
+  - get_current_config
+  - insert_after_symbol
+  - insert_at_line
+  - insert_before_symbol
+  - jet_brains_debug
+  - jet_brains_inline_symbol
+  - jet_brains_move
+  - jet_brains_rename
+  - jet_brains_safe_delete
+  - list_dir
+  - list_memories
+  - onboarding
+  - open_dashboard
+  - read_file
+  - read_memory
+  - remove_project
+  - rename_memory
+  - rename_symbol
+  - replace_content
+  - replace_in_files
+  - replace_lines
+  - replace_symbol_body
+  - safe_delete_symbol
+  - search_for_pattern
+  - write_memory
+
+tool_description_overrides: {}
+single_project: true
+structured_tool_output: false

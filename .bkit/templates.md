@@ -67,7 +67,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Renovate self-hosted runner | `.bkit/templates/.github/workflows/bkit-renovate.yml` | `.github/workflows/bkit-renovate.yml` | that file |
 | Dependabot | `.bkit/templates/.github/dependabot.yml` | `.github/dependabot.yml` | that file |
 | Trivy | `.bkit/templates/.github/workflows/bkit-trivy.yml` | `.github/workflows/bkit-trivy.yml` | that file; `.trivyignore.yaml` once you accept a finding |
-| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml` | `scripts/serena/`, `.serena/project.yml`; wire per host from `scripts/serena/bkit-serena.{mcp.json,codex.toml,opencode.json,antigravity.json}` or `agy mcp add` (§ Serena) | `project.yml` (plus `scripts/serena/` when referenced from `.mcp.json`) |
+| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml`, `.bkit/templates/.agents/plugins/bkit-serena/` | Copy the launcher, context and project file. Merge the host snippet or copy the Antigravity workspace plugin (§ Serena). | `scripts/serena/`, `.serena/project.yml` and the selected host configuration |
 | Issue forms | `.bkit/templates/.github/ISSUE_TEMPLATE/` | `.github/ISSUE_TEMPLATE/` | the forms you use |
 | Tracker guide | `.bkit/templates/tracker/bkit-tracker-guide.md` | the body of the `How to organise work in the tracker` tracker issue (`.bkit/trackers.md` § Set up the tracker) | nothing; the guide lives in the tracker |
 | graphify | `.bkit/templates/scripts/graphify/`, `.bkit/templates/.graphifyignore`, `.bkit/templates/docs/capabilities.md` | same paths at the repo root | `docs/capabilities.md` |
@@ -130,7 +130,7 @@ For selected CI, `context fetch --ci-selection-file` supplies the four `BKIT_CI_
 | `bkit-inngest.md` | Inngest Cloud | `runtime` | `inngest/function.failed` events in a window, paged; error class only, never error text | `INNGEST_SIGNING_KEY` / `INNGEST_ENV` (required with a branch key), `SINCE_ISO`, `UNTIL_ISO`, `INNGEST_N`, `INNGEST_MAX_PAGES` | `inngest.com` | — |
 | `bkit-cloudrun.md` | Google Cloud Run | `runtime` | container errors + memory-limit kills; service account only when the gcloud login cannot mint a token | `GCP_CLIENT_EMAIL`, `GCP_PRIVATE_KEY` (headless) / `GCP_PROJECT_ID`, `GCP_SERVICE`, `GCP_FILTER` | `googleapis.com`, `google.com` | `gcloud` (yes) |
 | `bkit-expo.md` | Expo EAS Build + EAS Workflows (Maestro) | `runtime`, `e2e` | `runtime`: newest 50 builds' status + errored-build log lines (capped per build); `e2e`: recent and FAILURE run lists, failed jobs' per-flow exceptions, JUnit (capped), screenshots, Maestro commands, hierarchy dumps, XCUITest + JS console | `EXPO_TOKEN` / `EXPO_APP_DIR`, `EAS_PLATFORM`, `EAS_PROFILE`, `EAS_N`, `EAS_LOG_N` (`runtime`); `EAS_WF_FILE`, `EAS_WF_N`, `EAS_WF_FAIL_N`, `EAS_JUNIT_N` (`e2e`) | `expo.dev`, `googleapis.com` (`runtime`), `eascdn.net` (`e2e`) | `eas` (yes) |
-| `bkit-serena.md` | Serena MCP server | — | nothing: provision only, installs `serena` in cloud | — | — | `uv` (yes) |
+| `bkit-serena.md` | Serena MCP server | — | installs `serena` in cloud, requires Node and npm for TypeScript | — | — | `uv` (yes) |
 
 The MCP names these files list are `sentry` / `Sentry`, `vercel` / `Vercel`, `supabase` / `Supabase`, `inngest` and `serena`. Every tool on a listed server runs without a prompt, writes included, on Claude, Cursor CLI and OpenCode (pair each listed server with `default_tools_approval_mode = "approve"` in `.codex/config.toml` on Codex and UI Permission Grants on Antigravity), so list only servers you trust with that.
 
@@ -619,20 +619,20 @@ uv tool install -p 3.13 serena-agent
 
 The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an unrelated package.
 
-- Set `project_name` and `typescript_version` in `.serena/project.yml`. `typescript_version` must match `package.json`, not Serena's bundled compiler.
-  - **If** TypeScript is >= 7 → it ships no `tsserver`, so the language server fails to start (`Could not find a valid TypeScript installation`). Set `"5.9.3"`, Serena's bundled version and the last one with `tsserver`.
-- Trust the project: add its path to `trusted_project_path_patterns` in `~/.serena/serena_config.yml`.
-  - **If** the project is untrusted → Serena ignores all of `ls_specific_settings` (`typescript_version`, indexing waits), with only a log `WARNING`. Lookups still answer on the bundled defaults.
-- Adapt `ignored_paths` to the repo. Index the code a change touches. Skip committed build output and byte-copied payloads, because each indexed copy answers every reference twice.
-- Copy `.bkit/templates/scripts/serena/` to `scripts/serena/` and `.bkit/templates/.serena/project.yml` to `.serena/project.yml`. Every snippet checks `$HOME/.local/bin/serena`, `/usr/local/bin/serena` and `PATH` in order via `/bin/bash -c` (or `bkit-serena-mcp.sh`), so macOS Dock-launched GUI apps and cloud sessions find `serena` without a login-shell `PATH`:
-  - Claude: merge `scripts/serena/bkit-serena.mcp.json` into `.mcp.json` (calls `${CLAUDE_PROJECT_DIR:-.}/scripts/serena/bkit-serena-mcp.sh` with `start-mcp-server --context claude-code --project-from-cwd`).
-  - Codex: merge `[mcp_servers.serena]` from `scripts/serena/bkit-serena.codex.toml` into `.codex/config.toml` (`--context codex --project-from-cwd` and `default_tools_approval_mode = "approve"`). bkit writes no `.codex/config.toml`.
-  - Antigravity: register in `~/.gemini/config/mcp_config.json` with `agy mcp add`, or merge `scripts/serena/bkit-serena.antigravity.json` into `~/.gemini/config/mcp_config.json` or an enabled custom `.agents/plugins/<name>/mcp_config.json` (`--context ide --project-from-cwd`; `bkit install --antigravity` writes no `mcp_config.json`):
-    ```bash
-    agy mcp add serena -- /bin/bash -c 'for candidate in "$HOME/.local/bin/serena" /usr/local/bin/serena; do if [ -x "$candidate" ]; then exec "$candidate" "$@"; fi; done; if command -v serena >/dev/null 2>&1; then exec serena "$@"; fi; echo "serena not found in \$HOME/.local/bin, /usr/local/bin, or PATH" >&2; exit 127' bkit-serena start-mcp-server --context ide --project-from-cwd
-    ```
-  - Cursor: merge `mcpServers.serena` from `scripts/serena/bkit-serena.antigravity.json` (`--context ide --project-from-cwd`) into `.cursor/mcp.json`.
-  - OpenCode: merge `mcp.serena` from `scripts/serena/bkit-serena.opencode.json` into `.opencode/opencode.json` (`type: "local"`, `--context ide --project-from-cwd`). `bkit upgrade` keeps custom `mcp` entries.
+- Copy `.bkit/templates/scripts/serena/` to `scripts/serena/` and `.bkit/templates/.serena/project.yml` to `.serena/project.yml`. Keep the launcher executable. Set a distinct project name and exclude generated copies from indexing.
+- Install both Node and npm. A GUI app can connect to Serena even when TypeScript cannot start. The launcher checks the inherited PATH, then the fnm default installation, Homebrew and `/usr/local/bin`. For other installations, expose a stable directory containing both commands to the launcher. Avoid shell-session paths.
+- Prefer an untrusted project. Serena ignores `ls_specific_settings` there, including the compiler pin and indexing waits. Serena 1.7.0 uses bundled TypeScript 5.9.3 by default. For a reviewed project with custom settings, match the project's compiler when it supplies `tsserver`. TypeScript 7 does not supply it. Use 5.9.3 for lookups in that case.
+- Keep worktrees out of `trusted_project_path_patterns`. Trust lets project settings run `activation_command` or choose an executable through `ls_path`. Approving a project server in a host is separate from trusting Serena project settings.
+- Merge only the Serena entry for each host. The shared launcher passes an absolute project root and `bkit-serena.context.yml`. It refuses to start if either the project file or the lookup context is missing.
+  - Claude Code: merge `scripts/serena/bkit-serena.mcp.json` into `.mcp.json`. Approve the project server when prompted.
+    - Review requests for individual tools and shell commands separately from workspace trust.
+  - Codex: merge `[mcp_servers.serena]` from `scripts/serena/bkit-serena.codex.toml` into `.codex/config.toml`. Codex loads project configuration only for trusted workspaces.
+    - In a read-only sandbox, read search results from the terminal to avoid requesting file access.
+  - Cursor: merge `mcpServers.serena` from `scripts/serena/bkit-serena.cursor.json` into `.cursor/mcp.json`. The workspace server can start disabled without an approval prompt. In Customize → MCPs → serena, enable the workspace source and confirm it shows Connected.
+  - OpenCode: merge `mcp.serena` from `scripts/serena/bkit-serena.opencode.json` into `.opencode/opencode.json`. Keep custom entries after managed ones. Check the running project because a cold `mcp list` can be empty. Ancestor configuration can also load.
+  - Antigravity: copy `.bkit/templates/.agents/plugins/bkit-serena/` to `.agents/plugins/bkit-serena/`. Enable the workspace plugin. An app-wide server can start in `/` without a project.
+    - **If** a global `serena` exists → leave it in place and give the workspace entry in `mcp_config.json` a distinct key such as `serena_ws`. Keep names short because plugin and server prefixes count toward the 64-character tool name limit.
+    - Validate with `agy plugin validate .agents/plugins/bkit-serena --strict`. Verify a known symbol with the workspace tool even if the picker shows only the global entry.
 - List `serena` in the `.agents/context.md` `mcp-servers` block so Claude, Cursor CLI and OpenCode run its tools without a prompt, keep `default_tools_approval_mode = "approve"` on `[mcp_servers.serena]` in `.codex/config.toml` (`codex-mcp-approval` checks it), and grant tool permissions in Antigravity's UI Permission Grants, because workflow subagents cannot answer interactive prompts.
 - bkit code-reading subagents carry `mcp__serena__*` in `tools:`.
   - **If** Serena is not wired → Claude drops the entry, and the agent runs on text search.
@@ -648,7 +648,12 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
   - The list excludes every tool that writes files / memories / project config, runs code or commands, or opens a browser.
   - Serena edits bypass the Edit / Write hooks.
   - Removing an entry hands that tool to every bkit agent.
-- `--context codex` still lists the excluded tools, but refuses each call (`not active`).
+- Verify the running server with `get_symbols_overview` on a relative path that contains a known exported symbol. Check the actual result after indexing. The lookup context excludes edits, shell commands, memories, project listing and switching before the project loads.
+- Keep lookups on the opened checkout. For another worktree or an unavailable server, scope `rg` or `grep` to the intended absolute file path. Check a branch-only hit (exit 0) and an opposite-branch miss (exit 1). An error proves neither.
+- See `.bkit/providers.md` § Serena worktree isolation for the measured desktop results and limits. A successful lookup can silently return the wrong worktree on a shared server.
+- To test isolation, open one disposable folder in one window and use a restricted test context that allows project activation. Keep other chats from switching or restarting that server.
+  - Use two worktrees with different symbols at the same relative path. In chat A activate A and look up the symbol. In chat B activate B and repeat. Return to A and repeat the live lookup without reactivating.
+  - Check the three results against explicit file searches. Require A → B → A, distinct stable server identities and no automatic retarget, restart or reconnect. Repeat for each execution mode.
 - Serena line numbers are 0-based. Add 1 before citing `file:line`.
 - A small or empty answer for an exported symbol means the query did not resolve, not "nothing uses it". Corroborate it with text search.
 - pnpm monorepo: cross-package references need `composite` + `references` in the TypeScript project graph before the language server follows them.

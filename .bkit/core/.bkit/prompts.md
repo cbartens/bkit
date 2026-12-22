@@ -127,11 +127,12 @@ Subscription hosts keep the eager mapping, because on a plan you already paid fo
 **Language-server lookups.** Every agent carrying `Grep` also lists `mcp__serena__*` directly after `Glob`, except `bkit-utility-compress-markdown` and `bkit-build-install-skills`, because neither reads source.
 
 - A Claude subagent with a `tools:` list reaches an MCP tool only when the list names it. An entry for an unwired server is dropped silently, and the agent still starts (probed Claude 2.1.295 + Serena 1.7.0: explicit names, `mcp__serena__*`, and bare `mcp__serena` all grant; omitted → none).
-- The wildcard grants every tool Serena advertises, so the template `.serena/project.yml` `excluded_tools` list is what keeps Serena lookup-only. That matters because Serena edits bypass GateGuard (`Edit|Write|MultiEdit` matcher). Measured with that template, the `claude-code` and `ide` contexts advertise lookups only, and `codex` advertises the excluded tools but refuses each call.
+- The wildcard grants every tool Serena advertises. The shared lookup context blocks edits, shell commands, memory access, project listing and switching even before a project opens. Keep the project read-only too. See `.bkit/templates.md` § Serena.
+- Check the worker's actual checkout before a relative lookup. Two desktop chats with separate servers do not establish isolation for subagents. For an uncertain target, search the intended worktree by absolute path. See `.bkit/providers.md` § Serena worktree isolation.
 - Serena is named by product only here, because the template ships with bkit (`.bkit/templates.md` § Serena). Prompt bodies and the `.agents/rules.md` `Language server first` / `Code reads` rules stay capability-worded.
 - Codex ignores `tools:`, so a wired server is reachable regardless.
-- Antigravity keeps `mcp__serena__*` in the read-by-path prompt frontmatter, and each subagent spawned via `invoke_subagent` or `swarm` inherits the active workspace and user MCP servers (`~/.gemini/config/mcp_config.json` and enabled `.agents/plugins/<name>/mcp_config.json`; with `--context ide`, `.serena/project.yml` offers lookups only).
-- Cursor passes the entry through verbatim and ignores `tools:`, so a wired server is reachable regardless (probed Cursor CLI 2026.10.01; with the template `.serena/project.yml`, `--context ide` offers lookups only).
+- Antigravity subagents inherit workspace and user servers. Select the workspace plugin and check for a competing global entry.
+- Cursor passes the entry through verbatim and ignores `tools:`, so a wired server is reachable regardless.
 - OpenCode respells `mcp__<server>__<tool>` as `<server>_<tool>` (its MCP tool ids) in its `tools` map → `serena_*`.
 
 **Maintainer-local release agents.** `utility-new-release` and `utility-pre-release-check` live only in the bkit repo's `.claude/agents/`, `.codex/agents/` and `.opencode/agents/`. They are hand-authored, have no `.bkit/core/prompts/` source and are not shipped in the package. They are intentionally absent from this catalog and from the Models / tool tables.

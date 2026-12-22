@@ -629,6 +629,25 @@ It is fail-open and never blocks. The log lives in per-user OS temp (`bkit-readg
 
 **Spelling is per host:** a name matches a host config key or tool id verbatim, so list each spelling a host uses (`sentry` for a `.mcp.json` / `.codex/config.toml` / `.cursor/mcp.json` / `opencode.json` server, `Sentry` for the claude.ai connector). Do not hand-edit `.cursor/cli.json`, because it is regenerated whole on install/upgrade. On Codex, `codex-mcp-approval` compares enabled `[mcp_servers.<s>]` tables in `.codex/config.toml` against `mcp-servers`.
 
+### Serena worktree isolation
+
+Serena resolves a relative path against its active project. A desktop host can share one stdio connection across chats. If one chat switches projects, another can receive a valid symbol from the wrong worktree without an error.
+
+The table covers two ordinary local chats in one window with one folder open, Serena 1.7.0 and a read-only test context that allowed activation. Chat A selected worktree A, chat B selected B, then A repeated its relative lookup without reactivating.
+
+<!-- prettier-ignore -->
+| Desktop host | Serena processes | A's final lookup | Setup observations |
+| --- | --- | --- | --- |
+| Claude Code in Claude Desktop 19.39161.7 | Separate | A | Claude requested permission for the lookup, activation and shell checks even after folder trust. |
+| Codex in ChatGPT Desktop 26.1215.61830 | Separate | A | MCP connected automatically. Saving shell results in a read-only sandbox prompted for terminal approval. |
+| Cursor 3.35.11 | Shared | B | The workspace server started disabled without an approval prompt. |
+| OpenCode Desktop 2.6.5 | Shared | B | The project connected automatically even though the CLI listed no servers before startup. |
+| Antigravity App 2.42.0 | Shared | B | The workspace plugin ran even when the server picker showed only the global entry. Verify the selected tool with a known symbol. |
+
+- Keep the [Serena template](templates.md#serena--symbol-lookup) on its opened checkout. A distinct server name distinguishes registrations but cannot isolate chats sharing a process.
+- Verify the execution mode separately for managed workers, reviewers, subagents, CLI, cloud and Antigravity IDE. A desktop chat result applies only to the tested configuration.
+- **If** the target checkout or isolation is uncertain → search the intended worktree by absolute path before relying on a relative lookup. Keep shared servers on their original project.
+
 ### MCP config asymmetry — GitHub tracker
 
 Claude and Cursor use the same `mcpServers` shape in project files, while Antigravity uses user-scoped setup:
@@ -692,6 +711,7 @@ Unattended multi-issue managed runs depend as much on each host's execution sett
 
 - **Stray ask rules:** User-level and `.local` `permissions.ask` or prompt rules still pause a run even in permissive modes (`Bypass permissions` included). Keep only intentional owner-consent gates (such as `--by=owner`) there and check `bkit check` advisories before starting a run.
 - **Matching manager and worker modes:** Manager and workers must share the same permission class so cross-session messages and wakes are not held or dropped. Verify the first spawned worker's mode before dispatching a full wave.
+- **Worker checkout:** Verify the intended branch and absolute checkout path when a worker or reviewer starts, resumes or takes over. Use § Serena worktree isolation when inspecting another checkout. Parallel workers can use scoped text search.
 - **Workflow defaults and authority:** Keep non-grill workflow ask points at `ask: false`, settle fact- and goal-decided open questions by `Decision order`, and apply `.bkit/workflows.md` § Managed-run ask-point authority so routine pauses resolve without interrupting the owner.
 - **Local environment hygiene:** Run from the main checkout on `dev`, keep feature worktrees under `.worktrees/{FID}`, respect the machine load limit (`bkit.testing.maxLoadPerCore`) and shared test or database locks, and maintain at least 40 GB of free disk space before creating new worktrees.
 
@@ -1113,6 +1133,7 @@ Every deliberate non-parity boundary across the five supported hosts is listed h
 <!-- prettier-ignore -->
 | Host / provider | Limitation | Effect in bkit | Canonical section |
 | --- | --- | --- | --- |
+| Cursor, OpenCode Desktop, Antigravity App | Two chats in one window can share Serena's active project | Switching in one chat can silently redirect another chat's lookup. Use explicit worktree paths for text search. | § Serena worktree isolation |
 | Cursor | Local databases and transcripts store no per-call token counts and no per-call timestamps (chat start and end only) | `outcome.context`, `outcome.usage` and live compaction size are absent; `time.split.idle` stays `null` | § Context compaction, `.bkit/jsonl.md` |
 | Cursor, Codex | Per-agent `tools:` allowlists are not enforced at runtime | Safety relies on guardrails and GateGuard | § Codex CLI — three deviations, § Architectural note — `readonly` reconciled |
 | OpenCode | Subagent `tools:` compile to allow rules placed after the project's `ask` / `deny` rows, and the last match wins | A subagent's `bash` / `read` entries override those rows | § Frontmatter |
@@ -1136,6 +1157,7 @@ Every deliberate non-parity boundary across the five supported hosts is listed h
 4. Add the host's install module (`.bkit/core/engine/install/modules/`), its manifest entries (`.bkit/core/engine/install/manifest.ts`), the hooks and host config listed in § Supported hosts, and parity-test cases.
 5. Regression test: a fresh-repo install. Verify the 5 phase commands and the 7 worktree utilities E2E.
 6. Update the `AGENTS.md` routing table with the new host's command paths.
+7. For a host with Serena, repeat the two-chat test in `.bkit/templates.md` § Serena and record the execution mode and result in § Serena worktree isolation. Verify scoped search even when switching is unavailable.
 
 ---
 

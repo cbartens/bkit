@@ -57,9 +57,9 @@ function serenaHostTarget(host) {
         case "opencode":
             return "merge `mcp.serena` from scripts/serena/bkit-serena.opencode.json into .opencode/opencode.json";
         case "cursor":
-            return "add `mcpServers.serena` from scripts/serena/bkit-serena.antigravity.json (`--context ide`) to .cursor/mcp.json";
+            return "add `mcpServers.serena` from scripts/serena/bkit-serena.cursor.json to .cursor/mcp.json";
         case "antigravity":
-            return "register `serena` via `agy mcp add` or merge scripts/serena/bkit-serena.antigravity.json into ~/.gemini/config/mcp_config.json or .agents/plugins/<name>/mcp_config.json";
+            return "copy .bkit/templates/.agents/plugins/bkit-serena/ to .agents/plugins/bkit-serena/ and enable the workspace plugin";
         default:
             return null;
     }
@@ -79,7 +79,7 @@ function serenaTipText(cwd) {
         ? "Ensure `serena-agent` is installed (`brew install uv` and `uv tool install -p 3.13 serena-agent`) and .bkit/templates/scripts/serena/ is copied to scripts/serena/"
         : "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/";
     return {
-        ask: `${setup}, then ${joinAnd(targets)} (details: .bkit/templates.md § Serena).`,
+        ask: `Check that Node and npm are on the server PATH. ${setup}, then ${joinAnd(targets)} (details: .bkit/templates.md § Serena).`,
         steps: SERENA_STEPS,
     };
 }

@@ -488,8 +488,8 @@ describe("SETUP_TIPS — detection", () => {
     expect(secondary.ask).toContain("bkit-serena.opencode.json");
     expect(secondary.ask).toContain(".opencode/opencode.json");
     expect(secondary.ask).toContain(".cursor/mcp.json");
-    expect(secondary.ask).toMatch(/bkit-serena\.antigravity\.json|--context ide/);
-    expect(secondary.ask).toMatch(/agy mcp add|bkit-serena\.antigravity\.json/);
+    expect(secondary.ask).toContain("bkit-serena.cursor.json");
+    expect(secondary.ask).toContain(".bkit/templates/.agents/plugins/bkit-serena/");
     expect(secondary.steps).toContain(".bkit/templates.md");
 
     write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
@@ -501,7 +501,8 @@ describe("SETUP_TIPS — detection", () => {
     expect(cursorAndAntigravity.ask).not.toContain(".codex/config.toml");
     expect(cursorAndAntigravity.ask).not.toContain(".opencode/opencode.json");
     expect(cursorAndAntigravity.ask).toContain(".cursor/mcp.json");
-    expect(cursorAndAntigravity.ask).toMatch(/agy mcp add|bkit-serena\.antigravity\.json/);
+    expect(cursorAndAntigravity.ask).toContain(".agents/plugins/bkit-serena/");
+    expect(cursorAndAntigravity.ask).not.toContain("agy mcp remove");
 
     write(".agents/plugins/serena-local/plugin.json", JSON.stringify({ name: "serena-local" }));
     write(
@@ -511,7 +512,7 @@ describe("SETUP_TIPS — detection", () => {
     const cursorOnly = serenaTip.resolve!(cwd);
     expect(cursorOnly.ask).not.toContain("agy mcp add");
     expect(cursorOnly.ask).toContain(
-      "`mcpServers.serena` from scripts/serena/bkit-serena.antigravity.json (`--context ide`) to .cursor/mcp.json",
+      "`mcpServers.serena` from scripts/serena/bkit-serena.cursor.json to .cursor/mcp.json",
     );
 
     fs.rmSync(path.join(cwd, ".mcp.json"));
@@ -520,7 +521,7 @@ describe("SETUP_TIPS — detection", () => {
     expect(withClaude.ask).toContain(".mcp.json");
   });
 
-  it("serena on an Antigravity-only install resolves agy mcp add instructions and goes quiet once global mcp_config.json declares serena", () => {
+  it("serena on an Antigravity-only install recommends the workspace plugin and goes quiet once global mcp_config.json declares serena", () => {
     fs.rmSync(path.join(cwd, ".claude"), { recursive: true, force: true });
     const globalConfig = path.join(cwd, "global-mcp_config.json");
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", globalConfig);
@@ -531,7 +532,8 @@ describe("SETUP_TIPS — detection", () => {
     expect(serenaTip.fires(cwd)).toBe(true);
     expect(serenaTip.resolve).toBeDefined();
     const resolved = serenaTip.resolve!(cwd);
-    expect(resolved.ask).toContain("agy mcp add");
+    expect(resolved.ask).toContain(".bkit/templates/.agents/plugins/bkit-serena/");
+    expect(resolved.ask).not.toContain("agy mcp add");
     expect(resolved.ask).not.toContain("bkit-serena.mcp.json");
     expect(resolved.ask).not.toContain(".codex/config.toml");
     expect(resolved.ask).not.toContain(".opencode/opencode.json");

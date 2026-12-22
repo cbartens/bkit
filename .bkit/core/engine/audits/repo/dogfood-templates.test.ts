@@ -854,11 +854,24 @@ const ADOPTED: Record<string, Entry> = {
     ],
   },
   "scripts/slop/bkit-slop-type-suppression.mjs": identical,
+  "scripts/serena/bkit-serena.context.yml": identical,
   "scripts/serena/bkit-serena-mcp.sh": identical,
   "scripts/serena/bkit-serena.mcp.json": identical,
   "scripts/serena/bkit-serena.codex.toml": identical,
   "scripts/serena/bkit-serena.opencode.json": identical,
-  "scripts/serena/bkit-serena.antigravity.json": identical,
+  "scripts/serena/bkit-serena.cursor.json": identical,
+  ".agents/plugins/bkit-serena/plugin.json": identical,
+  ".agents/plugins/bkit-serena/mcp_config.json": {
+    status: "adopted",
+    edits: [
+      {
+        kind: "adapt",
+        what: "distinguish the workspace server from an existing global Serena",
+        fill: '"serena": {',
+        with: '"serena_ws": {',
+      },
+    ],
+  },
   "scripts/launchd/bkit-launchd-env.sh": identical,
   "scripts/launchd/bkit-launchd.plist": {
     status: "not-adopted",
@@ -1098,11 +1111,13 @@ describe("this repo adopts its own templates", () => {
 
   it("adopts the multi-host Serena snippets and .codex / .agents/plugins ignore rules in repo root copies", () => {
     for (const rel of [
+      "scripts/serena/bkit-serena.context.yml",
       "scripts/serena/bkit-serena-mcp.sh",
       "scripts/serena/bkit-serena.mcp.json",
       "scripts/serena/bkit-serena.codex.toml",
       "scripts/serena/bkit-serena.opencode.json",
-      "scripts/serena/bkit-serena.antigravity.json",
+      "scripts/serena/bkit-serena.cursor.json",
+      ".agents/plugins/bkit-serena/plugin.json",
     ]) {
       expect(ADOPTED[rel], rel).toEqual(identical);
       expect(fs.existsSync(path.join(repo, rel)), rel).toBe(true);

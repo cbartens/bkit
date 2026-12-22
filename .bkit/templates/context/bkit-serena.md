@@ -3,7 +3,12 @@
 
 # Serena — MCP server in cloud sessions
 
-Fits: repos that wire the Serena MCP server (`.bkit/templates.md` § Serena). This template has no fetch block. A provision block on its own installs the `serena` binary in cloud sessions (Claude, Cursor and Codex cloud setup scripts), so the MCP server starts there too. The `mcp-servers` entry grants tool permissions for Claude, Cursor CLI and OpenCode; pair it with `default_tools_approval_mode = "approve"` on `[mcp_servers.serena]` in `.codex/config.toml` for Codex and UI Permission Grants for Antigravity.
+Use this template after wiring the Serena MCP server in `.bkit/templates.md` § Serena. The provision block installs the `serena` binary in Claude, Cursor and Codex cloud sessions. There is no fetch block.
+
+- Provide Node and npm on the server PATH for the TypeScript launcher. The provision block installs neither dependency.
+- Verify startup as the session user. After indexing, call `get_symbols_overview` on a known relative file and check the actual symbol.
+- Keep Serena on the opened checkout. Desktop trials do not establish cloud isolation. For another worktree or an unavailable server, search the intended absolute path with `rg` or `grep`. See `.bkit/providers.md` § Serena worktree isolation.
+- Review the server's tools before granting permissions. The `mcp-servers` entry grants tools for Claude, Cursor CLI and OpenCode. For Codex, pair it with `default_tools_approval_mode = "approve"` on `[mcp_servers.serena]` in `.codex/config.toml`. Antigravity uses UI Permission Grants.
 
 - Secret: none.
 - CLI: `uv`, which is pre-installed on the Claude cloud image. When `uv` is absent on another cloud image, the block prints `serena unavailable: uv not installed` to stderr and exits 1 so setup records the gap in `.bkit/.unavailable`. The setup script runs as root, so the block pins uv's tool venv and bin dir to world-readable paths. Under root's `$HOME` (mode 0700), the session user could not run the binary.

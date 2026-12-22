@@ -1,8 +1,9 @@
 # Example. Copy to `.serena/project.yml` and own it.
 # bkit install does not write this file and does not overwrite a copy.
-# Set project_name and typescript_version to this repo.
-# typescript_version must match package.json, not Serena's bundled compiler.
-# the name by which the project can be referenced within Serena/when chatting with the LLM.
+# Give each project a distinct project_name.
+# Untrusted projects use Serena's bundled TypeScript and default indexing waits.
+# Only trusted projects apply ls_specific_settings. Match the repo compiler
+# when it provides tsserver. For TypeScript 7+, keep 5.9.3 for lookups.
 project_name: "bkit"
 
 # list of language servers to start when using the LSP backend; choose from:
