@@ -14,6 +14,93 @@ import { writeNetworkAllowlist } from "../../install/network-allowlist";
 import { readTemplate } from "../../render/parts";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
+/** Keep A's callback after B initializes the same imported plugin module. */
+function allowlistIsolationProbe(
+  locationDirectory = false,
+): { version: string; first: string; second: string; override: string }[] {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-allowlist-instance-")));
+  try {
+    const detached = path.join(base, "detached");
+    fs.mkdirSync(detached);
+    const repos = ["a", "b"].map((name) => {
+      const repo = path.join(base, name);
+      fs.mkdirSync(repo);
+      fs.mkdirSync(path.join(repo, ".git"));
+      fs.mkdirSync(path.join(repo, ".bkit"));
+      fs.writeFileSync(
+        path.join(repo, ".bkit", "allowlist.json"),
+        JSON.stringify({ domains: name === "a" ? ["github.com"] : [] }),
+      );
+      return repo;
+    });
+    const script = `
+      import { pathToFileURL } from "node:url";
+      const plugin = (await import(pathToFileURL(process.argv[1]).href)).default;
+      const [a, b, locationDirectory] = JSON.parse(process.argv[2]);
+      const out = [];
+      for (const version of ["server", "setup"]) {
+        async function initialize(directory) {
+          if (version === "server") return (await plugin.server({directory}))["tool.execute.before"];
+          const hooks = {};
+          await plugin.setup({... (locationDirectory ? {location: {directory}} : {directory}), tool: {hook: async (name, cb) => { hooks[name] = cb; }}});
+          return hooks["execute.before"];
+        }
+        const first = await initialize(a);
+        const second = await initialize(b);
+        async function invoke(cb, suffix, directory) {
+          const args = {url: "https://github.com"};
+          try {
+            if (version === "server") await cb({tool: "webfetch", sessionID: version + suffix}, {args});
+            else await cb({tool: "webfetch", sessionID: version + suffix, input: args, ...(directory ? {directory} : {})});
+            return "";
+          } catch (err) { return String(err.message); }
+        }
+        out.push({version, first: await invoke(first, "a"), second: await invoke(second, "b"), override: version === "setup" && locationDirectory ? await invoke(first, "override", b) : ""});
+      }
+      process.stdout.write(JSON.stringify(out));
+    `;
+    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: base, TMP: base, TEMP: base };
+    const res = spawnSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        script,
+        OPENCODE,
+        JSON.stringify([...repos, locationDirectory]),
+      ],
+      { cwd: detached, env, encoding: "utf-8", timeout: 30_000 },
+    );
+    expect(res.status, res.stderr).toBe(0);
+    const results = JSON.parse(res.stdout) as {
+      version: string;
+      first: string;
+      second: string;
+      override: string;
+    }[];
+    expect(results.map((result) => result.version)).toEqual(["server", "setup"]);
+    return results;
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+it("retains each project allowlist across repeated server and setup initialization", () => {
+  for (const result of allowlistIsolationProbe()) {
+    expect(result.first, result.version).toBe("");
+    expect(result.second, result.version).toContain(RETRY_MARKER);
+  }
+});
+
+it("keeps each OpenCode plugin instance's allowlist after another project loads", () => {
+  const results = allowlistIsolationProbe(true);
+  for (const result of results) {
+    expect(result.first, result.version).toBe("");
+    expect(result.second, result.version).toContain(RETRY_MARKER);
+  }
+  expect(results[1].override).toContain(RETRY_MARKER);
+});
+
 // GENERATED is the consumer repo the hooks run in: a `.git` root holding the
 // `.bkit/allowlist.json` install writes (shipped hosts only) and one source file.
 const GENERATED = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-"));
@@ -2269,4 +2356,152 @@ describe("guardrails tier matrix — all five hosts", () => {
       );
     }
   }
+});
+
+// ---------------------------------------------------------------------------
+// OpenCode v2 under a detached server: the `read` payload names the file in `path`, and the
+// server's own cwd is not the repository.
+// ---------------------------------------------------------------------------
+
+describe("guardrails OpenCode v2 plugin — read path key and derived project root", () => {
+  it("opencode guardRead handles v2 path key for .env and private keys", async () => {
+    const { v1, v2 } = await opencodeHooks();
+    runs += 1;
+    const base = `gr-parity-oc-path-${process.pid}-${runs}-${Math.random().toString(36).slice(2)}`;
+    const v2Read = (sessionID: string, input: Record<string, unknown>) =>
+      settle(() => v2({ tool: "read", sessionID, id: "c", input }));
+    const v1Read = (sessionID: string, args: Record<string, unknown>) =>
+      settle(() => v1({ tool: "read", sessionID, callID: "c" }, { args }));
+
+    // v2 `{ path }`: the env file is held once, the identical retry runs.
+    const envHeld = await v2Read(`${base}-v2-env`, { path: ".env" });
+    expect(envHeld.verdict).toBe("deny");
+    expect(envHeld.reason).toContain(RETRY_MARKER);
+    expect(envHeld.reason).toContain(".env");
+    expect((await v2Read(`${base}-v2-env`, { path: ".env" })).verdict).toBe("allow");
+
+    // v2 `{ path }`: a private key is denied on every call.
+    for (const attempt of [1, 2]) {
+      const key = await v2Read(`${base}-v2-key`, { path: "probe.pem" });
+      expect(key.verdict, `v2 attempt ${attempt}`).toBe("deny");
+      expect(key.reason, `v2 attempt ${attempt}`).toContain("private-key");
+      expect(key.reason, `v2 attempt ${attempt}`).not.toContain(RETRY_MARKER);
+    }
+
+    // v1 `{ filePath }` keeps the same verdicts.
+    const v1Env = await v1Read(`${base}-v1-env`, { filePath: ".env" });
+    expect(v1Env.verdict).toBe("deny");
+    expect(v1Env.reason).toContain(RETRY_MARKER);
+    expect((await v1Read(`${base}-v1-env`, { filePath: ".env" })).verdict).toBe("allow");
+    for (const attempt of [1, 2]) {
+      const key = await v1Read(`${base}-v1-key`, { filePath: "probe.pem" });
+      expect(key.verdict, `v1 attempt ${attempt}`).toBe("deny");
+      expect(key.reason, `v1 attempt ${attempt}`).toContain("private-key");
+    }
+
+    // an ordinary file passes under both keys
+    expect((await v2Read(`${base}-v2-plain`, { path: "src/a.ts" })).verdict).toBe("allow");
+    expect((await v1Read(`${base}-v1-plain`, { filePath: "src/a.ts" })).verdict).toBe("allow");
+  });
+
+  /** A driver script that runs the plugin's hooks in a process whose cwd is outside any repo. */
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-out-")));
+  const driverDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-driver-"));
+  const driver = path.join(driverDir, "driver.mjs");
+  fs.writeFileSync(
+    driver,
+    [
+      'import { pathToFileURL } from "node:url";',
+      "const [pluginPath, rawCalls] = process.argv.slice(2);",
+      "const plugin = (await import(pathToFileURL(pluginPath).href)).default;",
+      "const registered = {};",
+      "await plugin.setup({ tool: { hook: async (name, cb) => { registered[name] = cb; } } });",
+      "const out = [];",
+      "for (const call of JSON.parse(rawCalls)) {",
+      "  try { await registered['execute.before'](call); out.push({ verdict: 'allow' }); }",
+      "  catch (err) { out.push({ verdict: 'deny', reason: String(err && err.message) }); }",
+      "}",
+      "process.stdout.write(JSON.stringify(out));",
+      "",
+    ].join("\n"),
+  );
+  afterAll(() => {
+    fs.rmSync(outside, { recursive: true, force: true });
+    fs.rmSync(driverDir, { recursive: true, force: true });
+  });
+
+  /** Runs `calls` through the plugin at `pluginFile` with `process.cwd()` outside the repo. */
+  function runOutside(
+    pluginFile: string,
+    calls: unknown[],
+  ): { verdict: string; reason?: string }[] {
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-out-state-"));
+    try {
+      const res = spawnSync("node", [driver, pluginFile, JSON.stringify(calls)], {
+        cwd: outside,
+        env: { ...process.env, TMPDIR: state, TMP: state, TEMP: state },
+        encoding: "utf-8",
+        timeout: 30_000,
+      });
+      if (res.status !== 0) throw new Error(`driver failed: ${res.stderr}`);
+      return JSON.parse(res.stdout) as { verdict: string; reason?: string }[];
+    } finally {
+      fs.rmSync(state, { recursive: true, force: true });
+    }
+  }
+
+  it("opencode guardFetch resolves repo allowlist when process.cwd is outside the repo", () => {
+    // The plugin sits at `<GENERATED>/.opencode/plugin/`, so two levels up is the repository
+    // whose `.bkit/allowlist.json` lists github.com.
+    const plugin = render(
+      ".bkit/core/.opencode/plugin/bkit-guardrails.js",
+      path.join(".opencode", "plugin", "bkit-guardrails.mjs"),
+    );
+    const session = `gr-parity-oc-fetch-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const fetchCall = (url: string) => ({
+      tool: "webfetch",
+      sessionID: session,
+      id: "c",
+      input: { url },
+    });
+    const [github, offList, offListRetry] = runOutside(plugin, [
+      fetchCall("https://github.com"),
+      fetchCall("https://example.com"),
+      fetchCall("https://example.com"),
+    ]);
+    // allowlisted host: allowed on the first call
+    expect(github).toEqual({ verdict: "allow" });
+    // off-list host: held once, the identical retry runs
+    expect(offList.verdict).toBe("deny");
+    expect(offList.reason).toContain(RETRY_MARKER);
+    expect(offListRetry).toEqual({ verdict: "allow" });
+  });
+
+  it("opencode shell workdir takes precedence over the derived project root", () => {
+    const repo = matrixRepo("clean", "chat");
+    // keep the rendered plugin out of the work-state the guard reads
+    fs.appendFileSync(path.join(repo.main, ".git", "info", "exclude"), ".opencode/\n");
+    const pluginFile = path.join(repo.main, ".opencode", "plugin", "bkit-guardrails.mjs");
+    fs.mkdirSync(path.dirname(pluginFile), { recursive: true });
+    fs.writeFileSync(
+      pluginFile,
+      readTemplate(path.resolve(".bkit/core/.opencode/plugin/bkit-guardrails.js")),
+    );
+    const session = `gr-parity-oc-workdir-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const shell = (label: string, input: Record<string, unknown>) => ({
+      tool: "shell",
+      sessionID: `${session}-${label}`,
+      id: "c",
+      input,
+    });
+    const [inWorktree, derived] = runOutside(pluginFile, [
+      shell("wd", { command: "git reset --hard", workdir: repo.worktree }),
+      shell("root", { command: "git reset --hard" }),
+    ]);
+    // the linked worktree is a clean feature checkout: the reset is allowed there
+    expect(inWorktree).toEqual({ verdict: "allow" });
+    // no workdir: the plugin's own checkout (the main one) is the root, where the reset is refused
+    expect(derived.verdict).toBe("deny");
+    expect(derived.reason).toContain("git reset --hard");
+  });
 });

@@ -172,12 +172,61 @@ function requireHookFn(
   };
 }
 
+/**
+ * OpenCode v2.6.5's event stream as `ctx.event.subscribe({ types })` returns it: an async
+ * iterable of `{ type, data }` events. `emit` hands one event to the plugin's reader and
+ * settles once the reader asks for the next one (it has handled this one) or after a short
+ * wait (it never reads the stream).
+ */
+function makeEventStream(): {
+  stream: AsyncIterable<unknown>;
+  emit: (event: unknown) => Promise<void>;
+} {
+  const queue: unknown[] = [];
+  let waiting: ((r: IteratorResult<unknown>) => void) | undefined;
+  let handled: (() => void) | undefined;
+  const stream: AsyncIterable<unknown> = {
+    [Symbol.asyncIterator]() {
+      return {
+        next() {
+          handled?.();
+          handled = undefined;
+          const event = queue.shift();
+          if (event !== undefined) return Promise.resolve({ value: event, done: false });
+          return new Promise<IteratorResult<unknown>>((resolve) => {
+            waiting = resolve;
+          });
+        },
+        return() {
+          return Promise.resolve({ value: undefined, done: true });
+        },
+      };
+    },
+  };
+  const emit = async (event: unknown): Promise<void> => {
+    const done = new Promise<void>((resolve) => {
+      handled = resolve;
+    });
+    if (waiting) {
+      const resolve = waiting;
+      waiting = undefined;
+      resolve({ value: event, done: false });
+    } else {
+      queue.push(event);
+    }
+    await Promise.race([done, new Promise<void>((resolve) => setTimeout(resolve, 300))]);
+  };
+  return { stream, emit };
+}
+
 async function setupV2WithEvents(plugin: RulesPlugin): Promise<{
   after: (input: unknown, output?: unknown) => Promise<void>;
   compactListeners: Array<(payload: unknown) => unknown>;
+  emit: (event: unknown) => Promise<void>;
 }> {
   const hooks: Record<string, HookFn> = {};
   const events: Record<string, Array<(payload: unknown) => unknown>> = {};
+  const { stream, emit } = makeEventStream();
   await plugin.setup({
     tool: {
       hook: async (name: string, cb: HookFn) => {
@@ -185,16 +234,23 @@ async function setupV2WithEvents(plugin: RulesPlugin): Promise<{
       },
     },
     event: {
-      subscribe: async (name: string, cb: (payload: unknown) => unknown) => {
-        const list = events[name] ?? [];
-        list.push(cb);
-        events[name] = list;
+      subscribe: async (options?: { types?: string[] }) => {
+        for (const type of options?.types ?? []) {
+          // a listener plays one v2.6.5 event for `{ sessionID }` through the stream
+          const list = events[type] ?? [];
+          list.push((payload: unknown) =>
+            emit({ type, data: { sessionID: (payload as { sessionID?: string }).sessionID } }),
+          );
+          events[type] = list;
+        }
+        return stream;
       },
     },
   });
   return {
     after: requireHookFn(hooks["execute.after"], "execute.after"),
     compactListeners: events["session.compaction.ended"] ?? [],
+    emit,
   };
 }
 
@@ -288,6 +344,49 @@ describe("opencode plugin — the rules-read advisory", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("opencode bkit-rules re-arms post-compaction advisory for v2.6.5 compaction events", async () => {
+    const shellSrc = fs.readFileSync(path.join(PARTS_DIR, "preflight-rules.sh"), "utf-8");
+    const compactMatch = /^BKIT_RULES_COMPACT_ADVISORY='([^']*)'$/m.exec(shellSrc);
+    expect(compactMatch).not.toBeNull();
+    const compactAdvisory = compactMatch![1]!;
+
+    const freshPath = path.join(GENERATED, `bkit-rules-v265-${Date.now()}.mjs`);
+    fs.writeFileSync(
+      freshPath,
+      readTemplate(path.join(HOOK_SOURCES, ".opencode", "plugin", "bkit-rules.js")),
+    );
+    const loaded: { default: RulesPlugin } = await import(pathToFileURL(freshPath).href);
+    // setupV2WithEvents resolves although the event stream never ends: setup does not wait on it
+    const { after, emit } = await setupV2WithEvents(loaded.default);
+
+    const adviceOf = async (sessionID: string): Promise<string> => {
+      const res: { content: { type: string; text: string }[] } = { content: [] };
+      await after({ tool: "read", sessionID, status: "completed", result: res }, {});
+      return res.content.map((p) => p.text).join("");
+    };
+
+    const armed = newSession();
+    const other = newSession();
+    expect(await adviceOf(armed)).toBe(shellAdvisory());
+    expect(await adviceOf(other)).toBe(shellAdvisory());
+    expect(await adviceOf(armed)).toBe("");
+
+    // an event of another type, and a compaction event without a session id, re-arm nothing
+    await emit({ type: "session.compaction.started", data: { sessionID: armed } });
+    await emit({ type: "session.compaction.ended", data: {} });
+    expect(await adviceOf(armed)).toBe("");
+
+    await emit({ type: "session.compaction.ended", data: { sessionID: armed } });
+    expect(await adviceOf(armed)).toBe(compactAdvisory);
+    expect(await adviceOf(armed)).toBe("");
+    // only the compacted session is re-armed
+    expect(await adviceOf(other)).toBe("");
+
+    // the stream keeps being read: a second compaction re-arms again
+    await emit({ type: "session.compaction.ended", data: { sessionID: armed } });
+    expect(await adviceOf(armed)).toBe(compactAdvisory);
   });
 
   it("opencode bkit-rules.js re-arms with compact advisory on 1.x session.compacted and 2.x session.compaction.ended", async () => {

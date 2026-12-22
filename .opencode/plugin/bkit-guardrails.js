@@ -4,10 +4,12 @@
 // allowlist are refused once, a private-key file every time) and before every terminal
 // command (`shell` in v2, `bash` before v2), and evaluates the
 // tiers through `classifyShell` using the shared quote-aware parser (`shell-lex.js`,
-// `guardrails-cmd.js`, `guardrails-deny.js`, `guardrails-tiers.js`). Deny-tier and
+// `guardrails-cmd.js`, `guardrails-shell.js`, `guardrails-deny.js`, `guardrails-tiers.js`). Deny-tier and
 // production-tier commands throw every time; a refuse-once command throws on its first call
 // and its identical retry in the same session runs, through the hold-once store
-// (`antigravity-hook.js`) and the private retry log (`guardrails-retry.js`).
+// (`antigravity-hook.js`) and the private retry log (`guardrails-retry.js`). A shell edit
+// is held once the same way, carrying the shell-edit notice and the per-file authoring
+// checklist (`gateguard-engine.js`), and its identical retry runs.
 //
 // CONTRACT — do not regress:
 //   - REFUSE BY THROWING: the before-execute hook is block-or-allow (return = allow,
@@ -29,6 +31,17 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 
 const require = createRequire(import.meta.url);
+
+// The repository this plugin file sits in, when it is installed at `<root>/.opencode/plugin/`;
+// undefined for any other location. A detached OpenCode server's own `process.cwd()` is not
+// the repository, so this is the root when no directory arrives with the call.
+const PLUGIN_PROJECT_ROOT = (() => {
+  const dir =
+    import.meta.dirname ?? path.dirname(decodeURIComponent(new URL(import.meta.url).pathname));
+  return path.basename(dir) === "plugin" && path.basename(path.dirname(dir)) === ".opencode"
+    ? path.resolve(dir, "..", "..")
+    : undefined;
+})();
 
 // opencode terminal tool names: `shell` in v2, `bash` before v2.
 const SHELL_TOOLS = new Set(["shell", "bash"]);
@@ -5005,20 +5018,20 @@ if (typeof lexShell !== "function") {
 }
 
 /** The refusal text for a `read` of a private-key file (every time) or an env file (once), else null. */
-function guardRead(input, sessionID) {
-  const v = classifyRead(input.filePath);
+function guardRead(input, sessionID, root) {
+  const v = classifyRead(input.path ?? input.filePath ?? input.file_path);
   if (!v) return null;
   const read = readVerdict(v, "opencode", {
-    hookCtx: hookContext({}),
+    hookCtx: hookContext({ cwd: root }),
     session: sessionID,
   });
   return read.allow ? null : read.reason;
 }
 
 /** The refusal text for the first `webfetch` of a host off the network allowlist, else null. */
-function guardFetch(input, sessionID) {
+function guardFetch(input, sessionID, root) {
   const url = String(input.url || "");
-  const ctx = withGuardContext(hookContext({}));
+  const ctx = withGuardContext(hookContext({ cwd: root }));
   const cmds = [{ program: "curl", words: ["curl", url] }];
   if (curlWgetHostAllowed(cmds, ctx.dirs)) return null;
   const v = {
@@ -5036,12 +5049,12 @@ function guardFetch(input, sessionID) {
   const held = holdOrRetry(
     "guardrails",
     sessionID,
-    JSON.stringify([process.cwd(), command]),
+    JSON.stringify([root, command]),
     advice.text,
     {
       host: "opencode",
       session: sessionID,
-      cwd: process.cwd(),
+      cwd: root,
       fid: ctx.guard.fid,
       rule: v.id,
       command,
@@ -5056,18 +5069,20 @@ function guardFetch(input, sessionID) {
  * for a command `classifyShell` blocks or holds once (a shell edit included), a `read` or
  * `webfetch` it refuses, or null when allowed.
  */
-function bkitGuardrails(toolName, args, sessionID) {
+function bkitGuardrails(toolName, args, sessionID, projectRoot) {
   const input = args && typeof args === "object" ? args : null;
   if (!input) return null;
-  if (toolName === "read") return guardRead(input, sessionID);
-  if (toolName === "webfetch") return guardFetch(input, sessionID);
+  const workdir = typeof input.workdir === "string" && input.workdir ? input.workdir : undefined;
+  const given = typeof projectRoot === "string" && projectRoot ? projectRoot : undefined;
+  const root = path.resolve(workdir ?? given ?? PLUGIN_PROJECT_ROOT ?? process.cwd());
+  if (toolName === "read") return guardRead(input, sessionID, root);
+  if (toolName === "webfetch") return guardFetch(input, sessionID, root);
   if (!SHELL_TOOLS.has(toolName)) return null;
   const cmd = shellCommandText(input.command);
   if (typeof cmd !== "string") return null;
   const c = cmd.trim();
   if (!c) return null;
-  const workdir = typeof input.workdir === "string" && input.workdir ? input.workdir : undefined;
-  const ctx = withGuardContext(hookContext({ cwd: workdir }));
+  const ctx = withGuardContext(hookContext({ cwd: root }));
   const v = classifyShell(c, "opencode", ctx);
   if (!v) return null;
   const advice = composeAdvice(v, "opencode", ADVICE_BUDGETS.opencode, {
@@ -5077,7 +5092,7 @@ function bkitGuardrails(toolName, args, sessionID) {
     reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.opencode.unit),
   });
   if (v.tier === "deny") return advice.text;
-  const dir = workdir ? path.resolve(workdir) : process.cwd();
+  const dir = root;
   if (v.tier === "edit") {
     const sent = adviseOnceDelivery("guardrails", sessionID, JSON.stringify([dir, c]), advice.text);
     if (!sent.delivered) return null;
@@ -5122,24 +5137,29 @@ function isDenyThrow(err) {
 }
 
 /** Throws the refusal for a denied or held command; returns for every other command. */
-function refuseDenied(tool, args, sessionID) {
-  const reason = bkitGuardrails(tool, args, sessionID);
+function refuseDenied(tool, args, sessionID, projectRoot) {
+  const reason = bkitGuardrails(tool, args, sessionID, projectRoot);
   if (reason) throw new BkitGuardrailsDeny(reason);
 }
 
 /** OpenCode 1.x before hook: `(input, output)`, tool args on `output.args`. */
-async function bkitGuardrailsBeforeV1(hookInput, output) {
+async function bkitGuardrailsBeforeV1(rememberedDirectory, hookInput, output) {
   try {
-    refuseDenied(hookInput?.tool, output?.args, hookInput?.sessionID);
+    refuseDenied(hookInput?.tool, output?.args, hookInput?.sessionID, rememberedDirectory);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
 }
 
 /** OpenCode 2.0 before hook: one event, tool args on `event.input`. */
-async function bkitGuardrailsBeforeV2(event) {
+async function bkitGuardrailsBeforeV2(rememberedDirectory, event) {
   try {
-    refuseDenied(event?.tool, event?.input, event?.sessionID);
+    refuseDenied(
+      event?.tool,
+      event?.input,
+      event?.sessionID,
+      event?.directory ?? rememberedDirectory,
+    );
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
@@ -5148,10 +5168,12 @@ async function bkitGuardrailsBeforeV2(event) {
 const bkitGuardrailsPlugin = {
   id: "bkit-guardrails",
   async setup(ctx) {
-    await ctx.tool.hook("execute.before", bkitGuardrailsBeforeV2);
+    const directory = ctx?.directory ?? ctx?.location?.directory;
+    await ctx.tool.hook("execute.before", bkitGuardrailsBeforeV2.bind(null, directory));
   },
-  async server() {
-    return { "tool.execute.before": bkitGuardrailsBeforeV1 };
+  async server(input) {
+    const directory = input?.directory;
+    return { "tool.execute.before": bkitGuardrailsBeforeV1.bind(null, directory) };
   },
 };
 

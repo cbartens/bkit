@@ -42,7 +42,7 @@ const RULES_HOST = "opencode";
 // ---------------------------------------------------------------------------
 // Driver — the one export shape OpenCode 1.x and 2.0 both load (same as
 // `bkit-gateguard.js` and `bkit-readguard.js`): 2.0 calls `setup(ctx)` and registers
-// `execute.after` plus `ctx.event.subscribe("session.compaction.ended", ...)`; 1.18.29+
+// `execute.after` plus a `ctx.event.subscribe({ types: ["session.compaction.ended"] })` stream; 1.18.29+
 // calls `server()` and uses `"tool.execute.after"` plus `event` (`session.compacted`).
 // The file deliberately imports NOTHING from `@opencode/plugin`: that package only exists
 // on 2.0, and importing it would break the module load on 1.x.
@@ -90,19 +90,30 @@ async function bkitRulesAfterV2(event) {
   }
 }
 
+/** OpenCode 2.6.5 event stream: re-arm on each `session.compaction.ended` (`ev.data.sessionID`). */
+async function readCompactionStream(stream) {
+  try {
+    for await (const ev of stream) {
+      try {
+        if (ev?.type === "session.compaction.ended") rearmRulesCompactAdvice(ev?.data?.sessionID);
+      } catch {
+        // fail-open: one bad event does not end the loop
+      }
+    }
+  } catch {
+    // fail-open: a broken stream leaves the startup advisory working
+  }
+}
+
 const bkitRulesPlugin = {
   id: "bkit-rules",
   async setup(ctx) {
     await ctx.tool.hook("execute.after", bkitRulesAfterV2);
     try {
       if (typeof ctx?.event?.subscribe === "function") {
-        await ctx.event.subscribe("session.compaction.ended", (ev) => {
-          try {
-            rearmRulesCompactAdvice(ev?.sessionID ?? ev?.properties?.sessionID);
-          } catch {
-            // fail-open: never let an advisory error reach the host
-          }
-        });
+        const stream = await ctx.event.subscribe({ types: ["session.compaction.ended"] });
+        // read in the background: setup returns without waiting for the stream to end
+        void readCompactionStream(stream);
       }
     } catch {
       // fail-open: keep execute.after registered if event subscription fails

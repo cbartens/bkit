@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   RETIRED_DRIVER_HASHES,
@@ -737,6 +739,91 @@ describe("writeTier2 — retired Claude Code guardrails driver (docs/migrations.
     const askCapableRun = runWithWarnings(askCapableDst);
     expect(outsideBlock(fs.readFileSync(askCapableDst, "utf-8"))).toBe(askCapableDriver);
     expect(askCapableRun.warned).toBe("");
+  });
+});
+
+describe("writeTier2 — retired OpenCode guardrails, gateguard and rules drivers (docs/migrations.md)", () => {
+  const FIXTURES = path.resolve(__dirname, "../../../../tests/fixtures");
+  const DRIVERS = ["guardrails", "gateguard", "rules"] as const;
+  // 6.3.0 release drivers and the `dev` drivers just before the v2 read-path, cwd and
+  // compaction fixes; the gateguard driver is the same text in both.
+  const GENERATIONS = ["opencode-6.3.0", "opencode-dev-1288"] as const;
+
+  function outsideBlock(content: string): string {
+    return driverText(content, "slash-comment") ?? "";
+  }
+
+  function seed(root: string, generation: string, name: string, extra = ""): string {
+    const dst = path.join(root, ".opencode", "plugin", `bkit-${name}.js`);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(
+      dst,
+      fs.readFileSync(path.join(FIXTURES, generation, `bkit-${name}.js.txt`), "utf-8") + extra,
+      "utf-8",
+    );
+    return dst;
+  }
+
+  it("replaces unedited 6.3.0 and pre-fix dev OpenCode guardrails, gateguard and rules drivers", () => {
+    for (const generation of GENERATIONS) {
+      for (const name of DRIVERS) {
+        const label = `${generation} ${name}`;
+        const consumerPath = `.opencode/plugin/bkit-${name}.js`;
+        const src = path.resolve(__dirname, "../..", consumerPath);
+        const dst = seed(path.join(tmpDir, generation), generation, name);
+        const seeded = outsideBlock(fs.readFileSync(dst, "utf-8"));
+        const hash = createHash("sha256").update(seeded).digest("hex");
+        expect(RETIRED_DRIVER_HASHES[consumerPath], label).toContain(hash);
+
+        const ws = makeWriteSet();
+        writeTier2(src, dst, TOKENS, "slash-comment", false, ws);
+        // the driver below `// bkit:end` is now the template's, not the retired one
+        expect(outsideBlock(fs.readFileSync(dst, "utf-8")), label).not.toBe(seeded);
+        expect(outsideBlock(fs.readFileSync(dst, "utf-8")), label).toBe(
+          outsideBlock(fs.readFileSync(src, "utf-8")),
+        );
+        expect(ws.writes, label).toEqual([{ path: dst, action: "write" }]);
+
+        // idempotent: the new driver is not retired, so a second pass writes nothing
+        const again = makeWriteSet();
+        writeTier2(src, dst, TOKENS, "slash-comment", false, again);
+        expect(again.writes, label).toEqual([]);
+      }
+    }
+  });
+
+  const EDIT =
+    '\nimport { fileURLToPath } from "node:url";\nexport const editedHere = fileURLToPath;\n';
+
+  /** Upgrades a seeded 6.3.0 driver (plus `extra` below the block) and returns Node's load error, or "". */
+  function upgradeAndLoad(name: "guardrails" | "gateguard", extra: string): string {
+    const src = path.resolve(__dirname, "../..", `.opencode/plugin/bkit-${name}.js`);
+    const root = path.join(tmpDir, `load-${name}-${extra.length}`);
+    const dst = seed(root, "opencode-6.3.0", name, extra);
+    fs.writeFileSync(path.join(root, "package.json"), '{"type":"module"}\n', "utf-8");
+    writeTier2(src, dst, TOKENS, "slash-comment", false, makeWriteSet());
+    const url = JSON.stringify(pathToFileURL(dst).href);
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const m = await import(${url}); if (!m.default) throw new Error("no default export");`,
+      ],
+      { encoding: "utf-8", cwd: root },
+    );
+    const kept = extra === "" || fs.readFileSync(dst, "utf-8").includes("editedHere");
+    const loadError = run.status === 0 ? "" : run.stderr.split("\n").slice(0, 6).join(" | ");
+    return kept ? loadError : `edit lost on upgrade ${loadError}`;
+  }
+
+  it("upgraded OpenCode plugins load from a 6.3.0 driver and from an edited driver that imports fileURLToPath", () => {
+    expect({
+      guardrails6: upgradeAndLoad("guardrails", ""),
+      gateguard6: upgradeAndLoad("gateguard", ""),
+      guardrailsEdited: upgradeAndLoad("guardrails", EDIT),
+      gateguardEdited: upgradeAndLoad("gateguard", EDIT),
+    }).toEqual({ guardrails6: "", gateguard6: "", guardrailsEdited: "", gateguardEdited: "" });
   });
 });
 

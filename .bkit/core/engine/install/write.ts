@@ -1207,16 +1207,26 @@ export const RETIRED_DRIVER_HASHES: Readonly<Record<string, readonly string[]>> 
     "ec25ae7605b88dcf63910914b42c1149cb36c9ba7deaaf0e0bec272fb331af19",
   ],
   // 6.2.0: 2-argument `bkitGuardrails(tool, args)` driver drops `sessionID` on every call.
+  // 6.3.0 and pre-fix dev: `read` ignores the v2 `path` key and the repo checks use the server's `process.cwd()`.
   ".opencode/plugin/bkit-guardrails.js": [
     "1ce76d35288a8827d609c7bdcdf3bf1b7dfdcad5cade7ea7fd9f7bfbf53c6601",
+    "92942053f5836e85f0232fd1bc6ed1a5c796362f3f7d897ed087532ca1b5299a",
+    "32893089c0b24793c0344e2d09b5a306e68044137476def8f80e7158cdc7efb3",
+  ],
+  // 6.3.0 and pre-fix dev: the new-file test and the outside-repo hold use the server's `process.cwd()`.
+  ".opencode/plugin/bkit-gateguard.js": [
+    "16e49cd01b7404e27a3308f664fbf8a24d17249cb505daccfbab4a2c05143613",
   ],
   // 6.1.0-6.2.0: `PreToolUse`-only driver; misses `SessionStart` (`source: "compact"`) advice.
   ".codex/hooks/bkit-rules.cjs": [
     "bb7910c523cdcf2c0684a96c1ed2faf5b0bc840c8e0b0016e999a4a1f0784c18",
   ],
   // 6.1.0-6.2.0: startup-only driver; subscribes to neither 1.x `session.compacted` nor 2.x `session.compaction.ended`.
+  // 6.3.0 and pre-fix dev: `subscribe("session.compaction.ended", cb)` is not the v2.6.5 `{ types }` stream, so `/compact` never re-arms.
   ".opencode/plugin/bkit-rules.js": [
     "8eaea2dc56ebe2f651f793e9e7e56e57f51bacf70e9ba8930b604f6a97567466",
+    "b52025ac130e9267b129244a71d8658b8aedb3f45b32abfc6dc02c3654759d2e",
+    "6b481eb5e296f6f713d60d7a58505f418f073518740a77a095893524e4f4c51d",
   ],
 };
 
