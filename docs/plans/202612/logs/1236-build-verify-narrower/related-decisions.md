@@ -13627,31 +13627,6 @@ rows:
     status: ACTIVE
   -
     schema: 3
-    ts: 1794718141561
-    firstTs: 1794713865674
-    updates: 3
-    kind: decision
-    key: 951-holistic-base-last-clean-check
-    repo: cbartens/bkit
-    bkit:
-      version: 6.1.1
-    by:
-      workflow: utility
-      step: manual
-    references:
-      - "951"
-      - https://github.com/cbartens/bkit/issues/951
-      - .bkit/core/engine/commands/workflow/status.ts
-      - .bkit/core/engine/ledgers/status.ts
-      - .bkit/core/engine/commands/ci/push-gate.ts
-      - docs/plans/202611/951-build-repeat-whole-plan.md
-    summary: A holistic check tests the files changed since the commit of the run's last holistic check that found no problems, else since origin/dev
-    description: `bkit status route --step=build-plan-verify-holistic` prints `cleanBase`: the parentSha of `lastCleanRound` (the active run's newest DONE row `cleanRound` accepts), or `origin/dev` when there is none or the sha is no longer an ancestor of HEAD (`git merge-base --is-ancestor`, the check `hasVerifiedIncrement` uses; a resume rebase leaves the pre-rebase sha resolvable but off the branch). A restarted run's first check tests the whole feature from `origin/dev`. Step 10 holds it as HOLISTIC_BASE and passes it as the verify Context's `Test base`.
-    rationale: A check that found gaps has not proven the changes it checked, so the base stays put and the next check tests those changes together with the fix. The base is read from the active run, like the allowance, so an earlier run's clean row never narrows a new run's first check.
-    alternatives: Base on the previous holistic check whatever its verdict (skips unproven changes); always origin/dev (the previous rule, re-tests the whole feature every round); read the base across every run (a new run inherits an earlier run's base)
-    status: ACTIVE
-  -
-    schema: 3
     ts: 1794718141563
     firstTs: 1794718141563
     updates: 1
@@ -20234,33 +20209,6 @@ rows:
       step: 3
   -
     schema: 3
-    ts: 1797216813424
-    firstTs: 1797216813424
-    updates: 1
-    kind: decision
-    key: 1225-max-load-per-core-setting
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: plan
-      step: plan-generate
-      subagent: bkit-plan-generate
-      modelSource: unavailable
-    references:
-      - "1225"
-      - docs/plans/202612/logs/1225-test-commands-enforce/plan-v1-draft.md
-      - .bkit/core/engine/shared/settings.ts
-    summary: bkit.workflows.maxLoadPerCore (default 1, 0 = off) sets the load limit as a multiple of the machine's logical cores, seeded on install and upgrade
-    description: Plan for #1225 (Q3, assumed unless the owner answers otherwise). The limit is maxLoadPerCore x os.availableParallelism(); a test command starts only while the 1-minute load is below it. readBkitConfig reads a finite number >= 0, else 1. SEEDED_BKIT_DEFAULTS adds it if missing, like minFreeGb. Default 1 equals the current brief rule (10) on a 10-core machine. On by default is a behaviour change for every consumer and needs the owner's confirmation.
-    rationale: One committed, visible key that means the same on machines with different core counts, needing no per-machine environment setup.
-    alternatives: An absolute bkit.workflows.maxLoad, unset = off; a per-machine BKIT_MAX_LOAD environment variable; the issue's bkit.workflows.tests.waitForRoom command name.
-    status: ACTIVE
-    decided:
-      by: agent
-      step: 5
-  -
-    schema: 3
     ts: 1797216813427
     firstTs: 1797216813427
     updates: 1
@@ -20384,30 +20332,6 @@ rows:
       by: owner
   -
     schema: 3
-    ts: 1797224243876
-    firstTs: 1797224243876
-    updates: 1
-    kind: decision
-    key: 1198-compaction-tip-flags-mismatch
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: design
-      step: design-close-workflow
-    references:
-      - "1198"
-      - 549-compaction-threshold-is-a-tip-not-shipped
-      - docs/plans/202612/1198-use-one-compaction-design.md
-    summary: The compaction-window setup tip fires when the Claude or Codex setting is missing or differs from bkit.autoCompactWindow, and names both values
-    description: Still a tip, not a shipped setting, so decision 549 holds; a consumer who chose another value on purpose silences it through bkit.advisories.ignore.
-    rationale: answered by owner: ok (to the recommended B, also flag a mismatch)
-    alternatives: Fire only when the setting is missing (a consumer's settings can silently differ from the one number).
-    status: ACTIVE
-    decided:
-      by: owner
-  -
-    schema: 3
     ts: 1797224243877
     firstTs: 1797224243877
     updates: 1
@@ -20522,30 +20446,6 @@ rows:
     description: No whole-gate run per finding: that would take minutes per check and hold the tests lock that the build's test step needs.
     rationale: answered by owner: ok
     alternatives: B) run the consumer's whole declared test gate through bkit tests run --gate
-    status: ACTIVE
-    decided:
-      by: owner
-  -
-    schema: 3
-    ts: 1797227412186
-    firstTs: 1797227412186
-    updates: 1
-    kind: decision
-    key: 1225-engine-enforces-machine-load-limit-os-loadavg
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: utility
-      step: utility:owner-1225-answers
-    references:
-      - #1225
-      - docs/plans/202612/1225-test-commands-enforce-plan.md
-      - 724-tests-lock-fixed-slots-not-live-load
-    summary: Test verbs and pre-push check 1-minute load via os.loadavg() against bkit.workflows.maxLoadPerCore (default 1, LOCAL only) before starting; landing gates skip the check via BKIT_LOAD_CHECKED=1
-    description: Owner approved #1225 plan Q0:B, Q1:A (departing from 724-tests-lock-fixed-slots-not-live-load), Q2:A (engine os.loadavg() instead of consumer script), Q3:A (bkit.workflows.maxLoadPerCore default 1 on LOCAL), Q4-Q6:A (wait up to host budget then exit 81 / NOT RUN, inside engine before lock), Q7:B (landing gates pass BKIT_LOAD_CHECKED=1), and Q8:A (owner raises word ceilings once after Task 8). All 3 Human Confirmation boxes ticked.
-    rationale: answered by owner in manager chat (2026-12-14): Approve 3 (#1225 Q0:B Q1:A Q2:A Q3:A Q4-Q6:A Q7:B Q8:A + tick 3 boxes)
-    alternatives: Keep prose brief rule only; consumer-configured waitForRoom script; check inside machine-lock Bash template; exit 81 immediately without waiting
     status: ACTIVE
     decided:
       by: owner
@@ -20955,34 +20855,6 @@ rows:
     description: Owner confirmed #1240 plan Gate 1 on 2026-12-15: Q1=A (count a chat that was unreadable on an earlier step and later advised in both windowCrossedAdvised and sizeUnreadable so transient reader failures remain visible), Q2=A (final build task drafts the WS-7 #690 host-compaction recheck comment in docs/plans/202612/logs/1240-chat-compaction-recommendation/690-recheck-comment.md so the workflow orchestrator posts it before closing), and ticked all three human confirmation boxes.
     rationale: Owner confirmed Q1:A, Q2:A, and all three Gate 1 boxes on 2026-12-15 under #1094.
     alternatives: Q1:B count only in windowCrossedAdvised; Q2:B leave posting #690 recheck comment as a manual post-merge step.
-    status: ACTIVE
-    decided:
-      by: owner
-  -
-    schema: 3
-    ts: 1797328283883
-    firstTs: 1793237760995
-    updates: 6
-    kind: decision
-    key: 724-tests-lock-fixed-slots-not-live-load
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: utility
-      step: utility:decisions
-    references:
-      - "724"
-      - "921"
-      - "961"
-      - "966"
-      - #1225
-      - docs/plans/202612/1225-test-commands-enforce-plan.md
-      - 1225-engine-enforces-machine-load-limit-os-loadavg
-    summary: The machine-wide tests lock admits a fixed number of heavy runs, defaulted from the core count on a local run only; bkit test commands separately enforce the 1-minute load limit before taking a slot (#1225)
-    description: The default slot count comes from the core count only for the LOCAL runtime: 2 slots on 8 or more cores, else 1. Any other runtime defaults to 1 slot. BKIT_TEST_SLOTS overrides it, and each holder exports BKIT_TEST_WORKERS = max(1, floor(cores / slots) - 1) for the chosen slot count. Slot 1 is tests.lock and later slots use tests.<k>.lock. Revised on #1225 (owner Q1:A, 2026-12-14, recorded in 1225-engine-enforces-machine-load-limit-os-loadavg): the lock script itself still admits by fixed slots only, while bkit test verbs and pre-push check 1-minute os.loadavg() against bkit.workflows.maxLoadPerCore (default 1, LOCAL runtime only) before entering the lock.
-    rationale: Owner approved departing from 'live load never decides who runs' on 2026-12-14 (#1225 Q1:A) so heavy test commands enforce the machine load limit automatically instead of relying on agents to check uptime.
-    alternatives: Keep 'live load never decides who runs' with prompt-only load checks; check live load inside bkit-machine-lock.sh itself.
     status: ACTIVE
     decided:
       by: owner
@@ -24596,42 +24468,6 @@ rows:
       step: 3
   -
     schema: 3
-    ts: 1797822901837
-    firstTs: 1792828393131
-    updates: 2
-    kind: decision
-    key: 668-plan-caps-setting
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: utility
-      step: utility:owner-directed-ledger-fixes
-    references:
-      - #668
-      - 796-group-caps-raised-to-5-and-25
-      - .bkit/core/engine/shared/settings.ts:75
-      - .bkit/core/engine/shared/settings.ts:264
-      - .bkit/core/engine/shared/settings.ts:459
-      - .bkit/core/engine/checks/before/repo.ts:102
-      - .bkit/core/engine/commands/workflow/tests.ts
-      - .bkit/core/engine/commands/workflow/challenge.ts
-      - .bkit/core/engine/commands/workflow/repo.ts:185
-      - .bkit/core/engine/install/modules/core.ts
-      - .bkit/core/.bkit/workflows.md § Test-first
-    status: ACTIVE
-    summary: Plan caps are package.json `bkit.workflows.tasks` (maxPerGroup 5, maxTestsPerGroup 25, maxTestsPerTask 10, maxTestFilesPerTask 3 by default); agents get the live values from `bkit repo info`
-    description: `CONFIG_DEFAULTS.tasks` in `.bkit/core/engine/shared/settings.ts` holds the defaults; `readBkitConfig` reads each key and falls back per key on anything that is not an integer >= 1, and preflight advisory `bkit-tasks-invalid` names the bad keys. Install / upgrade seed the block like every other `bkit` setting (missing keys only). `tests plan-check` and `challenge merge` read the caps of the checkout they run in and refuse a plan over any cap. `bkit repo info` prints `tasks`; `/bkit-plan` and `/bkit-build` Step 1 hold the four values and pass them in Context to every agent that writes, reviews, executes or verifies the plan. Prompts and workflows name the held values, never a number; a workflow-shape test refuses a literal cap. The default values come from decision `796-group-caps-raised-to-5-and-25`.
-    rationale: Owner, 2026-10-24: a consumer with a bigger or smaller agent context window needs different group sizes, and a constant forces a bkit release to change them. `repo info` already prints settings-derived facts at Step 1 of every workflow, so the caps reach agents without a new verb.
-    alternatives:
-      - Keep the constants in tests.ts (no consumer control)
-      - A new `bkit settings` verb printing the caps (a second Step 1 call for one fact)
-      - Read the caps from the plan-check report (no plan exists before plan-generate runs)
-    decided:
-      by: owner
-      step: 3
-  -
-    schema: 3
     ts: 1797822901842
     firstTs: 1792301924511
     updates: 4
@@ -24658,9 +24494,230 @@ rows:
       step: 3
   -
     schema: 3
-    ts: 1797829053811
+    ts: 1797841596534
+    firstTs: 1797840867745
+    updates: 2
+    kind: decision
+    key: 1310-load-wait-accounting
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-apply-review
+      subagent: bkit-plan-update
+      modelSource: unavailable
+    references:
+      - #1310
+      - docs/plans/202612/logs/1310-stats-record-time/plan-v2-reviewed.md
+      - .bkit/core/engine/commands/lib.ts
+      - .bkit/core/engine/commands/workflow/junit.ts
+      - .bkit/core/engine/commands/workflow/branches.ts
+    summary: Preserve held execution and forward the original load-check interval through existing timing records.
+    description: Decision order step 3 preserves the prior heldMs correction: load checks precede lock acquisition, so subtract loadWaitMs only from wall fallback. Review traced outer underTestsLock timestamps around Git separately from the nested hook check; existing LockStatus has duration fields but no reliable check origin. Extend existing transport with optional safe epoch-ms load_wait_started_at_ms/loadWaitStartedAt captured from the check's existing starting clock reading, alongside load_wait_ms/loadWaitMs. Carry that origin into spans, union overlapping original intervals once, preserve separate consecutive waits, and clip the same interval to run and step windows. Historical duration-only rows retain startedAt reconstruction and absent duration stays zero. Keep the splitter input optional with an empty-list default and preserve its source-only zero-import contract through the first group. These are measurement-only proposals subject to the unchanged owner-sensitive-file consent question; no wrapper, hook, gate, threshold, budget or exit-code change is authorized.
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1797855321324
+    firstTs: 1797855321324
+    updates: 1
+    kind: decision
+    key: 1234-codex-standard-owner-command
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - #1234
+      - https://github.com/cbartens/bkit/issues/1234#issuecomment-7911652242
+      - https://github.com/cbartens/bkit/issues/1094#issuecomment-7904568159
+      - .bkit/core/engine/install/shell-permissions.ts
+    summary: Use the project-local npx bkit form for Codex owner decisions, with a prompt rule for both spellings of the owner flag.
+    description: The owner confirmed the bounded plan revision and managed sensitive-file regression in Q16 A. Require policy evidence of a prompt before completing Task 26. The run-start grant cannot authorize an answer. Preserve managed guard refusals on hosts without verified prompting.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1797855321326
+    firstTs: 1797855321326
+    updates: 1
+    kind: decision
+    key: 1311-github-sync-prefixed-router-secret
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - #1311
+      - https://github.com/cbartens/bkit/issues/1311#issuecomment-7911652722
+      - https://github.com/cbartens/bkit/issues/1094#issuecomment-7904568159
+      - 719-cloud-router-secrets-bkit-prefixed
+      - scripts/secrets/bkit-secrets.config.mjs
+    summary: Use BKIT_ANTHROPIC_API_KEY as both the local source and GitHub destination for the cloud router.
+    description: Q17 A authorizes the repository mapping correction and removal of its stale adjacent comment, verified only by dry runs. It leaves the sync engine and the existing policy for empty sources unchanged. No live sync or credentials were authorized.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1797856021488
+    firstTs: 1797856021488
+    updates: 1
+    kind: decision
+    key: 1308-serena-worktree-trust
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - #1308
+      - https://github.com/cbartens/bkit/issues/1308#issuecomment-7911952323
+      - https://github.com/cbartens/bkit/issues/1094#issuecomment-7911516293
+    summary: Leave workflow worktrees untrusted by default in Serena setup.
+    description: A branch can supply executable project settings. Explain the trust implications and that untrusted worktrees use built-in settings, including the default TypeScript version.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1797856021490
+    firstTs: 1797856021490
+    updates: 1
+    kind: decision
+    key: 1308-serena-return-switch
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - #1308
+      - https://github.com/cbartens/bkit/issues/1308#issuecomment-7911952323
+      - https://github.com/cbartens/bkit/issues/1094#issuecomment-7911516293
+    summary: Check whether the destination lets Serena switch back before activating a worktree.
+    description: The engine must skip a switch into a checkout that disables project switching and report why.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1797856021491
+    firstTs: 1797856021491
+    updates: 1
+    kind: decision
+    key: 1308-serena-session-isolation
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - #1308
+      - https://github.com/cbartens/bkit/issues/1308#issuecomment-7911952323
+      - https://github.com/cbartens/bkit/issues/1094#issuecomment-7911516293
+    summary: Measure host isolation before allowing Serena project switching in workflow chats.
+    description: Only switch where per-chat isolation is verified. When switching is unavailable or isolation is unverified, use text search scoped to the correct worktree and verify the fallback on each affected host.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1797895296803
+    firstTs: 1797216813424
+    updates: 2
+    kind: decision
+    key: 1225-max-load-per-core-setting
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:move-max-load-per-core
+    references:
+      - "1225"
+      - docs/plans/202612/logs/1225-test-commands-enforce/plan-v1-draft.md
+      - .bkit/core/engine/shared/settings.ts
+    summary: bkit.testing.maxLoadPerCore (default 1, 0 = off) sets the load limit as a multiple of the machine's logical cores, seeded on install and upgrade
+    description: The limit is maxLoadPerCore x os.availableParallelism(); a test, lint or gate command starts only while the 1-minute load is below it. readBkitConfig reads a finite number >= 0, else 1. SEEDED_BKIT_DEFAULTS adds it if missing. It sits in the testing group because only test, lint, gate and pre-push commands read it; it does not limit builds, agents or plan size.
+    rationale: One committed, visible key that means the same on machines with different core counts, needing no per-machine environment setup.
+    alternatives: bkit.workflows.maxLoadPerCore, beside minFreeGb; bkit.workflows.tasks, which holds plan-size caps; an absolute maxLoad, unset = off; a per-machine BKIT_MAX_LOAD environment variable.
+    status: ACTIVE
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1797895296804
+    firstTs: 1797227412186
+    updates: 2
+    kind: decision
+    key: 1225-engine-enforces-machine-load-limit-os-loadavg
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:move-max-load-per-core
+    references:
+      - #1225
+      - docs/plans/202612/1225-test-commands-enforce-plan.md
+      - 724-tests-lock-fixed-slots-not-live-load
+    summary: Test verbs and pre-push check 1-minute load via os.loadavg() against bkit.testing.maxLoadPerCore (default 1, LOCAL only) before starting; landing gates skip the check via BKIT_LOAD_CHECKED=1
+    description: Owner approved #1225 plan Q0:B, Q1:A (departing from 724-tests-lock-fixed-slots-not-live-load), Q2:A (engine os.loadavg() instead of consumer script), Q3:A (bkit.testing.maxLoadPerCore default 1 on LOCAL), Q4-Q6:A (wait up to host budget then exit 81 / NOT RUN, inside engine before lock), Q7:B (landing gates pass BKIT_LOAD_CHECKED=1), and Q8:A (owner raises word ceilings once after Task 8). All 3 Human Confirmation boxes ticked.
+    rationale: answered by owner in manager chat (2026-12-14): Approve 3 (#1225 Q0:B Q1:A Q2:A Q3:A Q4-Q6:A Q7:B Q8:A + tick 3 boxes)
+    alternatives: Keep prose brief rule only; consumer-configured waitForRoom script; check inside machine-lock Bash template; exit 81 immediately without waiting
+    status: ACTIVE
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1797895296805
+    firstTs: 1793237760995
+    updates: 7
+    kind: decision
+    key: 724-tests-lock-fixed-slots-not-live-load
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:move-max-load-per-core
+    references:
+      - "724"
+      - "921"
+      - "961"
+      - "966"
+      - #1225
+      - docs/plans/202612/1225-test-commands-enforce-plan.md
+      - 1225-engine-enforces-machine-load-limit-os-loadavg
+    summary: The machine-wide tests lock admits a fixed number of heavy runs, defaulted from the core count on a local run only; bkit test commands separately enforce the 1-minute load limit before taking a slot (#1225)
+    description: The default slot count comes from the core count only for the LOCAL runtime: 2 slots on 8 or more cores, else 1. Any other runtime defaults to 1 slot. BKIT_TEST_SLOTS overrides it, and each holder exports BKIT_TEST_WORKERS = max(1, floor(cores / slots) - 1) for the chosen slot count. Slot 1 is tests.lock and later slots use tests.<k>.lock. Revised on #1225 (owner Q1:A, 2026-12-14, recorded in 1225-engine-enforces-machine-load-limit-os-loadavg): the lock script itself still admits by fixed slots only, while bkit test verbs and pre-push check 1-minute os.loadavg() against bkit.testing.maxLoadPerCore (default 1, LOCAL runtime only) before entering the lock.
+    rationale: Owner approved departing from 'live load never decides who runs' on 2026-12-14 (#1225 Q1:A) so heavy test commands enforce the machine load limit automatically instead of relying on agents to check uptime.
+    alternatives: Keep 'live load never decides who runs' with prompt-only load checks; check live load inside bkit-machine-lock.sh itself.
+    status: ACTIVE
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1797898152121
     firstTs: 1792825428929
-    updates: 3
+    updates: 4
     kind: decision
     key: 668-subagent-autocompact-window-300k
     repo: cbartens/bkit
@@ -24668,7 +24725,7 @@ rows:
       version: 6.3.0
     by:
       workflow: utility
-      step: utility:manual
+      step: utility:bkit-settings-layout
     references:
       - #668
       - #690
@@ -24680,8 +24737,8 @@ rows:
       - .bkit/core/.bkit/providers.md
       - .bkit/core/engine/shared/settings.ts
     status: ACTIVE
-    summary: `bkit.autoCompactWindow` defaults to 400000 and every host gets that number as it is: Claude `bkit-*` subagent frontmatter, the Codex and Antigravity CLI tip values and the Antigravity `/compact` advice; main-session compaction stays a consumer tip
-    description: `CONFIG_DEFAULTS.autoCompactWindow` in `.bkit/core/engine/shared/settings.ts` is 400000. `bkit upgrade` renders `autoCompactWindow: <bkit.autoCompactWindow>` into every `bkit-*` Claude agent; the hand-authored `.claude/agents/utility-*.md` carry 400000. It only lowers the window: a lower repo / user setting and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` still win; needs Claude Code v2.1.296+. `applyCodexAgent`, `applyOpencodeAgent`, `applyT3` (Cursor) and `applyAntigravityPrompt` drop it. No per-host adjustment of the number (owner, 2026-12-21). Per-host facts and sources: `.bkit/providers.md` § Context compaction.
+    summary: `bkit.providers.autoCompactWindow` defaults to 400000 and every host gets that number as it is: Claude `bkit-*` subagent frontmatter, the Codex and Antigravity CLI tip values and the Antigravity `/compact` advice; main-session compaction stays a consumer tip
+    description: `CONFIG_DEFAULTS.autoCompactWindow` in `.bkit/core/engine/shared/settings.ts` is 400000. `bkit upgrade` renders `autoCompactWindow: <bkit.providers.autoCompactWindow>` into every `bkit-*` Claude agent; the hand-authored `.claude/agents/utility-*.md` carry 400000. It only lowers the window: a lower repo / user setting and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` still win; needs Claude Code v2.1.296+. `applyCodexAgent`, `applyOpencodeAgent`, `applyT3` (Cursor) and `applyAntigravityPrompt` drop it. No per-host adjustment of the number (owner, 2026-12-21). Per-host facts and sources: `.bkit/providers.md` § Context compaction.
     rationale: Claude Code's own default is `auto`, which Anthropic tunes per model: a 400K window on models with a native 1M window (code.claude.com/docs/en/model-config.md). Under the Build on the host goal the host's tuned value is the base, and 300K had no recorded reason and no quality check on a real build. 400000 matches `auto` on 1M models, while the rendered frontmatter still protects sessions that stay at 1M (Desktop and cloud scheduled tasks, self-hosted sessions, Claude Code before v2.1.334). It is a safety net, not the cap: group size, the 160k handover and `maxTurns` stop an agent first. The owner chose one number on every host over a derived per-host compaction point, which would rest on an undocumented gap between Claude's window and where its summary runs.
     decided:
       by: owner
@@ -24689,9 +24746,9 @@ rows:
       goal: Build on the host
   -
     schema: 3
-    ts: 1797829067227
+    ts: 1797898152946
     firstTs: 1791965587590
-    updates: 3
+    updates: 4
     kind: decision
     key: 549-compaction-threshold-is-a-tip-not-shipped
     repo: cbartens/bkit
@@ -24699,7 +24756,7 @@ rows:
       version: 6.3.0
     by:
       workflow: utility
-      step: utility:manual
+      step: utility:bkit-settings-layout
     references:
       - #549
       - #543
@@ -24709,18 +24766,242 @@ rows:
       - https://github.com/cbartens/bkit/issues/1132
       - #1312
     status: ACTIVE
-    summary: Main-session compaction settings remain operator choices, while bkit ships a `bkit.autoCompactWindow` safety net (default 400,000 tokens) for Claude Code subagents.
-    description: Claude Code: `autoCompactWindow` in `.claude/settings.json` (install keeps consumer keys). Codex: `model_auto_compact_token_limit` above the first `[table]` in `.codex/config.toml`. opencode: no absolute trigger, per-model `limit.input` workaround only. Cursor: no native absolute auto-compaction setting. Antigravity CLI v1.5.15 and later accepts AGY_CLI_AUTO_COMPACT_OVERRIDE; the App and IDE expose manual /compact without a configurable automatic threshold. The later #668 decision sets `autoCompactWindow: <bkit.autoCompactWindow>` (default 400000) on shipped Claude Code subagents and keeps the project-level choice with the operator. A live Claude Code 2.1.299 run confirmed subagents (built-in general-purpose and custom) auto-compact under a project `autoCompactWindow`; Codex 0.162.1 source copies the parent config into spawned agents.
+    summary: Main-session compaction settings remain operator choices, while bkit ships a `bkit.providers.autoCompactWindow` safety net (default 400,000 tokens) for Claude Code subagents.
+    description: Claude Code: `autoCompactWindow` in `.claude/settings.json` (install keeps consumer keys). Codex: `model_auto_compact_token_limit` above the first `[table]` in `.codex/config.toml`. opencode: no absolute trigger, per-model `limit.input` workaround only. Cursor: no native absolute auto-compaction setting. Antigravity CLI v1.5.15 and later accepts AGY_CLI_AUTO_COMPACT_OVERRIDE; the App and IDE expose manual /compact without a configurable automatic threshold. The later #668 decision sets `autoCompactWindow: <bkit.providers.autoCompactWindow>` (default 400000) on shipped Claude Code subagents and keeps the project-level choice with the operator. A live Claude Code 2.1.299 run confirmed subagents (built-in general-purpose and custom) auto-compact under a project `autoCompactWindow`; Codex 0.162.1 source copies the parent config into spawned agents.
     rationale: Earlier compaction trades summary detail and agent-kill risk (`Autocompact is thrashing`) against re-read cost, and no window has been quality-checked on a real build. That trade-off is the consumer's to make. Shipped in `.bkit/shared/.claude/settings.json` it could not be changed in the committed file, because install restores template keys.
     decided:
       by: owner
       step: 2
+  -
+    schema: 3
+    ts: 1797898153783
+    firstTs: 1792828393131
+    updates: 3
+    kind: decision
+    key: 668-plan-caps-setting
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:bkit-settings-layout
+    references:
+      - #668
+      - 796-group-caps-raised-to-5-and-25
+      - .bkit/core/engine/shared/settings.ts:75
+      - .bkit/core/engine/shared/settings.ts:264
+      - .bkit/core/engine/shared/settings.ts:459
+      - .bkit/core/engine/checks/before/repo.ts:102
+      - .bkit/core/engine/commands/workflow/tests.ts
+      - .bkit/core/engine/commands/workflow/challenge.ts
+      - .bkit/core/engine/commands/workflow/repo.ts:185
+      - .bkit/core/engine/install/modules/core.ts
+      - .bkit/core/.bkit/workflows.md § Test-first
+    status: ACTIVE
+    summary: Plan caps are package.json `bkit.workflows.plan.tasks` (maxPerGroup 5, maxTestsPerGroup 25, maxTestsPerTask 10, maxTestFilesPerTask 3 by default); agents get the live values from `bkit repo info`
+    description: `CONFIG_DEFAULTS.tasks` in `.bkit/core/engine/shared/settings.ts` holds the defaults; `readBkitConfig` reads each key and falls back per key on anything that is not an integer >= 1, and preflight advisory `bkit-tasks-invalid` names the bad keys. Install / upgrade seed the block like every other `bkit` setting (missing keys only). `tests plan-check` and `challenge merge` read the caps of the checkout they run in and refuse a plan over any cap. `bkit repo info` prints `tasks`; `/bkit-plan` and `/bkit-build` Step 1 hold the four values and pass them in Context to every agent that writes, reviews, executes or verifies the plan. Prompts and workflows name the held values, never a number; a workflow-shape test refuses a literal cap. The default values come from decision `796-group-caps-raised-to-5-and-25`.
+    rationale: Owner, 2026-10-24: a consumer with a bigger or smaller agent context window needs different group sizes, and a constant forces a bkit release to change them. `repo info` already prints settings-derived facts at Step 1 of every workflow, so the caps reach agents without a new verb.
+    alternatives:
+      - Keep the constants in tests.ts (no consumer control)
+      - A new `bkit settings` verb printing the caps (a second Step 1 call for one fact)
+      - Read the caps from the plan-check report (no plan exists before plan-generate runs)
+    decided:
+      by: owner
+      step: 3
+  -
+    schema: 3
+    ts: 1797898154822
+    firstTs: 1797224243876
+    updates: 2
+    kind: decision
+    key: 1198-compaction-tip-flags-mismatch
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:bkit-settings-layout
+    references:
+      - "1198"
+      - 549-compaction-threshold-is-a-tip-not-shipped
+      - docs/plans/202612/1198-use-one-compaction-design.md
+    summary: The compaction-window setup tip fires when the Claude or Codex setting is missing or differs from bkit.providers.autoCompactWindow, and names both values
+    description: Still a tip, not a shipped setting, so decision 549 holds; a consumer who chose another value on purpose silences it through bkit.advisories.ignore.
+    rationale: answered by owner: ok (to the recommended B, also flag a mismatch)
+    alternatives: Fire only when the setting is missing (a consumer's settings can silently differ from the one number).
+    status: ACTIVE
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1797898154827
+    firstTs: 1797898154827
+    updates: 1
+    kind: decision
+    key: bkit-settings-one-comment-per-group-in-workflow-order
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:bkit-settings-layout
+    references:
+      - #1133
+      - 1225-max-load-per-core-setting
+      - .bkit/core/engine/install/modules/core.ts
+      - .bkit/core/engine/shared/settings.ts
+      - docs/migrations.md
+    summary: The `package.json` `bkit` groups sit in the order the workflows use them, and each group carries one `comments` string that explains every setting in it and names the doc to read
+    description: Install and upgrade add missing settings, refresh the `comments` text, and order the known keys; values and a repo's own keys stay. `bkit.providers.autoCompactWindow`, `bkit.workflows.worktrees` (with `minFreeGb`), `bkit.workflows.plan.tasks` and `bkit.testing.maxLoadPerCore` are the only paths the engine reads; `migrateBkitLayout` moves the 6.3.x ones. `steps finish --commit=auto` ignores a `comments` change and refuses a changed `bkit.testing.maxLoadPerCore`, as it does any `bkit.workflows` value.
+    rationale: JSON has no comments, so a person editing the file had to search the docs for each setting. Each setting sits with the thing it controls.
+    alternatives: One comment per setting (rejected: the values should hold settings only); a reader fallback to the old names (rejected: engine code reads only the current shape).
+    status: ACTIVE
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1797908444221
+    firstTs: 1797908444221
+    updates: 1
+    kind: decision
+    key: 1236-p1-production-full
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - https://github.com/cbartens/bkit/issues/1236
+      - docs/plans/202612/1236-build-verify-narrower-design.md
+      - docs/plans/202612/logs/1236-build-verify-narrower/plan-v1-draft.md
+    status: ACTIVE
+    summary: Plan disabled P-1 candidate support while both production review types remain full
+    description: P-1 covers WS-1–3 only. Every first and production repeat review keeps full scope, pins, gap format, safeguards and Decision Pause. No trial, readiness execution, rollout or gate-first routing change is authorized.
+    rationale: The design and newest planning authorization require a disabled candidate; Q34 A approves planning only.
+    alternatives: Activate narrowing from inspection; run a paid comparison; change models or skip holistic review.
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1797908444227
+    firstTs: 1797908444227
+    updates: 1
+    kind: decision
+    key: 1236-p1-truthful-retained-coverage
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - https://github.com/cbartens/bkit/issues/1236
+      - docs/plans/202612/1236-build-verify-narrower-design.md
+      - docs/plans/202612/logs/1236-build-verify-narrower/plan-v1-draft.md
+      - https://github.com/cbartens/bkit/issues/1236#issuecomment-7934563712
+    status: ACTIVE
+    summary: Plan explicit fresh and retained evidence at actual source revisions with complete validated coverage
+    description: Q34 A is the planning target only. Existing report bodies identify freshly checked obligations, retained source reports/revisions with applicability reasoning, and unresolved/invalidated coverage. Candidate observations cannot tick production tasks or complete production holistic verification.
+    rationale: Current Tasks and all-group coverage contracts cannot truthfully describe retained evidence as newly checked. Full review is mandatory for missing or uncertain evidence or a changed earlier obligation.
+    alternatives: Copy old IDs into fresh coverage; allow incomplete unions; interpret Q34 as runtime adoption.
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1797908444233
+    firstTs: 1794713865674
+    updates: 4
+    kind: decision
+    key: 951-holistic-base-last-clean-check
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - https://github.com/cbartens/bkit/issues/1236
+      - docs/plans/202612/1236-build-verify-narrower-design.md
+      - docs/plans/202612/logs/1236-build-verify-narrower/plan-v1-draft.md
+    status: ACTIVE
+    summary: Reusable holistic evidence requires current validated complete coverage, not clean verdict alone or an assumed cleanBase output
+    description: P-1 qualifies the earlier pointer using current Step 10 and the design's source review. Current zero-failure CONCERNS may omit a group and the status contract does not supply cleanBase. A disabled candidate must validate active-run full task/group coverage and complete revision history independently; production stays full.
+    rationale: Decision order step 3 supersedes the older field claim at step 2. Failed or incomplete reviews cannot establish a reusable baseline.
+    alternatives: Assume cleanBase exists; accept zero failure CONCERNS without checking complete coverage.
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1797908453255
+    firstTs: 1797908453255
+    updates: 1
+    kind: decision
+    key: 1236-p1-existing-engine-and-verifier
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - https://github.com/cbartens/bkit/issues/1236
+      - docs/plans/202612/1236-build-verify-narrower-design.md
+      - docs/plans/202612/logs/1236-build-verify-narrower/plan-v1-draft.md
+    status: ACTIVE
+    summary: Extend existing engine coordination and one verifier for the coherent disabled P-1 contract
+    description: Evidence identity, chronology, plan comparison and exact source path selection stay in existing context/status/steps/task owners. The existing verifier judges semantic impact. No role, evidence store, dependency graph, generic framework or new dependency is added.
+    rationale: Engine over agents places deterministic operations in existing commands; the existing report and integration fixture owners support the capability.
+    alternatives: Orchestrator-selected chronology; a new helper or durable dependency catalog.
+    decided:
+      by: agent
+      step: 6
+      goal: Engine over agents
+  -
+    schema: 3
+    ts: 1797908491127
+    firstTs: 1797908453260
+    updates: 2
+    kind: decision
+    key: 1236-p1-full-expansion-recovery
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - https://github.com/cbartens/bkit/issues/1236
+      - docs/plans/202612/1236-build-verify-narrower-design.md
+      - docs/plans/202612/logs/1236-build-verify-narrower/plan-v1-draft.md
+    status: ACTIVE
+    summary: Persist mandatory full expansion in existing artifacts and resume until a matching full report completes
+    description: Carry the design's settled recovery assumption without calling it owner approval. Persist identities, revisions, range, paths, reason, required scope and destination before expansion. Resume full under existing attempt/allowance/Decision Pause rules; uncertain handover restarts full. No new event or store.
+    rationale: Runs finish unattended favors reconstructable conservative recovery without routine manual repair. Activation and semantic adequacy remain separate later proof. This revision corrects the deciding goal metadata of the previous same-key row.
+    alternatives: Lose the obligation on interruption; routine owner recovery pauses; reset allowances.
+    decided:
+      by: agent
+      step: 6
+      goal: Runs finish unattended
 nextCursor: null
-snapshot: 3091ad3e726578c8
-total: 1006
+snapshot: 17ca7773aae19dda
+total: 1017
 diagnostics: []
 coverage:
   status: clean
   clean: true
   malformedLines: 0
-  lines: 1089
+  lines: 1110
