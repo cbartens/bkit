@@ -3,7 +3,7 @@
 
 # Serena — MCP server in cloud sessions
 
-Use this template after wiring the Serena MCP server in `.bkit/templates.md` § Serena. The provision block installs the `serena` binary in Claude, Cursor and Codex cloud sessions. There is no fetch block.
+Use this template after wiring the Serena MCP server in `.bkit/templates.md` § Serena. The provision block installs the `serena` binary in Claude, Cursor and Codex cloud sessions. This template has no fetch block.
 
 - Provide Node and npm on the server PATH for the TypeScript launcher. The provision block installs neither dependency.
 - Verify startup as the session user. After indexing, call `get_symbols_overview` on a known relative file and check the actual symbol.
