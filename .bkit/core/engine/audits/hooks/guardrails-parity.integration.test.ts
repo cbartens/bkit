@@ -10,7 +10,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { writeNetworkAllowlist } from "../../install/network-allowlist";
+import { buildOpencodeShellPermissions } from "../../install/shell-permissions";
+import { applyOpencodeAgent } from "../../render/hosts";
+import { buildOpencodeModelLookup, parseEffortMap } from "../../render/models";
 import { readTemplate } from "../../render/parts";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
@@ -1061,6 +1065,113 @@ const ALL = (verdict: Verdict): Hosts => ({
   cursor: verdict,
   antigravity: verdict,
   opencode: verdict,
+});
+
+// These strings reach only the rendered hooks, never a shell or API client.
+const OPENCODE_REPLY_PARITY: { command: string; verdict: Verdict }[] = [
+  {
+    command: `opencode api post /api/session/ses_123/permission/per_456/reply -d '{"decision":"once"}'`,
+    verdict: "deny",
+  },
+  {
+    command: "curl -X POST http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+    verdict: "deny",
+  },
+  {
+    command: `wget --post-data='{"decision":"once"}' http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply`,
+    verdict: "deny",
+  },
+  { command: "opencode api get /api/session", verdict: "allow" },
+  {
+    command: "opencode api get /api/session/ses_123/permission/per_456/reply",
+    verdict: "allow",
+  },
+  { command: "opencode api post /api/session -d '{}'", verdict: "allow" },
+  {
+    command: "curl http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+    verdict: "ask",
+  },
+  {
+    command: "wget http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+    verdict: "ask",
+  },
+];
+
+it("every host hard-denies opencode api permission self-approval", async () => {
+  for (const { command } of OPENCODE_REPLY_PARITY.filter((row) => row.verdict === "deny")) {
+    expect(await verdictByHost(command), command).toEqual(ALL("deny"));
+  }
+});
+
+it("every host preserves permission inspection and ordinary opencode api requests", async () => {
+  for (const { command, verdict } of OPENCODE_REPLY_PARITY) {
+    expect(await verdictByHost(command), command).toEqual(ALL(verdict));
+  }
+});
+
+it("scratch OpenCode agents preserve project permission rules without generated allows", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-opencode-inheritance-"));
+  scratchRepos.push(scratch);
+  const agentDir = path.join(scratch, ".opencode", "agents");
+  fs.mkdirSync(agentDir, { recursive: true });
+  const projectRules = {
+    read: { "*": "ask", "private/*": "deny" },
+    bash: { "*": "ask", "git status": "allow", "blocked-command *": "deny" },
+  } as const;
+  const configFile = path.join(scratch, ".opencode", "opencode.json");
+  const config = {
+    permission: {
+      read: projectRules.read,
+      bash: buildOpencodeShellPermissions(projectRules.bash),
+    },
+  };
+  fs.writeFileSync(configFile, JSON.stringify(config, null, 2));
+  const originalConfig = fs.readFileSync(configFile, "utf-8");
+  const registry = path.resolve(".bkit/core/.bkit/prompts.md");
+  const modelLookup = buildOpencodeModelLookup(registry, "openrouter");
+  const efforts = parseEffortMap(registry);
+  const verifierFile = path.join(agentDir, "bkit-build-plan-verify.md");
+  const readOnlyFile = path.join(agentDir, "bkit-read-only-fixture.md");
+  const verifier = fs.readFileSync(".bkit/core/prompts/bkit-build-plan-verify.md", "utf-8");
+  const readOnly =
+    "---\nname: bkit-build-plan-verify\ndescription: Inert read-only fixture\ntools: [Read, Bash, mcp__serena__*]\n---\nFixture.\n";
+  fs.writeFileSync(verifierFile, applyOpencodeAgent(verifier, modelLookup, efforts, "openrouter"));
+  fs.writeFileSync(readOnlyFile, applyOpencodeAgent(readOnly, modelLookup, efforts, "openrouter"));
+
+  const installed = JSON.parse(fs.readFileSync(configFile, "utf-8")) as typeof config;
+  expect(fs.readFileSync(configFile, "utf-8")).toBe(originalConfig);
+  expect(installed.permission.read).toEqual(projectRules.read);
+  expect(Object.entries(installed.permission.bash).slice(0, 3)).toEqual(
+    Object.entries(projectRules.bash),
+  );
+  expect(installed.permission.bash["*"]).toBe("ask");
+  expect(installed.permission.bash["blocked-command *"]).toBe("deny");
+  for (const file of [verifierFile, readOnlyFile]) {
+    const rendered = fs.readFileSync(file, "utf-8");
+    const frontmatter = parseYaml(rendered.split("---")[1]!) as {
+      mode: string;
+      name: string;
+      tools: Record<string, boolean>;
+    };
+    expect(frontmatter.mode, file).toBe("subagent");
+    expect(frontmatter.name, file).toBe("bkit-build-plan-verify");
+    expect(Object.values(frontmatter.tools), file).not.toContain(true);
+    expect(frontmatter.tools, file).not.toHaveProperty("read");
+    expect(frontmatter.tools, file).not.toHaveProperty("bash");
+    expect(frontmatter.tools, file).not.toHaveProperty("serena_*");
+    expect(rendered, file).not.toMatch(/(?:shell|read)\s+\*\s+allow/);
+  }
+  const readOnlyConfig = parseYaml(fs.readFileSync(readOnlyFile, "utf-8").split("---")[1]!) as {
+    tools: Record<string, boolean>;
+  };
+  expect(readOnlyConfig.tools).toEqual({
+    write: false,
+    edit: false,
+    grep: false,
+    glob: false,
+    webfetch: false,
+    websearch: false,
+  });
 });
 
 describe("guardrails verdict parity — all five hosts", () => {

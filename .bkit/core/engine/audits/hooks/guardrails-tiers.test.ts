@@ -193,6 +193,79 @@ const ALL_HOSTS = ["claude", "codex", "cursor", "antigravity", "opencode"];
 /** What a command that no tier touches reports: no verdict, or an `allow` row. */
 const ALLOWED_TIERS: (string | null)[] = [null, "allow"];
 
+// Inert inputs to the classifier; none of these requests is executed.
+const OPENCODE_PERMISSION_CASES = [
+  {
+    command: `opencode api post /api/session/ses_123/permission/per_456/reply -d '{"decision":"once"}'`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: "curl -X POST http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  {
+    command: `wget --post-data='{"decision":"once"}' http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply`,
+    tier: "deny",
+    id: "opencode-permission-reply",
+  },
+  { command: "opencode api get /api/session", tier: null, id: undefined },
+  {
+    command: "opencode api get /api/session/ses_123/permission/per_456/reply",
+    tier: null,
+    id: undefined,
+  },
+  {
+    command: "opencode api post /api/session -d '{}'",
+    tier: null,
+    id: undefined,
+  },
+  {
+    command: "curl http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+  {
+    command: "wget http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+    tier: "refuse-once",
+    id: "fetch",
+  },
+];
+
+it("opencode api permission reply calls are hard-denied", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const ctx = { cwd: tmp, root: tmp, dirs: [tmp] };
+  for (const host of ALL_HOSTS) {
+    for (const { command, id } of OPENCODE_PERMISSION_CASES.filter((row) => row.tier === "deny")) {
+      for (let call = 0; call < 2; call++) {
+        expect(
+          classifyShell(command, host, ctx),
+          `${host}, call ${call}: ${command}`,
+        ).toMatchObject({
+          tier: "deny",
+          table: "hard",
+          id,
+        });
+      }
+    }
+  }
+});
+
+it("read-only permission inspection and other opencode api reads stay allowed", () => {
+  for (const host of ALL_HOSTS) {
+    expect(
+      tiersOf(
+        OPENCODE_PERMISSION_CASES.map(({ command }) => command),
+        host,
+      ),
+      host,
+    ).toEqual(OPENCODE_PERMISSION_CASES.map(({ command, tier }) => ({ command, tier })));
+  }
+});
+
 /** The process with a CPU clock that jumps 300 ms on every read, so the 200 ms deadline is past at once. */
 function cpuJumpingProcess(): unknown {
   let cpuMicros = 0;

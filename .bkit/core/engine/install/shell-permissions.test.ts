@@ -8,7 +8,9 @@ type ParityHost = "claude" | "opencode" | "codex" | "cursor";
 
 interface ShellPermissionsModule {
   buildClaudeShellPermissions: () => { deny: string[]; ask?: string[] };
-  buildOpencodeShellPermissions: () => Record<string, "deny" | "ask" | "allow">;
+  buildOpencodeShellPermissions: (
+    base?: Record<string, "deny" | "ask" | "allow">,
+  ) => Record<string, "deny" | "ask" | "allow">;
   buildCodexRules: () => string;
   evaluateCodexShellVerdict: (rulesText: string, cmd: string) => "deny" | "allow";
   buildCursorShellDeny: () => string[];
@@ -172,6 +174,48 @@ function readSharedOpencodeBash(): Record<string, string> {
 }
 
 describe("shell-permissions", () => {
+  it("buildOpencodeShellPermissions denies opencode api permission replies", async () => {
+    const perms = await loadShellPerms();
+    const base = { "*": "ask", "git status": "allow", "git diff *": "deny" } as const;
+    const generated = perms.buildOpencodeShellPermissions();
+    const inherited = perms.buildOpencodeShellPermissions(base);
+    expect(Object.entries(inherited).slice(0, 3)).toEqual(Object.entries(base));
+    expect(base).toEqual({ "*": "ask", "git status": "allow", "git diff *": "deny" });
+    for (const command of [
+      `opencode api post /api/session/ses_123/permission/per_456/reply -d '{"decision":"once"}'`,
+      "curl -X POST http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+      `wget --post-data='{"decision":"once"}' http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply`,
+    ]) {
+      expect(evaluateOpencodeBash(generated, command), command).toBe("deny");
+      expect(evaluateOpencodeBash(inherited, command), command).toBe("deny");
+    }
+    for (const command of [
+      "opencode api get /api/session",
+      "opencode api get /api/session/ses_123/permission/per_456/reply",
+      "opencode api post /api/session -d '{}'",
+      "curl http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+      "wget http://127.0.0.1:49374/api/session/ses_123/permission/per_456/reply",
+    ]) {
+      expect(evaluateOpencodeBash(generated, command), command).toBe("allow");
+      expect(evaluateOpencodeBash(inherited, command), command).toBe("ask");
+    }
+    expect(evaluateOpencodeBash(inherited, "git status")).toBe("allow");
+    expect(evaluateOpencodeBash(inherited, "git diff HEAD")).toBe("deny");
+    expect(evaluateOpencodeBash(inherited, "git push --force origin HEAD")).toBe("deny");
+    expect(inherited["git push *--force*"]).toBe("deny");
+    expect(Object.keys(inherited).indexOf("git push *--force*")).toBeGreaterThan(2);
+    expect(
+      perms.buildClaudeShellPermissions().deny.filter((row) => /opencode|\/api\/session/.test(row)),
+    ).toEqual([]);
+    expect(
+      perms.buildCursorShellDeny().filter((row) => /opencode|\/api\/session/.test(row)),
+    ).toEqual([]);
+    expect(perms.buildCodexRules()).not.toMatch(/opencode|\/api\/session/);
+    expect(perms.buildClaudeShellPermissions().deny).toContain("Bash(sudo:*)");
+    expect(perms.buildCursorShellDeny()).toContain("Shell(sudo)");
+    expect(perms.evaluateCodexShellVerdict(perms.buildCodexRules(), "sudo ls")).toBe("deny");
+  });
+
   it("shared settings templates contain no hand-written destructive or ask shell globs", () => {
     const claude = readSharedClaudePermissions();
     expect(bashEntries(claude.deny)).toEqual([]);

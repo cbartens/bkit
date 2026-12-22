@@ -13,6 +13,7 @@ import {
   applyT2,
   applyT3,
   applyOpencodeAgent,
+  opencodeToolsBlock,
   applyOpencodeCommand,
   applyOpencodeToolRewrites,
   applyAntigravitySkill,
@@ -541,6 +542,43 @@ describe("applyOpencodeCommand", () => {
 // ---------------------------------------------------------------------------
 // applyOpencodeAgent — OC1: frontmatter → mode: subagent + model + reasoningEffort
 // ---------------------------------------------------------------------------
+
+it("opencodeToolsBlock emits false for omitted built-in tools and never emits true", () => {
+  for (const declared of [
+    "tools:\n  - Read\n  - Bash\n  - mcp__serena__*\n  - mcp__github__issue_read",
+    "tools: [Read, Bash, mcp__serena__*, mcp__github__issue_read]",
+    "tools: ['Read', 'Bash', 'mcp__serena__*', 'mcp__github__issue_read']",
+  ]) {
+    const result = opencodeToolsBlock(declared);
+    expect(result, declared).toBe(
+      "tools:\n  write: false\n  edit: false\n  grep: false\n  glob: false\n  webfetch: false\n  websearch: false\n",
+    );
+    expect(result).not.toMatch(/:\s*true\b/);
+    expect(result).not.toMatch(/read:|bash:|serena|github|mcp__/);
+  }
+  expect(opencodeToolsBlock(null)).toBe("");
+  expect(opencodeToolsBlock("")).toBe("");
+});
+
+it("applyOpencodeAgent omits tools block when all built-in tools are declared", () => {
+  const tools = ["Read", "Write", "Edit", "Grep", "Glob", "Bash", "WebFetch", "WebSearch"];
+  for (const field of [
+    `tools:\n${tools.map((tool) => `  - ${tool}`).join("\n")}`,
+    `tools: [${tools.join(", ")}, mcp__serena__*]`,
+    "",
+  ]) {
+    const result = applyOpencodeAgent(
+      md(`name: a\ndescription: d\n${field}`, "Inherited permissions."),
+      lookup,
+      effortMap,
+      "openrouter",
+    );
+    expect(result, field).not.toMatch(/^tools:/m);
+    expect(result).not.toMatch(/:\s*(?:true|false)\b/);
+    expect(result).toContain("mode: subagent\n");
+    expect(result).toContain("Inherited permissions.");
+  }
+});
 
 describe("applyOpencodeAgent", () => {
   // Bare, gateway-scoped ids — the § Models cell shape. The `ollama/` prefix is added
