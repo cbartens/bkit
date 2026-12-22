@@ -10,3 +10,7 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:47Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"b84d95ada428cf47420f5244951b6eef441425dfc59d8b48c0820a66ee192032","ref":"https://github.com/cbartens/bkit/issues/1287#issuecomment-7947685058","at":"2026-12-22T10:44:48Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2026-12-22T10:44:48Z","parentSha":"c864a31583b3e365e734776e70f0dc653efc59ff","artifacts":["docs/plans/202612/logs/1287-opencode-subagents-override/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:55Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:45:05Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"bf046044890269cdf54faca668b023be0d34359816564a5be994022d8eda49c5","ref":"https://github.com/cbartens/bkit/issues/1287#issuecomment-7947693705","at":"2026-12-22T10:45:06Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2026-12-22T10:45:06Z","parentSha":"19b4d980221cc26101ddf3bb4ad17f76117731c7","artifacts":[]}
