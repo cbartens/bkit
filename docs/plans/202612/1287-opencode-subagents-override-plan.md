@@ -131,7 +131,7 @@ No consumer-facing name or API changes. Keep the shared rule id `opencode-permis
 - `.bkit/providers.md` — Mirror the provider guide changes.
 - `.bkit/version` — Refresh only changed existing `canonicalHashes` values for the 40 listed agents, OpenCode config, Claude, Codex, Cursor and OpenCode hooks, and provider mirror. Add no keys.
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
 ## Alternative Approaches & Recommendations
 
