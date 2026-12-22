@@ -1,0 +1,12 @@
+{"type":"workflow-started","workflow":"build","at":"2026-12-22T10:44:32Z","parentSha":"c864a31583b3e365e734776e70f0dc653efc59ff","decisionLayout":"rows","progress":"0e667dda3bad39a781af5fd46c1ae2b82cc256e860702cee80c974832ea25446","limits":{"build.plan":{"ask":true,"max":1},"build.verify":{"ask":false,"max":2},"build.holistic":{"ask":false,"max":2},"build.challenge":{"ask":false,"max":2},"build.tests":{"ask":false,"max":2},"build.escalate":{"ask":true,"maxEscalate":2}}}
+{"type":"session","workflow":"build","at":"2026-12-22T10:44:32Z","platform":"codex","session":"fp:a94c5564ca62"}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:33Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"build","at":"2026-12-22T10:44:33Z","runtime":"LOCAL","runtimeWorktrees":true,"runtimeDevPushes":true,"runtimeGithubCli":true,"runtimeGithubCliExit":0,"runtimeGithubCliErr":"","baseSha":""}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:34Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:35Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:41Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:42Z","noun":"steps","verb":"done","flags":["workflow","step","file","commit"]}
+{"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2026-12-22T10:44:42Z","parentSha":"c864a31583b3e365e734776e70f0dc653efc59ff","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-22T10:44:47Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"b84d95ada428cf47420f5244951b6eef441425dfc59d8b48c0820a66ee192032","ref":"https://github.com/cbartens/bkit/issues/1287#issuecomment-7947685058","at":"2026-12-22T10:44:48Z"}
+{"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2026-12-22T10:44:48Z","parentSha":"c864a31583b3e365e734776e70f0dc653efc59ff","artifacts":["docs/plans/202612/logs/1287-opencode-subagents-override/build-input-1.md"]}
