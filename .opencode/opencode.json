@@ -16,6 +16,10 @@
     "webfetch": "allow",
     "bash": {
       "*": "allow",
+      "\"/*/bkit\" decisions apply --by=owner": "ask",
+      "\"/*/bkit\" decisions apply --by=owner *": "ask",
+      "cd * && \"/*/bkit\" decisions apply --by=owner": "ask",
+      "cd * && \"/*/bkit\" decisions apply --by=owner *": "ask",
       "git push --force*": "deny",
       "git push *--force*": "deny",
       "git push --force-with-lease*": "deny",

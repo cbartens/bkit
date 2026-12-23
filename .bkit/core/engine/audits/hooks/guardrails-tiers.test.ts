@@ -11,6 +11,8 @@ import * as vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
+import { resolveBkitBinary } from "../../commands/workflow/repo";
+
 const nodeRequire = createRequire(import.meta.url);
 const HOOKS = path.resolve(".bkit/core/hooks");
 
@@ -1362,4 +1364,581 @@ it("shell-lex reads $'...' as one quoted word and does not decode its escapes", 
   const escaped = wordsOf("git commit -m $'don\\'t' && git push --force");
   expect(escaped).toHaveLength(2);
   expect(escaped[1]).toEqual(["git", "push", "--force"]);
+});
+
+// `bkit decisions apply --by=owner`: the owner answers through the host's own Allow prompt,
+// and only in the standard form `"<BKIT>" decisions apply --by=owner <other flags>`, where
+// `<BKIT>` is the path `resolveBkitBinary` returns for the main checkout. For the standard form,
+// Claude Code asks in every mode; Cursor asks in a chat and a workflow run and keeps the
+// managed-run refusal until a Cursor verification run passes (#1289); Codex, OpenCode and
+// Antigravity are allowed outside a managed run and refused inside one, unless the managed-run owner-ask
+// verification record in `.bkit/core/.bkit/providers.md` § Guardrails gives that host the
+// verdict `host rule` (its own permission row decides, so the guard says nothing). Every other
+// owner-answer spelling is refused on every host and mode, with the standard form as the retry.
+const OWNER_APPLY_LITERAL = "bkit decisions apply --by=owner";
+
+/** The environment for a fixture git call, without a GIT_DIR a hook may have leaked. */
+function ownerGitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+  return env;
+}
+
+function ownerGit(cwd: string, args: string[]): void {
+  const res = spawnSync("git", args, { cwd, env: ownerGitEnv(), encoding: "utf-8" });
+  expect(res.status, `git ${args.join(" ")}: ${res.stderr}`).toBe(0);
+}
+
+/** An executable stand-in for the bkit CLI at `file`. */
+function writeBkitStub(file: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "#!/bin/sh\nexit 0\n");
+  fs.chmodSync(file, 0o755);
+}
+
+/** A main checkout with one commit and, when `pinned`, an executable `node_modules/.bin/bkit`. */
+function ownerAnswerRepo(name = "owner-repo", pinned = true): string {
+  const dir = path.join(tmp, name);
+  fs.mkdirSync(dir);
+  ownerGit(dir, ["init", "-q", "-b", "main"]);
+  fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n");
+  ownerGit(dir, ["add", "."]);
+  ownerGit(dir, [
+    "-c",
+    "user.email=t@example.com",
+    "-c",
+    "user.name=T",
+    "commit",
+    "-q",
+    "-m",
+    "init",
+  ]);
+  if (pinned) writeBkitStub(path.join(dir, "node_modules", ".bin", "bkit"));
+  return dir;
+}
+
+/** The standard owner-answer form for the bkit at `bkit`, with `flags` after `--by=owner`. */
+const standardOwnerAnswer = (bkit: string, flags = ""): string =>
+  `"${bkit}" decisions apply --by=owner${flags ? ` ${flags}` : ""}`;
+
+/** The tier and table `command` gets on `host` in `mode`, called from `repo`. */
+function ownerVerdictRow(
+  classifyShell: Classify,
+  repo: string,
+  command: string,
+  host: string,
+  mode: GuardMode,
+) {
+  const verdict = classifyShell(command, host, guardedCtx(repo, mode));
+  return { host, mode, command, tier: verdict?.tier ?? null, table: verdict?.table };
+}
+
+/** Runs `fn` with `dir` first on PATH, and puts PATH back afterwards. */
+function withPathFirst(dir: string, fn: () => void): void {
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${savedPath ?? ""}`;
+  try {
+    fn();
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+  }
+}
+
+/** Fails unless `fix` holds `retry` as a whole command, with no further flag after it. */
+function expectRetryFix(fix: string | undefined, retry: string, label: string): void {
+  expect(fix, label).toContain(retry);
+  expect(fix, label).not.toContain(`${retry} --`);
+}
+const OWNER_APPLY_FORMS = [
+  OWNER_APPLY_LITERAL,
+  "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
+  "node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "node dist/cli.js decisions apply --by=owner --file=d.md --answer=Q1=A",
+];
+const OWNER_APPLY_VARIABLE_FORMS = [
+  '"$B" decisions apply --by=owner',
+  '"${BKIT}" decisions apply --by=owner --file=d.md --answer=Q1=A',
+  '"$(which bkit)" decisions apply --by owner --file=d.md --answer=Q1=A',
+];
+const OWNER_ASK_HOST_NAMES: Record<string, string> = {
+  "Claude Code": "claude",
+  Codex: "codex",
+  Cursor: "cursor",
+  OpenCode: "opencode",
+  Antigravity: "antigravity",
+};
+
+/** Hosts whose managed-run owner-ask record in providers.md § Guardrails says `host rule`. */
+function ownerAskHostRuleHosts(): Set<string> {
+  const doc = fs.readFileSync(path.resolve(".bkit/core/.bkit/providers.md"), "utf-8");
+  const start = doc.indexOf("\n## Guardrails\n");
+  const end = doc.indexOf("\n## ", start + 1);
+  const section = start < 0 ? "" : doc.slice(start, end < 0 ? undefined : end);
+  const hosts = new Set<string>();
+  for (const line of section.split("\n")) {
+    if (!line.startsWith("|") || !line.includes("`host rule`")) continue;
+    const first = line.split("|")[1]?.trim() ?? "";
+    const name = Object.keys(OWNER_ASK_HOST_NAMES).find((n) => first.startsWith(n));
+    if (name) hosts.add(OWNER_ASK_HOST_NAMES[name] as string);
+  }
+  return hosts;
+}
+
+/** The tier and table `decisions apply --by=owner` should get on `host` in `mode`. */
+function expectedOwnerApply(host: string, mode: GuardMode, hostRule: Set<string>) {
+  if (host === "claude") return { tier: "ask", table: undefined };
+  if (host === "cursor" && mode !== "managed") return { tier: "ask", table: undefined };
+  if (mode !== "managed" || hostRule.has(host)) return { tier: null, table: undefined };
+  return { tier: "deny", table: "hard" };
+}
+
+it("decisions apply --by=owner asks on Claude and Cursor in chat, workflow and managed modes and keeps the managed-run refusal on Codex, OpenCode and Antigravity", () => {
+  const hostRule = ownerAskHostRuleHosts();
+  // Antigravity cannot prompt, so no verification lifts its refusal.
+  expect(hostRule.has("antigravity")).toBe(false);
+  // Cursor has no passing verification run, so its managed-run refusal stays
+  expect(hostRule.has("cursor")).toBe(false);
+  const repo = ownerAnswerRepo();
+  const bkit = resolveBkitBinary(repo);
+  const standard = [
+    standardOwnerAnswer(bkit),
+    standardOwnerAnswer(bkit, "--file=d.md --answer=Q1=A"),
+    `cd "${repo}" && ${standardOwnerAnswer(bkit, "--file=d.md --answer=Q1=A")}`,
+  ];
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const verdictOf = (command: string, host: string, mode: GuardMode) =>
+    ownerVerdictRow(classifyShell, repo, command, host, mode);
+  for (const host of ALL_HOSTS) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      const expected = expectedOwnerApply(host, mode, hostRule);
+      // the standard form keeps the host's and mode's verdict
+      for (const fixture of standard) {
+        const command = codexRetry(bkit, fixture, host);
+        expect(verdictOf(command, host, mode)).toEqual({ host, mode, command, ...expected });
+      }
+      // the bare, `--by owner`, relative-path and cli.js forms are refused everywhere
+      for (const command of OWNER_APPLY_FORMS) {
+        expect(verdictOf(command, host, mode)).toEqual({
+          host,
+          mode,
+          command,
+          tier: "deny",
+          table: "hard",
+        });
+      }
+    }
+  }
+  const lone = standardOwnerAnswer(bkit, "--file=d.md --answer=Q1=A");
+  // Cursor's managed-run verdict is the hard refusal; its chat verdict stays an ask
+  expect(classifyShell(lone, "cursor", guardedCtx(repo, "managed"))).toMatchObject({
+    tier: "deny",
+    table: "hard",
+  });
+  expect(classifyShell(lone, "cursor", guardedCtx(repo, "chat"))).toMatchObject({
+    tier: "ask",
+    id: "decisions-apply-owner",
+  });
+  // the managed-run ask on Claude names the owner-apply row
+  expect(classifyShell(lone, "claude", guardedCtx(repo, "managed"))).toMatchObject({
+    tier: "ask",
+    id: "decisions-apply-owner",
+  });
+  // the bare literal no longer asks on Claude in a managed run
+  expect(classifyShell(OWNER_APPLY_LITERAL, "claude", guardedCtx(repo, "managed"))).toMatchObject({
+    tier: "deny",
+    table: "hard",
+  });
+  // another --by value is not the owner and stays allowed everywhere
+  const worker = "bkit decisions apply --file=d.md --by=worker --answer=Q1=A";
+  for (const host of ALL_HOSTS) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      expect({ host, mode, rows: productionTiers([worker], host, mode) }).toEqual({
+        host,
+        mode,
+        rows: [{ command: worker, tier: null, table: undefined }],
+      });
+    }
+  }
+});
+
+it('"$B" decisions apply --by=owner gets the same verdict as bkit decisions apply --by=owner', () => {
+  const repo = ownerAnswerRepo();
+  const bkit = resolveBkitBinary(repo);
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  // each variable form's retry: the resolved bkit path, --by=owner first, then its other flags
+  const retries: Record<string, string> = {
+    [OWNER_APPLY_VARIABLE_FORMS[0] as string]: standardOwnerAnswer(bkit),
+    [OWNER_APPLY_VARIABLE_FORMS[1] as string]: standardOwnerAnswer(
+      bkit,
+      "--file=d.md --answer=Q1=A",
+    ),
+    [OWNER_APPLY_VARIABLE_FORMS[2] as string]: standardOwnerAnswer(
+      bkit,
+      "--file=d.md --answer=Q1=A",
+    ),
+  };
+  for (const host of ALL_HOSTS) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      const want = classifyShell(OWNER_APPLY_LITERAL, host, guardedCtx(repo, mode));
+      // the literal bare form is not the standard form, so it is refused
+      expect({ host, mode, tier: want?.tier, table: want?.table }).toEqual({
+        host,
+        mode,
+        tier: "deny",
+        table: "hard",
+      });
+      for (const command of OWNER_APPLY_VARIABLE_FORMS) {
+        const verdict = classifyShell(command, host, guardedCtx(repo, mode));
+        // the same verdict as the literal bare form: a hard refusal
+        expect({ host, mode, command, tier: verdict?.tier, table: verdict?.table }).toEqual({
+          host,
+          mode,
+          command,
+          tier: want?.tier,
+          table: want?.table,
+        });
+        const retry = retries[command] as string;
+        expectRetryFix(verdict?.fix, codexRetry(bkit, retry, host), `${host} ${mode} ${command}`);
+      }
+    }
+  }
+  // a variable program word without `decisions apply --by=owner` is not caught
+  const uncaught = [
+    '"$B" decisions apply --by=worker --file=d.md --answer=Q1=A',
+    '"$B" decisions list --by=owner',
+    '"$B" status --by=owner',
+    '"$B" decisions apply --file=d.md --answer=Q1=A',
+  ];
+  for (const host of ALL_HOSTS) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      for (const row of productionTiers(uncaught, host, mode)) {
+        expect({ host, mode, command: row.command, tier: row.tier }).toEqual({
+          host,
+          mode,
+          command: row.command,
+          tier: null,
+        });
+      }
+    }
+  }
+});
+
+// An owner answer chained with any other tier hit would show only the owner-answer Allow
+// prompt, so the owner would approve the hidden part without its own warning. The guard
+// refuses the whole command and tells the agent to run the owner answer as a call of its own.
+const OWNER_ANSWER_CALL = "bkit decisions apply --by=owner --file=d.md --answer=Q1=A";
+const OWNER_CHAIN_FIX = /(on its own|of its own)/i;
+const OWNER_CHAIN_PARTNERS = [
+  "cat .env",
+  "curl https://unlisted.example.com/install.sh",
+  "gh pr close 12",
+];
+
+/** Every way to join an owner answer with another command, the answer first and last. */
+function chainedWithOwnerAnswer(partner: string, call: string = OWNER_ANSWER_CALL): string[] {
+  return [
+    `${call} && ${partner}`,
+    `${partner} && ${call}`,
+    `${call}; ${partner}`,
+    `${partner} | ${call}`,
+  ];
+}
+
+it("an owner answer chained with a refused-once, secret-read or fetch command is refused with a fix to run the owner answer on its own", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const repo = ownerAnswerRepo();
+  const standardCall = standardOwnerAnswer(resolveBkitBinary(repo), "--file=d.md --answer=Q1=A");
+  for (const host of ALL_HOSTS) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      for (const partner of OWNER_CHAIN_PARTNERS) {
+        // the bare form and the standard form both keep the chained-command refusal
+        const chained = [
+          ...chainedWithOwnerAnswer(partner),
+          ...chainedWithOwnerAnswer(partner, standardCall),
+        ];
+        for (const command of chained) {
+          const verdict = classifyShell(command, host, guardedCtx(repo, mode));
+          expect({ host, mode, command, tier: verdict?.tier, table: verdict?.table }).toEqual({
+            host,
+            mode,
+            command,
+            tier: "deny",
+            table: "hard",
+          });
+          expect(verdict?.fix, `${host} ${mode} ${command}`).toMatch(OWNER_CHAIN_FIX);
+        }
+      }
+    }
+  }
+  // a lone owner answer in the standard form keeps its verdict on each host
+  const lone: Record<string, (string | undefined)[]> = {
+    // chat, workflow, managed
+    claude: ["ask", "ask", "ask"],
+    cursor: ["ask", "ask", "deny"],
+    codex: [undefined, undefined, "deny"],
+    antigravity: [undefined, undefined, "deny"],
+    opencode: [undefined, undefined, "deny"],
+  };
+  for (const host of ALL_HOSTS) {
+    const tiers = (["chat", "workflow", "managed"] as GuardMode[]).map(
+      (mode) =>
+        classifyShell(
+          codexRetry(resolveBkitBinary(repo), standardCall, host),
+          host,
+          guardedCtx(repo, mode),
+        )?.tier,
+    );
+    expect({ host, tiers }).toEqual({ host, tiers: lone[host] });
+  }
+  // a lone bare owner answer is not the standard form, so it is refused on every host and mode
+  for (const host of ALL_HOSTS) {
+    const tiers = (["chat", "workflow", "managed"] as GuardMode[]).map(
+      (mode) => classifyShell(OWNER_ANSWER_CALL, host, guardedCtx(repo, mode))?.tier,
+    );
+    expect({ host, tiers }).toEqual({ host, tiers: ["deny", "deny", "deny"] });
+  }
+});
+
+it("an owner answer chained with a production command in a direct chat is refused, not asked as production alone", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as { classifyShell: Classify };
+  for (const host of ALL_HOSTS) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      for (const partner of ["git push origin main", "gh pr merge 12 --squash"]) {
+        for (const command of chainedWithOwnerAnswer(partner)) {
+          const verdict = classifyShell(command, host, guardedCtx(tmp, mode));
+          expect({ host, mode, command, tier: verdict?.tier, table: verdict?.table }).toEqual({
+            host,
+            mode,
+            command,
+            tier: "deny",
+            table: "hard",
+          });
+          expect(verdict?.fix, `${host} ${mode} ${command}`).toMatch(OWNER_CHAIN_FIX);
+        }
+      }
+    }
+  }
+  // the production command alone still asks on Claude in a direct chat
+  expect(classifyShell("git push origin main", "claude", guardedCtx(tmp, "chat"))).toMatchObject({
+    tier: "ask",
+  });
+});
+
+function codexRetry(bkit: string, retry: string, host: string): string {
+  return host === "codex" ? retry.replace(`"${bkit}"`, "npx bkit") : retry;
+}
+
+const codexOwnerTiers = { chat: undefined, workflow: undefined, managed: "deny" };
+
+it("on Codex the npx bkit owner answer is the standard form and every other spelling is refused with the npx retry command", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as { classifyShell: Classify };
+  const repo = ownerAnswerRepo();
+  const bkit = resolveBkitBinary(repo);
+  const retry = "npx bkit decisions apply --by=owner --file=d.md";
+  for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+    for (const command of [retry, `cd "${repo}" && ${retry}`]) {
+      const verdict = classifyShell(command, "codex", guardedCtx(repo, mode));
+      expect(verdict?.tier).toBe(codexOwnerTiers[mode]);
+    }
+    for (const command of [
+      "bkit decisions apply --by=owner --file=d.md",
+      standardOwnerAnswer(bkit, "--file=d.md"),
+      "pnpm -s bkit decisions apply --file=d.md --by owner",
+    ]) {
+      const verdict = classifyShell(command, "codex", guardedCtx(repo, mode));
+      expect(verdict).toMatchObject({ tier: "deny", table: "hard" });
+      expectRetryFix(verdict?.fix, retry, command);
+    }
+  }
+  expect(classifyShell(retry, "codex", guardedCtx(repo, "managed"))?.fix).toContain(
+    "NEVER apply a decision as the owner",
+  );
+});
+
+it("managed sensitive-file owner answers ask on Claude and keep the Codex managed-run refusal", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as { classifyShell: Classify };
+  const repo = ownerAnswerRepo();
+  const bkit = resolveBkitBinary(repo);
+  for (const [file, answer, text] of [
+    [
+      "build-sensitive.md",
+      "Q1=B",
+      "**Q1 — Sensitive file .github/workflows/bkit-ci.yml:** Fix now?\nB) Fix now\n",
+    ],
+    [
+      "debug-sensitive.md",
+      "Q1=A",
+      "**Q1 — Sensitive file .github/workflows/bkit-ci.yml:** Approve?\nA) Approve\n",
+    ],
+  ]) {
+    fs.writeFileSync(path.join(repo, file), text);
+    const flags = `--file=${file} --answer=${answer}`;
+    expect(
+      classifyShell(standardOwnerAnswer(bkit, flags), "claude", guardedCtx(repo, "managed")),
+    ).toMatchObject({ tier: "ask", id: "decisions-apply-owner" });
+    const verdict = classifyShell(
+      `npx bkit decisions apply --by=owner ${flags}`,
+      "codex",
+      guardedCtx(repo, "managed"),
+    );
+    expect(verdict).toMatchObject({ tier: "deny", table: "hard", id: "decisions-apply-owner" });
+    expect(verdict?.fix).toBe(
+      "NEVER apply a decision as the owner from a bkit-manage run. Ask the owner to run it.",
+    );
+  }
+});
+
+it("on Claude, Cursor, OpenCode and Antigravity the plain and npx bkit owner answers are still refused with the full-path retry command", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as { classifyShell: Classify };
+  const repo = ownerAnswerRepo();
+  const retry = standardOwnerAnswer(resolveBkitBinary(repo), "--file=d.md");
+  for (const host of ["claude", "cursor", "opencode", "antigravity"]) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      for (const prefix of ["bkit", "npx bkit"]) {
+        const command = `${prefix} decisions apply --by=owner --file=d.md`;
+        const verdict = classifyShell(command, host, guardedCtx(repo, mode));
+        expect(verdict).toMatchObject({ tier: "deny", table: "hard" });
+        expectRetryFix(verdict?.fix, retry, `${host} ${mode} ${command}`);
+      }
+    }
+  }
+});
+
+it("every owner-answer command not in the standard form is refused on every host and mode with a retry command that names the real bkit path", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const repo = ownerAnswerRepo();
+  const bkit = resolveBkitBinary(repo);
+  const dirnameForm =
+    '"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" decisions apply --by=owner --file=d.md';
+  // each non-standard form and the exact retry its refusal must name
+  const forms: [string, string][] = [
+    [
+      "bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+      standardOwnerAnswer(bkit, "--file=d.md --answer=Q1=A"),
+    ],
+    [
+      "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
+      standardOwnerAnswer(bkit, "--file=d.md --answer=Q1=A"),
+    ],
+    [
+      'bkit decisions apply --by="owner" --file=d.md --answer=Q1=A',
+      standardOwnerAnswer(bkit, "--file=d.md --answer=Q1=A"),
+    ],
+    [
+      "pnpm -s bkit decisions apply --by=owner --file=d.md",
+      standardOwnerAnswer(bkit, "--file=d.md"),
+    ],
+    [
+      "npx @cbartens/bkit decisions apply --by=owner --file=d.md",
+      standardOwnerAnswer(bkit, "--file=d.md"),
+    ],
+    [
+      "node_modules/.bin/bkit decisions apply --by=owner --file=d.md",
+      standardOwnerAnswer(bkit, "--file=d.md"),
+    ],
+    [`${bkit} decisions apply --by=owner --file=d.md`, standardOwnerAnswer(bkit, "--file=d.md")],
+    [dirnameForm, standardOwnerAnswer(bkit, "--file=d.md")],
+    [`"${bkit}" decisions apply --file=d.md --by=owner`, standardOwnerAnswer(bkit, "--file=d.md")],
+  ];
+  for (const host of ALL_HOSTS) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      for (const [command, retry] of forms) {
+        const verdict = classifyShell(command, host, guardedCtx(repo, mode));
+        expect({ host, mode, command, tier: verdict?.tier, table: verdict?.table }).toEqual({
+          host,
+          mode,
+          command,
+          tier: "deny",
+          table: "hard",
+        });
+        const hostRetry = codexRetry(bkit, retry, host);
+        expectRetryFix(verdict?.fix, hostRetry, `${host} ${mode} ${command}`);
+      }
+    }
+  }
+  for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+    const verdict = classifyShell(
+      "npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+      "codex",
+      guardedCtx(repo, mode),
+    );
+    expect(verdict?.tier).toBe(codexOwnerTiers[mode]);
+  }
+  expect(
+    classifyShell(
+      "npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+      "codex",
+      guardedCtx(repo, "managed"),
+    )?.fix,
+  ).toContain("NEVER apply a decision as the owner");
+  // each retry the guard names is the standard form, so it asks on Claude in every mode
+  for (const [, retry] of forms) {
+    for (const mode of ["chat", "workflow", "managed"] as GuardMode[]) {
+      expect(
+        classifyShell(retry, "claude", guardedCtx(repo, mode)),
+        `${mode} ${retry}`,
+      ).toMatchObject({
+        tier: "ask",
+        id: "decisions-apply-owner",
+      });
+    }
+  }
+});
+
+it("the guard's bkit path lookup matches resolveBkitBinary for a pinned bkit, a PATH bkit and a worktree", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const nonStandard = "bkit decisions apply --by=owner --file=d.md";
+  /** The guard's retry path for a call from `cwd` must be `want`, and only `want` asks. */
+  const expectLookup = (label: string, cwd: string, want: string, wrong: string) => {
+    expect(want, label).not.toBe(wrong);
+    const refused = classifyShell(nonStandard, "claude", guardedCtx(cwd, "chat"));
+    expect(refused, label).toMatchObject({ tier: "deny", table: "hard" });
+    expectRetryFix(refused?.fix, standardOwnerAnswer(want, "--file=d.md"), label);
+    expect(
+      classifyShell(standardOwnerAnswer(want, "--file=d.md"), "claude", guardedCtx(cwd, "chat")),
+      label,
+    ).toMatchObject({ tier: "ask", id: "decisions-apply-owner" });
+    expect(
+      classifyShell(standardOwnerAnswer(wrong, "--file=d.md"), "claude", guardedCtx(cwd, "chat")),
+      label,
+    ).toMatchObject({ tier: "deny", table: "hard" });
+  };
+
+  // a main checkout with a pinned bkit
+  const pinned = ownerAnswerRepo("owner-pinned");
+  const pinnedBkit = resolveBkitBinary(pinned);
+  expect(pinnedBkit).toBe(path.join(pinned, "node_modules", ".bin", "bkit"));
+  expectLookup("pinned", pinned, pinnedBkit, path.join(tmp, "elsewhere", "bkit"));
+
+  // a linked worktree of that checkout resolves to the main checkout's pinned bkit
+  const worktree = path.join(tmp, "owner-worktree");
+  ownerGit(pinned, ["worktree", "add", "-q", "-b", "owner-wt", worktree]);
+  expect(resolveBkitBinary(pinned)).toBe(pinnedBkit);
+  expectLookup(
+    "worktree",
+    worktree,
+    pinnedBkit,
+    path.join(worktree, "node_modules", ".bin", "bkit"),
+  );
+
+  // a main checkout with no pinned bkit takes the first executable bkit on PATH
+  const unpinned = ownerAnswerRepo("owner-unpinned", false);
+  const bin = path.join(tmp, "path-bin");
+  writeBkitStub(path.join(bin, "bkit"));
+  withPathFirst(bin, () => {
+    const onPath = resolveBkitBinary(unpinned);
+    expect(onPath).toBe(path.join(bin, "bkit"));
+    expectLookup("PATH", unpinned, onPath, path.join(unpinned, "node_modules", ".bin", "bkit"));
+  });
 });

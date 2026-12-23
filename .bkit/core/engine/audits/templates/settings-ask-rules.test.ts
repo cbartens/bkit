@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
+import { buildClaudeShellPermissions } from "../../install/shell-permissions";
 
 // A content-scoped `ask` rule such as `Bash(curl:*)` forces a prompt in every permission
 // mode, and a cloud session cannot answer one, so every `context=web` context-fetch block
@@ -22,7 +23,10 @@ describe("shipped settings carry no curl/wget ask rule", () => {
     const doc = JSON.parse(
       fs.readFileSync(path.join(pkgRoot, ".claude/settings.json"), "utf-8"),
     ) as { permissions: { ask?: string[]; deny: string[] } };
-    expect(doc.permissions.ask).toBeUndefined();
+    const ownerAnswerAsk = buildClaudeShellPermissions().ask;
+    expect(ownerAnswerAsk.length).toBeGreaterThan(0);
+    expect(ownerAnswerAsk.filter((row) => /^Bash\(\*/.test(row))).toEqual([]);
+    expect(doc.permissions.ask).toEqual(ownerAnswerAsk);
     expect(doc.permissions.deny).toContain("Bash(sudo:*)");
   });
 

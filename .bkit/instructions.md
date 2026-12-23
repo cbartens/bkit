@@ -9965,12 +9965,24 @@ Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}${v.table === "hard" ? `
 ### guardrails-ask
 
 - hook: Guardrails
-- fires: Production-tier shell command (`gh release delete`); the only tier that prompts where a host can, a deny on Codex
+- fires: Production-tier shell command (`gh release delete`); a deny on Codex
 - hosts: All five
 - source: `.bkit/core/hooks/guardrails-advice.js` `composeAdvice`
 
 ```text
 bkit guardrails: this is a production command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.
+Command: ${shown}
+```
+
+### guardrails-ask-owner-answer
+
+- hook: Guardrails
+- fires: The owner-answer row (`bkit decisions apply --by=owner`) on Claude Code and Cursor, the text the host's Allow prompt carries
+- hosts: Claude Code, Cursor
+- source: `.bkit/core/hooks/guardrails-advice.js` `composeAdvice`
+
+```text
+bkit guardrails: this command records an answer as the owner (${v.what}). Only the owner approves it: allow it only if the owner gave this answer in the chat.
 Command: ${shown}
 ```
 
@@ -10050,6 +10062,17 @@ Blocked: ${v.what} is denied by bkit Cursor guardrails.
 bkit Cursor guardrails: confirm this production command (${v.what}).
 ```
 
+### guardrails-cursor-owner-ask
+
+- hook: Guardrails
+- fires: `bkit decisions apply --by=owner` in a direct chat or a workflow, the line the human sees
+- hosts: Cursor
+- source: `.bkit/core/.cursor/hooks/bkit-guardrails.cjs` `decideShell`
+
+```text
+bkit Cursor guardrails: this command records an answer as the owner (${v.what}). Only the owner approves it.
+```
+
 ### guardrails-key-read
 
 - hook: Guardrails
@@ -10079,7 +10102,7 @@ Prefer direnv or documented non-secret examples.
 ### guardrails-decisions-owner
 
 - hook: Guardrails
-- fires: `bkit decisions apply --by=owner` in a bkit-manage run, as the fix text of a deny
+- fires: `bkit decisions apply --by=owner` in a bkit-manage run on Cursor, Codex, OpenCode or Antigravity, as the fix text of a deny
 - hosts: All five
 - source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
 
@@ -10107,6 +10130,28 @@ NEVER run this while uncommitted or unpushed work could be lost. Commit or push 
 
 ```text
 The guard cannot tell which checkout this acts on (a `cd`, `-C`, `GIT_DIR` or `GIT_WORK_TREE` it cannot resolve), so it counts as at risk. Run this git step as a call of its own, with a literal path to a folder that exists: `git -C /path/to/checkout ...`.
+```
+
+### guardrails-owner-answer-chain
+
+- hook: Guardrails
+- fires: An owner answer joined in one command to a production, refused-once, secret-read, fetch or analysis-limit hit, as the fix text of a deny
+- hosts: All five
+- source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
+
+```text
+Run the owner answer as a call of its own, with no other command in the same call.
+```
+
+### guardrails-owner-answer-standard-form
+
+- hook: Guardrails
+- fires: An owner answer not in the host's standard form (`npx bkit decisions apply --by=owner <other flags>` on Codex; `"<BKIT>" decisions apply --by=owner <other flags>`, the resolved absolute bkit path in double quotes, on other hosts; each with an optional `cd <dir> && ` prefix), as the fix text of a deny, followed by the retry command
+- hosts: All five
+- source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
+
+```text
+Run the owner answer in the standard form, as a call of its own: ${ownerRetry(ownerApply, cmds, bkit, host)}
 ```
 
 ### guardrails-production-deny
@@ -10371,6 +10416,18 @@ Read(./**/*.p12)
 Read(./**/id_rsa)
 ```
 
+### ask-decisions-owner
+
+- tier: ask
+- count: 4
+
+```text
+Bash("/*/bkit" decisions apply --by=owner)
+Bash("/*/bkit" decisions apply --by=owner *)
+Bash(cd * && "/*/bkit" decisions apply --by=owner)
+Bash(cd * && "/*/bkit" decisions apply --by=owner *)
+```
+
 ### allow-env-example
 
 - tier: allow
@@ -10398,7 +10455,7 @@ WebSearch
 ### opencode-permission
 
 - tier: opencode `permission`
-- source: `.bkit/shared/.opencode/opencode.json`
+- source: `.bkit/shared/.opencode/opencode.json` `permission`, with its `bash` map extended by `buildOpencodeShellPermissions` in `.bkit/core/engine/install/shell-permissions.ts` (ask globs, then deny globs)
 
 ```json
 {
@@ -10417,6 +10474,10 @@ WebSearch
   "webfetch": "allow",
   "bash": {
     "*": "allow",
+    "\"/*/bkit\" decisions apply --by=owner": "ask",
+    "\"/*/bkit\" decisions apply --by=owner *": "ask",
+    "cd * && \"/*/bkit\" decisions apply --by=owner": "ask",
+    "cd * && \"/*/bkit\" decisions apply --by=owner *": "ask",
     "git push --force*": "deny",
     "git push *--force*": "deny",
     "git push --force-with-lease*": "deny",

@@ -101,6 +101,12 @@ function composeAdvice(v, host, budget, call = {}) {
         selected: [],
       };
     case "ask":
+      if (v.id === "decisions-apply-owner") {
+        return {
+          text: `bkit guardrails: this command records an answer as the owner (${v.what}). Only the owner approves it: allow it only if the owner gave this answer in the chat.\nCommand: ${shown}`,
+          selected: [],
+        };
+      }
       return {
         text: `bkit guardrails: this is a production command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nCommand: ${shown}`,
         selected: [],

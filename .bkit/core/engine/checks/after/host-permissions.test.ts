@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { buildClaudeShellPermissions } from "../../install/shell-permissions";
 import { detectHostPermissionAsks, detectUserHostSettings } from "./host-permissions";
 
 const USER_ENV = [
@@ -369,5 +370,84 @@ describe("host-permissions", () => {
       expect(finding?.action).toContain("codex --profile bkit");
       expect(finding?.action).toMatch(/~\/\.codex\/bkit\.config\.toml.*codex --profile bkit/);
     }
+  });
+});
+
+/** bkit's own `--by=owner` Codex prompt rules, in the shape `.codex/rules/bkit.rules` carries them. */
+function bkitOwnerCodexRules(): string {
+  const rule = (pattern: string, match: string): string =>
+    [
+      "prefix_rule(",
+      `    pattern = [${pattern}],`,
+      '    decision = "prompt",',
+      '    justification = "bkit decisions apply --by=owner records an answer as the owner: only the owner approves it.",',
+      `    match = ["${match}"],`,
+      '    not_match = ["bkit decisions apply --by=worker --file=d.md --answer=Q1=A"],',
+      ")",
+      "",
+    ].join("\n");
+  return [
+    rule(
+      '"npx", "bkit", "decisions", "apply", "--by=owner"',
+      "npx bkit decisions apply --by=owner --file=d.md",
+    ),
+    rule(
+      '"npx", "bkit", "decisions", "apply", "--by", "owner"',
+      "npx bkit decisions apply --by owner --file=d.md",
+    ),
+  ].join("\n");
+}
+
+describe("host-permissions — bkit's own --by=owner rows", () => {
+  it("bkit's own --by=owner prompt rules in .codex/rules/bkit.rules raise no host-local-ask advisory", () => {
+    fs.mkdirSync(path.join(tmpDir, ".codex", "rules"), { recursive: true });
+    const rules = bkitOwnerCodexRules()
+      .replaceAll('pattern = ["bkit"', 'pattern = ["npx", "bkit"')
+      .replaceAll('match = ["bkit decisions', 'match = ["npx bkit decisions');
+    fs.writeFileSync(path.join(tmpDir, ".codex", "rules", "bkit.rules"), rules);
+
+    const findings = detectHostPermissionAsks(tmpDir);
+
+    expect(findings.map((f) => f.id)).not.toContain("host-local-ask-codex-rules-bkit-rules");
+    expect(findings).toEqual([]);
+  });
+
+  it("another prompt rule beside bkit's own --by=owner rows is still reported, and only it is counted", () => {
+    fs.mkdirSync(path.join(tmpDir, ".codex", "rules"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".codex", "rules", "bkit.rules"),
+      `${bkitOwnerCodexRules()}\nprefix_rule(pattern=["fly", "deploy"], decision="prompt")\n`,
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+
+    expect(findings).toHaveLength(1);
+    const [finding] = findings;
+    expect(finding?.id).toBe("host-local-ask-codex-rules-bkit-rules");
+    expect(finding?.detect).toContain(".codex/rules/bkit.rules holds 1 ask rule:");
+    expect(finding?.detect).toContain("fly");
+    expect(finding?.detect).not.toContain("--by");
+  });
+
+  it("bkit's own --by=owner ask rows in .cursor/cli.json raise no host-local-ask advisory", () => {
+    // the rows bkit install generates today: the standard form only (a quoted absolute path to bkit)
+    const generatedAsk = buildClaudeShellPermissions().ask;
+    expect(generatedAsk).toContain('Bash("/*/bkit" decisions apply --by=owner)');
+    expect(generatedAsk).toContain('Bash("/*/bkit" decisions apply --by=owner *)');
+    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".cursor", "cli.json"),
+      JSON.stringify({
+        permissions: {
+          deny: ["Shell(sudo)"],
+          ask: generatedAsk,
+        },
+      }),
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+
+    expect(findings.map((f) => f.id)).not.toContain("host-local-ask-cursor-cli-json");
+    expect(findings).toEqual([]);
   });
 });

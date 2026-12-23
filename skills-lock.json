@@ -48,6 +48,13 @@
       "skillPath": "skills/finishing-a-development-branch/SKILL.md",
       "computedHash": "d6627142a1e17471fe2609cfc6be9511c469dc3ae2fe439419ab8cbb6fe0984b"
     },
+    "hook-development": {
+      "source": "anthropics/claude-plugins-official",
+      "sourceType": "github",
+      "skillPath": "plugins/plugin-dev/skills/hook-development/SKILL.md",
+      "computedHash": "d63ebf171e14ada4500893bcf24f13c1ade6a0bd907415a67c16e55579b7bbdb",
+      "commit": "c9308d8f85c0dd11919e9c9620743e5246980241"
+    },
     "mcp-builder": {
       "source": "anthropics/skills",
       "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",

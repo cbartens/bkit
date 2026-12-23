@@ -162,6 +162,17 @@ function codexPromptCalls(text) {
     }
     return out;
 }
+/** A Codex prompt rule `bkit install` writes for `--by=owner`, in either flag spelling. */
+const BKIT_OWNER_CODEX_RULE = /\bpattern\s*=\s*\[\s*"npx",\s*"bkit",\s*"decisions",\s*"apply",\s*(?:"--by=owner"|"--by",\s*"owner")\s*\]/;
+/**
+ * A `--by=owner` `permissions.ask` row treated as bkit's own. It matches the four standard-form rows
+ * `bkit install` writes: a quoted absolute-path glob ending in `/bkit`, then
+ * `decisions apply --by=owner`, with ` *` after it, `cd * && ` before it, or both. It is wider than
+ * those rows: any program text not starting with `*` that ends in `bkit` or `cli.js` / `cli.ts`, an
+ * optional `* ` before the flag, and the quoted, variable and `--by owner` flag spellings, so a row
+ * in any of those forms is also left out as bkit's own.
+ */
+const BKIT_OWNER_ASK_ROW = /^Bash\((?!\*)[^)]*(?:bkit|cli\.[jt]s)"? decisions apply (?:\* )?(?:--by[= ]owner|--by=["']owner["']|"--by=owner"|--by=\$\*|--by="\$\*")(?: \*)?\)$/;
 /** Repo-relative `.codex/rules/*.rules` files, sorted. */
 function codexRuleFiles(cwd) {
     const dir = path.join(cwd, LOCAL_CODEX_RULES);
@@ -182,7 +193,7 @@ function localJsonAsks(cwd, file) {
 /**
  * The ask rows in each repo-local host file, keyed by repo-relative path in a fixed order:
  * `.claude/settings.local.json`, every `.codex/rules/*.rules`, `opencode.json`, `.cursor/cli.json`.
- * A file without ask rows is left out. Reads only.
+ * bkit's own `--by=owner` rows (Codex rules, Cursor) are left out, and a file without other ask rows is left out. Reads only.
  */
 function readLocalAsks(cwd) {
     const byFile = new Map();
@@ -193,10 +204,12 @@ function readLocalAsks(cwd) {
     add(LOCAL_CLAUDE, localJsonAsks(cwd, LOCAL_CLAUDE));
     for (const file of codexRuleFiles(cwd)) {
         const text = readText(path.join(cwd, file));
-        add(file, text === null ? [] : codexPromptCalls(text));
+        add(file, text === null
+            ? []
+            : codexPromptCalls(text).filter((call) => !BKIT_OWNER_CODEX_RULE.test(call)));
     }
     add(LOCAL_OPENCODE, localJsonAsks(cwd, LOCAL_OPENCODE));
-    add(LOCAL_CURSOR, localJsonAsks(cwd, LOCAL_CURSOR));
+    add(LOCAL_CURSOR, localJsonAsks(cwd, LOCAL_CURSOR).filter((row) => !BKIT_OWNER_ASK_ROW.test(row)));
     return byFile;
 }
 function askFinding(id, where, entries, local) {

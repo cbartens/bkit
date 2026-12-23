@@ -10,6 +10,7 @@ import type { ModuleContext } from "../../install/modules/index";
 import { applyTokens } from "../../install/placeholders";
 import { detectTier2JsonDrift, detectTier2TextDrift } from "./files";
 import { findTemplateSource } from "../../shared/package-roots";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -100,6 +101,64 @@ describe("detectTier2JsonDrift advisory", () => {
     expect(result).not.toBeNull();
     expect(result!.id).toBe("tier2-json-drift");
     expect(result!.severity).toBe("advisory");
+  });
+
+  it("detectTier2JsonDrift flags a missing --by=owner ask row in .claude/settings.json", () => {
+    const relPath = ".claude/settings.json";
+    const rendered = JSON.parse(
+      renderClaudeSettingsJson(fs.readFileSync(findTemplateSource(relPath)!, "utf-8")),
+    ) as { permissions: { ask?: string[] } & Record<string, unknown> } & Record<string, unknown>;
+    const askRows = [rendered.permissions.ask]
+      .flat()
+      .filter((row): row is string => typeof row === "string");
+    const ownerRows = askRows.filter((row) => row.includes("decisions apply"));
+    expect(ownerRows.length).toBeGreaterThan(0);
+    // the rows name only the standard form: a double-quoted absolute `/bkit` path with
+    // `--by=owner` first, with or without `cd * && `; the bare rows are gone
+    expect(ownerRows).not.toContain("Bash(bkit decisions apply --by=owner)");
+    expect(ownerRows).not.toContain("Bash(bkit decisions apply * --by owner *)");
+    for (const row of ownerRows) {
+      expect(row, row).toMatch(
+        /^Bash\((?:cd \* && )?"\/[^"]*\/bkit" decisions apply --by=owner(?: \*)?\)$/,
+      );
+    }
+    // the rows start with a bkit program form, never a bare `*`
+    for (const row of ownerRows) expect(row.startsWith("Bash(*"), row).toBe(false);
+    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    const writeConsumer = (ask: string[] | undefined) =>
+      fs.writeFileSync(
+        path.join(tmpDir, relPath),
+        JSON.stringify({ ...rendered, permissions: { ...rendered.permissions, ask } }, null, 2),
+        "utf-8",
+      );
+
+    // the full render, and the render plus a consumer's own ask row, carry no drift
+    writeConsumer(askRows);
+    expect(detectTier2JsonDrift(tmpDir, relPath)).toBeNull();
+    writeConsumer([...askRows, "WebFetch(domain:example.com)"]);
+    expect(detectTier2JsonDrift(tmpDir, relPath)).toBeNull();
+
+    // one standard-form --by=owner ask row dropped
+    writeConsumer(askRows.filter((row) => row !== ownerRows[0]));
+    const oneMissing = detectTier2JsonDrift(tmpDir, relPath);
+    expect(oneMissing?.id).toBe("tier2-json-drift");
+    expect(oneMissing?.severity).toBe("advisory");
+    expect(oneMissing?.detect).toContain("permissions.ask");
+
+    // a settings file holding only the old bare rows misses every standard-form row
+    writeConsumer([
+      "Bash(bkit decisions apply --by=owner)",
+      "Bash(bkit decisions apply * --by owner *)",
+    ]);
+    const oldRowsOnly = detectTier2JsonDrift(tmpDir, relPath);
+    expect(oldRowsOnly?.id).toBe("tier2-json-drift");
+    expect(oldRowsOnly?.detect).toContain("permissions.ask");
+
+    // the whole ask list gone
+    writeConsumer(undefined);
+    const allMissing = detectTier2JsonDrift(tmpDir, relPath);
+    expect(allMissing?.id).toBe("tier2-json-drift");
+    expect(allMissing?.detect).toContain("permissions.ask");
   });
 });
 

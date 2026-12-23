@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runUpgrade, updateCanonicalHashesAfterUpgrade, type UpgradeCandidate } from "./upgrade";
 import { listFilesRecursive, remapTemplateDest } from "../../install/template-copies";
 import { listStampedFiles } from "../../install/modules/index";
+import { buildClaudeShellPermissions } from "../../install/shell-permissions";
 import { readInstallingVersion } from "../../shared/package-json";
 import { getSharedRoot, getTemplatesRoot } from "../../shared/package-roots";
 import { RETIRED_SETTINGS_ENTRIES } from "../../install/write";
@@ -3892,7 +3893,7 @@ describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claud
     expect(claudeAfter.permissions.deny).toContain("Bash(my-custom-tool *)");
     expect(generatedBashEntries(claudeAfter.permissions.deny).length).toBeGreaterThan(0);
     const asksAfter = listRows(claudeAfter.permissions.ask);
-    expect(generatedBashEntries(asksAfter)).toEqual([]);
+    expect(generatedBashEntries(asksAfter)).toEqual(buildClaudeShellPermissions().ask);
     expect(asksAfter).not.toContain("Read(./.env)");
     expect(asksAfter).toContain("Bash(my-custom-tool *)");
 

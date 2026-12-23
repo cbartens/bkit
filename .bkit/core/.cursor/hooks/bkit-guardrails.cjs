@@ -112,7 +112,9 @@ function decideShell(cmd, hookCtx, session) {
       return deny(`Blocked: ${v.what} is denied by bkit Cursor guardrails.`, advice.text);
     case "ask":
       return ask(
-        `bkit Cursor guardrails: confirm this production command (${v.what}).`,
+        v.id === "decisions-apply-owner"
+          ? `bkit Cursor guardrails: this command records an answer as the owner (${v.what}). Only the owner approves it.`
+          : `bkit Cursor guardrails: confirm this production command (${v.what}).`,
         advice.text,
       );
     default:

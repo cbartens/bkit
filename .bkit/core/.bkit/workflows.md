@@ -1746,7 +1746,7 @@ All intermediate workflow commits keep `bkit [skip ci]`. Only the trailing `clos
 
 ## Permissions (`.claude/settings.json`)
 
-`defaultMode` is `acceptEdits`, and the `allow` rows below cover shell, skills, tracker MCP and web fetch, so no call prompts mid-workflow and end-to-end runs do not stall. The file has no `ask` rows, because a static ask prompts in every mode and stalls a run with nobody to answer it. The guard hook `.claude/hooks/bkit-guardrails.cjs` (PreToolUse, matcher `Bash|Read`) takes their place: it sorts each parsed shell command and each `.env` or key-file read into the tiers of `providers.md` § Guardrails.
+`defaultMode` is `acceptEdits`, and the `allow` rows below cover shell, skills, tracker MCP and web fetch, so no call prompts mid-workflow and end-to-end runs do not stall. The file has only four owner-answer `ask` rows: `Bash("/*/bkit" decisions apply --by=owner)` and `Bash("/*/bkit" decisions apply --by=owner *)`, each also after `cd * && `. They match the standard form's double-quoted absolute path and first flag `--by=owner`; the guard refuses other owner-answer spellings with the retry command. The standard form prompts in every mode because the owner must give that answer; no other ask row exists, because a static ask stalls a run with nobody to answer it. The guard hook `.claude/hooks/bkit-guardrails.cjs` (PreToolUse, matcher `Bash|Read`) takes their place: it sorts each parsed shell command and each `.env` or key-file read into the tiers of `providers.md` § Guardrails.
 
 <!-- prettier-ignore -->
 | Bucket | Rows | Purpose |

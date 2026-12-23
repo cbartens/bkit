@@ -1,7 +1,7 @@
 # <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 # Written by bkit install and upgrade; a hand edit is reported as drift.
-# Each rule forbids a hard-deny command that Codex's prefix rules can state. The guardrails hook
-# refuses the rest, and covers these too.
+# A forbidden rule refuses a hard-deny command that Codex's prefix rules can state; a prompt rule
+# asks before an owner answer. The guardrails hook refuses the rest, and covers these too.
 
 prefix_rule(
     pattern = ["git", "push", ["--force", "--force-with-lease", "--force-if-includes", "-f", "-uf", "-vf", "-qf", "-nf", "-df", "-4f", "-6f"]],
@@ -113,4 +113,20 @@ prefix_rule(
     justification = "NEVER run git stash drop. Work it removes is not recoverable.",
     match = ["git stash drop"],
     not_match = ["git status"],
+)
+
+prefix_rule(
+    pattern = ["npx", "bkit", "decisions", "apply", "--by=owner"],
+    decision = "prompt",
+    justification = "bkit decisions apply --by=owner records an answer as the owner: only the owner approves it.",
+    match = ["npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A"],
+    not_match = ["npx bkit decisions apply --by=worker --file=d.md --answer=Q1=A"],
+)
+
+prefix_rule(
+    pattern = ["npx", "bkit", "decisions", "apply", "--by", "owner"],
+    decision = "prompt",
+    justification = "bkit decisions apply --by=owner records an answer as the owner: only the owner approves it.",
+    match = ["npx bkit decisions apply --by owner --file=d.md --answer=Q1=A"],
+    not_match = ["npx bkit decisions apply --by=worker --file=d.md --answer=Q1=A"],
 )

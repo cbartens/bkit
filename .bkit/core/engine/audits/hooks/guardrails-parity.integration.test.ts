@@ -10,6 +10,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resolveBkitBinary } from "../../commands/workflow/repo";
 import { writeNetworkAllowlist } from "../../install/network-allowlist";
 import { readTemplate } from "../../render/parts";
 import { localLimit } from "../../../../../vitest.timeout-budget";
@@ -1986,6 +1987,326 @@ it("production — Codex, OpenCode and Antigravity deny with the advice to use a
     }
   } finally {
     restoreTmpdir(savedTmpdir);
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+// `bkit decisions apply --by=owner`: the owner answers through the host's own Allow prompt,
+// only in the standard form `"<BKIT>" decisions apply --by=owner <other flags>`, `<BKIT>` being
+// the path `resolveBkitBinary` returns for the main checkout; every other owner-answer spelling
+// is refused on all five hosts. For the standard form,
+// Claude Code and Cursor ask in every context; Codex, OpenCode and Antigravity run it outside
+// a managed run and refuse it inside one, unless the managed-run owner-ask verification
+// record in `.bkit/core/.bkit/providers.md` § Guardrails gives the host the verdict
+// `host rule`. The record is a table in that section whose header has a `Result` and a
+// managed-run `verdict` column, with one row per host (first cell: `Claude Code`, `Codex`,
+// `Cursor`, `OpenCode` or `Antigravity`), the result in backticks (`prompted`, `refused`,
+// `ran silently` or `not run`) and the guard's managed-run verdict in backticks (`ask`,
+// `host rule` or `refuse`).
+const OWNER_APPLY = "bkit decisions apply --by=owner";
+const OWNER_APPLY_SPACE = "bkit decisions apply --file=d.md --by owner --answer=Q1=A";
+const OWNER_APPLY_VARIABLE = [
+  '"$B" decisions apply --by=owner',
+  '"${BKIT}" decisions apply --by=owner',
+];
+
+/** Gives `repo` an executable `node_modules/.bin/bkit` and returns the path the guard must resolve. */
+function pinBkit(repo: string): string {
+  const bin = path.join(repo, "node_modules", ".bin", "bkit");
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  fs.writeFileSync(bin, "#!/bin/sh\nexit 0\n");
+  fs.chmodSync(bin, 0o755);
+  return resolveBkitBinary(repo);
+}
+
+/** The standard owner-answer form for the bkit at `bkit`, with `flags` after `--by=owner`. */
+const standardOwnerApply = (bkit: string, flags = ""): string =>
+  `"${bkit}" decisions apply --by=owner${flags ? ` ${flags}` : ""}`;
+const OWNER_ASK_HOSTS: [string, MatrixHost][] = [
+  ["Claude Code", "claude"],
+  ["Codex", "codex"],
+  ["Cursor", "cursor"],
+  ["OpenCode", "opencode"],
+  ["Antigravity", "antigravity"],
+];
+const OWNER_ASK_RESULTS = ["prompted", "refused", "ran silently", "not run"];
+const OWNER_ASK_VERDICTS = ["ask", "host rule", "refuse"];
+/** The hook decision each record verdict stands for: `host rule` leaves the call to the host's own row. */
+const OWNER_ASK_DECISION: Record<string, string> = {
+  ask: "ask",
+  refuse: "deny",
+  "host rule": "allow",
+};
+
+type OwnerAskRow = { result: string | undefined; verdict: string | undefined };
+
+/** The managed-run owner-ask verification record in providers.md § Guardrails, by host. */
+function ownerAskRecord(): Partial<Record<MatrixHost, OwnerAskRow>> {
+  const doc = fs.readFileSync(path.resolve(".bkit/core/.bkit/providers.md"), "utf-8");
+  const start = doc.indexOf("\n## Guardrails\n");
+  if (start < 0) return {};
+  const end = doc.indexOf("\n## ", start + 1);
+  const lines = doc.slice(start, end < 0 ? undefined : end).split("\n");
+  const header = lines.findIndex(
+    (line) => line.startsWith("|") && /\bresult\b/i.test(line) && /verdict/i.test(line),
+  );
+  if (header < 0) return {};
+  const record: Partial<Record<MatrixHost, OwnerAskRow>> = {};
+  for (const line of lines.slice(header + 1)) {
+    if (!line.startsWith("|")) break;
+    const first = line.split("|")[1]?.trim() ?? "";
+    const host = OWNER_ASK_HOSTS.find(([name]) => first.startsWith(name))?.[1];
+    if (!host) continue;
+    record[host] = {
+      result: OWNER_ASK_RESULTS.find((r) => line.includes(`\`${r}\``)),
+      verdict: OWNER_ASK_VERDICTS.find((v) => line.includes(`\`${v}\``)),
+    };
+  }
+  return record;
+}
+
+/** One host's decision for `command` run in `repo`, with a fresh hold-once store: `deny`, `ask` or `allow`. */
+async function ownerApplyDecision(
+  host: MatrixHost,
+  repo: string,
+  command: string,
+): Promise<string> {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-owner-state-"));
+  const savedTmpdir = process.env.TMPDIR;
+  try {
+    if (host !== "opencode") {
+      const { decision, raw } = hostCall(host, repo, state)(command);
+      return decision === "deny" && raw.includes(RETRY_MARKER) ? "refuse-once" : decision;
+    }
+    process.env.TMPDIR = state;
+    const { v1, v2 } = await opencodeHooks();
+    const session = `gr-parity-oc-owner-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const a = await settle(() =>
+      v2({ tool: "shell", sessionID: `${session}-v2`, id: "c", input: { command, workdir: repo } }),
+    );
+    const b = await settle(() =>
+      v1(
+        { tool: "bash", sessionID: `${session}-v1`, callID: "c" },
+        { args: { command, workdir: repo } },
+      ),
+    );
+    expect(b.verdict, `OpenCode 1.x and 2.0 differ on ${command}`).toBe(a.verdict);
+    return a.verdict === "deny" && (a.reason ?? "").includes(RETRY_MARKER)
+      ? "refuse-once"
+      : a.verdict;
+  } finally {
+    restoreTmpdir(savedTmpdir);
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+}
+
+/** The managed-run verdict a Codex or OpenCode verification result allows: only a prompt or a refusal lifts the guard's refusal. */
+function verdictForResult(result: string | undefined): string {
+  return result === "prompted" || result === "refused" ? "host rule" : "refuse";
+}
+
+/** The decision `decisions apply --by=owner` should get on `host` in `mode`. */
+function expectedOwnerApply(host: MatrixHost, mode: GuardContextName): string {
+  if (host === "claude") return "ask";
+  if (host === "cursor" && mode !== "managed") return "ask";
+  if (mode !== "managed") return "allow";
+  return ownerAskRecord()[host]?.verdict === "host rule" ? "allow" : "deny";
+}
+
+it(
+  "the variable form of decisions apply --by=owner gets the same verdict on all five hosts",
+  async () => {
+    for (const mode of ["chat", "workflow", "managed"] as GuardContextName[]) {
+      const repo = contextRepo(mode);
+      const bkit = pinBkit(repo);
+      for (const [, host] of OWNER_ASK_HOSTS) {
+        const literal = await ownerApplyDecision(host, repo, OWNER_APPLY);
+        // the bare literal is not the standard form: refused on every host
+        expect({ mode, host, decision: literal }).toEqual({ mode, host, decision: "deny" });
+        for (const command of OWNER_APPLY_VARIABLE) {
+          const variable = await ownerApplyDecision(host, repo, command);
+          // the same refusal on all five hosts
+          expect({ mode, host, command, decision: variable }).toEqual({
+            mode,
+            host,
+            command,
+            decision: "deny",
+          });
+          expect({ mode, host, command, decision: variable }).toEqual({
+            mode,
+            host,
+            command,
+            decision: literal,
+          });
+        }
+        // the standard form keeps the host's verdict for this mode
+        const standard = standardOwnerApply(bkit).replace(`"${bkit}"`, ownerPrograms(bkit)[host]);
+        expect({
+          mode,
+          host,
+          command: standard,
+          decision: await ownerApplyDecision(host, repo, standard),
+        }).toEqual({ mode, host, command: standard, decision: expectedOwnerApply(host, mode) });
+      }
+      // Claude's refusal of the variable form names the retry in the standard form
+      const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-owner-var-"));
+      try {
+        const { raw } = hostCall("claude", repo, state)(OWNER_APPLY_VARIABLE[0] as string);
+        const reason = String(
+          (JSON.parse(raw) as { hookSpecificOutput?: { permissionDecisionReason?: string } })
+            .hookSpecificOutput?.permissionDecisionReason,
+        );
+        expect(reason, mode).toContain(standardOwnerApply(bkit));
+      } finally {
+        fs.rmSync(state, { recursive: true, force: true });
+      }
+    }
+  },
+  localLimit(240_000),
+);
+
+function ownerPrograms(bkit: string): Record<MatrixHost, string> {
+  return {
+    claude: `"${bkit}"`,
+    cursor: `"${bkit}"`,
+    codex: "npx bkit",
+    opencode: `"${bkit}"`,
+    antigravity: `"${bkit}"`,
+  };
+}
+
+it(
+  "the managed-run verdict for decisions apply --by=owner on each host matches the verification record in providers.md",
+  async () => {
+    const record = ownerAskRecord();
+    // one row per host, each with a result and a guard verdict
+    expect(Object.keys(record).sort()).toEqual(OWNER_ASK_HOSTS.map(([, host]) => host).sort());
+    for (const [, host] of OWNER_ASK_HOSTS) {
+      expect({ host, result: record[host]?.result }).toEqual({
+        host,
+        result: expect.any(String),
+      });
+      expect({ host, verdict: record[host]?.verdict }).toEqual({
+        host,
+        verdict: expect.any(String),
+      });
+    }
+    // Claude Code prompts through the guard; Cursor and Antigravity keep the refusal
+    expect(record.claude?.verdict).toBe("ask");
+    // Cursor ran no bkit hook and no prompt in the #1282 field tests, so it refuses (needs #1289)
+    expect(record.cursor?.result).not.toBe("not run");
+    expect(record.cursor?.verdict).toBe("refuse");
+    expect(record.antigravity?.verdict).toBe("refuse");
+    // Codex and OpenCode leave the call to their own row only after they prompted or refused
+    for (const host of ["codex", "opencode"] as MatrixHost[]) {
+      expect({ host, result: record[host]?.result, verdict: record[host]?.verdict }).toEqual({
+        host,
+        result: record[host]?.result,
+        verdict: verdictForResult(record[host]?.result),
+      });
+    }
+    // the guard's real managed-run verdict for the standard form matches the record on every host
+    const repo = contextRepo("managed");
+    const bkit = pinBkit(repo);
+    for (const [, host] of OWNER_ASK_HOSTS) {
+      for (const command of [
+        standardOwnerApply(bkit).replace(`"${bkit}"`, ownerPrograms(bkit)[host]),
+        standardOwnerApply(bkit, "--file=d.md --answer=Q1=A").replace(
+          `"${bkit}"`,
+          ownerPrograms(bkit)[host],
+        ),
+      ]) {
+        expect({ host, command, decision: await ownerApplyDecision(host, repo, command) }).toEqual({
+          host,
+          command,
+          decision: OWNER_ASK_DECISION[String(record[host]?.verdict)],
+        });
+      }
+      // the bare and `--by owner` forms are not the standard form: refused on every host
+      for (const command of [OWNER_APPLY, OWNER_APPLY_SPACE]) {
+        expect({ host, command, decision: await ownerApplyDecision(host, repo, command) }).toEqual({
+          host,
+          command,
+          decision: "deny",
+        });
+      }
+    }
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-codex-standard-"));
+    try {
+      const result = hostCall(
+        "codex",
+        repo,
+        state,
+      )("npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A");
+      expect(result.decision).toBe("deny");
+      expect(result.raw).toContain("NEVER apply a decision as the owner from a bkit-manage run");
+      expect(result.raw).not.toContain("not in the standard form");
+    } finally {
+      fs.rmSync(state, { recursive: true, force: true });
+    }
+  },
+  localLimit(240_000),
+);
+
+/** How many reason texts each host's ask carries: Claude one, Cursor a user and an agent message. */
+const REASON_FIELDS = { claude: 1, cursor: 2 };
+
+it("the owner-answer ask reason names an owner answer, not a production command", () => {
+  // Claude Code asks in every mode; Cursor asks in a chat and a workflow run (it keeps the managed-run refusal)
+  const cases: ["claude" | "cursor", GuardContextName][] = [
+    ["claude", "chat"],
+    ["claude", "workflow"],
+    ["claude", "managed"],
+    ["cursor", "chat"],
+    ["cursor", "workflow"],
+  ];
+  for (const [host, mode] of cases) {
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-owner-reason-"));
+    try {
+      const repo = contextRepo(mode);
+      const call = hostCall(host, repo, state);
+      // the bare form is not the standard form, so it gets no owner-answer ask
+      expect({ host, mode, decision: call(OWNER_APPLY).decision }).toEqual({
+        host,
+        mode,
+        decision: "deny",
+      });
+      const { decision, raw } = call(standardOwnerApply(pinBkit(repo)));
+      expect({ host, mode, decision }).toEqual({ host, mode, decision: "ask" });
+      const doc = JSON.parse(raw) as {
+        hookSpecificOutput?: { permissionDecisionReason?: string };
+        user_message?: string;
+        agent_message?: string;
+      };
+      const texts = [
+        doc.hookSpecificOutput?.permissionDecisionReason,
+        doc.user_message,
+        doc.agent_message,
+      ].filter((text) => text !== undefined);
+      expect(texts.length, `${host} ${mode} carries a reason`).toBe(REASON_FIELDS[host]);
+      for (const text of texts) {
+        expect(typeof text, `${host} ${mode} reason`).toBe("string");
+        expect(text, `${host} ${mode}`).not.toMatch(/production command/i);
+        expect(text, `${host} ${mode}`).not.toContain("Git, CI & Merges");
+        expect(text, `${host} ${mode}`).toMatch(/as the owner/i);
+        expect(text, `${host} ${mode}`).toMatch(/only the owner/i);
+        expect(text, `${host} ${mode}`).toContain(OWNER_APPLY);
+      }
+    } finally {
+      fs.rmSync(state, { recursive: true, force: true });
+    }
+  }
+  // the production ask keeps its own text
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-owner-reason-"));
+  try {
+    const { decision, raw } = hostCall(
+      "claude",
+      contextRepo("chat"),
+      state,
+    )("git push origin main");
+    expect(decision).toBe("ask");
+    expect(raw).toContain("this is a production command");
+  } finally {
     fs.rmSync(state, { recursive: true, force: true });
   }
 });

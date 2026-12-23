@@ -8,15 +8,19 @@ type ParityHost = "claude" | "opencode" | "codex" | "cursor";
 
 interface ShellPermissionsModule {
   buildClaudeShellPermissions: () => { deny: string[]; ask?: string[] };
-  buildOpencodeShellPermissions: () => Record<string, "deny" | "ask" | "allow">;
+  buildOpencodeShellPermissions: (
+    base?: Record<string, "deny" | "ask" | "allow">,
+  ) => Record<string, "deny" | "ask" | "allow">;
   buildCodexRules: () => string;
-  evaluateCodexShellVerdict: (rulesText: string, cmd: string) => "deny" | "allow";
+  evaluateCodexShellVerdict: (rulesText: string, cmd: string) => "deny" | "ask" | "allow";
   buildCursorShellDeny: () => string[];
   evaluateCursorShellVerdict: (deny: readonly string[], cmd: string) => "deny" | "allow";
   renderClaudeSettingsJson: (raw?: string) => string;
   verifyShellPermissionParity: (opts?: {
     /** Extra entries per host: Claude `Bash(...)`, OpenCode glob, Codex `prefix_rule(...)` text, Cursor `Shell(...)`. */
     extra?: Partial<Record<ParityHost, string[]>>;
+    /** Extra `ask` entries per host (Claude `Bash(...)`, OpenCode glob), to prove an ask row that matches a command the guard leaves silent is reported. */
+    extraAsk?: Partial<Record<"claude" | "opencode", string[]>>;
     /** Row ids removed from a host's hook-only set, to prove an unlisted row is reported. */
     dropHookOnly?: Partial<Record<ParityHost, string[]>>;
     /** Row ids whose emitted entries are removed from a host's built output, to prove coverage reads that output. */
@@ -26,6 +30,15 @@ interface ShellPermissionsModule {
 
 /** The hook's own verdict for a command: `deny` for the hard table, `allow` for everything else. */
 function loadHookVerdict(): (cmd: string) => "deny" | "allow" {
+  const classify = loadHookClassify();
+  return (cmd) => {
+    const v = classify(cmd);
+    return v && (v.table === "hard" || v.tier === "deny") ? "deny" : "allow";
+  };
+}
+
+/** The hook's raw tier and row id for a command on Cursor, a host whose hook can prompt. */
+function loadHookClassify(): (cmd: string) => { tier: string; table?: string; id?: string } | null {
   const hooksDir = getHooksRoot();
   const parts = [
     "shell-lex.js",
@@ -54,14 +67,11 @@ function loadHookVerdict(): (cmd: string) => "deny" | "allow" {
       cmd: string,
       host: string,
       ctx: Record<string, unknown>,
-    ) => { tier: string; table?: string } | null;
+    ) => { tier: string; table?: string; id?: string } | null;
     hookContext: (payload: Record<string, unknown>) => Record<string, unknown>;
   };
   const ctx = { ...runtime.hookContext({ cwd: process.cwd() }), namesTracked: () => false };
-  return (cmd) => {
-    const v = runtime.classifyShell(cmd, "cursor", ctx);
-    return v && (v.table === "hard" || v.tier === "deny") ? "deny" : "allow";
-  };
+  return (cmd) => runtime.classifyShell(cmd, "cursor", ctx);
 }
 
 type StarlarkValue = string | StarlarkValue[];
@@ -171,6 +181,163 @@ function readSharedOpencodeBash(): Record<string, string> {
   return parsed.permission.bash;
 }
 
+/** Every CLI form of an owner answer: bare, path, `cli.js`, a shell variable, both flag spellings. */
+const OWNER_APPLY_COMMANDS = [
+  "bkit decisions apply --by=owner",
+  "bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "bkit decisions apply --file=d.md --by=owner --answer=Q1=A",
+  "bkit decisions apply --file=d.md --answer=Q1=A --by=owner",
+  "bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+  "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
+  "bkit decisions apply --file=d.md --answer=Q1=A --by owner",
+  "/repo/node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "node /repo/node_modules/@cbartens/bkit/dist/cli.js decisions apply --file=d.md --by owner --answer=Q1=A",
+  '"$B" decisions apply --file=d.md --by=owner --answer=Q1=A',
+];
+
+/** Answers by anyone but the owner: no ask row applies to them. */
+const NON_OWNER_APPLY_COMMANDS = [
+  "bkit decisions apply --by=worker --file=d.md --answer=Q1=A",
+  "bkit decisions apply --file=d.md --by headless --answer=Q1=A",
+  "bkit decisions apply --by=manager --file=d.md --answer=Q1=A",
+  "bkit decisions list",
+];
+
+/**
+ * The anchored owner-answer ask rows: each Claude row and OpenCode glob starts with a bkit
+ * program form (never a bare `*`) and ends in one of the four flag shapes of either spelling.
+ */
+const ANCHORED_OWNER_ASK_ROW =
+  /^Bash\((?!\*)[^)]*decisions apply (?:\* )?(?:--by[= ]owner|--by=["']owner["']|"--by=owner"|--by=\$\*|--by="\$\*")(?: \*)?\)$/;
+const ANCHORED_OWNER_ASK_GLOB =
+  /^(?!\*)[^]*decisions apply (?:\* )?(?:--by[= ]owner|--by=["']owner["']|"--by=owner"|--by=\$\*|--by="\$\*")(?: \*)?$/;
+
+/** The rows a bare `bkit` program word gets: four shapes per flag spelling. */
+const BARE_OWNER_ASK_ROWS = [
+  "Bash(bkit decisions apply --by=owner)",
+  "Bash(bkit decisions apply --by=owner *)",
+  "Bash(bkit decisions apply * --by=owner)",
+  "Bash(bkit decisions apply * --by=owner *)",
+  "Bash(bkit decisions apply --by owner)",
+  "Bash(bkit decisions apply --by owner *)",
+  "Bash(bkit decisions apply * --by owner)",
+  "Bash(bkit decisions apply * --by owner *)",
+];
+
+/** The bkit program forms that still get an owner-answer ask, in both flag spellings and after `cd … &&`. */
+const ANCHORED_ASK_PROGRAMS = [
+  "bkit",
+  "./node_modules/.bin/bkit",
+  "/repo/node_modules/.bin/bkit",
+  '"/repo/node_modules/.bin/bkit"',
+  "node /repo/node_modules/@cbartens/bkit/dist/cli.js",
+  "node --import tsx /repo/.bkit/core/engine/cli.ts",
+  "pnpm bkit",
+  "pnpm exec bkit",
+  "npx bkit",
+];
+const ANCHORED_ASK_COMMANDS = ANCHORED_ASK_PROGRAMS.flatMap((program) =>
+  [
+    `${program} decisions apply --by=owner`,
+    `${program} decisions apply --file=d.md --by=owner --answer=Q1=A`,
+    `${program} decisions apply --file=d.md --by owner --answer=Q1=A`,
+    `${program} decisions apply --file=d.md --answer=Q1=A --by=owner`,
+  ].flatMap((command) => [command, `cd /repo && ${command}`]),
+);
+
+/** Commands that only quote the owner-answer phrase in another program's arguments (probe data, never run). */
+const QUOTE_ONLY_COMMANDS = [
+  'echo "note bkit decisions apply --by=owner here" >> tmp/probe.md',
+  'echo "note bkit decisions apply --file=d.md --by owner here" >> tmp/probe.md',
+  'git commit --allow-empty -m "docs: bkit decisions apply --by=owner needs the owner"',
+  'gh issue comment 1234 --body "run bkit decisions apply --by=owner --file=d.md"',
+  "printf '%s\\n' \"bkit decisions apply --by=owner --file=d.md\" >> tmp/probe.md",
+];
+
+/**
+ * The standard owner-answer form the Claude ask rows and OpenCode ask globs name: a double-quoted
+ * absolute path ending in `/bkit`, then `decisions apply --by=owner` and the other flags, with or
+ * without a `cd * && ` prefix. The guard refuses every other owner-answer spelling.
+ */
+const STANDARD_OWNER_ASK_ROW =
+  /^Bash\((?:cd \* && )?"\/[^"]*\/bkit" decisions apply --by=owner(?: \*)?\)$/;
+const STANDARD_OWNER_ASK_GLOB =
+  /^(?:cd \* && )?"\/[^"]*\/bkit" decisions apply --by=owner(?: \*)?$/;
+/** A probe command in the standard form. */
+const STANDARD_OWNER_COMMAND =
+  /^(?:cd [^;&|]+ && )?"\/[^"]*\/bkit" decisions apply --by=owner(?: [^;&|]*)?$/;
+
+/** The program-form probes in the standard form, and the rest. */
+const ANCHORED_ASK_COMMANDS_STANDARD = ANCHORED_ASK_COMMANDS.filter((cmd) =>
+  STANDARD_OWNER_COMMAND.test(cmd),
+);
+const ANCHORED_ASK_COMMANDS_OTHER = ANCHORED_ASK_COMMANDS.filter(
+  (cmd) => !STANDARD_OWNER_COMMAND.test(cmd),
+);
+
+/** Owner answers in the standard form, for a pinned bkit and a PATH bkit (probe data, never run). */
+const STANDARD_OWNER_COMMANDS = [
+  "/repo/node_modules/.bin/bkit",
+  "/usr/local/bin/bkit",
+  "/home/me/work/app/node_modules/.bin/bkit",
+].flatMap((bkit) =>
+  [
+    `"${bkit}" decisions apply --by=owner`,
+    `"${bkit}" decisions apply --by=owner --file=d.md --answer=Q1=A`,
+  ].flatMap((command) => [command, `cd /repo && ${command}`]),
+);
+
+/** Owner answers the guard refuses, so no ask row or glob names them (probe data, never run). */
+const NON_STANDARD_OWNER_COMMANDS = [
+  "bkit decisions apply --by=owner",
+  "bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+  "bkit decisions apply --file=d.md --by=owner --answer=Q1=A",
+  'bkit decisions apply --by="owner" --file=d.md --answer=Q1=A',
+  "./node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "/repo/node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  '"./node_modules/.bin/bkit" decisions apply --by=owner --file=d.md --answer=Q1=A',
+  '"/repo/node_modules/.bin/bkit" decisions apply --file=d.md --by=owner --answer=Q1=A',
+  '"/repo/node_modules/.bin/bkit" decisions apply --by owner --file=d.md --answer=Q1=A',
+  '"/repo/node_modules/.bin/bkit" decisions apply --by="owner" --file=d.md --answer=Q1=A',
+  "node /repo/node_modules/@cbartens/bkit/dist/cli.js decisions apply --by=owner --file=d.md",
+  'node "./dist/cli.js" decisions apply --by=owner --file=d.md --answer=Q1=A',
+  "pnpm bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "pnpm -s bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "npx @cbartens/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  "cd /repo && bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  'cd /repo; "/repo/node_modules/.bin/bkit" decisions apply --by=owner --file=d.md',
+  '"$B" decisions apply --by=owner --file=d.md --answer=Q1=A',
+];
+
+/** The commands a parity finding says no ask row or glob covers. */
+function uncoveredFindingCommands(findings: readonly string[]): string[] {
+  return findings.flatMap((line) => {
+    const m = /no (?:row|glob) asks for "(.*)", which/.exec(line);
+    return m ? [m[1] as string] : [];
+  });
+}
+
+/** Fails unless every standard-form command asks and every other owner answer gets no ask. */
+function expectOnlyStandardAsks(
+  label: string,
+  verdict: (cmd: string) => "deny" | "ask" | "allow",
+): void {
+  for (const cmd of STANDARD_OWNER_COMMANDS) {
+    expect(verdict(cmd), `${label}: ${cmd}`).toBe("ask");
+  }
+  for (const cmd of NON_STANDARD_OWNER_COMMANDS) {
+    expect(verdict(cmd), `${label}: ${cmd}`).toBe("allow");
+  }
+}
+
+/** The Codex rules of `text` whose decision is `prompt`. */
+function codexPromptRules(text: string): Record<string, StarlarkValue>[] {
+  return parseCodexRules(text).filter((rule) => rule.decision === "prompt");
+}
+
 describe("shell-permissions", () => {
   it("shared settings templates contain no hand-written destructive or ask shell globs", () => {
     const claude = readSharedClaudePermissions();
@@ -187,13 +354,18 @@ describe("shell-permissions", () => {
     const perms = await loadShellPerms();
     const claude = perms.buildClaudeShellPermissions();
     expect(claude.deny.length).toBeGreaterThan(0);
-    expect(rowsOf(claude.ask)).toEqual([]);
+    const ownRows = rowsOf(claude.ask);
+    for (const row of BARE_OWNER_ASK_ROWS) expect(ownRows, row).not.toContain(row);
+    for (const row of ownRows) expect(row, `own ask row ${row}`).toMatch(ANCHORED_OWNER_ASK_ROW);
+    for (const row of ownRows) expect(row, `own ask row ${row}`).toMatch(STANDARD_OWNER_ASK_ROW);
+    expect(ownRows.length).toBeGreaterThan(0);
+    expectOnlyStandardAsks("claude", (cmd) => evaluateClaudeBash(claude, cmd));
 
     const renderedClaude = JSON.parse(perms.renderClaudeSettingsJson()) as {
       permissions: { deny: string[]; ask?: string[] };
     };
     expect(bashEntries(renderedClaude.permissions.deny)).toEqual(bashEntries(claude.deny));
-    expect(renderedClaude.permissions.ask).toBeUndefined();
+    expect(rowsOf(renderedClaude.permissions.ask)).toEqual(rowsOf(claude.ask));
 
     const opencodeBash = perms.buildOpencodeShellPermissions();
     const bashKeys = Object.keys(opencodeBash);
@@ -201,6 +373,7 @@ describe("shell-permissions", () => {
     expect(opencodeBash["git push --force-with-lease*"]).toBe("deny");
     expect(opencodeBash["git push --force-if-includes*"]).toBe("deny");
     expect(bashKeys.indexOf("git push *--force*")).toBeGreaterThanOrEqual(0);
+    expectOnlyStandardAsks("opencode", (cmd) => evaluateOpencodeBash(opencodeBash, cmd));
 
     expect(perms.verifyShellPermissionParity()).toEqual([]);
 
@@ -326,15 +499,23 @@ describe("shell-permissions", () => {
 });
 
 describe("codex rules", () => {
-  it("codex rules › buildCodexRules writes one forbidden prefix_rule per rendered row, each with match and not_match examples", async () => {
+  it("codex rules › buildCodexRules writes one forbidden prefix_rule per rendered deny row and a prompt rule per --by=owner spelling, each with match and not_match examples", async () => {
     const perms = await loadShellPerms();
     const text = perms.buildCodexRules();
     const rules = parseCodexRules(text);
     expect(rules.length).toBeGreaterThan(0);
 
+    const promptRules = rules.filter((rule) => rule.decision === "prompt");
+    expect(promptRules.map((rule) => rule.pattern)).toEqual([
+      ["npx", "bkit", "decisions", "apply", "--by=owner"],
+      ["npx", "bkit", "decisions", "apply", "--by", "owner"],
+    ]);
+    for (const rule of rules.filter((r) => r.decision !== "prompt")) {
+      expect(rule.decision, JSON.stringify(rule.pattern)).toBe("forbidden");
+    }
+
     for (const rule of rules) {
       const label = JSON.stringify(rule.pattern);
-      expect(rule.decision, label).toBe("forbidden");
       expect(rule.justification, label).toEqual(expect.stringMatching(/\S/));
       expect(examplesOf(rule, "match").length, `${label}: match examples`).toBeGreaterThan(0);
       expect(examplesOf(rule, "not_match").length, `${label}: not_match examples`).toBeGreaterThan(
@@ -386,17 +567,32 @@ describe("codex rules", () => {
     expect(perms.evaluateCodexShellVerdict(text, "git stash list")).toBe("allow");
   });
 
-  it("codex rules › every match example is denied by classifyShell and every not_match example is not", async () => {
+  it("codex rules › every forbidden match example is denied by classifyShell, every prompt match example is the owner-answer refusal, and every not_match example is not", async () => {
     const perms = await loadShellPerms();
     const hookVerdict = loadHookVerdict();
+    const classify = loadHookClassify();
     const rules = parseCodexRules(perms.buildCodexRules());
     expect(rules.length).toBeGreaterThan(0);
 
-    for (const rule of rules) {
+    // a prompt rule names the bare form, which is not the standard form: the guard refuses it
+    for (const rule of rules.filter((r) => r.decision === "prompt")) {
+      const label = JSON.stringify(rule.pattern);
+      for (const cmd of examplesOf(rule, "match")) {
+        expect(classify(cmd), `${label} match: ${cmd}`).toMatchObject({
+          tier: "deny",
+          table: "hard",
+          id: "decisions-apply-owner",
+        });
+      }
+    }
+    for (const rule of rules.filter((r) => r.decision !== "prompt")) {
       const label = JSON.stringify(rule.pattern);
       for (const cmd of examplesOf(rule, "match")) {
         expect(hookVerdict(cmd), `${label} match: ${cmd}`).toBe("deny");
       }
+    }
+    for (const rule of rules) {
+      const label = JSON.stringify(rule.pattern);
       for (const cmd of examplesOf(rule, "not_match")) {
         expect(hookVerdict(cmd), `${label} not_match: ${cmd}`).toBe("allow");
       }
@@ -780,18 +976,454 @@ it("shell-permissions › the generated Claude deny list holds only hard-tier co
   }
 });
 
-it("shell-permissions › the generated permissions carry no ask row and OpenCode bash keys hold only deny globs", async () => {
+it("the generated permissions carry only the --by=owner ask rows and OpenCode bash holds deny globs plus the --by=owner ask globs", async () => {
   const perms = await loadShellPerms();
   const claude = perms.buildClaudeShellPermissions();
-  expect(rowsOf(claude.ask)).toEqual([]);
   const rendered = JSON.parse(perms.renderClaudeSettingsJson()) as {
     permissions: { ask?: string[] };
   };
-  expect(rendered.permissions.ask).toBeUndefined();
+  for (const rows of [rowsOf(claude.ask), rowsOf(rendered.permissions.ask)]) {
+    expect(rows.length).toBeGreaterThan(0);
+    expect(new Set(rows).size).toBe(rows.length);
+    for (const row of BARE_OWNER_ASK_ROWS) expect(rows, row).not.toContain(row);
+    for (const row of rows) expect(row, `own ask row ${row}`).toMatch(STANDARD_OWNER_ASK_ROW);
+  }
+  expect([...rowsOf(rendered.permissions.ask)].sort()).toEqual([...rowsOf(claude.ask)].sort());
 
   const opencodeBash = perms.buildOpencodeShellPermissions();
   expect(Object.keys(opencodeBash)).not.toContain("curl *");
   expect(Object.keys(opencodeBash)).not.toContain("wget *");
-  expect(Object.values(opencodeBash).every((effect) => effect === "deny")).toBe(true);
+  const effects = Object.entries(opencodeBash);
+  const askGlobs = effects.filter(([, effect]) => effect === "ask").map(([glob]) => glob);
+  expect(askGlobs.length).toBeGreaterThan(0);
+  for (const glob of askGlobs) {
+    expect(glob, `OpenCode ask glob ${glob}`).toMatch(ANCHORED_OWNER_ASK_GLOB);
+    expect(glob, `OpenCode ask glob ${glob}`).toMatch(STANDARD_OWNER_ASK_GLOB);
+    expect(glob.startsWith("*"), `OpenCode ask glob ${glob} starts with a bare *`).toBe(false);
+  }
+  expect(
+    effects.filter(([, effect]) => effect !== "ask").every(([, effect]) => effect === "deny"),
+  ).toBe(true);
+  // OpenCode takes the last matching glob, so every ask glob comes before the first deny glob
+  const effectOrder = Object.values(opencodeBash);
+  const lastAsk = effectOrder.lastIndexOf("ask");
+  const firstDeny = effectOrder.indexOf("deny");
+  expect(firstDeny).toBeGreaterThanOrEqual(0);
+  expect(lastAsk).toBeLessThan(firstDeny);
+  // only the standard form asks; the bare form is left to the guard, which refuses it
+  expect(evaluateOpencodeBash(opencodeBash, "bkit decisions apply --by=owner")).toBe("allow");
+  expect(
+    evaluateOpencodeBash(opencodeBash, '"/repo/node_modules/.bin/bkit" decisions apply --by=owner'),
+  ).toBe("ask");
+  expect(evaluateOpencodeBash(opencodeBash, "sudo bkit decisions apply --by=owner")).toBe("deny");
+  expect(
+    evaluateOpencodeBash(
+      opencodeBash,
+      'sudo "/repo/node_modules/.bin/bkit" decisions apply --by=owner',
+    ),
+  ).toBe("deny");
+  // bkit's own Claude ask rows name only the standard form, never a bare `*`
+  for (const row of rowsOf(claude.ask)) {
+    expect(row, `own ask row ${row}`).toMatch(ANCHORED_OWNER_ASK_ROW);
+    expect(row, `own ask row ${row}`).toMatch(STANDARD_OWNER_ASK_ROW);
+  }
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+});
+
+it("writes the decisions apply --by=owner ask row for every CLI form", async () => {
+  const perms = await loadShellPerms();
+  const claude = perms.buildClaudeShellPermissions();
+  const ownRows = rowsOf(claude.ask);
+  expect(ownRows.length).toBeGreaterThan(0);
+  for (const row of BARE_OWNER_ASK_ROWS) expect(ownRows, row).not.toContain(row);
+  for (const row of ownRows) expect(row, `own ask row ${row}`).toMatch(STANDARD_OWNER_ASK_ROW);
+  // only the standard form, with and without `cd * && `, asks; the bare, `--by owner`,
+  // path, `cli.js` and `"$B"` forms are left to the guard, which refuses them
+  for (const cmd of OWNER_APPLY_COMMANDS) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+  }
+  expectOnlyStandardAsks("claude", (cmd) => evaluateClaudeBash(claude, cmd));
+  for (const cmd of NON_OWNER_APPLY_COMMANDS) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+  }
+
+  // the rendered settings carry the rows in permissions.ask and keep a non-bkit ask entry
+  const raw = JSON.stringify({
+    permissions: { allow: [], deny: [], ask: ["WebFetch(domain:example.com)"] },
+  });
+  const rendered = JSON.parse(perms.renderClaudeSettingsJson(raw)) as {
+    permissions: { deny: string[]; ask?: string[] };
+  };
+  const askRows = rowsOf(rendered.permissions.ask);
+  expect(askRows).toContain("WebFetch(domain:example.com)");
+  for (const row of ownRows) expect(askRows, row).toContain(row);
+  expect(askRows.filter((row) => row === ownRows[0])).toHaveLength(1);
+  expectOnlyStandardAsks("rendered", (cmd) => evaluateClaudeBash(rendered.permissions, cmd));
+  // rendering twice does not duplicate a row
+  const again = JSON.parse(perms.renderClaudeSettingsJson(JSON.stringify(rendered))) as {
+    permissions: { ask?: string[] };
+  };
+  expect(rowsOf(again.permissions.ask)).toEqual(askRows);
+});
+
+it("writes a prompt prefix rule for Codex and an ask glob for OpenCode for decisions apply --by=owner", async () => {
+  const perms = await loadShellPerms();
+  const text = perms.buildCodexRules();
+  const prompts = codexPromptRules(text);
+  expect(prompts.length).toBeGreaterThan(0);
+  const patterns = prompts.map((rule) => rule.pattern);
+  expect(patterns).toContainEqual(["npx", "bkit", "decisions", "apply", "--by=owner"]);
+  expect(patterns).toContainEqual(["npx", "bkit", "decisions", "apply", "--by", "owner"]);
+  for (const rule of prompts) {
+    const label = JSON.stringify(rule.pattern);
+    expect(rule.justification, label).toEqual(expect.stringMatching(/\S/));
+    expect(examplesOf(rule, "match").length, `${label}: match examples`).toBeGreaterThan(0);
+    expect(examplesOf(rule, "not_match").length, `${label}: not_match examples`).toBeGreaterThan(0);
+    for (const cmd of examplesOf(rule, "match")) {
+      expect(perms.evaluateCodexShellVerdict(text, cmd), `${label} match: ${cmd}`).toBe("ask");
+    }
+    for (const cmd of examplesOf(rule, "not_match")) {
+      expect(perms.evaluateCodexShellVerdict(text, cmd), `${label} not_match: ${cmd}`).toBe(
+        "allow",
+      );
+    }
+  }
+  // flag-first: a prefix rule matches from the first word
+  for (const cmd of [
+    "npx bkit decisions apply --by=owner",
+    "npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    "npx bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+  ]) {
+    expect(perms.evaluateCodexShellVerdict(text, cmd), `codex: ${cmd}`).toBe("ask");
+  }
+  for (const cmd of NON_OWNER_APPLY_COMMANDS) {
+    expect(perms.evaluateCodexShellVerdict(text, cmd), `codex: ${cmd}`).toBe("allow");
+  }
+  // a forbidden rule still denies
+  expect(perms.evaluateCodexShellVerdict(text, "git push --force origin HEAD")).toBe("deny");
+
+  const opencodeBash = perms.buildOpencodeShellPermissions();
+  // only the standard form asks; the bare, relative-path, `cli.js` and `"$B"` forms are left
+  // to the guard hook, which refuses them
+  for (const cmd of OWNER_APPLY_COMMANDS) {
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  expectOnlyStandardAsks("opencode", (cmd) => evaluateOpencodeBash(opencodeBash, cmd));
+  for (const cmd of NON_OWNER_APPLY_COMMANDS) {
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  expect(evaluateOpencodeBash(opencodeBash, "git push --force origin dev")).toBe("deny");
+
+  // a command that only quotes the owner-answer phrase gets no prompt rule and no ask glob
+  for (const cmd of QUOTE_ONLY_COMMANDS) {
+    expect(perms.evaluateCodexShellVerdict(text, cmd), `codex quote-only: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode quote-only: ${cmd}`).toBe("allow");
+  }
+  // the parity check holds the generated OpenCode ask globs to that: they report nothing, and a
+  // leading-`*` ask glob that also asks for a quote-only command is reported for OpenCode
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+  const findings = perms.verifyShellPermissionParity({
+    extraAsk: { opencode: ["*decisions apply --by=owner *"] },
+  });
+  expect(findings.length).toBeGreaterThan(0);
+  expect(findings.every((line) => line.startsWith("opencode"))).toBe(true);
+  expect(findings.join("\n")).toMatch(/opencode ask: .*(echo|git commit|gh issue comment|printf)/);
+});
+
+it("the owner-answer ask rows ask for the bkit program forms and leave a command that only quotes the owner-answer phrase alone", async () => {
+  const perms = await loadShellPerms();
+  const claude = perms.buildClaudeShellPermissions();
+  const opencodeBash = perms.buildOpencodeShellPermissions();
+  const rendered = JSON.parse(perms.renderClaudeSettingsJson()) as {
+    permissions: { deny: string[]; ask?: string[] };
+  };
+  // no row or glob starts with a bare `*`
+  for (const row of rowsOf(claude.ask)) expect(row, row).toMatch(ANCHORED_OWNER_ASK_ROW);
+  const askGlobs = Object.entries(opencodeBash)
+    .filter(([, effect]) => effect === "ask")
+    .map(([glob]) => glob);
+  expect(askGlobs.length).toBeGreaterThan(0);
+  for (const glob of askGlobs) expect(glob.startsWith("*"), `ask glob ${glob}`).toBe(false);
+  // of the bkit program forms, only the standard form asks, on both hosts; `bkit`,
+  // `./node_modules/.bin/bkit`, `pnpm bkit`, `npx bkit` and the rest are refused by the guard
+  for (const cmd of ANCHORED_ASK_COMMANDS_STANDARD) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("ask");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("ask");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("ask");
+  }
+  for (const cmd of ANCHORED_ASK_COMMANDS_OTHER) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  expect(ANCHORED_ASK_COMMANDS_STANDARD.length).toBeGreaterThan(0);
+  expect(ANCHORED_ASK_COMMANDS_OTHER).toContain("bkit decisions apply --by=owner");
+  expect(ANCHORED_ASK_COMMANDS_OTHER).toContain("npx bkit decisions apply --by=owner");
+  // a command that only quotes the phrase in another program's arguments gets no ask
+  for (const cmd of QUOTE_ONLY_COMMANDS) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  // the deny globs still win: every ask glob comes before the first deny glob
+  const effectOrder = Object.values(opencodeBash);
+  expect(effectOrder.lastIndexOf("ask")).toBeLessThan(effectOrder.indexOf("deny"));
+  expect(evaluateOpencodeBash(opencodeBash, "sudo bkit decisions apply --by=owner")).toBe("deny");
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+});
+
+it("verifyShellPermissionParity reports an ask row that matches a command the guard leaves silent", async () => {
+  const perms = await loadShellPerms();
+  // the anchored rows report nothing
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+  // an owner-answer ask glob that starts with a bare `*` also asks for a command that only
+  // quotes the phrase, which the guard leaves silent
+  const findings = perms.verifyShellPermissionParity({
+    extraAsk: {
+      claude: ["Bash(*decisions apply --by=owner *)"],
+      opencode: ["*decisions apply --by=owner *"],
+    },
+  });
+  expect(findings.length).toBeGreaterThan(0);
+  expect(findings.join("\n")).toMatch(/claude/);
+  expect(findings.join("\n")).toMatch(/opencode/);
+  expect(findings.join("\n")).toMatch(/echo|git commit|gh issue comment|printf/);
+});
+
+describe("shell-permissions — OpenCode --by=owner ask globs against deny globs", () => {
+  it("the rendered OpenCode config denies sudo bkit decisions apply --by=owner", async () => {
+    const perms = await loadShellPerms();
+    const opencodeBash = perms.buildOpencodeShellPermissions();
+
+    const standard = '"/repo/node_modules/.bin/bkit" decisions apply --by=owner --file=d.md';
+    // the rendered map is what install writes: the shared source's base keys, then the generated ask and deny globs
+    const sharedBash = readSharedOpencodeBash() as Record<string, "deny" | "ask" | "allow">;
+    const renderedBash = perms.buildOpencodeShellPermissions(sharedBash);
+    expect(Object.keys(renderedBash)[0]).toBe("*");
+    expect(renderedBash["*"]).toBe("allow");
+    // the generated globs and the rendered OpenCode config agree
+    for (const [label, bash] of [
+      ["generated", opencodeBash],
+      ["rendered", renderedBash],
+    ] as const) {
+      expect(evaluateOpencodeBash(bash, "sudo bkit decisions apply --by=owner"), label).toBe(
+        "deny",
+      );
+      expect(
+        evaluateOpencodeBash(bash, "sudo bkit decisions apply --by owner --file=d.md"),
+        label,
+      ).toBe("deny");
+      expect(evaluateOpencodeBash(bash, `sudo ${standard}`), label).toBe("deny");
+      // only the standard form asks; the bare form is left to the guard, which refuses it
+      expect(evaluateOpencodeBash(bash, standard), label).toBe("ask");
+      expect(evaluateOpencodeBash(bash, "bkit decisions apply --by=owner"), label).toBe("allow");
+    }
+    expect(perms.verifyShellPermissionParity()).toEqual([]);
+  });
+});
+
+it("the owner-answer ask rows ask for the relative node_modules/.bin path forms the guard counts as bkit", async () => {
+  const perms = await loadShellPerms();
+  const claude = perms.buildClaudeShellPermissions();
+  const rendered = JSON.parse(perms.renderClaudeSettingsJson()) as {
+    permissions: { deny: string[]; ask?: string[] };
+  };
+  const opencodeBash = perms.buildOpencodeShellPermissions();
+  const forms = [
+    "node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    "../node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    '"./node_modules/.bin/bkit" decisions apply --by=owner --file=d.md --answer=Q1=A',
+    "node_modules/.bin/bkit decisions apply --file=d.md --by owner --answer=Q1=A",
+    "cd /repo && node_modules/.bin/bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+  ];
+  // the relative path forms are not the standard form: the guard refuses them, and no row asks
+  for (const cmd of forms) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  // the standard form, a double-quoted absolute path, asks
+  expectOnlyStandardAsks("claude", (cmd) => evaluateClaudeBash(claude, cmd));
+  expectOnlyStandardAsks("rendered", (cmd) => evaluateClaudeBash(rendered.permissions, cmd));
+  expectOnlyStandardAsks("opencode", (cmd) => evaluateOpencodeBash(opencodeBash, cmd));
+  // no row or glob starts with a bare `*`, and the deny globs still win
+  for (const row of rowsOf(claude.ask)) {
+    expect(/^Bash\(\*/.test(row), `own ask row ${row}`).toBe(false);
+  }
+  const askGlobs = Object.entries(opencodeBash)
+    .filter(([, effect]) => effect === "ask")
+    .map(([glob]) => glob);
+  for (const glob of askGlobs) expect(glob.startsWith("*"), `ask glob ${glob}`).toBe(false);
+  const effectOrder = Object.values(opencodeBash);
+  expect(effectOrder.lastIndexOf("ask")).toBeLessThan(effectOrder.indexOf("deny"));
+  expect(
+    evaluateOpencodeBash(opencodeBash, "sudo node_modules/.bin/bkit decisions apply --by=owner"),
+  ).toBe("deny");
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+});
+
+it("verifyShellPermissionParity reports an owner-answer form the guard asks for that no ask row matches", async () => {
+  const perms = await loadShellPerms();
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+  const findings = perms.verifyShellPermissionParity({
+    dropRendered: { claude: ["decisions-apply-owner"], opencode: ["decisions-apply-owner"] },
+  });
+  const text = findings.join("\n");
+  expect(findings.length).toBeGreaterThan(0);
+  expect(text).toMatch(/claude/);
+  expect(text).toMatch(/opencode/);
+  // the reported forms are the standard form only: the guard refuses every other spelling
+  const reported = uncoveredFindingCommands(findings);
+  expect(reported.length).toBeGreaterThan(0);
+  for (const cmd of reported) expect(cmd, cmd).toMatch(STANDARD_OWNER_COMMAND);
+  expect(text).toMatch(/"\/[^"]*\/bkit" decisions apply --by=owner/);
+  expect(text).not.toContain('"node_modules/.bin/bkit decisions apply --by=owner');
+});
+
+it("the owner-answer ask rows ask for a quoted or variable --by value", async () => {
+  const perms = await loadShellPerms();
+  const claude = perms.buildClaudeShellPermissions();
+  const rendered = JSON.parse(perms.renderClaudeSettingsJson()) as {
+    permissions: { deny: string[]; ask?: string[] };
+  };
+  const opencodeBash = perms.buildOpencodeShellPermissions();
+  // only the standard form's plain `--by=owner` first asks; a quoted value, `--by owner` and a
+  // bare `bkit` are not the standard form, so the guard refuses them and no row asks
+  const notStandard = [
+    'bkit decisions apply --by="owner" --file=d.md --answer=Q1=A',
+    'bkit decisions apply --file=d.md --answer=Q1=A --by="owner"',
+    'bkit decisions apply --file=d.md --by="owner" --answer=Q1=A',
+    'cd /repo && bkit decisions apply --by="owner" --file=d.md --answer=Q1=A',
+    "bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    "bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+    '"/repo/node_modules/.bin/bkit" decisions apply --by="owner" --file=d.md --answer=Q1=A',
+    '"/repo/node_modules/.bin/bkit" decisions apply --by owner --file=d.md --answer=Q1=A',
+  ];
+  for (const cmd of notStandard) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  const standard = '"/repo/node_modules/.bin/bkit" decisions apply --by=owner --file=d.md';
+  expect(evaluateClaudeBash(claude, standard)).toBe("ask");
+  expect(evaluateClaudeBash(rendered.permissions, standard)).toBe("ask");
+  expect(evaluateOpencodeBash(opencodeBash, standard)).toBe("ask");
+  // the four spellings only an agent getting around the prompt writes are left to the hook
+  const leftToHook = [
+    "bkit decisions apply --by='owner' --file=d.md --answer=Q1=A",
+    'bkit decisions apply "--by=owner" --file=d.md --answer=Q1=A',
+    'bkit decisions apply --by="$WHO" --file=d.md --answer=Q1=A',
+    "bkit decisions apply --by=$WHO --file=d.md --answer=Q1=A",
+  ];
+  for (const cmd of leftToHook) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  // a non-owner quoted value gets no ask
+  for (const cmd of [
+    'bkit decisions apply --by="worker" --file=d.md --answer=Q1=A',
+    "bkit decisions apply --by='manager' --file=d.md --answer=Q1=A",
+  ]) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  const effectOrder = Object.values(opencodeBash);
+  expect(effectOrder.lastIndexOf("ask")).toBeLessThan(effectOrder.indexOf("deny"));
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+});
+
+it("the owner-answer ask rows ask for the pnpm, npx, quoted cli.js, quoted relative path and cd-semicolon forms", async () => {
+  const perms = await loadShellPerms();
+  const claude = perms.buildClaudeShellPermissions();
+  const rendered = JSON.parse(perms.renderClaudeSettingsJson()) as {
+    permissions: { deny: string[]; ask?: string[] };
+  };
+  const opencodeBash = perms.buildOpencodeShellPermissions();
+  const forms = [
+    "pnpm -s bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    "npx @cbartens/bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+    'node "./dist/cli.js" decisions apply --by=owner --file=d.md --answer=Q1=A',
+    '"node_modules/.bin/bkit" decisions apply --by=owner --file=d.md --answer=Q1=A',
+    "cd /repo; bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    "cd /repo && pnpm -s bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+    "pnpm -s bkit decisions apply --file=d.md --answer=Q1=A --by=owner",
+  ];
+  // these forms are not the standard form: the guard refuses them, and no row or glob asks
+  for (const cmd of forms) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
+  // no row or glob starts with a bare `*`, and the deny globs still win
+  for (const row of rowsOf(claude.ask)) {
+    expect(/^Bash\(\*/.test(row), `own ask row ${row}`).toBe(false);
+  }
+  const effectOrder = Object.values(opencodeBash);
+  expect(effectOrder.lastIndexOf("ask")).toBeLessThan(effectOrder.indexOf("deny"));
+  // the parity check runs only the standard form through the rows and finds none missing
+  expect(perms.verifyShellPermissionParity()).toEqual([]);
+  const findings = perms.verifyShellPermissionParity({
+    dropRendered: { claude: ["decisions-apply-owner"], opencode: ["decisions-apply-owner"] },
+  });
+  const text = findings.join("\n");
+  expect(text).not.toContain("pnpm -s bkit decisions apply --by=owner");
+  expect(text).not.toContain("npx @cbartens/bkit decisions apply --by=owner");
+  const reported = uncoveredFindingCommands(findings);
+  expect(reported.length).toBeGreaterThan(0);
+  for (const cmd of reported) expect(cmd, cmd).toMatch(STANDARD_OWNER_COMMAND);
+});
+
+it("the owner-answer ask rows name only the standard form on Claude and on OpenCode", async () => {
+  const perms = await loadShellPerms();
+  const claude = perms.buildClaudeShellPermissions();
+  const rendered = JSON.parse(perms.renderClaudeSettingsJson()) as {
+    permissions: { deny: string[]; ask?: string[] };
+  };
+  const opencodeBash = perms.buildOpencodeShellPermissions();
+  const claudeRows = rowsOf(claude.ask);
+  const opencodeGlobs = Object.entries(opencodeBash)
+    .filter(([, effect]) => effect === "ask")
+    .map(([glob]) => glob);
+  // every row and glob is the double-quoted absolute `/bkit` path with `--by=owner` first
+  expect(claudeRows.length).toBeGreaterThan(0);
+  expect(new Set(claudeRows).size).toBe(claudeRows.length);
+  for (const row of claudeRows) expect(row, row).toMatch(STANDARD_OWNER_ASK_ROW);
+  expect(rowsOf(rendered.permissions.ask).sort()).toEqual([...claudeRows].sort());
+  expect(opencodeGlobs.length).toBeGreaterThan(0);
+  expect(new Set(opencodeGlobs).size).toBe(opencodeGlobs.length);
+  for (const glob of opencodeGlobs) expect(glob, glob).toMatch(STANDARD_OWNER_ASK_GLOB);
+  // both with and without the `cd * && ` prefix
+  expect(claudeRows.some((row) => row.startsWith('Bash("/'))).toBe(true);
+  expect(claudeRows.some((row) => row.startsWith("Bash(cd * && "))).toBe(true);
+  expect(opencodeGlobs.some((glob) => glob.startsWith('"/'))).toBe(true);
+  expect(opencodeGlobs.some((glob) => glob.startsWith("cd * && "))).toBe(true);
+  expectOnlyStandardAsks("claude", (cmd) => evaluateClaudeBash(claude, cmd));
+  expectOnlyStandardAsks("opencode", (cmd) => evaluateOpencodeBash(opencodeBash, cmd));
+});
+
+it("the widened owner-answer ask rows still give no ask for a command that only quotes the phrase", async () => {
+  const perms = await loadShellPerms();
+  const claude = perms.buildClaudeShellPermissions();
+  const rendered = JSON.parse(perms.renderClaudeSettingsJson()) as {
+    permissions: { deny: string[]; ask?: string[] };
+  };
+  const opencodeBash = perms.buildOpencodeShellPermissions();
+  const quoteOnly = [
+    ...QUOTE_ONLY_COMMANDS,
+    'echo "pnpm -s bkit decisions apply --by=owner here" >> tmp/probe.md',
+    'echo "npx @cbartens/bkit decisions apply --by=owner here" >> tmp/probe.md',
+    'git commit --allow-empty -m "docs: pnpm -s bkit decisions apply --by=owner needs the owner"',
+    'git commit --allow-empty -m "docs: npx @cbartens/bkit decisions apply --by=owner needs the owner"',
+    'gh issue comment 1234 --body "run pnpm -s bkit decisions apply --by=owner --file=d.md"',
+    'gh issue comment 1234 --body "run npx @cbartens/bkit decisions apply --by=owner --file=d.md"',
+    'echo "node_modules/.bin/bkit decisions apply --by=owner here" >> tmp/probe.md',
+    'echo "bkit decisions apply --by=\\"owner\\" here" >> tmp/probe.md',
+  ];
+  for (const cmd of quoteOnly) {
+    expect(evaluateClaudeBash(claude, cmd), `claude: ${cmd}`).toBe("allow");
+    expect(evaluateClaudeBash(rendered.permissions, cmd), `rendered: ${cmd}`).toBe("allow");
+    expect(evaluateOpencodeBash(opencodeBash, cmd), `opencode: ${cmd}`).toBe("allow");
+  }
   expect(perms.verifyShellPermissionParity()).toEqual([]);
 });

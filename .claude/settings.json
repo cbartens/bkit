@@ -279,7 +279,13 @@
       "Read(./**/id_rsa)",
       "Bash(pnpm bkit:text:ceiling raise:*)"
     ],
-    "defaultMode": "acceptEdits"
+    "defaultMode": "acceptEdits",
+    "ask": [
+      "Bash(\"/*/bkit\" decisions apply --by=owner)",
+      "Bash(\"/*/bkit\" decisions apply --by=owner *)",
+      "Bash(cd * && \"/*/bkit\" decisions apply --by=owner)",
+      "Bash(cd * && \"/*/bkit\" decisions apply --by=owner *)"
+    ]
   },
   "hooks": {
     "SessionStart": [

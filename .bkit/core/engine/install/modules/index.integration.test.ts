@@ -28,7 +28,11 @@ import { NETWORK_ALLOWLIST_RELPATH, writeNetworkAllowlist } from "../network-all
 import { enrichClaudeSettingsAllows, runClaudeModule } from "./claude";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { localLimit } from "../../../../../vitest.timeout-budget";
-import { buildCodexRules } from "../shell-permissions";
+import {
+  buildCodexRules,
+  evaluateCodexShellVerdict,
+  verifyShellPermissionParity,
+} from "../shell-permissions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -985,6 +989,199 @@ describe("permissions-parity", () => {
     expect(sharedClaudeBashEntries()).toEqual([]);
     expect(sharedOpencodeBashKeys()).toEqual(["*"]);
     expect(renderedShellGateMismatches()).toEqual([]);
+  });
+
+  /** The Claude hook's decision for one command in a fresh session; silence is allow. */
+  function claudeHookVerdict(cmd: string): Verdict {
+    hostCalls += 1;
+    const res = spawnSync("node", [CLAUDE_GUARDRAILS], {
+      cwd: GENERATED,
+      input: JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: cmd },
+        cwd: GENERATED,
+        session_id: `perm-parity-claude-owner-${process.pid}-${hostCalls}`,
+      }),
+      encoding: "utf-8",
+    });
+    const out = res.stdout.trim();
+    const decision = out
+      ? (JSON.parse(out) as { hookSpecificOutput?: { permissionDecision?: string } })
+          .hookSpecificOutput?.permissionDecision
+      : undefined;
+    return decision === "deny" || decision === "ask" ? decision : "allow";
+  }
+
+  // Plain owner-answer forms are refused by the guard and do not match Codex prompt rules.
+  const OWNER_APPLY_FLAG_FIRST = [
+    "bkit decisions apply --by=owner",
+    "bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    "bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+  ];
+  // Nonstandard owner-answer forms are refused by the guard on every host.
+  const OWNER_APPLY_GLOB_ONLY = [
+    "bkit decisions apply --file=d.md --by=owner --answer=Q1=A",
+    "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
+    "/repo/node_modules/.bin/bkit decisions apply --file=d.md --by=owner --answer=Q1=A",
+    "node /repo/node_modules/@cbartens/bkit/dist/cli.js decisions apply --by=owner --file=d.md",
+  ];
+  const NOT_OWNER_APPLY = [
+    "bkit decisions apply --by=worker --file=d.md --answer=Q1=A",
+    "bkit decisions apply --file=d.md --by headless --answer=Q1=A",
+  ];
+
+  /** A real git checkout with a pinned `node_modules/.bin/bkit`: the main checkout the guard resolves. */
+  function ownerAnswerRepo(): { repo: string; bkit: string } {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-perm-owner-")));
+    const env = { ...process.env };
+    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+    const init = spawnSync("git", ["init", "-q"], { cwd: repo, env, encoding: "utf-8" });
+    expect(init.status, init.stderr).toBe(0);
+    const bkit = path.join(repo, "node_modules", ".bin", "bkit");
+    fs.mkdirSync(path.dirname(bkit), { recursive: true });
+    fs.writeFileSync(bkit, "#!/bin/sh\nexit 0\n");
+    fs.chmodSync(bkit, 0o755);
+    return { repo, bkit };
+  }
+
+  /** Each host hook's decision for `cmd` run in `repo`, a fresh session per call. */
+  function ownerHookVerdicts(repo: string, cmd: string): Record<string, Verdict> {
+    hostCalls += 1;
+    const session = `perm-parity-owner-${process.pid}-${hostCalls}`;
+    const run = (hook: string, payload: unknown): string =>
+      spawnSync("node", [hook], {
+        cwd: repo,
+        input: JSON.stringify(payload),
+        encoding: "utf-8",
+      }).stdout.trim();
+    const claudeFamily = (out: string): Verdict => {
+      const hso = out
+        ? (JSON.parse(out) as { hookSpecificOutput?: Record<string, string> }).hookSpecificOutput
+        : undefined;
+      const decision = hso?.permissionDecision;
+      if (decision === "deny" && RETRY_LINE.test(hso?.permissionDecisionReason ?? "")) {
+        return "ask";
+      }
+      return decision === "deny" || decision === "ask" ? decision : "allow";
+    };
+    const shell = { tool_name: "Bash", tool_input: { command: cmd }, cwd: repo };
+    const cursorOut = run(GUARDRAILS, {
+      command: cmd,
+      cwd: repo,
+      workspace_roots: [repo],
+      session_id: `${session}-cursor`,
+    });
+    const agOut = run(ANTIGRAVITY_GUARDRAILS, {
+      conversationId: `${session}-ag`,
+      toolCall: { name: "run_command", args: { CommandLine: cmd, Cwd: repo } },
+      workspacePaths: [repo],
+    });
+    return {
+      claude: claudeFamily(
+        run(CLAUDE_GUARDRAILS, {
+          hook_event_name: "PreToolUse",
+          ...shell,
+          session_id: `${session}-claude`,
+        }),
+      ),
+      codex: claudeFamily(run(CODEX_GUARDRAILS, { ...shell, session_id: `${session}-codex` })),
+      cursor: (JSON.parse(cursorOut) as { permission: Verdict }).permission,
+      antigravity: (JSON.parse(agOut) as { decision: Verdict }).decision,
+    };
+  }
+
+  it("decisions apply --by=owner is ask on Claude, OpenCode and Codex and matches the guard verdict", () => {
+    const codexRules = buildCodexRules();
+    const { repo, bkit } = ownerAnswerRepo();
+    try {
+      // The quoted-path standard form asks on Claude and OpenCode. Codex refuses it because
+      // its standard form is npx bkit; Antigravity leaves it to the host outside a managed run.
+      for (const cmd of [
+        `"${bkit}" decisions apply --by=owner`,
+        `"${bkit}" decisions apply --by=owner --file=d.md --answer=Q1=A`,
+        `cd "${repo}" && "${bkit}" decisions apply --by=owner --file=d.md --answer=Q1=A`,
+      ]) {
+        expect({
+          cmd,
+          claude: claudeShellVerdict(cmd),
+          opencode: opencodeVerdict("bash", cmd),
+        }).toEqual({ cmd, claude: "ask", opencode: "ask" });
+        expect({ cmd, hooks: ownerHookVerdicts(repo, cmd) }).toEqual({
+          cmd,
+          hooks: { claude: "ask", cursor: "ask", codex: "deny", antigravity: "allow" },
+        });
+        // Codex prompt rules name only npx bkit, so the quoted path gets no rule prompt.
+        expect({ cmd, codex: evaluateCodexShellVerdict(codexRules, cmd) }).toEqual({
+          cmd,
+          codex: "allow",
+        });
+      }
+      // the bare, `--by owner`, absolute-path and cli.js forms: no Claude or OpenCode row asks,
+      // and every host's guard refuses them
+      for (const cmd of [...OWNER_APPLY_FLAG_FIRST, ...OWNER_APPLY_GLOB_ONLY]) {
+        expect({
+          cmd,
+          claude: claudeShellVerdict(cmd),
+          opencode: opencodeVerdict("bash", cmd),
+        }).toEqual({ cmd, claude: "allow", opencode: "allow" });
+        expect({ cmd, hooks: ownerHookVerdicts(repo, cmd) }).toEqual({
+          cmd,
+          hooks: { claude: "deny", cursor: "deny", codex: "deny", antigravity: "deny" },
+        });
+      }
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+    for (const cmd of OWNER_APPLY_FLAG_FIRST) {
+      expect({ cmd, host: "codex", v: evaluateCodexShellVerdict(codexRules, cmd) }).toEqual({
+        cmd,
+        host: "codex",
+        v: "allow",
+      });
+    }
+    for (const cmd of [
+      "npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+      "npx bkit decisions apply --by owner --file=d.md --answer=Q1=A",
+    ]) {
+      expect({ cmd, host: "codex", v: evaluateCodexShellVerdict(codexRules, cmd) }).toEqual({
+        cmd,
+        host: "codex",
+        v: "ask",
+      });
+    }
+    for (const cmd of NOT_OWNER_APPLY) {
+      expect({
+        cmd,
+        claude: claudeShellVerdict(cmd),
+        opencode: opencodeVerdict("bash", cmd),
+      }).toEqual({ cmd, claude: "allow", opencode: "allow" });
+      expect({ cmd, codex: evaluateCodexShellVerdict(codexRules, cmd) }).toEqual({
+        cmd,
+        codex: "allow",
+      });
+      expect({ cmd, hook: claudeHookVerdict(cmd) }).toEqual({ cmd, hook: "allow" });
+    }
+
+    // the ask rows are rendered on Claude, OpenCode and Codex and hook-only on Cursor
+    expect(verifyShellPermissionParity()).toEqual([]);
+    const hookOnlyDropped = verifyShellPermissionParity({
+      dropHookOnly: { cursor: ["decisions-apply-owner"] },
+    });
+    expect(hookOnlyDropped.length).toBeGreaterThan(0);
+    for (const line of hookOnlyDropped) {
+      expect(line).toContain("cursor");
+      expect(line).toContain("decisions-apply-owner");
+    }
+    for (const host of ["claude", "opencode", "codex"] as const) {
+      const findings = verifyShellPermissionParity({
+        dropRendered: { [host]: ["decisions-apply-owner"] },
+      });
+      expect({
+        host,
+        named: findings.some((line) => line.includes("decisions-apply-owner")),
+      }).toEqual({ host, named: true });
+    }
   });
 
   const RETRY_LINE = /Repeat the same call to proceed/;

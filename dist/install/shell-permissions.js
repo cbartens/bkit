@@ -1,8 +1,9 @@
 // install/shell-permissions.ts — generate each host's own shell deny list from the hard-deny table
 // (`SHELL_DENY_TABLE` in `guardrails-deny.js`) and the tier rows that carry a permission-file rule:
 // Claude Code `Bash(...)` `permissions.deny`, OpenCode `permission.bash` deny globs, Codex
-// `.codex/rules/bkit.rules` and Cursor `permissions.deny` `Shell(...)`. Verify parity against
-// `classifyShell`. No ask rule is generated.
+// `.codex/rules/bkit.rules` and Cursor `permissions.deny` `Shell(...)`. The ask-tier row (an owner
+// answer) renders as a Claude `permissions.ask` row, an OpenCode `"ask"` glob and a Codex `prompt`
+// rule; Cursor and Antigravity ask through the guardrails hook. Verify parity against `classifyShell`.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vm from "node:vm";
@@ -68,6 +69,39 @@ function backstopTierRows() {
         }
     }
     return rows;
+}
+/** The tier rows that carry a permission-file ask rule: the `decisions-owner` row of the `ask` tier. */
+function askTierRows() {
+    const rows = loadHookRuntime().tierTable.filter((row) => row.tier === "ask");
+    for (const row of rows) {
+        if (row.kind !== "decisions-owner" ||
+            !row.programs?.length ||
+            !row.subwords?.length ||
+            !row.flag ||
+            !row.value) {
+            throw new Error(`shell tier row ${row.id}: only a decisions-owner row with programs, subwords, flag and value renders as an ask rule`);
+        }
+    }
+    return rows;
+}
+/** The two flag spellings the CLI parses for an ask row: `--by=owner` and `--by owner`. */
+function askFlagSpellings(row) {
+    return [`${row.flag}=${row.value}`, `${row.flag} ${row.value}`];
+}
+/**
+ * The glob shapes of an ask row: the standard owner answer only, which the guard asks for and
+ * refuses every other spelling of. That is a double-quoted absolute path ending in the program
+ * name (a pinned `…/node_modules/.bin/bkit` or a PATH bkit), the subwords, the flag with its
+ * value as the first flag, then nothing or more flags, with and without a `cd * && ` prefix.
+ * No glob starts with a bare `*`, so a command that only quotes the phrase gets no ask.
+ */
+function askGlobs(row) {
+    const words = (row.subwords ?? []).join(" ");
+    const forms = (row.programs ?? []).flatMap((program) => {
+        const answer = `"/*/${program}" ${words} ${row.flag}=${row.value}`;
+        return [answer, `${answer} *`];
+    });
+    return [...forms, ...forms.map((form) => `cd * && ${form}`)];
 }
 const wrapClaudeBash = (pattern) => `Bash(${pattern})`;
 /** The `git <sub> <arg0>` spellings of a tier row, with the global-option form. */
@@ -160,9 +194,18 @@ function claudeRowEntries() {
         })),
     ];
 }
-/** Generate the Claude Code `Bash(...)` `permissions.deny` list from the hard-deny table. */
+function claudeAskRowEntries() {
+    return askTierRows().map((row) => ({ id: row.id, entries: askGlobs(row).map(wrapClaudeBash) }));
+}
+/**
+ * Generate the Claude Code `Bash(...)` `permissions.deny` list from the hard-deny table, and the
+ * `permissions.ask` list from the ask-tier rows.
+ */
 export function buildClaudeShellPermissions() {
-    return { deny: claudeRowEntries().flatMap((row) => row.entries) };
+    return {
+        deny: claudeRowEntries().flatMap((row) => row.entries),
+        ask: claudeAskRowEntries().flatMap((row) => row.entries),
+    };
 }
 function appendOpencodeDenyEntries(out, rule) {
     if (rule.kind === "git-no-verify") {
@@ -239,15 +282,23 @@ function appendOpencodeDenyEntries(out, rule) {
 const OPENCODE_BASE_BASH_KEYS = new Set(["*"]);
 /**
  * Generate the OpenCode `permission.bash` map in deterministic last-match-wins order:
- * the caller's base keys (when supplied), then the hard-deny globs.
+ * the caller's base keys (when supplied), then the ask-tier globs, then the hard-deny globs.
  */
 export function buildOpencodeShellPermissions(base) {
     const out = base ? { ...base } : {};
+    // OpenCode resolves a command by the last matching glob, so the ask globs come first and every deny glob wins over them.
+    for (const row of opencodeAskRowEntries()) {
+        for (const glob of row.entries)
+            out[glob] = "ask";
+    }
     for (const row of opencodeRowEntries()) {
         for (const glob of row.entries)
             out[glob] = "deny";
     }
     return out;
+}
+function opencodeAskRowEntries() {
+    return askTierRows().map((row) => ({ id: row.id, entries: askGlobs(row) }));
 }
 function opencodeRowEntries() {
     const { denyTable } = loadHookRuntime();
@@ -262,15 +313,17 @@ function opencodeRowEntries() {
 }
 /**
  * Render `.claude/settings.json` by combining the non-Bash entries from `.bkit/shared/.claude/settings.json`
- * (or `raw` when supplied) with the hook-generated `Bash(...)` `deny` array. It writes no `ask` array.
+ * (or `raw` when supplied) with the hook-generated `Bash(...)` `deny` and `ask` arrays.
  */
 export function renderClaudeSettingsJson(raw) {
     const src = raw ?? fs.readFileSync(path.join(getSharedRoot(), ".claude", "settings.json"), "utf-8");
     const doc = JSON.parse(src);
-    const { deny } = buildClaudeShellPermissions();
+    const { deny, ask } = buildClaudeShellPermissions();
     const perms = doc.permissions ?? {};
     const nonBashDeny = (perms.deny ?? []).filter((entry) => !entry.startsWith("Bash("));
     perms.deny = [...deny, ...nonBashDeny];
+    const nonBashAsk = (perms.ask ?? []).filter((entry) => !entry.startsWith("Bash("));
+    perms.ask = [...ask, ...nonBashAsk];
     doc.permissions = perms;
     return JSON.stringify(doc, null, 2) + "\n";
 }
@@ -285,12 +338,15 @@ function claudeRuleMatches(pat, cmd) {
         return true;
     return globToRegExp(p).test(cmd);
 }
-function evaluateClaudeShellVerdict(deny, cmd) {
-    const denied = deny.some((raw) => {
+/** Claude Code's verdict for `cmd`: a deny row wins over an ask row. */
+function evaluateClaudeShellVerdict(deny, ask, cmd) {
+    const matches = (rows) => rows.some((raw) => {
         const m = /^Bash\((.*)\)$/.exec(raw);
         return m ? claudeRuleMatches(m[1], cmd) : false;
     });
-    return denied ? "deny" : "allow";
+    if (matches(deny))
+        return "deny";
+    return matches(ask) ? "ask" : "allow";
 }
 function evaluateOpencodeShellVerdict(table, cmd) {
     let verdict = "allow";
@@ -329,9 +385,28 @@ function sampleCommandForGlob(rawGlob) {
     g = g.replace(/\*/g, "x");
     return g.trim();
 }
+/** Commands that only quote the owner-answer phrase in another program's arguments; the guard stays silent on them. */
+const QUOTE_ONLY_OWNER_ANSWER_COMMANDS = [
+    'echo "note bkit decisions apply --by=owner here"',
+    'git commit --allow-empty -m "docs: bkit decisions apply --by=owner needs the owner"',
+    'gh issue comment 1 --body "run bkit decisions apply --by=owner --file=d.md"',
+    "printf '%s' \"bkit decisions apply --by=owner --file=d.md\"",
+];
+/**
+ * The bkit path the parity check's guard context names: the path the sample command of a
+ * standard-form ask glob spells (each `*` becomes `x`), so those samples are the guard's
+ * standard form.
+ */
+const PARITY_BKIT_PATH = "/x/bkit";
+/** Owner answers in the standard form: each must get an ask from the guard and from a row or glob. */
+const COVERED_OWNER_ANSWER_COMMANDS = [
+    `"${PARITY_BKIT_PATH}" decisions apply --by=owner`,
+    `"${PARITY_BKIT_PATH}" decisions apply --by=owner --file=d.md --answer=Q1=A`,
+    `cd /repo && "${PARITY_BKIT_PATH}" decisions apply --by=owner --file=d.md --answer=Q1=A`,
+];
 /**
  * `expect` is the hook verdict with refuse-once and production counted as `allow`, because they get no
- * permission-file row; `surface` is the permission-file verdict on every host when it differs (the `/*` root
+ * permission-file row, and an ask-tier row's verdict as `ask`; `surface` is the permission-file verdict on every host when it differs (the `/*` root
  * forms and lost-work rows get no rule); `hostSurface` overrides it for a host whose syntax states the row
  * differently (Codex matches `/*` as a literal token, and cannot state some flag positions).
  */
@@ -395,6 +470,31 @@ const CANONICAL_REPRESENTATIVES = [
     { cmd: "gh pr close 1", expect: "allow" },
     { cmd: "gh release delete v1", expect: "allow" },
     { cmd: "bkit tests jump", expect: "allow" },
+    {
+        cmd: `"${PARITY_BKIT_PATH}" decisions apply --by=owner --file=d.md`,
+        expect: "ask",
+        hostSurface: { codex: "allow", cursor: "allow" },
+    },
+    {
+        cmd: "bkit decisions apply --by=owner",
+        expect: "deny",
+        surface: "allow",
+    },
+    {
+        cmd: "npx bkit decisions apply --by=owner",
+        expect: "deny",
+        surface: "allow",
+        hostSurface: { codex: "ask" },
+    },
+    {
+        cmd: "npx bkit decisions apply --by owner",
+        expect: "deny",
+        surface: "allow",
+        hostSurface: { codex: "ask" },
+    },
+    { cmd: "bkit decisions apply --by owner", expect: "deny", surface: "allow" },
+    { cmd: "bkit decisions apply --file=d.md --by owner", expect: "deny", surface: "allow" },
+    { cmd: "bkit decisions apply --by=worker", expect: "allow" },
     { cmd: "git reset --hard HEAD~1", expect: "deny", surface: "allow" },
     { cmd: "git -C . reset --hard HEAD~1", expect: "deny", surface: "allow" },
     { cmd: "git clean -fd", expect: "deny", surface: "allow" },
@@ -533,6 +633,7 @@ function gitLeadingClusterSpellings(rule) {
 function codexSpecsForDenyRule(rule) {
     const spec = (pattern, match, notMatch) => ({
         pattern,
+        decision: "forbidden",
         justification: rule.fix,
         match: [match],
         notMatch: [notMatch],
@@ -584,17 +685,35 @@ function codexSpecsForTierRow(row) {
     return [
         {
             pattern: ["git", row.sub ?? "", args.length === 1 ? args[0] : args],
+            decision: "forbidden",
             justification: `NEVER run ${row.what}. Work it removes is not recoverable.`,
             match: [`git ${row.sub} ${args[0]}`],
             notMatch: ["git status"],
         },
     ];
 }
+/**
+ * The flag-first `prompt` rules of an ask row: Codex matches from the first word, so only the
+ * npx bkit program with the flag right after the subwords can be stated.
+ */
+function codexSpecsForAskRow(row) {
+    const programs = row.programs ?? [];
+    const head = programs.length === 1 ? programs[0] : programs;
+    const words = row.subwords ?? [];
+    const prefix = ["npx", programs[0], ...words].join(" ");
+    return askFlagSpellings(row).map((flag) => ({
+        pattern: ["npx", head, ...words, ...flag.split(" ")],
+        decision: "prompt",
+        justification: `${row.what} records an answer as the owner: only the owner approves it.`,
+        match: [`${prefix} ${flag} --file=d.md --answer=Q1=A`],
+        notMatch: [`${prefix} ${row.flag}=worker --file=d.md --answer=Q1=A`],
+    }));
+}
 const codexRulesHeader = () => [
     managedVersionMarker(readInstallingVersion(), "hash"),
     "# Written by bkit install and upgrade; a hand edit is reported as drift.",
-    "# Each rule forbids a hard-deny command that Codex's prefix rules can state. The guardrails hook",
-    "# refuses the rest, and covers these too.",
+    "# A forbidden rule refuses a hard-deny command that Codex's prefix rules can state; a prompt rule",
+    "# asks before an owner answer. The guardrails hook refuses the rest, and covers these too.",
 ].join("\n");
 const starlarkLiteral = (value) => Array.isArray(value) ? `[${value.map(starlarkLiteral).join(", ")}]` : JSON.stringify(value);
 function codexRowSpecs() {
@@ -602,9 +721,10 @@ function codexRowSpecs() {
     return [
         ...denyTable.map((rule) => ({ id: rule.id, specs: codexSpecsForDenyRule(rule) })),
         ...backstopTierRows().map((row) => ({ id: row.id, specs: codexSpecsForTierRow(row) })),
+        ...askTierRows().map((row) => ({ id: row.id, specs: codexSpecsForAskRow(row) })),
     ];
 }
-/** The text of `.codex/rules/bkit.rules`: one `forbidden` `prefix_rule` per rendered row. */
+/** The text of `.codex/rules/bkit.rules`: `forbidden` and `prompt` `prefix_rule`s per rendered row. */
 export function buildCodexRules() {
     return renderCodexRules(codexRowSpecs().flatMap((row) => row.specs));
 }
@@ -612,7 +732,7 @@ function renderCodexRules(specs) {
     const rules = specs.map((s) => [
         "prefix_rule(",
         `    pattern = ${starlarkLiteral(s.pattern)},`,
-        '    decision = "forbidden",',
+        `    decision = ${starlarkLiteral(s.decision)},`,
         `    justification = ${starlarkLiteral(s.justification)},`,
         `    match = ${starlarkLiteral(s.match)},`,
         `    not_match = ${starlarkLiteral(s.notMatch)},`,
@@ -638,19 +758,24 @@ export function writeCodexRulesArtifact(cwd, dryRun) {
     }
     return { path: CODEX_RULES_RELPATH, wrote: true };
 }
-/** `deny` when a `forbidden` rule's pattern is a prefix of the command's whitespace-split tokens. */
+/**
+ * Codex's verdict for `cmd` from the rules whose pattern is a prefix of its whitespace-split tokens:
+ * `deny` for a `forbidden` rule, else `ask` for a `prompt` rule, else `allow`.
+ */
 export function evaluateCodexShellVerdict(rulesText, cmd) {
     const tokens = cmd.split(/\s+/).filter(Boolean);
-    const denied = parseCodexRules(rulesText).some((rule) => {
+    const decisions = parseCodexRules(rulesText)
+        .filter((rule) => {
         const pattern = rule.pattern;
         if (!Array.isArray(pattern) || pattern.length === 0 || pattern.length > tokens.length) {
             return false;
         }
-        if (rule.decision !== "forbidden")
-            return false;
         return pattern.every((position, idx) => Array.isArray(position) ? position.includes(tokens[idx]) : position === tokens[idx]);
-    });
-    return denied ? "deny" : "allow";
+    })
+        .map((rule) => rule.decision);
+    if (decisions.includes("forbidden"))
+        return "deny";
+    return decisions.includes("prompt") ? "ask" : "allow";
 }
 /** Every command a Codex pattern states: one spelling per alternative at each position. */
 function codexPatternSamples(pattern) {
@@ -791,41 +916,56 @@ const HOOK_ONLY_INLINE_ROW_IDS = [
     "ledger-write",
     "live-file-write",
     "analysis-limit",
-    "decisions-owner",
 ];
-function hookOnlyRowIds() {
+/** Hosts whose permission file states no ask rule, so the ask-tier rows are hook-only there. */
+const ASK_HOOK_ONLY_HOSTS = ["cursor"];
+function hookOnlyRowIds(host) {
     const tierIds = loadHookRuntime()
         .tierTable.filter((row) => !isBackstopTierRow(row) && (row.tier === "lost-work" || row.tier === "production"))
         .map((row) => row.id);
-    return [...tierIds, ...HOOK_ONLY_INLINE_ROW_IDS];
+    const askIds = ASK_HOOK_ONLY_HOSTS.includes(host) ? askTierRows().map((row) => row.id) : [];
+    return [...tierIds, ...HOOK_ONLY_INLINE_ROW_IDS, ...askIds];
 }
 /**
- * Verify every generated Claude `Bash(...)` rule, OpenCode `permission.bash` rule, Codex `prefix_rule`
- * and Cursor `Shell(...)` entry agrees with `classifyShell`, that every hook row is rendered on a host
+ * Verify every generated Claude `Bash(...)` deny and ask rule, OpenCode `permission.bash` rule, Codex
+ * `prefix_rule` and Cursor `Shell(...)` entry agrees with `classifyShell` (an ask rule with the ask-tier
+ * verdict), that every hook row is rendered on a host
  * or listed as hook-only for it (Antigravity has no repo-level rules, so every row is hook-only there),
  * and that every canonical command gets the expected verdict on each host.
- * `opts.extra` adds entries per host in that host's own format; `opts.dropHookOnly` removes row ids from a host's
+ * `opts.extra` adds deny entries per host in that host's own format and `opts.extraAsk` ask entries for
+ * Claude and OpenCode; `opts.dropHookOnly` removes row ids from a host's
  * hook-only list; `opts.dropRendered` removes the entries of row ids from a host's built output.
  * Returns human-readable mismatch lines (empty when in sync).
  */
 export function verifyShellPermissionParity(opts) {
     const { classifyShell, hookContext, denyTable } = loadHookRuntime();
-    const ctx = { ...hookContext({ cwd: process.cwd() }), namesTracked: () => false };
+    const ctx = {
+        ...hookContext({ cwd: process.cwd() }),
+        namesTracked: () => false,
+        bkitPath: PARITY_BKIT_PATH,
+    };
     const droppedEntries = (host, rows) => new Set(rows
         .filter((row) => opts?.dropRendered?.[host]?.includes(row.id))
         .flatMap((row) => row.entries));
-    const claudeRows = claudeRowEntries();
+    const claudeRows = [...claudeRowEntries(), ...claudeAskRowEntries()];
     const claudeDropped = droppedEntries("claude", claudeRows);
+    const claudeBuilt = buildClaudeShellPermissions();
     const claudeDeny = [
-        ...buildClaudeShellPermissions().deny.filter((entry) => !claudeDropped.has(entry)),
+        ...claudeBuilt.deny.filter((entry) => !claudeDropped.has(entry)),
         ...(opts?.extra?.claude ?? []),
     ];
-    const opencodeRows = opencodeRowEntries();
+    const claudeAsk = [
+        ...claudeBuilt.ask.filter((entry) => !claudeDropped.has(entry)),
+        ...(opts?.extraAsk?.claude ?? []),
+    ];
+    const opencodeRows = [...opencodeRowEntries(), ...opencodeAskRowEntries()];
     const opencodeBash = buildOpencodeShellPermissions();
     for (const glob of droppedEntries("opencode", opencodeRows))
         delete opencodeBash[glob];
     for (const glob of opts?.extra?.opencode ?? [])
         opencodeBash[glob] = "deny";
+    for (const glob of opts?.extraAsk?.opencode ?? [])
+        opencodeBash[glob] = "ask";
     const codexRows = codexRowSpecs();
     const codexBuilt = opts?.dropRendered?.codex
         ? renderCodexRules(codexRows
@@ -840,29 +980,38 @@ export function verifyShellPermissionParity(opts) {
         ...(opts?.extra?.cursor ?? []),
     ];
     const findings = [];
+    const askIds = new Set(askTierRows().map((row) => row.id));
+    // Cursor is a host whose hook can prompt; only an ask-tier row's `ask` has a permission-file rule.
     const classifyTier = (cmd) => {
         const v = classifyShell(cmd, "cursor", ctx);
         if (!v)
             return "allow";
         if (v.table === "hard" || v.tier === "deny")
             return "deny";
+        if (v.tier === "ask" && v.id && askIds.has(v.id))
+            return "ask";
         return "allow";
     };
-    for (const raw of claudeDeny) {
-        const m = /^Bash\((.*)\)$/.exec(raw);
-        if (!m) {
-            findings.push(`claude deny: non-Bash entry ${raw}`);
-            continue;
-        }
-        const pat = m[1];
-        const sample = sampleCommandForGlob(pat);
-        if (!claudeRuleMatches(pat, sample)) {
-            findings.push(`claude deny ${raw}: sample "${sample}" does not match its own glob`);
-            continue;
-        }
-        const hookVerdict = classifyTier(sample);
-        if (hookVerdict !== "deny") {
-            findings.push(`claude deny ${raw}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected deny`);
+    for (const [effect, rows] of [
+        ["deny", claudeDeny],
+        ["ask", claudeAsk],
+    ]) {
+        for (const raw of rows) {
+            const m = /^Bash\((.*)\)$/.exec(raw);
+            if (!m) {
+                findings.push(`claude ${effect}: non-Bash entry ${raw}`);
+                continue;
+            }
+            const pat = m[1];
+            const sample = sampleCommandForGlob(pat);
+            if (!claudeRuleMatches(pat, sample)) {
+                findings.push(`claude ${effect} ${raw}: sample "${sample}" does not match its own glob`);
+                continue;
+            }
+            const hookVerdict = classifyTier(sample);
+            if (hookVerdict !== effect) {
+                findings.push(`claude ${effect} ${raw}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected ${effect}`);
+            }
         }
     }
     for (const [glob, effect] of Object.entries(opencodeBash)) {
@@ -893,21 +1042,24 @@ export function verifyShellPermissionParity(opts) {
     }
     for (const rule of codexRules) {
         const label = JSON.stringify(rule.pattern);
-        if (rule.decision !== "forbidden") {
-            findings.push(`codex rule ${label}: decision is not "forbidden"`);
+        if (rule.decision !== "forbidden" && rule.decision !== "prompt") {
+            findings.push(`codex rule ${label}: decision is neither "forbidden" nor "prompt"`);
         }
+        const effect = rule.decision === "prompt" ? "ask" : "deny";
+        // Codex prompt rules name its npx standard form; the Cursor classifier used here refuses it.
+        const hookEffect = "deny";
         for (const sample of codexPatternSamples(rule.pattern)) {
-            if (evaluateCodexShellVerdict(codexText, sample) !== "deny") {
+            if (evaluateCodexShellVerdict(codexText, sample) !== effect) {
                 findings.push(`codex rule ${label}: sample "${sample}" does not match its own pattern`);
                 continue;
             }
             const hookVerdict = classifyTier(sample);
-            if (hookVerdict !== "deny") {
-                findings.push(`codex rule ${label}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected deny`);
+            if (hookVerdict !== hookEffect) {
+                findings.push(`codex rule ${label}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected ${hookEffect}`);
             }
         }
         for (const [key, expected] of [
-            ["match", "deny"],
+            ["match", hookEffect],
             ["not_match", "allow"],
         ]) {
             const examples = Array.isArray(rule[key]) ? rule[key] : [];
@@ -936,27 +1088,27 @@ export function verifyShellPermissionParity(opts) {
         .map((row) => row.id));
     const codexOutput = new Set(codexRules.map((rule) => JSON.stringify(rule.pattern)));
     const renderedByHost = {
-        claude: renderedOn(claudeRows, new Set(claudeDeny)),
-        opencode: renderedOn(opencodeRows, new Set(Object.keys(opencodeBash).filter((glob) => opencodeBash[glob] === "deny"))),
+        claude: renderedOn(claudeRows, new Set([...claudeDeny, ...claudeAsk])),
+        opencode: renderedOn(opencodeRows, new Set(Object.keys(opencodeBash).filter((glob) => opencodeBash[glob] !== "allow"))),
         codex: renderedOn(codexRows.map((row) => ({
             id: row.id,
             entries: row.specs.map((spec) => JSON.stringify(spec.pattern)),
         })), codexOutput),
         cursor: renderedOn(cursorRows, new Set(cursorDeny)),
     };
-    const hookOnlyIds = hookOnlyRowIds();
     const allIds = [
         ...new Set([
             ...denyTable.map((rule) => rule.id),
             ...backstopTierRows().map((row) => row.id),
-            ...hookOnlyIds,
+            ...askIds,
+            ...PARITY_HOSTS.flatMap(hookOnlyRowIds),
         ]),
     ];
     const coverage = [
         ...PARITY_HOSTS.map((host) => ({
             host,
             rendered: renderedByHost[host],
-            hookOnly: new Set(hookOnlyIds.filter((id) => !opts?.dropHookOnly?.[host]?.includes(id))),
+            hookOnly: new Set(hookOnlyRowIds(host).filter((id) => !opts?.dropHookOnly?.[host]?.includes(id))),
         })),
         { host: "antigravity", rendered: new Set(), hookOnly: new Set(allIds) },
     ];
@@ -968,7 +1120,7 @@ export function verifyShellPermissionParity(opts) {
         }
     }
     const surfaces = {
-        claude: (cmd) => evaluateClaudeShellVerdict(claudeDeny, cmd),
+        claude: (cmd) => evaluateClaudeShellVerdict(claudeDeny, claudeAsk, cmd),
         opencode: (cmd) => evaluateOpencodeShellVerdict(opencodeBash, cmd),
         codex: (cmd) => evaluateCodexShellVerdict(codexText, cmd),
         cursor: (cmd) => evaluateCursorShellVerdict(cursorDeny, cmd),
@@ -985,6 +1137,34 @@ export function verifyShellPermissionParity(opts) {
             const got = surfaces[host](row.cmd);
             if (got !== expected)
                 findings.push(`${host} "${row.cmd}": got ${got}, expected ${expected}`);
+        }
+    }
+    for (const cmd of QUOTE_ONLY_OWNER_ANSWER_COMMANDS) {
+        if (classifyTier(cmd) === "ask")
+            continue;
+        const askedByClaude = claudeAsk.some((raw) => {
+            const pat = /^Bash\((.*)\)$/.exec(raw)?.[1];
+            return pat !== undefined && claudeRuleMatches(pat, cmd);
+        });
+        if (askedByClaude) {
+            findings.push(`claude ask: a row asks for "${cmd}", which classifyShell leaves silent`);
+        }
+        const askedByOpencode = Object.entries(opencodeBash).some(([glob, effect]) => effect === "ask" && globToRegExp(glob).test(cmd));
+        if (askedByOpencode) {
+            findings.push(`opencode ask: a glob asks for "${cmd}", which classifyShell leaves silent`);
+        }
+    }
+    for (const cmd of COVERED_OWNER_ANSWER_COMMANDS) {
+        if (classifyTier(cmd) !== "ask")
+            continue;
+        if (!claudeAsk.some((raw) => {
+            const pat = /^Bash\((.*)\)$/.exec(raw)?.[1];
+            return pat !== undefined && claudeRuleMatches(pat, cmd);
+        })) {
+            findings.push(`claude ask: no row asks for "${cmd}", which classifyShell asks for`);
+        }
+        if (evaluateOpencodeShellVerdict(opencodeBash, cmd) !== "ask") {
+            findings.push(`opencode ask: no glob asks for "${cmd}", which classifyShell asks for`);
         }
     }
     return findings;

@@ -205,7 +205,7 @@ const SHELL_TIER_TABLE = [
   },
   {
     id: "decisions-apply-owner",
-    tier: "allow",
+    tier: "ask",
     backstop: false,
     kind: "decisions-owner",
     programs: ["bkit"],
@@ -473,6 +473,20 @@ function flagValueIs(words, flag, value) {
   });
 }
 
+/**
+ * The index of the bkit program word followed by the `decisions-owner` row's subwords in the
+ * parsed command `c`, or -1. A program word the guard cannot read (`"$B"`, `"$(which bkit)"`)
+ * counts as bkit.
+ */
+function ownerAnswerHead(rule, c) {
+  return c.words.findIndex((w, i) => {
+    const base = programName(w);
+    const head =
+      rule.programs.includes(base) || rule.cliScripts.includes(base) || (c.dyn || []).includes(w);
+    return head && rule.subwords.every((sw, k) => c.words[i + 1 + k] === sw);
+  });
+}
+
 /** Whether one parsed command (`c`, its git parse `g`, its operands `ops`) matches a `SHELL_TIER_TABLE` row. */
 function tierRuleHits(rule, c, g, ops, ctx, target) {
   switch (rule.kind) {
@@ -484,14 +498,7 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
     case "git-rebase":
       return Boolean(g) && gitRuleHits(rule, g, ctx, target);
     case "decisions-owner":
-      return (
-        flagValueIs(c.words, rule.flag, rule.value) &&
-        c.words.some((w, i) => {
-          const base = programName(w);
-          const head = rule.programs.includes(base) || rule.cliScripts.includes(base);
-          return head && rule.subwords.every((sw, k) => c.words[i + 1 + k] === sw);
-        })
-      );
+      return flagValueIs(c.words, rule.flag, rule.value) && ownerAnswerHead(rule, c) >= 0;
     case "program-ops":
       return rule.programs.includes(c.program) && ops[0] === rule.operand;
     case "global-install":
@@ -1285,6 +1292,104 @@ function protectedWhat(hit, one, held) {
 /** Hosts that can show a prompt to the person in the chat. */
 const PROMPTING_HOSTS = ["claude", "cursor"];
 
+/**
+ * Hosts whose managed-run owner answer is left to the host's own prompt. A host joins only after a
+ * verification run under the managed-run permission settings shows it prompts or refuses; every
+ * other host keeps the managed-run refusal.
+ */
+const MANAGED_OWNER_ASK_HOSTS = ["claude"];
+
+/**
+ * The bkit CLI the standard owner answer names, for a call's `ctx`: in the main checkout (the
+ * folder above `git rev-parse --git-common-dir`, so a worktree resolves to the main checkout),
+ * `node_modules/.bin/bkit` when it exists, else the first executable `bkit` on PATH, else that
+ * pinned path. It MUST match the engine's `resolveBkitBinary`, which workflows print as `{BKIT}`.
+ * `ctx.bkitPath`, when given, is the answer; a host with no file system or `require` gets the
+ * pinned path.
+ */
+function ownerBkitPath(ctx) {
+  if (ctx && typeof ctx.bkitPath === "string") return ctx.bkitPath;
+  const cwd = (ctx && (ctx.cwd || ctx.root)) || process.cwd();
+  const canLook = typeof fs !== "undefined" && typeof require === "function";
+  let common = ctx && ctx.guard && ctx.guard.commonDir;
+  if (!common && canLook) {
+    const env = { ...process.env };
+    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+    const run = require("node:child_process").spawnSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { cwd, env, encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    common = !run.error && run.status === 0 ? String(run.stdout).trim() : null;
+  }
+  const main = common ? path.dirname(common) : (ctx && ctx.root) || cwd;
+  const pinned = path.join(main, "node_modules", ".bin", "bkit");
+  if (!canLook || fs.existsSync(pinned)) return pinned;
+  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
+    if (dir === "") continue;
+    const candidate = path.join(dir, "bkit");
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // not executable here: try the next PATH folder
+    }
+  }
+  return pinned;
+}
+
+/** The standard owner answer's text: an optional `cd <dir> && `, the bkit path in double quotes, `--by=owner` first. */
+const OWNER_STANDARD_FORM =
+  /^(?:cd[ \t]+[^;&|<>`$()\n]+?[ \t]+&&[ \t]+)?"([^"$`\\\n]+)"[ \t]+decisions[ \t]+apply[ \t]+--by=owner(?=[ \t]|$)/;
+
+/**
+ * Whether the trimmed command `text` (parsed as `cmds`) is the standard owner answer for the
+ * bkit CLI at `bkit`: the owner answer alone, or after one `cd`.
+ */
+function isStandardOwnerAnswer(text, cmds, bkit, host) {
+  const m =
+    host === "codex"
+      ? /^(?:cd[ \t]+[^;&|<>`$()\n]+?[ \t]+&&[ \t]+)?npx[ \t]+bkit[ \t]+decisions[ \t]+apply[ \t]+--by=owner(?=[ \t]|$)/.exec(
+          text,
+        )
+      : OWNER_STANDARD_FORM.exec(text);
+  if (!m || (host !== "codex" && m[1] !== bkit)) return false;
+  const answer = cmds[cmds.length - 1];
+  const lead = cmds.slice(0, -1);
+  if (lead.length > 1 || lead.some((x) => x.program !== "cd")) return false;
+  return (
+    Boolean(answer) &&
+    answer.words[0] === (host === "codex" ? "npx" : bkit) &&
+    answer.prefix.length === 0
+  );
+}
+
+/** A word that holds no shell syntax, so it needs no quotes. */
+const SHELL_PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/** `word` as one shell word: as is when it holds no shell syntax, else single-quoted. */
+function shellWord(word) {
+  if (SHELL_PLAIN_WORD.test(word)) return word;
+  return "'" + word.split("'").join("'\\''") + "'";
+}
+
+/**
+ * The standard form of the owner answer in `cmds` for the bkit CLI at `bkit`: the path in double
+ * quotes, `decisions apply --by=owner`, then the command's other flags in their order.
+ */
+function ownerRetry(rule, cmds, bkit, host) {
+  const c = cmds.find((x) => tierRuleHits(rule, x, null, [], null, undefined));
+  const head = c ? ownerAnswerHead(rule, c) : -1;
+  const rest = head < 0 ? [] : c.words.slice(head + 1 + rule.subwords.length);
+  const flags = rest.filter(
+    (w, i) => w !== rule.flag && !w.startsWith(`${rule.flag}=`) && rest[i - 1] !== rule.flag,
+  );
+  return [
+    `${host === "codex" ? "npx bkit" : `"${bkit}"`} ${rule.subwords.join(" ")} ${rule.flag}=${rule.value}`,
+    ...flags.map(shellWord),
+  ].join(" ");
+}
+
 /** A hard-deny verdict: refused on every call, on every host. */
 function hardVerdict(parts) {
   return { tier: "deny", table: "hard", ...parts };
@@ -1297,7 +1402,14 @@ function hardVerdict(parts) {
  *                                   retry; `kind` is `secret` (adds `path`) or `fetch` (adds
  *                                   the same command's edit evidence `edits`);
  *   `{ tier: "ask", id, what }`   — the production tier in a direct chat on a host that can
- *                                   prompt (`PROMPTING_HOSTS`); a hard deny everywhere else;
+ *                                   prompt (`PROMPTING_HOSTS`), a hard deny everywhere else;
+ *                                   the standard owner answer (`isStandardOwnerAnswer`) on a host
+ *                                   that can prompt, in chat and workflow modes, and in a
+ *                                   managed run only on a host in `MANAGED_OWNER_ASK_HOSTS` (a
+ *                                   hard deny there elsewhere); no verdict outside a managed run
+ *                                   on other hosts. An owner answer chained with another guarded
+ *                                   command, or in any other form, is a hard deny whose `fix`
+ *                                   names the standard form;
  *   `{ tier: "edit", edits }`     — the shell used as an edit channel (advisory only);
  *   null                          — nothing to say (the allow tier).
  * A lost-work row is hard unless `ctx.workAtRisk(paths, flags)` is false (`branchAtRisk` for
@@ -1344,7 +1456,29 @@ function classifyShell(c, host, ctx) {
   const checks = sharedChecks(ctx);
   const tiers = hits.map((h) => hitTier(h, guard.location, checks));
   const ownerApply = rows.find((r) => r.kind === "decisions-owner");
-  if (ownerApply && guard.mode === "managed") {
+  if (ownerApply) {
+    const other =
+      rows.some((r, k) => r !== ownerApply && tiers[k] !== "allow") ||
+      shellSecretRead(cmds) ||
+      st.limit ||
+      (usesFetch(cmds) && !curlWgetHostAllowed(cmds, ctx.dirs));
+    if (other) {
+      return hardVerdict({
+        id: ownerApply.id,
+        what: `${ownerApply.what} chained with another guarded command`,
+        fix: "Run the owner answer as a call of its own, with no other command in the same call.",
+      });
+    }
+    const bkit = ownerBkitPath(ctx);
+    if (!isStandardOwnerAnswer(String(c).trim(), cmds, bkit, host)) {
+      return hardVerdict({
+        id: ownerApply.id,
+        what: `${ownerApply.what} not in the standard form`,
+        fix: `Run the owner answer in the standard form, as a call of its own: ${ownerRetry(ownerApply, cmds, bkit, host)}`,
+      });
+    }
+  }
+  if (ownerApply && guard.mode === "managed" && !MANAGED_OWNER_ASK_HOSTS.includes(host)) {
     return hardVerdict({
       id: ownerApply.id,
       what: ownerApply.what,
@@ -1419,6 +1553,9 @@ function classifyShell(c, host, ctx) {
       what,
       fix: "NEVER run a production command from a workflow, a bkit-manage run or a host that cannot prompt. Run it from a direct Claude Code or Cursor chat.",
     });
+  }
+  if (ownerApply && PROMPTING_HOSTS.includes(host)) {
+    return { tier: "ask", id: ownerApply.id, what: ownerApply.what };
   }
   const once = rows[tiers.indexOf("refuse-once")];
   if (once) {

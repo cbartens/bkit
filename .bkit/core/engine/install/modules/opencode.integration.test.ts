@@ -9,6 +9,7 @@ import { parseModelLookup, buildOpencodeModelLookup, parseEffortMap } from "../.
 import type { PreflightFinding } from "../../checks/before/index";
 import { runClaudeModule } from "./claude";
 import { runOpencodeModule, renderOpencodeJson, reconcileOpencodeJson } from "./opencode";
+import { buildOpencodeShellPermissions } from "../shell-permissions";
 import type { ModuleContext } from "./index";
 import { getBkitDocsRoot } from "../../shared/package-roots";
 import { OPENCODE_MANIFEST } from "../manifest";
@@ -1162,7 +1163,15 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     for (const key of ["sudo *", "curl *", "wget *"]) {
       expect(merged.permission.bash[key], `${key} must not be 'ask'`).not.toBe("ask");
     }
-    expect(JSON.stringify(merged.permission)).not.toContain('"ask"');
+    const generated = buildOpencodeShellPermissions();
+    const ownerAnswerAsk = Object.keys(generated).filter((key) => generated[key] === "ask");
+    expect(ownerAnswerAsk.length).toBeGreaterThan(0);
+    expect(ownerAnswerAsk.filter((key) => key.startsWith("*"))).toEqual([]);
+    const shippedAsk = Object.keys(merged.permission.bash).filter(
+      (key) => merged.permission.bash[key] === "ask",
+    );
+    expect(shippedAsk).toEqual(ownerAnswerAsk);
+    expect(JSON.stringify({ ...merged.permission, bash: {} })).not.toContain('"ask"');
   });
 
   it("reconcileOpencodeJson — a webfetch map with a non-allow row survives the shipped plain allow", () => {
