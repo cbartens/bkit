@@ -57,6 +57,7 @@ When a planned or reproducing test passes on the current code, and there is an o
 - A test that fails on an assertion there is recorded as proven red, and `bkit tests green` no longer lists it as `passed-accepted` or unproven.
 - A test that only fails to load there (the module it imports did not exist yet) does not count as proof: it stays `passed-accepted` / unproven, the way `red` and `red-not-loaded` are told apart today.
 - A test that still passes there stays unproven, and the Step 15 `UNPROVEN` item says the older-commit check ran and found no failure.
+- Standard Build recovers evidence for rewritten tests before Step 15 in both ordinary and managed runs. A current pass alone cannot settle a missing proof. Only the owner can waive proof.
 - Debug's reproduce step reports an already-fixed bug with the fixing commit, instead of `Reproduced: NO`.
 
 ### Process Sketch
@@ -66,6 +67,16 @@ When a planned or reproducing test passes on the current code, and there is an o
 - **IF** the named test still passes at `{sha}^1` (or `{sha}` is missing or not an ancestor of `HEAD`) **→ THEN** `bkit tests red` records the test `vacuous` (unproven, never `passed-accepted`) so Step 7 retries once on attempt 1 and `bkit tests green` / Step 15's `UNPROVEN` item state that the older-commit check ran and found no failure.
 - **WHEN** `@bkit-debug-failure-reproduce` writes a reproducing test that passes on `HEAD`, identifies the fixing ancestor commit `{sha}`, leaves the test on disk and writes `Reproduced: ALREADY_FIXED` with `Fixed in: {sha}` **→ THEN** `bkit tests prove` confirms the test passes on `HEAD` and fails on an assertion at `{sha}^1`, records the proof in `status.jsonl`, keeps the regression test for `bkit steps finish`, and `bkit workflows summary` reports the bug as already fixed in `{sha}` (`PASS`) instead of `Reproduced: NO`.
 - **IF** `bkit tests prove` finds that the candidate debug test passes at `{sha}^1` too (or fails only to load) **→ THEN** it removes only the candidate test edits from the working tree, rewrites the reproduce artifact to `Verdict: FAIL` and `Reproduced: NO` with the older-commit check outcome, and `bkit workflows summary` states that the older-commit check ran and found no failure.
+
+#### Recovery for a rewritten planned test
+
+Apply these rules in order when a later task takes over a test and the replacement passes. They take precedence over the ordinary `PASSES` fallback for that test.
+
+1. Preserve the original failure, the test identity and both revisions. Have the Build verifier compare the failed assertion, fixtures and replacement expectations against the same requirement. For example, a typing fix may preserve an assertion that rejected an unwanted side effect. A missing database column can prevent that assertion from running.
+2. Reuse recorded evidence only when the original failure demonstrated the intended defect, independent verification confirms equal or stronger coverage of the same behaviour and the replacement passes on the candidate. The engine links the evidence and review to those exact revisions. A changed test invalidates that review.
+3. When the earlier evidence is insufficient, use the isolated older-commit check on the replacement and verify it passes on the candidate. Require the intended assertion to fail on the older code. A setup error, unrelated failure, missing case or inconclusive run leaves the proof unresolved. Never rewrite history or backdate a run.
+4. Send weakened coverage back for correction and refer changed requirements to the owner. Keep unresolved proof visible at Step 15 even when the test is marked `taken-over`. Reuse verified evidence at ship. A real `TEST EXCEPTION` still needs the owner's reason.
+5. In a managed run, use the existing bounded recovery handoff only if the standard workflow cannot proceed. Recovering evidence in Build consumes no manager attempt. A request for a waiver goes to the owner.
 
 ### Concrete Example
 
@@ -115,6 +126,8 @@ When a planned or reproducing test passes on the current code, and there is an o
 | `bkit tests red` demotes a `PASSES ... — landed in {sha}` test to `vacuous` (exiting `1`, never `passed-accepted`) when the test still passes at `{sha}^1` or `{sha}` is not an ancestor of `HEAD` | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
 | `bkit tests red` evaluates the latest `PASSES` or `WROTE` entry on an append-only writer log when Step 7 retries after a refuted `PASSES ... — landed in {sha}` line | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
 | `bkit tests green` omits `red-at-parent` tests from both `alreadyLanded` (`## Already landed`) and `unproven` (`## Unproven`), showing `red-at-parent` in the audit table, and lists a pass-at-parent test in `unproven` stating the older-commit check ran and found no failure | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
+| Recover a rewritten test from independently verified evidence and invalidate that review when its assertions change. | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
+| In one audit, distinguish the intended failure from a setup error. Replay the latter test on older code and keep inconclusive evidence unproven. | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 2 |
 | `bkit tests prove` is a clean exit-`0` no-op when the reproduce artifact has `Reproduced: YES`, `Reproduced: NO` without `Fixed in:`, or an unfinished or incomplete stub header | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 3 |
 | `bkit tests prove` proves `Reproduced: ALREADY_FIXED` when the named test passes on `HEAD` and fails on an assertion at `{sha}^1`, writing the `older-commit-check` status row and keeping the regression test file on disk | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 3 |
 | `bkit tests prove` cleans up uncommitted candidate test edits (both new untracked files and unstaged tracked-file edits, preserving leading porcelain spaces) and rewrites the artifact to `Verdict: FAIL` / `Reproduced: NO` with the older-commit check outcome when `{sha}^1` passes or fails only to load | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 3 |
@@ -124,6 +137,7 @@ When a planned or reproducing test passes on the current code, and there is an o
 | `bkit status row --type=older-commit-check` is refused via `ENGINE_ROW_TYPES` naming `tests prove`, `MARK_ROWS` includes `"older-commit-check"`, and `resumePoint` routes an interrupted Debug run after `ALREADY_FIXED` to `debug-run-tests` | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 3 |
 | `bkit workflows summary --workflow=debug` reports `Verdict: PASS` naming the fixing commit on `Reproduced: ALREADY_FIXED` instead of `Reproduced: NO`, and includes the older-commit check outcome when `Reproduced: NO` ran an older-commit check that found no failure | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 3 |
 | `bkit-build.md` Step 15 `UNPROVEN` Decision Pause item includes the `UNPROVEN_TESTS` entry's `detail` (surfacing older-commit check results) and `bkit-debug.md` Step 5 runs `tests prove` before `steps finish` and routes `ALREADY_FIXED` cleanly | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 4 |
+| Build runs the same evidence checks before escalation in both modes and retains owner authority over waivers. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 4 |
 | `bkit-build-plan-tests.md` and `bkit-debug-failure-reproduce.md` document the `— landed in {sha}` (including red-report retry re-logging) and `ALREADY_FIXED` / `Fixed in: {sha}` contracts while keeping shared instruction clauses in sync | Unit | `.bkit/core/engine/tools/instructions.test.ts` | 4 |
 
 ### 👤 ✅ Human Confirmation
@@ -212,8 +226,8 @@ No existing CLI flags, exit codes or consumer `package.json` scripts break, and 
 <!-- prettier-ignore -->
 | Excluded item | Why `Exempt` | Where it belongs |
 | --- | --- | --- |
-| Proving a passing test whose guarded behaviour has always existed (no pre-code commit) by mutating or breaking branch or throwaway source code on purpose | Explicitly excluded by `#927` § Constraints and non-goals and the owner's 2026-11-12 decision; none of the five Success Criteria, Acceptance Scenario outcomes or Derived Test Matrix rows needs code mutation, and such tests continue to surface at Build Step 15 `UNPROVEN` | `docs/deferrals.jsonl` (`927-mutation-testing-for-always-existed-code`, `reason: "scope-declared"`) |
-| Moving normal failing Debug reproductions (`Reproduced: YES`) under an engine single-file JUnit runner (`bkit tests red` / `bkit:test:file`) | None of the five Success Criteria, Acceptance Scenario outcomes or Derived Test Matrix rows needs changing normal failing reproductions; Debug reproductions span end-to-end, shell and soak suites and repositories without `bkit:test:file`, so a tier-aware engine reproduction runner is plan-sized (`own-cycle`) | `docs/deferrals.jsonl` (`927-debug-engine-runner-for-normal-reproductions`, `reason: "own-cycle"`) |
+| Proving a passing test whose guarded behaviour has always existed (no pre-code commit) by mutating or breaking branch or throwaway source code on purpose | Explicitly excluded by `#927` § Constraints and non-goals and the owner's 2026-11-12 decision; none of the Success Criteria, Acceptance Scenario outcomes or Derived Test Matrix rows needs code mutation, and such tests continue to surface at Build Step 15 `UNPROVEN` | `docs/deferrals.jsonl` (`927-mutation-testing-for-always-existed-code`, `reason: "scope-declared"`) |
+| Moving normal failing Debug reproductions (`Reproduced: YES`) under an engine single-file JUnit runner (`bkit tests red` / `bkit:test:file`) | None of the Success Criteria, Acceptance Scenario outcomes or Derived Test Matrix rows needs changing normal failing reproductions; Debug reproductions span end-to-end, shell and soak suites and repositories without `bkit:test:file`, so a tier-aware engine reproduction runner is plan-sized (`own-cycle`) | `docs/deferrals.jsonl` (`927-debug-engine-runner-for-normal-reproductions`, `reason: "own-cycle"`) |
 | Automatically discovering and copying newly created sibling test-helper files alongside named test files into `{sha}^1`'s throwaway worktree | Success Criterion 1 specifies copying the named test file, and missing newly created helper files cleanly fail to load (`not-loaded`) and fall back without false proof; stack-agnostic helper discovery or manifest support across languages is plan-sized (`own-cycle`) | `docs/deferrals.jsonl` (`927-auto-copy-sibling-test-helpers-to-parent-worktree`, `reason: "own-cycle"`) |
 
 ## Suggested Scope Expansion
@@ -446,12 +460,13 @@ Single cohesive group of 5 tasks in build order: shared parent-checkout engine h
 <!-- bkit:task 2 start -->
 
 - [ ] **TASK 2:** Prove `PASSES ... — landed in {sha}` tests in `bkit tests red` and report `red-at-parent` / `unproven` in `bkit tests green`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: apply § Recovery for a rewritten planned test to takeover records before the ordinary fallback. Link the original result, current test, verification evidence and any replay outcome in the audit. Keep each unresolved case in the final unproven list exactly once.
   - **UPDATE:** `RedState` in `.bkit/core/engine/commands/workflow/tests.ts`: export `passesLines` (`— landed in {sha}` suffix), add `"red-at-parent"` to `RedState` and `RED_PROVEN`, extend `RedTest` (`commit`, `parent`, `parentOutcome`, `parentDetail`), make `testsRedVerb.run` `async`, parse both `PASSES` and `WROTE` writer-log entries in log order per `(task, test, name)` (so a later `WROTE` clears an earlier refuted `PASSES` entry and a later `PASSES` supersedes an earlier one on retries) and call `proveAtParent` in `tests red` (mapping `"red"` → `"red-at-parent"`, `"not-loaded"` / `"inconclusive"` → `"passed-accepted"`, and `"passed"` / `"invalid"` → `"vacuous"` with `parentDetail`), and update `tests green` (`writeAuditReport` and `unproven` detail)
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.test.ts`: add unit tests covering `passesLines` suffix parsing, `red-at-parent` proof and `standing()` skip, load-error fallback to `passed-accepted`, pass-at-parent demotion to `vacuous`, retry override on append-only writer logs, and `tests green` omission from `alreadyLanded` / `unproven` vs older-commit `unproven` detail
   - **READ:** `docs/testing.md`: unit tier rules and JUnit reporting contract
   - **READ:** `docs/data-schema.md`: `status.jsonl` record conventions
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** `bkit tests red` evaluates the latest writer-log entry per test, records `red-at-parent` on assertion failure at `{sha}^1`, keeps `passed-accepted` on load-only or inconclusive parent runs, demotes pass-at-parent or invalid-SHA runs to `vacuous` (exiting `1`), `bkit tests green` omits `red-at-parent` from both `alreadyLanded` and `unproven` while surfacing exact `parentDetail` on `unproven` entries, and `tests.test.ts` passes
+  - **DONE WHEN:** rewritten tests follow § Recovery for a rewritten planned test, `bkit tests red` evaluates the latest writer-log entry per test, records `red-at-parent` on assertion failure at `{sha}^1`, keeps `passed-accepted` on load-only or inconclusive parent runs, demotes pass-at-parent or invalid-SHA runs to `vacuous` (exiting `1`), `bkit tests green` omits `red-at-parent` from both `alreadyLanded` and `unproven` while surfacing exact `parentDetail` on `unproven` entries, and `tests.test.ts` passes
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `passesLines parses optional landed-in commit suffixes while preserving reason punctuation` fails on `passesLines` being unexported, leaving the commit suffix inside `reason`, or failing to extract `commit`
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `tests red records red-at-parent when a PASSES commit fails on an assertion at its parent and skips re-running unchanged blocks` fails on `tests red` recording `passed-accepted` instead of `red-at-parent` or re-running an unchanged proven block
@@ -459,6 +474,8 @@ Single cohesive group of 5 tasks in build order: shared parent-checkout engine h
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `tests red demotes a PASSES test to vacuous when it still passes at the parent commit or names a non-ancestor SHA` fails on `tests red` accepting the test as `passed-accepted` and exiting 0 when `{sha}^1` also passes
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `tests red evaluates the latest PASSES or WROTE log entry when a retry supersedes an earlier refuted PASSES commit` fails on `tests red` matching the stale first `PASSES` entry in an append-only writer log instead of the retry's latest entry
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `tests green omits red-at-parent from alreadyLanded and unproven and states when the older-commit check found no failure` fails on `tests green` listing `red-at-parent` under `alreadyLanded` or omitting the older-commit check outcome from `unproven`
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `tests green reuses verified original evidence only for the reviewed replacement` fails if unchanged proof still asks for a waiver or weakened assertions inherit the review
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `tests green separates proven takeovers from setup failures in one audit` fails if a setup failure proves behaviour, a successful replay stays unproven or an inconclusive takeover disappears
 
 <!-- bkit:task 2 end -->
 
@@ -496,6 +513,7 @@ Single cohesive group of 5 tasks in build order: shared parent-checkout engine h
 <!-- bkit:task 4 start -->
 
 - [ ] **TASK 4:** Update Build and Debug prompts, workflows, shared instruction index and word-neutral ceiling compliance
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: supply the verifier with the original and replacement evidence at Step 8 and apply § Recovery for a rewritten planned test before Step 15. Use the same route with or without a manager.
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: allow rewriting tests named in a supplied red report even when the log already holds `WROTE` or `PASSES` (`:78-79`), and document looking up the commit that introduced already-passing behaviour (`git rev-parse --is-shallow-repository` + `git log`) and appending ` — landed in {sha}` to `PASSES` lines when an ancestor commit exists
   - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-reproduce.md`: instruct keeping a clean passing test self-contained in the paths listed under `Tests:` with `Reproduced: ALREADY_FIXED` and `Fixed in: {sha}` when `git log` identifies an earlier fixing commit (or setting `Fixed in: none` and removing test edits otherwise)
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: update Decision Pause `PAUSE_QUESTION` = `UNPROVEN` (`:208`) to include each `UNPROVEN_TESTS` entry's `detail` so older-commit no-failure results reach the owner
@@ -505,9 +523,10 @@ Single cohesive group of 5 tasks in build order: shared parent-checkout engine h
   - **UPDATE:** `.bkit/core/engine/tools/instructions.test.ts`: assert `bkit-build-plan-tests.md` (including red-report retry override) and `bkit-debug-failure-reproduce.md` document the `— landed in {sha}` and `ALREADY_FIXED` / `Fixed in` contracts cleanly
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Prompts and Workflows, § Workflows Only, and § Before You Save
   - **DEPENDS ON:** 2, 3
-  - **DONE WHEN:** `workflow-shape.test.ts`, `instructions.test.ts`, `instructions-coverage.test.ts`, `status-holes.test.ts` and `node scripts/gate/bkit-text-ceiling.mjs check` (exact word-neutral totals `80087` prompts and `57135` workflows) all pass
+  - **DONE WHEN:** the standard build recovers evidence before any manager intervention, and `workflow-shape.test.ts`, `instructions.test.ts`, `instructions-coverage.test.ts`, `status-holes.test.ts` and `node scripts/gate/bkit-text-ceiling.mjs check` (exact word-neutral totals `80087` prompts and `57135` workflows) all pass
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `build UNPROVEN pause includes entry detail and debug Step 5 runs tests prove before steps finish` fails on `bkit-build.md` omitting `detail` from `UNPROVEN` items or `bkit-debug.md` Step 5 missing `tests prove` / `ALREADY_FIXED` routing
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `build recovers test evidence before manager handoff and reserves waivers for the owner` fails if proof recovery requires manager mode or a manager can waive proof
     - `.bkit/core/engine/tools/instructions.test.ts` `plan-tests and failure-reproduce prompts declare landed-in retry and ALREADY_FIXED older-commit contracts` fails on either prompt missing its commit-naming or red-report retry contract
 
 <!-- bkit:task 4 end -->
