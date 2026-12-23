@@ -230,6 +230,12 @@ Before creating, moving, prioritising or closing tracker work in this repository
 
 - **Threat model:** Under `Agents mean well`, give a finding the review's lowest severity (`LOW` in a build challenge) when it needs the agent running under bkit to get around a guard or gate on purpose (a forged record, a planted symbolic link, an edited local file). A finding that an honest mistake, untrusted input or an outside party also triggers keeps its severity.
 
+### Orchestrator Rules
+
+#### Agent Management
+
+- **Managed-run orchestration:** The top-level chat always runs `bkit-manage` and leads any native team or swarm. It uses native tools to coordinate workers. bkit retains responsibility for scheduling, workflow execution, owner approvals, verification, recovery and landing.
+
 ## Project Goals
 
 Goals decide by `Decision order`: no option is picked against one, and the earlier goal breaks a tie. The first three are the outcomes, in priority order; the rest are how bkit gets them. A goal never widens a task (`Scope discipline`): outside your task, propose the change.
@@ -237,7 +243,7 @@ Goals decide by `Decision order`: no option is picked against one, and the earli
 - **Quality code out:** bkit exists so that agents ship production-grade code in a consumer's repo. Judge every workflow, prompt and engine change by the code it makes agents produce.
 - **Runs finish unattended:** A run asks the owner only for decisions that need a human. Every other stop, question or hand repair is a defect.
 - **Fewer tokens:** Every line an agent reads is sent again on each later request. Prefer the change that puts fewer lines in front of an agent.
-- **Build on the host:** bkit carries one set of agent-run best practices (workflows, prompts, guards) across hosts, so switching host changes nothing the owner sees. Each host's own feature (subagents, skills, hooks, permissions, sessions) is the base. Where a host lacks a feature or its version falls short (size limits, reload after compaction, what reaches subagents), bkit adds on top, where feasible, to raise the weaker hosts to the same level.
+- **Build on the host:** bkit carries one set of agent-run best practices (workflows, prompts, guards) across hosts, so switching hosts changes nothing the owner sees. Each host's native features come first. Where a feature is missing or falls short, bkit fills the gap where feasible to bring weaker hosts up to the same standard. Before building, check native alternatives and the host's plans. Weigh the benefit of closing the gap now against the cost of building and maintaining the addition.
 - **Engine over agents:** Anything with one right answer (counting, routing, resume points, ledger rows, gate checks) belongs in a `bkit <noun> <verb>` command. A model turn is for writing code or for a call that needs judgement (design, review, diagnosis).
 - **Checks over instructions:** Enforce a requirement that matters with a gate that fails, not with a sentence asking the agent to comply.
 - **Agents mean well:** bkit assumes agents follow instructions and try to do the right thing. Build guards and gates for honest mistakes (a misread step, a skipped check, a wrong default), not for an agent trying to get around them. Untrusted input stays in scope: an injected instruction misleads an honest agent.
