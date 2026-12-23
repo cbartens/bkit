@@ -221,7 +221,7 @@ Cursor model assignment: § Models below. It is a per-agent lookup, not derived 
 
 The pinned selections are canonical in `prompts.md` (§ Models `Cursor` column and § Orchestrators), not here. The Cursor set churns, so use the pull recipe below.
 
-> **Default install = first-party pool only.** The shipped Cursor pins are `grok-4.7-{effort}` and `composer-2.5`, so workflows keep running when API credits are exhausted. API-pool models (Claude / GPT / Fable) are opt-in via `prompts.md` § Model Overrides, never default pins. To use Opus when you have API credits, paste the ready-to-use Opus override block in `prompts.md` § Model Overrides. It maps every Claude-opus-tier agent → `claude-opus-5-5`. The Sonnet-tier override is `claude-sonnet-5-5` or `gpt-6.1-sol`. Then run `bkit install --cursor`. `grok-4.7` scores 45.3 on Long Agentic: 27.5 under the opus bar and 17.2 under the sonnet bar.
+> **Default install = first-party pool only.** The shipped Cursor pins are `grok-4.7-{effort}` and `composer-2.5`, so workflows keep running when API credits are exhausted. API-pool models (Claude / GPT / Fable) are opt-in via `prompts.md` § Model Overrides, never default pins. To use Opus when you have API credits, paste the ready-to-use Opus override block in `prompts.md` § Model Overrides. It maps every Claude-opus-tier agent → `claude-opus-5-5`. The Sonnet-tier override is `claude-sonnet-5-5` or `gpt-6.2-sol`. Then run `bkit install --cursor`. `grok-4.7` scores 45.3 on Long Agentic: 27.5 under the opus bar and 17.2 under the sonnet bar.
 
 Tier guidance:
 
@@ -229,7 +229,7 @@ Tier guidance:
 - **`grok-4.7`** ($$) — default. Depth slots, synthesizers and parallel diversity (every orchestrator, the manager, and the agents that run `claude-opus-5-5` on Claude). Orchestrators and the manager run `grok-4.7`, with the effort set at launch. First-party pool (Cursor and SpaceXSI), 45.3 on LiveBench Long Agentic, at the same price as `grok-4.5`. Agent files pin `grok-4.7-low` / `-medium` / `-high` / `-xhigh`, at standard speed. A plain `grok-4.7` resolves to `grok-4.7-high-fast`: high effort on the Fast tier, which bills $4/$12 per MTok against $2/$6 beyond the included pool. `-fast` IDs (`grok-4.7-xhigh-fast`, …) pin the Fast tier on purpose.
 - **`claude-opus-5-5`** ($$$) — override only. Deep review, audit and synthesis while API credits remain. It is on the API pool and burns credits, so pin it via § Model Overrides, never as a shipped default.
 - **`claude-sonnet-5-5`** ($$$) — override only. Sonnet 5.5 on the API pool. Not a shipped default.
-- **`gpt-6.*`** ($$$) — override only. An API-pool diversity hedge (`gpt-6.1-sol`, `gpt-6.2-sol`, …). Not pinned.
+- **`gpt-6.*`** ($$$) — override only. An API-pool diversity hedge (`gpt-6.2-sol`, …). Not pinned.
 - **`claude-fable-5-2`** ($$$$) — override only. For manual use in Claude Code, see `prompts.md` § Orchestrators.
 
 The Cursor CLI is Grok Build (`grok 2.0.25 [unified]`): `agent`, `cursor-agent` and `grok` are symlinks to `~/.grok/bin/agent-host`, which updates itself. Model IDs: `cursor-agent models`, after `cursor-agent login`. Verify before install, because Cursor models churn. The latest check is in § Per-provider live model lookup. The Cloud Agents API (`curl https://api.cursor.com/v0/models -u "$BKIT_CURSOR_API_KEY:"`, with an agent-specific API key, because general keys can return HTTP 500 on `POST /v0/agents`) lists other names and is not the pin source.
@@ -831,7 +831,7 @@ Installed provider catalog changes. Look up model IDs before pinning in `.openco
 | Provider | Command | Notes |
 | --- | --- | --- |
 | Claude (Anthropic) | `curl https://api.anthropic.com/v1/models -H "x-api-key: $BKIT_ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01"` | Canonical `Claude` column source. No key in-shell → cross-check via the OpenRouter `anthropic/*` mirror. |
-| Cursor | `cursor-agent models`, after `cursor-agent login` (`cursor-agent` runs Grok Build, § Cursor model catalog) | `Cursor` column source: the base IDs that agent files and `--model` accept. Agent files also accept effort and speed variants that the list omits (`grok-4.7-medium`, `grok-4.7-xhigh-fast`, `cursor-grok-4.5-high`). The CLI needs a personal sign-in, because `BKIT_CURSOR_API_KEY` does not authenticate it. Catalog churns. Checked 2026-12-20: first-party `grok-4.7`, `grok-4.6`, `grok-4.5`, `composer-2.5`; the API pool includes `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gemini-4-neon`, `gemini-4-argon`, `kimi-k3` and `glm-5p3`. The Cloud Agents API (`https://api.cursor.com/v0/models`) lists other, older names and is not the pin source. |
+| Cursor | `cursor-agent models`, after `cursor-agent login` (`cursor-agent` runs Grok Build, § Cursor model catalog) | `Cursor` column source: the base IDs that agent files and `--model` accept. Agent files also accept effort and speed variants that the list omits (`grok-4.7-medium`, `grok-4.7-xhigh-fast`, `cursor-grok-4.5-high`). The CLI needs a personal sign-in, because `BKIT_CURSOR_API_KEY` does not authenticate it. Catalog churns. Checked 2026-12-20: first-party `grok-4.7`, `grok-4.6`, `grok-4.5`, `composer-2.5`; the API pool includes `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, `gpt-6.3-astra`, `gpt-6.2-sol`, `gemini-4-neon`, `gemini-4-argon`, `kimi-k3` and `glm-5p3`. The Cloud Agents API (`https://api.cursor.com/v0/models`) lists other, older names and is not the pin source. |
 | OpenRouter | `curl https://openrouter.ai/api/v1/models` | Public, no key. Aggregator; `vendor/model` slugs (`:free` variants exist). Filter for tool-calling + coding models before pinning. |
 | Ollama | `curl https://ollama.com/v1/models -H "Authorization: Bearer $BKIT_OLLAMA_API_KEY"` | Hosted Ollama; cloud-tagged models (e.g. `qwen3.5:397b`, `kimi-k3`). |
 | OpenCode Zen / Go (OpenCode-native gateways) | `curl https://models.dev/api.json` — read providers `.opencode` (Zen) and `.["opencode-go"]` (Go) `.models` | models.dev is the source of truth, not `/zen/v1/models`. The REST catalog `curl https://opencode.ai/zen/v1/models` returns only the Zen catalog and cannot see Go-only models (`minimax-m3`, `qwen3.7-plus`/`qwen3.7-max`, …), so it must not be used to curate the Go column. Two distinct providers: `opencode` (name "OpenCode Zen", api `https://opencode.ai/zen/v1`) and `opencode-go` (name "OpenCode Go", api `https://opencode.ai/zen/**go**/v1` — nested under `/zen/`). Both auth via `BKIT_OPENCODE_API_KEY`. Tool-call smoke: `POST <api>/chat/completions` with a `tools:` payload (bare model id, e.g. `minimax-m3`). |
@@ -896,12 +896,12 @@ Re-pin one provider column at a time. The cells are in `prompts.md` § Models. T
 <!-- prettier-ignore -->
 | Class | Columns | What the pin answers |
 | --- | --- | --- |
-| First-party plan | `Anthropic` (Claude), `OpenAI` (Codex), `Google` (Antigravity) | The best model for each subagent from that vendor's own ladder, spending the plan's included usage where it buys the most. A Codex pin is the best OpenAI model for the job, never an imitation of Claude; no cross-vendor parity target. |
+| First-party plan | `Anthropic` (Claude), `OpenAI` (Codex), `Google` (Antigravity) | Choose the model by role within each subscription. Codex follows Claude's tiers. Opus roles use Astra 6.3 and Sonnet roles use Sol 6.2 at the same effort. |
 | Metered gateway | `Ollama`, `OpenCode Zen`, `OpenCode Go` | Claude is the yardstick: the cheapest model in that gateway's catalog closest to the agent's Claude tier bar, inside the budget band. Any vendor qualifies. |
-| Overflow default | `OpenRouter` Option 1 | OpenRouter runs on the days the OpenAI, Anthropic and Google credits are spent. Same yardstick; the default spends the A$70 cap on `gpt-6.1-sol` for the four key gates and runs every other agent on `deepseek-v4.1-flash-1214`. |
-| Overflow opt-in | `OpenRouter` Option 2 | Doubles the weekly cap to A$140, which buys nine judges on `gpt-6.1-sol`. |
+| Overflow default | `OpenRouter` Option 1 | OpenRouter runs on the days the OpenAI, Anthropic and Google credits are spent. Same yardstick; the default spends the A$70 cap on `gpt-6.2-sol` for the four key gates and runs every other agent on `deepseek-v4.1-flash-1214`. |
+| Overflow opt-in | `OpenRouter` Option 2 | Doubles the weekly cap to A$140, which buys nine judges on `gpt-6.2-sol`. |
 
-**The question is per subagent, not per column.** Every pin answers "what is the best model for this agent's job", judged on the board's Long Agentic score with the agent's role in mind. Judges, reviewers, verifiers and escalators need the strongest model the class allows (see the reviewer rule below). Mechanical writers and summarisers should not pay flagship prices. Matching cells across columns are a catalog coincidence, never an objective.
+**Choose models by role.** Use Long Agentic scores to compare candidates. Reviewers, verifiers and agents that handle escalations need the strongest reasoning the budget allows. Compare completed bkit runs to check how much work each subscription delivers at the chosen tiers.
 
 ### Budget band — the gap between subscription resets
 
@@ -909,9 +909,9 @@ Re-pin one provider column at a time. The cells are in `prompts.md` § Models. T
 
 **The band is a cache-read ceiling, because cache reads are the bill.** Measured across 21 days of real agent work (Claude transcripts, deduped by message), a normal day carries ~1.0-1.2B cache-read tokens, ~20M cache writes, ~1.6-2.4M output and ~0 fresh input. That is roughly 600 cache-read tokens per output token, so cache reads exceed 95% of what a gap costs. Cache-read price spans ~170x across the board while input price spans ~13x, so an input / output band cannot predict what a gap costs.
 
-**Measured on OpenCode itself** (`bkit harvest scan`, 2026-10-25 → 10-28, 166 chats on `deepseek-v4.1-flash`): a heavy day carries 27.8M fresh input, 1.04B cache read and 2.08M output. The fresh input is what the Claude profile misses, because Claude caches almost all of it away and OpenCode does not. Per heavy day at list prices: DeepSeek $8.6, Gemini 4 Argon or GPT-6.1 Sol $180.8, Claude Opus 5.5 $361.5. Input price therefore matters on this profile: the Gemini / GPT tier spends $56 of its $181 on fresh input alone.
+**Measured on OpenCode itself** (`bkit harvest scan`, 2026-10-25 → 10-28, 166 chats on `deepseek-v4.1-flash`): a heavy day carries 27.8M fresh input, 1.04B cache read and 2.08M output. The fresh input is what the Claude profile misses, because Claude caches almost all of it away and OpenCode does not. Per heavy day at list prices: DeepSeek $8.6, Gemini 4 Argon or GPT-6.2 Sol $180.8, Claude Opus 5.5 $361.5. Input price therefore matters on this profile: the Gemini / GPT tier spends $56 of its $181 on fresh input alone.
 
-**What the A$70 cap buys on that day** (A$0.703/USD, 2-day gap, day cost split evenly over 40 agents): `gpt-6.1-sol` costs about A$13.16 per agent per gap, and `deepseek-v4.1-flash-1214` A$0.62.
+**What the A$70 cap buys on that day** (A$0.703/USD, 2-day gap, day cost split evenly over 40 agents): `gpt-6.2-sol` costs about A$13.16 per agent per gap, and `deepseek-v4.1-flash-1214` A$0.62.
 
 - All 40 on DeepSeek: A$25.
 - Four on sol, the rest on DeepSeek: A$74. That is A$4 over, and accepted.
@@ -923,16 +923,16 @@ Re-pin one provider column at a time. The cells are in `prompts.md` § Models. T
 | <= `$0.005` | ~$8 | ~$30 | `deepseek-v4.1-flash-1214` ($0.003) |
 | <= `$0.015` | ~$17 | ~$60 | + `minimax-m3.1-flash` ($0.015) |
 | <= `$0.04` | ~$47 | ~$150 | + `glm-5.3-flash` ($0.03) |
-| <= `$0.10` | ~$105 | ~$240 | + `gemini-4-hydrogen` ($0.075), `gemini-4-carbon` ($0.10), `gemini-4-argon` ($0.10), `gpt-6.1-sol` ($0.10) |
+| <= `$0.10` | ~$105 | ~$240 | + `gemini-4-hydrogen` ($0.075), `gemini-4-carbon` ($0.10), `gemini-4-argon` ($0.10), `gpt-6.2-sol` ($0.10) |
 | <= `$0.20` | ~$200 | ~$500 | + `gemini-4-neon` ($0.15), `kimi-k3.1-pro` ($0.20), `kimi-k3` ($0.19) |
 
 `grok-4.7` ($0.50 cache read) fails every row. **No single ceiling binds the column:** the cap is spent as a mix. The `$0.005` row covers most agents, and the `$0.10` row covers as many judges as the remaining cap carries (§ LiveBench 2.0 board, Two presets).
 
-Cache-read prices on the current pins: `deepseek-v4.1-flash` $0.003, `glm-5.3-flash` $0.03 (haiku), `gpt-6.1-sol` and `gemini-4-argon` $0.10, `gemini-4-neon` $0.15 (`gemini-4-carbon` is $0.10 via `google` override).
+Cache-read prices on the current pins: `deepseek-v4.1-flash` $0.003, `glm-5.3-flash` $0.03 (haiku), `gpt-6.2-sol` and `gemini-4-argon` $0.10, `gemini-4-neon` $0.15 (`gemini-4-carbon` is $0.10 via `google` override).
 
 ### LiveBench 2.0 board — 2026-11-06
 
-Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Selecting pins § Sources) on 2026-11-29. The `claude-fable-5.2` and `gpt-6.3-astra` rows were checked on 2026-12-15, and the `deepseek-v4.1-flash-1214`, `gpt-6.1-sol`, `gpt-6.2-sol` and `grok-4.7` rows on 2026-12-20. **Pin score** = Long Agentic: 2.0's headline category, weighted 2x in the overall, and the multi-turn long-horizon work every agent runs. **Coding** = a sanity check, never the criterion. 2.0 replaced v1's single Agentic Coding category with seven, each its own task set, so v1 and 2.0 scores do not convert. Never carry a v1 number forward or bridge across the gap.
+Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Selecting pins § Sources) on 2026-11-29. The `claude-fable-5.2` and `gpt-6.3-astra` rows were checked on 2026-12-15, and the `deepseek-v4.1-flash-1214`, `gpt-6.2-sol` and `grok-4.7` rows on 2026-12-20. **Pin score** = Long Agentic: 2.0's headline category, weighted 2x in the overall, and the multi-turn long-horizon work every agent runs. **Coding** = a sanity check, never the criterion. 2.0 replaced v1's single Agentic Coding category with seven, each its own task set, so v1 and 2.0 scores do not convert. Never carry a v1 number forward or bridge across the gap.
 
 **Bars (Claude, 2.0):** opus `claude-opus-5.5` 72.8 · sonnet `claude-sonnet-5.5` 62.5 · haiku `claude-haiku-5.5` 47.9. All three are measured on this release: no bridging, no held-over 5.0 rows.
 
@@ -947,7 +947,6 @@ Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Select
 | `claude-opus-5.5` | **72.8** | 87.1 | 83.4 | $1510.52 | — | **opus bar** |
 | `gemini-4-carbon` | **71.8** | 91.0 | 83.3 | $162.99 | 5 | google · or · zen |
 | `gpt-6.2-astra` | **70.8** | 91.9 | 84.9 | $306.42 | 6 | or · zen |
-| `gpt-6.1-sol` | **64.7** | 82.1 | 81.2 | $115.59 | 6 | or · zen |
 | `gpt-6.2-sol` | **63.6** | 83.7 | 80.3 | $73.33 | 6 | or · zen |
 | `claude-sonnet-5.5` | **62.5** | 77.2 | 76.8 | $1257.99 | — | **sonnet bar** |
 | `gemini-4-hydrogen` | **61.8** | 78.5 | 77.0 | $128.74 | 5 | google · or · zen |
@@ -972,7 +971,7 @@ Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Select
 | `gemini-3.8-flash` | **16.5** | 73.3 | 57.3 | $102.75 | 7 | or · zen |
 | `qwen3.8-27b` | **15.9** | 69.3 | 54.1 | $139.86 | — | or |
 
-**`gpt-6.1-sol` stays pinned on the four OpenRouter and OpenCode Zen key gates** ($115.59/task, $0.10 cache read). `gemini-4-carbon` scores higher at the same list price ($2/$10/$0.10, 71.8 Long Agentic, 91.0 Coding) with a higher LiveBench cost per task ($162.99), and remains opt-in via `google` overrides alongside `gemini-4-neon` (82.6), the default pin across all Google roles. The Codex orchestrators and manager use `gpt-6.3-astra` (74.4, $424.52/task). The 12 Codex judges use `gpt-6-astra` (74.7, $911.16/task).
+**`gpt-6.2-sol` runs on the four OpenRouter and OpenCode Zen key gates** ($73.33/task, $0.10 cache read). `gemini-4-carbon` scores higher at the same list price ($2/$10/$0.10, 71.8 Long Agentic, 91.0 Coding) with a higher LiveBench cost per task ($162.99), and remains opt-in via `google` overrides alongside `gemini-4-neon` (82.6), the default pin across all Google roles. The Codex orchestrators and manager use `gpt-6.3-astra` (74.4, $424.52/task). The 27 Codex agents with Opus counterparts also use `gpt-6.3-astra`. The 13 with Sonnet counterparts use `gpt-6.2-sol` (63.6, $73.33/task).
 
 **One release is a weak signal.** `kimi-k3` read 42.8 on `20261014` and 26.4 on `20261025` for the same category, so a re-pin takes a second release as corroboration unless the gap exceeds the bar's margin. `$` is LiveBench's own direct-vendor basis. A gateway pin is billed at the gateway's price (Zen `deepseek-v4.1-flash` $0.12/$0.48 at 60% off its $0.30/$1.20 rate, Go $0.15/$0.60 doubled at peak hours, `gemini-4-argon` $2/$10 on both gateways).
 
@@ -984,7 +983,7 @@ Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Select
 - **Builders** = the other 27.
 - **Key gates** = the 4 judges where a miss passes downstream unchecked.
 
-The overflow column is capped against a Max subscription, A$300/month, about A$70/week, using the 2-day gap as the binding case. Option 1, the shipped default (A$74 per gap), runs `gpt-6.1-sol` on the four key gates and `deepseek-v4.1-flash-1214` everywhere else. Option 2 (A$137) runs sol on nine judges. Reviewers must out-rank builders wherever the budget allows. That rule binds Option 2 and any consumer who raises the cap. The preset tables, the per-agent matrix, the unpriced costs and the Option 2 copy-paste block are in `prompts.md` § Model Presets.
+The overflow column is capped against a Max subscription, A$300/month, about A$70/week, using the 2-day gap as the binding case. Option 1, the shipped default (A$74 per gap), runs `gpt-6.2-sol` on the four key gates and `deepseek-v4.1-flash-1214` everywhere else. Option 2 (A$137) runs sol on nine judges. Reviewers must out-rank builders wherever the budget allows. That rule binds Option 2 and any consumer who raises the cap. The preset tables, the per-agent matrix, the unpriced costs and the Option 2 copy-paste block are in `prompts.md` § Model Presets.
 
 **FX:** A$0.703/USD on 2026-10-27. The caps are weekly. A 2-day gap is the binding case at the measured profile.
 
@@ -1015,11 +1014,11 @@ Cells show pin · score · $/task. Deltas are against that column's target. Key 
 | Provider | opus — target 72.8 | sonnet — target 62.5 | haiku — target 47.9 | key gates | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `claude` | `claude-opus-5-5` 72.8 — the bar | `claude-sonnet-5-5` 62.5 — the bar | `claude-haiku-5-5` 47.9 — the bar | (opus) | Pins are 5.5 ($4/$20 opus, $2/$10 sonnet, $0.10/$0.50 haiku, 1M context). Targets are the 5.5 scores on the 2026-11-06 2.0 board: `claude-opus-5-5` **72.8**, `claude-sonnet-5-5` **62.5**, `claude-haiku-5-5` **47.9**. |
-| `openrouter` | `deepseek/deepseek-v4.1-flash-1214` 45.8 · $15.65 (-27.0) | same (-16.7) | `z-ai/glm-5.3-flash` 20.7 · $26.84 (-27.2) | `openai/gpt-6.1-sol` 64.7 · $115.59 (-8.1) | Aggregator; broad catalog to re-pin from. Opus+sonnet collapse on V4.1 Flash (the 45.8 workhorse sits 27.0 under the 72.8 opus bar). **Dated `1214` snapshot pinned** — the undated alias is frozen on the 2026-09-10 snapshot and does not float. Haiku = GLM-5.3 Flash — 27.2 under the bar and dearer per task than V4.1 Flash ($26.84 vs $15.65); no agent runs the haiku tier. Key gates = GPT-6.1 Sol (§ Budget band). V4.1 Flash and GLM-5.3 Flash auto-cache. |
+| `openrouter` | `deepseek/deepseek-v4.1-flash-1214` 45.8 · $15.65 (-27.0) | same (-16.7) | `z-ai/glm-5.3-flash` 20.7 · $26.84 (-27.2) | `openai/gpt-6.2-sol` 63.6 · $73.33 (-9.2) | Aggregator; broad catalog to re-pin from. Opus+sonnet collapse on V4.1 Flash (the 45.8 workhorse sits 27.0 under the 72.8 opus bar). **Dated `1214` snapshot pinned** — the undated alias is frozen on the 2026-09-10 snapshot and does not float. Haiku = GLM-5.3 Flash — 27.2 under the bar and dearer per task than V4.1 Flash ($26.84 vs $15.65); no agent runs the haiku tier. Key gates = GPT-6.2 Sol (§ Budget band). V4.1 Flash and GLM-5.3 Flash auto-cache. |
 | `cursor` | `grok-4.7-{effort}` 45.3 · $615.73 (-27.5) | `composer-2.5` **n/m** | `composer-2.5` **n/m** | (opus) | Ceiling is grok-4.7 — no Cursor first-party model reaches the opus target, which is the correct outcome, not a gap. `composer-2.5` is the one unresolved cell in the matrix: vendor-claimed ~ Opus 4.7, never on LiveBench. Probe or override before relying on it for sonnet-tier work. Haiku stays `composer-2.5` too, because `grok-4.7` costs about 8x as much. |
 | `ollama` (cloud) | `deepseek-v4.1-flash:1214` 45.8 · $15.65 (-27.0) | same (-16.7) | `deepseek-v4.1-flash:1214` 45.8 · $15.65 (-2.1) | `deepseek-v4.1-flash:1214` 45.8 · $15.65 (-27.0) | **Whole column needs a paid Ollama plan.** **No model variants** — the ollama provider builds catalog entries with none, so bkit omits `variant:` on this column (2.0 would reject it); agents run at OpenCode's default reasoning. Every tier and the key gates collapse on V4.1 Flash (the 45.8 workhorse sits 27.0 under the 72.8 opus bar) — nothing stronger in the catalog. The free `qwen3.5:397b` / `gpt-oss:20b` are unmeasured — free-tier users re-pin in `prompts.md` § Model Overrides and accept unverified quality. |
-| `opencode-zen` | `opencode/deepseek-v4.1-flash` 45.8 · $15.65 (-27.0) | same (-16.7) | `opencode/glm-5.3-flash` 20.7 · $26.84 (-27.2) | `opencode/gpt-6.1-sol` 64.7 · $115.59 (-8.1) | Opus+sonnet skip `kimi-k2.7-code` (unmeasured on 2.0): OpenCode 2.0 hard-errors on a `variant:` the model does not expose, and `kimi-k2.7-code` exposes none. The undated V4.1 Flash slug serves the `1214` build the 45.8 board row measures (Zen `/zen/v1/models` `canonical_id`, checked 2026-12-20). It carries variants (`low/high/max`); **Zen bills it at $0.12/$0.48**, 60% off its $0.30/$1.20 rate. Haiku = GLM-5.3 Flash. Key gates = GPT-6.1 Sol. Existence-validated via models.dev. |
-| `opencode-go` | `opencode-go/deepseek-v4.1-flash` 45.8 · $15.65 (-27.0) | same (-16.7) | `opencode-go/deepseek-v4.1-flash` 45.8 · $15.65 (-2.1) | `opencode-go/gemini-4-argon` 58.5 · $159.75 (-14.3) | Budget open-weight plan. The undated V4.1 Flash slug serves the `1214` build, as on Zen (OpenCode's Go console page, checked 2026-12-20). Key gates = Gemini 4 Argon — Go serves no GPT-6.1 Sol or newer Gemini 4 (checked 2026-11-29); Argon is its strongest model under the cap. `minimax-m3`/`qwen3.7-plus` are not pinned: neither is measured on the 2.0 board. Prefer pins inside the Go 5h window. DeepSeek models need the workspace privacy setting on "Global regions". |
+| `opencode-zen` | `opencode/deepseek-v4.1-flash` 45.8 · $15.65 (-27.0) | same (-16.7) | `opencode/glm-5.3-flash` 20.7 · $26.84 (-27.2) | `opencode/gpt-6.2-sol` 63.6 · $73.33 (-9.2) | Opus+sonnet skip `kimi-k2.7-code` (unmeasured on 2.0): OpenCode 2.0 hard-errors on a `variant:` the model does not expose, and `kimi-k2.7-code` exposes none. The undated V4.1 Flash slug serves the `1214` build the 45.8 board row measures (Zen `/zen/v1/models` `canonical_id`, checked 2026-12-20). It carries variants (`low/high/max`); **Zen bills it at $0.12/$0.48**, 60% off its $0.30/$1.20 rate. Haiku = GLM-5.3 Flash. Key gates = GPT-6.2 Sol. Existence-validated via models.dev. |
+| `opencode-go` | `opencode-go/deepseek-v4.1-flash` 45.8 · $15.65 (-27.0) | same (-16.7) | `opencode-go/deepseek-v4.1-flash` 45.8 · $15.65 (-2.1) | `opencode-go/gemini-4-argon` 58.5 · $159.75 (-14.3) | Budget open-weight plan. The undated V4.1 Flash slug serves the `1214` build, as on Zen (OpenCode's Go console page, checked 2026-12-20). Key gates = Gemini 4 Argon — Go serves no GPT-6.2 Sol or newer Gemini 4; Argon is its strongest model under the cap. `minimax-m3`/`qwen3.7-plus` are not pinned: neither is measured on the 2.0 board. Prefer pins inside the Go 5h window. DeepSeek models need the workspace privacy setting on "Global regions". |
 
 **n/m** = not measured on LiveBench (see the unmeasured list above). The cell is a catalog / constraint choice, not a scored one.
 
@@ -1032,12 +1031,12 @@ The current cloud OpenAI-compatible pins are existence-validated only (`prompts.
 ```
 | Prompt | Provider | Model |
 | --- | --- | --- |
-| bkit-plan-review-2 | openrouter | openai/gpt-6.1-sol |
+| bkit-plan-review-2 | openrouter | openai/gpt-6.2-sol |
 ```
 
 `Provider` = host / install key (`cursor`, `google`, `openrouter`, `ollama`, …). Install merges overrides over defaults (the override wins). To select `gemini-4-carbon` intentionally for specific Antigravity roles, add `| <agent> | google | gemini-4-carbon |` and re-run `bkit install --antigravity`; `applyAntigravityPrompt` clamps `xhigh` roles on Carbon to `high`. Claude reads frontmatter, and is not overridable via the table yet.
 
-**Cursor API-credit restore:** when you have third-party / additional API credits and want Claude Opus on Cursor workflows, use the paste block in `prompts.md` § Model Overrides (Claude-opus-tier → `claude-opus-5-5`). That is the only way to put a Claude opus-tier model on Cursor (`grok-4.7` sits 27.5 under the opus bar). Sonnet-tier agents stay on the shipped Composer / Grok (correct under per-tier targeting, not a shortfall) unless you opt into `claude-sonnet-5-5` or `gpt-6.1-sol`. Every orchestrator uses the session model (set at launch), not the override table.
+**Cursor API-credit restore:** when you have third-party / additional API credits and want Claude Opus on Cursor workflows, use the paste block in `prompts.md` § Model Overrides (Claude-opus-tier → `claude-opus-5-5`). That is the only way to put a Claude opus-tier model on Cursor (`grok-4.7` sits 27.5 under the opus bar). Sonnet-tier agents stay on the shipped Composer / Grok (correct under per-tier targeting, not a shortfall) unless you opt into `claude-sonnet-5-5` or `gpt-6.2-sol`. Every orchestrator uses the session model (set at launch), not the override table.
 
 ---
 

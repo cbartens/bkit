@@ -275,8 +275,8 @@ describe("runStatus — read-only host/provider status", () => {
 
   it("runStatus summarizes codex agent model pins from toml", () => {
     const dir = path.join(cwd, ".codex", "agents");
-    writeTomlAgent("bkit-a.toml", "gpt-6.1-sol");
-    writeTomlAgent("bkit-b.toml", "gpt-6.1-sol");
+    writeTomlAgent("bkit-a.toml", "gpt-6.2-sol");
+    writeTomlAgent("bkit-b.toml", "gpt-6.2-sol");
     writeTomlAgent("bkit-c.toml", "gpt-6.1-mini");
     // Only the `developer_instructions` text names a model here: no pin to count.
     writeTomlAgent("bkit-d.toml", null);
@@ -285,7 +285,7 @@ describe("runStatus — read-only host/provider status", () => {
     runStatus(cwd, "[bkit]");
     const o = out();
     expect(o).toContain(
-      "codex:   INSTALLED  (provider: openai / models: gpt-6.1-sol (2 agents), gpt-6.1-mini (1 agent))",
+      "codex:   INSTALLED  (provider: openai / models: gpt-6.2-sol (2 agents), gpt-6.1-mini (1 agent))",
     );
     expect(o).not.toContain("ignored-model");
     expect(o).not.toContain("md-ignored");
@@ -465,7 +465,7 @@ describe("runDoctor — antigravity host diagnostics", () => {
 
     logSpy.mockClear();
     fs.unlinkSync(path.join(cwd, ".codex", "hooks.json"));
-    fs.writeFileSync(path.join(cwd, ".codex", "config.toml"), 'model = "gpt-6.1-sol"\n', "utf-8");
+    fs.writeFileSync(path.join(cwd, ".codex", "config.toml"), 'model = "gpt-6.2-sol"\n', "utf-8");
     mockWhich({});
     await expect(runDoctor(new Set(), null)).resolves.toBeUndefined();
     const configOnlyOut = out();

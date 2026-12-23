@@ -68,10 +68,28 @@ const HAIKU_PROMPTS = (() => {
 })();
 
 // ---------------------------------------------------------------------------
-// parseModelLookup — 42 rows, no missing names
+// parseModelLookup — one row per shipped agent
 // ---------------------------------------------------------------------------
 
 describe("parseModelLookup", () => {
+  it("pairs all 27 Opus roles with Astra and all 13 Sonnet roles with Sol", () => {
+    const file = path.join(getBkitDocsRoot(), "prompts.md");
+    const claude = parseModelLookupForColumn(file, "Anthropic");
+    const codex = parseModelLookupForColumn(file, "OpenAI");
+    const tiers = new Map([
+      ["claude-opus-5-5", "gpt-6.3-astra"],
+      ["claude-sonnet-5-5", "gpt-6.2-sol"],
+    ]);
+    expect(codex.size).toBe(claude.size);
+    for (const [name, model] of claude) {
+      expect(tiers.has(model), name).toBe(true);
+      expect(codex.get(name), name).toBe(tiers.get(model));
+    }
+    const pins = [...codex.values()];
+    expect(pins.filter((pin) => pin === "gpt-6.3-astra")).toHaveLength(27);
+    expect(pins.filter((pin) => pin === "gpt-6.2-sol")).toHaveLength(13);
+  });
+
   it("parses one row per agent file in .bkit/prompts/", () => {
     const lookup = parseModelLookup(path.join(getBkitDocsRoot(), "prompts.md"));
     const agentFiles = fs.readdirSync(getPromptsRoot()).filter((f) => f.endsWith(".md"));
@@ -231,27 +249,27 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
   // Tier anchors: ideate-1 = opus, ideate-2 = sonnet, HAIKU_FIXTURE = haiku,
   // build-challenge-2 / debug-failure-diagnose = key gates (the strongest model the cap carries).
   // OpenRouter opus+sonnet collapse onto V4.1 Flash; haiku stays on the cheapest sufficient pin.
-  it("openrouter: v4.1-flash-1214 opus+sonnet, glm-5.3-flash haiku, gpt-6.1-sol key gates", () => {
+  it("openrouter: v4.1-flash-1214 opus+sonnet, glm-5.3-flash haiku, gpt-6.2-sol key gates", () => {
     const lookup = buildOpencodeModelLookup(HAIKU_PROMPTS, "openrouter");
     expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek/deepseek-v4.1-flash-1214");
     expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek/deepseek-v4.1-flash-1214");
     expect(lookup.get(HAIKU_FIXTURE)).toBe("z-ai/glm-5.3-flash");
-    expect(lookup.get("bkit-build-challenge-2")).toBe("openai/gpt-6.1-sol");
-    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("openai/gpt-6.1-sol");
+    expect(lookup.get("bkit-build-challenge-2")).toBe("openai/gpt-6.2-sol");
+    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("openai/gpt-6.2-sol");
     // The gateway prefix belongs to the renderer, not the table.
     expect(formatModelPin("opencode", "openrouter", lookup.get(HAIKU_FIXTURE)!)).toBe(
       "openrouter/z-ai/glm-5.3-flash",
     );
   });
 
-  // Key gates run gpt-6.1-sol; kimi-k3 and the frozen slugs stay off the column.
-  it("openrouter: key gates are gpt-6.1-sol; kimi-k3 and frozen v4-pro slugs stay off the column", () => {
+  // Key gates run gpt-6.2-sol; kimi-k3 and the frozen slugs stay off the column.
+  it("openrouter: key gates are gpt-6.2-sol; kimi-k3 and frozen v4-pro slugs stay off the column", () => {
     const lookup = buildOpencodeModelLookup(HAIKU_PROMPTS, "openrouter");
     const pins = [...lookup.values()];
     expect(pins).not.toContain("deepseek/deepseek-v4-pro");
     expect(pins).not.toContain("deepseek/deepseek-v4-pro-0813");
     expect(pins).not.toContain("moonshotai/kimi-k3");
-    expect(pins.filter((m) => m === "openai/gpt-6.1-sol")).toHaveLength(4);
+    expect(pins.filter((m) => m === "openai/gpt-6.2-sol")).toHaveLength(4);
     expect(pins.some((m) => m === "deepseek/deepseek-v4.1-flash-1214")).toBe(true);
     expect(pins.some((m) => m === "z-ai/glm-5.3-flash")).toBe(true);
   });
@@ -313,7 +331,7 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash"); // opus
     expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash"); // sonnet
     expect(lookup.get(HAIKU_FIXTURE)).toBe("glm-5.3-flash"); // haiku
-    expect(lookup.get("bkit-build-challenge-2")).toBe("gpt-6.1-sol"); // key gates
+    expect(lookup.get("bkit-build-challenge-2")).toBe("gpt-6.2-sol"); // key gates
   });
 
   it("opencode-go: curated OpenCode Go column (deepseek-v4.1-flash / gemini-4-argon)", () => {
@@ -328,7 +346,7 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash"); // opus
     expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash"); // sonnet
     expect(lookup.get(HAIKU_FIXTURE)).toBe("deepseek-v4.1-flash"); // haiku
-    expect(lookup.get("bkit-build-challenge-2")).toBe("gemini-4-argon"); // key gates — Go serves no gpt-6.1-sol
+    expect(lookup.get("bkit-build-challenge-2")).toBe("gemini-4-argon"); // key gates — Go serves no gpt-6.2-sol
   });
 });
 
@@ -570,7 +588,7 @@ describe("configuredModel — the installed agent file's model and effort", () =
         "# <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->",
         `name = "${AGENT}"`,
         'description = "Writes planned tests."',
-        'model = "gpt-6.1-sol"',
+        'model = "gpt-6.2-sol"',
         'model_reasoning_effort = "medium"',
         'developer_instructions = """',
         'model = "not-this-one"',
@@ -581,7 +599,7 @@ describe("configuredModel — the installed agent file's model and effort", () =
       // An `effort` key is not OpenCode's effort field, and `effort` is not Codex's.
       [".opencode/agents/bkit-build-plan-verify.md"]: `---\nmode: subagent\nname: bkit-build-plan-verify\nmodel: opencode/kimi-k3\neffort: high\n---\n`,
       [".codex/agents/bkit-build-plan-verify.toml"]:
-        'name = "bkit-build-plan-verify"\nmodel = "gpt-6.1-sol"\neffort = "high"\n',
+        'name = "bkit-build-plan-verify"\nmodel = "gpt-6.2-sol"\neffort = "high"\n',
     });
     try {
       noExit(() => {
@@ -590,7 +608,7 @@ describe("configuredModel — the installed agent file's model and effort", () =
           effort: "max",
         });
         expect(configuredModel(root, "codex", AGENT)).toEqual({
-          model: "gpt-6.1-sol",
+          model: "gpt-6.2-sol",
           effort: "medium",
         });
         expect(configuredModel(root, "opencode", "bkit-build-plan-verify")).toEqual({
@@ -598,7 +616,7 @@ describe("configuredModel — the installed agent file's model and effort", () =
           effort: null,
         });
         expect(configuredModel(root, "codex", "bkit-build-plan-verify")).toEqual({
-          model: "gpt-6.1-sol",
+          model: "gpt-6.2-sol",
           effort: null,
         });
       });

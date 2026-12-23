@@ -1,6 +1,6 @@
 name = "utility-new-release"
 description = "Senior release engineer promoting a bkit version dev → main and publishing its npm tag."
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 developer_instructions = """
 **Role:** Senior release engineer promoting a bkit version dev → main and publishing its npm tag.

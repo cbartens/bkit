@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-ship-deferred-sweep
 description: Senior reviewer gating ships on intended-vs-actual completeness and resurfacing declared deferred work.
-model: openrouter/openai/gpt-6.1-sol
+model: openrouter/openai/gpt-6.2-sol
 variant: xhigh
 tools:
   read: true

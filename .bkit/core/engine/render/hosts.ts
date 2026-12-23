@@ -108,7 +108,7 @@ const OPENCODE_VARIANT_LEVELS: Record<
     "gemini-4-carbon": ["low", "medium", "high"],
     "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
     "gemini-4-neon": ["low", "medium", "high", "xhigh"],
-    "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
     "mimo-v2.6-pro": [],
     "kimi-k3": ["none", "low", "high", "max"],
   },
@@ -120,7 +120,7 @@ const OPENCODE_VARIANT_LEVELS: Record<
     "gemini-4-carbon": ["low", "medium", "high"],
     "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
     "gemini-4-neon": ["low", "medium", "high", "xhigh"],
-    "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
     "kimi-k3": ["low", "high", "max"],
   },
   "opencode-go": {
@@ -145,9 +145,10 @@ const OPENCODE_AT_BAR_MODELS = [
   "claude-fable-5.1",
   "gemini-4-neon",
   "gpt-6-astra",
+  "gpt-6.3-astra",
   "claude-opus-5.5",
   "gemini-4-carbon",
-  "gpt-6.1-sol",
+  "gpt-6.2-sol",
   "claude-sonnet-5.5",
 ];
 

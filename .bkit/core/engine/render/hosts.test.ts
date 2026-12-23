@@ -31,7 +31,7 @@ import { stampManagedVersion } from "../install/version-file";
 import { getBkitDocsRoot } from "../shared/package-roots";
 
 const effortMap = parseEffortMap(path.join(getBkitDocsRoot(), "prompts.md"));
-const lookup = new Map([["a", "gpt-6-astra"]]);
+const lookup = new Map([["a", "gpt-6.3-astra"]]);
 const md = (fm: string, body = "Body.") => `---\n${fm}\n---\n${body}\n`;
 
 /** Minimal TOML reader for the flat key/value + one multi-line string this renderer emits. */
@@ -53,7 +53,7 @@ describe("applyCodexAgent", () => {
     );
     expect(t.name).toBe("a");
     expect(t.description).toBe("d");
-    expect(t.model).toBe("gpt-6-astra");
+    expect(t.model).toBe("gpt-6.3-astra");
     expect(t.developer_instructions).toBe("Body.");
   });
 
@@ -75,7 +75,7 @@ describe("applyCodexAgent", () => {
   });
 
   it("model pin is bare — Codex names its gateway in [model_providers], not the pin", () => {
-    expect(formatModelPin("codex", "openai", "gpt-6-astra")).toBe("gpt-6-astra");
+    expect(formatModelPin("codex", "openai", "gpt-6.3-astra")).toBe("gpt-6.3-astra");
   });
 
   it("survives a body containing a triple-quote run without truncating", () => {
@@ -1327,8 +1327,8 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
 
   it("keeps the agent's own effort on a model at or above the sonnet bar", () => {
     for (const [provider, model] of [
-      ["openrouter", "openai/gpt-6.1-sol"],
-      ["opencode-zen", "gpt-6.1-sol"],
+      ["openrouter", "openai/gpt-6.2-sol"],
+      ["opencode-zen", "gpt-6.2-sol"],
     ]) {
       const lookup = new Map([["judge", model]]);
       expect(applyOpencodeAgent(agentAt("high"), lookup, effortMap, provider)).toContain(

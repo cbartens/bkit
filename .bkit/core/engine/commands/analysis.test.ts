@@ -567,7 +567,7 @@ describe("computeRunFigures — hosts", () => {
       {
         role: "subagent",
         host: "codex",
-        model: "gpt-6.1-sol",
+        model: "gpt-6.2-sol",
         effort: "medium",
         agent: "bkit-build-plan-tests",
         source: "read",
@@ -583,7 +583,7 @@ describe("computeRunFigures — hosts", () => {
       {
         role: "subagent",
         host: "codex",
-        model: "gpt-6.1-sol",
+        model: "gpt-6.2-sol",
         effort: "low",
         agent: "bkit-build-plan-verify",
         source: "configured",

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-plan-verify
 description: Senior verifier checking that plan deliverables actually exist in the codebase.
-model: openrouter/openai/gpt-6.1-sol
+model: openrouter/openai/gpt-6.2-sol
 variant: high
 tools:
   read: true

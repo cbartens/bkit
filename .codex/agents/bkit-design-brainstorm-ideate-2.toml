@@ -1,7 +1,7 @@
 # <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 name = "bkit-design-brainstorm-ideate-2"
 description = "Senior architect proposing 2-3 long-term design approaches with explicit trade-offs."
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 **Role:** Senior architect proposing 2-3 long-term design approaches with explicit trade-offs.

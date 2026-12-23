@@ -46,7 +46,7 @@ One prompt text runs on every model bkit pins. `bkit install` renders the same s
 | Tier | Host | Models |
 | --- | --- | --- |
 | 1 | Claude | Anthropic Claude Opus 5.5 and Claude Sonnet 5.5 |
-| 1 | Codex | OpenAI GPT-6.3 Astra, GPT-6 Astra and GPT-6.1 Sol |
+| 1 | Codex | OpenAI GPT-6.3 Astra and GPT-6.2 Sol |
 | 1 | Antigravity | Google Gemini 4 Neon and Gemini 4 Carbon |
 | 2 | Cursor | Cursor Composer 2.5 and xAI Grok 4.5 |
 | 2 | OpenCode, Ollama | DeepSeek V4.1 Flash, with a tier-1 model on the key gates |

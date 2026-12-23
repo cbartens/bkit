@@ -1,7 +1,7 @@
 # <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 name = "bkit-build-plan-verify"
 description = "Senior verifier checking that plan deliverables actually exist in the codebase."
-model = "gpt-6-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 developer_instructions = """
 **Role:** Senior verifier checking that plan deliverables actually exist in the codebase.

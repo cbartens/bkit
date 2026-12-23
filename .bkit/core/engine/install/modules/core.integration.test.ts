@@ -2194,8 +2194,8 @@ describe("migrateJiraKeyName (via runBkitDocs)", () => {
 
 describe("migrateModelOverrideAgentNames (via runBkitDocs)", () => {
   const PROMPTS = path.join(".bkit", "prompts.md");
-  const OLD_ROW = "| `bkit-build-plan-execute` | openrouter | openai/gpt-6.1-sol |";
-  const NEW_ROW = "| `bkit-build-plan-tasks` | openrouter | openai/gpt-6.1-sol |";
+  const OLD_ROW = "| `bkit-build-plan-execute` | openrouter | openai/gpt-6.2-sol |";
+  const NEW_ROW = "| `bkit-build-plan-tasks` | openrouter | openai/gpt-6.2-sol |";
   const run = (dryRun = false): { ctx: ModuleContext; logs: string[] } => {
     const logs: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => {
@@ -2243,10 +2243,10 @@ describe("migrateModelOverrideAgentNames (via runBkitDocs)", () => {
   });
 
   it("leaves the old row alone when a row already names the new agent", () => {
-    seed(NEW_ROW.replace("openai/gpt-6.1-sol", "x/new"), OLD_ROW);
+    seed(NEW_ROW.replace("openai/gpt-6.2-sol", "x/new"), OLD_ROW);
     run();
     expect(consumerRegion()).toContain(OLD_ROW);
-    expect(consumerRegion()).toContain(NEW_ROW.replace("openai/gpt-6.1-sol", "x/new"));
+    expect(consumerRegion()).toContain(NEW_ROW.replace("openai/gpt-6.2-sol", "x/new"));
   });
 
   it("never touches a row inside the managed block, and does nothing without a Model Overrides section", () => {

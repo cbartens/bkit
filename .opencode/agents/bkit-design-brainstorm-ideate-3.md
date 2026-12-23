@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-design-brainstorm-ideate-3
 description: Senior architect proposing 2-3 risk-tested design approaches with explicit trade-offs.
-model: openrouter/openai/gpt-6.1-sol
+model: openrouter/openai/gpt-6.2-sol
 variant: high
 tools:
   read: true
