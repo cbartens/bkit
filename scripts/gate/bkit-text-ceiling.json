@@ -1,7 +1,7 @@
 {
   "rules": {
-    "ceiling": 5591,
-    "reason": "count rules.md (.bkit/core/.agents/rules.md) under the word ceiling"
+    "ceiling": 5751,
+    "reason": "add Manager Rules and move the worker rules (1304)"
   },
   "prompts": {
     "ceiling": 86042,
