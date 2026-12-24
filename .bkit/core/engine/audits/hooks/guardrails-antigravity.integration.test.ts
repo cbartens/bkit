@@ -136,6 +136,68 @@ describe("antigravity guardrails.cjs — Antigravity contract", () => {
     }
   });
 
+  it("the owner answer prints force_ask on every call", () => {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "owner-")));
+    const state = fs.mkdtempSync(path.join(GENERATED, "owner-state-"));
+    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: state, TMP: state, TEMP: state };
+    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+    expect(spawnSync("git", ["init", "-q"], { cwd: repo, env }).status).toBe(0);
+    const bkit = path.join(repo, "node_modules", ".bin", "bkit");
+    fs.mkdirSync(path.dirname(bkit), { recursive: true });
+    fs.writeFileSync(bkit, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const answer = `"${bkit}" decisions apply --by=owner --file=d.md --answer=Q1=A`;
+    const conversationId = newConversation();
+    const call = (command: string) => {
+      const res = spawnSync("node", [HOOK], {
+        cwd: repo,
+        env,
+        input: JSON.stringify({
+          conversationId,
+          toolCall: { name: "run_command", args: { CommandLine: command, Cwd: repo } },
+          workspacePaths: [repo],
+        }),
+        encoding: "utf-8",
+      });
+      expect(res.status).toBe(0);
+      return JSON.parse(res.stdout.trim()) as { decision?: string; reason?: string };
+    };
+    const active = path.join(repo, ".git", "bkit-outbox", "manage", "1-parent", "active");
+    const startRun = () => {
+      fs.mkdirSync(path.dirname(active), { recursive: true });
+      fs.writeFileSync(active, "{}");
+    };
+    for (const { mode, enter } of [
+      { mode: "chat", enter: () => {} },
+      { mode: "managed", enter: startRun },
+    ]) {
+      enter();
+      for (const attempt of [1, 2, 3]) {
+        const out = call(answer);
+        expect({ mode, attempt, ...out }).toEqual({
+          mode,
+          attempt,
+          decision: "force_ask",
+          reason: expect.stringContaining("records an answer as the owner"),
+        });
+        expect(out.reason).toContain(answer);
+        expect(out.reason).not.toContain("held once");
+      }
+      // nothing is held for a retry
+      expect(fs.readdirSync(state)).toEqual([]);
+      // a quoted owner answer and the manager's own answer run without a prompt
+      for (const command of [
+        `echo '${answer}'`,
+        `"${bkit}" decisions apply --by=manager --file=d.md --answer=Q1=A`,
+      ]) {
+        expect({ mode, command, out: call(command) }).toEqual({
+          mode,
+          command,
+          out: { decision: "allow" },
+        });
+      }
+    }
+  });
+
   it("refuses a recoverable git command once; the identical retry passes", () => {
     const conversation = newConversation();
     const first = run("git reset HEAD~1", conversation);

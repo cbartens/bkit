@@ -96,8 +96,9 @@ function decideRead(filePath, p) {
 
 /**
  * Entry point — pure. Takes the parsed hook payload, returns Antigravity's
- * `{ decision: "allow"|"deny", reason? }`, or `null` when bkit has no opinion
- * (the caller decides what a no-opinion result means).
+ * `{ decision: "allow"|"deny"|"force_ask", reason? }`, or `null` when bkit has no opinion
+ * (the caller decides what a no-opinion result means). The ask tier (the owner answer) is
+ * `force_ask` on every call, which Antigravity puts to the person also when it auto-approves.
  */
 function bkitGuardrails(payload) {
   const p = fromAntigravityPayload(payload);
@@ -114,7 +115,7 @@ function bkitGuardrails(payload) {
   const ctx = withGuardContext(hookContext(p));
   const tier = classifyShell(cmd, "antigravity", ctx);
   if (!tier) return null;
-  const hold = tier.tier !== "deny";
+  const hold = tier.tier !== "deny" && tier.tier !== "ask";
   const advice = composeAdvice(tier, "antigravity", ADVICE_BUDGETS.antigravity, {
     command: cmd,
     ctx,
@@ -123,7 +124,7 @@ function bkitGuardrails(payload) {
     // The retry text the hold-once delivery appends counts against the budget.
     reserve: hold ? adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.antigravity.unit) : 0,
   });
-  if (!hold) return { decision: "deny", reason: advice.text };
+  if (!hold) return { decision: tier.tier === "ask" ? "force_ask" : "deny", reason: advice.text };
   const signature = agCallSignature(tool, input);
   if (tier.tier === "refuse-once") {
     const held = holdOrRetry(

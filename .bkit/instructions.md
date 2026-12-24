@@ -10102,12 +10102,12 @@ Prefer direnv or documented non-secret examples.
 ### guardrails-decisions-owner
 
 - hook: Guardrails
-- fires: `bkit decisions apply --by=owner` in a bkit-manage run on Cursor, Codex, OpenCode or Antigravity, as the fix text of a deny
-- hosts: All five
+- fires: `bkit decisions apply --by=owner` in a bkit-manage run, as the fix text of a deny: always on Cursor, on Codex when the approvals reviewer is not `user`, bkit's prompt rule is not installed or the command is not plain, and on OpenCode when bkit's policy rows are missing, another config can override them or an environment variable turns the project config off, or the command's spacing does not match them
+- hosts: Codex, Cursor and OpenCode
 - source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
 
 ```text
-NEVER apply a decision as the owner from a bkit-manage run. Ask the owner to run it.
+NEVER apply a decision as the owner from a bkit-manage run where the host may not ask a person first. ${gap} Or ask the owner to run this in a terminal: cd ${shellWord(st.baseCwd)} && ${text}
 ```
 
 ### guardrails-lost-work

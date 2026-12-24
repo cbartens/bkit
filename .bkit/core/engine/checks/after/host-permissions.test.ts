@@ -6,7 +6,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildClaudeShellPermissions } from "../../install/shell-permissions";
+import {
+  buildClaudeShellPermissions,
+  buildGrokAskRows,
+  writeGrokAskArtifact,
+} from "../../install/shell-permissions";
 import { detectHostPermissionAsks, detectUserHostSettings } from "./host-permissions";
 
 const USER_ENV = [
@@ -158,6 +162,51 @@ describe("host-permissions", () => {
     expect(policy?.detect).toContain(process.env["BKIT_CODEX_USER_CONFIG"]);
     expect(policy?.action.trim().length).toBeGreaterThan(0);
     expect(policy?.action).toContain("approval_policy");
+  });
+
+  it("detectHostPermissionAsks › names the Grok ask rows the Cursor module's project lacks", () => {
+    expect(detectHostPermissionAsks(tmpDir)).toEqual([]);
+    fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
+    const [missing] = detectHostPermissionAsks(tmpDir);
+    expect(missing).toMatchObject({ id: "grok-owner-ask-missing", severity: "advisory" });
+    for (const row of buildGrokAskRows()) expect(missing?.detect).toContain(row);
+    expect(missing?.action).toContain("bkit upgrade");
+    expect(fs.existsSync(path.join(tmpDir, ".grok"))).toBe(false);
+
+    const file = path.join(tmpDir, ".grok", "config.toml");
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, 'permission = "x"\n');
+    const [refused] = detectHostPermissionAsks(tmpDir);
+    expect(refused?.action).toContain("by hand");
+    for (const row of buildGrokAskRows()) expect(refused?.action).toContain(row);
+
+    // the owner added the rows to a file bkit cannot read: the finding stays, and stays true
+    const added = buildGrokAskRows().map((row) => `'${row}'`);
+    fs.writeFileSync(file, `[[permission]]\nask = [${added.join(", ")}]\n`);
+    const [byHand] = detectHostPermissionAsks(tmpDir);
+    expect(byHand?.detect).toContain("cannot tell");
+    expect(byHand?.detect).not.toContain("lacks");
+    expect(byHand?.action).toContain("Check by hand");
+    for (const row of added) expect(byHand?.action).toContain(row);
+
+    fs.rmSync(file);
+    writeGrokAskArtifact(tmpDir, false);
+    expect(detectHostPermissionAsks(tmpDir)).toEqual([]);
+  });
+
+  it("detectHostPermissionAsks › names a Grok ask row that only a comment or another list holds", () => {
+    fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
+    const file = path.join(tmpDir, ".grok", "config.toml");
+    fs.mkdirSync(path.dirname(file));
+    const [comment, allowed, other, held] = buildGrokAskRows().map((row) => `'${row}'`);
+    fs.writeFileSync(
+      file,
+      `# ${comment}\n[permission]\nallow = [${allowed}]\nask = [\n  # ${comment}\n  ${held},\n]\n[mine]\nask = [${other}]\n`,
+    );
+    const [finding] = detectHostPermissionAsks(tmpDir);
+    for (const row of [comment, allowed, other]) expect(finding?.detect).toContain(row);
+    expect(finding?.detect).not.toContain(held);
+    expect(finding?.action).toContain("bkit upgrade");
   });
 
   it("detectUserHostSettings › user-level findings are advisories, never blockers", () => {

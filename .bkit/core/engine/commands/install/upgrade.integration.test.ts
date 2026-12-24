@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runUpgrade, updateCanonicalHashesAfterUpgrade, type UpgradeCandidate } from "./upgrade";
 import { listFilesRecursive, remapTemplateDest } from "../../install/template-copies";
 import { listStampedFiles } from "../../install/modules/index";
-import { buildClaudeShellPermissions } from "../../install/shell-permissions";
+import { buildClaudeShellPermissions, buildGrokAskRows } from "../../install/shell-permissions";
 import { readInstallingVersion } from "../../shared/package-json";
 import { getSharedRoot, getTemplatesRoot } from "../../shared/package-roots";
 import { RETIRED_SETTINGS_ENTRIES } from "../../install/write";
@@ -1372,6 +1372,36 @@ describe("#281 Task 3 — upgrade re-renders all installed provider blocks", () 
       timeout: 90_000,
     });
   }
+
+  it("check reports a missing OpenCode owner-answer policy and upgrade puts bkit's rows after the consumer's", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    expect(runCli(["install", "--opencode=openrouter", "--tracker=github"]).status).toBe(0);
+    const file = path.join(tmpDir, ".opencode", "opencode.json");
+    const read = () =>
+      JSON.parse(fs.readFileSync(file, "utf-8")) as { policies: Record<string, string>[] };
+    const installed = read();
+    expect(installed.policies).toHaveLength(2);
+    expect(runCli(["check"]).status).toBe(0);
+
+    const mine = { action: "experimental.tool.auto", resource: "shell:*", effect: "allow" };
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...installed, policies: [installed.policies[0], mine] }, null, 2) + "\n",
+    );
+    const drifted = runCli(["check"]);
+    expect(drifted.status).toBe(1);
+    expect(combinedOutput(drifted)).toContain(".opencode/opencode.json");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(read().policies).toEqual([mine, ...installed.policies]);
+    expect(runCli(["check"]).status).toBe(0);
+  });
 
   it("upgrade reconverges ALL provider blocks — openrouter (active) + ollama (secondary)", () => {
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
@@ -3960,6 +3990,56 @@ describe("#1143 — upgrade leaves a consumer's local ask rows in place", () => 
     };
     expect(pkg.bkit?.["guard"]).toBeUndefined();
     expect(combinedOutput(upgrade)).not.toContain("bkit.guard");
+  });
+});
+
+describe("upgrade refreshes bkit's ask rows in .grok/config.toml", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  it("upgrade replaces a stale Grok row, keeps the consumer's rows and names the rows of a file it cannot merge", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--cursor", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    const rows = buildGrokAskRows();
+    const lines = (list: string[]) => list.map((row) => `  '${row}',\n`).join("");
+    const file = path.join(tmpDir, ".grok", "config.toml");
+    const stale = String(rows[0]).replace("*)", " --file *)");
+    fs.writeFileSync(
+      file,
+      `[permission]\nask = [\n  "Bash(rm *)", # mine\n${lines([stale, ...rows.slice(1)])}]\n`,
+    );
+
+    const dry = runCli(["upgrade", "--dry-run"]);
+    expect(combinedOutput(dry)).toContain(".grok/config.toml");
+    expect(fs.readFileSync(file, "utf-8")).toContain(" --file *)");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(fs.readFileSync(file, "utf-8")).toBe(
+      `[permission]\nask = [\n  "Bash(rm *)", # mine\n${lines([...rows.slice(1), ...rows.slice(0, 1)])}]\n`,
+    );
+    const check = runCli(["check"]);
+    expect(check.status, combinedOutput(check)).toBe(0);
+
+    const unmergeable = "[[permission]]\nx = 1\n";
+    fs.writeFileSync(file, unmergeable);
+    const refused = runCli(["upgrade", "--auto-apply"]);
+    expect(refused.status, combinedOutput(refused)).toBe(0);
+    for (const row of rows) expect(combinedOutput(refused)).toContain(`'${row}'`);
+    expect(fs.readFileSync(file, "utf-8")).toBe(unmergeable);
   });
 });
 

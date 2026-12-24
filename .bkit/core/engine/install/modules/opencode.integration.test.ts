@@ -1392,6 +1392,90 @@ describe("reconcileOpencodeJson — retired entries reporting", () => {
   });
 });
 
+describe("opencode.json — owner-answer policies", () => {
+  const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
+  const auto = (resource: string, effect = "deny") => ({
+    action: "experimental.tool.auto",
+    resource,
+    effect,
+  });
+  const ROWS = [
+    auto('shell:"/*/bkit" decisions apply --by=owner*'),
+    auto('shell:cd * && "/*/bkit" decisions apply --by=owner*'),
+  ];
+  const MINE = [
+    { action: "provider.use", resource: "*", effect: "allow" },
+    auto("shell:*", "allow"),
+    auto("shell:git push*"),
+  ];
+  const file = () => path.join(tmpDir, ".opencode", "opencode.json");
+  const policies = () =>
+    (JSON.parse(fs.readFileSync(file(), "utf-8")) as { policies?: unknown }).policies;
+  function reconcile(provider = "openrouter", dryRun = false): number {
+    const ws = makeWriteSet();
+    reconcileOpencodeJson(renderOpencodeJson(TEMPLATE, "none", provider), file(), dryRun, ws);
+    return ws.writes.length;
+  }
+  function seed(held: unknown): void {
+    const doc = JSON.parse(renderOpencodeJson(TEMPLATE, "none", "openrouter")) as object;
+    fs.mkdirSync(path.dirname(file()), { recursive: true });
+    fs.writeFileSync(file(), JSON.stringify({ ...doc, policies: held }, null, 2) + "\n");
+  }
+
+  it("writes the owner-answer policy and keeps consumer policies", () => {
+    for (const provider of ["openrouter", "opencode-zen", "ollama"]) {
+      fs.rmSync(file(), { force: true });
+      expect(reconcile(provider), provider).toBe(1);
+      expect(policies(), provider).toEqual(ROWS);
+      expect(reconcile(provider), provider).toBe(0);
+    }
+    // the consumer's rows keep their order, and bkit's come last
+    seed(MINE);
+    expect(reconcile()).toBe(1);
+    expect(policies()).toEqual([...MINE, ...ROWS]);
+    expect(reconcile()).toBe(0);
+    // a row the consumer adds after bkit's moves before them, which a dry run (`bkit check`) reports
+    const late = auto("shell:ls *", "allow");
+    seed([...MINE, ...ROWS, late]);
+    expect(reconcile("openrouter", true)).toBe(1);
+    expect(policies()).toEqual([...MINE, ...ROWS, late]);
+    reconcile();
+    expect(policies()).toEqual([...MINE, late, ...ROWS]);
+    // a missing row is drift too
+    seed([ROWS[0]]);
+    expect(reconcile("openrouter", true)).toBe(1);
+  });
+
+  it("replaces a stale bkit policy and keeps a consumer row for the same command", () => {
+    const stale = auto('shell:"/*/bkit" decisions apply --by owner *');
+    const allow = auto('shell:"/*/bkit" decisions apply --by=owner*', "allow");
+    const manager = auto('shell:"/*/bkit" decisions apply --by=manager*');
+    seed([stale, allow, manager, ROWS[1]]);
+    expect(reconcile()).toBe(1);
+    expect(policies()).toEqual([allow, manager, ...ROWS]);
+  });
+
+  it("uninstall removes only bkit's policy rows", async () => {
+    const uninstall = () =>
+      runUninstall(["opencode"], {
+        cwd: tmpDir,
+        dryRun: false,
+        force: false,
+        nuke: false,
+        yes: false,
+        logPrefix: "[test]",
+      });
+    seed(MINE);
+    reconcile();
+    await uninstall();
+    expect(JSON.parse(fs.readFileSync(file(), "utf-8"))).toEqual({ policies: MINE });
+    fs.rmSync(file());
+    reconcile();
+    await uninstall();
+    expect(fs.existsSync(file())).toBe(false);
+  });
+});
+
 describe("renderOpencodeJson — fail closed on shell permission or JSON failure", () => {
   const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
 

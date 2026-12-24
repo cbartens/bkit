@@ -14,6 +14,7 @@ import {
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { writeCursorCloudDoc, writeCursorCliPermissionsArtifact } from "../cloud-env.js";
+import { writeGrokAskArtifact } from "../shell-permissions.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import type { ModuleContext } from "./index.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
@@ -179,6 +180,16 @@ export function runCursorModule(ctx: ModuleContext): void {
     const art = writeCursorCliPermissionsArtifact(process.cwd(), dryRun);
     if (art.wrote) {
       ws.writes.push({ path: art.path, action: "write" });
+      console.log(`${logPrefix} ${tag}cursor: ${art.path}`);
+    }
+  }
+
+  // Grok Build's ask rows. The file is the consumer's, so no hash of it is recorded; the
+  // post-install check names the rows when the file cannot be merged into.
+  {
+    const art = writeGrokAskArtifact(process.cwd(), dryRun);
+    if (art.wrote) {
+      ws.writes.push({ path: art.path, action: "write", unhashed: true });
       console.log(`${logPrefix} ${tag}cursor: ${art.path}`);
     }
   }

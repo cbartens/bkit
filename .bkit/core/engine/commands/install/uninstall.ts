@@ -5,6 +5,7 @@
 //      - "json"            : stripTier2JsonScope (strip bkit-owned JSON scope)
 //      - "markered-text"   : stripManagedBlock, remove file if empty remainder
 //      - "byte-equal-text" : delete only if unchanged since bkit wrote it (canonicalHashes)
+//      - "toml-rows"       : remove bkit's ask rows from `.grok/config.toml`
 //   2. package.json: the `bkit` install-state block (full/core uninstall). Scripts and
 //      devDeps are the consumer's — the bkit:gate:* names included — and are left alone.
 //   2b. docs/ (full/core uninstall): the owned `docs/templates/bkit-*.md` deleted. The ten
@@ -35,7 +36,12 @@ import {
   ISSUE_TRACKERS,
 } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
-import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
+import {
+  buildGrokAskRows,
+  GROK_CONFIG_RELPATH,
+  removeGrokAskRows,
+  renderClaudeSettingsJson,
+} from "../../install/shell-permissions.js";
 import { parseJson } from "../../shared/json.js";
 import {
   hashFile,
@@ -116,7 +122,8 @@ export interface FileSummary {
   file: string;
   decision: FileDecision;
   reason: string;
-  format: "json" | "markered-text" | "byte-equal-text";
+  /** The file's manifest format; `toml-rows` is `.grok/config.toml`, where bkit owns only its ask rows. */
+  format: "json" | "markered-text" | "byte-equal-text" | "toml-rows";
 }
 
 export interface UninstallResult {
@@ -582,6 +589,27 @@ export function buildDecisionTable(
     );
   }
 
+  // `.grok/config.toml` is the consumer's file: the Cursor module takes back its own ask rows
+  // only, also under --force and --nuke, and the file goes when those rows were all it held.
+  if (moduleList.includes("cursor") && fs.existsSync(path.join(ctx.cwd, GROK_CONFIG_RELPATH))) {
+    const { outcome, refused } = removeGrokAskRows(ctx.cwd, true);
+    const verdicts = {
+      deleted: { decision: "delete", reason: "held only bkit's ask rows — removed" },
+      stripped: {
+        decision: "strip-block",
+        reason: "remove bkit's ask rows, preserve consumer content",
+      },
+      none: {
+        decision: "preserve",
+        reason:
+          refused === null
+            ? "holds no bkit ask rows — 100% consumer content"
+            : `holds ${refused}, so remove bkit's ask rows by hand: ${buildGrokAskRows().join(", ")}`,
+      },
+    } as const;
+    table.push({ file: GROK_CONFIG_RELPATH, ...verdicts[outcome], format: "toml-rows" });
+  }
+
   return table;
 }
 
@@ -728,7 +756,11 @@ export async function runUninstall(
       case "strip-block": {
         if (!ctx.dryRun) {
           try {
-            if (summary.format === "json") {
+            if (summary.format === "toml-rows") {
+              removeGrokAskRows(ctx.cwd, false);
+              result.stripped.push(summary.file);
+              console.log(`${ctx.logPrefix} strip-rows: ${summary.file}`);
+            } else if (summary.format === "json") {
               // JSON deep-containment: strip bkit-owned scope, preserve consumer keys
               const templatePath = findTemplateSource(summary.file);
               if (templatePath === null || !fs.existsSync(templatePath)) {

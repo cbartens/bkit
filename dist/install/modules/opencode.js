@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, deepMergeJson, ensureDir, isJsonObject, mergeTrackerEntry, RETIRED_SETTINGS_ENTRIES, findRetiredSettingsEntries, pruneRetiredSettingsEntries, reportRetiredSettingsEntries, } from "../write.js";
-import { buildOpencodeShellPermissions } from "../shell-permissions.js";
+import { buildOpencodePolicies, buildOpencodeShellPermissions, } from "../shell-permissions.js";
 import { stampManagedVersion } from "../version-file.js";
 import { applyOpencodeAgent, applyOpencodeCommand } from "../../render/hosts.js";
 import { getBkitDocsRoot, getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
@@ -251,6 +251,7 @@ export function renderOpencodeJson(templatePath, tracker, provider, cwd = proces
             : undefined;
         perm.bash = buildOpencodeShellPermissions(baseBash);
     }
+    parsed.policies = buildOpencodePolicies();
     // Built-in opencode gateways (Zen/Go): opencode resolves the provider from models.dev,
     // so there is no npm driver and no baseURL — emit a minimal block keyed by the
     // opencode-side provider id carrying only the apiKey ({env:BKIT_OPENCODE_API_KEY}).
@@ -294,6 +295,14 @@ function injectOpencodeDerivedAllows(parsed, cwd) {
     for (const server of extractMcpServers(cwd)) {
         permission[`${server}_*`] = "allow";
     }
+}
+/** A bkit owner-answer row in `policies`, current or stale. A row with another effect is the consumer's. */
+function isBkitPolicy(row) {
+    return (isJsonObject(row) &&
+        row.action === "experimental.tool.auto" &&
+        row.effect === "deny" &&
+        typeof row.resource === "string" &&
+        /^shell:(?:cd \* && )?"\/\*\/bkit" decisions apply --by[= ]owner(?![\w-])/.test(row.resource));
 }
 /**
  * Reconcile a consumer's `.opencode/opencode.json` against the freshly-rendered template.
@@ -343,6 +352,11 @@ export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws, opti
                 merged.permission[k] = held;
             }
         }
+    }
+    // The last matching policy wins, so bkit's rows follow every row of the consumer's.
+    if (Array.isArray(existing.policies) && Array.isArray(template.policies)) {
+        const held = existing.policies.filter((row) => !isBkitPolicy(row));
+        merged.policies = [...held, ...template.policies];
     }
     // The tracker `mcp` entry keeps the consumer's extra toolsets (`mergeTrackerEntry`), which
     // the plain merge above would overwrite with the template's list.

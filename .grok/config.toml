@@ -1,0 +1,7 @@
+[permission]
+ask = [
+  'Bash(bkit decisions apply *--by=owner*)',
+  'Bash(bkit decisions apply *--by owner*)',
+  'Bash(npx bkit decisions apply *--by=owner*)',
+  'Bash(npx bkit decisions apply *--by owner*)',
+]

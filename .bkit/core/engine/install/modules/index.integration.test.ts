@@ -30,6 +30,7 @@ import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 import {
   buildCodexRules,
+  buildGrokAskRows,
   evaluateCodexShellVerdict,
   verifyShellPermissionParity,
 } from "../shell-permissions";
@@ -1077,6 +1078,8 @@ describe("permissions-parity", () => {
       toolCall: { name: "run_command", args: { CommandLine: cmd, Cwd: repo } },
       workspacePaths: [repo],
     });
+    // Antigravity's own name for a prompt is `force_ask`
+    const agDecision = (JSON.parse(agOut) as { decision: Verdict | "force_ask" }).decision;
     return {
       claude: claudeFamily(
         run(CLAUDE_GUARDRAILS, {
@@ -1087,7 +1090,7 @@ describe("permissions-parity", () => {
       ),
       codex: claudeFamily(run(CODEX_GUARDRAILS, { ...shell, session_id: `${session}-codex` })),
       cursor: (JSON.parse(cursorOut) as { permission: Verdict }).permission,
-      antigravity: (JSON.parse(agOut) as { decision: Verdict }).decision,
+      antigravity: agDecision === "force_ask" ? "ask" : agDecision,
     };
   }
 
@@ -1095,8 +1098,8 @@ describe("permissions-parity", () => {
     const codexRules = buildCodexRules();
     const { repo, bkit } = ownerAnswerRepo();
     try {
-      // The quoted-path standard form asks on Claude and OpenCode. Codex refuses it because
-      // its standard form is npx bkit; Antigravity leaves it to the host outside a managed run.
+      // The quoted-path standard form asks on every host but Codex, which refuses it because
+      // its standard form is npx bkit.
       for (const cmd of [
         `"${bkit}" decisions apply --by=owner`,
         `"${bkit}" decisions apply --by=owner --file=d.md --answer=Q1=A`,
@@ -1109,7 +1112,7 @@ describe("permissions-parity", () => {
         }).toEqual({ cmd, claude: "ask", opencode: "ask" });
         expect({ cmd, hooks: ownerHookVerdicts(repo, cmd) }).toEqual({
           cmd,
-          hooks: { claude: "ask", cursor: "ask", codex: "deny", antigravity: "allow" },
+          hooks: { claude: "ask", cursor: "ask", codex: "deny", antigravity: "ask" },
         });
         // Codex prompt rules name only npx bkit, so the quoted path gets no rule prompt.
         expect({ cmd, codex: evaluateCodexShellVerdict(codexRules, cmd) }).toEqual({
@@ -2162,6 +2165,72 @@ describe("permissions-parity", () => {
       },
     );
   });
+});
+
+// ---------------------------------------------------------------------------
+// The ask rows Grok Build reads, written with the Cursor module
+// ---------------------------------------------------------------------------
+
+describe("Grok Build ask rows", () => {
+  const GROK = ".grok/config.toml";
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+
+  function runBkit(args: string[]): { out: string; status: number | null } {
+    const res = spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+    return { out: `${res.stdout ?? ""}\n${res.stderr ?? ""}`, status: res.status };
+  }
+
+  it(
+    "bkit check reports a missing Grok owner-answer ask row",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      const file = path.join(tmpDir, GROK);
+      const mine = '# mine\n[permission]\nask = ["Bash(rm *)"] # keep\n';
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, mine);
+
+      const install = runBkit(["install", "--cursor"]);
+      expect(install.status, `install failed:\n${install.out}`).toBe(0);
+      const rows = buildGrokAskRows().map((row) => `'${row}'`);
+      const removed = String(rows.at(-1));
+      const installed = fs.readFileSync(file, "utf-8");
+      expect(installed).toBe(
+        `# mine\n[permission]\nask = ["Bash(rm *)", ${rows.join(", ")}] # keep\n`,
+      );
+      const clean = runBkit(["check"]);
+      expect(clean.status, `check should be clean:\n${clean.out}`).toBe(0);
+      expect(clean.out).not.toContain(GROK);
+
+      // a removed row is drift, and the finding names that row only
+      fs.writeFileSync(file, installed.replace(`, ${removed}`, ""));
+      const drifted = runBkit(["check"]);
+      expect(drifted.status).toBe(1);
+      expect(drifted.out).toContain(GROK);
+      expect(drifted.out).toContain(removed);
+      for (const row of rows.slice(0, -1)) expect(drifted.out).not.toContain(row);
+      expect(fs.readFileSync(file, "utf-8")).not.toContain(removed);
+
+      // a file bkit cannot merge into stays as it is, and install and check both name the rows
+      const unmergeable = '[[permission]]\nask = ["Bash(rm *)"]\n';
+      fs.writeFileSync(file, unmergeable);
+      for (const verb of [["install", "--cursor"], ["check"]]) {
+        const refused = runBkit(verb);
+        for (const row of rows) expect(refused.out, verb.join(" ")).toContain(row);
+        expect(fs.readFileSync(file, "utf-8")).toBe(unmergeable);
+      }
+
+      fs.writeFileSync(file, installed);
+      const uninstall = runBkit(["uninstall", "--cursor"]);
+      expect(uninstall.status, `uninstall failed:\n${uninstall.out}`).toBe(0);
+      expect(fs.readFileSync(file, "utf-8")).toBe(mine);
+    },
+    localLimit(180_000),
+  );
 });
 
 // ---------------------------------------------------------------------------

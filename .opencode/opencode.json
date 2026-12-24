@@ -158,5 +158,17 @@
         "apiKey": "{env:BKIT_OPENCODE_API_KEY}"
       }
     }
-  }
+  },
+  "policies": [
+    {
+      "action": "experimental.tool.auto",
+      "resource": "shell:\"/*/bkit\" decisions apply --by=owner*",
+      "effect": "deny"
+    },
+    {
+      "action": "experimental.tool.auto",
+      "resource": "shell:cd * && \"/*/bkit\" decisions apply --by=owner*",
+      "effect": "deny"
+    }
+  ]
 }

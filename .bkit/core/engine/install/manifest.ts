@@ -401,6 +401,9 @@ const CURSOR_MANIFEST: ManifestEntry[] = [
   },
   // Cursor CLI / cloud-agent MCP allows — `writeCursorCliPermissionsArtifact`
   // (install/cloud-env.ts) renders it from the consumer's `mcp-servers` block; same contract.
+  // `.grok/config.toml`, the other file this module writes, is not listed: the consumer owns it,
+  // and bkit merges and removes only its own ask rows (`writeGrokAskArtifact`,
+  // `removeGrokAskRows` in install/shell-permissions.ts), so no format or stamp check fits it.
   { path: ".cursor/cli.json", format: "byte-equal-text", module: "cursor", generated: true },
   { path: ".cursor/rules/bkit-rules.mdc", format: "markered-text", module: "cursor" },
   // Same per-entry ownership as `.mcp.json` (reconcileMcpJson).

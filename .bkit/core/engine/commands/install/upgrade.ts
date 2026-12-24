@@ -72,7 +72,11 @@ import {
   writeCursorCliPermissionsArtifact,
   resolveClaudeDerivedAllows,
 } from "../../install/cloud-env.js";
-import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
+import {
+  grokAskByHand,
+  writeCodexRulesArtifact,
+  writeGrokAskArtifact,
+} from "../../install/shell-permissions.js";
 import {
   formatTrackerAdoptionOffer,
   syncTemplateCopies,
@@ -1008,6 +1012,14 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         artifactWrites.push(art.path);
         console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);
       }
+      // The consumer owns this file, so its hash is not recorded.
+      const grok = writeGrokAskArtifact(cwd, upgradeFlags.dryRun);
+      if (grok.wrote) {
+        console.log(
+          `${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${grok.path}`,
+        );
+      }
+      if (grok.refused !== null) console.warn(`${LOG_PREFIX} upgrade: ${grokAskByHand(grok)}`);
     }
     if (renderModules.has("codex")) {
       const art = writeCodexRulesArtifact(cwd, upgradeFlags.dryRun);

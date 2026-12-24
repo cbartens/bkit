@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as vm from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -16,6 +17,15 @@ interface ShellPermissionsModule {
   buildCursorShellDeny: () => string[];
   evaluateCursorShellVerdict: (deny: readonly string[], cmd: string) => "deny" | "allow";
   renderClaudeSettingsJson: (raw?: string) => string;
+  buildGrokAskRows: () => string[];
+  writeGrokAskArtifact: (
+    cwd: string,
+    dryRun: boolean,
+  ) => { path: string; wrote: boolean; missing: string[]; refused: string | null };
+  removeGrokAskRows: (
+    cwd: string,
+    dryRun: boolean,
+  ) => { outcome: "none" | "stripped" | "deleted"; refused: string | null };
   verifyShellPermissionParity: (opts?: {
     /** Extra entries per host: Claude `Bash(...)`, OpenCode glob, Codex `prefix_rule(...)` text, Cursor `Shell(...)`. */
     extra?: Partial<Record<ParityHost, string[]>>;
@@ -1400,6 +1410,263 @@ it("the owner-answer ask rows name only the standard form on Claude and on OpenC
   expect(opencodeGlobs.some((glob) => glob.startsWith("cd * && "))).toBe(true);
   expectOnlyStandardAsks("claude", (cmd) => evaluateClaudeBash(claude, cmd));
   expectOnlyStandardAsks("opencode", (cmd) => evaluateOpencodeBash(opencodeBash, cmd));
+});
+
+const GROK_ROWS = [
+  "'Bash(bkit decisions apply *--by=owner*)'",
+  "'Bash(bkit decisions apply *--by owner*)'",
+  "'Bash(npx bkit decisions apply *--by=owner*)'",
+  "'Bash(npx bkit decisions apply *--by owner*)'",
+];
+const GROK_INLINE = GROK_ROWS.join(", ");
+/** `rows` as the lines of a multi-line TOML list, each after `indent` and with a comma. */
+const grokLines = (indent = "  ", rows: readonly string[] = GROK_ROWS): string =>
+  rows.map((row) => `${indent}${row},\n`).join("");
+/** The multi-line `ask` list bkit writes, under `key`. */
+const grokAsk = (key = "ask"): string => `${key} = [\n${grokLines()}]\n`;
+
+/** Consumer `.grok/config.toml` texts and what install turns each into; uninstall turns each back. */
+const GROK_MERGES: Record<string, [before: string, after: string]> = {
+  "no [permission] table": [
+    '# mine ]\nmodel = "x" # [permission]\n',
+    `# mine ]\nmodel = "x" # [permission]\n\n[permission]\n${grokAsk()}`,
+  ],
+  "an ask list in another table": [
+    '[other]\nask = ["Bash(x)"]\n',
+    `[other]\nask = ["Bash(x)"]\n\n[permission]\n${grokAsk()}`,
+  ],
+  "a table without ask": [
+    '[permission] # keep\nallow = ["Bash(git *)"]\n\n[ui]\nx = 1\n',
+    `[permission] # keep\n${grokAsk()}allow = ["Bash(git *)"]\n\n[ui]\nx = 1\n`,
+  ],
+  "a quoted, spaced table name and sub-tables": [
+    '[ "permission" ]\nmode = "ask"\n[[permission.rules]]\naction = "deny"\n[permission.x]\nask = 1\n',
+    `[ "permission" ]\n${grokAsk()}mode = "ask"\n[[permission.rules]]\naction = "deny"\n[permission.x]\nask = 1\n`,
+  ],
+  "a single-line ask list": [
+    '[permission]\nask = ["Bash(rm [a]#*)", \'Bash(x ] # "y)\'] # note ]\n',
+    `[permission]\nask = ["Bash(rm [a]#*)", 'Bash(x ] # "y)', ${GROK_INLINE}] # note ]\n`,
+  ],
+  "a single-line list with a trailing comma": [
+    '[permission]\nask = [ "Bash(a)", ]\n',
+    `[permission]\nask = [ "Bash(a)", ${GROK_INLINE}, ]\n`,
+  ],
+  "a multi-line list": [
+    '[permission]\nask = [\n    "Bash(a)", # why ] #\n    # "Bash(off)",\n    "Bash(b)",\n] # end\nx = 1\n',
+    `[permission]\nask = [\n    "Bash(a)", # why ] #\n    # "Bash(off)",\n    "Bash(b)",\n${grokLines("    ")}] # end\nx = 1\n`,
+  ],
+  "a multi-line list with no trailing comma": [
+    '[permission]\nask = [\n\t"Bash(a)",\n\t"Bash(b)" # last\n\t# ]\n]\n',
+    `[permission]\nask = [\n\t"Bash(a)",\n\t"Bash(b)", # last\n\t# ]\n${grokLines("\t").slice(0, -2)}\n]\n`,
+  ],
+  "a dotted ask key": [
+    'permission.ask = ["Bash(a)"]\n[ui]\nx = 1\n',
+    `permission.ask = ["Bash(a)", ${GROK_INLINE}]\n[ui]\nx = 1\n`,
+  ],
+  "dotted keys without ask": [
+    'permission.allow = ["Bash(a)"]\n\n[ui]\nx = 1\n',
+    `permission.allow = ["Bash(a)"]\n${grokAsk("permission.ask")}\n[ui]\nx = 1\n`,
+  ],
+  "an inline table with ask": [
+    'permission = { ask = ["Bash(a)"], deny = [] }\n',
+    `permission = { ask = ["Bash(a)", ${GROK_INLINE}], deny = [] }\n`,
+  ],
+  "an inline table without ask": [
+    "permission = { deny = [] }\n",
+    `permission = { ask = [${GROK_INLINE}], deny = [] }\n`,
+  ],
+  "strings that look like tables": [
+    'a = \'\'\'\n[permission]\nask = [\n\'\'\'\nb = """x \\""" ] #"""\nc = 1979-05-27 07:32:00\n[d."e.f"]\ng = [[1, 2], [{ h = \'#\' }]]\n',
+    `a = '''\n[permission]\nask = [\n'''\nb = """x \\""" ] #"""\nc = 1979-05-27 07:32:00\n[d."e.f"]\ng = [[1, 2], [{ h = '#' }]]\n\n[permission]\n${grokAsk()}`,
+  ],
+};
+
+it("writes the owner-answer ask rows into .grok/config.toml and keeps consumer content", async () => {
+  const perms = await loadShellPerms();
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-grok-"));
+  const file = path.join(cwd, ".grok", "config.toml");
+  try {
+    // no file: bkit's rows are all it holds, and uninstall deletes it
+    expect(perms.writeGrokAskArtifact(cwd, true)).toMatchObject({ wrote: true, refused: null });
+    expect(fs.existsSync(file)).toBe(false);
+    expect(perms.writeGrokAskArtifact(cwd, false)).toEqual({
+      path: ".grok/config.toml",
+      wrote: true,
+      missing: [],
+      refused: null,
+    });
+    expect(fs.readFileSync(file, "utf-8")).toBe(`[permission]\n${grokAsk()}`);
+    expect(perms.removeGrokAskRows(cwd, false)).toEqual({ outcome: "deleted", refused: null });
+    expect(fs.existsSync(file)).toBe(false);
+    for (const eol of ["\n", "\r\n"]) {
+      for (const [form, texts] of Object.entries(GROK_MERGES)) {
+        const label = `${form} ${JSON.stringify(eol)}`;
+        const [before, after] = texts.map((text) => text.replaceAll("\n", eol)) as [string, string];
+        fs.writeFileSync(file, before);
+        expect(perms.writeGrokAskArtifact(cwd, false), label).toMatchObject({ wrote: true });
+        expect(fs.readFileSync(file, "utf-8"), label).toBe(after);
+        // a second run, and a check, find nothing to write
+        expect(perms.writeGrokAskArtifact(cwd, false), label).toMatchObject({ wrote: false });
+        expect(fs.readFileSync(file, "utf-8"), label).toBe(after);
+        expect(perms.removeGrokAskRows(cwd, true), label).toMatchObject({ outcome: "stripped" });
+        expect(fs.readFileSync(file, "utf-8"), label).toBe(after);
+        expect(perms.removeGrokAskRows(cwd, false), label).toMatchObject({ outcome: "stripped" });
+        expect(fs.readFileSync(file, "utf-8"), label).toBe(before);
+        expect(perms.removeGrokAskRows(cwd, false), label).toMatchObject({ outcome: "none" });
+      }
+    }
+    // an empty list, an empty inline table, a byte-order mark and a last line with no line end
+    for (const [before, after] of [
+      ["[permission]\nask = []\nx = 1\n", `[permission]\nask = [${GROK_INLINE}]\nx = 1\n`],
+      ["permission = {}\n", `permission = { ask = [${GROK_INLINE}] }\n`],
+      ["\uFEFFx = 1", `\uFEFFx = 1\n\n[permission]\n${grokAsk()}`],
+      ["[permission]", `[permission]\n${grokAsk()}`],
+    ] as const) {
+      fs.writeFileSync(file, before);
+      expect(perms.writeGrokAskArtifact(cwd, false).wrote, before).toBe(true);
+      expect(fs.readFileSync(file, "utf-8"), before).toBe(after);
+    }
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("replaces a stale Grok owner-answer row, adds a missing one and leaves the consumer's own rows", async () => {
+  const perms = await loadShellPerms();
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-grok-"));
+  const file = path.join(cwd, ".grok", "config.toml");
+  fs.mkdirSync(path.dirname(file));
+  const mine = [
+    '"Bash(bkit decisions apply --by=owner)"',
+    "'Bash(bkit decisions apply *--by=manager*)'",
+    "'Bash(bkit status*)'",
+  ];
+  try {
+    const stale = [
+      '"Bash(bkit decisions apply *--by=owner)"',
+      "'Bash(npx bkit decisions apply *--by owner *)'",
+    ];
+    fs.writeFileSync(
+      file,
+      `[permission]\nask = [\n  ${stale[0]},\n  ${mine[0]}, # mine\n  ${mine[1]},\n  ${stale[1]}, # why\n  ${mine[2]},\n]\n`,
+    );
+    expect(perms.writeGrokAskArtifact(cwd, false).wrote).toBe(true);
+    expect(fs.readFileSync(file, "utf-8")).toBe(
+      `[permission]\nask = [\n  ${mine[0]}, # mine\n  ${mine[1]},\n  # why\n  ${mine[2]},\n${grokLines()}]\n`,
+    );
+    // one current row, in the other quote style, stays where it is; only the other rows are added
+    const kept = '"Bash(bkit decisions apply *--by owner*)"';
+    const added = GROK_ROWS.filter((_, k) => k !== 1);
+    fs.writeFileSync(file, `[permission]\nask = [${stale[0]}, ${kept}, ${mine[0]}]\n`);
+    expect(perms.writeGrokAskArtifact(cwd, true)).toMatchObject({
+      wrote: true,
+      missing: added.map((row) => row.slice(1, -1)),
+    });
+    perms.writeGrokAskArtifact(cwd, false);
+    expect(fs.readFileSync(file, "utf-8")).toBe(
+      `[permission]\nask = [${kept}, ${mine[0]}, ${added.join(", ")}]\n`,
+    );
+    expect(perms.removeGrokAskRows(cwd, false)).toMatchObject({ outcome: "stripped" });
+    expect(fs.readFileSync(file, "utf-8")).toBe(`[permission]\nask = [${mine[0]}]\n`);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it("leaves a .grok/config.toml it cannot merge unchanged and names the rows to add", async () => {
+  const perms = await loadShellPerms();
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-grok-"));
+  const file = path.join(cwd, ".grok", "config.toml");
+  fs.mkdirSync(path.dirname(file));
+  const rows = perms.buildGrokAskRows();
+  const refusals: Record<string, string | Buffer> = {
+    "a list of permission tables": '[[permission]]\nask = ["Bash(a)"]\n',
+    "an ask table": '[permission.ask]\nx = ["Bash(a)"]\n',
+    "a dotted key under ask": "[permission]\nask.x = 1\n",
+    "ask is a string": '[permission]\nask = "Bash(a)"\n',
+    "permission is a string": 'permission = "x"\n',
+    "two [permission] tables": "[permission]\nx = 1\n[permission]\ny = 2\n",
+    "ask set twice": "[permission]\nask = []\nask = []\n",
+    "an unclosed list": '[permission]\nask = ["Bash(a)"\n',
+    "an unclosed string": '[permission]\nask = ["Bash(a)]\n',
+    "text after a value": "[permission]\nx = 1 y = 2\n",
+    "not TOML": "{ permission: 1 }\n",
+    "bytes that are not UTF-8": Buffer.from([0x78, 0x20, 0x3d, 0x20, 0x27, 0xff, 0x27, 0x0a]),
+  };
+  try {
+    for (const [form, content] of Object.entries(refusals)) {
+      fs.writeFileSync(file, content);
+      const before = fs.readFileSync(file);
+      expect(perms.writeGrokAskArtifact(cwd, false), form).toEqual({
+        path: ".grok/config.toml",
+        wrote: false,
+        missing: rows,
+        refused: expect.any(String),
+      });
+      expect(perms.removeGrokAskRows(cwd, false), form).toMatchObject({ outcome: "none" });
+      expect(fs.readFileSync(file).equals(before), form).toBe(true);
+    }
+    // bkit cannot tell whether such a file holds rows added by hand, and uninstall cannot remove them
+    const byHand = `[[permission]]\nask = [${JSON.stringify(rows[0])}, ${GROK_ROWS.slice(1).join(", ")}]\n`;
+    fs.writeFileSync(file, byHand);
+    expect(perms.writeGrokAskArtifact(cwd, false)).toMatchObject({
+      wrote: false,
+      missing: rows,
+      refused: expect.any(String),
+    });
+    expect(perms.removeGrokAskRows(cwd, false)).toEqual({
+      outcome: "none",
+      refused: expect.any(String),
+    });
+    expect(fs.readFileSync(file, "utf-8")).toBe(byHand);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Grok's verdict for `cmd` from `Bash(<glob>)` ask rows, where `*` is any text. Grok matches each
+ * command of a chain on its words: no quotes, one space between them, the program without its folder.
+ */
+function evaluateGrokAsk(rows: readonly string[], cmd: string): "ask" | "allow" {
+  const commands = cmd.split(/\s*(?:&&|;)\s*/).map((part) => {
+    const words = (part.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((word) =>
+      word.replace(/["']/g, ""),
+    );
+    return [path.basename(words[0] ?? ""), ...words.slice(1)].join(" ");
+  });
+  const asks = rows.some((row) => {
+    const glob = row.replace(/^Bash\(|\)$/g, "");
+    const source = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+    return commands.some((command) => new RegExp(`^${source}$`).test(command));
+  });
+  return asks ? "ask" : "allow";
+}
+
+it("the Grok ask rows ask for every owner-answer spelling Grok normalizes", async () => {
+  const perms = await loadShellPerms();
+  expect(perms.buildGrokAskRows()).toEqual(GROK_ROWS.map((row) => row.slice(1, -1)));
+  const verdict = (cmd: string) => evaluateGrokAsk(perms.buildGrokAskRows(), cmd);
+  for (const cmd of [
+    ...STANDARD_OWNER_COMMANDS,
+    "bkit decisions apply --by=owner",
+    "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
+    'bkit  decisions apply --by="owner" --file=d.md',
+    "/repo/node_modules/.bin/bkit decisions apply --file=d.md --by=owner",
+    '"/repo/node_modules/.bin/bkit" decisions apply --by owner --file=d.md',
+    "npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
+    "cd /repo && npx bkit decisions apply --file=d.md --by owner",
+  ]) {
+    expect(verdict(cmd), cmd).toBe("ask");
+  }
+  for (const cmd of [
+    ...QUOTE_ONLY_COMMANDS,
+    '"/repo/node_modules/.bin/bkit" decisions apply --by=manager --file=d.md --answer=Q1=A',
+    'cd /repo && "/repo/node_modules/.bin/bkit" decisions apply --by=headless --file=d.md',
+    "npx bkit decisions apply --by manager --file=d.md --answer=Q1=A",
+  ]) {
+    expect(verdict(cmd), cmd).toBe("allow");
+  }
 });
 
 it("the widened owner-answer ask rows still give no ask for a command that only quotes the phrase", async () => {

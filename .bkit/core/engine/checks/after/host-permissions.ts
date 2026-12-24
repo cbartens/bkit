@@ -6,6 +6,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { PreflightFinding } from "../before/index.js";
+import { detectInstalledHostModules } from "../../install/hosts.js";
+import { grokAskByHand, writeGrokAskArtifact } from "../../install/shell-permissions.js";
 import { parseJson, readTextFile } from "../../shared/json.js";
 
 type Host = "claude" | "codex" | "opencode" | "cursor" | "antigravity";
@@ -248,11 +250,41 @@ function idFor(prefix: string, where: string): string {
   return `${prefix}-${where.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.slice(0, 120);
 }
 
-/** Ask rules in the repo-local host files (`.claude/settings.local.json`, Codex rules, `opencode.json`, Cursor). */
+/**
+ * The bkit ask rows `.grok/config.toml` lacks, or may lack when bkit cannot read its `ask` list,
+ * while the Cursor module, which writes them, is installed.
+ */
+function missingGrokAsks(cwd: string): PreflightFinding[] {
+  if (!detectInstalledHostModules(cwd).has("cursor")) return [];
+  const grok = writeGrokAskArtifact(cwd, true);
+  if (grok.missing.length === 0) return [];
+  const readable = grok.refused === null;
+  const found = readable
+    ? `${grok.path} lacks ${grok.missing.map((row) => `'${row}'`).join(", ")}`
+    : `bkit cannot tell whether ${grok.path} holds its owner-answer ask rows`;
+  return [
+    {
+      id: "grok-owner-ask-missing",
+      severity: "advisory",
+      detect: `${found}. Without each of those rows Grok Build can apply an owner answer without asking the owner.`,
+      action: readable
+        ? "Run `bkit upgrade`, which adds what is missing and leaves the rest of the file as it is."
+        : `${grokAskByHand(grok)}.`,
+    },
+  ];
+}
+
+/**
+ * Ask rules in the repo-local host files (`.claude/settings.local.json`, Codex rules,
+ * `opencode.json`, Cursor), and bkit's own ask rows a host file lacks.
+ */
 export function detectHostPermissionAsks(cwd: string): PreflightFinding[] {
-  return [...readLocalAsks(cwd)].map(([file, entries]) =>
-    askFinding(idFor("host-local-ask", file), file, entries, true),
-  );
+  return [
+    ...[...readLocalAsks(cwd)].map(([file, entries]) =>
+      askFinding(idFor("host-local-ask", file), file, entries, true),
+    ),
+    ...missingGrokAsks(cwd),
+  ];
 }
 
 function codexTopLevel(text: string): string {

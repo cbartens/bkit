@@ -26,6 +26,7 @@ import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { runUninstall, type UninstallContext } from "./uninstall";
 import { serializeBkitVersion } from "../../install/version-file";
 import { BKIT_GATE_SCRIPTS } from "../../install/manifest";
+import { buildGrokAskRows, writeGrokAskArtifact } from "../../install/shell-permissions";
 import { getSharedRoot } from "../../shared/package-roots";
 
 const FIXTURE_DIR = path.resolve(
@@ -647,6 +648,62 @@ describe("surgical --opencode=<provider> removal (#281 Task 4)", () => {
 // uninstall integration test above. Task 19 landed: both settings files are
 // format: "json" in install/manifest.ts.
 // ---------------------------------------------------------------------------
+
+describe("cursor uninstall takes bkit's rows out of .grok/config.toml", () => {
+  const REL = ".grok/config.toml";
+  const grokFile = () => path.join(tmpDir, REL);
+  function seedGrok(text: string): void {
+    fs.mkdirSync(path.dirname(grokFile()), { recursive: true });
+    fs.writeFileSync(grokFile(), text);
+  }
+
+  it("removes only bkit's rows and keeps the consumer's file byte for byte", async () => {
+    const mine = '# mine\n[permission]\nask = ["Bash(rm *)"] # keep\n[ui]\nx = 1\n';
+    for (const nuke of [false, true]) {
+      seedGrok(mine);
+      writeGrokAskArtifact(tmpDir, false);
+      const merged = fs.readFileSync(grokFile(), "utf-8");
+      const dry = await runUninstall(["cursor"], makeCtx({ dryRun: true, nuke }));
+      expect(dry.stripped).toContain(REL);
+      expect(fs.readFileSync(grokFile(), "utf-8")).toBe(merged);
+      const result = await runUninstall(["cursor"], makeCtx({ nuke, yes: true }));
+      expect(result.stripped).toContain(REL);
+      expect(fs.readFileSync(grokFile(), "utf-8")).toBe(mine);
+      // nothing of bkit's is left, so a second run keeps the file
+      const again = await runUninstall(["cursor"], makeCtx({ nuke, yes: true }));
+      expect(again.preserved).toContain(REL);
+      expect(fs.readFileSync(grokFile(), "utf-8")).toBe(mine);
+    }
+  });
+
+  it("deletes the file and its folder when bkit's rows were all it held", async () => {
+    writeGrokAskArtifact(tmpDir, false);
+    const dry = await runUninstall(["cursor"], makeCtx({ dryRun: true }));
+    expect(dry.deleted).toContain(REL);
+    expect(fs.existsSync(grokFile())).toBe(true);
+    const result = await runUninstall(["cursor"], makeCtx());
+    expect(result.deleted).toContain(REL);
+    expect(fs.existsSync(path.dirname(grokFile()))).toBe(false);
+  });
+
+  it("leaves the rows alone when another host is uninstalled, and names the rows it cannot remove", async () => {
+    writeGrokAskArtifact(tmpDir, false);
+    const merged = fs.readFileSync(grokFile(), "utf-8");
+    await runUninstall(["claude"], makeCtx());
+    expect(fs.readFileSync(grokFile(), "utf-8")).toBe(merged);
+
+    const byHand = `[[permission]]\nask = ['${buildGrokAskRows()[0]}']\n`;
+    seedGrok(byHand);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const result = await runUninstall(["cursor"], makeCtx());
+    const line = log.mock.calls.flat().find((text) => String(text).includes(REL));
+    log.mockRestore();
+    expect(result.preserved).toContain(REL);
+    expect(fs.readFileSync(grokFile(), "utf-8")).toBe(byHand);
+    expect(line).toContain("by hand");
+    expect(line).toContain(buildGrokAskRows()[0]);
+  });
+});
 
 describe("targeted uninstall drops the module's bkit.* keys", () => {
   function seed(bkit: Record<string, unknown>): void {

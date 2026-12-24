@@ -131,6 +131,57 @@ function decideShell(cmd, hookCtx, session) {
   return ask(advice.text);
 }
 
+/** Bytes per read, and the most bytes read, when looking for the latest turn of a session log. */
+const SESSION_LOG_CHUNK = 256 * 1024;
+const SESSION_LOG_LIMIT = 64 * 1024 * 1024;
+
+/** The approvals reviewer in one session-log row; undefined when the row is no `turn_context`. */
+function rowReviewer(bytes) {
+  if (!bytes.includes('"turn_context"')) return undefined;
+  const row = JSON.parse(bytes.toString("utf-8"));
+  if (!row || row.type !== "turn_context") return undefined;
+  return (row.payload && row.payload.approvals_reviewer) || null;
+}
+
+/**
+ * Who approves in the current turn, from the session log at `file` (one JSON row per line): the
+ * `approvals_reviewer` of its last `turn_context` row, read backwards from the end of the file.
+ * Null when the log cannot be read, or its last turn cannot be found or parsed.
+ */
+function latestReviewer(file) {
+  if (typeof file !== "string" || file === "") return null;
+  let fd = null;
+  try {
+    fd = fs.openSync(file, "r");
+    let end = fs.fstatSync(fd).size;
+    const floor = Math.max(0, end - SESSION_LOG_LIMIT);
+    // the pieces already read of the row that starts before `end`
+    let rest = [];
+    while (end > floor) {
+      const start = Math.max(floor, end - SESSION_LOG_CHUNK);
+      const chunk = Buffer.alloc(end - start);
+      if (fs.readSync(fd, chunk, 0, chunk.length, start) !== chunk.length) return null;
+      let to = chunk.length;
+      while (to > 0) {
+        const newline = chunk.lastIndexOf(10, to - 1);
+        if (newline < 0) break;
+        const found = rowReviewer(Buffer.concat([chunk.subarray(newline + 1, to), ...rest]));
+        if (found !== undefined) return found;
+        rest = [];
+        to = newline;
+      }
+      rest.unshift(chunk.subarray(0, to));
+      end = start;
+    }
+    return (floor === 0 && rowReviewer(Buffer.concat(rest))) || null;
+  } catch {
+    // an unreadable log names no reviewer
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
 /**
  * Entry point — pure. Takes the parsed hook payload, returns
  * `{ verdict: "allow"|"ask"|"deny", reason? }`, or `null` when bkit has no opinion
@@ -149,7 +200,11 @@ function bkitGuardrails(payload) {
   // Codex passes the command as a string, or as an argv array for some shells.
   const cmd = shellCommandText(input.command);
   if (typeof cmd !== "string") return null;
-  const decision = decideShell(cmd, hookContext(payload), payload.session_id);
+  const ctx = {
+    ...hookContext(payload),
+    approvalsReviewer: () => latestReviewer(payload.transcript_path),
+  };
+  const decision = decideShell(cmd, ctx, payload.session_id);
   return decision.verdict === "allow" ? null : decision;
 }
 
