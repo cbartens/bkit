@@ -2210,6 +2210,42 @@ Clause section lines:
 **No fake subagents:** Orchestrators inlining subagent steps or producing output directly (same artifact) is not compliance.
 ```
 
+### manager-callback
+
+- rule: Orchestrator Rules › Workflows & Process
+
+```text
+**Manager callback:** As a managed-run worker, send the manager one `Build {N}:` message with the candidate SHA and next action on each question, stop, failure or phase end. Keep the full report in the worker chat or artifact, and wait if delivery fails.
+```
+
+```retired
+**Manager callback:** Send the manager one `Build {N}:` message on a question, stop, failure or phase end with the candidate SHA and next action. Keep the full report in the worker chat or artifact, and wait if delivery fails.
+```
+
+### manager-pause-wait
+
+- rule: Orchestrator Rules › Workflows & Process
+
+```text
+**Manager pause wait:** As a managed-run worker, on `bkit workflows fail` exit 8 (managed hand-off) or a manager pause, cancel fallback timers, end the turn and wait for the manager's answer. Do not pick an option yourself.
+```
+
+```retired
+**Manager pause wait:** On `bkit workflows fail` exit 8 (managed hand-off) or a manager pause, wait for the manager's answer without picking an option yourself, cancel fallback timers and end the turn.
+```
+
+### refused-edit-patch
+
+- rule: Orchestrator Rules › Workflows & Process
+
+```text
+**Refused-edit patch:** As a managed-run worker, report any host refusal verbatim. When a reviewable patch is permitted for a permanently refused edit, save it under `tmp/`, give its absolute path and run `git apply --check`. NEVER apply a refused edit another way or via another agent.
+```
+
+```retired
+**Refused-edit patch:** Report any host refusal verbatim. When a reviewable patch is permitted for a permanently refused edit, save it under `tmp/`, give its absolute path and run `git apply --check`. NEVER apply a refused edit another way or via another agent.
+```
+
 ### workflow-pushes
 
 - rule: Orchestrator Rules › Git, CI & Merges
@@ -2259,28 +2295,28 @@ Clause section lines:
 **Integration merge:** Any feature PR squash-merge into default integration branch (`dev`) from inside `/bkit-*` workflows are pre-approved by human; do not request confirmation.
 ```
 
-### manager-callback
+### owner-only-questions
 
-- rule: Managed-Run Rules › Agent Management
+- rule: Manager Rules › Agent Management
 
 ```text
-**Manager callback:** Send the manager one `Build {N}:` message on a question, stop, failure or phase end with the candidate SHA and next action. Keep the full report in the worker chat or artifact, and wait if delivery fails.
+**Owner-only questions:** These are owner-only: a choice another rule reserves for the human, a check that could cause harm, a higher escalation cap, a plan review whose `ask` is `true`, an item with no recommended option, a question you cannot classify, and accepting a verify gap or a `HIGH`, `CRITICAL` or unfixable finding. Ask the owner, and hold only the affected work. NEVER answer one yourself.
 ```
 
-### manager-pause-wait
+### other-questions
 
-- rule: Managed-Run Rules › Agent Management
+- rule: Manager Rules › Agent Management
 
 ```text
-**Manager pause wait:** On `bkit workflows fail` exit 8 (managed hand-off) or a manager pause, wait for the manager's answer without picking an option yourself, cancel fallback timers and end the turn.
+**Other questions:** Answer every other worker question yourself under `Decide or ask`.
 ```
 
-### refused-edit-patch
+### owners-answers
 
-- rule: Managed-Run Rules › Agent Management
+- rule: Manager Rules › Agent Management
 
 ```text
-**Refused-edit patch:** Report any host refusal verbatim. When a reviewable patch is permitted for a permanently refused edit, save it under `tmp/`, give its absolute path and run `git apply --check`. NEVER apply a refused edit another way or via another agent.
+**Owner's answers:** Record an answer as the owner's ONLY when the owner gave it in a chat. Your own answer, a recommendation, silence, a worker's message or a tracker comment is not one.
 ```
 
 ## Clauses
@@ -10637,7 +10673,7 @@ Two bullets in the `**Rules:**` block, identical in every file: the `external-in
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet assigned to the prompt (the agent acts on it: its assigned scope plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` plus `Bash` → `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` and `Commit only your files` unless the line permits `git add`. A leaf sees only the bkit rules assigned to it and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which `Decision order` weighs between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. bkit's instruction suite asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, a universal counterpart for every orchestrator subsection, and that every prompt holds at least one bkit rule and matches its assigned rule list. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` and `**Decide or ask:**` are `Orchestrator Rules` only and inlined in no prompt; `**Decision order:**` is a `Universal Rules` bullet copied into each prompt assigned to carry it.
+In `.agents/rules.md`, `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). `bkit Rules` also has `Manager Rules`, for the manager of a managed run only. **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet assigned to the prompt (the agent acts on it: its assigned scope plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` plus `Bash` → `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` and `Commit only your files` unless the line permits `git add`. A leaf sees only the bkit rules assigned to it and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which `Decision order` weighs between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the groups (`Agent Management`, `Workflows & Process`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. bkit's instruction suite asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, all three groups under `bkit Rules`, a universal counterpart for every orchestrator and manager subsection, and that every prompt holds at least one bkit rule and matches its assigned rule list. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` and `**Decide or ask:**` are `Orchestrator Rules` only and inlined in no prompt; `**Decision order:**` is a `Universal Rules` bullet copied into each prompt assigned to carry it.
 ```
 
 ### agents-docs-md-read-exemption

@@ -420,11 +420,12 @@ describe("the rule groups the Rules clauses name exist", () => {
     );
   });
 
-  it("Managed-Run Rules appears once under bkit Rules after Orchestrator Rules", () => {
-    expect(countOf("### Managed-Run Rules")).toBe(1);
+  it("Manager Rules appears once under bkit Rules after Orchestrator Rules, with no Managed-Run Rules", () => {
+    expect(countOf("### Manager Rules")).toBe(1);
     expect(managed.indexOf("### Orchestrator Rules")).toBeLessThan(
-      managed.indexOf("### Managed-Run Rules"),
+      managed.indexOf("### Manager Rules"),
     );
+    expect(countOf("### Managed-Run Rules")).toBe(0);
   });
 
   it("rules-leaf reads only below bkit:end, breaks ties by Project Goals and skips Orchestrator Rules", () => {

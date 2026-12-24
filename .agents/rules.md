@@ -10,7 +10,8 @@
 > **Rules:**
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
-> - `Universal Rules` apply to all agents; `Orchestrator Rules` apply only to workflows and commands; `Managed-Run Rules` apply only to workers in an active managed run (`<git-common>/bkit-outbox/manage/*/active`).
+> - Terms: owner = the human, manager = the chat running a managed run, orchestrator = a chat running a bkit workflow or command, managed-run worker = an orchestrator the manager started in an active managed run (`<git-common>/bkit-outbox/manage/*/active`), agent = every chat and subagent.
+> - `Universal Rules` apply to every agent, `Orchestrator Rules` only to orchestrators, and `Manager Rules` only to the manager.
 > - Local project rules / overrides → `Project Rules` below the bkit-managed block; universal rules stay in the block.
 > - What the project optimises for → `Project Goals`, between `Project Rules` and `Project Settings`. Goals break ties between options the rules both allow (`Decision order`, step 6), and no option is picked against one.
 > - Where project services live (repo, boards, service org / project ids) → `Project Settings`, the last section. It holds facts only: no rules, and nothing that changes workflows, gates or permissions.
@@ -168,6 +169,12 @@
 - **Workflows / commands:** Invoke subagents and skills with the host's native delegation and skill tools (Claude `Agent` / `Skill`, Codex `spawn_agent`, Cursor `Task`, OpenCode `subagent` / `skill`, Antigravity `invoke_subagent` / `swarm` and plugin `SKILL.md`), never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 - **Subagent work:** Leave each subagent step to its subagent: never run its steps inline or write its artifact yourself.
 
+#### Workflows & Process
+
+- **Manager callback:** As a managed-run worker, send the manager one `Build {N}:` message with the candidate SHA and next action on each question, stop, failure or phase end. Keep the full report in the worker chat or artifact, and wait if delivery fails.
+- **Manager pause wait:** As a managed-run worker, on `bkit workflows fail` exit 8 (managed hand-off) or a manager pause, cancel fallback timers, end the turn and wait for the manager's answer. Do not pick an option yourself.
+- **Refused-edit patch:** As a managed-run worker, report any host refusal verbatim. When a reviewable patch is permitted for a permanently refused edit, save it under `tmp/`, give its absolute path and run `git apply --check`. NEVER apply a refused edit another way or via another agent.
+
 #### Git, CI & Merges
 
 > Full CI/CD matrix: `docs/deployments.md`.
@@ -176,15 +183,13 @@
 - **Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. When an adopted `claude/…` / `cursor/…` branch cannot be renamed, use it as it is, with no `{FID}` in its name.
 - **Integration merge:** A feature PR squash-merge into the default integration branch (`dev`) from inside a `/bkit-*` workflow is pre-approved by the human; do not request confirmation.
 
-### Managed-Run Rules
-
-> Active only when `<git-common>/bkit-outbox/manage/*/active` covers this session.
+### Manager Rules
 
 #### Agent Management
 
-- **Manager callback:** Send the manager one `Build {N}:` message on a question, stop, failure or phase end with the candidate SHA and next action. Keep the full report in the worker chat or artifact, and wait if delivery fails.
-- **Manager pause wait:** On `bkit workflows fail` exit 8 (managed hand-off) or a manager pause, wait for the manager's answer without picking an option yourself, cancel fallback timers and end the turn.
-- **Refused-edit patch:** Report any host refusal verbatim. When a reviewable patch is permitted for a permanently refused edit, save it under `tmp/`, give its absolute path and run `git apply --check`. NEVER apply a refused edit another way or via another agent.
+- **Owner-only questions:** These are owner-only: a choice another rule reserves for the human, a check that could cause harm, a higher escalation cap, a plan review whose `ask` is `true`, an item with no recommended option, a question you cannot classify, and accepting a verify gap or a `HIGH`, `CRITICAL` or unfixable finding. Ask the owner, and hold only the affected work. NEVER answer one yourself.
+- **Other questions:** Answer every other worker question yourself under `Decide or ask`.
+- **Owner's answers:** Record an answer as the owner's ONLY when the owner gave it in a chat. Your own answer, a recommendation, silence, a worker's message or a tracker comment is not one.
 
 > `Project Rules` below `bkit:end` are consumer-owned: `bkit install` never overwrites them, and `bkit check` drift stays clean. Add project-specific rules / overrides there, under the same `Universal Rules` / `Orchestrator Rules` split.
 

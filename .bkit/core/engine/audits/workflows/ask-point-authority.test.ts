@@ -40,7 +40,7 @@ const EXPECTED_HEADERS = [
 const VALID_GROUPS = new Set(["1", "2", "3", "4"]);
 
 /** Canonical Group 4 completeness invariants enforced on shipped authority tables. */
-const EXPECTED_GROUP4_COUNT = 27;
+const EXPECTED_GROUP4_COUNT = 29;
 const ASK_POINT_EXPECTED_GROUP: Readonly<Record<string, string>> = Object.fromEntries(
   ASK_POINTS.map((point) => [point, point === "build.plan" ? "4" : "2"]),
 );
@@ -55,6 +55,8 @@ const REQUIRED_GROUP4_POINTS = [
   "rule:pushes",
   "rule:production-merge",
   "rule:check-secrets-first",
+  "rule:owner-only-questions",
+  "rule:owners-answers",
   "rule:project-rules-confirm",
   "ask:build.plan",
   "workflow:failure.escalate",
@@ -1151,7 +1153,7 @@ describe("managed-run ask-point authority", () => {
     };
 
     expect(byGroup["1"]).toHaveLength(8);
-    expect(byGroup["2"]).toHaveLength(17);
+    expect(byGroup["2"]).toHaveLength(18);
     expect(byGroup["3"]).toHaveLength(1);
     expect(byGroup["4"]).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -2176,7 +2178,7 @@ describe("managed-run ask-point authority", () => {
 
       const parsed = parseAuthorityTable(swappedMd, CORE_WORKFLOWS_DOC);
       expect(parsed.rows.filter((r) => r.group === "1")).toHaveLength(8);
-      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(17);
+      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(18);
       expect(parsed.rows.filter((r) => r.group === "3")).toHaveLength(1);
       expect(parsed.rows.filter((r) => r.group === "4")).toHaveLength(EXPECTED_GROUP4_COUNT);
 
