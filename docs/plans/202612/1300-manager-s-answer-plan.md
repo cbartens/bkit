@@ -5,7 +5,7 @@ bkitVersion: 6.3.0
 bkitLatest: 6.3.0
 -->
 
-Verdict: PASS
+Verdict: PENDING
 <!-- verdict:end -->
 
 # Record who answered each decision pause (owner, manager or worker) Implementation Plan
