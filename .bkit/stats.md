@@ -12,21 +12,21 @@
 <!-- prettier-ignore -->
 | Kind | Workflow rows | Direct-chat rows |
 | --- | --- | --- |
-| compliance | 517 | 0 |
-| deferral | 415 | 462 |
-| counter | 263 | 0 |
-| outcome | 260 | 0 |
-| friction | 28 | 7 |
+| compliance | 523 | 0 |
+| deferral | 434 | 467 |
+| counter | 266 | 0 |
+| outcome | 264 | 0 |
+| friction | 29 | 11 |
 
 <!-- prettier-ignore -->
 | Workflow | Rows |
 | --- | --- |
-| build | 783 |
-| plan | 475 |
-| utility | 469 |
+| build | 794 |
+| plan | 496 |
+| utility | 478 |
 | design | 140 |
 | ship | 74 |
-| debug | 9 |
+| debug | 10 |
 | migrate | 1 |
 | unknown | 1 |
 
@@ -39,16 +39,17 @@ Rows a workflow close wrote at the end of a design, plan, build, debug or ship r
 <!-- prettier-ignore -->
 | Runs | Mean (min) | Median (min) | Min (min) | Max (min) |
 | --- | --- | --- | --- | --- |
-| 258 | 807.1 | 230.3 | 13 | 17630.6 |
+| 261 | 810.0 | 226.7 | 13 | 17630.6 |
 
 ### Failed runs
 
-2 of 260 runs failed (0.8%).
+3 of 264 runs failed (1.1%).
 
 <!-- prettier-ignore -->
 | Cause | Failed runs |
 | --- | --- |
 | ci-failed | 1 |
+| step-error | 1 |
 | summary-failed | 1 |
 
 ### Build time split
@@ -56,22 +57,22 @@ Rows a workflow close wrote at the end of a design, plan, build, debug or ship r
 <!-- prettier-ignore -->
 | Kind | Median (min) | p90 (min) |
 | --- | --- | --- |
-| Agent work | 232.6 | 1420.3 |
+| Agent work | 241.3 | 1420.3 |
 | Tests | 153.1 | 398.7 |
-| Lock wait | 19.7 | 131.4 |
-| Owner wait | 5.1 | 592.8 |
-| Idle | 693.5 | 1533.6 |
+| Lock wait | 31.9 | 131.4 |
+| Owner wait | 5.5 | 709.6 |
+| Idle | 693.5 | 1934.2 |
 
-Idle measured on 10 of 15 split build runs (antigravity 0 of 5, claude-code 10 of 10).
+Idle measured on 11 of 16 split build runs (antigravity 0 of 5, claude-code 11 of 11).
 
 ### Tests lock & concurrency
 
 <!-- prettier-ignore -->
 | Split builds | Slots | Active window (min) | Held (min) | Busy share | Queue (min) | Give-ups | Peak concurrent |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 15 | 2 | 5546.9 | 2320.8 | 20.9% | 641.3 | 25 | 5 |
+| 17 | 2 | 6296.7 | 2429.0 | 19.3% | 695.3 | 25 | 5 |
 
-With 2 tests-lock slots and tests taking 20% of build work+test time, queueing starts at about 10 concurrent builds.
+With 2 tests-lock slots and tests taking 19% of build work+test time, queueing starts at about 10 concurrent builds.
 
 ### Change size vs failures
 
@@ -80,13 +81,13 @@ A run counts as an error when it added failures. Dispatch-size threshold: 50 lin
 <!-- prettier-ignore -->
 | Lines added | Runs | Errors | Error rate |
 | --- | --- | --- | --- |
-| XS (0–49) | 104 | 36 | 34.6% |
+| XS (0–49) | 107 | 38 | 35.5% |
 | S (50–199) | 13 | 7 | 53.8% |
 | M (200–499) | 25 | 10 | 40.0% |
 | L (500–999) | 26 | 12 | 46.2% |
 | XL (1000+) | 90 | 46 | 51.1% |
 
-Attempt counters: 255 counted by the shell (trusted), 3 reported by the model (untrusted).
+Attempt counters: 258 counted by the shell (trusted), 3 reported by the model (untrusted).
 
 ### Build challenge size
 
@@ -95,43 +96,49 @@ Small changes (under 300 lines and 10 files) run the security reviewer alone.
 <!-- prettier-ignore -->
 | Runs | Small (challenge-1 skipped) | Large |
 | --- | --- | --- |
-| 125 | 10 | 115 |
+| 127 | 10 | 117 |
 
 ### Plan review
 
-Builds built without your review: 5 of 14.
+Builds built without your review: 5 of 15.
 
 ### Agent context peaks
 
-Cap: 160000 tokens per agent. 166 of 260 runs recorded context.
+Cap: 160000 tokens per agent. 170 of 264 runs recorded context.
 
 <!-- prettier-ignore -->
 | Agent type | Subagents | Runs | Peak (tokens) | Runs over cap |
 | --- | --- | --- | --- | --- |
-| orchestrator | 37 | 37 | 605993 | 17 |
-| bkit-build-challenge-2 | 143 | 80 | 271539 | 43 |
-| bkit-plan-generate | 40 | 37 | 267715 | 35 |
-| bkit-plan-review-2 | 37 | 37 | 267082 | 34 |
+| orchestrator | 41 | 41 | 605993 | 20 |
+| bkit-plan-generate | 44 | 40 | 366562 | 38 |
+| bkit-plan-review-2 | 41 | 40 | 366510 | 37 |
+| issue-1127 | 3 | 3 | 360958 | 3 |
+| bkit-plan-review-1 | 41 | 40 | 358164 | 35 |
+| bkit-plan-update | 54 | 40 | 274584 | 33 |
+| bkit-build-challenge-2 | 145 | 82 | 271539 | 43 |
 | bkit-design-review-1 | 11 | 11 | 266961 | 7 |
-| bkit-build-challenge-1 | 129 | 70 | 266956 | 55 |
-| bkit-plan-update | 40 | 37 | 266891 | 30 |
-| bkit-build-plan-tasks | 304 | 80 | 266606 | 11 |
-| bkit-plan-review-1 | 37 | 37 | 266502 | 32 |
-| bkit-build-plan-tests | 307 | 79 | 262237 | 4 |
+| bkit-build-challenge-1 | 131 | 72 | 266956 | 57 |
+| bkit-build-plan-tasks | 308 | 83 | 266606 | 11 |
+| issue-1143 | 3 | 3 | 265208 | 3 |
+| bkit-build-plan-tests | 311 | 82 | 262237 | 4 |
 | bkit-ship-deferred-sweep | 10 | 10 | 257219 | 4 |
-| bkit-build-plan-gaps-remediate | 281 | 71 | 244501 | 1 |
+| bkit-build-plan-gaps-remediate | 284 | 73 | 244501 | 1 |
 | bkit-design-spike | 9 | 9 | 244499 | 4 |
 | codex-guardian | 14 | 2 | 243516 | 1 |
-| bkit-build-plan-verify | 772 | 82 | 236202 | 24 |
+| bkit-build-plan-verify | 776 | 84 | 236202 | 24 |
+| bkit-build-plan-current | 29 | 27 | 233952 | 10 |
 | general-purpose | 10 | 4 | 228141 | 2 |
 | bkit-design-generate | 11 | 11 | 227158 | 8 |
 | bkit-build-plan-execute | 25 | 2 | 225664 | 2 |
-| bkit-build-plan-current | 27 | 25 | 221846 | 8 |
-| bkit-plan-scope-check | 37 | 37 | 214691 | 11 |
-| bkit-debug-failure-diagnose | 38 | 28 | 208531 | 2 |
+| issue-1300 | 3 | 3 | 224161 | 3 |
+| bkit-plan-scope-check | 41 | 40 | 214691 | 13 |
+| bkit-debug-failure-diagnose | 44 | 31 | 208531 | 4 |
 | bkit-design-review-2 | 11 | 11 | 204767 | 2 |
+| issue-1289 | 2 | 2 | 201211 | 1 |
 | bkit-design-update | 12 | 11 | 183872 | 4 |
-| bkit-build-plan-convert | 60 | 59 | 165455 | 1 |
+| Explore | 24 | 3 | 172745 | 3 |
+| bkit-build-plan-convert | 62 | 61 | 165455 | 1 |
+| issue-1073 | 2 | 2 | 157240 | 0 |
 | bkit-design-brainstorm-ideate-1 | 11 | 11 | 149471 | 0 |
 | bkit-design-brainstorm-ideate-3 | 11 | 11 | 149027 | 0 |
 | claude-code-guide | 1 | 1 | 109513 | 0 |
@@ -139,8 +146,8 @@ Cap: 160000 tokens per agent. 166 of 260 runs recorded context.
 | bkit-design-brainstorm-ideate-2 | 11 | 11 | 88959 | 0 |
 | bkit-debug-failure-remediate | 30 | 24 | 87478 | 0 |
 | bkit-ship-update-docs | 10 | 10 | 83107 | 0 |
-| bkit-ship-conflict-resolve | 4 | 4 | 81636 | 0 |
-| bkit-build-install-skills | 78 | 75 | 71483 | 0 |
+| bkit-ship-conflict-resolve | 8 | 6 | 81636 | 0 |
+| bkit-build-install-skills | 80 | 77 | 71483 | 0 |
 | bkit-utility-compress-markdown | 1 | 1 | 43490 | 0 |
 
 ### Hosts and models per run
@@ -203,16 +210,20 @@ The host of each run and its main chat's model and effort. Source: `read` from t
 | plan | `dba109d21e71` | codex | gpt-6.3-astra | medium | read |
 | plan | `3cad3cb023c2` | codex | gpt-6.3-astra | medium | read |
 | build | `d7b165833152` | claude-code | claude-opus-5-5 | medium | read |
+| plan | `cbb855079bc9` | claude-code | claude-opus-5-5 | high | read |
+| plan | `705554a218f0` | claude-code | claude-opus-5-5 | high | read |
+| build | `e4950fe361fc` | claude-code | claude-opus-5-5 | high | read |
 
 ### Manager unsticks
 
-2 episodes across 2 runs (2 commit rows).
+3 episodes across 3 runs (3 commit rows).
 
 <!-- prettier-ignore -->
 | Effort before | Effort after | Model before | Model after | Episodes |
 | --- | --- | --- | --- | --- |
 | medium | high | gemini-4-neon-medium | gemini-4-neon-high | 1 |
 | medium | high | gpt-6.3-astra | gpt-6.3-astra | 1 |
+| medium | medium | claude-opus-5-5 | claude-opus-5-5 | 1 |
 
 ### Compaction recommendations
 
@@ -230,8 +241,8 @@ No compactions recorded (0/0, n/a).
 <!-- prettier-ignore -->
 | Rule | Pass | Fail | n/a | Pass rate |
 | --- | --- | --- | --- | --- |
-| skip-ci-not-head | 259 | 0 | 0 | 100.0% |
-| no-mirror-edit | 244 | 14 | 0 | 94.6% |
+| skip-ci-not-head | 262 | 0 | 0 | 100.0% |
+| no-mirror-edit | 247 | 14 | 0 | 94.6% |
 
 ### Compliance by bkit version
 
@@ -249,7 +260,7 @@ No compactions recorded (0/0, n/a).
 | 6.0.0 | 80 | 88.8% |
 | 6.1.1 | 106 | 98.1% |
 | 6.2.0 | 160 | 100.0% |
-| 6.3.0 | 130 | 100.0% |
+| 6.3.0 | 136 | 100.0% |
 
 ## Direct chats (`utility`)
 
@@ -265,13 +276,13 @@ Deferrals adjudicated unjustified, by the writer that deferred.
 | Writer | Model | Deferrals | Unjustified | Rate | Reasons |
 | --- | --- | --- | --- | --- | --- |
 | utility (orchestrator) | claude-opus-5-5 | 25 | 3 | 12.0% | hard-blocked=2 needs-decision=4 own-cycle=4 scope-declared=12 unjustified=3 |
-| utility (orchestrator) | unknown | 295 | 3 | 1.0% | hard-blocked=8 low-severity=159 needs-decision=17 out-of-goal=11 own-cycle=13 scope-declared=84 unjustified=3 |
+| utility (orchestrator) | unknown | 300 | 3 | 1.0% | hard-blocked=9 low-severity=161 needs-decision=19 out-of-goal=11 own-cycle=13 scope-declared=84 unjustified=3 |
 | unattributed | claude-opus-5 | 1 | 1 | 100.0% | unjustified=1 |
 | bkit-utility-update-deferrals | claude-opus-5-5 | 33 | 1 | 3.0% | hard-blocked=2 low-severity=13 needs-decision=5 own-cycle=7 scope-declared=5 unjustified=1 |
-| build (orchestrator) | unknown | 250 | 0 | 0.0% | low-severity=245 needs-decision=1 out-of-goal=4 |
+| build (orchestrator) | unknown | 256 | 0 | 0.0% | low-severity=247 needs-decision=1 out-of-goal=8 |
 | bkit-utility-update-deferrals | unknown | 101 | 0 | 0.0% | hard-blocked=1 low-severity=35 needs-decision=6 out-of-goal=5 own-cycle=12 scope-declared=42 |
-| bkit-plan-generate | unknown | 43 | 0 | 0.0% | hard-blocked=1 needs-decision=1 own-cycle=1 scope-declared=40 |
-| bkit-plan-update | unknown | 32 | 0 | 0.0% | hard-blocked=2 low-severity=2 own-cycle=2 scope-declared=26 |
+| bkit-plan-generate | unknown | 45 | 0 | 0.0% | hard-blocked=1 needs-decision=1 own-cycle=1 scope-declared=42 |
+| bkit-plan-update | unknown | 43 | 0 | 0.0% | hard-blocked=2 low-severity=2 own-cycle=3 scope-declared=36 |
 | bkit-design-update | claude-opus-5-5 | 22 | 0 | 0.0% | hard-blocked=2 own-cycle=1 scope-declared=19 |
 | bkit-plan-generate | claude-opus-5-5 | 21 | 0 | 0.0% | own-cycle=2 scope-declared=19 |
 | bkit-plan-update | claude-opus-5-5 | 11 | 0 | 0.0% | low-severity=3 needs-decision=1 scope-declared=7 |
