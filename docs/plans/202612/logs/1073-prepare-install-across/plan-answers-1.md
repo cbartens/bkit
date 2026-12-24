@@ -2,7 +2,7 @@
 
 - Question: Q2 — When and where the five live host runs happen (posted on the issue as Q121)
   - Owner's answer (the owner quoted the manager's line "Group 2 (Task 6) proves the command really works by running a real managed run on each host."): "Drop that, I will do myself over time not part of scope"
-  - Applied as: drop Group 2 / Task 6 and the five live host runs from scope, including Success Criterion 5 and every test-matrix row, Concrete Example part and Manual Verification step that needs a live host run. Add one Out of Scope row: the owner runs the hosts himself over time.
+  - Applied as: drop Group 2 / Task 6 and the five live host runs from scope, including Success Criterion 5 and every test-matrix row, Concrete Example part and Manual Verification step that needs a live host run. Add one Out of Scope row: the owner runs the five live host runs over time, outside this issue.
   - Decision: none
 - Question: Q5 — Which parent issues the live runs use (posted on the issue as Q123)
   - Owner's answer: "Drop that, I will do myself over time not part of scope"
