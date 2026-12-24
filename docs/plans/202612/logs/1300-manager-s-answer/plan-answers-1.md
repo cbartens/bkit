@@ -72,3 +72,17 @@ The owner answered on 24 December 2026, at about 12:40 UTC, in the manager chat.
 - Owner's answer: the owner had issue #1300 retyped as a Task. The accepted Narrative and Success Criteria are now in the issue body, word for word, under `### Narrative` and `### Success Criteria`.
 - Applied as: the plan's `Acceptance Scenario` cites the #1300 issue body as the source of its Narrative and Success Criteria. Their text does not change.
 - Decision: none
+
+The owner answered on 24 December 2026, at about 12:50 UTC, in the manager chat: "Q114 A, Q115 A". The manager relayed the answer word for word. The questions are at https://github.com/cbartens/bkit/issues/1300#issuecomment-8033302510. The manager's Q114 is plan question Q9; Q115 is the plan's `Sensitive-file changes` entry for `.bkit/core/engine/install/version-file.ts`.
+
+### Q9 — Builds paused in other worktrees
+
+- Owner's answer (Q114): "Q114 A"
+- Applied as: A. `bkit upgrade` also rewrites the status logs of every other live worktree, as `git worktree list --porcelain` lists them, reusing `activeRoots`. Add the test `migrateDecisionAnswerBy rewrites the status logs of a linked worktree`. A rewritten worktree holds an uncommitted change to its tracked run log until its build commits; a resume keeps the run's own log through the carry commit. Remove Q9 from the open questions and drop the B and C alternatives from Task 1.
+- Decision: 1300-old-by-values-migrated-on-upgrade
+
+### Q115 — The protected-file change the migration needs
+
+- Owner's answer (Q115): "Q115 A"
+- Applied as: A. The `Sensitive-file changes` entry for `.bkit/core/engine/install/version-file.ts` is approved exactly as written: `mergeCanonicalHashes` also skips `docs/plans/*/logs/*/status.jsonl`, beside the ledgers it skips today. Mark the entry approved, quoting the owner's words "Q115 A" with the date 24 December 2026 and the question link.
+- Decision: none
