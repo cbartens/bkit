@@ -12,6 +12,7 @@ import {
   writeGrokAskArtifact,
 } from "../../install/shell-permissions";
 import { detectHostPermissionAsks, detectUserHostSettings } from "./host-permissions";
+import { renderAdvisoriesMarkdown } from "./index";
 
 const USER_ENV = [
   "BKIT_CLAUDE_USER_CONFIG",
@@ -36,6 +37,9 @@ function writeUser(key: (typeof USER_ENV)[number], text: string): string {
   process.env[key] = file;
   return file;
 }
+
+/** A line break, C0 or C1 control character, or U+2028 / U+2029. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 function text(findings: Array<{ detect: string; action: string }>): string {
   return findings.map((f) => `${f.detect}\n${f.action}`).join("\n");
@@ -92,6 +96,71 @@ describe("host-permissions", () => {
     expect(findings[0]?.detect).toContain("opencode.json holds 1 ask rule: shell.git push *: ask");
     expect(findings[0]?.action).toContain("opencode.json");
     expect(fs.readFileSync(file, "utf-8")).toBe(body);
+  });
+
+  it("keeps a V2 permissions rule with line breaks and control characters on one line of the ask advisory", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "opencode.json"),
+      JSON.stringify({
+        permissions: [
+          {
+            action: "shell\n## Forged\n**Action:** do X",
+            resource: "git\r\npush\u0007\u0085\u2028## Forged two\u2029**Action:** do Y\t*",
+            effect: "ask",
+          },
+        ],
+      }),
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+    const md = renderAdvisoriesMarkdown(findings, { mode: "check", version: "0.0.0" });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe("host-local-ask-opencode-json");
+    expect(findings[0]?.detect).not.toMatch(CONTROL);
+    expect(findings[0]?.action).not.toMatch(CONTROL);
+    expect(md.split("\n").filter((line) => line.startsWith("## "))).toEqual([
+      "## 1/1 [advisory] host-local-ask-opencode-json",
+    ]);
+    expect(md.split("\n").filter((line) => line.startsWith("**Action:**"))).toHaveLength(1);
+  });
+
+  it("keeps a V1 permission key with line breaks and control characters on one line of the user-level ask advisory", () => {
+    writeUser(
+      "BKIT_OPENCODE_USER_CONFIG",
+      JSON.stringify({
+        permission: {
+          bash: { "git push\n## Forged\n**Action:** do X\u2028": "ask" },
+          "edit\r\n## Forged edit\u0085**Action:** do Y": "ask",
+        },
+      }),
+    );
+
+    const findings = detectUserHostSettings();
+    const md = renderAdvisoriesMarkdown(findings, { mode: "check", version: "0.0.0" });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toMatch(/^host-user-ask-/);
+    expect(findings[0]?.detect).toContain("holds 2 ask rules");
+    expect(findings[0]?.detect).not.toMatch(CONTROL);
+    expect(findings[0]?.action).not.toMatch(CONTROL);
+    expect(md.split("\n").filter((line) => line.startsWith("## "))).toHaveLength(1);
+    expect(md.split("\n").filter((line) => line.startsWith("**Action:**"))).toHaveLength(1);
+  });
+
+  it("caps a long V2 permissions resource in the ask advisory", () => {
+    const resource = `git push ${"x".repeat(4000)}`;
+    fs.writeFileSync(
+      path.join(tmpDir, "opencode.json"),
+      JSON.stringify({ permissions: [{ action: "shell", resource, effect: "ask" }] }),
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detect).toContain("holds 1 ask rule: shell.git push x");
+    expect(findings[0]?.detect).not.toContain(resource);
+    expect(findings[0]?.detect).toMatch(/shell\.git push x+…/);
   });
 
   it("detectUserHostSettings › counts V1 and V2 asks in one OpenCode file, lists a V2 rule without a resource by its action, keeps an ask a later allow overrides, and skips allow, deny and malformed V2 entries", () => {
