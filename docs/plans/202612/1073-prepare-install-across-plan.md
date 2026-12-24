@@ -27,7 +27,7 @@ Today the manager runs as a copy-and-paste prompt. The owner pastes one of five 
 
 The owner decided on 2026-12-14 ([comment 7688079080](https://github.com/cbartens/bkit/issues/1073#issuecomment-7688079080)) that the manager ships as one workflow source. It renders into one copy per host, and each copy holds only that host's lines. The renderer has no way to keep text for one host only today. The tracker dialect in `.bkit/core/engine/render/trackers.ts` selects text by tracker, not by host.
 
-This plan adds that host selection. It turns the settled #260 prompt into `.bkit/core/workflows/bkit-manage.md` and registers the workflow in the router and catalogues. It proves install and upgrade on all five hosts, and closes with owner-started live runs on each host.
+This plan adds that host selection. It turns the settled #260 prompt into `.bkit/core/workflows/bkit-manage.md` and registers the workflow in the router and catalogues. It proves install and upgrade on all five hosts. Live managed runs on each host are out of scope: the owner runs them himself over time (`Out of Scope`).
 
 The build must start from local `dev` at or after `abf000cb2`, because that commit holds `.agents/rules.md` § Manager Rules. See the first assumption in `Open Questions & Assumptions`.
 
@@ -36,7 +36,7 @@ The build must start from local `dev` at or after `abf000cb2`, because that comm
 - #1300 edits `.bkit/core/.bkit/workflows.md` § Managed-run ask-point authority and `managedRunFor` in `.bkit/core/engine/commands/lib.ts`. This plan only points to that section and changes no engine code there.
 - #1300 also builds the reader of the run's `host` file. The owner approved #1300's Q5: at run start the manager writes its host name as one line (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) into `<git-common>/bkit-outbox/manage/{N}/host`, beside the run's `active` marker, and bkit reads it to print the owner-command form for that host (decision `1300-manager-host-file-picks-owner-command-form`; file format from `docs/plans/202612/1300-manager-s-answer-plan.md` Assumption 8). This plan depends on that contract: each per-host `bkit-manage` copy writes the file at run start (Task 2). It does not plan #1300's reader. Neither build waits for the other: with no reader the file is unused, and with no writer the reader prints both forms.
 - #1305 changes how rules are re-read after compaction on Cursor and Antigravity. This plan relies on the compaction re-read that is on `dev` today.
-- #1289 (Cursor loads no bkit hook) and #1305 decide whether a manager on Cursor and Antigravity keeps § Manager Rules and the owner-answer guard. Task 6's Cursor and Antigravity runs do not wait for them. Each gap they leave is recorded as a host limit, because Success Criterion 5 keeps every host eligible when a capability is unavailable.
+- #1289 (Cursor loads no bkit hook) and #1305 decide whether a manager on Cursor and Antigravity keeps § Manager Rules and the owner-answer guard. This plan does not wait for them. It installs the manager on Cursor and Antigravity as on every other host, and a gap they leave shows up as a host limit in the manager's run report (Success Criterion 2).
 
 **Related Issues:**
 
@@ -96,7 +96,8 @@ Make the refined prompt from [#260 — Create and refine the bkit-manage prompt]
 2. The manager uses the existing model registry, active marker, worker rules, approvals and complete phase workflows. It can coordinate a parent and its children without a new CLI. A missing capability produces a clear next action.
 3. Prep stops before build or push. Delivery lands code through review and `/bkit-ship`, by pull request or on local `dev`, as the run's `Publish` setting says. The workflow preserves explicit stops, owner-only decisions and existing resume, retry and escalation behaviour.
 4. For a local run, the manager checks at kickoff that the local mode from [#924 — Feature: Let every workflow land on local dev without pushing](https://github.com/cbartens/bkit/issues/924) is available, puts `publish=false` in every worker's brief and pushes `dev` in batches. If local mode is missing, it says so and never switches to remote by itself. The manager adds no landing routine of its own.
-5. Exercise the installed workflow on all five hosts. Record verified progress and any host limits. Keep every host eligible even when a capability is unavailable.
+
+The issue's fifth criterion (exercise the installed workflow on all five hosts) is out of scope by the owner's answer to Q2: the owner runs the hosts himself over time (`Out of Scope`).
 
 ### Process Sketch
 
@@ -110,17 +111,13 @@ Make the refined prompt from [#260 — Create and refine the bkit-manage prompt]
 
 ### Concrete Example
 
-**Setup:** The owner of a repo with bkit installed for Claude, Codex, Cursor, OpenCode and Antigravity upgrades to the version that ships this plan. Parent issue #P has two children: #A needs nothing from the owner, and #B needs one owner decision. The run is remote (`Publish: true`).
+**Setup:** The owner of a repo with bkit installed for Claude, Codex, Cursor, OpenCode and Antigravity upgrades to the version that ships this plan.
 
 **Steps:**
 
 1. Owner runs `bkit upgrade` → System writes `.claude/commands/bkit-manage.md`, `.agents/skills/bkit-manage/SKILL.md`, `.cursor/commands/bkit-manage.md`, `.opencode/commands/bkit-manage.md` and `.agents/plugins/bkit/skills/bkit-manage/SKILL.md`. The Codex copy holds only Codex's `Host tools` lines, and the Claude copy holds only Claude's.
-2. Owner opens Codex at the manager's pinned model and types `$bkit-manage #P until=prep` → System re-reads `.agents/rules.md` § Manager Rules, creates the `active` marker, asks the one question #B needs, and starts `/bkit-plan` for #A in a worker chat at once.
-3. Owner answers the question → System starts `/bkit-plan` for #B, and stops once both plans exist, with no build and no push.
-4. Owner starts a delivery run with `/bkit-manage #P` → System builds each issue in a worker, reviews it and runs `/bkit-ship` for each. Each issue lands by pull request.
-5. Owner types "stop" midway, then restarts the run → System stops at the next safe point, and the restart carries on from the run journal without starting #A or #B twice.
 
-**Outcome:** #A and #B are merged through `/bkit-ship`, #P is closed, and every manager answer is written down on the issues. The run used no command outside `bkit --help`.
+**Outcome:** Each host has one `bkit-manage` entry that holds only its own host's lines. Live runs on a real parent (a prep run, a reviewed delivery, a stop and a restart) are the owner's own runs over time, outside this plan (`Out of Scope`).
 
 ### Edge Cases
 
@@ -154,7 +151,7 @@ The first twelve rows are the #260 design's Key Edge Cases, word for word. Where
 | The manager's rendered header reaches 20,000 characters on any host and tracker | the registration test fails, so the header is trimmed before it ships. |
 | The workflow text calls a verb or flag the CLI does not have (for example `bkit manage state` or `bkit tips --workflow=manage`) | the shape test fails, so the workflow never requires a proposed command. |
 | The manager posts a run report | it posts plain markdown through the tracker's comment tool and never calls `bkit issues comment`, which refuses a call with no workflow-run proof (decision `1073-bkit-manage-reports-through-tracker-mcp`). |
-| #924's local mode is not on `dev` when the rest of this work is done | the local-delivery live case is recorded as untested on #1073, and #1347 keeps it open. |
+| #924's local mode is not on `dev` when the rest of this work is done | the local-delivery live case is not part of this plan: the owner runs it himself over time (`Out of Scope`), and #1347 keeps it open. |
 | A host cannot do something the run needs (no worker sessions, no Remote Control, no Allow prompt) | the manager names the missing capability and the next action, records the limit in its run report on the parent issue, and the host stays eligible. It writes no `.bkit/friction.jsonl` row itself: decision `260-host-failures-write-friction` gives that row to engine detectors, which stay with #1347 (decision `1073-host-limits-in-run-report-no-agent-friction-rows`). |
 
 ### Derived Test Matrix
@@ -185,8 +182,6 @@ The first twelve rows are the #260 design's Key Edge Cases, word for word. Where
 | The Codex copy of `bkit-manage` sends a Claude, Cursor, OpenCode or Antigravity session to its own host's copy. | Unit | `.bkit/core/engine/render/hosts.test.ts` | 2 |
 | Every host row of the router names an existing `bkit-manage` command file. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 5 |
 | Install and upgrade all five hosts without missing or duplicate entries. | Integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 5 |
-| Run prep and a reviewed delivery on a real parent. Check a pause, independent work, resume, stop and close. Record any unsupported action for each host. | @live (golden) | Linked host run evidence in this issue | 6 |
-| Once #924 is on `dev`, run a local delivery with several landings and one batch push. Check that a commit from outside the run stops the push, that a failed push stops once and keeps the unpushed list across a restart, and that a CI failure reopens only the affected issue. | @live (golden) | Linked host run evidence in this issue | 6 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -240,26 +235,13 @@ No breaking change for a consumer. A workflow source with no host block renders 
 - **Assumption:** The Narrative and Success Criteria come from #1073's own fields, not from the #260 design's Acceptance Scenario. The design's version requires `bkit manage` verbs, and the issue text of 2026-12-23 and 2026-12-24 is newer and drops them ("no new CLI"). → If the owner wants the design's criteria, the plan needs new CLI work, which `Out of Scope` excludes.
 - **Assumption:** `bkit tips --workflow=manage` (#1279) is not used. `bkit tips --help` prints the general usage on `dev`, so the verb does not exist, and the #260 prompt calls it only "when available". → If the workflow called it, every kickoff would call a command that exits 1 (`--workflow=manage` is outside `TIPS_CONTEXTS` in `.bkit/core/engine/cli.ts`), and Task 2's command test would fail. This plan does not wait for #1279.
 - **Assumption:** #1287 lands before this build starts and changes only how OpenCode agent frontmatter writes `tools:` in `.bkit/core/engine/render/hosts.ts`. → If #1287 also changes `applyOpencodeCommand`, Task 1 rebases its wiring onto the new function.
-- **Assumption:** The manager writes no `.bkit/friction.jsonl` row itself. The owner's decision `260-host-failures-write-friction` gives that row to engine detectors, and rejects telling the agent to write it. The owner's 2026-12-23 scope revision moved those detectors (WS-9) out of #1073, so they stay with #1347 under the first `Out of Scope` row. A host limit goes into the run's report on the parent issue and, through Task 6, into `.bkit/providers.md` § Smooth managed runs (decision `1073-host-limits-in-run-report-no-agent-friction-rows`). → If the owner wants friction rows from managed runs now, the detectors become in-scope engine work, which the first `Out of Scope` row excludes.
-- **Assumption (Q1 A — How a local run lands work before #924 exists):** Work lands only through `/bkit-ship`. A local run with no #924 local mode reports the gap at kickoff and does not land locally. The newer #1073 text says work lands through review and `/bkit-ship` and the manager adds no landing routine of its own, which supersedes the older #260 hand-run squash workaround. Step: 3. Evidence: `docs/plans/202612/logs/1073-prepare-install-across/plan-input-1.md:31`. An owner answer overrides it. → If it is wrong, local runs cannot deliver until #924 ships, and Task 2's landing text and its `bkit-manage lands only through bkit-ship and keeps a local run local` test need a hand-run squash path instead.
-- **Q2 — When and where the five live host runs happen [check this first]:** The issue needs evidence from a real managed run on each host before it closes, and only the owner can start a top-level chat on each host. Three facts constrain where those runs happen. `.bkit/providers.md` § Smooth managed runs says "Run from the main checkout on `dev`", and keeps feature worktrees under `.worktrees/{FID}`. The new manager reaches the main checkout only when this build lands. Two earlier owner decisions moved owner-run live checks out of the build and kept the issue open until they finished: `719-live-checks-deferred-to-owner-use` ("the owner's own use after ship is the live check") and `1079-task13-manual-post-release-check` ("the feature issue stays open until that check completes"). → The owner decides.
-  - A) Keep the live runs inside the build as Task 6. The build pauses there, and the owner starts each host's manager from the build's worktree (`.worktrees/1073-prepare-install-across`) — the evidence lands with the code, but the manager runs outside the main checkout that § Smooth managed runs requires, the plan cannot say where the workers' `.worktrees/{FID}` folders and their landings end up, and the build stays open until all five runs finish.
-  - B) Land Group 1 first. Task 6 stays in the plan as the owner's post-land task: the owner runs the five hosts from the main checkout on `dev`, and #1073 stays open until Task 6's DONE WHEN holds — this follows both earlier owner decisions and the documented run rule, but the build closes before the evidence exists, so closing the build does not close the issue.
-  - C) Move the live runs into a child issue of #1347 — the build closes fastest, but it moves Success Criterion 5 out of this issue, a scope change only the owner may make.
-  - Recommended: B) — it is the only option that runs the manager where the documented rule says to, and it repeats how the owner handled owner-run live checks twice before. Earlier owner decisions decide it (`Decision order` step 2: `719-live-checks-deferred-to-owner-use`, `1079-task13-manual-post-release-check`), and `.bkit/providers.md` § Smooth managed runs confirms it (step 3). A breaks that documented rule (step 1). C is a scope change (`Scope discipline`).
-  - Default if unanswered: the plan stops at Gate 1 until you answer. A breaks the run rule, and B changes when Task 6 runs relative to the build's close, so neither is safe to assume.
-- **Q3 — Raising the word ceiling:** The new workflow adds about 9,000 to 10,000 counted words, which is roughly 15 to 17% of the 58,512-word `workflows` ceiling. The real-repo ceiling test then fails until the ceiling rises, and only the owner can raise it. → The owner runs one command when Task 2's text is final.
+- **Assumption:** The manager writes no `.bkit/friction.jsonl` row itself. The owner's decision `260-host-failures-write-friction` gives that row to engine detectors, and rejects telling the agent to write it. The owner's 2026-12-23 scope revision moved those detectors (WS-9) out of #1073, so they stay with #1347 under the first `Out of Scope` row. A host limit goes into the run's report on the parent issue (decision `1073-host-limits-in-run-report-no-agent-friction-rows`). → If the owner wants friction rows from managed runs now, the detectors become in-scope engine work, which the first `Out of Scope` row excludes.
+- **Assumption (Q1 A — How a local run lands work before #924 exists, answered by the owner):** Work lands only through `/bkit-ship`. A local run with no #924 local mode reports the gap at kickoff and does not land locally. The owner answered: "everything lands through bkit-ship in either local or remote mode". Local mode comes from #924, which is still open. Decision: `1073-bkit-manage-non-step-workflow-on-existing-commands`. → If it is wrong, local runs cannot deliver until #924 ships, and Task 2's landing text and its `bkit-manage lands only through bkit-ship and keeps a local run local` test need a hand-run squash path instead.- **Q3 — Raising the word ceiling:** The new workflow adds about 9,000 to 10,000 counted words, which is roughly 15 to 17% of the 58,512-word `workflows` ceiling. The real-repo ceiling test then fails until the ceiling rises, and only the owner can raise it. → The owner runs one command when Task 2's text is final.
   - A) The owner raises the ceiling once, with `pnpm bkit:text:ceiling update --reason "bkit-manage workflow (#1073)"`, with no cuts elsewhere — one owner action, and the text stays complete.
   - B) Cut the shared text until the total fits under today's ceiling — no owner action, but it removes settled #260 guidance that the issue says to keep.
   - Recommended: A) — a new feature may raise the ceiling with no cuts elsewhere, as the owner has allowed before, and B removes in-scope text that the issue says to keep (`Decision order` step 2; `Completeness over shortcuts`).
   - Default if unanswered: the plan assumes A, and the build pauses at Task 3 for the owner's command. The command runs after the last edit to workflow text in Group 1, including any challenge remediation. A later edit to `.bkit/core/workflows/*.md` changes the count again, so it needs the command again.
 - **Assumption (Q4 A — How a local run checks for #924's local mode with no new command):** The manager reads the installed `.bkit/workflows.md` § `/bkit-ship` and treats local mode as available only when that section describes landing on local `dev` without a push. It asks the owner nothing and adds no new part, beating the `Publish: local` settings-line option on usability and waiting for a #1352 `bkit manage` check on speed, and #924 rewrites the section this check reads when it lands. Step: 5. Evidence: `.bkit/core/.bkit/workflows.md:1195`. An owner answer overrides it. → If it is wrong, or #924 lands without describing local landing in that section, a local run keeps reporting "local mode missing" after #924 ships, and Task 2's kickoff check needs another signal.
-- **Q5 — Which parent issues the live runs use:** The live runs need, on each host, a prep run and a reviewed delivery on a real parent. The Concrete Example needs a parent with one child that waits on an owner answer and one that does not. The plan names no such parent today. → The owner decides.
-  - A) Before Task 6, file one small parent per host, each with two small real children: one that needs an owner decision and one that needs none, filed under #1080 — every run has the shape the Concrete Example tests, and a host defect cannot disturb milestone work, but it costs ten small issues and their deliveries.
-  - B) Use the next eligible children of the active milestone parent (#1094) on each host in turn — no extra issues, but the five runs share one real queue, the needed shape (one child waiting on the owner) is not guaranteed, and a defect on an unproven host can stall real deliveries.
-  - C) The owner names a parent when each host's run starts — flexible, but each run stops for that answer.
-  - Recommended: A) — only A guarantees the shape that the matrix row and the Concrete Example check, so the evidence proves what Success Criterion 5 asks (`Decision order` step 3: the plan's own `Derived Test Matrix` and `Concrete Example`). It also keeps unproven hosts away from milestone work.
-  - Default if unanswered: the plan assumes A. The orchestrator files the five parents and ten children before Task 6 starts.
 
 ### 👤 ✅ Human Confirmation
 
@@ -272,7 +254,7 @@ No breaking change for a consumer. A workflow source with no host block renders 
 1. **Smallest approach (taken):** One workflow source with host blocks, rendered by the existing per-host functions, using existing commands only. The owner set this scope: the 2026-12-14 decision ([comment 7688079080](https://github.com/cbartens/bkit/issues/1073#issuecomment-7688079080)) settles the host-only blocks, and the Q96 A end state ([comment 8029419514](https://github.com/cbartens/bkit/issues/1073#issuecomment-8029419514)) settles one entry per host, no new CLI and three tasks.
    - It leaves out unattended operation, a `bkit manage` command family, new guards and local landing, which go to #1347, #1352 and #924.
    - It gives up engine checks for run state: the manager keeps its run journal by hand, as the #260 prompt does today.
-   - The plan takes it. The runbook splits the issue's three tasks into six, each smaller and within the caps, in two groups so the full group gate runs before the live runs.
+   - The plan takes it. The runbook splits the issue's three tasks into five, each smaller and within the caps, in one group. The issue's real-use runs are out of scope by the owner's answer to Q2 (`Out of Scope`).
 2. **Five separate workflow sources, one per host (rejected):** No render change is needed, but the shared 50,000 characters live five times. `Decision order` step 1: it departs from the owner's one-source decision, and it breaks `One home per fact`.
 3. **One copy with every host's text, the agent picking its own lines (rejected):** No render change is needed, but each host reads four other hosts' tool lines on every request. `Decision order` step 1: the owner's decision rules it out, and it would also lose at step 6 on `Fewer tokens`.
 4. **Host selection inside `substituteWorkflow` in `.bkit/core/engine/render/trackers.ts` (rejected):** One pass over the text, but it mixes two marker dialects and changes the signature that every tracker caller uses. `Decision order` step 5: the chosen design changes no existing signature (maintainability). The issue also names `hosts.ts` as the place.
@@ -285,20 +267,21 @@ No breaking change for a consumer. A workflow source with no host block renders 
 | Excluded item | Why `Exempt` or `pulled in` | Where it belongs |
 | --- | --- | --- |
 | New management commands, session hooks, monitoring infrastructure, guard changes, scheduling engines, new landing checks and rewrites of the phase workflows. [#1352 — Assess whether bkit needs a manage CLI command family](https://github.com/cbartens/bkit/issues/1352) evaluates possible commands independently and does not block this task. | `Exempt`: the installed workflow meets every Success Criterion with existing commands and host tools. Each of these adds engine support on top. | #1352 for commands, #1347 for unattended operation; deferral `1073-oos-manage-engine-hooks-guards` |
-| Building local landing itself belongs to [#924 — Feature: Let every workflow land on local dev without pushing](https://github.com/cbartens/bkit/issues/924). It does not block installation. If it is not on `dev` when this task is otherwise done, record the local run as untested. #1347 keeps that acceptance case open. | `Exempt`: the manager only checks for local mode at kickoff (Task 2) and records the local live case as untested when it is missing (Task 6). Building local landing is #924's chain. | #924 (#849, #936, #937, #938, #939); deferral `1073-oos-local-landing-build` |
+| Building local landing itself belongs to [#924 — Feature: Let every workflow land on local dev without pushing](https://github.com/cbartens/bkit/issues/924). It does not block installation. If it is not on `dev` when this task is otherwise done, record the local run as untested. #1347 keeps that acceptance case open. | `Exempt`: the manager only checks for local mode at kickoff (Task 2). The local live case is one of the owner's own live runs (the live-runs row below). Building local landing is #924's chain. | #924 (#849, #936, #937, #938, #939); deferral `1073-oos-local-landing-build` |
 | One shared per-host workflow render function, used by the install modules and by every test matrix (`catalog-parity.test.ts`, `hosts.test.ts`, `workflow-shape.test.ts` each build the five-host list by hand), so that a new render step such as host selection reaches every path at once. | `Exempt`: Task 1 adds host selection to each existing per-host function and updates the matrices' Claude entry, which meets Success Criterion 1. One shared function is a refactor of every install module and test matrix. | A follow-up render refactor; deferral `1073-oos-shared-per-host-workflow-render` |
 | A `manage` heading for `bkit issues comment --workflow-heading` (`.bkit/core/engine/commands/workflow/issues.ts:473`), so manager reports get a standard heading; this is an engine change outside "no new CLI" and belongs with #1352. | `Exempt`: the manager posts its reports through the tracker MCP and calls no `bkit issues comment` (decision `1073-bkit-manage-reports-through-tracker-mcp`), so no heading is needed. | #1352; deferral `1073-oos-manage-comment-heading` |
 | Render-side fix for kn-43 on the existing tracker markers. Collapsing the doubled blank lines that prettier-forced marker spacing leaves in every current mirror is its own render change, beyond the host-block case this plan needs. | `Exempt`: Task 1 makes only the host-block render leave no doubled blank line. The tracker render serves every current mirror and changes them all. | A kn-43 render fix; deferral `1073-oos-kn43-render-fix-tracker-markers` |
 | Per-host isolation of `.agents/skills/` for the existing six workflows. The overlap is an accepted advisory (`antigravity-codex-skill-overlap`) today; giving every host only its own workflow skills would be a separate issue across all workflows. | `Exempt`: the manager's Codex copy sends other hosts' sessions to their own copy through a `codex` host block (Task 2). Isolation for every workflow changes the install layout on every host. | Its own issue; deferral `1073-oos-per-host-agents-skills-isolation` |
 | Unknown-noun detection for every workflow. Extending `unknownCalls` so it flags unknown nouns and unquoted `bkit` calls in all workflows, not only the manager, would harden the existing six as well. | `Exempt`: Task 2's manager-specific command test covers the new workflow. Extending it to the six existing workflows hardens text this plan does not change. | A follow-up test hardening; deferral `1073-oos-unknown-noun-detection-all-workflows` |
 | Register host-block selection as a capability in `scripts/graphify/bkit-graph-drift-rules.json` (marker `bkit:host`, owner `.bkit/core/engine/render/hosts.ts`), following the `bkit:tracker` row at `docs/capabilities.md:84`. Propose it as a follow-up if the plan does not decide it. | `Exempt`: the render works and is tested without the register row, and the row needs `pnpm bkit:graph:refresh` on staged files. | A follow-up register update; deferral `1073-oos-register-host-blocks-capability` |
+| Live managed runs of the installed `/bkit-manage` on each of the five hosts (prep, a reviewed delivery, a pause, resume, stop and close on a real parent, plus the local-delivery case once #924 is on `dev`), the parent issues they use, and the dated per-host status in `.bkit/providers.md` § Smooth managed runs that they would set. The owner answered Q2 and Q5: "Drop that, I will do myself over time not part of scope". | `Exempt`: the owner removed them from scope. Only the owner can start a top-level manager chat on each host, and he runs them in his own use over time. | The owner's own use after this plan lands; deferral `1073-oos-owner-live-host-runs` |
 
 ## Suggested Scope Expansion
 
 <!-- prettier-ignore -->
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
-| Manager on hosts other than Claude | `docs/deferrals.jsonl` `260-manage-on-other-hosts` (OPEN) | The whole plan | This plan delivers it. Close the row when Task 6's evidence lands. |
+| Manager on hosts other than Claude | `docs/deferrals.jsonl` `260-manage-on-other-hosts` (OPEN) | The whole plan | This plan installs the manager on every host. Keep the row open until the owner's own live runs verify each host (`Out of Scope`). |
 | Manager wave-report wiring | `docs/deferrals.jsonl` `909-bkit-manage-wave-report-wiring` | Task 2 reporting section | Keep deferred. It needs a reporting command (#1352). |
 | Manager due item and verdict on guard retries | `docs/deferrals.jsonl` `1143-manager-due-item-and-verdict-on-guard-retries` (TRIAGED to #1073) | Task 2 recovery section | Re-point to #1347. It needs a guard change, which `Out of Scope` excludes. |
 | Guard-tier permission verb and stale `active` diagnostics | `docs/deferrals.jsonl` `1153-managed-run-guard-tier-permission-verb-and-stale-active-diagnostics` (TRIAGED to #1073) | `active` marker use | Re-point to #1352. It is a new CLI verb. |
@@ -313,8 +296,8 @@ No breaking change for a consumer. A workflow source with no host block renders 
 | Commit-format hook rewraps hook source after mirror render | `docs/failures.jsonl` `commit-format-hook-rewraps-hook-source-after-mirror-render-leaving-check-drift` (TRIAGED) | Task 5 mirror render | Keep separate. Watch for it when Task 5 commits the mirrors. |
 | A "Try again" rerun grants the manager no fix round | `docs/failures.jsonl` `manager-try-again-rerun-grants-no-fix-round` | Task 2 recovery section | Keep separate. It is a workflow-gate behaviour, not part of the manager text. |
 | Host-settings check at manage start | #1279 | Task 2 kickoff | Keep separate. The verb does not exist yet. |
-| Retire the copy-and-paste prompt on #260 | #260 index comment 8025545253, row `v7` | After Task 6 | Fold in as a tracker follow-up for the orchestrator: post a new #260 comment that points to `/bkit-manage` once Task 6 lands. |
-| Cursor modes cell names the CLI approval mode | `docs/deferrals.jsonl` `1143-providers-md-cursor-modes-cell-names-cli-approval-mode` (OPEN, LOW) | The `.bkit/providers.md` edits in Tasks 1, 4 and 6, including Cursor's row | Keep deferred, unless the owner folds it into Task 6's Cursor status edit. |
+| Retire the copy-and-paste prompt on #260 | #260 index comment 8025545253, row `v7` | After this plan lands | Fold in as a tracker follow-up for the orchestrator: post a new #260 comment that points to `/bkit-manage` once this plan lands. |
+| Cursor modes cell names the CLI approval mode | `docs/deferrals.jsonl` `1143-providers-md-cursor-modes-cell-names-cli-approval-mode` (OPEN, LOW) | The `.bkit/providers.md` edits in Tasks 1 and 4 | Keep deferred. |
 | Upgrade leaves a stale challenge LOW in the install modules | `docs/deferrals.jsonl` `1053-upgrade-leaves-stale-challenge-low-bkit-core-engine-install-modules-index-ts-202` (OPEN, LOW) | Task 5's install and upgrade of the new mirror paths (`listRenderedMirrors`) | Keep deferred. |
 | Compaction re-read in the session rules advisory | `docs/deferrals.jsonl` `947-compaction-agents-skip-challenge-low-bkit-core-hooks-session-rules-advisory-js-79` (OPEN, LOW) | The compaction re-read the manager relies on | Keep with #1305. |
 | Run workers on other hosts by a configured order | #1294 (open) | The `Host tools` sections of `bkit-manage.md` | Keep separate. |
@@ -348,9 +331,8 @@ None — no new routes, DB writes, secrets, or user input.
 - [x] **Dependency Versions:** outdated dependencies and the toolchain and stack CLI versions are checked.
   - `pnpm bkit:deps:outdated` exited 0. It lists @vitest/coverage-v8 5.1.0 → 5.1.2, vitest 5.1.0 → 5.1.2, tsx 4.23.15 → 4.23.16, oxlint 1.92.0 → 1.98.0, oxlint-tsgolint 7.0.2006 → 7.0.2009, prettier 3.9.10 → 3.10.3, lint-staged 17.6.0 → 17.7.0, @types/node 24.19.2 → 26.6.12, vite 6.4.6 → 8.4.4 and cross-spawn 7.1.2 → 8.0.0 (runtime, major). None of these blocks this plan.
   - Toolchain: node v24.22.0, pnpm 10.34.9 and gh 2.102.0.
-  - Host CLIs for Task 6: claude 2.1.358, codex-cli 0.179.0, opencode v2.6.5, agy 1.6.4, and grok 2.0.25 as the Cursor CLI.
 - [x] **Existing-Solution Search (reuse over duplicate):** the in-repo, dependency and ecosystem searches are recorded in `Reuse Inventory`.
-- [x] **User Context:** access to the files is confirmed, and missing user information is listed in `Open Questions & Assumptions`. Task 6 needs the owner on each host (Q2) and a parent issue per host (Q5).
+- [x] **User Context:** access to the files is confirmed, and missing user information is listed in `Open Questions & Assumptions`. The owner's ceiling command (Q3) is the only owner action the build needs.
 - [x] **Project Context:** the relevant `docs/knowledge.jsonl` and `docs/decisions.jsonl` rows are read.
   - Decisions: `260-manage-runs-on-every-host`, `260-worker-line-file-is-the-report`, `260-host-failures-write-friction`, `1136-orchestrators-top-model-per-host`, `1153-managed-run-ask-point-authority`, `1234-owner-answer-prompts-in-managed-runs-where-a-person-is-asked`, `1234-cursor-keeps-managed-run-owner-answer-refusal`, `1143-decisions-apply-by-owner-hard-deny-only-in-managed-run`, `1280-claude-desktop-managed-runs-use-bypass-permissions`, `1287-preserve-permissions-and-deny-replies`, `715-build-publish-setting`, `719-live-checks-deferred-to-owner-use`, `1079-task13-manual-post-release-check` and `1300-manager-host-file-picks-owner-command-form`.
   - `260-host-failures-write-friction` stands: the plan builds none of its detectors and adds no agent-written friction row in their place (the friction assumption in `Open Questions & Assumptions`).
@@ -389,7 +371,7 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | architecture | `docs/architecture.md` | yes — a new workflow source and a render change | `docs/architecture.md` § File placement | covered | None. |
 | technology | `docs/technology.md` | yes — five execution hosts | `docs/technology.md` § Execution Hosts, § Conventions | covered | None. |
 | security | `docs/security.md` | yes — the new workflow header and the word ceiling | `docs/security.md` § Untrusted Content & Prompt Injection, § Word ceiling update | covered | None. |
-| testing | `docs/testing.md` | yes — unit, integration and live tiers | `docs/testing.md` § Tiers this project has | partial | The doc marks @live (golden) not applicable and describes manual host checks. Task 6's owner-started host runs are those manual checks, so the matrix tags them `@live (golden)` because they reach a real external host. |
+| testing | `docs/testing.md` | yes — unit and integration tiers | `docs/testing.md` § Tiers this project has | covered | The doc marks @live (golden) and E2E not applicable and describes manual host checks. The owner's live host runs are out of scope (`Out of Scope`), so the matrix has Unit and Integration rows only. |
 | observability | `docs/observability.md` | yes — the render error message | `docs/observability.md` § Log Format | covered | None. |
 | deployments | `docs/deployments.md` | no — no release, CI or branch change | none | none | None. |
 | data schema | `docs/data-schema.md` | no — no database | none | none | None. |
@@ -402,7 +384,7 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | shared instructions | `.bkit/instructions.md` | yes — the new workflow carries shared clauses | `.bkit/instructions.md` § Clauses | covered | None. |
 | authoring | `.bkit/authoring.md` | yes — agent-read files are edited | `.bkit/authoring.md` § All Agent-Read Files, § Docs | covered | None. |
 | areas | `docs/areas.md` | yes — the Core row lists the workflows | `docs/areas.md` Core row | covered | Task 4 adds the manager to the row. |
-| product guide | `DETAILS.md` | yes — the #260 design's WS-16 names a `DETAILS.md` recovery section | `DETAILS.md` line 141 (the manager's Codex model line), `.agents/docs.md` row "Full product guide … Humans only" | partial | The newer #1073 text (issue Task 2 `UPDATE` line) places recovery guidance in `.bkit/core/.bkit/providers.md`. Task 4 writes it there and adds a pointer to it in `DETAILS.md`, so the fact has one home. Task 6 records each host's dated live facts in § Smooth managed runs. |
+| product guide | `DETAILS.md` | yes — the #260 design's WS-16 names a `DETAILS.md` recovery section | `DETAILS.md` line 141 (the manager's Codex model line), `.agents/docs.md` row "Full product guide … Humans only" | partial | The newer #1073 text (issue Task 2 `UPDATE` line) places recovery guidance in `.bkit/core/.bkit/providers.md`. Task 4 writes it there and adds a pointer to it in `DETAILS.md`, so the fact has one home. |
 | agent entry gate | `.bkit/core/AGENTS.md` (rendered to `AGENTS.md`) | yes — its `**Workflows:**` gate is the only route into `.bkit/router.md` | `.bkit/core/AGENTS.md` line 8 on local `dev` | covered | Task 3 adds `bkit-manage` to the gate. |
 
 Carry each required read and each doc update into the runbook task that needs it (`READ:` and `UPDATE:` lines).
@@ -441,11 +423,10 @@ None.
 | Registration and text checks | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | Read of `ALL`, `ROUTED`, `unknownCalls`, the header-ceiling test and the `Step 1` lookup test on `dev`; `.bkit/core/engine/commands/registry.ts` (`COMMANDS`); `TIPS_CONTEXTS` in `.bkit/core/engine/cli.ts` | The `ALL`-driven tests already check CLI calls, the header ceiling and the binary lookup for six workflows. `unknownCalls` skips any noun outside `COMMANDS`, so it cannot catch `bkit manage state` | EXTEND | Add `manage` to `ALL` and later to `ROUTED`, measure the header on each host's render, and add the manager-specific cases, including a command check that reports unknown nouns and fixed-value flag values. |
 | Per-host copy checks | `.bkit/core/engine/render/hosts.test.ts` | Read of the per-workflow loops at lines 799 and 1038 | The existing host render tests cover six workflows | EXTEND | Add host-block cases, and raise the workflow count to seven. |
 | Install and upgrade checks | `.bkit/core/engine/install/modules/index.integration.test.ts` | Read of its `describe` blocks; `dispatchModules` and `renderManagedOutputs` in `.bkit/core/engine/install/modules/index.ts` | Module-dispatch tests run real installs into temporary repos | EXTEND | Add one install-and-upgrade case for the manager on all five hosts. |
-| Live-run status per host | `.bkit/core/.bkit/providers.md` | Read of § Smooth managed runs | It has a per-host `Status` column ("Live-verified", "Managed orchestration unverified") | EXTEND | Task 6 sets each host's status from its evidence. |
 
 ## Architecture & Component Changes
 
-**Ledger rows:** `1073-host-blocks-select-per-host-at-render`, `1073-bkit-manage-non-step-workflow-on-existing-commands`, `1073-oos-manage-engine-hooks-guards`, `1073-oos-local-landing-build`, `1073-bkit-manage-reports-through-tracker-mcp`, `1073-host-limits-in-run-report-no-agent-friction-rows`, `1073-oos-shared-per-host-workflow-render`, `1073-oos-manage-comment-heading`, `1073-oos-kn43-render-fix-tracker-markers`, `1073-oos-per-host-agents-skills-isolation`, `1073-oos-unknown-noun-detection-all-workflows`, `1073-oos-register-host-blocks-capability`
+**Ledger rows:** `1073-host-blocks-select-per-host-at-render`, `1073-bkit-manage-non-step-workflow-on-existing-commands`, `1073-oos-manage-engine-hooks-guards`, `1073-oos-local-landing-build`, `1073-bkit-manage-reports-through-tracker-mcp`, `1073-host-limits-in-run-report-no-agent-friction-rows`, `1073-oos-shared-per-host-workflow-render`, `1073-oos-manage-comment-heading`, `1073-oos-kn43-render-fix-tracker-markers`, `1073-oos-per-host-agents-skills-isolation`, `1073-oos-unknown-noun-detection-all-workflows`, `1073-oos-register-host-blocks-capability`, `1073-oos-owner-live-host-runs`
 
 ### Database Migrations
 
@@ -546,7 +527,6 @@ The renderer gains host-only blocks. Every per-host workflow render keeps the bl
 
 - In § Command files › Body, document the `bkit:host` marker contract: host names, the multi-host list, the error on a malformed block, the run order after tracker substitution and before tool rewrites, and that a host block never sits inside or between tracker blocks (Task 1).
 - Add the per-host invocation and recovery guidance for `/bkit-manage`: `/bkit-manage` on Claude, Cursor and OpenCode, `$bkit-manage` on Codex, and the skill on Antigravity. Recovery covers taking a run over from the `active` marker and the run journal, orphaned workers, and comments that fail to post (Task 4).
-- In § Smooth managed runs, set each host's `Status` from Task 6's evidence, with the date of each fact.
 
 #### [MODIFY] `README.md`, `.bkit/core/.bkit/README.md`, `docs/areas.md`, `DETAILS.md`
 
@@ -616,7 +596,7 @@ None.
 <!-- prettier-ignore -->
 | Existing artifact | Replaced by | Decision | Justification |
 | --- | --- | --- | --- |
-| The five per-host copy-and-paste manager prompts on #260 (comments 8025518744, 8025518251, 8025518927, 8025519608, 8025520503) | `.bkit/core/workflows/bkit-manage.md` and its five rendered copies | RETAIN-WITH-REASON | (b) staged rollout. The pasted prompts stay usable until Task 6 proves each host, then #260 gets a new comment that points to `/bkit-manage`. Kill date: when #1073 closes. Follow-up issue: #260 itself (open), where the orchestrator's new comment pointing to `/bkit-manage` retires the five prompts and updates the index comment's `v7` row. Tracker comments are not repo files, so no `[DELETE]` task exists. |
+| The five per-host copy-and-paste manager prompts on #260 (comments 8025518744, 8025518251, 8025518927, 8025519608, 8025520503) | `.bkit/core/workflows/bkit-manage.md` and its five rendered copies | RETAIN-WITH-REASON | (b) staged rollout. The pasted prompts stay usable until this plan lands, then #260 gets a new comment that points to `/bkit-manage`. Kill date: when #1073 closes. Follow-up issue: #260 itself (open), where the orchestrator's new comment pointing to `/bkit-manage` retires the five prompts and updates the index comment's `v7` row. Tracker comments are not repo files, so no `[DELETE]` task exists. |
 | Text in `.bkit/core/.bkit/prompts.md` and `.bkit/core/.bkit/providers.md` that tells the owner to paste the manager prompt | The `/bkit-manage` entry text (Tasks 3 and 4) | DELETE | The installed command replaces the paste. Task 3 rewrites the `prompts.md` lines in place, and Task 4 rewrites the `providers.md` lines. |
 
 No test file becomes obsolete. The tests whose workflow counts, lists or Claude render change are updated in place (Tasks 1, 2 and 5).
@@ -639,7 +619,7 @@ No test file becomes obsolete. The tests whose workflow counts, lists or Claude 
 | `.bkit/core/.bkit/router.md` | `manage` command (Task 3). |
 | `.bkit/core/.bkit/workflows.md` | File Layout, When to Run, the `/bkit-manage` section, the workflow counts, and the host-block authoring note (Task 3). |
 | `.bkit/core/.bkit/prompts.md` | § Orchestrators Manager entry (Task 3). |
-| `.bkit/core/.bkit/providers.md` | The marker contract (Task 1); per-host invocation and recovery (Task 4); § Smooth managed runs status (Task 6). |
+| `.bkit/core/.bkit/providers.md` | The marker contract (Task 1); per-host invocation and recovery (Task 4). |
 | `.bkit/core/.bkit/README.md` | § Triggering workflows (Task 4). |
 | `README.md` | Command table row (Task 4). |
 | `DETAILS.md` | A pointer to the `/bkit-manage` recovery guidance and live status in `.bkit/providers.md` (Task 4). |
@@ -658,7 +638,7 @@ Code-only — `git revert` sufficient.
 
 ## Agent Execution Runbook
 
-The runbook is two groups, within the caps of 5 tasks and 25 tests per group. Group 1 (Tasks 1-5, 21 `TEST FIRST` tests) builds, registers and installs the manager, and its group gate runs the full suite before any live run. Group 2 (Task 6) holds the owner-started live runs; where and when they run follows Q2's answer.
+The runbook is one group, within the caps of 5 tasks and 25 tests per group. Group 1 (Tasks 1-5, 21 `TEST FIRST` tests) builds, registers and installs the manager, and its group gate runs the full suite. The live host runs are the owner's own, outside this plan (`Out of Scope`).
 
 Integration shape (advice only): one PR for Group 1 is fine. If review is easier in parts, commit Task 1 on its own first, because it is the only engine change.
 
@@ -792,7 +772,7 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
     - The two tests below pass.
     - `pnpm tsx .bkit/core/engine/cli.ts upgrade` has written the five `bkit-manage` mirrors listed in `Architecture & Component Changes` and the root `AGENTS.md`, and `bkit check` reports no drift.
     - A dogfood run of the packed tarball (`pnpm build`, `pnpm pack`, then `bkit install` with all five host flags in a fresh scratch consumer, then `bkit upgrade`) leaves exactly one `bkit-manage` entry per host on disk, with no `bkit:host` marker in any copy. A host's entry is the file at its own path; a host that also lists the Codex copy under `.agents/skills/` does not count as a second entry.
-    - `pnpm bkit:gate:static-unit-integration` passes, so the full suite has run on the final code before any live run.
+    - `pnpm bkit:gate:static-unit-integration` passes, so the full suite has run on the final code.
   - **TEST FIRST:**
     - `.bkit/core/engine/install/modules/index.integration.test.ts` `install and upgrade the manager once per host` fails on missing or duplicate entries: a fresh five-host install or the following upgrade leaving any of the five manager paths missing, a second `bkit-manage` file in one host's own command or skill folder, another host's `Host tools` lines in a copy, or a leftover `bkit:host` marker.
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `router.md names an existing command file for every host and command` fails on a router host row whose `bkit-manage` command file does not exist. It is an existing test, updated: it turns red when `manage` joins `ROUTED` and green once the upgrade writes the five mirrors.
@@ -800,31 +780,6 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
-
-<!-- bkit:group 2 start -->
-
-### TASK GROUP 2: Live manager runs on each host
-
-<!-- bkit:task 6 start -->
-
-- [ ] **TASK 6:** Run the installed manager live on each host and record the evidence.
-  - **READ:** `docs/testing.md`: § Tiers this project has (manual host checks).
-  - **READ:** `.bkit/core/.bkit/providers.md`: § Smooth managed runs, including "Run from the main checkout on `dev`".
-  - **UPDATE:** `.bkit/core/.bkit/providers.md`: in § Smooth managed runs, each host's `Status` cell states what its live run verified and each limit it showed, with the date of each fact.
-  - **DEPENDS ON:** 5
-  - **DONE WHEN:** Evidence for each host records what ran, what landed and any limitations.
-    - The runs happen where and when Q2's answer says, on the parent issues Q5's answer names.
-    - #1073 has one evidence comment per host (five in all). Each links the run and says what ran: prep, then a reviewed delivery on a real parent, covering a pause, independent work, resume, stop and close.
-    - Each comment also says what landed, and lists every unsupported action and its next action.
-    - The Cursor and Antigravity runs do not wait for #1289 or #1305. Each gap those issues leave is listed as a host limit.
-    - A defect a live run finds in `bkit-manage.md` is filed as a follow-up issue linked from that host's evidence comment, so it has a route beyond the limitation list. A fix that changes workflow text needs the owner's ceiling command again (Q3).
-    - The local-delivery case either ran, if #924 is on `dev`, or is recorded "untested — #924 not on `dev`" on #1073 and #1347.
-    - `.bkit/core/.bkit/providers.md` § Smooth managed runs matches the comments, and a final `pnpm tsx .bkit/core/engine/cli.ts upgrade` leaves `bkit check` clean.
-  - **TEST FIRST:** n/a — @live (golden) tier only. These are owner-started live host runs, with evidence on the issue.
-
-<!-- bkit:task 6 end -->
-
-<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
@@ -872,6 +827,3 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
 > **Owner-run acceptance checks, advisory only.** An unticked box blocks nothing: not the merge, and not plan approval. This is not a Gate 1 human-confirmation section.
 
 - [ ] **Step 1:** In a fresh scratch consumer, install the packed tarball with all five host flags. Open each host's `bkit-manage` copy and check that it names only that host's tools.
-- [ ] **Step 2:** On each host, start `/bkit-manage #N until=prep` on that host's parent from Q5 and check that it stops before any build or push.
-- [ ] **Step 3:** On one host, run a reviewed delivery and type "stop" midway. Restart the run and check that no issue starts twice.
-- [ ] **Step 4:** Start a local run (`Publish: false`) before #924 is on `dev`, and check that the kickoff says local mode is missing and does not switch to remote.
