@@ -9,6 +9,10 @@ import type { PreflightFinding } from "../before/index.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { grokAskByHand, writeGrokAskArtifact } from "../../install/shell-permissions.js";
 import { parseJson, readTextFile } from "../../shared/json.js";
+import { oneLine } from "../../shared/text.js";
+
+/** Longest an ask rule may be when shown in a finding, in characters. */
+const ASK_ENTRY_MAX = 200;
 
 type Host = "claude" | "codex" | "opencode" | "cursor" | "antigravity";
 
@@ -242,7 +246,11 @@ function askFinding(
   entries: string[],
   local: boolean,
 ): PreflightFinding {
-  const shown = entries.slice(0, 5).join("; ");
+  const file = oneLine(where);
+  const shown = entries
+    .slice(0, 5)
+    .map((entry) => oneLine(entry, ASK_ENTRY_MAX))
+    .join("; ");
   const more = entries.length > 5 ? ` (+${entries.length - 5} more)` : "";
   const owner = local
     ? "they are this repo's own rules"
@@ -250,8 +258,8 @@ function askFinding(
   return {
     id,
     severity: "advisory",
-    detect: `${where} holds ${entries.length} ask rule${entries.length === 1 ? "" : "s"}: ${shown}${more}. The guard refuses a recoverable command once instead of asking, so an ask here halts a run until a person answers.`,
-    action: `bkit leaves these rows in place because ${owner}. An ask rule makes the host stop and wait for a person, so an unattended run halts at that command. If runs should not wait for a row, remove it from ${where}.`,
+    detect: `${file} holds ${entries.length} ask rule${entries.length === 1 ? "" : "s"}: ${shown}${more}. The guard refuses a recoverable command once instead of asking, so an ask here halts a run until a person answers.`,
+    action: `bkit leaves these rows in place because ${owner}. An ask rule makes the host stop and wait for a person, so an unattended run halts at that command. If runs should not wait for a row, remove it from ${file}.`,
   };
 }
 
