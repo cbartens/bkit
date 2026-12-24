@@ -221,8 +221,8 @@
           "maxAttempts": 2
         },
         "publish": {
-          "remote": true,
-          "local": false
+          "remote": false,
+          "local": true
         },
         "escalate": {
           "ask": true,
