@@ -4174,7 +4174,7 @@ function opencodeOverride(root, cwd) {
     path.dirname(dir) === dir ? [] : [path.dirname(dir), ...above(path.dirname(dir))];
   const files = [
     ...pair(
-      env.OPENCODE_CONFIG_DIR ??
+      env.OPENCODE_CONFIG_DIR ||
         path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode"),
     ),
     ...(env.OPENCODE_CONFIG ? [path.resolve(env.OPENCODE_CONFIG)] : []),
@@ -4222,7 +4222,7 @@ function ownerPromptGap(host, command, ctx) {
   if (host === "opencode") {
     const root = callCheckout(ctx);
     if (!opencodeConfigAsks(root)) {
-      return "Ask the owner to run `bkit upgrade`, which puts bkit's `experimental.tool.auto` rows last in `policies` of `.opencode/opencode.json`.";
+      return "Ask the owner to run `bkit upgrade`, which puts bkit's `experimental.tool.auto` rows last in `policies` of `.opencode/opencode.json`, and then to restart OpenCode.";
     }
     const skip = ["OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG"].find(
       (name) => !/^(?:0|false)?$/i.test(process.env[name] || ""),
@@ -4232,7 +4232,7 @@ function ownerPromptGap(host, command, ctx) {
     }
     const override = opencodeOverride(root, path.resolve(ctx.cwd || root));
     if (override) {
-      return `\`${override}\` sets an \`experimental.tool.auto\` policy or cannot be read, so it may make OpenCode approve without asking. Ask the owner to take that policy out of it or make it readable.`;
+      return `\`${override}\` sets an \`experimental.tool.auto\` policy or cannot be read, so it may make OpenCode approve without asking. Ask the owner to take that policy out of it or make it readable, and then to restart OpenCode.`;
     }
     // the rows' globs match the command as written, with one space between words
     if (/^(?:cd .+ && )?"[^"]+" decisions apply --by=owner/.test(command)) return null;

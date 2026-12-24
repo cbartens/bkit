@@ -1031,17 +1031,19 @@ export function writeCodexRulesArtifact(
 export const GROK_CONFIG_RELPATH = ".grok/config.toml";
 
 /** A bkit ask row in `.grok/config.toml`, current or stale. */
-const GROK_BKIT_ROW = /^Bash\((?:npx )?bkit decisions apply \*--by[= ]owner(?![\w-]).*\)$/;
+const GROK_BKIT_ROW =
+  /^Bash\((?:(?:(?:npx|pnpm) \*)?bkit|node \*cli\.js) decisions apply \*--by[= ]owner(?![\w-]).*\)$/;
 
 /**
  * The `[permission]` `ask` rows Grok Build prompts on, even under `--always-approve`. Grok matches
  * each command of a chain without its quotes, extra spaces and the program's folder, so one plain
- * glob per program form and flag spelling covers them all.
+ * glob per program form and flag spelling covers them. No bkit hook refuses another form there, so
+ * the package runners and bkit's `cli.js` have rows too; a program held in a variable matches none.
  */
 export function buildGrokAskRows(): string[] {
   return askTierRows().flatMap((row) =>
     (row.programs ?? [])
-      .flatMap((program) => [program, `npx ${program}`])
+      .flatMap((program) => [program, `npx *${program}`, `pnpm *${program}`, "node *cli.js"])
       .flatMap((program) =>
         askFlagSpellings(row).map((flag) =>
           wrapClaudeBash(`${program} ${(row.subwords ?? []).join(" ")} *${flag}*`),
@@ -1357,14 +1359,22 @@ function stripGrokAskRows(text: string): string {
 
 /**
  * The Grok config at `cwd` and `edit`'s result for it. `refused` says why the file stays as it is:
- * it is not UTF-8, or its TOML cannot be merged into safely.
+ * it cannot be read, it is not UTF-8, or its TOML cannot be merged into safely.
  */
 function editGrokConfig(
   cwd: string,
   edit: (text: string) => string,
 ): { abs: string; before: string | null; after: string; refused: string | null } {
   const abs = path.join(cwd, GROK_CONFIG_RELPATH);
-  const raw = fs.existsSync(abs) ? fs.readFileSync(abs) : null;
+  let raw: Buffer | null = null;
+  try {
+    raw = fs.readFileSync(abs);
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException;
+    if (code !== "ENOENT") {
+      return { abs, before: null, after: "", refused: `content bkit cannot read (${message})` };
+    }
+  }
   const before = raw === null ? null : raw.toString("utf-8");
   const text = before ?? "";
   if (raw !== null && !Buffer.from(text, "utf-8").equals(raw)) {
@@ -1415,7 +1425,7 @@ export function grokAskByHand(result: GrokAskResult): string {
 /**
  * Remove bkit's ask rows from `.grok/config.toml`: `deleted` when they were all it held,
  * `stripped` when other content stays, `none` when nothing changes. `refused` says why rows that
- * are there could not be removed. Under `dryRun` nothing is written.
+ * are there, or may be in a file bkit cannot read, stay. Under `dryRun` nothing is written.
  */
 export function removeGrokAskRows(
   cwd: string,
@@ -1423,7 +1433,7 @@ export function removeGrokAskRows(
 ): { outcome: "none" | "stripped" | "deleted"; refused: string | null } {
   const { abs, before, after, refused } = editGrokConfig(cwd, stripGrokAskRows);
   if (before === null || before === after) {
-    const left = buildGrokAskRows().some((row) => holdsGrokRow(before ?? "", row));
+    const left = before === null || buildGrokAskRows().some((row) => holdsGrokRow(before, row));
     return { outcome: "none", refused: left ? refused : null };
   }
   const empty = after.trim() === "";

@@ -1902,8 +1902,8 @@ it("a managed run on OpenCode leaves the owner answer to the host prompt only wh
     expect(verdict?.fix, name).toContain("experimental.tool.auto");
     expect(verdict?.fix, name).toContain("bkit upgrade");
     expect(verdict?.fix, name).toContain(`cd ${repo} && ${answer}`);
-    // OpenCode reloads a changed config file itself
-    expect(verdict?.fix, name).not.toContain("restart");
+    // OpenCode may run with its file watcher off, and then keeps the config it started with
+    expect(verdict?.fix, name).toContain("restart OpenCode");
   }
   fs.rmSync(file);
   expect(classifyShell(answer, "opencode", managed)?.tier).toBe("deny");
@@ -1967,6 +1967,7 @@ it("a managed run on OpenCode refuses the owner answer when a higher-ranked conf
     expect(got, named).toMatchObject({ tier: "deny", table: "hard" });
     expect(got?.fix, named).toContain(`\`${named}\``);
     expect(got?.fix, named).toContain("experimental.tool.auto");
+    expect(got?.fix, named).toContain("restart OpenCode");
     expect(got?.fix, named).toContain(`&& ${answer}`);
   };
   for (const file of files) {
@@ -1997,6 +1998,14 @@ it("a managed run on OpenCode refuses the owner answer when a higher-ranked conf
     vi.stubEnv(key, undefined);
   }
   expect(verdict()).toBeNull();
+
+  // OpenCode reads an empty folder variable as unset
+  const home = path.join(global, "opencode.json");
+  write(home, allow);
+  vi.stubEnv("OPENCODE_CONFIG_DIR", "");
+  expectRefusal(home);
+  vi.stubEnv("OPENCODE_CONFIG_DIR", undefined);
+  fs.rmSync(home);
 
   // a variable that makes OpenCode skip the project config, and bkit's rows with it
   for (const key of ["OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG"]) {

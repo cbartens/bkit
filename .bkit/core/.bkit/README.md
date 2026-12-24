@@ -325,7 +325,7 @@ Block updates keep the comment prefixes (`# `, `// `) before the markers.
 | `.cursor/hooks/bkit-gateguard.cjs` | cursor | `.bkit/core/.cursor/hooks/` | Tier 2 slash-comment |
 | `.cursor/hooks/bkit-readguard.cjs` | cursor | `.bkit/core/.cursor/hooks/` | Tier 2 slash-comment. Repeat-read advisory. |
 | `.cursor/cli.json` | cursor | derived from `.agents/context.md` mcp-servers | Tier 1 (canonical-overwrite). Cursor CLI / cloud-agent `Mcp(<server>:*)` allows. |
-| `.grok/config.toml` | cursor | `buildGrokAskRows` | Merged: only bkit's four owner-answer rows in the `[permission]` `ask` list; everything else in the file is yours. Uninstall removes only those rows. |
+| `.grok/config.toml` | cursor | `buildGrokAskRows` | Merged: only bkit's eight owner-answer rows in the `[permission]` `ask` list; everything else in the file is yours. Uninstall removes only those rows. |
 | `.opencode/opencode.json` | OpenCode | `.bkit/shared/.opencode/opencode.json` | Tier 2 JSON deep-containment; `@@OPENCODE_*@@` sentinels rendered to the chosen tracker + provider. Opt-in via `bkit install --opencode=<provider>`. |
 | `.opencode/commands/bkit-*.md` | OpenCode | `.bkit/core/workflows/` | Host pass — always overwrite |
 | `.opencode/agents/bkit-*.md` | OpenCode | `.bkit/core/prompts/` | Host pass — always overwrite |

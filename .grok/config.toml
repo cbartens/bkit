@@ -2,6 +2,10 @@
 ask = [
   'Bash(bkit decisions apply *--by=owner*)',
   'Bash(bkit decisions apply *--by owner*)',
-  'Bash(npx bkit decisions apply *--by=owner*)',
-  'Bash(npx bkit decisions apply *--by owner*)',
+  'Bash(npx *bkit decisions apply *--by=owner*)',
+  'Bash(npx *bkit decisions apply *--by owner*)',
+  'Bash(pnpm *bkit decisions apply *--by=owner*)',
+  'Bash(pnpm *bkit decisions apply *--by owner*)',
+  'Bash(node *cli.js decisions apply *--by=owner*)',
+  'Bash(node *cli.js decisions apply *--by owner*)',
 ]

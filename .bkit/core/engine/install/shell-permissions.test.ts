@@ -1415,8 +1415,12 @@ it("the owner-answer ask rows name only the standard form on Claude and on OpenC
 const GROK_ROWS = [
   "'Bash(bkit decisions apply *--by=owner*)'",
   "'Bash(bkit decisions apply *--by owner*)'",
-  "'Bash(npx bkit decisions apply *--by=owner*)'",
-  "'Bash(npx bkit decisions apply *--by owner*)'",
+  "'Bash(npx *bkit decisions apply *--by=owner*)'",
+  "'Bash(npx *bkit decisions apply *--by owner*)'",
+  "'Bash(pnpm *bkit decisions apply *--by=owner*)'",
+  "'Bash(pnpm *bkit decisions apply *--by owner*)'",
+  "'Bash(node *cli.js decisions apply *--by=owner*)'",
+  "'Bash(node *cli.js decisions apply *--by owner*)'",
 ];
 const GROK_INLINE = GROK_ROWS.join(", ");
 /** `rows` as the lines of a multi-line TOML list, each after `indent` and with a comma. */
@@ -1544,7 +1548,7 @@ it("replaces a stale Grok owner-answer row, adds a missing one and leaves the co
   try {
     const stale = [
       '"Bash(bkit decisions apply *--by=owner)"',
-      "'Bash(npx bkit decisions apply *--by owner *)'",
+      "'Bash(npx *bkit decisions apply *--by owner *)'",
     ];
     fs.writeFileSync(
       file,
@@ -1606,6 +1610,31 @@ it("leaves a .grok/config.toml it cannot merge unchanged and names the rows to a
       expect(perms.removeGrokAskRows(cwd, false), form).toMatchObject({ outcome: "none" });
       expect(fs.readFileSync(file).equals(before), form).toBe(true);
     }
+    // a path that exists and cannot be read as a file
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    expect(perms.writeGrokAskArtifact(cwd, false)).toMatchObject({
+      wrote: false,
+      missing: rows,
+      refused: expect.stringContaining("EISDIR"),
+    });
+    expect(perms.removeGrokAskRows(cwd, false)).toEqual({
+      outcome: "none",
+      refused: expect.stringContaining("EISDIR"),
+    });
+    fs.rmdirSync(file);
+    // `.grok` itself is a file, so its config can neither be read nor created
+    const folder = path.dirname(file);
+    fs.rmdirSync(folder);
+    fs.writeFileSync(folder, "mine\n");
+    expect(perms.writeGrokAskArtifact(cwd, false)).toMatchObject({
+      wrote: false,
+      missing: rows,
+      refused: expect.stringContaining("ENOTDIR"),
+    });
+    expect(fs.readFileSync(folder, "utf-8")).toBe("mine\n");
+    fs.rmSync(folder);
+    fs.mkdirSync(folder);
     // bkit cannot tell whether such a file holds rows added by hand, and uninstall cannot remove them
     const byHand = `[[permission]]\nask = [${JSON.stringify(rows[0])}, ${GROK_ROWS.slice(1).join(", ")}]\n`;
     fs.writeFileSync(file, byHand);
@@ -1656,6 +1685,11 @@ it("the Grok ask rows ask for every owner-answer spelling Grok normalizes", asyn
     '"/repo/node_modules/.bin/bkit" decisions apply --by owner --file=d.md',
     "npx bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
     "cd /repo && npx bkit decisions apply --file=d.md --by owner",
+    "npx -y bkit decisions apply --by=owner --file=d.md",
+    "npx @cbartens/bkit decisions apply --by=owner --file=d.md",
+    "pnpm bkit decisions apply --by=owner --file=d.md",
+    "pnpm exec bkit decisions apply --by=owner --file=d.md",
+    "node ./node_modules/@cbartens/bkit/dist/cli.js decisions apply --by owner --file=d.md",
   ]) {
     expect(verdict(cmd), cmd).toBe("ask");
   }
@@ -1664,6 +1698,8 @@ it("the Grok ask rows ask for every owner-answer spelling Grok normalizes", asyn
     '"/repo/node_modules/.bin/bkit" decisions apply --by=manager --file=d.md --answer=Q1=A',
     'cd /repo && "/repo/node_modules/.bin/bkit" decisions apply --by=headless --file=d.md',
     "npx bkit decisions apply --by manager --file=d.md --answer=Q1=A",
+    "pnpm exec bkit decisions apply --by=manager --file=d.md --answer=Q1=A",
+    "node dist/cli.js decisions apply --by=headless --file=d.md",
   ]) {
     expect(verdict(cmd), cmd).toBe("allow");
   }
