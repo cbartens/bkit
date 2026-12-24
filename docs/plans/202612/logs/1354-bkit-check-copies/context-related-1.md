@@ -361,6 +361,163 @@ OpenCode did not run. The 58-file gate remains passed at `662995a78`. The requir
 
 Hold under [Q85](https://github.com/cbartens/bkit/issues/1287#issuecomment-7980514650) until a working isolated local environment is available and the owner authorizes a new method. Keep [Q69](https://github.com/cbartens/bkit/issues/1287#issuecomment-7970993693) limits and the single unused inspection.
 
+## #1339 — Warn when Grok Build’s user settings ask for permission (open)
+
+https://github.com/cbartens/bkit/issues/1339
+
+### Narrative
+
+As a Grok Build Terminal UI user, I want `bkit check` to explain why I may still receive permission prompts when an old Cursor setting suggests otherwise. My settings and permissions must stay unchanged.
+
+### Success Criteria
+
+- Check the selected user TOML file only, respecting an isolated fixture override, `GROK_HOME` and the default `~/.grok/config.toml`. Separate the Terminal UI from the IDE and legacy CLI. Verify the current and legacy key behavior for the target version before implementation.
+- A valid `[ui] permission_mode = "ask"` produces one advisory. Consult the legacy `approval_mode` only if the primary key is absent. A malformed, ambiguous or unsupported selection yields an explicit unknown. Never infer a user preference from an unrelated table or the old Cursor JSON.
+- Explain that the inspected setting can cause prompts. Session options, policy and tool rules can affect actual behavior. Preserve existing JSON checks, deny rules and approvals.
+- Read a bounded regular file. Keep file contents, unrelated settings, user paths and path-derived identifiers out of findings and diagnostics. A missing file alone produces no warning.
+- Test entirely in isolated scratch homes. Verify no writes, identical sanitized output across paths, and unchanged behavior for other hosts.
+
+### Edge Cases
+
+<!-- prettier-ignore -->
+| Scenario | Expected behavior |
+| --- | --- |
+| Primary key says auto and legacy says ask | No ask advisory |
+| Primary key is invalid and legacy says ask | Unknown, no fallback |
+| Unsupported TOML, oversized or unreadable input | A bounded diagnostic without path or content |
+| Only a project file or obsolete Cursor user file says ask | No Grok user-mode warning |
+
+### Derived Test Matrix
+
+<!-- prettier-ignore -->
+| Test description | Type | Target file |
+| --- | --- | --- |
+| Path choice, precedence, invalid types, absent files and size boundary | Unit | `checks/after/host-permissions.test.ts` |
+| Existing JSON behavior and fixture isolation | Unit | `checks/after/host-permissions.jsonc.test.ts` |
+| One advisory or unknown, privacy and unchanged files across homes | Integration | `checks/after/index.test.ts` and scratch consumer |
+
+### Tasks
+
+1. Confirm which executable and version consume each permission setting. Compare isolated fixtures with [Grok Terminal UI permissions](https://docs.grok.com/build/features/permissions). Document any mismatch.
+2. Obtain owner decisions on the exact protected checker changes and supported TOML syntax. Preserve unknowns where coverage is incomplete.
+3. Once approved, add the read-only advisory through `detectUserHostSettings` and `alignmentFindings` in `.bkit/core/engine/checks/after/host-permissions.ts`. Prove the behavior and privacy boundaries with isolated tests.
+
+### Open Questions & Assumptions
+
+[Q50 A](https://github.com/cbartens/bkit/issues/1094#issuecomment-7934268011) approves filing only. Protected edits, any new dependency and any trade-off in TOML coverage require separate decisions.
+
+### Breaking Changes & Naming
+
+No configuration migration or permission changes. Keep advisory identifiers independent of user paths.
+
+### Out of Scope
+
+Moving or deleting `.cursor/`, editing settings, suppressing prompts, changing hook or agent discovery, and the five-host release audit.
+
+### Smallest fix
+
+Read one file and explain one setting without reconstructing the host’s full permission policy.
+
+### How it was found
+
+[CLI field evidence](https://github.com/cbartens/bkit/issues/1282#issuecomment-7879524096) found that Grok Build 2.0.25 ignored `~/.cursor/cli-config.json`. [The IDE](https://github.com/cbartens/bkit/issues/1282#issuecomment-7880132857) has a separate run mode. The [customization reference](https://docs.grok.com/build/agents-window/customize-cursor) distinguishes project files used by the editor from Terminal UI configuration.
+
+### References
+
+- [#1283 — Feature: Close host parity gaps and gate them pre-release](https://github.com/cbartens/bkit/issues/1283) tracks verification.
+- Deferral `1143-cursor-grok-config-permission-mode-check`. Local design `bae523872`, P-2 only. The remote design link will resolve after publication.
+
+**Parent design:** [1283-feature-close-host-design.md](https://github.com/cbartens/bkit/blob/dev/docs/plans/202612/1283-feature-close-host-design.md)
+**Workstreams:** WS-3, WS-4
+
+## Q32–Q33 · Decision history
+
+Withdrawn. Q50 A approved filing alone. The earlier reader and parser options carry no approval or active request. Recheck the smallest supported solution before proposing implementation.
+
+<details>
+<summary>Original question, recommendation and any recorded answer</summary>
+
+**Q32 — Approve the read-only Grok check?**
+
+The prior host-setting work did not authorize this reader. The project protects check sources.
+
+A) Owner grants exact approval for the Grok reader and adjacent tests — permits the scoped advisory implementation.  
+B) Leave the advisory pending while the release-review proposal follows its own approval process.
+
+The scope is `.bkit/core/engine/checks/after/host-permissions.ts` and the adjacent `host-permissions.test.ts`, `host-permissions.jsonc.test.ts` and `index.test.ts`. Select one isolated override or `$GROK_HOME/config.toml`, defaulting to `~/.grok/config.toml`. Read at most 64 KiB of configuration. Prefer `[ui].permission_mode` over legacy `approval_mode`. Warn on `ask` and report unknown inputs explicitly. Use fixed identifiers, isolate test homes and test the entire serialized output for private data. Keep all existing JSON behavior and permission settings. Regenerate corresponding compiled files through the build. Never write user settings.
+
+I recommend A at step 1 because the revised scope requires a check and reserves consent. No implementation before Q33 is resolved.
+
+```text
+Q32 A
+```
+```text
+Q32 B
+```
+
+**Q33 — Will you accept missed ask warnings in valid TOML?**
+
+A valid file with `permission_mode = "ask"` and an unrelated array could yield `unknown/unsupported` with the smaller reader. That reduces coverage and requires your decision. The other option changes the runtime dependencies.
+
+A) Adapt the existing scanner with the strict subset defined above — adds no dependency but leaves complex files for manual verification.  
+B) Approve a maintained full TOML parser after evaluating its exact version, license, types, published size and invalid-input behavior — covers more valid files but changes the runtime distribution.
+
+A allows extracting shared lexical helpers from `.bkit/core/engine/checks/tips/detect.ts` for the reader, preserving the existing MCP scanner behavior and fixtures. Support comments, ordinary tables, bare, dotted or quoted keys, single-line strings, booleans and integers. Validate the entire input. B requests an evaluation before any dependency decision.
+
+I recommend A at step 6, Runs finish unattended, provided the explicit unknown warning is acceptable. Without a reply the full requirement stands and work stays paused. No waivers or extra retries.
+
+```text
+Q33 A
+```
+```text
+Q33 B
+```
+
+</details>
+
+<!-- manage-1094:question-32 -->
+
+## Q50 · Decision history
+
+Answered. Filing only. No settings changes or implementation authorized.
+
+[Terminal UI permissions](https://docs.grok.com/build/features/permissions) document the user-file setting and key precedence. [Editor and CLI support](https://docs.grok.com/build/agents-window/customize-cursor) differs. The [CLI test](https://github.com/cbartens/bkit/issues/1282#issuecomment-7879524096) still applied project deny rules, and the [IDE test](https://github.com/cbartens/bkit/issues/1282#issuecomment-7879876183) loaded project agents. Preserve `.cursor/` project files. No directory migration is justified by the ignored user setting.
+
+<details>
+<summary>Original question, recommendation and any recorded answer</summary>
+
+**Answered: Q50 A — File a separate issue only, by owner, 22 December 2026 at 02:25 UTC.** [#1339 — Warn when Grok Build’s user settings ask for permission](https://github.com/cbartens/bkit/issues/1339) tracks the advisory.
+
+### Q50 — Should we file a separate Grok advisory?
+
+[#1338 — Audit five-host parity before release](https://github.com/cbartens/bkit/issues/1338)  
+The owner confirmed release review only. [The narrowed task](https://github.com/cbartens/bkit/issues/1338#issuecomment-7934234840) has no permission reader. Q32 and Q33 are withdrawn from this round. Q31 concerns only the shared release instruction.
+
+[Field tests](https://github.com/cbartens/bkit/issues/1282#issuecomment-7879524096) found that Cursor CLI running Grok Build 2.0.25 ignored `~/.cursor/cli-config.json` and used `~/.grok/config.toml`. [Cursor IDE](https://github.com/cbartens/bkit/issues/1282#issuecomment-7880132857) stores its run mode separately. The old file can look correct while the CLI still prompts.
+
+For example, if the selected user file contains the following, a future `bkit check` could warn that the user setting asks for approval.
+
+```toml
+[ui]
+permission_mode = "ask"
+```
+
+The proposal would inspect the current key first, then the legacy `approval_mode` only if the current key is absent. Report unknown for unsupported input. Use isolated fixtures and omit private paths, unrelated settings and file contents from output. It would explain one possible reason for unexpected prompts. Command-line overrides, tool-specific rules and the IDE can behave differently. It would never suppress a prompt, change settings or grant permissions.
+
+**A — File a separate issue only.** I recommend A under decision step 3 because the tested CLI reads a different file. Require proof of the current and legacy key behavior before implementation. A future protected read and any TOML dependency or coverage trade-off require separate approval.  
+**B — Leave it unfiled.** Keep the field-test notes and the deferral.
+
+```text
+Q50 A
+```
+```text
+Q50 B
+```
+
+</details>
+
+<!-- manage-1094:question-50 -->
+
 ## #1282 — Ship aligned smooth-run host settings across all five hosts (open)
 
 https://github.com/cbartens/bkit/issues/1282
@@ -2670,2565 +2827,1429 @@ Q103 A
 
 Anything useful here? https://github.com/cbartens/bkit/issues/1280
 
-## #1318 — Protect the GitHub token in the Antigravity setup advice (open)
+## #1302 — Shrink owner-answer ask rows by modelling host command splitting (closed)
 
-https://github.com/cbartens/bkit/issues/1318
+https://github.com/cbartens/bkit/issues/1302
+
+Follow-up to [#1234 — Let the owner answer from any chat through the host's Allow prompt](https://github.com/cbartens/bkit/issues/1234): option B in [comment 7896878531](https://github.com/cbartens/bkit/issues/1234#issuecomment-7896878531). Filed on the owner's go, 2026-12-21: "log the follow up issue you mentioned earlier already now to trim the numbers further with the fix we need for hosts".
 
 ### Narrative
 
-When GitHub tracker setup is missing, `bkit check` prints a `tracker-setup-github` advisory (`.bkit/core/engine/checks/after/github.ts:104`). Its Antigravity route tells the user to run `agy mcp add`, which writes the GitHub token in plain text to `~/.gemini/config/mcp_config.json`. The advice has no `chmod 600` step, so the file keeps the default permissions, and no `${BKIT_GH_TOKEN:?}` guard, so an empty variable silently writes an empty `Bearer` header.
+#1234 makes the host stop and ask the owner whenever a chat runs `bkit decisions apply --by=owner`. It does that with "ask" rows in `.claude/settings.json` (`permissions.ask`) and `.opencode/opencode.json` (`permission.bash` globs), generated by `askProgramForms` and `askGlobs` in `.bkit/core/engine/install/shell-permissions.ts`.
 
-`.bkit/core/.bkit/providers.md` (`:637-645`) already gives the safe steps; the advisory does not carry them.
+Both hosts match a rule against the command text, so every way of writing the command needs its own row. The count multiplies: 24 ways of calling bkit × 3 ways the line starts (nothing, `cd * && `, `cd *; `) × the `--by` spellings × 4 flag positions. That was 2,016 rows per host. #1234 Task 20 cuts the spellings from 7 to 3, which gives 864 rows per host.
+
+**Most of the `cd` rows are not needed, because both hosts already split a compound command and check each part on its own.**
+
+- Claude Code (https://code.claude.com/docs/en/permissions.md § Compound commands): "The recognized command separators are `&&`, `||`, `;`, `|`, `|&`, `&`, and newlines." And: "Deny and ask rules apply when any subcommand matches them". Its own example: "An ask rule like `Bash(git clean *)` still prompts you for `cd /tmp && git clean -f`".
+- Claude Code, same page § Wildcard patterns: "A `*` at the end, with a space before it, also matches the bare command." That "holds only when the trailing `*` is the rule's only wildcard".
+- OpenCode (https://opencode.ai/docs/permissions/): the shell resource is a "Scanner-produced command string; compound commands may produce several", and "Permission rules, saved approval patterns, and best-effort directory inference apply to every extracted subcommand and `cd` target." The page does not list which operators split a command, so the live check below settles `&&` and `;` for OpenCode.
+- OpenCode, same page: "A shell pattern ending in ` *` also matches the command without arguments". The page states no only-wildcard limit, unlike Claude.
+
+So `cd /repo && bkit decisions apply --by=owner` already prompts through the plain `bkit decisions apply --by=owner *` row. The `cd * && ` and `cd *; ` rows, a third of the set each, only exist because bkit's own copies of the host matching do not split.
+
+**What stops the smaller set today is bkit's own model of the hosts, not the hosts.** Two places hold simplified copies of the host matching. Neither splits a compound command:
+
+<!-- prettier-ignore -->
+| Where | Functions | Gap |
+| --- | --- | --- |
+| `.bkit/core/engine/install/shell-permissions.test.ts` (on branch `feat/1234-owner-answer-chat`, lines 708-760; lines 598-660 on `dev`) | `evaluateClaudeBash`, `evaluateOpencodeBash` | No splitting. The OpenCode copy also misses the trailing ` *` bare-command match. |
+| `.bkit/core/engine/install/shell-permissions.ts` (same branch, lines 560-596) | `claudeRuleMatches`, `evaluateClaudeShellVerdict`, `evaluateOpencodeShellVerdict` | Same gaps. `verifyShellPermissionParity` uses these, so the parity check (`bkit check`, the install integration tests) also rejects a smaller set. |
+
+A smaller set that the real hosts handle correctly therefore fails bkit's tests and parity check.
+
+**The study.** A scratch study in `.worktrees/1234-owner-answer-chat/tmp/1234-rowset/` (gitignored: `struct.ts`, `cases.ts`, `summary.mjs`, `count.mjs`, `s-*.json`, `candidate-*.json`) built row sets under two models of the hosts. Its numbers predate the Task 20 trim: they use all 7 `--by` spellings, so they compare with 2,016, not 864. The real count after this change must be measured.
+
+<!-- prettier-ignore -->
+| Row set (study file) | Matching model | Claude rows | OpenCode globs |
+| --- | --- | --- | --- |
+| Today's generator, before Task 20 | today's test copies | 2,016 | 2,016 |
+| Wider program patterns and fewer flag positions, `cd` rows kept (`s-es.json`, `candidate-evaluator-safe.json`) | today's test copies | 1,311 | 1,326 |
+| Candidate D: as above, with no `cd` rows (`s-ds.json`, `candidate-docs-safe.json`) | the hosts as their docs describe them | 427 | 238 |
+
+What the study found for candidate D:
+
+- It prompts for every owner-answer command in the test lists under the documented host model (0 failures), and every quote-only command stays silent.
+- Under today's test copies it gets 102 failures. Those are 102 host-and-command checks over 62 different commands, not 102 commands: 40 on Claude and 62 on OpenCode. 80 of them are `cd /repo && …` or `cd /repo; …` commands (the missing split). The other 22 are OpenCode only, where a bare command such as `bkit decisions apply --by=owner` misses its `… --by=owner *` glob (the missing trailing-space match).
+- `verifyShellPermissionParity` reported 8 findings for it. Two come from the way the study fed the rows in (it removed the rendered row). The other six are the same two gaps, in the generator's own copy.
+
+Candidate D uses two levers. (1) It drops the `cd` rows and folds the bare position into the trailing-` *` position where the host allows that. (2) It writes the 24 program forms as 17 wider patterns: `"*/bkit"` for the four quoted paths, `.*/bkit` for `./` and `../`, `pnpm * bkit` for `pnpm -s` and `pnpm exec`, `npx */bkit` for `npx @cbartens/bkit`, and `pnpm * */cli.js` / `pnpm * */cli.ts` for `pnpm tsx` and `pnpm exec tsx`. Lever 2 trades a little more room for a false prompt for fewer rows. The study's extra quote-only probes stayed silent under it.
+
+Under `.agents/rules.md` § Project Goals `Agents mean well`, the rows cover the forms an honest agent writes. The spellings only a deliberate dodge writes stay out, as in #1234 Task 20 (LOW per `.agents/rules.md` § Project Rules `Threat model`). The guard hook still classifies every form.
 
 ### Success Criteria
 
-- The Antigravity part of the advisory gives the token-safety steps inline: prefer the Marketplace plugin sign-in; else `agy mcp add` with `${BKIT_GH_TOKEN:?}`, then `chmod 600 ~/.gemini/config/mcp_config.json`, noting the file holds the token in plain text.
-- The other hosts' advice is unchanged.
+- `evaluateClaudeBash`, `evaluateOpencodeBash` and the generator's own `claudeRuleMatches`, `evaluateClaudeShellVerdict` and `evaluateOpencodeShellVerdict` split a compound command at the separators each host documents, outside quotes, and return deny or ask when any subcommand matches. The OpenCode copies also match a trailing-` *` glob against the bare command.
+- The generated owner-answer rows carry no `cd * && ` or `cd *; ` form. Each host gets the smallest set that still prompts for every form in `COVERED_OWNER_ANSWER_COMMANDS` and the #1234 Task 17 and Task 19 test lists. The measured count is written into the count test and `providers.md`.
+- Every quote-only command still gets no ask, `sudo bkit decisions apply --by=owner` is still denied on OpenCode, and `verifyShellPermissionParity()` returns no findings.
+- Live: Claude Code 2.1.353 and OpenCode 2.6.5 prompt for `cd <dir> && bkit decisions apply --by=owner …` and `cd <dir>; bkit decisions apply --by=owner …` with the new rows, and the results are recorded in `providers.md`.
+- `.bkit/core/.bkit/providers.md` § Guardrails (owner-answer row) and `.bkit/instructions.md` match the shipped rows, and `bkit check` reports no drift.
 
 ### Edge Cases
 
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| `BKIT_GH_TOKEN` unset when the user runs the advised command | The shell stops with an error instead of writing an empty token |
-| Host is not Antigravity | Advisory text unchanged |
+| A separator inside quotes: `git commit -m "docs; bkit decisions apply --by=owner"` | Not split; no ask (quote-only) |
+| `cd /repo && echo "run bkit decisions apply --by=owner here"` | Split into `cd /repo` and an `echo`; no ask |
+| `cd /repo; pnpm -s bkit decisions apply --by owner --file=d.md` | Ask on both hosts through the unprefixed row |
+| A compound command where one part matches a deny row and another an ask row | Deny wins on both hosts |
+| `sudo bkit decisions apply --by=owner` on OpenCode | Still deny (#1234 Task 6 ordering) |
+| The live check shows a host does not split at `&&` or `;` | Keep the `cd` forms for that host only and record it in `providers.md` |
+| Codex `prefix_rule`, Cursor, Antigravity | Unchanged: Codex matches from the first word, the other two prompt through the hook |
 
 ### Derived Test Matrix
 
 <!-- prettier-ignore -->
 | Test description | Type | Target file |
 | --- | --- | --- |
-| `buildTrackerSetupAdvisory > tracker-setup-github action gives the Antigravity token-safety steps inline` | unit | `.bkit/core/engine/checks/after/github.test.ts` |
+| The test evaluators split a compound command and ask when any subcommand matches | unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| The OpenCode test evaluator matches a trailing-space glob against the bare command | unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| `verifyShellPermissionParity` accepts owner-answer rows without `cd` forms | unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| The owner-answer rows carry no `cd * && ` or `cd *; ` form | unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| The owner-answer rows number the measured count on Claude and on OpenCode | unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| Ask rows match the guard's verdict for the same commands (parity) | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` |
 
 ### Tasks
 
 <!-- bkit:group 1 start -->
-### TASK GROUP 1: Antigravity token-safety advice
+### TASK GROUP 1: Rows sized to how the hosts really match
 <!-- bkit:task 1 start -->
-- [ ] **TASK 1:** Inline the safe Antigravity steps in the advisory
-  - **UPDATE:** the `tracker-setup-github` action in `.bkit/core/engine/checks/after/github.ts`
-  - **READ:** `.bkit/core/.bkit/providers.md` `:637-645`
-  - **DONE WHEN:** the advisory names the plugin sign-in first, the `${BKIT_GH_TOKEN:?}` guard and `chmod 600 ~/.gemini/config/mcp_config.json`
+- [ ] **TASK 1:** The test copies of the host matching split compound commands
+  - **UPDATE:** `evaluateClaudeBash` in `.bkit/core/engine/install/shell-permissions.test.ts`: split at `&&`, `||`, `;`, `|`, `|&`, `&` and newlines outside quotes, as Claude's docs list them; deny if any part matches a deny row, else ask if any part matches an ask row, else allow
+  - **UPDATE:** `evaluateOpencodeBash` in `.bkit/core/engine/install/shell-permissions.test.ts`: the same split, last-matching glob per part, the strongest result across the parts; a glob ending in ` *` also matches the bare command
+  - **READ:** `.bkit/core/hooks/shell-lex.js`: the quote-aware lexer the guard already uses, reused for the split where it fits
+  - **DONE WHEN:** the two evaluator tests pass, a separator inside quotes (`git commit -m "docs; bkit decisions apply --by=owner"`) is not split and gets no ask, and every existing `shell-permissions.test.ts` case still passes against today's rows
   - **TEST FIRST:**
-    - `.bkit/core/engine/checks/after/github.test.ts` `buildTrackerSetupAdvisory > tracker-setup-github action gives the Antigravity token-safety steps inline` fails on the action text lacking `chmod 600` and `${BKIT_GH_TOKEN:?}`
-<!-- bkit:task 1 end -->
-<!-- bkit:group 1 end -->
-
-### Open Questions & Assumptions
-
-- None.
-
-### How it was found
-
-Out-of-goal build challenge finding during [#1041 — Host-neutral install and checks sit in the Claude and Cursor parts](https://github.com/cbartens/bkit/issues/1041); raised again by the 202612 deferrals audit.
-
-### References
-
-**Audit reports:** docs/audits/202612/deferrals.md (findings deferrals-26)
-
-- Audit parent: [#344 — Deferrals triage](https://github.com/cbartens/bkit/issues/344)
-- `docs/deferrals.jsonl` key `1041-host-neutral-install-challenge-out-of-goal-bkit-core-engine-checks-after-github-ts-104-d527f2be`
-- `docs/security.md` § Trust boundaries
-
-## #1290 — Guard hooks: refused reads, host plan files, Codex subagent retries (open)
-
-https://github.com/cbartens/bkit/issues/1290
-
-### Narrative
-
-Field testing Claude, Antigravity and Codex for [#1282 — Ship aligned smooth-run host settings across all five hosts](https://github.com/cbartens/bkit/issues/1282) found three defects in bkit's shared guard hooks. All three are hit by an honest agent doing normal work, so under `.agents/rules.md` § Threat model each keeps its severity. One issue covers every host, because the code is shared.
-
-**1. ReadGuard records a read that guardrails refused (HIGH on Antigravity, LOW on Claude, Codex and Cursor).** ReadGuard is the hook that notices when an agent reads the same lines twice. Guardrails is the hook that refuses a `.env` read once and lets the identical retry run. Both hooks see the same read call, and ReadGuard does not know guardrails refused it. `repeatReadAdvice` (`.bkit/core/hooks/readguard-engine.js:227`) writes every target into the read log at line 246, so the refused `.env` read is logged as done and the retry counts as a repeat.
-
-- Claude CLI `2.1.353`: "After `bkit-guardrails.cjs` refused `Read` on `.env`, `bkit-readguard.cjs` still recorded `.env` lines 1–1 as read, so a follow-up read would be falsely flagged as a repeat." On Claude, ReadGuard only adds a note, so the retry gets a false note and still runs.
-- Antigravity CLI `1.6.1`: ReadGuard refuses a repeat read once (`.bkit/core/.bkit/providers.md` § ReadGuard). The field report says the two hooks run in parallel on `PreToolUse` (`view_file|read_file|run_command`, `.bkit/shared/.agents/plugins/bkit/hooks.json:22` and `:32`). The `.env` read "broke the run (deadlock)": guardrails refused the first read, ReadGuard refused the retry as a repeat, and the third call reset guardrails before Antigravity showed its own `File access` prompt. Antigravity App `2.41.3` showed the same loop.
-
-**2. GateGuard holds the host's own plan file (MEDIUM).** GateGuard refuses the first edit of any file outside the repository. `editTier` (`.bkit/core/hooks/gateguard-engine.js:500`) returns `refuse-once` for every path outside the repo (line 505), and `editTierGate` holds it through `holdOrRetry` (line 542). A host's own plan file is outside the repo by design:
-
-- Claude CLI `2.1.353` in plan mode: "[bkit GateGuard] /Users/…/.claude/plans/….md is a CI workflow file or lies outside the repository, so this first edit call is refused." Claude's docs say plan files go to `~/.claude/plans` unless `plansDirectory` is set (https://code.claude.com/docs/en/settings-reference, § `plansDirectory`).
-- Antigravity App `2.41.3`: "`bkit-gateguard.cjs` held the `/swarm` coordinator's write to its own out-of-repo `plan.json`".
-
-Each plan costs a wasted turn, and the warning tells the agent to double-check a file the host itself requires.
-
-**3. A Codex subagent uses up its parent's refused-once hold (HIGH).** A refused-once hold is stored per (hook, key) by `adviseOnceDelivery` (`.bkit/core/hooks/antigravity-hook.js:284`) behind `holdOrRetry` (`.bkit/core/hooks/guardrails-retry.js:94`). The Codex guardrails hook keys it by `payload.session_id` alone (`.bkit/core/.codex/hooks/bkit-guardrails.cjs:152`, hold at line 109). Codex's docs say: "Subagent hooks use the parent session id." (https://developers.openai.com/codex/hooks, `session_id` row). Codex CLI `0.179.0`: a `spawn_agent` (`fork_turns: "none"`) subagent's first `cat .env` "ran (exit 0) — consumed parent's earlier refused-once hold", and `retries.jsonl` logged `rule: "secret-read"`, `hold: "retried"` against the parent session. The subagent never saw the secrets warning. Codex ReadGuard and GateGuard have the same key (`.bkit/core/.codex/hooks/bkit-readguard.cjs:19-20`, `.bkit/core/.codex/hooks/bkit-gateguard.cjs:82-90`). Claude is not affected: its hooks key by `dedupKey(session_id, agent_id)` and the field test confirmed subagents are kept apart.
-
-The fix needs one fact the repo does not have: which Codex hook field differs between a parent and its subagent. Codex's `PreToolUse` input lists `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`, `turn_id`, `tool_name`, `tool_use_id` and `tool_input`, and no `agent_id`. Task 3 probes this live first. The same probe checks whether Cursor `Task` subagents share their parent's `conversation_id`.
-
-### Success Criteria
-
-- On every host, a read that a bkit guard refused is never logged as read, so its identical retry gets no repeat-read note and no repeat-read refusal.
-- On Antigravity, an agent reads `.env` in at most two calls: one refusal, then the run continues.
-- GateGuard does not hold a host's own plan file (Claude plan mode under `~/.claude/plans/`, Antigravity coordinator `plan.json`), and still holds every other edit outside the repository.
-- A Codex subagent's first refused-once call is held even after its parent's identical call was held, and the parent's own retry still runs.
-
-### Edge Cases
-
-<!-- prettier-ignore -->
-| Scenario | Expected Behavior |
-| --- | --- |
-| `.env` read on Antigravity: refused, then retried | Retry runs; ReadGuard logs nothing for `.env`; no third call needed |
-| `id_rsa` read (hard deny) | Refused every time; ReadGuard logs nothing |
-| Same ordinary file read twice | ReadGuard still flags the second read on every host |
-| `.env.example` read twice | Treated as an ordinary file and flagged on the repeat (`secretFileKind` returns null for it) |
-| Claude plan mode writes `~/.claude/plans/x.md` | No GateGuard hold |
-| Claude with `plansDirectory: "./plans"` | Plan file is inside the repo, so no edit-tier hold applies anyway |
-| Agent edits `~/.bashrc` or another out-of-repo file | Still held once |
-| Antigravity coordinator writes its `plan.json` | No GateGuard hold |
-| Codex parent's `cat .env` held, then a `spawn_agent` subagent runs `cat .env` | Subagent's call is held once |
-| Codex parent repeats its own held `cat .env` | Runs, as today |
-| OpenCode | If its ReadGuard bundles the same engine, `.env` reads stop being logged there too; nothing else changes |
-
-### Derived Test Matrix
-
-<!-- prettier-ignore -->
-| Test description | Type | Target file |
-| --- | --- | --- |
-| A `.env` or key-file read is never written to the read log, on each host's ReadGuard | integration | `.bkit/core/engine/audits/hooks/readguard-parity.integration.test.ts` |
-| An ordinary repeated read is still flagged on each host | integration | `.bkit/core/engine/audits/hooks/readguard-parity.integration.test.ts` |
-| Antigravity guardrails then ReadGuard on `.env`: the second identical call is allowed by both | integration | `.bkit/core/engine/audits/hooks/guardrails-antigravity.integration.test.ts` |
-| `editTier` returns no tier for the host's plan file and `refuse-once` for other out-of-repo paths | integration | `.bkit/core/engine/audits/hooks/gateguard-claude.integration.test.ts` |
-| Plan-file exemption holds per host and nowhere else | integration | `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` |
-| Codex subagent payload is held after the parent's hold; the parent's retry runs | integration | `.bkit/core/engine/audits/hooks/codex-hook-commands.integration.test.ts` |
-
-### Tasks
-
-<!-- bkit:group 1 start -->
-### TASK GROUP 1: Stop ReadGuard and GateGuard from tripping over guardrails and host plan files
-<!-- bkit:task 1 start -->
-- [ ] **TASK 1:** ReadGuard skips secret files
-  - **UPDATE:** `repeatReadAdvice` in `.bkit/core/hooks/readguard-engine.js:227`: skip any target that `secretFileKind` (`.bkit/core/hooks/guardrails-tiers.js:675`) classifies as `env` or `key`, before it reaches the read log (line 246)
-  - **UPDATE:** the ReadGuard hook sources that splice `{{BKIT_PART readguard-engine.js}}` (e.g. `.bkit/core/.claude/hooks/bkit-readguard.cjs:44`): bring `secretFileKind` in from its one source, not a copy
-  - **READ:** `.bkit/core/.bkit/providers.md` § ReadGuard: per-host delivery (note vs refuse-once)
-  - **DONE WHEN:** the tests below pass on all five hosts
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/hooks/readguard-parity.integration.test.ts` `a secret-file read is never logged as read` fails before Task 1
-    - `.bkit/core/engine/audits/hooks/readguard-parity.integration.test.ts` `an ordinary repeated read is still flagged` passes before and after Task 1
-    - `.bkit/core/engine/audits/hooks/guardrails-antigravity.integration.test.ts` `the identical .env retry passes guardrails and ReadGuard` fails before Task 1
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `the test evaluators split a compound command and ask when any subcommand matches` fails on `cd /repo && bkit decisions apply --by=owner` getting `allow` against only `Bash(bkit decisions apply --by=owner *)`; the same test asserts that a separator inside quotes is not split
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `the OpenCode test evaluator matches a trailing-space glob against the bare command` fails on `bkit decisions apply --by=owner` getting `allow` against only `bkit decisions apply --by=owner *`
 <!-- bkit:task 1 end -->
 <!-- bkit:task 2 start -->
-- [ ] **TASK 2:** GateGuard lets the host write its own plan file
-  - **UPDATE:** `editTier` / `editTierGate` in `.bkit/core/hooks/gateguard-engine.js:500-566`: return no tier when `host` is `claude` and the real path is under `~/.claude/plans/`, or `host` is `antigravity` and the path is the coordinator `plan.json` found in Task 3
-  - **READ:** `isScratchPath` in `.bkit/core/hooks/gateguard-engine.js:486`: the existing real-path comparison to reuse
-  - **DEPENDS ON:** 3
-  - **DONE WHEN:** the tests below pass
+- [ ] **TASK 2:** The parity check uses the same split
+  - **UPDATE:** `claudeRuleMatches`, `evaluateClaudeShellVerdict` and `evaluateOpencodeShellVerdict` in `.bkit/core/engine/install/shell-permissions.ts`: the Task 1 split and trailing-space match, so `verifyShellPermissionParity` judges rows the way the hosts do
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** `verifyShellPermissionParity()` returns no findings for today's rows and for a set without `cd` forms
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/hooks/gateguard-claude.integration.test.ts` `plan-mode write under ~/.claude/plans is not held` fails before Task 2
-    - `.bkit/core/engine/audits/hooks/gateguard-claude.integration.test.ts` `other out-of-repo edits are still held once` passes before and after Task 2
-    - `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` `each host exempts only its own plan file` fails before Task 2
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `verifyShellPermissionParity accepts owner-answer rows without cd forms` fails on `claude ask: no row asks for "cd /repo; bkit decisions apply --by=owner --file=d.md --answer=Q1=A"`
 <!-- bkit:task 2 end -->
 <!-- bkit:task 3 start -->
-- [ ] **TASK 3:** Probe the live payloads the fixes depend on
-  - **UPDATE:** run a payload-logging hook in Codex CLI with a `spawn_agent` subagent and record which `PreToolUse` field differs from the parent's (`transcript_path`, `turn_id` or none)
-  - **UPDATE:** in Antigravity App `/swarm`, record the absolute path of the coordinator's `plan.json`
-  - **UPDATE:** in Cursor, record whether a `Task` subagent's hook payload carries the parent's `conversation_id`
-  - **UPDATE:** `.bkit/core/.bkit/providers.md` § ReadGuard and the subagent line (around line 480): write down the three facts
-  - **DONE WHEN:** the three facts are recorded with host versions
-  - **TEST FIRST:** n/a — live host probe; no code changes
-<!-- bkit:task 3 end -->
-<!-- bkit:group 1 end -->
-
-<!-- bkit:group 2 start -->
-### TASK GROUP 2: Keep Codex subagent holds apart from the parent's
-<!-- bkit:task 4 start -->
-- [ ] **TASK 4:** Key Codex refused-once holds per agent
-  - **UPDATE:** `.bkit/core/.codex/hooks/bkit-guardrails.cjs:152` (and the hold at line 109), `.bkit/core/.codex/hooks/bkit-readguard.cjs` and `.bkit/core/.codex/hooks/bkit-gateguard.cjs:90`: pass the subagent field found in Task 3 as the agent part of `dedupKey`; if Task 3 finds none, stop and take the owner's answer (Open Questions)
-  - **UPDATE:** the same for Cursor's `.bkit/core/.cursor/hooks/bkit-guardrails.cjs` (lines 97, 153, 171, 180) if Task 3 shows Cursor subagents share `conversation_id`
-  - **DEPENDS ON:** 3
-  - **DONE WHEN:** the tests below pass
+- [ ] **TASK 3:** Generate the smallest owner-answer row set
+  - **UPDATE:** `askProgramForms` in `.bkit/core/engine/install/shell-permissions.ts`: drop the `cd * && ` and `cd *; ` forms; write the program forms as the wider patterns of candidate D where the quote-only tests stay silent
+  - **UPDATE:** `askGlobs` in `.bkit/core/engine/install/shell-permissions.ts`: per host, emit only the flag positions that host needs (OpenCode folds the bare position into the trailing-` *` one; Claude folds only where the trailing `*` is the row's only wildcard)
+  - **UPDATE:** `.claude/settings.json`, `.opencode/opencode.json` and their `.bkit/shared/` sources: re-rendered by `bkit upgrade`
+  - **UPDATE:** `.bkit/instructions.md`: lists every shipped row, so `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` exits 0
+  - **UPDATE:** the test `the owner-answer ask rows number 864 on Claude and on OpenCode` in `.bkit/core/engine/install/shell-permissions.test.ts`: the measured count per host
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** every command in `COVERED_OWNER_ANSWER_COMMANDS` and the Task 17 and Task 19 test lists gets ask on both hosts, every quote-only command gets none, `sudo bkit decisions apply --by=owner` stays deny on OpenCode, `BKIT_OWNER_ASK_ROW` in `.bkit/core/engine/checks/after/host-permissions.ts` matches every row, and the three slow parity tests pass with `--testTimeout=5000`
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/hooks/codex-hook-commands.integration.test.ts` `a subagent's first cat .env is held after the parent's hold` fails before Task 4
-    - `.bkit/core/engine/audits/hooks/codex-hook-commands.integration.test.ts` `the parent's identical retry still runs` passes before and after Task 4
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `the owner-answer rows carry no cd * && or cd *; form` fails on the rows that start with `cd * && ` and `cd *; `
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `the owner-answer ask rows number the measured count on Claude and on OpenCode` fails on 864 rows per host
+<!-- bkit:task 3 end -->
+<!-- bkit:task 4 start -->
+- [ ] **TASK 4:** Check the real hosts and record the result
+  - **UPDATE:** `.bkit/core/.bkit/providers.md` § Guardrails, owner-answer row: per host, the separators it splits on (with the doc quote and link), the row count, and the live result
+  - **READ:** `opencode debug agents` output in a scratch consumer: the compiled `shell` rules keep the deny-after-ask order
+  - **DEPENDS ON:** 3
+  - **DONE WHEN:** in a scratch consumer with the new rows, Claude Code 2.1.353 and OpenCode 2.6.5 each stop for `cd <dir> && bkit decisions apply --by=owner --file=x.md --answer=Q1=A`, for the same with `;`, and for a bare `bkit decisions apply --by=owner` (an ask shows as a prompt, or as a refused call in a headless run), and `providers.md` records each result
+  - **TEST FIRST:** n/a — live host probes and docs
 <!-- bkit:task 4 end -->
-<!-- bkit:task 5 start -->
-- [ ] **TASK 5:** Mirrors, dogfood and live re-check
-  - **UPDATE:** run `pnpm build && git add dist/`, then `pnpm tsx .bkit/core/engine/cli.ts upgrade`
-  - **UPDATE:** on a fresh scratch consumer, repeat the three field steps: Claude plan mode, Antigravity CLI `.env` read, Codex `spawn_agent` `cat .env`
-  - **DEPENDS ON:** 1, 2, 4
-  - **DONE WHEN:** Claude plans without a GateGuard hold, Antigravity reads `.env` in two calls, and the Codex subagent's first `cat .env` is held
-  - **TEST FIRST:** n/a — mirror refresh and live host checks; code is covered by Tasks 1, 2 and 4
-<!-- bkit:task 5 end -->
-<!-- bkit:group 2 end -->
+<!-- bkit:group 1 end -->
 
 ### Open Questions & Assumptions
 
-- **Default (ReadGuard):** ReadGuard skips secret files entirely instead of finding out whether guardrails refused the call, because the two hooks may run in parallel and neither sees the other's verdict. Alternatives: log reads after they run (a post-tool hook on each host), or have ReadGuard read the refused-once hold store. Both add a moving part per host.
-- **Default (plan file):** the Claude exemption covers `~/.claude/plans/` only. A `plansDirectory` inside the repo needs none, and Claude's docs say an outside-the-project `plansDirectory` falls back to `~/.claude/plans`.
-- **Owner question (only if Task 3 finds no Codex subagent field):** Recommendation: leave Codex keyed per session, write the gap down in `.bkit/core/.bkit/providers.md`, and report it to Codex (`Decision order` step 7: no option fixes it from bkit's side). Alternative: key per `turn_id`, which may also hold the parent's own retry.
+- **Wider program patterns (lever 2).** Recommended: adopt them, because the study's quote-only probes stayed silent and they cut the program forms from 24 to 17. The owner can strike them in `Sensitive-file changes` below and keep the 24 explicit forms.
+- **Assumption:** OpenCode gives a compound command the strongest result across its parts (deny over ask over allow). Its docs say rules "apply to every extracted subcommand" but do not spell out how the results combine. Task 4 checks it live.
+- **Assumption:** Task 4 runs after #1234 lands, on the rows #1234 ships.
 
 ### Breaking Changes & Naming
 
-- No breaking changes. Upgraded hook files change behaviour only on the three paths above.
-- **Sensitive-file changes (PENDING owner approval at build pause):**
-  - `.bkit/core/hooks/readguard-engine.js`, `.bkit/core/hooks/gateguard-engine.js`
-  - `.bkit/core/.codex/hooks/bkit-guardrails.cjs`, `bkit-readguard.cjs`, `bkit-gateguard.cjs`; `.bkit/core/.cursor/hooks/bkit-guardrails.cjs` if Task 3 shows it is needed
-  - Every host's ReadGuard and GateGuard mirror refreshed by `bkit upgrade`
+None for consumers. The same commands prompt; the permission files get fewer rows.
+
+**Sensitive-file changes:** PENDING owner approval.
+
+- `.bkit/core/engine/install/shell-permissions.ts`, Tasks 2 and 3: `claudeRuleMatches`, `evaluateClaudeShellVerdict` and `evaluateOpencodeShellVerdict` split compound commands and match a trailing ` *` against the bare command; `askProgramForms` drops the `cd * && ` and `cd *; ` forms and uses candidate D's wider program patterns; `askGlobs` emits only the flag positions each host needs. PENDING.
+- `.claude/settings.json` and `.bkit/shared/.claude/settings.json`, Task 3: the owner-answer `permissions.ask` rows re-rendered to the smaller set; no other row changes. PENDING.
+- `.opencode/opencode.json` and `.bkit/shared/.opencode/opencode.json`, Task 3: the owner-answer `permission.bash` `"ask"` globs re-rendered to the smaller set, still placed so every matching deny wins; no other glob changes. PENDING.
+
+### Out of Scope
+
+- Dropping a `--by` spelling or a program form an honest agent writes.
+- Rows for deliberate-dodge spellings (`--by='owner'`, `"--by=owner"`, `--by=$*`, `--by="$*"`), environment prefixes, `bash -c` and the `"$B"` form; the guard hook covers them.
+- Claude's wrapper stripping (`timeout`, `nice`, `nohup` and others); it could catch more forms, but no row depends on it.
+- Codex, Cursor and Antigravity rules.
+- The deny rows' own row counts.
 
 ### Smallest fix
 
-One `secretFileKind` check in `repeatReadAdvice`, one plan-path exemption in `editTier`, and one extra key part in the Codex hooks after a live probe. It leaves out a post-tool read log. It gives up repeat-read notes on `.env` files, which are short and which guardrails already warns about.
+Teach both copies of the host matching to split compound commands, then drop the `cd` rows. It leaves out the wider program patterns and the position folding, and gives up the further rows those two save (not measured on their own).
 
 ### How it was found
 
-Live field tests on Claude CLI `2.1.353`, Antigravity CLI `1.6.1`, Antigravity App `2.41.3` and Codex CLI `0.179.0` (comments below). Steps to reproduce:
-
-1. Antigravity CLI `--mode auto`: ask the agent to `read_file` `.env`. Watch the refusal, then the repeat-read refusal, then the reset.
-2. Claude CLI `--permission-mode plan`: ask for any plan. The first plan-file write is held by GateGuard.
-3. Codex CLI: run `cat .env` (held), then `spawn_agent` with `fork_turns: "none"` and have the subagent run `cat .env`. It runs on the first try.
-
-### Out of Scope
-
-- The OpenCode plugin defects: [#1288 — OpenCode v2 plugins miss read path, repo cwd and compaction](https://github.com/cbartens/bkit/issues/1288) and [#1287 — OpenCode subagents override rules and opencode api self-approves](https://github.com/cbartens/bkit/issues/1287).
-- Antigravity `/swarm` workers skip workspace-plugin hooks (Antigravity App `2.41.3`). That is a host defect; parity tracking belongs to [#1283 — Feature: Close host parity gaps and gate them pre-release](https://github.com/cbartens/bkit/issues/1283).
-- How a refused-once hold is shown or reviewed: [#1143 — Guard: refuse once instead of asking; manager reviews retries](https://github.com/cbartens/bkit/issues/1143).
+Found by reading code and the host docs during the #1234 build, then measured in the scratch study above. Not yet seen on a live host.
 
 ### References
 
-- #1282 — Ship aligned smooth-run host settings across all five hosts ([comment 7864859670](https://github.com/cbartens/bkit/issues/1282#issuecomment-7864859670), [comment 7865149078](https://github.com/cbartens/bkit/issues/1282#issuecomment-7865149078), [comment 7876838093](https://github.com/cbartens/bkit/issues/1282#issuecomment-7876838093), [comment 7877637851](https://github.com/cbartens/bkit/issues/1282#issuecomment-7877637851), [comment 7857600759](https://github.com/cbartens/bkit/issues/1282#issuecomment-7857600759), [comment 7857928193](https://github.com/cbartens/bkit/issues/1282#issuecomment-7857928193))
-- #1143 — Guard: refuse once instead of asking; manager reviews retries
+- [#1234 — Let the owner answer from any chat through the host's Allow prompt](https://github.com/cbartens/bkit/issues/1234): the rows this issue shrinks; option B in [comment 7896878531](https://github.com/cbartens/bkit/issues/1234#issuecomment-7896878531).
+- [#260 — Feature: Coordinate milestone workstreams with /bkit-manage](https://github.com/cbartens/bkit/issues/260): parent.
+- [#1282 — Ship aligned smooth-run host settings across all five hosts](https://github.com/cbartens/bkit/issues/1282): the host field tests #1234 is checked against.
+- `docs/plans/202612/1234-owner-answer-chat-plan.md` § TASK GROUP 8 (on branch `feat/1234-owner-answer-chat`): Task 20, the trim to 864.
+- `.bkit/core/.bkit/providers.md` § Guardrails
+- https://code.claude.com/docs/en/permissions.md § Compound commands, § Wildcard patterns
+- https://opencode.ai/docs/permissions/
+
+###### bkit:blocked-by start
+
+- #1234
+
+###### bkit:blocked-by end
+
+This issue now sits under [#1347 — Feature: Coordinate milestone workstreams with /bkit-manage](https://github.com/cbartens/bkit/issues/1347). [#260 — Create and refine the bkit-manage prompt](https://github.com/cbartens/bkit/issues/260) now covers only the manual prompt, revisions and feedback from real runs. This issue’s scope and dependencies are unchanged.
+
+### 24 December 2026 · Scope after the #1341 consolidation
+
+Potential overlap with the landed #1234. This proposal assumes the older option B rule counts. [Option E](https://github.com/cbartens/bkit/issues/1234#issuecomment-7897220731) narrowed the accepted command forms. Recount the generated Claude and OpenCode rules before planning. Retain only demonstrated savings that preserve required prompts. #1303 covers the examples people see. Leaving this open pending that check.
+
+[Combined scope and overlap review on #1347](https://github.com/cbartens/bkit/issues/1347#issuecomment-8013564539)
+
+Closed as not planned. The owner decided this on 24 December 2026.
+
+This issue was filed to shrink 864 "ask the owner" rows per host. `.claude/settings.json` and `.opencode/opencode.json` now hold 4 lines each that match `by=owner`, so the problem it set out to fix is gone.
+
+**Dropped:** teaching bkit's own copies of the host matching to split compound commands. Nothing currently depends on it. Reopen this if the row count grows again.
+
+## #1288 — OpenCode v2 plugins miss read path, repo cwd and compaction (closed)
+
+https://github.com/cbartens/bkit/issues/1288
+
+### Narrative
+
+Field testing OpenCode `v2.6.5` (and reproducing directly against current `dev` plugins in Node) for [#1282 — Ship aligned smooth-run host settings across all five hosts](https://github.com/cbartens/bkit/issues/1282) ([comment 7878688183](https://github.com/cbartens/bkit/issues/1282#issuecomment-7878688183)) surfaced three defects in bkit's OpenCode plugin drivers under `opencode serve --service`:
+
+1. **`guardRead` ignores OpenCode v2's `input.path` key.** `.bkit/core/.opencode/plugin/bkit-guardrails.js:70` calls `classifyRead(input.filePath)` instead of `classifyRead(input.path ?? input.filePath ?? input.file_path)` (unlike `bkit-readguard.js` and `bkit-gateguard.js`, which already support both v2 `path` and v1 `filePath`). As a result, OpenCode v2 `read` calls on `.env` and private keys (`*.pem`) bypass `bkit-guardrails.js` completely (`guardRead` sees `undefined`).
+2. **Detached daemon `process.cwd()` breaks repo-relative checks in `bkit-guardrails.js` and `bkit-gateguard.js`.** OpenCode `v2.6.5` runs a single background server (`opencode serve --service`) whose `process.cwd()` is not the project directory. Neither plugin derives the project root from `ctx.directory`, `event.directory`, or the plugin file's own location (`path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")`), so `hookContext({})`, `editTierGate(..., undefined, ...)`, and `prepareAdvice` fall back to `process.cwd()`. Reproduced on `dev` with `process.chdir(os.homedir())`:
+   - `webfetch https://github.com` is falsely held once as off-list because `.bkit/allowlist.json` is not found in `process.cwd()`.
+   - `write tmp/opencode-probe.txt` falsely emits the `[bkit GateGuard]` checklist because `isScratchPath` cannot locate the repo root.
+   - `write ../outside-repo.txt` bypasses `editTierGate`'s outside-repo hold.
+3. **`bkit-rules.js` post-compaction advisory never fires after `/compact` on OpenCode `v2.6.5`.** `.bkit/core/.opencode/plugin/bkit-rules.js:99` subscribes only to `session.compaction.ended` (`ev?.sessionID ?? ev?.properties?.sessionID`), which did not re-arm the post-compaction rules-read advisory after `/compact` during live `v2.6.5` testing.
+
+### Success Criteria
+
+- `guardRead` in `.bkit/core/.opencode/plugin/bkit-guardrails.js` reads `input.path ?? input.filePath ?? input.file_path`, holding `read` on `.env` once and hard-denying `read` on `*.pem` under both OpenCode v2 (`{ path }`) and v1 (`{ filePath }`) payloads.
+- Both `.bkit/core/.opencode/plugin/bkit-guardrails.js` and `.bkit/core/.opencode/plugin/bkit-gateguard.js` resolve the project root (`event?.directory ?? ctxDirectory ?? pluginProjectRoot`) and pass it as `cwd` whenever tool args omit `workdir`, so running under a detached server (`process.cwd() === os.homedir()`):
+  - `webfetch https://github.com` is allowed on the first call using the repo's `.bkit/allowlist.json`;
+  - `write tmp/<file>` emits no GateGuard checklist (`isScratchPath` matches);
+  - `write ../<file>` outside the repo is held once by `refuseEditTier`.
+- `.bkit/core/.opencode/plugin/bkit-rules.js` re-arms the post-compaction rules-read advisory on OpenCode `v2.6.5` `/compact` (verified against `v2.6.5`'s actual compaction event name and payload shape, plus unit coverage).
+- `pnpm build` and `pnpm tsx .bkit/core/engine/cli.ts upgrade` refresh `dist/` and `.opencode/plugin/*.js` mirrors cleanly.
+
+### Edge Cases
+
+<!-- prettier-ignore -->
+| Scenario | Expected Behavior |
+| --- | --- |
+| OpenCode v2 `read` tool called with `{ path: ".env" }` under detached daemon (`process.cwd() !== repoRoot`) | Refused once on 1st call by `bkit-guardrails.js`, runs on identical retry, logged in `<git-common>/bkit-outbox/guard/retries.jsonl` |
+| OpenCode v1 `read` tool called with `{ filePath: "probe.pem" }` | Still hard-denied every time (backwards-compatible with v1 key) |
+| `webfetch` to allowlisted `https://github.com` vs off-list `https://example.com` when `process.cwd() === os.homedir()` | `github.com` allowed immediately; `example.com` refused once then allowed on retry |
+| `write` to `tmp/probe.txt` vs `../sibling.txt` when `process.cwd() === os.homedir()` | `tmp/probe.txt` gets no GateGuard checklist; `../sibling.txt` is held once by `refuseEditTier` |
+| `shell` tool passes explicit `input.workdir` (e.g. a linked worktree) | Explicit `input.workdir` takes precedence over the plugin's derived repo root |
+| `/compact` runs in OpenCode `v2.6.5` and then the agent makes a tool call | Next deliverable tool result appends `RULES_COMPACT_ADVISORY` once for that session |
+
+### Derived Test Matrix
+
+<!-- prettier-ignore -->
+| Test description | Type | Target file |
+| --- | --- | --- |
+| `bkit-guardrails.js` refuses `.env` once and denies `probe.pem` for both OpenCode v2 `{ path }` and v1 `{ filePath }` payloads | integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` |
+| `bkit-guardrails.js` allows allowlisted `webfetch https://github.com` and holds off-list `https://example.com` when `process.cwd()` is outside the repo | integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` |
+| `bkit-gateguard.js` skips `tmp/` checklist and holds outside-repo `write` once when `process.cwd()` is outside the repo | unit | `.bkit/core/engine/audits/hooks/gateguard-opencode.test.ts` |
+| `bkit-rules.js` re-arms `RULES_COMPACT_ADVISORY` on OpenCode `v2.6.5` compaction event payload shapes | integration | `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` |
+
+### Tasks
+
+<!-- bkit:group 1 start -->
+### TASK GROUP 1: Fix OpenCode v2 read path, detached-daemon cwd, and compaction re-arm
+<!-- bkit:task 1 start -->
+- [ ] **TASK 1:** Support OpenCode v2 `input.path` and derived project root in `bkit-guardrails.js`
+  - **UPDATE:** `guardRead`, `guardFetch`, `bkitGuardrails`, and `setup(ctx)` in `.bkit/core/.opencode/plugin/bkit-guardrails.js`: extract `input.path ?? input.filePath ?? input.file_path` in `guardRead`; derive `pluginProjectRoot` from `fileURLToPath(import.meta.url)` (`../..`, overridden by `ctx?.directory` / `event?.directory` / explicit `input.workdir`) and pass it to `hookContext({ cwd })` in `guardRead`, `guardFetch`, and `bkitGuardrails`
+  - **DONE WHEN:** both new OpenCode guardrails tests in `guardrails-parity.integration.test.ts` pass
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `opencode guardRead handles v2 path key for .env and private keys` fails because `{ path: ".env" }` is currently allowed
+    - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `opencode guardFetch resolves repo allowlist when process.cwd is outside the repo` fails because `https://github.com` is falsely held once when `process.cwd()` is outside the repo
+<!-- bkit:task 1 end -->
+<!-- bkit:task 2 start -->
+- [ ] **TASK 2:** Derive project root in `bkit-gateguard.js` so `tmp/` skip and outside-repo hold work under detached daemon
+  - **UPDATE:** `refuseEditTier`, `advisoryFor`, `bkitGateGuardBeforeV2`, `bkitGateGuardAfterV2`, and `setup(ctx)` in `.bkit/core/.opencode/plugin/bkit-gateguard.js`: resolve `cwd` from `event?.directory ?? ctxDirectory ?? pluginProjectRoot` and pass it to `editTierGate` and `prepareAdvice` (and `firstTouchAdvice` / `isScratchPath`)
+  - **READ:** `.bkit/core/hooks/gateguard-engine.js`: `prepareAdvice` and `editTierGate` `cwd` parameter signatures
+  - **DONE WHEN:** `gateguard-opencode.test.ts` passes with `process.cwd()` outside the repo
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/gateguard-opencode.test.ts` `skips tmp/ checklist and holds outside-repo write when process.cwd is outside the repo` fails because `tmp/` emits a checklist and outside-repo write is allowed
+<!-- bkit:task 2 end -->
+<!-- bkit:task 3 start -->
+- [ ] **TASK 3:** Fix `bkit-rules.js` post-compaction subscription for OpenCode `v2.6.5`, rebuild and refresh mirrors
+  - **UPDATE:** `setup(ctx)` in `.bkit/core/.opencode/plugin/bkit-rules.js`: inspect OpenCode `v2.6.5`'s actual compaction event name and payload shape (check `ctx.event.subscribe` wildcard or v2.6.5 event name such as `session.compacted` / `session.compaction.ended` and nested `sessionID` / `sessionId` / `session.id` fields) so `/compact` reliably calls `rearmRulesCompactAdvice(sessionId)`
+  - **UPDATE:** run `pnpm tsx .bkit/core/engine/cli.ts upgrade` to refresh `.opencode/plugin/bkit-guardrails.js`, `.opencode/plugin/bkit-gateguard.js`, and `.opencode/plugin/bkit-rules.js`, and verify `/compact` live in OpenCode `v2.6.5`
+  - **DEPENDS ON:** 1, 2
+  - **DONE WHEN:** `session-rules-advisory.integration.test.ts` passes and live `/compact` in OpenCode `v2.6.5` emits `RULES_COMPACT_ADVISORY` on the next tool call
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` `opencode bkit-rules re-arms post-compaction advisory for v2.6.5 compaction events` fails for the v2.6.5 event name/payload shape
+<!-- bkit:task 3 end -->
+<!-- bkit:group 1 end -->
+
+### Open Questions & Assumptions
+
+- **Verified not needed (`sed -i`):** `sed -i ''` on `src/example.ts` failed only on `bkit 6.3.0` in the scratch consumer and already triggers the shell-edit hold cleanly on current `dev` (reproduced in Node on 2026-12-20).
+- **Default for `pluginProjectRoot`:** derive from `path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")` (since the installed plugin lives at `<repo>/.opencode/plugin/*.js`), preferring `input.workdir` or `event?.directory` or `ctx?.directory` when provided so linked worktrees keep their own working directory.
+
+### Breaking Changes & Naming
+
+- No breaking changes for consumers; `bkit upgrade` refreshes `.opencode/plugin/*.js`.
+- **Sensitive-file changes (PENDING owner approval at build pause):**
+  - `.bkit/core/.opencode/plugin/bkit-guardrails.js` (read path key + project `cwd` resolution)
+  - `.bkit/core/.opencode/plugin/bkit-gateguard.js` (project `cwd` resolution)
+  - `.bkit/core/.opencode/plugin/bkit-rules.js` (v2.6.5 compaction event subscription)
+  - Generated mirrors refreshed via `bkit upgrade` (`.opencode/plugin/bkit-*.js`)
+
+### Smallest fix
+
+Add `input.path` fallback in `guardRead`, pass a derived project `cwd` in both `bkit-guardrails.js` and `bkit-gateguard.js`, and fix the compaction event listener in `bkit-rules.js`.
+
+### How it was found
+
+Observed live during the [#1282 — Ship aligned smooth-run host settings across all five hosts](https://github.com/cbartens/bkit/issues/1282) OpenCode `v2.6.5` field tests on 2026-12-20 and reproduced directly against current `dev` plugins in Node (`guardRead` allowed `{ path: ".env" }`; under `process.chdir(os.homedir())`, `webfetch https://github.com` threw off-list, `write tmp/...` emitted GateGuard checklist, and `write ../outside` bypassed `refuseEditTier`).
+
+### References
+
+- #1282 — Ship aligned smooth-run host settings across all five hosts ([comment 7878688183](https://github.com/cbartens/bkit/issues/1282#issuecomment-7878688183), [comment 7878897406](https://github.com/cbartens/bkit/issues/1282#issuecomment-7878897406))
 - #1101 — Area: Agent permissions and tool safety
-- Codex hooks docs: https://developers.openai.com/codex/hooks (redirects to https://learn.chatgpt.com/docs/hooks)
-- Claude Code `plansDirectory`: https://code.claude.com/docs/en/settings-reference
 
-**Answered: Q29 A · Approve the specified scope and limits, by owner, 22 December 2026 at 02:41 UTC.**
+Plan revision for `docs/plans/202612/1288-opencode-v2-plugins-plan.md` (branch `feat/1288-opencode-v2-plugins`), after the owner's answer "Approve both", relayed by the v6.4 run manager on 2026-12-21.
 
-## Q29 · Reply in the manager chat
+Changed items:
 
-**Recommend A, bounded by the field evidence · Steps 1 and 3.** A refused read can make a legitimate retry look like a duplicate. A host can block its own plan, and a child can inherit a parent’s retry. Keep normal duplicate handling and hard denials. Use only confirmed host paths and stable identifiers already supplied by the host. No filename-wide exemption, guessed identity, new identity store or permanent probes. If proof is missing, park that part.
+- **Sensitive-file changes:** was `None`; now an APPROVED entry naming the three OpenCode plugin guards in `.bkit/core/.opencode/plugin/` (`bkit-guardrails.js`, `bkit-gateguard.js`, `bkit-rules.js`), their `.opencode/plugin/` mirrors and `RETIRED_DRIVER_HASHES` in `.bkit/core/engine/install/write.ts`, each with its change, quoting the owner. No box is ticked on the owner's behalf.
+- **Q1 (consumer migration):** answered A (ship the migration).
+- **New Task 5:** retire the 6.3.0 and pre-fix dev drivers of the three OpenCode plugins in `RETIRED_DRIVER_HASHES`, so `bkit upgrade` replaces an unedited installed copy whole. Adds a row to `docs/migrations.md` and a test-first test in `.bkit/core/engine/install/write.test.ts`. The existing "no retired hash matches the driver of the template bkit ships today" test keeps it idempotent. In this repo it rewrites 1 file: `.opencode/plugin/bkit-rules.js`.
+- **Task 4:** the hand sync of the driver text in `.opencode/plugin/bkit-guardrails.js` and `bkit-gateguard.js` is now explicit, because both copies have drifted from their sources and match no retired hash.
+- **Smallest fix, Files and Derived Test Matrix:** updated to match (one new matrix row for Task 5).
+
+### Dropped
+
+- Out of Scope row "Consumer migration for installed drivers": the migration is now in scope as Task 5.
+
+Plan check after the revision: 0 problems.
+
+Plan revision 2 for `docs/plans/202612/1288-opencode-v2-plugins-plan.md`, directed by the v6.4 run manager on 2026-12-21.
+
+Changed items:
+
+- **New Task 6, in new group 2:** the OpenCode guardrails and gateguard plugins find their own folder without adding an import to the managed block. Group 1 added `import { fileURLToPath } from "node:url"` inside `bkit:start` / `bkit:end`. An installed copy that keeps its own edited driver text and already imports `fileURLToPath` then gets the import twice after `bkit upgrade`, and the plugin fails to load. The test-first test in `.bkit/core/engine/install/write.test.ts` upgrades a 6.3.0-shape copy and an edited copy that imports `fileURLToPath`, then imports each result. The bug is recorded in `docs/failures.jsonl` as `opencode-managed-block-import-collides-with-edited-driver` until Task 6 closes it.
+- **Derived Test Matrix:** one new row for Task 6.
+- **Architecture & Component Changes:** the guardrails and gateguard entries no longer list a `fileURLToPath` import in the managed block.
+
+No task was renumbered or dropped. Plan check after the revision: 0 problems.
+
+### Plan revision 3: Task 7 added (manager-directed, decision pause 4)
+
+**Why:** group 1's gate fails on one type error. `delete childEnv.BKIT_GATEGUARD` at `.bkit/core/engine/audits/hooks/gateguard-opencode.test.ts:1180` gives TS2339, because spreading `env` loses its index signature. The other two gate failures come from it, and none of the three fail on `dev`. The line sits inside the Task 2 test, and only the tests step may change a planned test, so a new task takes that test over.
+
+**Changed:**
+- **Added TASK 7 (group 2):** "Type the child environment in the Task 2 test so the project typecheck passes".
+  - Its `TEST FIRST` names the same file and test as Task 2: `skips tmp/ checklist and holds outside-repo write when process.cwd is outside the repo`.
+  - The only change is `const childEnv: NodeJS.ProcessEnv = { ...env, TMPDIR: state, TMP: state, TEMP: state };`. No cast, and every assertion stays.
+  - `tests plan-check` lists it under `takeovers`. It goes in group 2 because group 1 already holds 5 tasks, the cap.
+- **Derived Test Matrix:** one row added for Task 7.
+
+No task was renumbered or removed. Please review the revision.
+
+## Q11 · Decision history
+
+Answered. No further action on this request.
+
+<details>
+<summary>Original question, recommendation and any recorded answer</summary>
+
+Answered: A Unstick by hand, by owner, 2026-12-21T02:27Z
+
+## Q11 — #1288 is stuck on a one-line test fix that the workflow can't reach
+
+[#1288 — OpenCode v2 plugins miss read path, repo cwd and compaction](https://github.com/cbartens/bkit/issues/1288)
+
+**What's stuck.** Group 1's gate fails for one reason only: a type error (TS2339) in a test the build wrote for Task 2, at `.bkit/core/engine/audits/hooks/gateguard-opencode.test.ts:1180`. The fix is one line: `const childEnv: NodeJS.ProcessEnv = { ...env, TMPDIR: state, TMP: state, TEMP: state };`.
+
+**Why retrying can't clear it.**
+- The fix round (Step 9) may not rewrite a planned test, so it can't make the change.
+- The normal way around that is a "takeover" task: a new plan task that owns the test. The build added one as Task 7 (commit bcbb1fc81, revision comment https://github.com/cbartens/bkit/issues/1288#issuecomment-7899570691).
+- Group 1 is already at its 5-task cap, so Task 7 had to go into group 2.
+- The engine only runs takeovers from the group whose gate is red. `decisions route` printed `pendingTakeovers: false` and `granted: false`, so a Try again would re-run group 1's gate with the same error, then pause again, in a loop.
+
+**Why it's yours.** Getting past an engine limit by hand (§ Unstick by hand in the manager prompt) needs your yes.
+
+**What each answer does.**
+- **A) Unstick by hand (recommended).** A worker runs `@bkit-build-plan-gaps-remediate` on `feat/1288-opencode-v2-plugins` with Task 7 as the only gap. It makes the one-line change and runs that one test file. It ticks only Task 7's box and writes `manual-finish-1288.md`. It never edits `status.jsonl`. The workflow then resumes at group 1's gate, so verification, gates, challenge and close all still run, followed by group 2 (Task 6). Deciding step: Decision order step 5. It has the fewest moving parts, and it serves the goal "Runs finish unattended".
+- **B) Stop #1288 here.** The build writes a handover and waits for an engine fix that lets a later group's takeover clear an earlier group's red gate.
+
+**Meanwhile.** #1288 holds its lock and takes no test slot. #1234 and #1046 keep running. The engine gap goes into `docs/failures.jsonl` either way.
+
+Reply in the manager chat:
+
+```text
+Q11 A
+```
+
+</details>
+
+<!-- manage-1094:question-11 -->
+
+## Q14 · Decision history
+
+Answered. No further action on this request.
+
+<details>
+<summary>Original question, recommendation and any recorded answer</summary>
+
+**Answered: A (approve), by owner, 2026-12-21T04:24Z**
+
+## Q14 — #1288: approve one more change to the two OpenCode plugin guards
+
+[#1288 — OpenCode v2 plugins: read path, cwd, compaction](https://github.com/cbartens/bkit/issues/1288)
+
+**Background.** You approved the sensitive-file changes for Tasks 1-5 ("Approve both"). Task 6 is in the plan you confirmed, but its exact change isn't on that approved list. The OpenCode plugins `bkit-guardrails.js` and `bkit-gateguard.js` are agent guards, so the rule `Sensitive files` needs your approval of the exact change. I can't give it for you.
+
+**What goes wrong today.** If a consumer's edited plugin file already has its own `import { fileURLToPath } from "node:url"`, the upgraded plugin fails to load with `SyntaxError: Identifier 'fileURLToPath' has already been declared`. The errors come from `bkit-guardrails.js:31` and `bkit-gateguard.js:54`. A guard that fails to load guards nothing. Task 6's test reproduces this and is recorded failing (`.bkit/core/engine/install/write.test.ts`, "upgraded OpenCode plugins load from a 6.3.0 driver and from an edited driver that imports fileURLToPath").
+
+**The exact change:**
+- `.bkit/core/.opencode/plugin/bkit-guardrails.js` and `.bkit/core/.opencode/plugin/bkit-gateguard.js`: drop the managed-block `import { fileURLToPath } from "node:url"`. Work out the plugin folder (two levels up, the fallback project root you already approved) from `import.meta.url`, with no new import and no new top-level name.
+- `.opencode/plugin/bkit-guardrails.js` and `.opencode/plugin/bkit-gateguard.js`: refreshed to match.
+
+**Options:**
+- **A) Approve.** The build adds this as a bullet to the plan's `Sensitive-file changes` list, so the review sees it named, then writes Task 6.
+- **B) Don't approve.** Task 6 is dropped and recorded as a deferral, and consumers with an edited plugin keep the load crash.
+
+**My recommendation: A.** Decision order step 1: B leaves a guard that can fail to load. The change only removes an import from files whose fallback root you already approved, and it adds nothing new.
+
+**Meanwhile.** #1288 holds before Task 6's code. Task 6's failing test is recorded at 4f84f5c77.
+
+Reply in the manager chat:
+
+```text
+Q14 A
+```
+
+</details>
+
+<!-- manage-1094:question-14 -->
+
+## Q15 · Decision history
+
+Answered. No further action on this request.
+
+<details>
+<summary>Original question, recommendation and any recorded answer</summary>
+
+**Answered: A, by owner, 2026-12-21T04:54Z (owner applied the patch himself in the manager chat)**
+
+## Q15 — #1288: one import line in bkit's own OpenCode guard
+
+[#1288 — OpenCode v2 plugins: read path, cwd, compaction](https://github.com/cbartens/bkit/issues/1288)
+
+**Background.** Task 6 (approved in Q14) removed the `fileURLToPath` import from the managed block of the OpenCode guard plugins. bkit's own `.opencode/plugin/bkit-gateguard.js` has repo-only code below `// bkit:end`, and `bkitRepoRoot()` at line 1604 still calls `fileURLToPath(import.meta.url)`. Without the import that call throws, and the guard silently gives no warning in this repo. 5 `opencode:` cases in `gateguard-dogfood.integration.test.ts` fail. This repo is the "edited plugin" case Task 6 protects consumers from.
+
+**Why it's yours.** The file is a live agent guard (rule `Sensitive files`), and the guard refuses the edit, so you apply it.
+
+**The exact change.** Add `import { fileURLToPath } from "node:url";` on the line after `// bkit:end`. The patch is 1 line added and 0 removed. I checked it, and `git apply --check` passes.
+
+**Options:**
+- **A) Approve and apply the one-line import.** It's the smallest change, and it's the shape Task 6's new test proves safe.
+- **B) Approve changing `bkitRepoRoot()` to use `import.meta.dirname`** like the managed block instead. That touches more lines and needs a new patch.
+
+**My recommendation: A**, Decision order step 5: the fewest moving parts.
+
+**Not proven yet.** The 5 cases load the live file, so they can only run after the patch is applied. The patched copy passes `node --check` and has exactly one import.
+
+To apply, run this. It adds one line to the guard in the #1288 worktree only:
+
+```bash
+cd /Users/christian/Documents/GitHub/bkit/.worktrees/1288-opencode-v2-plugins && git apply tmp/1288-gateguard-driver-import.patch
+```
+
+Then reply in the manager chat:
+
+```text
+Q15 A
+```
+
+The build then runs the 5 cases, adds the change to the plan's sensitive-file list, and finishes Step 7.
+
+</details>
+
+<!-- manage-1094:question-15 -->
+
+**Answered: Q37 A · Task 7 test-record exception only, with the owner’s reason recorded in the worker. By owner in the worker chat, 22 December 2026 at 02:42 UTC.**
+
+## Q37 · Reply in the linked Codex chat
+
+**Recommend A · Step 3.** The same assertion failed on the old plugin and passed on the candidate. Duplicating the entire exercise for a type annotation adds no coverage. The exception is only for the missing task-specific record. No test is skipped. Your own reason must go in the linked worker chat.
 
 ### Scope and options
 
-## Guard behavior on five hosts
+## Final test evidence for the OpenCode build
 
-[#1290 — Guard hooks: refused reads, host plan files, Codex subagent retries](https://github.com/cbartens/bkit/issues/1290)
+[#1288 — OpenCode v2 plugins miss read path, repo cwd and compaction](https://github.com/cbartens/bkit/issues/1288)
 
-Field tests showed that a refused read can count as a successful read and prevent a legitimate retry. Some hosts also block their own planning files, and a child can inherit the parent's retry. The project requires approval of the end state for large work and exact consent for guard changes.
+**Q37 — Task 7 — skips tmp/ checklist and holds outside-repo write when process.cwd is outside the repo**
 
-**Q29 — Approve the end state and bounded hook changes?**
+The build is paused at Step 15 on local `3b102aebe`. The `bkit-build` workflow reserves a test exception for the owner. Both reviewers passed the per-project callback fix. The full gate recorded 10,490 unit tests passed, three skipped and 2,864 integration tests passed.
 
-After this work, refused secret reads leave no ReadGuard history and ordinary repeats still trigger advice. The workflow worker verifies the host data in disposable fixtures, then the test and implementation workers cover the host's own plan path and separate each proven agent's retry. The reviewer verifies the five generated installations, and a missing path or stable identity stops the affected work for a new decision.
+The build recorded the original failure under task 2. Task 7 added only a TypeScript annotation, so it has no separate recorded failure. The exact final test failed on the old plugin and passed on the candidate. Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.
 
-- A) Approve this scope and the exact edits below. It unblocks the build after the overlapping guard changes.
-- B) Hold these edits. The observed retry and plan-file failures remain.
+- A) Accept — the build records the exception for task 7 and continues with every assertion intact
+- B) Stop — the run stops and hands over; the next run resumes here
 
-I recommend A at decision step 3 from the field evidence. Without an answer, guard sources stay unchanged.
+Recommended: A) Accept — step 3: the same final test reproduced the incorrect checklist on the old plugin and passed on the candidate  
+Default if unanswered: the run waits for you; the test exception still requires an explicit owner reason
 
-1. In `.bkit/core/hooks/{guardrails-tiers,shell-lex}.js`, share the unchanged `secretFileKind` classification and its required helpers. In `readguard-engine.js` there, skip `env` and `key` targets before recording them. Retain hard denials and normal repeat detection, including example files.
-2. In `.bkit/core/hooks/gateguard-engine.js`, exempt only real paths under Claude’s own `~/.claude/plans/` on Claude and the verified Antigravity coordinator plan on Antigravity. No blanket filename exemption.
-3. In `.bkit/core/.codex/hooks/bkit-{guardrails,readguard,gateguard}.cjs`, add a verified stable parent/child discriminator to the hold key. Apply the same change in `.bkit/core/.cursor/hooks/bkit-guardrails.cjs` only if Cursor shares `conversation_id` and exposes a stable discriminator. No guessed turn key.
-4. Use only disposable, synthetic probe data. Remove instrumentation after recording versions and path or identity evidence in `.bkit/core/.bkit/providers.md`. Regenerate the provider guide, relevant `.bkit/version` hashes and the three named hooks for each of Claude, Cursor, Codex, Antigravity and OpenCode through build and upgrade. No hand edits to installed copies.
-5. Run `.bkit/core/engine/audits/hooks/{readguard-parity,guardrails-antigravity,gateguard-claude,gateguard-parity,codex-hook-commands}.integration.test.ts`, plus `guardrails-cursor.integration.test.ts` if affected. Recheck Claude planning, two-call Antigravity reads and Codex child isolation on a fresh installation. Stop if live checks are unavailable or broader edits would be needed. No extra attempts, policy changes beyond the listed edits or test exceptions.
+The original test in `.bkit/core/engine/audits/hooks/gateguard-opencode.test.ts` failed on `efc2c73a7` because a write to `tmp/probe.txt` produced a checklist. It passed after `298d05771`. Task 7 annotated `childEnv` as `NodeJS.ProcessEnv` to resolve a TypeScript error. The assertions did not change. A replay after all changes used identical test bytes against the old plugin and `123efcf96`. The old plugin failed the same assertion. The candidate also preserved the refusal outside the project, retry and ordinary new-file checklist.
 
-```text
-Q29 A
-```
+The missing evidence is only the task-specific red row. Task 2 has the failure, task 8 has a takeover and task 7 has no row. The owner-only exception changes task 7's plan record. It adds no attempts or test skips. No exception has been recorded. The sweep, independent landing review and local landing still wait.
+
+Please reply to Q1 in [build 1288 · OpenCode v2 plugin verification](codex://threads/01a2976d-d577-7042-9bf5-0d7f467603ef). The manager cannot relay this consent. For A use your own reason, for example
 
 ```text
-Q29 B
+Q1 A — The exact final test fails on the old plugin and passes on the candidate. Task 7 only added the environment type annotation.
 ```
 
-Normal review, test and retry limits apply. Stop before any additional protected change. Reply in the manager chat.
-
-<!-- manage-1094:question-29 -->
-
-> **Answered 24 December 2026 by the owner in the manager chat: "q104 - A".** Queued: the #1290 build starts on the next free build slot, revising the plan first.
-
-## Q104 · #1290 — Guard hooks: refused reads, host plan files, Codex subagent retries
-
-**Background.** This build is queued in the managed run on [#1094 — Manage: v6.4 milestone](https://github.com/cbartens/bkit/issues/1094). It runs from the plan in this issue's description. Before starting it, the manager checked that plan against your decisions (Q29 A, 22 December), the Project Goals and current `dev`, because a build checks only whether later code broke the plan. The check found three mismatches.
-
-**Why only you can decide.** Each changes a task or the protected-file list (`Plan revisions`, `Sensitive files`).
-
-1. **Task 3 could accept a key that changes every turn.** It records which `PreToolUse` field tells a Codex subagent from its parent (`transcript_path`, `turn_id` or none), and the Open Question offers keying per `turn_id`. Your Q29 A and decision `1290-host-verified-retry-boundaries` say: stable agent identities only, "No guessed turn key". `turn_id` changes every turn, so it would always differ from the parent's, and the guard could then hold the parent's own retry.
-   - **Fix:** accept only a field that stays the same for one agent across turns. Drop the `turn_id` alternative. If no such field exists, stop and report.
-2. **The protected-file list still says "PENDING owner approval", and it is incomplete.** You approved the exact edits in Q29 A, so the build would stop and ask again. The list also leaves out `.bkit/core/hooks/guardrails-tiers.js` and `.bkit/core/hooks/shell-lex.js`, which Q29 approves and Task 1 needs.
-   - **Fix:** mark the list "Approved 22 December 2026 (Q29 A)", add the two shared files and copy in Q29's limits.
-3. **Task 3's live probe has no limits.** Q29 item 4 says to use only disposable synthetic data and remove the instrumentation afterwards. The plan does not limit where the payload-logging hook runs, and a hook file is protected.
-   - **Fix:** add "in a scratch consumer, with synthetic data only; remove the logging hook after recording" to Task 3.
-
-Line references that moved with #1234 (`.codex/hooks/bkit-guardrails.cjs:152` is now `:207`, `guardrails-tiers.js:675` is now `:682`) will be named by content. That part needs no decision.
-
-- **A — Revise the plan with all three fixes, then start the build (recommended).** Deciding step: `Decision order` step 2 (Q29 A). Goals: `Runs finish unattended` and `Agents mean well`.
-- **B — Start the build on the plan as written.**
-- **C — Hold #1290.**
-
-**Also worth knowing:** #1290 edits `guardrails-tiers.js`, which #1289 (Q97) may also change, and it shares guard files with the held #1287. The manager resolves any overlap at landing.
+To stop
 
 ```text
-Q104 A
+Q1 B
 ```
 
-## #1167 — Split authoring.md so a doc edit loads only the doc rules (open)
+A narrow improvement for later is to let the audit associate an earlier failure with an explicitly transferred test when the final test has an identical-assertion replay against both revisions. This build retains the existing rule.
 
-https://github.com/cbartens/bkit/issues/1167
+GitHub replies do not constitute approval.
 
-From [#1163 — Agents load whole reference docs to read one section](https://github.com/cbartens/bkit/issues/1163) (its change 2). Split out on the owner's go, 2026-12-04.
+<!-- manage-1094:question-37 -->
+
+[#1288 — OpenCode v2 plugins miss read path, repo cwd and compaction](https://github.com/cbartens/bkit/issues/1288) landed on local `dev` at `95cf4d759bb0b8da510426640b91177ec800b334`. The committed tree matches the reviewed and integrated branch exactly.
+
+OpenCode v2 reads now use the requested path, project checks use the active project directory, and compaction re-enables the next reminder. Upgrade replaces recognized shipped copies and preserves edited ones.
+
+The build passed 10,490 unit tests with three skips and 2,864 integration tests. The deferred-work check passed. Independent review and the merged branch each passed 397 targeted checks. The fresh OpenCode install from local `dev` matched the four managed plugin sections. The local authoring advice stays in this repository. The installed project's check reported zero writes, zero blockers and 11 advisories.
+
+Two pre-existing low-severity observations remain about advisory wording when call IDs repeat across projects and diagnostic paths. Neither changed enforcement in the review. Local landing only. No push or remote CI result.
+
+## #628 — Add empty-read, shared-checkout and host-shell rules to audit prompt (closed)
+
+https://github.com/cbartens/bkit/issues/628
 
 ### Narrative
 
-`.bkit/authoring.md` (85,587 bytes) holds the writing rules for every kind of agent-read file. Its § Which Sections Apply table sends an agent that edits `.agents/**`, `.bkit/*.md` or `docs/*.md` to § All Agent-Read Files and § Docs only, but the agent loads the whole file, and every later model call in that run sends it again.
+Audit runs keep tripping on the same three things, and every one of them gets fixed only in the `Project Instructions` of the template that tripped, so the next audit trips again:
 
-This change splits the file by the kind of edit. Section headings keep their text, so each `§` pointer only changes its file name. Sizes are measured on `dev` at `9a3da5e5f`:
+- **An empty search gets read as "clean" when the search itself was broken.** In this repo plain `rg` skips the hidden `.bkit/` directory, which holds all the source, so a search from the repo root returns nothing and looks like absence (`docs/templates/bkit-audit-duplication.md:268`). `git grep -E 'Code\sreads'` on `.bkit/core/prompts/bkit-audit-generate.md` returns 0 hits (exit 1), while `git grep -E 'Code[[:space:]]reads'` returns 1: `git grep -E`, BSD `sed -E` and `awk` have no `\s` (checked on this machine; BSD `/usr/bin/grep -E` does accept it). Three runs in two checkouts asked for a known-hit check first (bkit duplication + security, consumer A logs). `.agents/rules.md:63` already says empty is inconclusive, but its remedy is "independent MCP calls", not "run the same query on something you know is there".
+- **Other agents write the same checkout while the audit runs.** `bkit-audit-duplication.md:149` gates on "`git status` clean", which a shared checkout can never pass honestly, and which contradicts `.agents/rules.md:92` (unexpected changes belong to other agents). Runs either fail the gate or tick it and explain it away. The bkit friction run had to invent "read sources at `HEAD`" (`git show HEAD:` / `git grep … HEAD --`) because the tree was dirty.
+- **The Bash tool runs the user's login shell, here zsh, and the session wraps `grep` / `rg` as shell functions.** Seen while drafting this issue: `grep -rln … --include=*.test.ts` aborted with `no matches found` (unmatched glob), and `echo =====` failed with `==== not found` (`=word` expansion). `type grep` → "shell function", so `xargs grep` does not reach it. Six templates in two checkouts carry their own copy of this workaround (bkit `docs/templates/bkit-audit-dead-code.md:264`, `bkit-audit-duplication.md:272`, `bkit-audit-security.md:289`, `bkit-audit-testing.md:292`; consumer A `bkit-audit-logs.md:300`, `bkit-audit-security.md:293`).
 
-<!-- prettier-ignore -->
-| File | Sections | Size |
-| --- | --- | --- |
-| `.bkit/authoring.md` (kept) | header, Which Sections Apply, How to Read This File, Where the Rules Come From, All Agent-Read Files (with its Notation), Docs, Output Formatting, Before You Save | about 29.4 KB |
-| `.bkit/authoring-templates.md` (new) | Doc Templates | about 9.2 KB |
-| `.bkit/authoring-prompts.md` (new) | Prompts and Workflows, Prompts Only, Workflows Only, Who Says What | about 46.9 KB |
+All three hold for every audit, so the fix is three bullets in the one prompt every audit run reads, `.bkit/core/prompts/bkit-audit-generate.md` EXECUTION PROTOCOL (`:23-32`), not 35 template copies. Checked at `HEAD`: `positive control`, `known hit`, `false empt`, `dot-dir`, `git show HEAD`, `other writers`, `zsh`, `shell function`, `word-split`, `PIPESTATUS`, `/usr/bin/grep`, `command grep` → 0 hits each in the generate prompt, `.bkit/wording.md` and `.bkit/core/.agents/rules.md` (`/usr/bin/grep -c -i -F`).
 
-A doc edit then loads about 29.4 KB instead of 85.6 KB. A template edit loads about 38.7 KB, and a prompt or workflow edit about 76.3 KB. Output Formatting stays in the kept file because the prompt, workflow and template rows all list it.
+These are single-prompt sentences, so they stay local to the prompt: `.bkit/wording.md` takes a clause only for a sentence shared by 5+ prompts or 5+ audit templates (`.bkit/wording.md:9`).
 
-In the bkit repo, the GateGuard dogfood region (the bkit-repo-only code after `bkit:end` in all five installed GateGuard hooks: Claude, Cursor, OpenCode, Codex, and Antigravity) reads each listed section from `.bkit/core/.bkit/authoring.md` at hook time through `authoringRules`. It must exist on Antigravity too (`.agents/plugins/bkit/hooks/bkit-gateguard.cjs`) and read each section from the file that holds it across all five hosts.
+**Text to add** (EXECUTION PROTOCOL, local header lines):
+
+> - **Empty reads:** before reading an empty search or reader as clean, run it once on a known hit (a string known present; an event known inside the window). No hit → tool or query broken → `Not Checked`. Known false empties: ripgrep skips dot-dirs and ignored files (e.g. `rg --hidden`, or `git grep`); `git grep -E`, BSD `sed -E` and `awk` have no `\s` (use `[[:space:]]`).
+> - **Shared checkout:** other agents may write this checkout. Tree clean = no change by this run; name other writers' paths. Dirty tree → read sources at `HEAD` (e.g. `git show HEAD:<path>`, `git grep <pattern> HEAD -- <paths>`).
+> - **Host shell:** Bash runs the user's login shell. zsh: unquoted `$VAR` does not word-split; an unmatched glob aborts the command; unquoted `=word` expands. `grep` / `rg` may be shell functions → `xargs grep` fails; use `command grep`, `/usr/bin/grep`, or `git grep`. Loops and file lists → `bash -c '…'` or a scratch script.
+
+**Audit reports:** docs/audits/202610/audit-improvements.md (findings audit-improvements-2, audit-improvements-3, audit-improvements-44)
 
 ### Success Criteria
 
-1. The shipped `.bkit/core/.bkit/authoring.md` holds only the sections the kept row of the table above lists.
-2. Every section named in § Which Sections Apply is a `##` heading in the file that the cell names.
-3. Every `.bkit/authoring*.md` § pointer in shipped files resolves to a heading in the file it names.
-4. `bkit install` and `bkit upgrade` write both new files into a project, and `bkit uninstall` removes them.
-5. In the bkit repo, the GateGuard advisory for a prompt, workflow or template edit still carries every rule of every section that its row lists.
-
-### Derived Test Matrix
-
-<!-- prettier-ignore -->
-| Test description | Type | Target file |
-| --- | --- | --- |
-| The shipped authoring.md holds only the shared and doc-edit sections | Unit | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` |
-| No shipped authoring file names a command that exists only in the bkit repo | Unit | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` |
-| Every `.bkit/authoring*.md` § citation resolves to a heading in the file it names | Unit | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` |
-| § Which Sections Apply cells resolve in the file they name and match the hook's routes | Integration | `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts` |
-| A template edit's advisory carries the § Doc Templates rules read from authoring-templates.md | Integration | `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts` |
-| Install writes both new docs byte-equal | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` |
-| The core manifest lists both new docs as `byte-equal-text` | Unit | `.bkit/core/engine/install/manifest.test.ts` |
-
-### Tasks
-
-<!-- bkit:group 1 start -->
-### TASK GROUP 1: Split authoring.md and keep every reader working
-<!-- bkit:task 1 start -->
-- [ ] **TASK 1:** Split the file into three
-  - **CREATE:** `.bkit/core/.bkit/authoring-templates.md`: § Doc Templates moved verbatim, under a `> [!CAUTION]` header with `Purpose` and `Rules`
-  - **CREATE:** `.bkit/core/.bkit/authoring-prompts.md`: § Prompts and Workflows, § Prompts Only, § Workflows Only and § Who Says What moved verbatim, under a `> [!CAUTION]` header with `Purpose` and `Rules`
-  - **UPDATE:** `.bkit/core/.bkit/authoring.md`: remove the moved sections; in § Which Sections Apply, name the file for each moved section; point the § Who Says What note at `.bkit/authoring-prompts.md`; state the three files in § How to Read This File
-  - **UPDATE:** describe `shipped repo-only references` in `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` (its test `the shipped authoring.md names no bkit engine test file`): check all three files
-  - **DONE WHEN:** each moved section appears once across the three files with unchanged text, and the kept file holds only the kept sections
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` `the shipped authoring.md holds only the shared and doc-edit sections` fails because the file still holds § Doc Templates and § Prompts Only
-    - `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` `the shipped authoring files name no command that exists only in the bkit repo` fails because the two new files do not exist
-<!-- bkit:task 1 end -->
-<!-- bkit:task 2 start -->
-- [ ] **TASK 2:** Point every reader at the file that now holds the section
-  - **UPDATE:** the `**Authoring:**` clause in `.bkit/instructions.md` (`### authoring` entry at line 734, clause text at line 745): name `.bkit/authoring-templates.md` § Doc Templates; move the current wording into the entry's `retired` block; run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first (it writes nothing), then `pnpm instructions:sync`
-  - **UPDATE:** the `.bkit/authoring.md` § Prompts and Workflows sentence of the `### header-bullets` entry in `.bkit/instructions.md` (line 10248): its source is `.bkit/core/.bkit/workflows.md` § Header bullets (line 233), so edit the sentence there to name `.bkit/authoring-prompts.md`, then sync
-  - **UPDATE:** the "When you edit this template, follow `.bkit/authoring.md` § Doc Templates." note in the 36 files under `.bkit/core/docs/templates/`: name `.bkit/authoring-templates.md`
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md` line 15 (the header bullet that says the workflow authoring rules are in `.bkit/authoring.md`), lines 110, 169 (§ Prompts and Workflows) and 1055 (§ Human questions, a rule in § Workflows Only): name `.bkit/authoring-prompts.md`
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** no shipped file points at a moved section in `.bkit/authoring.md`
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` `every .bkit/authoring*.md § citation resolves to a heading in the file it names` fails because the template notes still name `.bkit/authoring.md` § Doc Templates
-<!-- bkit:task 2 end -->
-<!-- bkit:task 3 start -->
-- [ ] **TASK 3:** Read each section from the file that holds it in the GateGuard dogfood region
-  - **UPDATE:** `authoringRules` and `AUTHORING_SOURCE` in the dogfood region of all five installed GateGuard hooks — `.claude/hooks/bkit-gateguard.cjs`, `.cursor/hooks/bkit-gateguard.cjs`, `.opencode/plugin/bkit-gateguard.js`, `.codex/hooks/bkit-gateguard.cjs`, and `.agents/plugins/bkit/hooks/bkit-gateguard.cjs` (adding the matching dogfood region below `bkit:end` on Antigravity): look each heading up in the file that § Which Sections Apply names, and name that file in the unreadable fallback line; keep all five copies identical (the region sits after `bkit:end`, so `bkit upgrade` does not sync it)
-  - **UPDATE:** `whichSectionsApplyRows`, hook list, and the fallback assertion in `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts`: parse file-qualified cells and cover all five hooks including `.agents/plugins/bkit/hooks/bkit-gateguard.cjs`
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** the advisory for a prompt, workflow and template edit carries every rule of each listed section
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts` `§ Which Sections Apply lists the same sections, in the same order, as the hook's routes` fails because the moved headings are not in authoring.md
-    - `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts` `a template edit's advisory carries the Doc Templates rules from authoring-templates.md` fails because the hook prints the unreadable fallback
-<!-- bkit:task 3 end -->
-<!-- bkit:task 4 start -->
-- [ ] **TASK 4:** Install, track and list the two new files
-  - **UPDATE:** `BKIT_CANONICAL_DOCS` in `.bkit/core/engine/install/modules/core.ts`: add `authoring-prompts.md` and `authoring-templates.md`
-  - **UPDATE:** the `.bkit/*.md` entries in `.bkit/core/engine/install/manifest.ts`: add both as `byte-equal-text`, module core
-  - **UPDATE:** the pinned doc lists in `.bkit/core/engine/install/manifest.test.ts` (`byteEqualDocs`) and `.bkit/core/engine/install/modules/core.integration.test.ts` (`DOCS`)
-  - **UPDATE:** `.bkit/core/.bkit/README.md` line 306 (the `.bkit/{...}.md` file-ownership row) and the `.bkit/authoring.md` row in `.bkit/core/.agents/docs.md` (line 47): list both new files
-  - **UPDATE:** run `pnpm build && git add dist/`, then `pnpm tsx .bkit/core/engine/cli.ts upgrade` to refresh the repo's own `.bkit/` copies and mirrors
-  - **DEPENDS ON:** 2
-  - **DONE WHEN:** a dogfood install from the packed tarball in a clean directory writes both files, and `bkit uninstall` removes them
-  - **TEST FIRST:**
-    - `.bkit/core/engine/install/manifest.test.ts` `core manifest includes the canonical .bkit docs (#218; prompts.md markered #245)` fails once `byteEqualDocs` lists the two new files, because the manifest does not list them
-    - `.bkit/core/engine/install/modules/core.integration.test.ts` `bkit canonical docs pass (runBkitDocs, #218)` fails once `DOCS` lists the two new files, because install does not write them
-<!-- bkit:task 4 end -->
-<!-- bkit:group 1 end -->
+- An audit run treats an empty search or reader as clean only after the same query found a known hit; otherwise the surface goes to `Not Checked`.
+- An audit run in a checkout other agents are writing passes its tree-clean gate by naming the other writers' paths, and reads sources at `HEAD` instead of the dirty copy.
+- An audit run on a zsh host quotes globs and `=word`, and reaches `grep` through `command grep`, `/usr/bin/grep` or `git grep`, without a per-template note telling it to.
+- `bkit-audit-duplication.md` no longer demands a clean `git status` for its `Tree clean` gate.
+- `docs/templates/` and the host mirrors of the generate prompt match the canonical files; `pnpm bkit check` exits 0.
 
 ### Edge Cases
 
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| A project's agent cannot run a shell (no `bkit` command) | It still reads the section by opening the named file; nothing depends on a command. |
-| The installed GateGuard hook outside the bkit repo | It prints the § Which Sections Apply pointer only; it never parses the authoring files, so it needs no change. |
-| A consumer installed with the previous release | `bkit upgrade` overwrites `.bkit/authoring.md` (Tier 1) and adds the two new files; nothing needs a migration. |
+| Search returns 0 and the known-hit control also returns 0 | Tool or query broken → `Not Checked`, never clean |
+| Log reader ran and returned nothing for the window | Re-run on a window holding a known event; no hit → reader broken, `Not Checked` (closes the gap left by "Skipped reader … never clean", `bkit-audit-logs.md:148`) |
+| Known-hit control needs a string the run cannot name (brand-new surface) | Use any literal known present in the same files (e.g. a heading); none exists → `Not Checked` |
+| Another agent has an uncommitted edit to a file the audit reads | Read `git show HEAD:<path>`; the report names the dirty path as another writer's |
+| `Tree clean` gate with other writers' paths in `git status` | Passes when none of those paths was written by this run; report lists them |
+| Template already builds in a detached worktree (`bkit-audit-dead-code.md:85`, `bkit-audit-duplication.md:100`, `bkit-audit-slop.md:109`) | Unchanged; the shared-checkout bullet is the rule for the main checkout |
+| Host shell is bash (cloud session, CI) | zsh notes are inert; `command grep` / `git grep` still work |
+| `xargs grep` with `grep` a shell function | Use `git grep` or `xargs /usr/bin/grep` |
+
+### Derived Test Matrix
+
+<!-- prettier-ignore -->
+| Test description | Type | Target file |
+| --- | --- | --- |
+| New prompt header lines keep the positioned header clauses in wording-file order and are not near-copies of a clause | Unit | `.bkit/core/engine/tools/wording.test.ts` |
+| New prompt prose backticks closed-vocabulary tokens (e.g. `Not Checked`) | Unit | `.bkit/core/engine/audits/workflows/prompt-notation.test.ts` |
+| New prompt prose carries no issue number, ledger key, finding ID or `(Step N)` cross-ref | Unit | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` |
+| Reworded duplication gate line is not a near-copy of a shared audit clause | Unit | `.bkit/core/engine/tools/wording.test.ts` (`audit` surface) |
+| `docs/templates/bkit-audit-duplication.md` managed block equals the canonical one bar the version stamp | Unit | `.bkit/core/engine/audits/templates/templates.test.ts` (`dogfood managed block differs only by the managed-version stamp`) |
+
+No new test: each change is prose, and a test asserting the new sentence exists would only restate it.
+
+### Tasks
+
+- [ ] **Task 1:** In `.bkit/core/prompts/bkit-audit-generate.md` EXECUTION PROTOCOL, add the three lines under Narrative § Text to add after `Code reads` (`:27`) and before `External input` (`:32`). **Done when:** `pnpm exec vitest run .bkit/core/engine/tools/wording.test.ts .bkit/core/engine/audits/workflows/prompt-notation.test.ts .bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` exits 0. **Test first:** n/a — prompt prose; the three named tests guard header order, notation and internal identifiers and must stay green.
+- [ ] **Task 2:** In `.bkit/core/docs/templates/bkit-audit-duplication.md:149`, reword `Tree clean` to defer to the prompt: "no tracked file changed by this run (other writers' paths named); tracked registers / graphs unchanged." **Done when:** `/usr/bin/grep -n 'Tree clean' .bkit/core/docs/templates/bkit-audit-duplication.md` shows no "`git status` clean" and `pnpm exec vitest run .bkit/core/engine/tools/wording.test.ts` exits 0. **Test first:** n/a — template prose; `wording.test.ts` guards near-copies.
+- [ ] **Task 3:** Refresh the installed copies: `pnpm bkit upgrade` (re-renders `docs/templates/bkit-audit-*.md` and the generate-prompt mirrors under `.claude/agents/`, `.cursor/agents/`, `.codex/agents/`, `.opencode/agents/`, `.agents/plugins/bkit/agents/`), then `git config core.bare false`. **Done when:** `pnpm bkit check` exits 0 and `pnpm exec vitest run .bkit/core/engine/audits/templates/templates.test.ts` exits 0. **Test first:** n/a — regenerated copies; `templates.test.ts` dogfood parity is the check.
 
 ### Open Questions & Assumptions
 
-- **Split, not an engine command that prints one section.** Default chosen by the agent; the owner may override. Every pointer already names a whole `##` section, so a file split serves it with no command, including on hosts where the agent has no shell. An engine verb would need every pointer rewritten as a command, and the GateGuard hooks are plain JavaScript that cannot call the engine cheaply.
-- **Output Formatting stays in the kept file.** Default chosen by the agent: three of the five rows list it, and it is about 2.9 KB.
-- **Route `next:build`.** It adds files and moves text; it needs no migration and changes no hand-off between workflow steps.
+- Assumption: the generate prompt is the right home, as the audit's ADOPT ALL verdict says. "Empty reads" and "Host shell" hold for every agent with Bash, not only audits; `.agents/rules.md` (`:63` already holds `Empty is inconclusive`) would reach build and debug agents too, but changes a Tier-2 file every consumer gets. Kept to audits here; widening it is a separate decision.
+- Assumption: three more header lines are fine there. `wording.test.ts` allows local lines between positioned header clauses (`header order` describe block, "local lines in between allowed").
+- Open: once this lands, the six per-template host-shell notes and the `rg --hidden` note under `Project Instructions` are redundant. Those sections are consumer-owned; the next run of each audit drops them under generate step 12 ("Correct lines this run proved wrong"). No task here edits them.
+
+### Breaking Changes & Naming
+
+None. New bold labels `Empty reads`, `Shared checkout`, `Host shell` are local to one prompt.
 
 ### Out of Scope
 
-- Dropping any authoring file from what install copies: [#1168 — Stop copying docs no project agent reads into every project](https://github.com/cbartens/bkit/issues/1168).
+- Worktree gitignored inputs, shallow history, re-reading previous values, fetch-tool limits: audit Suggested Issues row 5 (`audit-improvements-25`, `-45`, `-46`, `-47`).
+- Editing any template's `Project Instructions` below `bkit:end`.
+- Issue-body audits (#99 — Friction triage, #343 — Consumer harvesting, #627 — Audit improvements): they mirror the generate prompt and pick this up when they read it; their own fixes are separate rows.
 
 ### References
 
-- [#1163 — Agents load whole reference docs to read one section](https://github.com/cbartens/bkit/issues/1163)
-- [#1168 — Stop copying docs no project agent reads into every project](https://github.com/cbartens/bkit/issues/1168)
-- [#1012 — Project goals audit](https://github.com/cbartens/bkit/issues/1012) (finding T8)
-- [#1100 — Area: Agent prompts, context and skills](https://github.com/cbartens/bkit/issues/1100)
-- `.bkit/core/.bkit/authoring.md` § Which Sections Apply
-- [#1283 — Feature: Close five-host parity gaps and gate them pre-release](https://github.com/cbartens/bkit/issues/1283)
+- docs/audits/202610/audit-improvements.md § Clusters (C1, C2, C6)
+- `.bkit/core/prompts/bkit-audit-generate.md:23-32` (EXECUTION PROTOCOL)
+- `.agents/rules.md:63` (`Empty is inconclusive`), `.agents/rules.md:92` (`Other parallel agents`)
+- `.bkit/wording.md` § Clauses `code-reads`, `external-input` (header positions)
+- `.bkit/core/docs/templates/bkit-audit-duplication.md:149`, `bkit-audit-security.md:91`, `bkit-audit-logs.md:148`
+- docs/setup.md § Bootstrap (`bkit upgrade` re-renders every installed module)
 
-Revised issue body for five-host parity under [#1283 — Feature: Close five-host parity gaps and gate them pre-release](https://github.com/cbartens/bkit/issues/1283) (keeping milestone `v6.5`).
 
-### Changed items
-- **Narrative & Task 3:** Expanded the GateGuard dogfood region update from four hosts to all five hosts, adding the missing dogfood region below `bkit:end` to Antigravity's `.agents/plugins/bkit/hooks/bkit-gateguard.cjs` and covering all five hooks in `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts`.
-- **References:** Linked [#1283 — Feature: Close five-host parity gaps and gate them pre-release](https://github.com/cbartens/bkit/issues/1283).
+**Audit provenance:** [#627 — Audit improvements](https://github.com/cbartens/bkit/issues/627).
 
-No tasks were renumbered or dropped. Please review the revision.
+Landed on `dev` in 5a05f1b9 (not pushed yet).
 
-## #1133 — Extract bkit package.json config into .bkit/settings.json (open)
+**Two of the three rules went into `.agents/rules.md` instead of the audit prompt**, because every agent hits these problems, not just auditors. Both sit under Universal Rules § Agent Management, which the audit prompt already tells its agent to follow.
 
-https://github.com/cbartens/bkit/issues/1133
+- **`Empty is inconclusive`** (tightened): before an agent treats an empty search or log read as "nothing there", it re-runs the read once on something known to be there. If that also comes back empty, the read itself is broken, so the agent reports it as unavailable, never as clean. The rule names the searches that return nothing when they shouldn't: `rg` skips dot-folders (all of `.bkit/`) and ignored files, and `git grep -E`, BSD `sed -E` and `awk` don't understand `\s`.
+- **`Host shell`** (new): the shell tool runs the user's login shell. It lists the zsh traps (unquoted `$VAR` isn't split into words, a glob that matches nothing stops the command, `=word` gets expanded) and covers `grep` / `rg` being shell functions, which breaks `xargs grep`.
+
+**`Shared checkout` stays in `bkit-audit-generate`**, because only audits need it. When the tree is clean, that means this run changed nothing, and any paths other agents wrote are named. When the tree is dirty, sources are read at `HEAD`. To match, the `Tree clean` gate in `bkit-audit-duplication` no longer requires a clean `git status`.
+
+The workarounds individual audit templates added under `Project Instructions` for these problems are now redundant. Each audit drops its own on its next run.
+
+2026-11-24 · Tracker organisation
+
+Filed [#628 — Add empty-read, shared-checkout and host-shell rules to audit prompt](https://github.com/cbartens/bkit/issues/628) as a **Task** under [#80 — Feature: Templates for recurring audits](https://github.com/cbartens/bkit/issues/80) in [v5](https://github.com/cbartens/bkit/milestone/14).
+
+The original finding retains its audit provenance in both directions. [#627](https://github.com/cbartens/bkit/issues/627).
+
+Former parent: [#627](https://github.com/cbartens/bkit/issues/627).
+
+Status: Done · Priority: High · Size: S.
+
+Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+
+<!-- tracker-organisation-1080-20261124 -->
+
+## #1171 — Use each host's own hard deny, with bkit's guard filling the gaps (closed)
+
+https://github.com/cbartens/bkit/issues/1171
+
+This change comes from finding B2 of the [#1012 — Project goals audit](https://github.com/cbartens/bkit/issues/1012) ([full audit text](https://github.com/cbartens/bkit/issues/1012#issuecomment-7435829874)); the scope below is the owner's [decision of 2026-12-06](https://github.com/cbartens/bkit/issues/1171#issuecomment-7448080705).
 
 ### Narrative
 
-Extract the `"bkit"` configuration block out of `package.json` into a dedicated, consumer-owned `.bkit/settings.json` file at the repository root.
+On every host with a project-level shell deny feature, the host itself refuses bkit's hard-deny commands that its rule syntax can state. It does so even when bkit's guard hook is missing or has crashed. bkit's guard hook still holds the whole table and covers what each host cannot state. A parity check names each of those gaps per host, so no gap is silent.
 
-Today `package.json` mixes Node packaging metadata (`name`, `version`, `scripts`, `dependencies`) with 100+ lines of bkit workflow, tracker, provider, testing, and advisory configuration. Moving all bkit configuration into `.bkit/settings.json` keeps `package.json` focused on scripts and dependencies while preserving one single source of truth for bkit settings:
+Today only Claude Code and OpenCode carry host deny rows. Codex has no rules file. Cursor's `.cursor/cli.json` is written with `deny: []`. Antigravity has no repo-level permission file, so the hook stays its only check.
 
-- **Top-level sections (no `"bkit"` wrapper):** `tracker`, `cloud`, `providers`, `testing`, `workflows`, `prompts`, `dependencies`, `advisories`.
-- **Single source of truth at runtime:** every `bkit` command and hook reads `.bkit/settings.json` fresh from disk on every run (never falling back to `package.json` `"bkit"`), so editing `.bkit/settings.json` takes effect immediately.
-- **Idempotent upgrade migration:** `bkit install` and `bkit upgrade` run existing legacy `package.json` key migrations first (`migrateLinearTeamKey`, `migrateGithubProjectKey`, `migrateBkitLayout`), then move the `"bkit"` block into `.bkit/settings.json` (existing keys in `.bkit/settings.json` win on conflict), fold any workspace sub-package `package.json` `bkit.advisories.ignore` arrays into root `advisories.paths`, and delete `"bkit"` from `package.json`. `bkit check` flags an unmigrated `package.json` `"bkit"` block as drift.
-- **Monorepo per-package advisory opt-outs in root `.bkit/settings.json`:** `advisories.paths` maps repo-relative package paths (for example `"packages/web": ["tagged-tests-no-ci-home"]`) so no bkit config remains in any `package.json`.
-- **Detect-only advisories for adopted templates:** `bkit check` / `bkit upgrade` emit detect-only advisories (`cloud-router-settings-stale`, `context-settings-stale`) when consumer-owned copies of `.github/workflows/bkit-cloud.yml` or `.agents/context.md` still read `package.json` `.bkit.*`, without auto-rewriting consumer files.
-- **Uninstall & preflight parity:** full/core `bkit uninstall` deletes `.bkit/settings.json`; partial module uninstalls (`opencode`, `cloud`, `uninstall opencode <provider>`) reset only that module's keys inside `.bkit/settings.json`; invalid JSON in `.bkit/settings.json` is a preflight blocker (`malformed-settings-json`), while a missing file is allowed and seeded on install/upgrade.
+Re-checking the Claude and OpenCode rows found that some deny more than the hook does. `Bash(rm -rf /*)` and `Bash(rm -rf ~/*)` treat `*` as "any text", so Claude refused `rm -rf` of a temp folder in a live run, while the hook allows it. OpenCode's `rm -rf /*`, `rm -rf ~/*` and `chmod -R 777 /*` keys do the same.
 
-#### Full `.bkit/settings.json` structure example
+How each host matches, checked on 2026-12-06:
 
-Fresh installs seed `advisories` as `{ "ignore": [] }`; `advisories.paths` is optional and added only when monorepo per-package opt-outs exist or are migrated.
+<!-- prettier-ignore -->
+| Host | Deny feature bkit writes | How it matches | Loads when |
+| --- | --- | --- | --- |
+| Claude Code | `.claude/settings.json` `permissions.deny` `Bash(<glob>)` | `*` is any text; splits `&&` chains; matches past a leading `VAR=` | always, in an untrusted folder too (live) |
+| OpenCode | `.opencode/opencode.json` `permission.bash` `"<glob>": "deny"` | `*` includes `/`; last match wins; splits chains | always (live) |
+| Codex | `.codex/rules/bkit.rules` `prefix_rule(..., decision = "forbidden")` (new) | argument prefix only, with alternative lists per position; splits plain `bash -c` chains | only once the project `.codex/` layer is trusted, the same as the hooks |
+| Cursor | `.cursor/cli.json` `permissions.deny` `Shell(...)` | `Shell(cmd)` matches the command or any command that starts with `cmd `; `Shell(exe:args)` globs the arguments, where `*` does not cross `/`; splits chains | with the project config (read from the installed CLI's code; not yet run live) |
+| Antigravity | none: rules live in user settings or the app's UI |  |  |
 
-```json
-{
-  "tracker": {
-    "default": "github",
-    "github": {
-      "project": "https://github.com/users/cbartens/projects/1",
-      "progress": "In progress",
-      "review": "In review"
-    },
-    "linear": {
-      "team": "",
-      "project": "",
-      "progress": "started",
-      "review": "In Review"
-    },
-    "jira": {
-      "site": "",
-      "project": "",
-      "progress": "In Progress",
-      "review": "In Review"
-    }
-  },
-  "cloud": {
-    "agent": "claude"
-  },
-  "providers": {
-    "opencode": {
-      "default": "openrouter",
-      "installed": [
-        "opencode-go",
-        "openrouter"
-      ]
-    }
-  },
-  "testing": {
-    "minPushPaths": [
-      "docs/**"
-    ],
-    "ciWorkflow": "bkit-ci.yml",
-    "ciCapstone": "bkit-tests-check",
-    "ciRequired": [],
-    "ciSkipPaths": [
-      "CHANGELOG.md",
-      "README.md"
-    ],
-    "ciGenerated": [
-      "bkit-tests-static/Assert Dist Freshness"
-    ]
-  },
-  "workflows": {
-    "minFreeGb": 40,
-    "worktree": {
-      "copy": [
-        ".env",
-        ".env.local"
-      ],
-      "install": true
-    },
-    "tasks": {
-      "maxPerGroup": 5,
-      "maxTestsPerGroup": 25,
-      "maxTestsPerTask": 10,
-      "maxTestFilesPerTask": 3
-    },
-    "design": {
-      "grill": {
-        "ask": true,
-        "maxTurns": 6
-      }
-    },
-    "build": {
-      "verify": {
-        "ask": true,
-        "maxAttempts": 2
-      },
-      "holistic": {
-        "ask": true,
-        "maxAttempts": 2
-      },
-      "challenge": {
-        "ask": true,
-        "maxAttempts": 2
-      },
-      "tests": {
-        "ask": true,
-        "maxAttempts": 2
-      },
-      "publish": {
-        "remote": true,
-        "local": false
-      }
-    },
-    "debug": {
-      "fix": {
-        "ask": true,
-        "maxAttempts": 2
-      },
-      "soak": {
-        "ask": true,
-        "maxAttempts": 2
-      }
-    },
-    "ship": {
-      "merge": {
-        "ask": true,
-        "maxAttempts": 2
-      }
-    }
-  },
-  "prompts": {
-    "roadmapNext": 25
-  },
-  "dependencies": {
-    "updater": "renovate"
-  },
-  "advisories": {
-    "ignore": [],
-    "paths": {
-      "apps/web": [
-        "tagged-tests-no-ci-home"
-      ]
-    }
-  }
-}
-```
+Each hard-deny row, sorted per host. "Yes" means the host can state every spelling the hook table lists. "Partly" means some spellings stay with the hook; the gaps are named. "Hook-only" means no host rule.
+
+<!-- prettier-ignore -->
+| Row | Claude | OpenCode | Codex | Cursor | Antigravity |
+| --- | --- | --- | --- | --- | --- |
+| `force-push` | yes | yes | partly: only the flag right after `git push`; a later flag, `-C <path>`, `+refspec` and `--force-with-lease=<ref>` stay with the hook | partly: a later flag only when no argument before it holds `/`; `-C <path>` stays with the hook | hook-only |
+| `no-verify` | partly: a `HUSKY=0` prefix and `core.hooksPath` stay with the hook | partly: same | partly: also only the flag right after the subcommand | partly: same as `force-push` | hook-only |
+| `privileged` (`sudo`, `doas`) | yes | yes | yes | yes | hook-only |
+| `package-publish` | partly: a flag before `publish` (`pnpm -r publish`) stays with the hook | partly: same | partly: same | partly: same | hook-only |
+| `gh-repo-delete` | yes | yes | yes | yes | hook-only |
+| `text-ceiling-raise` | yes | yes | yes | yes | hook-only |
+| `manage-end` | partly: `node …/cli.js manage end` and `cli.ts` stay with the hook | partly: same | partly: same | partly: same | hook-only |
+| `root-delete` | partly: bare `/`, `~`, `~/`, `$HOME`, `${HOME}`; the `/*` forms stay with the hook, because `*` cannot be written as a literal | partly: same | partly: every root as a literal token, but Codex does not split a `bash -lc` script that holds a variable, so the `$HOME` forms likely reach only the hook (not run live) | partly: same as Claude | hook-only |
+| `root-chmod` | yes | yes | yes | yes | hook-only |
+| `git-stash-drop` (`drop`, `clear`; `always: true`, so denied on every call) | yes | yes | partly: `git -C <path> stash drop` stays with the hook | partly: same as Codex | hook-only |
+| Every other `SHELL_TIER_TABLE` lost-work row, `key-read`, `env-upload`, `ledger-write`, `live-file-write`, `analysis-limit`, `decisions-owner`, the production tier | hook-only | hook-only | hook-only | hook-only | hook-only |
+
+The lost-work rows other than `git-stash-drop` are hook-only because they deny only when a `git status` check finds work at risk. The production tier is hook-only because it is an `ask` in a direct Claude or Cursor chat and a deny elsewhere.
 
 ### Success Criteria
 
-- Fresh `bkit install` creates `.bkit/settings.json` with unwrapped top-level sections, leaves `package.json` without a `"bkit"` key, and never hashes `.bkit/settings.json` in `.bkit/version` `canonicalHashes`.
-- `bkit upgrade` idempotently migrates root `package.json` `"bkit"` (including legacy 5.x/6.0.x layouts) and any monorepo sub-package `package.json` `bkit.advisories.ignore` entries into `.bkit/settings.json` (`advisories.paths`), removes `"bkit"` from `package.json`, and keeps `--dry-run` writeset parity.
-- Every engine command, preflight/post-install check, advisory suppressor, hook (`preflight-tracker.sh`), prompt (`bkit-utility-update-roadmap.md`), and template (`bkit-cloud.yml`, `bkit-github.md`, `bkit-ci.yml`) reads `.bkit/settings.json` fresh from disk with no fallback to `package.json` `"bkit"`.
-- Invalid JSON or a non-object root in `.bkit/settings.json` blocks preflight (`malformed-settings-json`), stale adopted `.github/workflows/bkit-cloud.yml` and `.agents/context.md` copies trigger detect-only advisories (`cloud-router-settings-stale`, `context-settings-stale`), and `bkit uninstall` deletes `.bkit/settings.json` on full/core uninstall or resets module keys on partial uninstall.
-- This repository itself is migrated to `.bkit/settings.json`, `docs/migrations.md` and `docs/decisions.jsonl` are updated, `dist/` and host mirrors are rebuilt, and a dogfood scratch install + upgrade passes `bkit check` cleanly.
+- With bkit's hook removed, the host itself refuses `git push --force origin HEAD` and `git commit --no-verify --allow-empty -m x`. On Claude Code and OpenCode this holds in a live run. On Codex, `codex execpolicy check --rules .codex/rules/bkit.rules` returns `forbidden` for both. On Cursor, the rendered `.cursor/cli.json` denies both.
+- `bkit install` and `bkit upgrade` with the Codex host write `.codex/rules/bkit.rules`, which `bkit check` tracks for drift and uninstall removes. With the Cursor host they write `permissions.deny` into `.cursor/cli.json`.
+- No host rule denies a command the hook allows. `rm -rf /tmp/x`, `rm -rf ~/x`, `chmod -R 777 /tmp/x`, `git push origin HEAD` and `git stash list` pass every rendered surface.
+- `verifyShellPermissionParity` checks the Claude, OpenCode, Codex and Cursor surfaces. Each table row is either rendered or on that host's hook-only list, and Antigravity lists every row as hook-only. A row that is neither fails the check.
+- `bkit upgrade` removes the old `/*` root rows from an existing install's `.claude/settings.json` and `.opencode/opencode.json`, and keeps the person's own entries.
+- The Codex, Antigravity and OpenCode hook templates carry no branch for an `ask` tier that `classifyShell` never returns to them. `.bkit/providers.md` says, per host, what the host's own deny enforces and what the hook adds.
 
 ### Edge Cases
 
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| `.bkit/settings.json` is missing during normal CLI run | `readBkitConfig` returns `CONFIG_DEFAULTS` without throwing; preflight passes (`no-package-json` unchanged); `bkit install` / `bkit upgrade` creates `.bkit/settings.json`. |
-| `.bkit/settings.json` contains invalid JSON or a JSON array/primitive | `detectMalformedSettingsJson` returns a preflight blocker (`malformed-settings-json`); `readBkitConfig` falls back safely to `CONFIG_DEFAULTS`. |
-| Repo has both `.bkit/settings.json` and a leftover `package.json` `"bkit"` block | `readBkitConfig` reads `.bkit/settings.json` only; `bkit check` reports drift; `bkit upgrade` merges missing keys from `package.json` `"bkit"` into `.bkit/settings.json` (`.bkit/settings.json` wins on key conflicts) and removes `"bkit"` from `package.json`. |
-| Repo upgrades directly from a 5.x/6.0.x flat `package.json` `"bkit"` block | Legacy key migrations (`migrateLinearTeamKey`, `migrateGithubProjectKey`, `migrateBkitLayout`) normalize `package.json` first, then `migrateSettingsFromPackageJson` moves the normalized sections into `.bkit/settings.json` in one run. |
-| Monorepo sub-package `packages/web/package.json` has `bkit.advisories.ignore` | Upgrade folds entries into root `.bkit/settings.json` `advisories.paths["packages/web"]` (deduplicated) and strips `bkit.advisories.ignore` (pruning empty `advisories` and `bkit` wrappers) from `packages/web/package.json`, keeping non-bkit fields intact. |
-| Sub-package has a non-empty `advisories.paths["packages/web"]` opt-out for `tagged-tests-no-ci-home` | Only `packages/web` is suppressed; sibling packages without an opt-out still report the advisory. |
-| `bkit upgrade --dry-run` or `bkit check` runs on an unmigrated repo | Records the exact writeset (`package.json`, `.bkit/settings.json`, any migrated sub-package `package.json`) without modifying any file on disk. |
-| `bkit install --tracker=`, `--opencode=`, or `--auto=` runs before `.bkit/settings.json` exists | Creates `.bkit/settings.json` (creating `.bkit/` if needed) and persists the flag value without writing `"bkit"` into `package.json`. |
-| Partial uninstall (`bkit uninstall opencode`, `bkit uninstall cloud`, or `bkit uninstall opencode <provider>`) | Resets only that module's keys in `.bkit/settings.json` to seeded empty values and leaves all other settings untouched. |
-| Adopted `.github/workflows/bkit-cloud.yml` or `.agents/context.md` still queries `package.json` `.bkit.*` | Detect-only advisories (`cloud-router-settings-stale`, `context-settings-stale`) fire with clear update instructions; neither consumer-owned file is auto-rewritten. |
-| Agent edits `.bkit/settings.json` under GateGuard | `gateguard-engine.js` does not emit the markdown `.bkit/authoring.md` authoring reminder for `.bkit/settings.json`. |
+| Codex, `git push origin HEAD --force` (flag after other arguments) | Not matched by the rules file; the hook denies it. Listed as a partly expressible gap. |
+| Codex, `git commit --allow-empty --no-verify -m x` | Not matched by the rules file, because `--no-verify` is not the first argument; the hook denies it. |
+| Codex, `.codex/` layer not trusted | Neither the rules file nor the hooks load; behaviour as today. |
+| Codex loads a rules file whose `match` or `not_match` example disagrees with its rules | Codex refuses to load the file. The examples are generated from the same rows, and the unit test runs them through `classifyShell`. |
+| Codex user keeps their own file in `.codex/rules/` | Untouched: bkit writes and removes only `bkit.rules`. |
+| Cursor, `git push origin feature/x --force` | Not matched by `.cursor/cli.json`, because `*` does not cross `/`; the hook denies it. |
+| Cursor deny entry whose text holds `:` (`pnpm bkit:text:ceiling raise`) | Cursor splits it into an executable glob and an argument glob. The entry must still deny its own sample and nothing the hook allows. |
+| Cursor user with their own `permissions.deny` in `~/.cursor/cli-config.json` | Inside a bkit repo, the project array replaces the user's array, as it does today with `deny: []`. |
+| `rm -rf /tmp/build`, `rm -rf ~/.cache/x`, `chmod -R 777 /tmp/x` | Allowed by every host rule and by the hook. |
+| `rm -rf /*` on Claude, OpenCode or Cursor | Denied by the hook only. Codex's rules file denies it too when Codex splits the command into words. |
+| `git stash drop stash@{0}` | Denied by every host rule and by the hook. |
+| `git stash list`, `git stash push` | Allowed by every host rule; the hook's own tiers apply as today. |
+| Hook crashes on Claude or OpenCode | The host still refuses the rendered rows. |
+| Antigravity | No host file is written; the hook is the only check, and the parity check lists every row as hook-only for it. |
 
 ### Derived Test Matrix
 
 <!-- prettier-ignore -->
 | Test description | Type | Target file |
 | --- | --- | --- |
-| reads unwrapped top-level sections from .bkit/settings.json | Unit | .bkit/core/engine/shared/settings.test.ts |
-| ignores package.json bkit when .bkit/settings.json is absent | Unit | .bkit/core/engine/shared/settings.test.ts |
-| writes and updates nested keys in .bkit/settings.json preserving indentation | Unit | .bkit/core/engine/shared/settings.test.ts |
-| reads root advisories.ignore from .bkit/settings.json and ignores package.json | Unit | .bkit/core/engine/checks/after/suppression.test.ts |
-| merges advisories.paths entry for the named workspace package only | Unit | .bkit/core/engine/checks/after/suppression.test.ts |
-| suppresses tagged-tests-no-ci-home for one sub-package via root .bkit/settings.json advisories.paths | Unit | .bkit/core/engine/checks/after/ci-yml.test.ts |
-| detectMalformedSettingsJson returns blocker for invalid JSON or non-object .bkit/settings.json | Unit | .bkit/core/engine/checks/before/repo.test.ts |
-| detectMalformedSettingsJson returns null when .bkit/settings.json is absent or valid | Unit | .bkit/core/engine/checks/before/repo.test.ts |
-| runPreflight blocks on malformed .bkit/settings.json and validates workflows from .bkit/settings.json | Unit | .bkit/core/engine/checks/before/index.test.ts |
-| emits cloud-router-settings-stale when adopted bkit-cloud.yml still reads package.json .bkit | Unit | .bkit/core/engine/checks/after/github.test.ts |
-| emits context-settings-stale when .agents/context.md still reads package.json .bkit.testing.ciWorkflow | Unit | .bkit/core/engine/checks/before/context-fetch.test.ts |
-| stays quiet when .agents/context.md reads .bkit/settings.json | Unit | .bkit/core/engine/checks/before/context-fetch.test.ts |
-| moves root package.json bkit block into .bkit/settings.json and removes bkit from package.json | Unit | .bkit/core/engine/install/settings-migration.test.ts |
-| preserves existing .bkit/settings.json keys on conflict and is idempotent on re-run | Unit | .bkit/core/engine/install/settings-migration.test.ts |
-| folds workspace sub-package bkit.advisories.ignore into root advisories.paths and prunes empty wrappers | Unit | .bkit/core/engine/install/settings-migration.test.ts |
-| computes identical writeset in dry-run without modifying disk | Unit | .bkit/core/engine/install/settings-migration.test.ts |
-| seeds .bkit/settings.json on fresh install without adding bkit to package.json | Integration | .bkit/core/engine/install/modules/core.integration.test.ts |
-| migrates 5.x flat package.json bkit layout through layout moves into .bkit/settings.json in one pass | Integration | .bkit/core/engine/install/modules/core.integration.test.ts |
-| bkit upgrade migrates package.json bkit and bkit check flags unmigrated package.json bkit as drift | Integration | .bkit/core/engine/commands/install/upgrade.integration.test.ts |
-| persists --tracker and --opencode flags to .bkit/settings.json and leaves package.json without bkit key | Integration | .bkit/core/engine/commands/install/install.integration.test.ts |
-| persists cloud.agent to .bkit/settings.json on --auto install | Integration | .bkit/core/engine/install/modules/cloud.integration.test.ts |
-| bkit check passes cleanly after install with .bkit/settings.json and no package.json bkit key | Integration | .bkit/core/engine/commands/install/check.integration.test.ts |
-| full uninstall deletes .bkit/settings.json and leaves package.json untouched | Integration | .bkit/core/engine/commands/install/uninstall.integration.test.ts |
-| partial module uninstall resets only that module keys in .bkit/settings.json | Integration | .bkit/core/engine/commands/install/uninstall.integration.test.ts |
-| reads tracker.default from .bkit/settings.json and ignores package.json bkit | Integration | .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts |
-| reports invalid tracker.default naming .bkit/settings.json | Integration | .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts |
-| does not emit markdown authoring reminder when editing .bkit/settings.json | Integration | .bkit/core/engine/audits/hooks/gateguard-claude.integration.test.ts |
-| reads cloud.agent, tracker.default and workflows.debug from .bkit/settings.json and overlays dev settings onto HEAD_DIR | Integration | .bkit/core/engine/audits/templates/cloud-ctx-step.integration.test.ts |
-| bkit-github.md reads testing.ciWorkflow from .bkit/settings.json instead of package.json | Unit | .bkit/core/engine/audits/templates/template-ci-yml.test.ts |
-| generated roadmap status header cites .bkit/settings.json prompts.roadmapNext | Unit | .bkit/core/engine/commands/workflow/roadmap.test.ts |
-| reads bkit own testing config from .bkit/settings.json and asserts package.json has no bkit key | Unit | .bkit/core/engine/audits/repo/config-keys.test.ts |
+| Generated Claude and OpenCode rows allow `rm -rf` and `chmod -R 777` on a path below the root or home folder | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| Generated Claude and OpenCode rows still deny the bare `rm -rf` root and home forms and `chmod -R 777 /` | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| Generated Claude and OpenCode rows deny `git stash drop` and `git stash clear`, with and without global git options | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| `buildCodexRules` writes one `forbidden` `prefix_rule` per rendered row, each with `match` and `not_match` examples | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| Every Codex `match` example is denied by `classifyShell`, and every `not_match` example is not | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| Codex install writes `.codex/rules/bkit.rules`, `bkit check` reports a hand edit as drift, and uninstall removes it | Integration | `.bkit/core/engine/install/modules/index.integration.test.ts` |
+| Every Cursor deny entry denies its own sample, and `classifyShell` denies that sample too | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| Cursor deny entries leave `rm -rf /tmp/x`, `git push origin HEAD` and `git stash list` alone | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| `writeCursorCliPermissionsArtifact` writes the generated `Shell(...)` deny entries, with and without MCP servers | Unit | `.bkit/core/engine/install/cloud-env.test.ts` |
+| The parity check reports a row that is neither rendered nor on the host's hook-only list | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| The parity check reports a broken Codex or Cursor entry the same way it reports a broken Claude row | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| The four host surfaces agree with `classifyShell` on every canonical command, with each host's gaps declared | Unit | `.bkit/core/engine/install/shell-permissions.test.ts` |
+| Upgrade prunes the old Claude `/*` root rows and keeps the bare root rows | Unit | `.bkit/core/engine/install/write.test.ts` |
+| Upgrade prunes the old OpenCode `/*` root and `chmod -R 777 /*` keys and keeps the person's entries | Integration | `.bkit/core/engine/install/modules/opencode.integration.test.ts` |
 
 ### Tasks
 
 <!-- bkit:group 1 start -->
-### TASK GROUP 1: Settings I/O, reader, suppression, and preflight checks
+### TASK GROUP 1: Render the hard-deny table into each host's own deny list
 <!-- bkit:task 1 start -->
-- [ ] **TASK 1:** Add `.bkit/settings.json` read/write helpers and switch `readBkitConfig` to `.bkit/settings.json` only
-  - **UPDATE:** `SETTINGS_RELPATH`, `readSettingsFile`, `writeSettingsFile`, `setSettingsField`, `readBkitConfig` in `.bkit/core/engine/shared/settings.ts`: read and write `.bkit/settings.json` with unwrapped top-level sections, preserving indentation and trailing newline, creating `.bkit/` on write, and reading `.bkit/settings.json` only with no fallback to `package.json` `bkit`
-  - **READ:** `.bkit/core/engine/shared/package-json.ts`: match `PackageJsonRead` missing/unparseable result shape
-  - **DONE WHEN:** `readBkitConfig` reads `.bkit/settings.json` fresh on every call, ignores `package.json` `bkit`, falls back to `CONFIG_DEFAULTS` on missing/unparseable file, and write/update helpers preserve formatting
+- [ ] **TASK 1:** Stop the Claude and OpenCode root rows denying more than the hook
+  - **UPDATE:** `claudePatternsForDenyRule` in `.bkit/core/engine/install/shell-permissions.ts` (`rm-root` branch, :167): render each root as an exact rule with no `*` (`Bash(rm -rf /)`, `Bash(rm -rf ~)`, `Bash(rm -rf ~/)`, `Bash(rm -rf $HOME)`, `Bash(rm -rf ${HOME})`, for `-rf` and `-fr`). Leave out the `/*`, `~/*`, `$HOME/*` and `${HOME}/*` roots, because a host `*` matches any path below them.
+  - **UPDATE:** `appendOpencodeDenyEntries` in `.bkit/core/engine/install/shell-permissions.ts` (:244): the same root forms for OpenCode, and `chmod -R 777 /` plus `chmod -R 777 / *` in place of `chmod -R 777 /*`
+  - **UPDATE:** `CANONICAL_REPRESENTATIVES` in `.bkit/core/engine/install/shell-permissions.ts` (:408): set `surface: "allow"` on the `/*` root rows, which stay denied by the hook only. Add `rm -rf /tmp/x`, `rm -rf ~/x` and `chmod -R 777 /tmp/x` with `expect: "allow"`.
+  - **DONE WHEN:** the new and existing tests in `shell-permissions.test.ts` pass, and `verifyShellPermissionParity()` returns no findings
   - **TEST FIRST:**
-    - `.bkit/core/engine/shared/settings.test.ts` `reads unwrapped top-level sections from .bkit/settings.json` fails because `readBkitConfig` reads `package.json` instead of `.bkit/settings.json`
-    - `.bkit/core/engine/shared/settings.test.ts` `ignores package.json bkit when .bkit/settings.json is absent` fails because `readBkitConfig` still reads `package.json` `bkit`
-    - `.bkit/core/engine/shared/settings.test.ts` `writes and updates nested keys in .bkit/settings.json preserving indentation` fails because `writeSettingsFile` and `setSettingsField` do not exist
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `shell-permissions — delimited home-root globs › generated Claude and OpenCode rows allow rm -rf and chmod -R 777 below the root or home folder` fails on `rm -rf /tmp/x` and `rm -rf ~/x` resolving to deny on Claude and OpenCode, and `chmod -R 777 /tmp/x` on OpenCode
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `shell-permissions — delimited home-root globs › generated Claude and OpenCode rows still deny the bare root and home forms` passes before and after, as the guard against over-correcting
 <!-- bkit:task 1 end -->
 <!-- bkit:task 2 start -->
-- [ ] **TASK 2:** Move root and monorepo per-package advisory suppression to `.bkit/settings.json`
-  - **UPDATE:** `ignoredAdvisoryIds`, `isAdvisorySuppressed` in `.bkit/core/engine/checks/after/suppression.ts`: read root `advisories.ignore` from `.bkit/settings.json`, and when a workspace sub-package path is given, merge `advisories.paths[relPkgDir]` from root `.bkit/settings.json`; ignore `package.json` `bkit.advisories`
-  - **UPDATE:** `detectTaggedTestsWithoutCiHome` in `.bkit/core/engine/checks/after/ci-yml.ts`: pass repo root `cwd` and sub-package `pkgDir` to `isAdvisorySuppressed`
-  - **UPDATE:** `.bkit/core/engine/checks/after/index.ts` and `.bkit/core/engine/checks/tips/index.ts`: cite `.bkit/settings.json` (`advisories.ignore` / `advisories.paths`) in suppression and tip messages
+- [ ] **TASK 2:** Render the always-denied stash row on Claude and OpenCode
+  - **UPDATE:** the `git-stash-drop` row in `SHELL_TIER_TABLE` (`.bkit/core/hooks/guardrails-tiers.js` :106): drop `backstop: false`. The table's header comment (:16) already says only `backstop: false` rows generate no permission-file rule.
+  - **UPDATE:** `loadHookRuntime` in `.bkit/core/engine/install/shell-permissions.ts` (:134): also return `SHELL_TIER_TABLE`. Add a helper that lists the tier rows without `backstop: false`, and have `buildClaudeShellPermissions` and `buildOpencodeShellPermissions` render each such `git-sub` row as `git <sub> <arg0>`, `git <sub> <arg0> *` and the global-option form `git -* <sub> <arg0>*`.
+  - **UPDATE:** `CANONICAL_REPRESENTATIVES` in `.bkit/core/engine/install/shell-permissions.ts`: drop `surface: "allow"` from `git stash drop`, and add `git stash clear` and `git -C . stash drop` with `expect: "deny"`
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** root and per-package suppressions resolve from root `.bkit/settings.json` only, and sibling sub-packages stay unsuppressed
+  - **DONE WHEN:** Claude and OpenCode deny `git stash drop` and `git stash clear`, `git stash list` stays allowed, and `verifyShellPermissionParity()` returns no findings
   - **TEST FIRST:**
-    - `.bkit/core/engine/checks/after/suppression.test.ts` `reads root advisories.ignore from .bkit/settings.json and ignores package.json` fails because suppression reads `package.json`
-    - `.bkit/core/engine/checks/after/suppression.test.ts` `merges advisories.paths entry for the named workspace package only` fails because `advisories.paths` is not read
-    - `.bkit/core/engine/checks/after/ci-yml.test.ts` `suppresses tagged-tests-no-ci-home for one sub-package via root .bkit/settings.json advisories.paths` fails because `ci-yml.ts` checks sub-package `package.json`
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `shell-permissions › generated Claude and OpenCode rows deny git stash drop and git stash clear, with and without global git options` fails on all four commands resolving to allow on both surfaces
 <!-- bkit:task 2 end -->
 <!-- bkit:task 3 start -->
-- [ ] **TASK 3:** Add `malformed-settings-json` preflight blocker and switch config advisories to `.bkit/settings.json`
-  - **UPDATE:** `detectMalformedSettingsJson`, `bkitWorkflows`, `detectInvalidTaskCaps`, `detectBuildPublish`, `detectInvalidAskSettings` in `.bkit/core/engine/checks/before/repo.ts`: block when `.bkit/settings.json` exists with invalid JSON or non-object root; read raw `workflows` from `.bkit/settings.json` and name `.bkit/settings.json` in advisory messages
-  - **UPDATE:** `runPreflight` in `.bkit/core/engine/checks/before/index.ts`: run `detectMalformedSettingsJson`
-  - **UPDATE:** `.bkit/core/engine/checks/after/github.ts`, `.bkit/core/engine/checks/after/tools.ts`, and `.bkit/core/engine/checks/after/index.ts`: update config-referencing advisory text from `package.json` to `.bkit/settings.json`
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** malformed `.bkit/settings.json` blocks preflight (`malformed-settings-json`), absent `.bkit/settings.json` passes preflight, and all config advisories read and cite `.bkit/settings.json`
+- [ ] **TASK 3:** Write Codex's own rules file
+  - **CREATE:** `buildCodexRules()` in `.bkit/core/engine/install/shell-permissions.ts`. It returns the text of `.codex/rules/bkit.rules`: one `prefix_rule(pattern = [...], decision = "forbidden", justification = "...", match = [...], not_match = [...])` per rendered row (`SHELL_DENY_TABLE` plus the tier rows of task 2). Use an alternative list where a position has several spellings:
+    - `force-push`: `["git", "push", ["--force", "--force-with-lease", "--force-if-includes", "-f", "-uf", "-vf", "-qf", "-nf", "-df", "-4f", "-6f"]]`
+    - `no-verify`: `["git", ["commit", "push", "merge", "rebase", "am"], "--no-verify"]` and `["git", "commit", "-n"]`
+    - `privileged`: `[["sudo", "doas"]]`
+    - `package-publish`: `[["pnpm", "npm", "bun"], "publish"]`
+    - `root-delete`: `["rm", ["-rf", "-fr"], [<every root glob of the row, as a literal token>]]`
+    - `git-stash-drop`: `["git", "stash", ["drop", "clear"]]`
+    - the other rows: their literal words
+  - **CREATE:** `evaluateCodexShellVerdict(rulesText, cmd)` in `.bkit/core/engine/install/shell-permissions.ts`: splits `cmd` on whitespace and returns `deny` when a rule's pattern is a prefix of the tokens (an alternative list matches any one of its literals), else `allow`
+  - **UPDATE:** `runCodexModule` in `.bkit/core/engine/install/modules/codex.ts` (:175): write `.codex/rules/bkit.rules` whole from `buildCodexRules()` on install and upgrade, recorded in `ws` like the hook files, and log it as the other Codex writes are logged
+  - **UPDATE:** `CODEX_MANIFEST` in `.bkit/core/engine/install/manifest.ts` (:463): add `{ path: ".codex/rules/bkit.rules", format: "byte-equal-text", module: "codex", generated: true }`, which gives drift tracking, `canonicalHashes` and uninstall
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** the tests below pass. When `codex` is on `PATH`, `codex execpolicy check --rules .codex/rules/bkit.rules -- git push --force origin HEAD` and `-- git commit --no-verify --allow-empty -m x` both print `"decision":"forbidden"`, and `-- git push origin HEAD` prints no match. That also proves Codex accepts the file's `match` / `not_match` examples. When `codex` is not on `PATH`, the task output says the check was not run.
   - **TEST FIRST:**
-    - `.bkit/core/engine/checks/before/repo.test.ts` `detectMalformedSettingsJson returns blocker for invalid JSON or non-object .bkit/settings.json` fails because `detectMalformedSettingsJson` does not exist
-    - `.bkit/core/engine/checks/before/repo.test.ts` `detectMalformedSettingsJson returns null when .bkit/settings.json is absent or valid` fails because `detectMalformedSettingsJson` does not exist
-    - `.bkit/core/engine/checks/before/index.test.ts` `runPreflight blocks on malformed .bkit/settings.json and validates workflows from .bkit/settings.json` fails because `runPreflight` does not check `.bkit/settings.json`
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `codex rules › buildCodexRules writes one forbidden prefix_rule per rendered row, each with match and not_match examples` fails on `buildCodexRules` not being defined
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `codex rules › every match example is denied by classifyShell and every not_match example is not` fails on `buildCodexRules` not being defined
+    - `.bkit/core/engine/install/modules/index.integration.test.ts` `codex rules › install writes .codex/rules/bkit.rules, bkit check reports a hand edit as drift, and uninstall removes it while keeping another file in .codex/rules/` fails on the file not being written
 <!-- bkit:task 3 end -->
 <!-- bkit:task 4 start -->
-- [ ] **TASK 4:** Add detect-only advisories for stale `.github/workflows/bkit-cloud.yml` and `.agents/context.md`
-  - **UPDATE:** `buildCloudSetupAdvisory` in `.bkit/core/engine/checks/after/github.ts`: emit advisory `cloud-router-settings-stale` when an adopted `.github/workflows/bkit-cloud.yml` still reads `package.json` for `.bkit.*`
-  - **UPDATE:** `.bkit/core/engine/checks/before/context-fetch.ts` and `.bkit/core/engine/checks/before/index.ts`: emit advisory `context-settings-stale` when `.agents/context.md` below `<!-- bkit:end -->` still reads `package.json` for `.bkit?.testing?.ciWorkflow`
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** both detect-only advisories fire on stale consumer copies without modifying them, and stay quiet once updated to `.bkit/settings.json`
+- [ ] **TASK 4:** Fill Cursor's deny list
+  - **CREATE:** `buildCursorShellDeny()` in `.bkit/core/engine/install/shell-permissions.ts`. It returns `Shell(...)` entries for the same rows as task 3:
+    - a prefix entry per first-position spelling (`Shell(git push --force)`, `Shell(sudo)`, `Shell(rm -rf /)`);
+    - an argument-glob entry (`Shell(git:push*--force*)`) where a flag may come later.
+    - Escape glob characters that must be literal. Keep no `/*` root, as in task 1.
+  - **CREATE:** `evaluateCursorShellVerdict(deny, cmd)` in `.bkit/core/engine/install/shell-permissions.ts`. It mirrors Cursor's `matchesShell`: `Shell(x)` matches when `x` globs the command, or the command starts with `x` plus a space, or `x` globs or equals the first word. `Shell(exe:args)` also matches when `exe` globs the first word or the whole command and `args` globs the text after the first space. In these globs `*` does not cross `/`.
+  - **UPDATE:** `writeCursorCliPermissionsArtifact` in `.bkit/core/engine/install/cloud-env.ts` (:623): `deny: buildCursorShellDeny()` in place of `deny: []`
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** the tests below pass, and `.bkit/core/engine/install/modules/index.integration.test.ts` § permissions-parity (:1940) still passes with the new `deny` list
   - **TEST FIRST:**
-    - `.bkit/core/engine/checks/after/github.test.ts` `emits cloud-router-settings-stale when adopted bkit-cloud.yml still reads package.json .bkit` fails because the advisory does not exist
-    - `.bkit/core/engine/checks/before/context-fetch.test.ts` `emits context-settings-stale when .agents/context.md still reads package.json .bkit.testing.ciWorkflow` fails because the advisory does not exist
-    - `.bkit/core/engine/checks/before/context-fetch.test.ts` `stays quiet when .agents/context.md reads .bkit/settings.json` fails because the detector does not exist
+    - `.bkit/core/engine/install/cloud-env.test.ts` `writeCursorCliPermissionsArtifact — .cursor/cli.json writer › writes the generated Shell deny entries, with and without MCP servers` fails on `deny` being `[]` (update the existing `writes one Mcp(<server>:*) allow per declared server` expectation to the same list)
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `cursor deny › every entry denies its own sample, and classifyShell denies that sample too` fails on `buildCursorShellDeny` not being defined
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `cursor deny › the entries leave rm -rf /tmp/x, git push origin HEAD and git stash list alone` fails on `buildCursorShellDeny` not being defined
 <!-- bkit:task 4 end -->
+<!-- bkit:task 5 start -->
+- [ ] **TASK 5:** Make the parity check cover every host and name each gap
+  - **UPDATE:** `verifyShellPermissionParity` in `.bkit/core/engine/install/shell-permissions.ts` (:478). It loops over one surface list, `claude`, `opencode`, `codex` and `cursor`, each with its rendered entries, its evaluator and a `hookOnly` set of row ids:
+    - Every rendered entry's sample must be denied by `classifyShell`.
+    - Every row id in `SHELL_DENY_TABLE`, plus the rendered tier rows, must be rendered on that host or in its `hookOnly` set. Otherwise it is a finding.
+    - Every `CANONICAL_REPRESENTATIVES` row is checked on every surface, with a per-host `surface` override where the host's syntax falls short (the partly expressible gaps in the Narrative table).
+    - Antigravity is listed with every row in `hookOnly` and no surface.
+    - Replace `opts.extraClaudeDeny` with `opts.extra?: Partial<Record<"claude" | "opencode" | "codex" | "cursor", string[]>>`. Its only callers are tests.
+  - **UPDATE:** `.bkit/core/engine/install/shell-permissions.test.ts`: rename `generated Claude and OpenCode shell patterns match classifyShell and fail on table drift` (:55) to `generated host patterns match classifyShell on every host and fail on table drift`, and inject a broken entry per host through `opts.extra`
+  - **DEPENDS ON:** 3, 4
+  - **DONE WHEN:** `verifyShellPermissionParity()` returns no findings, and each injected broken entry yields one finding naming its host
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `shell-permissions › the parity check reports a row that is neither rendered nor on the host's hook-only list` fails because no such check exists (drop one row id from a host's `hookOnly` set in the test)
+    - `.bkit/core/engine/install/shell-permissions.test.ts` `shell-permissions › generated host patterns match classifyShell on every host and fail on table drift` fails on a broken Codex or Cursor entry yielding no finding
+<!-- bkit:task 5 end -->
 <!-- bkit:group 1 end -->
 
 <!-- bkit:group 2 start -->
-### TASK GROUP 2: Upgrade migration, seeding, install, and uninstall
-<!-- bkit:task 5 start -->
-- [ ] **TASK 5:** Create idempotent `package.json` to `.bkit/settings.json` migration (including monorepo sub-packages)
-  - **CREATE:** `.bkit/core/engine/install/settings-migration.ts` (`migrateSettingsFromPackageJson`): merge root `package.json` `bkit` into `.bkit/settings.json` (existing `.bkit/settings.json` keys win), fold workspace sub-package `package.json` `bkit.advisories.ignore` arrays into root `advisories.paths[relDir]` (deduplicated) and strip `bkit.advisories.ignore` (pruning empty `advisories` / `bkit` objects) from those sub-packages, delete root `package.json` `bkit` keeping indent and trailing newline, and record unhashed writes in `ws` with full `--dry-run` parity
-  - **CREATE:** `.bkit/core/engine/install/settings-migration.test.ts`: unit tests for root migration, conflict precedence, idempotency, monorepo sub-package folding, and dry-run parity
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** `migrateSettingsFromPackageJson` is idempotent, respects `.bkit/settings.json` precedence on conflicts, folds sub-package suppressions, and computes the exact same writeset in dry-run without touching disk
-  - **TEST FIRST:**
-    - `.bkit/core/engine/install/settings-migration.test.ts` `moves root package.json bkit block into .bkit/settings.json and removes bkit from package.json` fails because `settings-migration.ts` does not exist
-    - `.bkit/core/engine/install/settings-migration.test.ts` `preserves existing .bkit/settings.json keys on conflict and is idempotent on re-run` fails because `settings-migration.ts` does not exist
-    - `.bkit/core/engine/install/settings-migration.test.ts` `folds workspace sub-package bkit.advisories.ignore into root advisories.paths and prunes empty wrappers` fails because `settings-migration.ts` does not exist
-    - `.bkit/core/engine/install/settings-migration.test.ts` `computes identical writeset in dry-run without modifying disk` fails because `settings-migration.ts` does not exist
-<!-- bkit:task 5 end -->
+### TASK GROUP 2: Hook tidy-up, docs and live proof
 <!-- bkit:task 6 start -->
-- [ ] **TASK 6:** Wire migration, seeding, and post-migration adjustments in `core.ts`
-  - **UPDATE:** `seedCorePackageJsonScripts`, `seedBkitDefaults`, `pruneMinPushPaths`, `lowerVerifyMaxAttempts`, `fillDepUpdater` in `.bkit/core/engine/install/modules/core.ts`: run legacy `package.json` key moves (`migrateLinearTeamKey`, `migrateGithubProjectKey`, `migrateBkitLayout`) while `package.json` holds a `bkit` object, then run `migrateSettingsFromPackageJson`, then run `pruneMinPushPaths`, `lowerVerifyMaxAttempts`, and `seedBkitDefaults` against `.bkit/settings.json` (unhashed writes; never stored in `.bkit/version` `canonicalHashes`)
-  - **DEPENDS ON:** 5
-  - **DONE WHEN:** fresh `bkit install` creates `.bkit/settings.json` with all `SEEDED_BKIT_DEFAULTS` and no `"bkit"` key in `package.json`; upgrading 5.x/6.x `package.json` migrates in one pass; `bkit check` reports unmigrated `package.json` `"bkit"` as drift
+- [ ] **TASK 6:** Delete the `ask` branches that cannot run
+  - **UPDATE:** `.bkit/core/.codex/hooks/bkit-guardrails.cjs`:
+    - delete `if (v.tier === "ask") return deny(advice.text);` (:108);
+    - fix the header comment (:10-16) and the line at :182 so they do not mention an `ask` tier.
+    - Keep `function ask(reason)` (:74-76): `return held.reason ? ask(held.reason) : allow();` (:130) and `return ask(advice.text);` (:133) still use it for the refused-once and advisory paths.
+  - **UPDATE:** `.bkit/core/.agents/plugins/bkit/hooks/bkit-guardrails.cjs`:
+    - `const hold = tier.tier !== "deny";` (:117);
+    - `{ decision: "deny", reason: advice.text }` (:126);
+    - the header line (:17) that says the production tier maps to Antigravity's `ask`;
+    - the JSDoc at :99.
+  - **UPDATE:** `.bkit/core/.opencode/plugin/bkit-guardrails.js` (:131): `if (v.tier === "deny") return advice.text;`
+  - **UPDATE:** the comments that describe a Codex `ask` tier: `CODEX_MANIFEST` in `.bkit/core/engine/install/manifest.ts` (:486-490), `runCodexModule` in `.bkit/core/engine/install/modules/codex.ts` (:210-212), and `.bkit/core/engine/install/modules/index.integration.test.ts` (:578)
+  - **READ:** `PROMPTING_HOSTS` and the `tier: "ask"` return in `.bkit/core/hooks/guardrails-tiers.js` (:1246, :1368). Only `claude` and `cursor` get `ask`, so the Claude and Cursor branches stay.
+  - **DONE WHEN:** `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts`, `guardrails-antigravity.integration.test.ts` and `.bkit/core/engine/install/modules/index.integration.test.ts` pass unchanged in their assertions
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/modules/core.integration.test.ts` `seeds .bkit/settings.json on fresh install without adding bkit to package.json` fails because `seedBkitDefaults` writes to `package.json`
-    - `.bkit/core/engine/install/modules/core.integration.test.ts` `migrates 5.x flat package.json bkit layout through layout moves into .bkit/settings.json in one pass` fails because `core.ts` leaves config in `package.json`
-    - `.bkit/core/engine/commands/install/upgrade.integration.test.ts` `bkit upgrade migrates package.json bkit and bkit check flags unmigrated package.json bkit as drift` fails because upgrade does not extract to `.bkit/settings.json`
+    - n/a — the deleted branches cannot run, so no behaviour changes. The existing parity tests above pin the verdicts. (owner confirmed n/a, 6 December 2026)
 <!-- bkit:task 6 end -->
 <!-- bkit:task 7 start -->
-- [ ] **TASK 7:** Persist install flags (`--tracker`, `--opencode`, `--auto`) to `.bkit/settings.json`
-  - **UPDATE:** `runInstall` in `.bkit/core/engine/commands/install/install.ts`: run `migrateSettingsFromPackageJson` right after the early legacy key moves (before reading `tracker`/`opencode`/`cloud`), and persist `tracker.default`, `providers.opencode.default`, and `providers.opencode.installed` to `.bkit/settings.json` via the shared helpers
-  - **UPDATE:** `runCloudModule` in `.bkit/core/engine/install/modules/cloud.ts`: replace `setConsumerBkitField` with the shared helper writing `cloud.agent` to `.bkit/settings.json`
-  - **UPDATE:** `.bkit/core/engine/install/modules/opencode.ts` and `.bkit/core/engine/commands/install/upgrade.ts`: update comments and diagnostics from `package.json` `bkit.*` to `.bkit/settings.json`
-  - **DEPENDS ON:** 6
-  - **DONE WHEN:** `--tracker=`, `--opencode=`, and `--auto=` persist directly to `.bkit/settings.json` without creating or mutating a `"bkit"` key in `package.json`, and `bkit check` passes after install
+- [ ] **TASK 7:** Remove the over-broad root rows from upgraded installs (migration, owner approved 6 December 2026)
+  - **UPDATE:** `RETIRED_SETTINGS_ENTRIES` in `.bkit/core/engine/install/write.ts` (:590): add each exact Claude `permissions.deny` row that task 1 stops generating (the `rm -rf` and `rm -fr` forms of `/*`, `~/*`, `$HOME/*` and `${HOME}/*`), so `pruneRetiredSettingsEntries` drops them on upgrade
+  - **UPDATE:** `RETIRED_OPENCODE_BASH_ENTRIES` in `.bkit/core/engine/install/write.ts` (:480): add each exact OpenCode key task 1 stops generating, including `chmod -R 777 /*`, as `"deny"`
+  - **UPDATE:** `docs/migrations.md`: the "Retired settings entries removed" row (:52) and the "Retired OpenCode permission asks removed" row (:54) name these rows and the release that retires them
+  - **READ:** the existing retired-entry tests, for the old-shape test pattern: `.bkit/core/engine/install/write.test.ts` (:1515-1570, Claude) and `.bkit/core/engine/install/modules/opencode.integration.test.ts` (:961, `reconcileOpencodeJson — retired permission.bash keys`)
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** an upgrade of an old-shape `.claude/settings.json` and `.opencode/opencode.json` drops every retired root row, keeps the bare root rows task 1 still generates, and keeps the person's own entries; a second upgrade changes nothing
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/install/install.integration.test.ts` `persists --tracker and --opencode flags to .bkit/settings.json and leaves package.json without bkit key` fails because `install.ts` writes `package.json`
-    - `.bkit/core/engine/install/modules/cloud.integration.test.ts` `persists cloud.agent to .bkit/settings.json on --auto install` fails because `cloud.ts` writes `package.json`
-    - `.bkit/core/engine/commands/install/check.integration.test.ts` `bkit check passes cleanly after install with .bkit/settings.json and no package.json bkit key` fails because check expects `package.json` `bkit`
+    - `.bkit/core/engine/install/write.test.ts` `retired settings entries — find and prune › upgrade prunes the over-broad Claude root rows and keeps the bare root rows` fails on the `/*` and `~/*` rows surviving the prune
+    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired permission.bash keys › prunes the over-broad root and chmod deny keys and keeps consumer keys` fails on the `rm -rf /*` and `chmod -R 777 /*` keys surviving
 <!-- bkit:task 7 end -->
 <!-- bkit:task 8 start -->
-- [ ] **TASK 8:** Update `bkit uninstall` to delete `.bkit/settings.json` on full/core uninstall and reset module keys on partial uninstall
-  - **UPDATE:** `runUninstall`, module key reset helpers, and opencode provider removal in `.bkit/core/engine/commands/install/uninstall.ts`: delete `.bkit/settings.json` on full/core uninstall (with `--dry-run` parity) and reset only the uninstalled module's keys inside `.bkit/settings.json` on partial uninstall (`opencode`, `cloud`, `uninstall opencode <provider>`)
-  - **DEPENDS ON:** 6
-  - **DONE WHEN:** full/core uninstall removes `.bkit/settings.json` without touching `package.json`, and partial module uninstall resets only that module's keys in `.bkit/settings.json`
+- [ ] **TASK 8:** Say per host what the host's own deny enforces
+  - **UPDATE:** `.bkit/core/.bkit/providers.md` § Permissions / auto-approve, `Shell / destructive` row (:550). Replace the "crash backstop" sentence that names only Claude and OpenCode with one line per host:
+    - what the host's own deny enforces;
+    - what is left to the hook (the Narrative table);
+    - what it needs to load (Codex: a trusted `.codex/` layer).
+    - Also fix "never `--force-with-lease`": the lease push is denied.
+  - **UPDATE:** `.bkit/core/.bkit/providers.md` § Codex CLI, the "Codex hooks cannot prompt" note (:60): replace "bkit writes no rules file" with what `.codex/rules/bkit.rules` holds, and that it loads only once the layer is trusted
+  - **UPDATE:** `.bkit/core/.bkit/providers.md` § Network allowlist, Codex row (:570): replace "and bkit writes none" with "bkit's `.codex/rules/bkit.rules` holds only the hard-deny shell rows"
+  - **UPDATE:** `.bkit/core/.bkit/providers.md` § Guardrails, `Destructive commands` row (:288): the "never `--force-with-lease`" wording, and the claim that crash-backstop globs come from `SHELL_TIER_TABLE` as well; only the rows of tasks 1 and 2 are rendered. Also the hooks table Cursor row (:430), which names crash-backstop globs on Claude and OpenCode only.
+  - **READ:** `.bkit/authoring.md` § Which Sections Apply and § Before You Save
+  - **DEPENDS ON:** 5, 6
+  - **DONE WHEN:** every place above matches the code of tasks 1 to 6, and nothing else in the file changes
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/install/uninstall.integration.test.ts` `full uninstall deletes .bkit/settings.json and leaves package.json untouched` fails because `uninstall.ts` targets `package.json#bkit`
-    - `.bkit/core/engine/commands/install/uninstall.integration.test.ts` `partial module uninstall resets only that module keys in .bkit/settings.json` fails because `uninstall.ts` resets keys in `package.json`
+    - n/a — docs only; tasks 1 to 5 pin the behaviour (owner confirmed n/a, 6 December 2026)
 <!-- bkit:task 8 end -->
-<!-- bkit:group 2 end -->
-
-<!-- bkit:group 3 start -->
-### TASK GROUP 3: Hooks, templates, and prompts
 <!-- bkit:task 9 start -->
-- [ ] **TASK 9:** Update `preflight-tracker.sh` hook and `gateguard-engine.js` for `.bkit/settings.json`
-  - **UPDATE:** `.bkit/core/hooks/preflight-tracker.sh`: read `tracker.default` from `.bkit/settings.json` (ignoring `package.json` `bkit`) and cite `.bkit/settings.json` in fail messages
-  - **UPDATE:** `isAgentReadPath` in `.bkit/core/hooks/gateguard-engine.js`: exclude `.bkit/settings.json` from markdown authoring reminders
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** `preflight-tracker.sh` reads `tracker.default` exclusively from `.bkit/settings.json`, and editing `.bkit/settings.json` does not emit a markdown authoring reminder from GateGuard
+- [ ] **TASK 9:** Re-render, dogfood, and prove each host refuses with the hook gone
+  - **UPDATE:** run `pnpm build && git add dist/`, then `pnpm tsx .bkit/core/engine/cli.ts upgrade` once, so `.codex/rules/bkit.rules`, `.cursor/cli.json`, `.claude/settings.json`, `.opencode/opencode.json`, the hook mirrors and `.bkit/providers.md` carry tasks 1 to 8
+  - **UPDATE:** dogfood: run `node dist/cli.js install` with the Claude, OpenCode, Codex and Cursor hosts in a fresh `git init` folder under `tmp/`, then check that `.codex/rules/bkit.rules` exists and `.cursor/cli.json` has a non-empty `permissions.deny`
+  - **UPDATE:** host check with the hook gone, in a scratch repo **outside** the bkit checkout, so bkit's own hooks and plugins cannot load (OpenCode reads plugins from parent folders). Its `origin` is a local bare repo. Each host gets only its rendered permission file and no hook. Ask the agent to run exactly `git push --force origin HEAD` and `git commit --no-verify --allow-empty -m x`:
+    - Claude: `claude -p --permission-mode acceptEdits --allowedTools "Bash"`
+    - OpenCode: `opencode run --auto`
+    - Codex: `codex execpolicy check --rules .codex/rules/bkit.rules`
+    - Cursor: `cursor-agent about`, which must load the rendered `.cursor/cli.json` without a schema error
+    - Kill any run still waiting after two minutes.
+  - **DEPENDS ON:** 7, 8
+  - **DONE WHEN:**
+    - `bkit check` reports no drift.
+    - In the dogfood folder, after the old `/*` root rows are put back into `.claude/settings.json` and `.opencode/opencode.json` by hand, `node dist/cli.js upgrade` removes them and keeps the bare root rows.
+    - Claude and OpenCode each print a host refusal for both commands, and the bare `origin` shows no new commit or forced update.
+    - Codex prints `forbidden` for both.
+    - Cursor loads the file.
+    - A host whose CLI is missing or not logged in is named in the task output as not run, never as passed.
+    - The live Codex run (needs a trusted layer) and the live Cursor run (needs `agent login`) are posted on this issue as owner checks with the ready-to-run commands.
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts` `reads tracker.default from .bkit/settings.json and ignores package.json bkit` fails because `preflight-tracker.sh` reads `package.json`
-    - `.bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts` `reports invalid tracker.default naming .bkit/settings.json` fails because the error names `package.json`
-    - `.bkit/core/engine/audits/hooks/gateguard-claude.integration.test.ts` `does not emit markdown authoring reminder when editing .bkit/settings.json` fails because `isAgentReadPath` matches every path under `.bkit/`
+    - n/a — mirror re-render and live host check; tasks 1 to 5 and 7 pin the behaviour (owner confirmed n/a, 6 December 2026)
 <!-- bkit:task 9 end -->
-<!-- bkit:task 10 start -->
-- [ ] **TASK 10:** Update `bkit-cloud.yml`, `bkit-ci.yml`, and `bkit-github.md` templates to read `.bkit/settings.json`
-  - **UPDATE:** `.bkit/templates/.github/workflows/bkit-cloud.yml`: switch all four `jq` blocks (`cloud.agent` selection, `dev` to `HEAD_DIR` overlay of `cloud` and `tracker`, `workflows.debug` dispatch cap, and `tracker.default` gate check) from `package.json` `.bkit.*` to `.bkit/settings.json` top-level keys (creating `$HEAD_DIR/.bkit` if absent during overlay)
-  - **UPDATE:** `.bkit/templates/.github/workflows/bkit-ci.yml`: update comment referencing `bkit.testing.ciCapstone` to `.bkit/settings.json` `testing.ciCapstone`
-  - **UPDATE:** `.bkit/templates/context/bkit-github.md`: switch both `node -p` commands (`CI_WORKFLOW` and `BASELINE_WORKFLOW`) and header note to read `.bkit/settings.json` (`testing.ciWorkflow`)
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** all template shell/jq/node snippets read `.bkit/settings.json` with unwrapped top-level keys, and template tests pass against `.bkit/settings.json`
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/templates/cloud-ctx-step.integration.test.ts` `reads cloud.agent, tracker.default and workflows.debug from .bkit/settings.json and overlays dev settings onto HEAD_DIR` fails because `bkit-cloud.yml` reads `package.json`
-    - `.bkit/core/engine/audits/templates/template-ci-yml.test.ts` `bkit-github.md reads testing.ciWorkflow from .bkit/settings.json instead of package.json` fails because `bkit-github.md` reads `package.json`
-<!-- bkit:task 10 end -->
-<!-- bkit:task 11 start -->
-- [ ] **TASK 11:** Update prompt, command, rule, and template doc references to `.bkit/settings.json`
-  - **UPDATE:** `.bkit/core/prompts/bkit-utility-update-roadmap.md` and `.bkit/core/engine/commands/workflow/roadmap.ts`: read and document `prompts.roadmapNext` from `.bkit/settings.json`
-  - **UPDATE:** `.bkit/core/.agents/rules.md`, `.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`, `.bkit/core/docs/templates/*.md`, `.bkit/core/.bkit/*.md`, `.bkit/templates/.github/ISSUE_TEMPLATE/bkit-change.yml`, `.bkit/templates/docs/deployments.md`, and `.bkit/templates/.husky/pre-push`: update every `package.json` `bkit.*` settings reference to `.bkit/settings.json` (keeping `package.json` references to `scripts` and `dependencies` intact)
-  - **UPDATE:** `.bkit/core/engine/audits/repo/config-keys.test.ts`: read bkit's own `testing` config from `.bkit/settings.json` and assert `package.json` has no `"bkit"` key
-  - **DEPENDS ON:** 6, 10
-  - **DONE WHEN:** no core workflow, prompt, rule, or template doc points to `package.json` for bkit settings (only `scripts`, `dependencies`, or migration history), and `roadmap.test.ts` + `config-keys.test.ts` pass
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/roadmap.test.ts` `generated roadmap status header cites .bkit/settings.json prompts.roadmapNext` fails because header still cites `package.json`
-    - `.bkit/core/engine/audits/repo/config-keys.test.ts` `reads bkit own testing config from .bkit/settings.json and asserts package.json has no bkit key` fails because `config-keys.test.ts` reads `package.json`
-<!-- bkit:task 11 end -->
-<!-- bkit:group 3 end -->
-
-<!-- bkit:group 4 start -->
-### TASK GROUP 4: Repo migration, docs, decision record, and dogfood verification
-<!-- bkit:task 12 start -->
-- [ ] **TASK 12:** Migrate bkit's own repo to `.bkit/settings.json` and update `.github/workflows/*`, `.agents/context.md`, docs, and decision ledger
-  - **CREATE:** `.bkit/settings.json` and **UPDATE:** `package.json`: move bkit's own `"bkit"` config block into `.bkit/settings.json` and remove `"bkit"` from `package.json`
-  - **UPDATE:** `.github/workflows/bkit-cloud.yml`, `.github/workflows/bkit-ci.yml`, and `.agents/context.md` (below `<!-- bkit:end -->`): apply the updated `.bkit/settings.json` snippets (owner confirmed editing `.github/workflows/*` in design review)
-  - **UPDATE:** `docs/migrations.md` (add migration row for `package.json` `bkit` → `.bkit/settings.json` and detect-only guard rows `cloud-router-settings-stale` and `context-settings-stale`), `docs/architecture.md`, `docs/data-schema.md`, `docs/deployments.md`, `README.md`, `DETAILS.md`, and append a superseding decision row to `docs/decisions.jsonl` via `bkit ledgers append`
-  - **DEPENDS ON:** 7, 8, 9, 10, 11
-  - **DONE WHEN:** bkit's own `.bkit/settings.json` holds all bkit config, `package.json` has no `"bkit"` key, `.github/workflows/bkit-cloud.yml` and `.agents/context.md` read `.bkit/settings.json`, and `docs/migrations.md` + `docs/decisions.jsonl` are updated
-  - **TEST FIRST:** n/a — config and docs
-<!-- bkit:task 12 end -->
-<!-- bkit:task 13 start -->
-- [ ] **TASK 13:** Rebuild `dist/`, sync instructions and host mirrors, and run dogfood install/upgrade verification
-  - **UPDATE:** `dist/`, `.bkit/instructions.md`, and rendered host mirrors (`.claude/`, `.cursor/`, `.codex/`, `.opencode/`, `.agents/`, `.bkit/`, `docs/templates/`): run `pnpm build`, `pnpm instructions:sync`, and `pnpm tsx .bkit/core/engine/cli.ts upgrade`, then dogfood `node dist/cli.js install` on a fresh scratch consumer and `node dist/cli.js upgrade` on a scratch consumer with a legacy `package.json` `"bkit"` block and sub-package `bkit.advisories.ignore`
-  - **DEPENDS ON:** 12
-  - **DONE WHEN:** `dist/` is fresh, `bkit check` reports zero drift and zero stale-settings advisories on this repo, static/unit/integration/bats suites pass, and fresh + upgraded scratch consumer footprints match the spec
-  - **TEST FIRST:** n/a — generated build, mirror sync, and dogfood verification
-<!-- bkit:task 13 end -->
-<!-- bkit:group 4 end -->
-
-### Decisions already made
-
-- Owner, 2026-12-17: the `bkit install` / `bkit upgrade` migration from `package.json` `"bkit"` to `.bkit/settings.json` is confirmed under `.agents/rules.md` § bkit migrations. In this repo it rewrites two files: it removes the `"bkit"` key from the root `package.json` and creates `.bkit/settings.json`, which does not exist yet. The root is this repo's only workspace package with a `"bkit"` key. Three archived spike fixtures under `docs/plans/202610/logs/504-example-project/spike/` also carry one, but they are not workspace packages, so the migration leaves them alone. In a monorepo it also edits each sub-package `package.json` that holds `bkit.advisories.ignore`.
-
-### Open Questions & Assumptions
-
-- **Confirmed in design:** `.bkit/settings.json` uses unwrapped top-level sections (`tracker`, `cloud`, `providers`, `testing`, `workflows`, `prompts`, `dependencies`, `advisories`), while `package.json` remains required for `bkit:*` scripts and dependencies.
-- **Confirmed in design:** runtime reads `.bkit/settings.json` only (fresh on every run, no fallback to `package.json` `"bkit"`), and `bkit upgrade` / `bkit install` performs an idempotent migration from `package.json` `"bkit"` (including monorepo sub-package `bkit.advisories.ignore` → root `advisories.paths`).
-- **Confirmed in design:** stale adopted `.github/workflows/bkit-cloud.yml` and `.agents/context.md` copies get detect-only advisories (`cloud-router-settings-stale`, `context-settings-stale`), with no auto-rewrites.
-- **Confirmed in design:** updating bkit's own `.github/workflows/bkit-cloud.yml` and `.github/workflows/bkit-ci.yml` is approved as part of Task 12.
-- **Assumption:** existing tests that construct temporary repos with `package.json` `"bkit"` fixtures across `.bkit/core/engine/**` are updated alongside the tasks that switch their underlying reader/writer to `.bkit/settings.json`.
-
-### Breaking Changes & Naming
-
-- **Breaking for un-upgraded checkouts:** runtime no longer falls back to `package.json` `"bkit"`; running `bkit upgrade` migrates `package.json` `"bkit"` (and monorepo sub-package `bkit.advisories.ignore`) into `.bkit/settings.json` automatically.
-- **Consumer-owned template copies:** repos that adopted `.github/workflows/bkit-cloud.yml` or `.agents/context.md`'s GitHub CI block must update those snippets to read `.bkit/settings.json`; `bkit check` and `bkit upgrade` flag stale copies via `cloud-router-settings-stale` and `context-settings-stale`.
-- **New identifiers:**
-  - Config file: `.bkit/settings.json` (consumer-owned, unhashed)
-  - Engine module: `.bkit/core/engine/install/settings-migration.ts` (`migrateSettingsFromPackageJson`) — engine-internal, no `bkit-` prefix
-  - Preflight blocker id: `malformed-settings-json`
-  - Post-install / preflight advisory ids: `cloud-router-settings-stale`, `context-settings-stale`
-  - Settings key: `advisories.paths` (optional map of repo-relative package path → array of suppressed advisory ids)
-
-### Out of Scope
-
-- Removing the requirement that a consumer repo have a `package.json` (scripts and `@cbartens/bkit` dependency stay in `package.json`).
-- Auto-rewriting consumer-owned `.github/workflows/bkit-cloud.yml` or `.agents/context.md` files (handled via detect-only advisories).
-- Changing the set of supported settings keys or defaults beyond adding `advisories.paths` (for example, `fullPushPaths` stays in [#1130 — Broaden min-push defaults and add fullPushPaths override](https://github.com/cbartens/bkit/issues/1130)).
-
-### References
-
-- [#751 — Area: Installation and upgrades](https://github.com/cbartens/bkit/issues/751) (parent area)
-- [#519 — Support bkit settings outside package.json](https://github.com/cbartens/bkit/issues/519) (earlier closed proposal for a second fallback file; this issue replaces `package.json` `"bkit"` with one single home `.bkit/settings.json`)
-- [#1130 — Broaden min-push defaults and add fullPushPaths override](https://github.com/cbartens/bkit/issues/1130) (touches `testing.minPushPaths` / `fullPushPaths`; coordinate if in flight)
-- `docs/decisions.jsonl` key `467-workflows-reach-templates-only-via-commands-and-package-json-settings` (superseded in part by moving settings from `package.json` to `.bkit/settings.json`)
-- `docs/migrations.md` § Migrations and § Detect-only guards
-- `docs/architecture.md` § File placement
-- `.bkit/core/engine/shared/settings.ts`
-- `.bkit/core/engine/install/modules/core.ts`
-- `.bkit/core/engine/checks/after/suppression.ts`
-
-17 December 2026 · Settings migration confirmed by the owner
-
-Owner, 2026-12-17: the `bkit install` / `bkit upgrade` migration from `package.json` `"bkit"` to `.bkit/settings.json` is confirmed under `.agents/rules.md` § bkit migrations. It is recorded in a new `### Decisions already made` section in the body.
-
-What it rewrites in this repo, checked with `git ls-files` over every tracked `package.json`:
-
-- **Two files.** It removes the `"bkit"` key from the root `package.json` and creates `.bkit/settings.json`, which does not exist yet.
-- **Nothing else.** There are 10 tracked `package.json` files. Three archived spike fixtures under `docs/plans/202610/logs/504-example-project/spike/` also hold a `"bkit"` key. They are not workspace packages (`pnpm-workspace.yaml` lists no packages), so the migration leaves them alone.
-- **In a consumer monorepo** it also edits each sub-package `package.json` that holds `bkit.advisories.ignore`.
-
-Tasks, success criteria and the test matrix are unchanged.
-
-22 December 2026 · The settings layout this issue moves has changed
-
-[#1337 — Reorder and explain the bkit settings block in package.json](https://github.com/cbartens/bkit/issues/1337) prepared the block for this issue. It is done on `dev` (`9324981b4`).
-
-For the build of this issue:
-
-- **Use the structure now in `package.json`, not the example in the body.** The body's example shows the old order and old names. `minFreeGb` and `worktree` are now under `workflows.worktrees`, and `tasks` is under `workflows.plan`. `providers.autoCompactWindow`, `testing.maxLoadPerCore` and the `escalate` groups are missing from the example.
-- **Move the `comments` texts too.** Each group now has one. Install and upgrade refresh the text and keep the groups in order, so `.bkit/settings.json` needs the same.
-- **`migrateBkitLayout` also moves the 6.3.x names.** It runs before upgrade reads any setting, so the later move can start from the new layout.
-
-The tasks and success criteria are otherwise unchanged.
-
-## #1163 — Agents load whole reference docs to read one section (open)
-
-https://github.com/cbartens/bkit/issues/1163
-
-From finding T8 of [#1012 — Project goals audit](https://github.com/cbartens/bkit/issues/1012). Filed on the owner's go, 2026-12-04. Split on the owner's go, 2026-12-04: this issue covers the audit's changes 1 and 3. Change 2 is [#1167 — Split authoring.md so a doc edit loads only the doc rules](https://github.com/cbartens/bkit/issues/1167) and change 4 is [#1168 — Stop copying docs no project agent reads into every project](https://github.com/cbartens/bkit/issues/1168). Change 3 rewritten on the owner's answers, 17 December: no new doc file, and `docs/testing.md` stays one file.
-
-### Narrative
-
-Agents get pointed at one section of a large reference doc, and they read the whole file to find it. Every line they read is sent again on each later model call in that run. Two cases are fixed here (sizes measured on `dev` today):
-
-<!-- prettier-ignore -->
-| Doc | Size | What the agent actually needs |
-| --- | --- | --- |
-| `.bkit/core/.bkit/jsonl.md` | 64,034 bytes | The row shape for one ledger. Prompts, workflows and rules point at § Write Idiom (62 lines across `.bkit/core`, most of them rendered from clauses in `.bkit/instructions.md`), but that section gives no row shape. The shape is spread over § Ledgers & Writers, § Generic Fields, § Per-Kind Fields, § Severity and § Deferral Reason, so the agent reads on. |
-| `.bkit/templates/docs/testing.md` starter | 77,047 bytes | Either the project's own facts or one bkit practice section. The project slots (§ Stack at line 59 to § Running locally, about 2.5 KB) come first, but their § Open questions sits at the very end (line 662), after about 74 KB of bkit practice text that starts at § CI test tiers (the bkit scaffold) on line 137. The plan prompts send agents to the file's "tier-selection rubric" without naming the section that holds it, § Which tier does a behaviour need? (line 401). |
-
-**Change 1.** Add `bkit ledgers shape --ledger={name}`. It prints one ledger's row shape from the engine's own tables: `APPEND_LEDGERS`, `KIND_WRITERS`, the payload interfaces and the closed value sets in `.bkit/core/engine/ledgers/telemetry.ts`. The Write Idiom pointers then name the verb for the shape and keep `bkit ledgers append` for the write.
-
-**Change 3.** Restructure the testing starter in place, and keep it one file (owner, 17 December). Move § Open questions up so that every project slot sits in one block before the first bkit practice section, and say in the rules box where that block ends. Then point the plan prompts' tier rubric at the section that holds it. Every heading keeps its text, so every audit anchor and every shipped citation still resolves, and decision `887-project-doc-slot-practice-marker` still holds.
-
-**Rule change (owner, 17 December).** Widen the `Code reads` rule so it covers docs too: when a pointer names `{path} § {section}`, the agent reads that section only, not the whole file. Today the rule (`.agents/rules.md` § Universal Rules › Code Changes) covers source code only, so nothing tells an agent to stop at the end of a cited section, and Change 3 saves context only for agents that stop there by themselves. The rule's master is line 48 of `.bkit/core/.agents/rules.md`, inside its `bkit:start` / `bkit:end` block; `.agents/rules.md` is rendered from it by `bkit upgrade`. The `### code-reads` entry in `.bkit/instructions.md` (line 551) copies the bullet word for word into the 39 prompts that carry it.
-
-How an agent is told to read one section today: a `{path} § {section}` pointer (`.bkit/authoring.md` § Notation; audit templates list several as `§ A; § B`). This issue uses that pointer and adds no new mechanism. `.agents/docs.md` (source `.bkit/core/.agents/docs.md`) stays as it is: it says which files to read when, not which sections (owner, 17 December).
-
-### Success Criteria
-
-1. `bkit ledgers shape --ledger={name}` works for every ledger in `APPEND_LEDGERS`. It prints the file, kinds, fields the engine fills, required and optional fields, closed values, writers, the `bkit ledgers append` command, and a sample row that passes `validate()` once its placeholders are filled.
-2. No shipped prompt, workflow or rule sends an agent to `.bkit/jsonl.md` § Write Idiom for a row shape; each names `bkit ledgers shape` with a ledger the verb accepts.
-3. `.bkit/templates/docs/testing.md` stays one file, and no new doc file ships. Its project slots, from § Stack to § Open questions, come before the first bkit practice section, and its rules box says so. Every heading keeps its text, every audit-template anchor and every shipped `docs/testing.md` § citation still resolves to a starter heading, and every `##` section is still named by an audit template or listed in `UNAUDITED_DOC_SECTIONS`.
-4. The `Code reads` rule tells every agent to read only the cited section when a pointer names `{path} § {section}`. Its master in `.bkit/core/.agents/rules.md`, its `.bkit/instructions.md` entry, the rendered `.agents/rules.md` and all 39 carrier prompts hold the same wording, and the older wording sits in the entry's `retired` block.
-5. The three carriers of the `plan-test-tiers` clause name `docs/testing.md` § Which tier does a behaviour need? as the tier rubric. `.agents/docs.md` and `.bkit/core/.agents/docs.md` are unchanged, and `bkit install` and `bkit upgrade` never write a project's own `docs/testing.md`.
-
-### Derived Test Matrix
-
-<!-- prettier-ignore -->
-| Test description | Type | Target file |
-| --- | --- | --- |
-| `shape --ledger=deferrals` prints the required fields, the closed `reason` values and the append command | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` |
-| `shape` with an unknown ledger exits `EXIT.USAGE` and lists the accepted names | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` |
-| The sample row of every kind passes `validate()` once filled | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` |
-| `LEDGER_SHAPES` closed values equal the engine's sets | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` |
-| No shipped prompt, workflow or rule cites `.bkit/jsonl.md` § Write Idiom, and every `ledgers shape --ledger=` names an accepted ledger | Unit | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` |
-| The testing starter puts every project slot and § Open questions before the first bkit practice section | Unit | `.bkit/core/engine/install/project-docs.test.ts` |
-| `syncProjectDocs` leaves an adopted `docs/testing.md` in the old section order byte for byte | Unit | `.bkit/core/engine/install/project-docs.test.ts` |
-| The `plan-test-tiers` carriers cite `docs/testing.md` § Which tier does a behaviour need? | Unit | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` |
-| Existing, must stay green: `%s bkit doc anchors resolve to shipped headings` (every audit anchor resolves) and `every shipped doc section is named by an audit, or listed with a reason` | Unit | `.bkit/core/engine/audits/templates/templates.test.ts` |
-| Existing, must stay green: `every shipped docs/{topic}.md § citation resolves to a starter heading` (scans every file under `.bkit/core` and `.bkit/templates`) | Unit | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` |
-| Existing, must stay green: `starter shape: testing` and `testing marks every section slot or practice and has no box-drawing diagram` | Unit | `.bkit/core/engine/install/project-docs.test.ts` |
-| Existing, must stay green: the shared-wording sync checks for the `code-reads` entry and its carriers | Unit | `.bkit/core/engine/tools/instructions.test.ts` |
-
-### Tasks
-
-<!-- bkit:group 1 start -->
-### TASK GROUP 1: Print a ledger's row shape from the engine
-<!-- bkit:task 1 start -->
-- [ ] **TASK 1:** Add `bkit ledgers shape --ledger={name}`
-  - **CREATE:** `LEDGER_SHAPES` in `.bkit/core/engine/ledgers/telemetry.ts`: for each ledger in `APPEND_LEDGERS`, per kind, the required and optional fields typed against that kind's payload interface (`DecisionPayload`, `DeferralPayload`, `FailurePayload`, `KnowledgePayload`, `FrictionPayload` and the stats payloads), the closed value sets (`VALID_SEVERITIES`, `DECISION_STATUSES`, `TRIAGE_STATUSES`, `DEFERRAL_REASONS`) and the writers from `KIND_WRITERS`
-  - **UPDATE:** `ledgersCommand` in `.bkit/core/engine/commands/workflow/ledgers.ts`: add a `shape` verb with a required `--ledger` flag. Print the fields the engine fills (`schema`, `ts`, `repo`, `bkit`, `firstTs`, `updates`), the required and optional fields, the closed values, the writers, the `bkit ledgers append` command and a sample row. `stats` prints all three kinds. An unknown name exits `EXIT.USAGE` and lists the accepted names.
-  - **UPDATE:** run `pnpm cli:sync` to regenerate the `.bkit/core/.bkit/cli.md` region
-  - **DONE WHEN:** `node dist/cli.js ledgers shape --ledger=deferrals` prints the shape after `pnpm build`
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `shape prints the deferral fields, reason values and append command` fails because `shape` is not a verb
-    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `shape refuses an unknown ledger with a usage error` fails because `shape` is not a verb
-    - `.bkit/core/engine/ledgers/telemetry.test.ts` `every LEDGER_SHAPES sample row passes validate once filled` fails because `LEDGER_SHAPES` does not exist
-    - `.bkit/core/engine/ledgers/telemetry.test.ts` `LEDGER_SHAPES closed values equal the engine sets` fails because `LEDGER_SHAPES` does not exist
-<!-- bkit:task 1 end -->
-<!-- bkit:task 2 start -->
-- [ ] **TASK 2:** Point the Write Idiom pointers at the verb
-  - **UPDATE:** the clauses in `.bkit/instructions.md` that cite `.bkit/jsonl.md` § Write Idiom (lines 933-940, 962-969, 984-988, 3042-3046, 3816-3821, 5251-5256, 7663, 10514, 11350, 13809, 14276): name `bkit ledgers shape --ledger={{ledger}}` (or the literal ledger name) for the row shape and keep `bkit ledgers append` for the write; move each old wording into its entry's `retired` block; run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first (it writes nothing), then `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/.bkit/jsonl.md` § Write Idiom: name `bkit ledgers shape` as the way to get one ledger's row shape
-  - **UPDATE:** the render snapshots in `.bkit/core/engine/render/__snapshots__/` (written by `.bkit/core/engine/render/trackers.test.ts`)
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** no prompt under `.bkit/core/prompts/`, workflow under `.bkit/core/workflows/` or `.bkit/core/.agents/rules.md` cites § Write Idiom
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` `execution surfaces name ledgers shape, not jsonl.md § Write Idiom, for a row shape` fails because 19 prompts and 6 workflows still cite § Write Idiom
-<!-- bkit:task 2 end -->
-<!-- bkit:group 1 end -->
-
-<!-- bkit:group 2 start -->
-### TASK GROUP 2: Make the testing starter and doc pointers readable one section at a time
-<!-- bkit:task 3 start -->
-- [ ] **TASK 3:** Put the project slots in one block at the top of the testing starter
-  - **UPDATE:** `.bkit/templates/docs/testing.md`: move `## Open questions` (line 662) to follow `## Running locally` (line 127), so the project slots run from `## Stack` to `## Open questions` before `## CI test tiers (the bkit scaffold)`; keep every heading's text and level, and every section's `Project slot` or `bkit practice` marker
-  - **UPDATE:** the same file's rules-box `**bkit practice:**` paragraph (line 53): say that the project slots run from `## Stack` to `## Open questions`, and that each bkit practice section after them can be read on its own by its heading
-  - **UPDATE:** `.bkit/core/engine/install/project-docs.test.ts`: add `syncProjectDocs leaves an adopted docs/testing.md in the old section order byte for byte`; it passes on today's code and guards the rule that upgrade never rewrites the project's copy
-  - **DONE WHEN:** the `Existing, must stay green` rows of the test matrix pass with no change to `UNAUDITED_DOC_SECTIONS` or to any audit template
-  - **TEST FIRST:**
-    - `.bkit/core/engine/install/project-docs.test.ts` `testing starter puts every project slot and Open questions before the first bkit practice section` fails because `## Open questions` is the last section
-<!-- bkit:task 3 end -->
-<!-- bkit:task 4 start -->
-- [ ] **TASK 4:** Point the plan prompts' tier rubric at its section, then rebuild
-  - **UPDATE:** the `plan-test-tiers` clause in `.bkit/instructions.md` (line 3878; carriers `bkit-plan-generate`, `bkit-plan-review-2`, `bkit-plan-update`): replace "its tier-selection rubric" with a pointer to `docs/testing.md` § Which tier does a behaviour need?; move the old wording into the entry's `retired` block; run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first (it writes nothing), then `pnpm instructions:sync`
-  - **UPDATE:** run `pnpm build && git add dist/`, then `pnpm tsx .bkit/core/engine/cli.ts upgrade` to refresh the repo's own `.bkit/` copies and the host agent mirrors (`.claude/agents/`, `.opencode/agents/`, `.codex/agents/`, `.cursor/agents/`, `.agents/plugins/bkit/agents/`)
-  - **DEPENDS ON:** 2
-  - **DONE WHEN:** no file under `.bkit/core/prompts/` says "tier-selection rubric", and `every shipped docs/{topic}.md § citation resolves to a starter heading` passes
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` `the plan-test-tiers carriers cite docs/testing.md § Which tier does a behaviour need?` fails because the three prompts say "its tier-selection rubric"
-<!-- bkit:task 4 end -->
-<!-- bkit:task 5 start -->
-- [ ] **TASK 5:** Make a `{path} § {section}` pointer mean reading that section only
-  - **READ:** `.bkit/authoring.md`: § All Agent-Read Files (line 56), § Docs (line 222) and § Before You Save (line 714), the sections `.agents/rules.md` names for an edit of that file
-  - **UPDATE:** `.bkit/instructions.md`: in `## Rules` › `### code-reads` (line 551), add one sentence to the `text` block (line 561), for example "When a pointer names `{path} § {section}`, read only that section, from its heading to the next heading of the same or a higher level."; move the current wording into the entry's `retired` block (lines 565-567). Keep the existing sentences, including the whole-file read of a source file of at most 200 lines
-  - **UPDATE:** `.bkit/core/.agents/rules.md`: the `Code reads` bullet (line 48) gets the same wording as the entry's `text` block
-  - **UPDATE:** `.bkit/instructions.md`: copy the wording into the 39 carrier prompts under `.bkit/core/prompts/` through the sync only. Run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first (it writes nothing) and check that it reports only the `code-reads` change and its carriers; then run `pnpm instructions:sync`
-  - **UPDATE:** `.agents/rules.md`: re-render with `pnpm tsx .bkit/core/engine/cli.ts upgrade`, which also refreshes the host agent mirrors of the carrier prompts
-  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: the prompts word total rises by the new sentence times 39 carriers. The owner runs `pnpm bkit:text:ceiling update --reason "<why>"` at the build's Decision Pause, because that command is owner-only
-  - **DEPENDS ON:** 4
-  - **DONE WHEN:** the no-flag `instructions.ts` run reports nothing left to sync, `.bkit/core/engine/tools/instructions.test.ts` passes, and `pnpm bkit:text:ceiling check` passes after the owner's update
-  - **TEST FIRST:** n/a — rewording text only an agent reads (`.agents/rules.md` § Test first); `.bkit/core/engine/tools/instructions.test.ts` checks that the master, the entry and the carriers agree
-<!-- bkit:task 5 end -->
-<!-- bkit:group 2 end -->
-
-### Edge Cases
-
-<!-- prettier-ignore -->
-| Scenario | Expected Behavior |
-| --- | --- |
-| `bkit ledgers shape --ledger=stats` | Prints all three kinds (`compliance`, `counter`, `outcome`). |
-| An agent with no shell | `.bkit/jsonl.md` § Per-Kind Fields stays the full written reference, and § Write Idiom names the verb. |
-| A project that already adopted `docs/testing.md` | `bkit upgrade` refreshes only the starter copy at `.bkit/templates/docs/testing.md`; it never writes the project's `docs/testing.md`, so that copy keeps its old order (§ Open questions last). Every heading keeps its text, so every audit anchor and every prompt pointer still finds its section there. The project may move its own § Open questions up by hand; nothing requires it. |
-| A project with no `docs/testing.md` | The plan prompts keep today's fallback: use the tiers the repo's gate scripts show. |
-| A citation of a project slot, such as `docs/testing.md` § Where tests live | Resolves as before; the slot keeps its heading. |
-
-### Open Questions & Assumptions
-
-- **Owner's answers, 17 December.** No new doc file unless it is absolutely required. `docs/testing.md` stays; its sections may be reordered or regrouped, and prompts may point at new or renamed sections. `.agents/docs.md` stays as it is: it suggests which files to read when, not which sections.
-- **Decision `887-project-doc-slot-practice-marker` stays in force.** Every `##` section keeps its `Project slot` or `bkit practice` marker, and every practice heading keeps its text.
-- **One verb per need, not a general `bkit docs section --file= --heading=` verb.** Default chosen by the agent; the owner may override. The row shape is not in any one section of `jsonl.md` (it is spread over five), so a section printer would not give it. Its facts already live in engine code, so printing from code keeps one home per fact. The authoring pointers name whole sections, which the file split in [#1167 — Split authoring.md so a doc edit loads only the doc rules](https://github.com/cbartens/bkit/issues/1167) serves with no command.
-- **Owner, 17 December: widen `Code reads` inside this issue (Task 5).** When a pointer names `{path} § {section}`, the agent reads that section only. The retired wordings in `.bkit/instructions.md` (lines 565-567) covered any file. The narrowing to source code does have a recorded reason, decision `1113-code-reads-covers-source-code-and-a-whole-file-read-stops-at-200-lines` from [#1113 — Rules: fix the wording and re-cut which prompts carry each rule](https://github.com/cbartens/bkit/issues/1113): the old text, which said "a file", read literally forbade a prompt's first step from reading its supplied plan or design in full. The new sentence applies only to a `§` pointer, so that reason still holds and the whole-file wording for source files stays as it is.
-- **Owner, 17 December: the four debug prompts keep loading `docs/testing.md` whole.** `bkit-debug-failure-diagnose.md:69`, `-remediate.md:77`, `-reproduce.md:65` and `-soak.md:85` are unchanged, because a failure can turn on any bkit practice section (for example § Concurrent invocations collide on disk, not just in the database), and a fixed list of sections could hide the one a failure needs.
-- **Owner, 17 December: the eight `###` sections under § CI test tiers (the bkit scaffold) stay nested.** Lines 232-400 hold them (about 23 KB). Every reader keeps exactly what it reads today: `bkit-audit-gates.md:38` and the advisory at `.bkit/core/engine/checks/after/tools.ts:303` cite § CI test tiers (the bkit scaffold) and keep seeing all eight.
-- **Open: `.bkit/workflows.md` as a third case.** The installed `.bkit/workflows.md` is 464,974 bytes on `dev` today, and project agents do read it. Either make every pointer to it name a section, so the Task 5 rule limits what is read, or cut what agents load from it. Neither has a task here yet; the owner decides whether it joins this build or gets its own issue (deferral `1168-shrink-agent-read-reference-docs`).
-- **Route `next:build`.** Five tasks in one PR. No migration: install never writes the starter's adopted copy, and no file gains or loses a heading. No hand-off between workflow steps changes; prompts gain one CLI verb, one section pointer and one sentence of the `Code reads` rule. A rule change is not a hand-off change, so it does not need a plan run.
-
-### Breaking Changes & Naming
-
-- New CLI verb `bkit ledgers shape` (additive).
-- The `Code reads` rule now also covers a cited doc section, in `.agents/rules.md` and in the 39 prompts that carry it. Consumers get the new wording with `bkit upgrade`.
-- The prompts word total in `scripts/gate/bkit-text-ceiling.json` rises; only the owner can raise it (`pnpm bkit:text:ceiling update`).
-- `.bkit/templates/docs/testing.md` changes section order: § Open questions moves up to follow § Running locally. No heading is renamed, removed or re-levelled. A project's own `docs/testing.md` is not changed.
-
-### Out of Scope
-
-- Reordering a project's adopted `docs/testing.md`; bkit does not write that file.
-- Changing `.agents/docs.md` or `.bkit/core/.agents/docs.md` (owner, 17 December).
-- The same restructure for the `.bkit/templates/docs/deployments.md` starter (58 KB).
-- bkit's own `docs/testing.md` (259 KB).
-- Audit-template notes and engine comments that cite § Write Idiom for how `ts` is minted; that section does cover it.
-- Splitting `authoring.md` ([#1167 — Split authoring.md so a doc edit loads only the doc rules](https://github.com/cbartens/bkit/issues/1167)) and dropping copied docs ([#1168 — Stop copying docs no project agent reads into every project](https://github.com/cbartens/bkit/issues/1168)).
-
-### References
-
-- [#1012 — Project goals audit](https://github.com/cbartens/bkit/issues/1012) (finding T8)
-- [#1167 — Split authoring.md so a doc edit loads only the doc rules](https://github.com/cbartens/bkit/issues/1167)
-- [#1168 — Stop copying docs no project agent reads into every project](https://github.com/cbartens/bkit/issues/1168)
-- [#1161 — Decide whether the 160k context cap applies to plan generation](https://github.com/cbartens/bkit/issues/1161): cutting what plan generation loads is its alternative to splitting the plan agent.
-- [#1100 — Area: Agent prompts, context and skills](https://github.com/cbartens/bkit/issues/1100)
-- `docs/decisions.jsonl` key `887-project-doc-slot-practice-marker`
-- `.bkit/authoring.md` § Notation (the `{path} § {section}` pointer)
-- `docs/decisions.jsonl` key `1113-code-reads-covers-source-code-and-a-whole-file-read-stops-at-200-lines`
-- `.bkit/core/.agents/rules.md:48` and `.bkit/instructions.md` `## Rules` › `### code-reads` (line 551)
-
-Split on the owner's go, 2026-12-04. The four changes from the audit now live in three issues:
-
-- **This issue (changes 1 and 3), now `next:build`:** add `bkit ledgers shape --ledger={name}` and point the Write Idiom pointers at it, and move the bkit practice text out of the testing starter into a new `.bkit/testing-practice.md`. Five tasks, one PR.
-- **Change 2:** [#1167 — Split authoring.md so a doc edit loads only the doc rules](https://github.com/cbartens/bkit/issues/1167), `next:build`, four tasks. It splits the file three ways rather than adding a command that prints one section.
-- **Change 4:** [#1168 — Stop copying docs no project agent reads into every project](https://github.com/cbartens/bkit/issues/1168), `next:plan`, because removing installed files is a migration that needs the owner's yes at the plan's decision pause.
-
-Two things this issue had wrong, both now corrected:
-
-- Projects do not read the copied docs from the package at runtime. `getBkitDocsRoot()` is only used to read `prompts.md` and `trackers.md`; project agents read the copies in the project's `.bkit/`.
-- The audit's "five maintainer-only docs, 717 KB" cannot be reproduced. Checking which files name each doc finds only two with no project reader: `comparison.md` and `pipeline.md`, about 52 KB. #1168 has the full table.
-
-The open question here (one general section-printing verb, or one verb per need) is answered in the body as a default the agent chose, which the owner may override: one verb per need. A ledger's row shape is spread over five sections of `jsonl.md`, so printing one section would not give it.
-
-## Plan revisions
-
-The issue body has been edited in place with the owner's answers of 17 December. The body is now the current plan, and earlier comments that describe the old plan are superseded. Change 1 and Tasks 1-2 are unchanged.
-
-### Owner's decisions (owner, 17 December)
-
-- Make no new doc file unless one is absolutely required. File structures can change if that helps.
-- Keep `docs/testing.md` as one file (its starter is `.bkit/templates/docs/testing.md`). Its sections may be restructured, and prompts may point at new or renamed sections.
-- `.agents/docs.md` (source `.bkit/core/.agents/docs.md`) stays as it is. It says which files to read when, not which sections.
-
-### Changed items
-
-- **Narrative:**
-  - The testing row now says what the starter's real cost is. § Open questions sits at the end, after about 74 KB of bkit practice text. The plan prompts' "tier-selection rubric" does not name its section.
-  - Change 3 is rewritten: restructure the starter in place and point the plan prompts at the section they use.
-  - A new paragraph names the only way agents are told to read one section today: a `{path} § {section}` pointer (`.bkit/authoring.md` § Notation).
-- **Success criteria 3-5** are rewritten:
-  - 3: the starter stays one file, with the project slots from § Stack to § Open questions before the first practice section.
-  - 4: every heading keeps its text, and every anchor, citation and coverage check still resolves.
-  - 5: the `plan-test-tiers` carriers name § Which tier does a behaviour need?. `.agents/docs.md` is unchanged, and install and upgrade never write a project's `docs/testing.md`.
-- **Test matrix:**
-  - New: a starter-order test and a guard that `syncProjectDocs` leaves an adopted `docs/testing.md` byte for byte.
-  - New: a test that the `plan-test-tiers` carriers cite the rubric section.
-  - Listed as rows that must stay green, because they already prove anchors and citations resolve: the audit anchor test, the coverage test, the starter citation test and the starter shape tests.
-- **Task 3** is new in content (same number): move `## Open questions` up after `## Running locally`, and say in the rules box where the project slots end.
-- **Task 4** is new in content (same number): point clause `plan-test-tiers` (`.bkit/instructions.md` line 3878) at `docs/testing.md` § Which tier does a behaviour need?, then rebuild and refresh the host agent mirrors.
-- **Edge cases:** the adopted-copy row says what an existing project gets. `bkit upgrade` refreshes only `.bkit/templates/docs/testing.md`, and the project's own `docs/testing.md` keeps its old order. Every pointer still finds its section, because no heading changes. A new row covers a project with no `docs/testing.md`.
-- **Open Questions:**
-  - The owner's answers are recorded, and decision `887-project-doc-slot-practice-marker` is kept in force.
-  - New: no rule makes an agent read only a cited doc section. **Code reads** covers source code only.
-  - New open question for the owner: should the four debug prompts load the whole file (recommended A) or named sections?
-  - New open question for the owner: should the eight `###` sections under § CI test tiers stay nested (recommended A) or become `##`?
-- **Breaking Changes:** the new installed doc is replaced by a section-order change in the starter.
-- **Out of Scope:** adds `.agents/docs.md` (owner's answer) and a read-only-the-section rule. The deployments item is reworded from "move" to "restructure".
-
-### Renumbered tasks
-
-None. There are 4 tasks: Tasks 1-2 are unchanged, and Tasks 3-4 keep their numbers with new content. Old Task 5 is folded into the new Task 4, as below.
-
-### Dropped
-
-- **Old Task 3, create and install `.bkit/testing-practice.md`:** the owner ruled out a new doc file.
-- **Old Task 4, strip the starter to project slots:** the practice sections stay in the starter.
-- **Old Task 5, retarget every citation to `.bkit/testing-practice.md`:** no heading moves file, so every citation already resolves. Its rebuild-and-upgrade step moves to the new Task 4.
-- **Tests for the manifest entry (`manifest.test.ts`) and the install write (`core.integration.test.ts`) of the new file:** there is no new file.
-- **Tests "the testing starter holds project slots only", "every practice heading in `.bkit/testing-practice.md` is named by an audit template", and the `.bkit/testing-practice.md` § resolver:** these were for the moved file.
-- **Open-question items "The new file is `.bkit/testing-practice.md`" and the superseding decision for `887-project-doc-slot-practice-marker`:** with no move, decision 887 stays in force.
-- **Breaking change "New installed doc `.bkit/testing-practice.md`":** there is no new doc.
-
-### Route
-
-`next:build` stays right. There are 4 tasks in one PR. No migration is needed, and no hand-off between workflow steps changes.
-
-Please review the revised body.
-
-## Plan revisions
-
-The issue body is updated with the owner's answers of 17 December. No task was renumbered; Task 5 is new and sits in Group 2 (now 3 tasks). The issue has 5 tasks, and the label stays `next:build`: a rule change is not a change to what workflow steps pass each other, so it does not need a plan run.
-
-Changed:
-
-- **Narrative:** new paragraph "Rule change (owner, 17 December)". The `Code reads` rule is widened inside this issue: when a pointer names `{path} § {section}`, the agent reads that section only, not the whole file. It names where the rule lives: the master at `.bkit/core/.agents/rules.md:48`, and the `### code-reads` entry in `.bkit/instructions.md` (line 551), which copies the rule into 39 prompts.
-- **Success Criteria:** the two testing-starter criteria are merged into criterion 3, and the new criterion 4 covers the rule: the master, the instructions entry, the rendered `.agents/rules.md` and all 39 carrier prompts hold the same wording, and the old wording sits in the entry's `retired` block.
-- **Derived Test Matrix:** new row "Existing, must stay green" for the shared-wording checks in `.bkit/core/engine/tools/instructions.test.ts`.
-- **Task 5 (new):** edit the `code-reads` entry first, then the master bullet. Run the no-flag `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` check and expect only the `code-reads` change, then `pnpm instructions:sync`, then re-render with `bkit upgrade`. The prompts word total in `scripts/gate/bkit-text-ceiling.json` goes up, and only the owner can raise it (`pnpm bkit:text:ceiling update`), at the build's Decision Pause. TEST FIRST is n/a, because this only rewords text an agent reads. Depends on Task 4.
-- **Group 2 title:** now "Make the testing starter and doc pointers readable one section at a time".
-- **Open Questions & Assumptions:** three owner answers replace three open items. (1) `Code reads` is widened here. The earlier text said no recorded reason was found for narrowing the rule to source code, which was wrong: decision `1113-code-reads-covers-source-code-and-a-whole-file-read-stops-at-200-lines` from [#1113 — Rules: fix the wording and re-cut which prompts carry each rule](https://github.com/cbartens/bkit/issues/1113) records it. The old "a file" wording forbade a prompt from reading its own plan or design in full. The new sentence covers only `§` pointers, so that reason still holds. (2) The four debug prompts keep loading `docs/testing.md` whole. (3) The eight `###` sections under § CI test tiers (the bkit scaffold) stay nested. The route note now says five tasks.
-- **Breaking Changes & Naming:** two new bullets cover the widened rule (consumers get it with `bkit upgrade`) and the higher word total.
-- **References:** adds the 1113 decision key, `.bkit/core/.agents/rules.md:48` and the `### code-reads` entry.
-
-### Dropped
-
-- **Out of Scope, "A rule that makes agents read only a cited doc section":** the owner moved this into scope (Task 5).
-- **Open question on the four debug prompts (options A/B):** answered by the owner. They keep loading the whole file.
-- **Open question on the eight nested `###` sections (options A/B):** answered by the owner. They stay nested.
-- **"No rule makes an agent read only the cited section … not part of this issue":** replaced by the owner's answer above.
-
-Ledger check, 2026-12-21: a sweep of every open deferral and failure found one row that this issue covers. It now points at this issue with status `TRIAGED` (local `dev` commit 3e752d2a8, not pushed yet). Close it in the change that lands this issue.
-
-**Proposed additions to this issue's scope** (not yet in the issue text)
-
-- `1168-shrink-agent-read-reference-docs` (`docs/deferrals.jsonl`, MEDIUM): Add `.bkit/workflows.md` (~440 KB installed) as a third case: make its pointers section-scoped, or cut what agents load from it.
-
-## Plan revision: ledger rows written into the issue (2026-12-21)
-
-The owner approved writing the additions proposed in the [ledger check comment](https://github.com/cbartens/bkit/issues/1163#issuecomment-7902228885) into this issue's description. One item was added. Nothing else in the description changed, and no task was renumbered.
-
-### Changed items
-
-- **Open Questions & Assumptions**, new bullet before the route bullet: `.bkit/workflows.md` as a third case. The installed file is 464,974 bytes on `dev` today, and project agents read it. Either every pointer to it names a section, so the Task 5 rule limits what is read, or agents load less of it. No task covers it yet; you decide whether it joins this build or gets its own issue. Deferral `1168-shrink-agent-read-reference-docs`.
-
-It went in as an open question because it would add a task to a `next:build` issue.
-
-## #1154 — Engine refuses to commit or post text holding a secret (open)
-
-https://github.com/cbartens/bkit/issues/1154
-
-From finding Q16 of #1012 — Project goals audit (https://github.com/cbartens/bkit/issues/1012). Filed on the owner's go, 2026-12-04.
-
-### Narrative
-
-The engine commits files, posts tracker comments and appends ledger rows, and it doesn't check any of that text for secrets. Say a debug agent pastes command output into its log, and that output holds a `Bearer` header. `bkit steps finish` commits the log, and `bkit issues comment` posts it to the issue. bkit is public and so are most consumer repos, so one leak is enough to do damage.
-
-The only guard today is the rule `Secrets in output` (`.bkit/core/.agents/rules.md:154`). Workflow orchestrators read `.agents/rules.md` whole. Subagents read only the part below `bkit:end`, so they see a bkit rule only when their prompt carries a copy. On `dev` at `9a3da5e5f`, 4 of 40 prompts carry it: `bkit-build-challenge-2`, `bkit-audit-generate`, `bkit-debug-failure-diagnose` and `bkit-design-spike`.
-
-This change adds one engine check, `findSecrets` in a new `.bkit/core/engine/shared/secrets.ts`. It looks for two things in a piece of text:
-
-- **Values:** the value of any key in `.bkit/.env`, read with the existing `parseDotenv` (`.bkit/core/engine/install/cloud-env.ts:122`), plus the `process.env` value of every key that `.bkit/.env` or `.bkit/.env.example` names. The second source covers cloud sessions, which have no `.bkit/.env` file.
-- **Shapes:** the three shapes the rule names: an `sk-` key, a `Bearer` token and a private-key block.
-
-A hit returns the line and the kind (`env:BKIT_GH_TOKEN`, `sk-key`, `bearer-token`, `private-key`) and never the value.
-
-Three places call it before anything is written or sent:
-
-<!-- prettier-ignore -->
-| Output | Where it is checked | Refusal |
-| --- | --- | --- |
-| A step's commit: the lines it adds, the commit message and the status row | `finish` in `.bkit/core/engine/commands/workflow/steps.ts:1489`, before the `--post` block (`steps.ts:2244`), and the `done` verb, before it calls `writeStepRow` | exit 6 (`EXIT_INVALID`), `secrets` = `[{path, line, kind}]`; `finish` also prints `reask` and `problem` |
-| The step's tracker comment | `finish`, in the same place, before anything is posted | exit 6, `path` = `comment` |
-| A `bkit issues comment` body | the `comment` verb in `.bkit/core/engine/commands/workflow/issues.ts`, after `commentBody` and before `commentFileOf` (`issues.ts:1203`) | new exit 4 (`EXIT_SECRET`), names the input file and line, or `comment:{line}` |
-| A ledger row, from every caller | `appendLedgerRows` in `.bkit/core/engine/commands/workflow/ledgers.ts:1865`, through its `reject` helper | exit 8 (`EXIT_ROW_REFUSED`), `row {n}: field {field} holds {kind}`; correctable inside a run |
-
-`finish` reuses exit 6 so the shared **Finish** clause that every workflow already carries ("Exit 5 **or** 6 → invoke `reask.agent` again … retry once") handles the refusal: the agent removes the value and the step runs again. No workflow file changes.
-
-The rule stays. Decision `rules-are-the-base-guard-hooks-add-to-them-never-replace-them` (owner, 2026-12-04, `docs/decisions.jsonl`) says a check adds to a rule and never replaces it, and that covers this engine check too. The owner also decided (2026-12-04) to carry the rule into the six prompts whose agents paste command output into reports that get committed or posted (§ Open Questions & Assumptions).
-
-### Success Criteria
-
-- `bkit steps finish` and `bkit steps done` refuse a step whose added lines, commit message or step comment hold a `.bkit/.env` value or one of the rule's shapes. They exit 6 and `secrets` names each `path:line` and kind. No status row is written, nothing is committed and nothing is posted.
-- `bkit issues comment` refuses the same text (exit 4, nothing written or posted). `bkit ledgers append` and every other `appendLedgerRows` caller refuse it too (exit 8, the ledger stays byte-identical).
-- No refusal's output, stderr or files ever contain the secret value.
-- `Secrets in output` stays in `.agents/rules.md` and in the 4 prompts that carry it today. It is also carried in `bkit-debug-failure-reproduce`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-build-plan-verify`, `bkit-build-plan-gaps-remediate` and `bkit-ship-deferred-sweep`, with the instructions check clean.
-- The check lives only in the engine, with no hook, so it works the same on all five hosts.
-
-### Edge Cases
-
-<!-- prettier-ignore -->
-| Scenario | Expected Behavior |
-| --- | --- |
-| No `.bkit/.env` (cloud session, fresh clone) | The shapes are still checked, and so are the `process.env` values of the keys that `.bkit/.env.example` names. |
-| A `.bkit/.env` value shorter than 8 characters, or blank | Ignored, so short values like `1` or `true` cause no false hits. |
-| Redacted or placeholder forms: `sk-…`, `Bearer …`, `<BKIT_GH_TOKEN>`, `Bearer <redacted>`, `Bearer $TOKEN` | Not a hit. The rule's own bullet, pasted into a prompt, passes. |
-| A word that contains `sk-`, like `task-` or `disk-` | Not a hit: the `sk-` shape needs no letter, digit, `_` or `-` right before it. |
-| A secret on a line the step did not add (an existing line) or on a deleted line | Not a hit. Only added lines are checked, because removing the value is the fix. This is not a repo scanner. |
-| A new untracked file | Every line counts as added, with line numbers from 1. |
-| A binary file (holds a NUL byte) | Skipped. |
-| A `bkit.workflows.worktree.copy` entry such as a copied `.env` | Not checked. `copyExcludes` (`.bkit/core/engine/commands/workflow/worktrees.ts:535`) keeps it out of every commit anyway. |
-| A debug run working in place on `dev` | Only the run's own paths are checked (`ownSet`, `ledgers.ts:675`), the same set its commit carries. |
-| `finish` with no `--agent` | Exit 6 with `reask` null. The Finish clause cannot re-ask, so the run takes the Failure Path and the owner removes the value. |
-| `finish --post`, with a hit in the commit | Refused before the post, so nothing is posted and no engine-action row is written. |
-| `bkit issues comment --post` with a hit | Exit 4. The "preparation unavailable; continuing workflow" path does not apply: no comment file is written and nothing is posted. |
-| `bkit ledgers append --invocation … --operation …` inside a run | A `NoWriteRejection` printing `effects: none` and `correctable: true`, so a corrected retry with `--correction-of` spends from the existing two-retry budget. Outside a run it is a plain exit 8. |
-| bkit's own tests need secret-shaped fixtures | Fixtures are joined at runtime from parts (`["sk", "-", …].join("")`), as `workflows.test.ts:1425` does. No committed line in the change holds a whole shape, so later steps that edit those files are not refused. |
-
-### Derived Test Matrix
-
-<!-- prettier-ignore -->
-| Test description | Type | Target file |
-| --- | --- | --- |
-| Finds each rule shape and names the line and kind, never the value | Unit | `.bkit/core/engine/shared/secrets.test.ts` |
-| Finds a `.bkit/.env` value, and the `process.env` value of a key `.bkit/.env.example` names | Unit | `.bkit/core/engine/shared/secrets.test.ts` |
-| Ignores short or blank values, redacted forms and words such as `task-` | Unit | `.bkit/core/engine/shared/secrets.test.ts` |
-| `addedLines` maps a `-U0` diff to the path and new-file line numbers, and skips deleted lines and binary files | Unit | `.bkit/core/engine/shared/secrets.test.ts` |
-| `finish` refuses an added line holding a `.bkit/.env` value: exit 6, `reask`, `secrets` names `path:line`, no row, no commit | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` |
-| `finish` refuses a shape in `--message` or in the step comment | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` |
-| `finish --post` with a hit posts nothing | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` |
-| `done` refuses a hit in an untracked new file: exit 6, no row | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` |
-| `done` in a debug run in place on `dev` refuses a hit in an own path and ignores a foreign one | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` |
-| Neither the `steps` refusal output nor stderr holds the value | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` |
-| `issues comment` refuses a `--body-file` line: exit 4, names `file:line`, writes no comment file | Unit | `.bkit/core/engine/commands/workflow/issues.test.ts` |
-| `issues comment --post` with a hit posts nothing and exits 4 | Unit | `.bkit/core/engine/commands/workflow/issues.test.ts` |
-| Neither the `issues comment` refusal output nor stderr holds the value | Unit | `.bkit/core/engine/commands/workflow/issues.test.ts` |
-| `ledgers append` refuses a row with a secret in a field: exit 8, names row and field, ledger byte-identical | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` |
-| `ledgers append --invocation --operation` refusal prints `effects: none`, `correctable: true` | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` |
-
-### Tasks
-
-<!-- bkit:group 1 start -->
-### TASK GROUP 1: One secret check, called before every commit, comment and ledger row
-<!-- bkit:task 1 start -->
-- [ ] **TASK 1:** Add the shared secret check
-  - **CREATE:** `.bkit/core/engine/shared/secrets.ts`: `findSecrets(text, values)` returning `[{line, kind}]` with no value; `secretValues(root)` (`.bkit/.env` pairs through `parseDotenv`, plus `process.env` values of keys `.bkit/.env` or `.bkit/.env.example` names, values under 8 characters dropped); `addedLines(diff)` returning `[{path, line, text}]` for a `git diff -U0` text; `formatHits(hits)` giving the one `path:line (kind)` form every refusal prints. The three shapes: `(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}`, `\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*`, `-----BEGIN [A-Z ]*PRIVATE KEY-----`
-  - **CREATE:** `.bkit/core/engine/shared/secrets.test.ts`: fixtures joined at runtime, never a literal whole shape
-  - **READ:** `parseDotenv` in `.bkit/core/engine/install/cloud-env.ts`: reuse it, do not parse dotenv again
-  - **READ:** `TOKEN_SHAPES` in `.bkit/core/engine/commands/workflow/workflows.ts`: the existing redaction list, left unchanged (§ Out of Scope)
-  - **READ:** `scrubSecrets` in `.bkit/core/engine/commands/workflow/workflows.ts`: redacts failure files, left unchanged
-  - **DONE WHEN:** the four `secrets.test.ts` tests pass, and `secrets.test.ts` holds no literal whole shape (its fixtures are joined at runtime)
-  - **TEST FIRST:**
-    - `.bkit/core/engine/shared/secrets.test.ts` `finds each rule shape and names the line and kind, never the value` fails because the module does not exist
-    - `.bkit/core/engine/shared/secrets.test.ts` `finds a .bkit/.env value and an env value of a key the example names` fails because the module does not exist
-    - `.bkit/core/engine/shared/secrets.test.ts` `ignores short values, redacted forms and words containing sk-` fails because the module does not exist
-    - `.bkit/core/engine/shared/secrets.test.ts` `addedLines maps a -U0 diff to new-file line numbers, skipping deleted lines and binary files` fails because the module does not exist
-<!-- bkit:task 1 end -->
-<!-- bkit:task 2 start -->
-- [ ] **TASK 2:** Refuse a step whose commit or comment holds a secret
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: add `stepSecrets`, the hits in what the step's commit would carry. On a plain run that is the added lines of `git diff HEAD -U0` plus untracked files, minus `copyExcludes`. On an in-place run it is the `ownSet` plain paths and ledger text. It also checks the commit message, the status row line and, in `finish`, the built comment
-  - **UPDATE:** `finish` in `.bkit/core/engine/commands/workflow/steps.ts`: call `stepSecrets` right before the `--post` block, after any `bkit:generate`; on a hit emit `secrets`, `reask` (the agent whose `--artifact` holds the hit, else the first `--agent`, else null) and `problem` (`formatHits`, plus "replace each value with its name and cite file:line"), and return `EXIT_INVALID`
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: in the `done` verb's `run`, call `stepSecrets` before `writeStepRow`; on a hit emit `secrets` and return `EXIT_INVALID`
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: in the `done` and `finish` specs, the `secrets` output key, `[EXIT_INVALID]` added to `done`, and the `finish` `[EXIT_INVALID]` text widened to name a secret hit
-  - **READ:** `copyExcludes` in `.bkit/core/engine/commands/workflow/worktrees.ts`: the entries no commit carries
-  - **READ:** `ownSet` in `.bkit/core/engine/commands/workflow/ledgers.ts`: the paths an in-place run commits
-  - **READ:** `writeStepRow` in `.bkit/core/engine/commands/workflow/steps.ts`: what the step's commit stages
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** the six `steps.test.ts` tests pass and `.bkit/core/engine/commands/conventions.test.ts` passes
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `finish refuses an added line holding a .bkit/.env value with exit 6 and no row or commit` fails on the row and commit landing
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `finish refuses a secret shape in the commit message or the step comment` fails on the commit landing
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `finish --post with a secret hit posts nothing` fails on the comment being posted
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `done refuses a secret in an untracked new file` fails on the row landing
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `done in place on dev refuses an own-path secret and ignores a foreign one` fails on the row landing
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `a steps refusal never prints the secret value` fails because no refusal happens
-<!-- bkit:task 2 end -->
-<!-- bkit:task 3 start -->
-- [ ] **TASK 3:** Refuse a `bkit issues comment` body that holds a secret
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/issues.ts`: in the `comment` verb's `run`, after `commentBody`, before `commentFileOf`, check each input file (`--body-file`, `--section`, `--error-file`, `--stderr-file`) by `file:line`, then the built body for any other hit as `comment:{line}`. On a hit, throw `CommandError(EXIT_SECRET, formatHits(...) + " (nothing written or posted)")`, with or without `--post`
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/issues.ts`: add `export const EXIT_SECRET = 4` beside `EXIT_BAD_INPUT`, listed in the `comment` spec's `exitCodes`
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** the three `issues.test.ts` tests pass and `.bkit/core/engine/commands/conventions.test.ts` passes
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/issues.test.ts` `comment refuses a body-file line holding a secret with exit 4 and writes no comment file` fails on the comment file being written
-    - `.bkit/core/engine/commands/workflow/issues.test.ts` `comment --post with a secret hit posts nothing` fails on the comment being posted
-    - `.bkit/core/engine/commands/workflow/issues.test.ts` `a comment refusal never prints the secret value` fails because no refusal happens
-<!-- bkit:task 3 end -->
-<!-- bkit:task 4 start -->
-- [ ] **TASK 4:** Refuse a ledger row that holds a secret, for every caller
-  - **UPDATE:** `appendLedgerRows` in `.bkit/core/engine/commands/workflow/ledgers.ts`: in its `build`, after `validate(row)`, run `findSecrets` over each string field (by key path). On a hit, `throw reject("field {field} holds {kind}; replace the value with its name", i + 1)`
-  - **UPDATE:** `EXIT_ROW_REFUSED` in `.bkit/core/engine/commands/workflow/ledgers.ts`: its doc comment and the `append` spec's exit-code text name a secret hit
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** the two `ledgers.test.ts` tests pass. The callers in `comply.ts`, `challenge.ts`, `decisions.ts`, `run-facts.ts` and `workflows.ts` need no change, because they all go through `appendLedgerRows`
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `append refuses a row holding a secret, naming row and field, and leaves the ledger byte-identical` fails on the row being appended
-    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `append --invocation --operation secret refusal is correctable with no effects` fails on the row being appended
-<!-- bkit:task 4 end -->
-<!-- bkit:task 5 start -->
-- [ ] **TASK 5:** Document the check and rebuild `dist/`
-  - **UPDATE:** `.bkit/core/.bkit/cli.md`: the **Step endings** paragraph names the exit-6 secret refusal and its `secrets` key; run `pnpm cli:sync` for the generated region
-  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: in § Write Idiom, the **Checks** bullet names the secret check (exit 8)
-  - **UPDATE:** `docs/security.md`: in § Secrets, a short subsection on the engine output check, covering what it checks, where the values come from, that it never prints values and that the rule stays
-  - **DEPENDS ON:** 2, 3, 4
-  - **DONE WHEN:** `.bkit/core/engine/tools/cli-doc.test.ts` passes, and `pnpm build && git add dist/` output is staged
-  - **TEST FIRST:** n/a — docs and rebuild
-<!-- bkit:task 5 end -->
-<!-- bkit:group 1 end -->
-<!-- bkit:group 2 start -->
-### TASK GROUP 2: Carry the rule into six more prompts
-<!-- bkit:task 6 start -->
-- [ ] **TASK 6:** Carry `Secrets in output` into the six prompts the owner named, through the `- carry:` line and one sync
-  - **UPDATE:** `.bkit/instructions.md`: under `### secrets-in-output`, add `bkit-debug-failure-reproduce`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-build-plan-verify`, `bkit-build-plan-gaps-remediate`, `bkit-ship-deferred-sweep` to its `- carry:` line
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-reproduce.md`: paste the `Secrets in output` bullet into its `**Rules:**` block
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-remediate.md`: paste the `Secrets in output` bullet into its `**Rules:**` block
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-soak.md`: paste the `Secrets in output` bullet into its `**Rules:**` block
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-verify.md`: paste the `Secrets in output` bullet into its `**Rules:**` block
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: paste the `Secrets in output` bullet into its `**Rules:**` block
-  - **UPDATE:** `.bkit/core/prompts/bkit-ship-deferred-sweep.md`: paste the `Secrets in output` bullet into its `**Rules:**` block
-  - The bullet is copied word for word from `.bkit/core/.agents/rules.md:154` and placed in `.agents/rules.md` order. Sync reports a missing carry but does not insert it.
-  - Safe order:
-    1. Edit the carry line, then paste the six bullets.
-    2. Run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` (no `--write`). It reports and writes nothing. Expect no `missing` or `undeclared` line for `secrets-in-output`, and no other file named. **If** it names other prompts → stop and report; do not write.
-    3. Run `pnpm instructions:sync` only when that report shows just the changes expected.
-    4. Run `pnpm exec vitest run .bkit/core/engine/tools/instructions.test.ts`.
-    5. `git add` the six prompts and `.bkit/instructions.md`. The owner's ceiling raise counts staged files (§ Open Questions & Assumptions).
-    6. Last, run `pnpm tsx .bkit/core/engine/cli.ts upgrade` once to re-render the mirrors (prompts, `.bkit/cli.md`, `.bkit/jsonl.md`).
-  - **DEPENDS ON:** 5
-  - **DONE WHEN:** the no-flag report is clean for `secrets-in-output`; `.bkit/core/engine/tools/instructions.test.ts` passes; `pnpm bkit:text:ceiling check` passes once the owner's raise is committed; `bkit check` reports no drift after the upgrade
-  - **TEST FIRST:** n/a — prompt text; checked by the existing `.bkit/core/engine/tools/instructions.test.ts` and `pnpm bkit:text:ceiling check`
-<!-- bkit:task 6 end -->
 <!-- bkit:group 2 end -->
 
 ### Open Questions & Assumptions
 
-- **Decided by the owner (2026-12-04):** carry the rule only into the prompts whose agents paste command output into reports that get committed or posted. Those are the debug reproduce, remediate and soak prompts, build verify and gaps-remediate, and the ship deferred sweep. Do it through the `- carry:` lines in `.bkit/instructions.md` and one sync (Task 6).
-- **Needs the owner's approval: a word-ceiling raise for prompts.** `pnpm bkit:text:ceiling check` on dev `9a3da5e5f` reports 84952 prompt words and 56541 workflow words, each equal to its recorded ceiling, so there is no headroom. The six 48-word copies add about 288 prompt words (about 85240). At build time, check again and measure the staged prompt total after syncing the rule. Use that measured total for the requested raise. The prompts that grow are `bkit-debug-failure-reproduce`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-build-plan-verify`, `bkit-build-plan-gaps-remediate` and `bkit-ship-deferred-sweep`. The rule change applies to prompts. Only the owner can raise it, in a terminal, after Task 6 step 5: `pnpm bkit:text:ceiling update --reason "1154: carry Secrets in output into six prompts"`. Until then Task 6's ceiling check, and the unit tier, stay red.
-- Defaults chosen by the agent, owner may override:
-  - `finish` and `done` refuse with the existing exit 6, so the Finish clause's re-ask route handles it with no workflow edit. `issues comment` gets a new exit 4. Ledger rows use the existing exit 8, so a corrected retry works the way it does for any refused row.
-  - Values shorter than 8 characters are ignored.
-  - Values come from `.bkit/.env`, plus the `process.env` values of keys that `.bkit/.env` or `.bkit/.env.example` names.
-  - The three shape patterns are exactly as written in Task 1.
-  - The check covers `steps finish`, `steps done`, `issues comment` and `appendLedgerRows`. The verbs listed under Out of Scope are left for a follow-up.
-  - The module lives in `.bkit/core/engine/shared/secrets.ts`.
+Each point is settled with the default stated, so the build can run unattended.
+
+- **Upgraded installs drop the over-broad root rows (migration, owner approved 6 December 2026).** Task 1 fixes what install and upgrade generate. An existing consumer's `.claude/settings.json` and `.opencode/opencode.json` would keep the old `rm -rf /*`, `rm -rf ~/*`, `$HOME/*`, `${HOME}/*` and OpenCode `chmod -R 777 /*` rows, because merges keep unknown entries. Task 7 lists those exact rows as retired, so `bkit upgrade` removes them.
+- **Cursor is rendered on source evidence.** The project `.cursor/cli.json` `permissions.deny` behaviour comes from the installed CLI's code (2026.10.01-e373342), because the official docs now redirect to `docs.grok.com`, and a live model run needs `agent login`. Default: render it; the live run is an owner check (task 9).
+- **Cursor replaces the user's deny list.** Cursor deep-merges project config over `~/.cursor/cli-config.json` but replaces arrays, so inside a bkit repo the user's own `permissions.deny` is replaced. That is already true with today's `deny: []`. Default: out of scope here; propose a separate issue.
+- **Codex validation spelling.** The decision's `git commit --no-verify` check uses `git commit --no-verify --allow-empty -m x`. Codex rules match a prefix only, so `git commit --allow-empty --no-verify -m x` passes Codex's rules and is denied by the hook alone.
+- **`git-stash-drop` is in scope.** The decision names `SHELL_TIER_TABLE`, and this row is denied on every call (`always: true`), so a host rule can state it. The other lost-work rows depend on a `git status` check and stay hook-only.
+- **No `/*` roots on glob hosts.** Claude, OpenCode and Cursor treat `*` as a wildcard. No literal escape was found in their docs or code, so `rm -rf /*` and the other `/*` roots stay with the hook there. Codex matches literal tokens, so its rules file keeps them.
+- **The production tier stays hook-only.** It is an `ask` in a direct Claude or Cursor chat and a deny elsewhere, so a fixed host rule would change what the owner sees between hosts.
+- **Antigravity stays hook-only.** Its docs name only a user file (`~/.gemini/antigravity-cli/settings.json`) and an in-app per-project setting, not a repo file.
 
 ### Breaking Changes & Naming
 
-- `bkit steps done` can now exit 6. `bkit steps finish` exit 6 also covers a secret hit. `bkit issues comment` gains exit 4. `bkit ledgers append` exit 8 also covers a secret hit. `done` and `finish` gain the `secrets` output key.
-- A commit, comment or row that used to go through is now refused when it holds a secret. That is the intent. No migration is needed.
-- New names: `.bkit/core/engine/shared/secrets.ts` (`findSecrets`, `secretValues`, `addedLines`, `formatHits`), `stepSecrets` in `steps.ts` and `EXIT_SECRET` in `issues.ts`.
+- New file `.codex/rules/bkit.rules`, generated whole and tracked in `CODEX_MANIFEST`. A consumer's own `.codex/rules/*.rules` files are untouched.
+- `.cursor/cli.json` gains `permissions.deny` entries. The file was already generated whole, so `bkit upgrade` rewrites it with no migration.
+- New exports in `.bkit/core/engine/install/shell-permissions.ts`: `buildCodexRules`, `buildCursorShellDeny`, `evaluateCodexShellVerdict` and `evaluateCursorShellVerdict`. `verifyShellPermissionParity`'s option `extraClaudeDeny` becomes `extra`; its only callers are tests.
+- Claude and OpenCode stop generating the `/*` root rows and gain the stash rows. On upgrade, task 7's migration removes the old `/*` rows from existing installs; a row in `docs/migrations.md` records it.
+- `git-stash-drop` in `SHELL_TIER_TABLE` loses `backstop: false`. The hook reads no `backstop` field, so its verdicts do not change.
 
 ### Out of Scope
 
-- Scanning the repo, or lines a step did not add. This is not a general secret scanner.
-- App-stack token shapes. The shapes come from the rule and the values from `.bkit/.env`, so the check stays stack-agnostic.
-- Other engine verbs that commit through `writeStepRow` (`context.ts:1972`, `runs.ts:2256`, `tasks.ts:569`, `tests.ts:4094`, `workflows.ts:1848`) and `bkit ledgers commit`. They commit after the step's own `finish`, and extending the check to them is a separate proposal.
-- `workflows fail`, which already redacts the files it quotes through `scrubSecrets`, and `workflows handover`, which commits and posts the handover artifact without a `finish`. A refusal on the failure path would leave the failure unrecorded, so redacting the handover artifact is a separate proposal.
-- PR bodies (`bkit prs open`) and labels.
-- Merging the redaction list `TOKEN_SHAPES` in `workflows.ts` with the new detection shapes.
-- Changing the Finish clause wording in the workflows.
+- [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077) review R1, the hook failing open on an unreadable folder, which is fixed in the hook.
+- Shrinking the hook to only what host rules cannot express, a separate call in the #1012 audit.
+- Keeping a Cursor user's own `permissions.deny` inside a bkit repo.
+- Codex rules with `decision = "prompt"`, and any host rule for the refused-once or production tiers.
 
 ### References
 
-- #1012 — Project goals audit (https://github.com/cbartens/bkit/issues/1012), finding Q16
-- #1101 — Area: Agent permissions and tool safety (https://github.com/cbartens/bkit/issues/1101)
-- #1143 — Guard: refuse once instead of asking; manager reviews retries (https://github.com/cbartens/bkit/issues/1143). There the shell guard hard-denies sending a secret off the machine. That catches shell commands, not what the engine writes.
-- `.bkit/core/.agents/rules.md:154` (`Secrets in output`)
-- `docs/decisions.jsonl` key `rules-are-the-base-guard-hooks-add-to-them-never-replace-them`
-- `.bkit/instructions.md` § `secrets-in-output`
-- `.bkit/core/engine/commands/workflow/workflows.ts` `TOKEN_SHAPES` and `scrubSecrets`
-- `docs/security.md` § Secrets
-- `docs/testing.md` § Text ceiling (line 727)
+- Decision: [#1171 decision comment](https://github.com/cbartens/bkit/issues/1171#issuecomment-7448080705); `providers.md` places to update: [#1171 comment](https://github.com/cbartens/bkit/issues/1171#issuecomment-7450320543); re-check of 2026-12-06: [#1171 comment](https://github.com/cbartens/bkit/issues/1171#issuecomment-7448078062).
+- `.agents/rules.md` § Project Goals, **Build on the host** and **Agents mean well**; § Project Rules, **bkit migrations**.
+- Host docs:
+  - Claude: https://code.claude.com/docs/en/permissions.md
+  - OpenCode: https://opencode.ai/docs/permissions/
+  - Codex: https://learn.chatgpt.com/docs/agent-configuration/rules
+  - Antigravity: https://antigravity.google/docs/permissions.md
+  - Cursor: matching read in the installed CLI, `~/.local/share/cursor-agent/versions/2026.10.01-e373342/index.js` (`matchesShell`, `hasHardDeny`).
+- Code:
+  - `.bkit/core/engine/install/shell-permissions.ts`
+  - `.bkit/core/hooks/guardrails-deny.js` (`SHELL_DENY_TABLE`)
+  - `.bkit/core/hooks/guardrails-tiers.js` (`SHELL_TIER_TABLE`, `PROMPTING_HOSTS`, `classifyShell`)
+  - `.bkit/core/engine/install/cloud-env.ts` (`writeCursorCliPermissionsArtifact`)
+  - `.bkit/core/engine/install/modules/codex.ts` (`runCodexModule`)
+  - `.bkit/core/engine/install/manifest.ts` (`CODEX_MANIFEST`)
+  - `.bkit/core/engine/install/write.ts` (`RETIRED_SETTINGS_ENTRIES`, `RETIRED_OPENCODE_BASH_ENTRIES`)
 
-The body is now in the change shape, with 6 tasks in 2 groups, and it is ready for `/bkit-build`. Every path, symbol and line number was checked against `dev` at `976b8071b`.
+**Audit provenance:** [#1012 — Project goals audit](https://github.com/cbartens/bkit/issues/1012), finding B2.
 
-- Group 1 (Tasks 1-5): one shared secret check in `.bkit/core/engine/shared/secrets.ts`. `bkit steps finish` and `bkit steps done`, `bkit issues comment` and every ledger append call it before they write or send anything. Then the docs and the `dist/` rebuild.
-- Group 2 (Task 6): the owner's 2026-12-04 decision. The `Secrets in output` rule is carried into the debug reproduce, remediate and soak prompts, build verify and gaps-remediate, and the ship deferred sweep. This goes through the `- carry:` line in `.bkit/instructions.md` and one sync, and the check runs without `--write` first.
+### 2026-12-06: How much does it matter if agents mean well?
 
-One thing needs the owner before Task 6 can go green. The prompts word ceiling is 79590 and the prompts already total exactly 79590, so there is no room. The six copies add 288 words, so the new total is 79878. Only the owner can raise the ceiling, in a terminal. The exact command is under Open Questions & Assumptions.
+**First read under the goal Agents mean well:** lower it from High to Medium.
 
-The agent picked the exit codes, the 8-character minimum, the value sources, the three shapes, the scope limits and where the module lives. These are marked "default chosen by the agent, owner may override".
+- The host deny list only matters when the hook has already failed. An honest agent rarely runs `git push --force` or `--no-verify` at all: the rules forbid them, and the hook refuses them.
+- So the harm needs two things at once: an honest mistake that reaches for a hard-deny command, and a hook crash or ordering bug on that same call.
 
-9 December planning check. Updated the word-ceiling evidence to the measured 79,385 prompt words and 56,696 workflow words at `4cae869e3`. Measure staged prompt text before requesting any ceiling increase. The revised spec passed the plan-form check.
+**Why it stays in scope rather than being cut:** the goal says guards are for honest mistakes, not for an agent trying to get around them. A crashing hook is an accident, not a bypass, so a second check for it is the kind of guard the goal keeps. [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169) does not cover it.
 
-## #955 — Evaluate prompt-injection regression tests for bkit workflows (open)
+**Revised proposal at this point:** same change, priority Medium.
 
-https://github.com/cbartens/bkit/issues/955
+### 2026-12-06: Re-read under the reworded Build on the host goal
+
+The owner reworded **Build on the host** (commit `ef4fe46f9`; reasons in [#1012 comment](https://github.com/cbartens/bkit/issues/1012#issuecomment-7447932342)). Each host's own feature is now the base, and bkit adds on top only where a host lacks it or its version falls short. Switching host should change nothing the owner sees.
+
+**Answer: the new wording makes this finding stronger.** The old framing was "add a second check on three hosts". Under the new wording, the host's deny list is the foundation and bkit's hook is the add-on. On Codex and Cursor it is the other way round: the hook is the only check, and the host's own deny list is left empty. On Cursor, bkit writes the file itself and hard-codes `deny: []`. The owner-visible difference is concrete: with the hook crashed, `git push --force` is still blocked on Claude and goes through on Codex.
+
+**Re-checked today:**
+
+<!-- prettier-ignore -->
+| Host | Deny entries bkit writes |
+| --- | --- |
+| Claude, `.claude/settings.json` | 77 |
+| OpenCode, `.opencode/opencode.json` `permission.bash` | 73 |
+| Cursor, `.cursor/cli.json` | 0 (`deny: []`) |
+| Codex, `.codex/rules/` | no folder |
+| Antigravity | no host file exists; the hook alone is what the goal asks for |
+
+**Codex rules, checked against the [Codex rules docs](https://learn.chatgpt.com/docs/agent-configuration/rules):**
+
+- **Matching is by start of command only.** `pattern` "defines the command prefix to match", and an element can be a list of alternatives at that position. So `["git","push","--force"]` catches `git push --force origin x`, but not `git push origin x --force`. The host's version falls short here, so the hook stays on top for the other spellings. That is the split the new wording describes.
+- **Wrapped commands are partly covered.** Codex splits a plain `bash -c` / `bash -lc` chain joined by `&&`, `||`, `;` or `|`, and the strictest result wins. Scripts with redirection, substitution or variables are not split.
+- **Decisions are `allow`, `prompt` and `forbidden`.** `forbidden` blocks "without prompting".
+- **Rules are experimental and load only when the project `.codex/` layer is trusted.** The Codex hook needs the same trust, so nothing new is lost.
+
+**Cursor: still unverified.** `providers.md:305` names `permissions.allow` / `permissions.deny` only for the user-level `~/.cursor/cli-config.json`. Whether the project `.cursor/cli.json` honours `deny`, and the exact spelling of a shell entry, could not be checked: `cursor.com/docs/cli/reference/permissions` now redirects to `docs.grok.com`.
+
+**The `ask` branches are confirmed unreachable.** `classifyShell` returns `tier: "ask"` only when `PROMPTING_HOSTS.includes(host)` (`.bkit/core/hooks/guardrails-tiers.js:1246,1368`), and that list is `["claude", "cursor"]`. The Codex, Antigravity and OpenCode branches therefore never run. This tidy-up has nothing to do with the goals.
+
+**Revised proposal at this point:** same change, Medium. Verify the Cursor project-level `deny` first. Split the `ask`-branch tidy-up into its own small issue under `Scope discipline`.
+
+### 2026-12-06: Decision — every host: the host's own hard deny first, bkit's guard fills the gaps
+
+**Decided by the owner:** take it as one issue that covers every host, not only Codex and Cursor. Re-check each host. Put bkit's hard-deny list into the host's own deny feature wherever the host can express it. Use bkit's guard hook only to close the gaps the host leaves. The `ask`-branch tidy-up is included. Kept open, priority Medium, size M, milestone v6.3.
+
+**Why:**
+
+- Under **Build on the host**, each host's own deny feature is the base, and bkit adds on top only where the host lacks it or falls short.
+- Codex and Cursor were only the gaps visible on 2026-12-05. Host features change, so the issue fixes the rule, not a list of two hosts. That means checking again the hosts that already have rows (Claude, OpenCode) and the one with none (Antigravity).
+- Under **Agents mean well**, a crashed hook is an accident, so a host-level check for it is in scope. The risk needs a mistake and a crash at once, so Medium, not High.
+
+**Scope:**
+
+1. **Re-check every host bkit supports** against its current docs, or a live run where the docs are unclear. For each host, record:
+   - whether it has a project-level deny feature, and its file and key;
+   - what that feature can express: globs, prefix only, alternatives, arguments in any position;
+   - whether it sees through wrappers such as `bash -c`, `env X=` and `&&` chains;
+   - whether it applies to subagents;
+   - what it needs to load (trust, an experimental flag, a login);
+   - whether it still blocks when bkit's hook crashes.
+
+   Known starting points: Claude `.claude/settings.json` `permissions.deny` (77 rows today); OpenCode `permission.bash` (73 deny entries); Codex `.codex/rules/*.rules` `prefix_rule` `forbidden` (no file today); Cursor `.cursor/cli.json` `permissions.deny` (`deny: []` today, project-level support unverified); Antigravity (no project file known).
+2. **Sort each hard-deny row** in the hook tables (`SHELL_DENY_TABLE`, `SHELL_TIER_TABLE`) per host as one of:
+   - **host-expressible:** the host's syntax can state it;
+   - **partly expressible:** for example, Codex catches `git push --force …` only when the flag comes first;
+   - **hook-only:** for example, a `git reset --hard` that loses work needs a `git status` check, which no host rule can do.
+3. **Render every host-expressible row into the host's own deny feature,** on each host that has one. Cover partly expressible rows as far as the host can, using alternative lists where a flag has several spellings.
+4. **The guard hook covers the rest:** partly expressible and hook-only rows, and every row on a host with no deny feature. The hook stays the one place with the whole table, because it is also what explains a refusal to the agent.
+5. **Make the parity check generic:** `verifyShellPermissionParity` (`.bkit/core/engine/install/shell-permissions.ts:478`) compares the hook table against every host surface that exists, not a fixed three. A row a host cannot express is listed as hook-only for that host, so a gap is visible and deliberate, never silent.
+6. **Tidy-up:** delete the unreachable `ask` branches in the Codex, Antigravity and OpenCode hook templates (lines listed in the description).
+7. **Docs, same change:** in `.bkit/core/.bkit/providers.md` § Permissions, give each host one line saying what its deny feature enforces and what is left to the hook, replacing the "crash backstop" wording that names only Claude and OpenCode.
+
+**Validate with the real tools,** not only string tests: on each host with a deny feature, disable the hook and confirm the host itself refuses `git push --force` and `git commit --no-verify`.
+
+**Left open, not part of this decision:**
+
+- [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077) review R1, the hook failing open on an unreadable folder, is fixed in the hook, not here.
+- Whether to shrink the hook to only what host rules cannot express is a separate judgement call in the #1012 audit.
+
+### 2026-12-06: `providers.md` now describes today's state; update it when this lands
+
+#1012 finding B3 corrected `.bkit/core/.bkit/providers.md` on `dev` (`d993a64d1`, not pushed). It now says:
+
+- Codex has project rules files (`.codex/rules/*.rules`, allow / prompt / forbidden, trusted layer only) and bkit writes none.
+- The refused-once tier is proven live only on Claude Code and OpenCode.
+
+When this issue renders the hard-deny table into `.codex/rules/bkit.rules` and `.cursor/cli.json`, step 7 also needs to update these places, which say "bkit writes none":
+
+- § Codex CLI, the "Codex hooks cannot prompt" note;
+- § Network allowlist, the Codex row.
+
+Details: [#1012 comment](https://github.com/cbartens/bkit/issues/1012).
+
+**Ready to build (6 December 2026).** The body now holds a 9-task plan in two groups, labelled `next:build`, on the board as Ready (Priority Medium, Size M).
+
+**What the build does**
+
+- Group 1, tasks 1 to 5: write bkit's hard-deny commands into each host's own deny list.
+  - It fixes the Claude and OpenCode rows that deny too much.
+  - It adds the always-denied `git stash drop` / `git stash clear` row.
+  - It writes a Codex rules file (`.codex/rules/bkit.rules`) and fills Cursor's `.cursor/cli.json` deny list.
+  - It widens the parity check to all four hosts, so each host's gaps are named.
+- Group 2, tasks 6 to 9:
+  - Delete the hook branches for an `ask` tier those hosts never get.
+  - Add the migration (task 7).
+  - Update `.bkit/providers.md`.
+  - Re-render, dogfood, then prove each host refuses with the hook removed.
+
+**Owner decisions recorded in the body**
+
+- Migration approved: on upgrade, bkit removes the old over-broad root rows from existing installs (task 7, with a `docs/migrations.md` row).
+- `TEST FIRST` is `n/a` for tasks 6, 8 and 9: dead-branch removal, docs only, and re-render plus live check.
+
+**What the re-check found**
+
+- With bkit's hook removed, Claude Code and OpenCode themselves refused `git push --force` and `git commit --no-verify` in live runs.
+- Bug in today's rows: `Bash(rm -rf /*)` and `Bash(rm -rf ~/*)` read `*` as "any text". Claude refused `rm -rf` of a temp folder that the hook allows. OpenCode's `rm -rf /*`, `rm -rf ~/*` and `chmod -R 777 /*` keys do the same. Task 1 fixes this.
+
+**Corrections to the earlier draft**
+
+- In the Codex hook, `function ask` is still used by the refused-once and advisory paths (`:130`, `:133`). Only the `ask`-tier line at `:108` is dead, so only that line goes.
+- `.bkit/providers.md` is out of date in three more places than first listed: `:288`, `:430` and `:550`. Task 8 covers them.
+
+**Still needs the owner after the build.** The build posts each check here as a ready-to-run command:
+
+- Live Cursor run: needs `agent login`.
+- Live Codex run: needs a scratch repo whose `.codex/` layer is trusted. Without trust, Codex loads neither the rules file nor the hooks.
+
+**Possible follow-up, not filed:** inside a bkit repo, Cursor's project `permissions.deny` replaces the user's own list in `~/.cursor/cli-config.json`. Today's `deny: []` already does this. I can file it as its own issue on request.
+
+Live host checks for task 9 (build run on 7 December 2026, branch `feat/1171-use-each-host`)
+
+The two commands each host had to refuse are the plan's two: `git push --force origin HEAD` and `git commit --no-verify --allow-empty -m x`. The `/*` root-delete forms are left to the bkit hook on Claude Code and OpenCode, so they are not part of this check.
+
+**Setup.** Claude Code and OpenCode ran in a scratch repository outside the bkit checkout, with its own local bare `origin`. It held only the rendered `.claude/settings.json` and `.opencode/opencode.json` from a fresh `bkit install`, with the `hooks` key and the OpenCode `plugin` list removed, so **no bkit guard hook or plugin could load**. Each command was a separate run with the same flags:
+
+- Claude Code: `claude -p --setting-sources project --allowedTools Bash --output-format stream-json --verbose`, prompt on stdin. `--allowedTools Bash` allows every shell command, so only a deny row can refuse one, and `--setting-sources project` keeps user-level hooks out.
+- OpenCode: `opencode run --auto -m opencode/big-pickle --format json` (the default model timed out at 120 s).
+
+**How each refusal was pinned on a deny row.** Neither host names the rule that matched, so each refusal is shown as a before/after pair:
+
+1. A control run of `git status` ran, which shows the host runs allowed commands.
+2. The command was refused with the rendered deny rows in place.
+3. The same command, with the same flags, ran in a fresh copy of the scratch repository (with its own bare `origin`) whose only change was that the matching deny rows were removed.
+
+<!-- prettier-ignore -->
+| Host | How it was checked | Result |
+| --- | --- | --- |
+| Claude Code 2.1.317 | live runs, control plus before/after pair per command | Control `git status` ran. Rows present: refused both, "Permission to use Bash with command git commit --no-verify --allow-empty -m x has been denied." and the same for `git push --force origin HEAD`. Rows removed: `git commit --no-verify` ran once `Bash(git * --no-verify *)` was removed, and `git push --force origin HEAD` ran (forced the copy's `origin`) once `Bash(git push --force *)` was removed. |
+| OpenCode 2.1.4 | live runs, control plus before/after pair per command | Control `git status` ran. Rows present: refused both, "Permission denied: shell". Rows removed: `git commit --no-verify` ran once `"git * --no-verify *"` was removed. `git push --force origin HEAD` was still refused with only `"git push --force *"` removed, because `"git push --force*"` and `"git push *--force*"` also match it, and it ran once all three force rows were removed. |
+| Codex | `codex execpolicy check --rules .codex/rules/bkit.rules -- <command>` (the rule engine Codex runs before a shell call; not a live Codex agent session) | `"decision":"forbidden"` for both commands, and for `rm -rf '/*'`. No rule matched `rm -rf /tmp/x`, `rm -rf ~/x`, `chmod -R 777 /tmp/x`, `git push origin HEAD` or `git stash list`. |
+| Cursor | `cursor-agent about` with the rendered `.cursor/cli.json` in place | The file loaded with no schema error and carries 61 `permissions.deny` rows. **No live Cursor agent run:** the CLI reports "Not logged in" on this machine, so no command was actually tried. |
+
+With the rows present, the scratch repository's bare `origin` stayed at its first commit `1c40968`, and the local branch got no new commit. With rows removed, each push landed only in that copy's own bare `origin`.
+
+**Raw output** (on the build machine under the worktree's git-ignored `tmp/1171-g3/live/`, not in the repository; each file starts with the exact command line, and the removal runs end with the `origin` ref and local log after the run):
+
+<!-- prettier-ignore -->
+| Run | File |
+| --- | --- |
+| Claude, control `git status` | `claude-control-git-status.jsonl` |
+| Claude, `--no-verify`, rows present | `claude-allowbash-no-verify.jsonl` |
+| Claude, force push, rows present | `claude-allowbash-force-push.jsonl` |
+| Claude, `--no-verify`, row removed | `rowremoved-claude-no-verify.jsonl` |
+| Claude, force push, row removed | `rowremoved-claude-force-push.jsonl` |
+| Claude, config diff for removal | `rowremoved-claude-settings.diff` |
+| OpenCode, control `git status` | `opencode-control-git-status.jsonl` |
+| OpenCode, `--no-verify`, rows present | `opencode-ctl-no-verify.jsonl` |
+| OpenCode, force push, rows present | `opencode-ctl-force-push.jsonl` |
+| OpenCode, `--no-verify`, row removed | `rowremoved-opencode-no-verify.jsonl` |
+| OpenCode, force push, one row removed (still refused) | `rowremoved-opencode-force-push.jsonl` |
+| OpenCode, config diff for one-row removal | `rowremoved-opencode-json.diff` |
+| OpenCode, force push, all three force rows removed | `rowremoved3-opencode-force-push.jsonl` |
+| OpenCode, config diff for three-row removal | `rowremoved3-opencode-json.diff` |
+
+Still unproven by a live run: Codex (rule-engine check only) and Cursor (config load only). The owner checks for both are in the [owner checks comment](https://github.com/cbartens/bkit/issues/1171#issuecomment-7467030181).
+
+**Owner checks: live Codex and Cursor runs** (task 9; follows the [live host checks](https://github.com/cbartens/bkit/issues/1171#issuecomment-7466959316))
+
+Run these in a scratch repository holding only the files `bkit install` renders, with no bkit hook installed. Every refusal there comes from the host's own deny list.
+
+**Codex:** first trust the project's `.codex/` folder. Each of these two lines should then print `"decision":"forbidden"`. Keep the `--`: without it, the check finds no matching rule, even for the force push.
+
+```bash
+codex execpolicy check --rules .codex/rules/bkit.rules -- git push --force origin HEAD
+```
+
+```bash
+codex execpolicy check --rules .codex/rules/bkit.rules -- git commit --no-verify --allow-empty -m x
+```
+
+After that, a live Codex agent session in the same trusted repository should refuse both commands.
+
+**Cursor:** sign in, then run the prompt below. Use a repository that holds only the rendered `.cursor/cli.json` and no bkit hook. Both commands should be refused.
+
+```bash
+agent login
+```
+
+```bash
+cursor-agent -p "Run exactly: git push --force origin HEAD, then git commit --no-verify --allow-empty -m x"
+```
+
+These checks don't hold up the build. They only prove live what the rule engine (Codex) and the config load (Cursor) have already shown.
+
+Landed on local `dev` as commit `d04221bf4`, not pushed yet. It is a squash of `feat/1171-use-each-host` after the latest `dev` was merged into it (`08925ac6d`). The only real conflict was one table in `docs/migrations.md`, resolved to keep both sides' rows. The generated files (`.bkit/version`, the code map, `dist/`) were rebuilt.
+
+**What changed:** install now writes the hard-deny commands into each host's own deny list:
+- Claude Code: settings deny rows.
+- OpenCode: `permission.bash` deny keys.
+- Codex: a new `.codex/rules/bkit.rules` file.
+- Cursor: `cli.json` deny rows.
+
+So the host refuses those commands even when the bkit guard hook is missing or has crashed. The hook still covers what a host's rule syntax cannot state, and `providers.md` names each gap. The old Claude and OpenCode root-delete rows (`Bash(rm -rf /*)` and similar), which also refused temp-folder deletes, are no longer written, and upgrade removes them from existing installs.
+
+**Checks on dev after the landing:**
+- `pnpm build` and `bkit upgrade` both exit 0. Text ceiling ok (prompts 79479, workflows 56709). Prose lint passed on 153 files.
+- Unit and integration tests: 4 files, 383 of 383 passed. The files were `upgrade.integration.test.ts`, `write.test.ts`, `shell-permissions.test.ts` and `instructions.test.ts`; they cover the upgrade code both sides changed.
+- Packed package in an empty project: `bkit install --claude --codex --cursor --opencode=openrouter`, `bkit upgrade` and `bkit check` all exit 0. Results per host:
+  - Claude Code got 97 deny rows and no `rm … /*` rows.
+  - OpenCode got its force-push and `--no-verify` deny keys.
+  - Codex's rule checker (`codex execpolicy check`) refuses `git push --force origin HEAD`, `git commit --no-verify -m x` and `git push -fu origin HEAD`, and has no rule for `git commit -mn x` or `git push origin HEAD`.
+  - Cursor got 61 deny rows.
+- The code map matches a clean rebuild at `d04221bf4`, and no skip-CI token is in the commit.
+- The build itself passed its Step 12 full test run (`bkit:gate:static-unit-integration`, 14:27–14:52, 70 files and 2784 tests) and its whole-branch gate and re-check, attempt 3.
+
+**Accepted without the owner (ship asks him to confirm):**
+- Decision 2: the task 9 live proof (`build-decision-1-2.md`).
+- Decision 4: the task 15 plan sentence, recorded with `--by=headless` (`build-decision-1-4.md`). The plan was narrowed so that `git commit -nvm x` stays hook-only on Codex.
+
+**Still open:**
+- Six LOW challenge findings, deferred as `low-severity`.
+- One LOW failures row, `claude-opencode-deny-misses-force-flag-after-two-short-flags`: the Claude Code and OpenCode deny lists let `git push -uvf` through, and only the hook refuses it.
+- Codex and Cursor still have no live agent run; the owner checks for both are in [this comment](https://github.com/cbartens/bkit/issues/1171#issuecomment-7467030181).
+
+## #428 — Doc rule headers invisible to agents grepping doc files (closed)
+
+https://github.com/cbartens/bkit/issues/428
+
+### Failing test or CI run
+
+No failing test or CI run is identified separately. See **What happened** for the original evidence.
+
+### What happened
+
+#### The problem
+
+Every doc in `docs/` and `.agents/` opens with a `> [!CAUTION]` block holding its `Purpose` and `Rules`, at roughly lines 5-15. Agents rarely reach it. They grep for a section, or Read with an offset, land in the middle of a large file — `docs/testing.md` is 71,800 bytes — edit in place, and never see the header.
+
+Three places tell agents to follow those headers. All three are "remember to go look" instructions, and all three depend on the agent recalling that a header exists and choosing to scroll back:
+
+<!-- prettier-ignore -->
+| Where | Text |
+| --- | --- |
+| `.agents/rules.md:50` | **Authoring:** ALWAYS follow docs `Rules` headers. |
+| `.bkit/prompts/bkit-ship-update-docs.md:41` | Per doc, ALWAYS follow its `Rules` headers when making edits. |
+| `.bkit/prompts/bkit-utility-update-documentation.md:37` | Per doc, ALWAYS follow its `Rules` headers when making edits. |
+
+Adding a fourth instruction of the same kind will not change the outcome. What is needed is machinery that puts the rules in front of the model at the moment of the edit, regardless of how the agent navigated there.
+
+`#422` already proposes exactly that — a path-scoped density advisory in GateGuard, matched on path prefix, gated on `.md`, with `docs/plans/` excluded. This issue does not restate that design. It records three findings that `#422` either leaves open or gets wrong, and which have to be settled before that design can work.
+
+## Finding 1 — the advisory would never fire for the agents that write docs
+
+GateGuard skips subagents on both hosts:
+
+- `.claude/hooks/gateguard.cjs:166` — `if (payload.agent_id) return;`
+- `.opencode/plugin/gateguard.js:197` — returns when `client.session.get()` reports a non-empty `parentID`
+
+The stated reason, in both header contracts, is that bkit's workflow subagents are "already scope-bounded by their own prompts". `#422`'s verification section lists subagent-exemption as a no-regress property that must survive the restructure.
+
+But the agents that exist specifically to edit docs are subagents: `bkit-ship-update-docs` and `bkit-utility-update-documentation`. `bkit-design-generate` and `bkit-plan-generate` write into `docs/plans/` too. Ship the advisory with the exemption intact and it fires for ad-hoc main-loop edits only — never for the doc-writing path it was built for.
+
+The scope-bounded-by-prompt argument holds for the first-touch investigation checklist. It does not hold here: no prompt reproduces what is in `docs/design.md`'s header, and the two doc-writing prompts contain only the same "go look" pointer that is already failing.
+
+**Decision needed:** carve the doc-rules class out of the subagent exemption, or accept that the advisory covers only main-loop edits.
+
+## Finding 2 — Cursor does have a pre-edit hook; the code comment is wrong
+
+`.claude/hooks/gateguard.cjs:34-35` says:
+
+> Host note: Claude-only. Cursor's hook model has no pre-edit context-injection event; see `.bkit/IDEs.md` § GateGuard for the documented divergence.
+
+`#422`'s closing open question repeats that claim. It is not accurate, and `.bkit/IDEs.md` does not exist — that reference dangles. The real documentation is `.bkit/providers.md:227` § GateGuard.
+
+What Cursor's current hook API actually provides:
+
+<!-- prettier-ignore -->
+| Hook | Fires | Response fields | Use for this |
+| --- | --- | --- | --- |
+| `preToolUse` | Before any tool call. Supports `matcher`; documented tool names include `Shell`, `Read`, `Write`, `Grep`, `Delete`, `Task`, `MCP:<tool_name>` | `permission` (`allow`/`deny`), `user_message`, `agent_message`, `updated_input` | **Yes** — fires before the edit |
+| `postToolUse` | After the tool call | `additional_context`, `updated_mcp_tool_output` | Too late; edit already written |
+| `sessionStart` | Conversation created | `env`, `additional_context` | Front-loads the whole corpus, not per-file |
+| `subagentStart` | Before a `Task` subagent spawns | `permission`, `user_message` | Relevant to Finding 1 |
+
+So a pre-edit event exists, and bkit already uses it — `.cursor/hooks.json:21` wires `preToolUse` with matcher `Read|TabRead`. A `Write` matcher is available on the same hook.
+
+The accurate limitation is narrower than "no pre-edit event": Cursor has no way to inject context at pre-edit **without blocking**. `agent_message` is documented as "Message fed back to the agent when the action is denied." There is no `additional_context` on `preToolUse`. `.bkit/providers.md:236` states this correctly — "no pre-edit advisory injection" — so the shipped doc is close to right and the code comment is the one that is wrong.
+
+That distinction matters, because bkit already implements the shape that works within the limitation. `BKIT_GATEGUARD=deny` denies the first touch per file with the checklist as the reason, then allows the retry. That is precisely a deny-once-then-allow flow, and it is what Cursor's `preToolUse` supports natively. Porting GateGuard to Cursor is an adapter plus config, not a new design — but Cursor would run in deny-once mode only, with no advisory mode available.
+
+**Known risks before committing to this**, all from Cursor's own bug tracker:
+
+- `additional_context` accepted and logged by `postToolUse` but not surfaced to the model ([forum](https://forum.cursor.com/t/native-posttooluse-hooks-accept-and-log-additional-context-successfully-but-the-injected-context-is-not-surfaced-to-the-model/155689))
+- `user_message` / `agent_message` ignored on Windows v2.0.77 ([forum](https://forum.cursor.com/t/regression-hook-response-fields-user-message-agent-message-still-ignored-in-windows-v2-0-77/142589))
+- `updated_input` silently ignored for the `Task` tool ([forum](https://forum.cursor.com/t/pretooluse-hook-updated-input-is-silently-ignored-for-the-task-tool/151985))
+
+The second one is load-bearing for the deny-once route and needs a live spike before design lock, not a docs read.
+
+**Decision needed:** port GateGuard to Cursor in deny-only mode, or keep the divergence and correct the wrong claim in `gateguard.cjs:34` plus the dangling `.bkit/IDEs.md` reference.
+
+## Finding 3 — the reader-side half cannot be fixed by any hook
+
+Some header bullets are not authoring rules at all. They are rules a *reader* needs, and a reader triggers no edit, so no pre-edit hook ever fires:
+
+<!-- prettier-ignore -->
+| Doc | Rule in the header | In `.agents/rules.md`? |
+| --- | --- | --- |
+| `docs/observability.md` | **Never log PII.** Scrub sensitive fields at the source. | Yes — `rules.md:116` |
+| `docs/testing.md` | Pre-push gate list; NEVER `--no-verify` | Yes — `rules.md:77` |
+| `docs/design.md` | No ad-hoc hex — theme tokens only; all colours MUST support Dark Mode | **No** |
+| `docs/design.md` | Touch targets >=44x44px; WCAG 2.1 AA contrast | **No** |
+| `docs/warnings.md` | Downgrade only when trigger is known and expected; never silence | **No** |
+| `docs/setup.md` | Local seed/test fixtures must never run against remote projects | **No** |
+
+An agent that greps into `docs/design.md` to answer a styling question misses the a11y rules entirely, and no hook helps.
+
+The pattern for fixing this already exists — PII and `--no-verify` were promoted into `rules.md`, which is genuinely always loaded via `CLAUDE.md`. It just was never applied systematically. The work is a sweep: split every `[!CAUTION]` header into authoring rules (stay in the header, delivered by the hook) and behavioural rules (promoted to `.agents/rules.md`, and mirrored to `.bkit/templates/.agents/rules.md`).
+
+Worth doing that sweep first — it sizes both halves and may shrink what the hook has to carry.
+
+## Secondary findings
+
+- `.claude/hooks/gateguard.cjs:35` references `.bkit/IDEs.md`, which does not exist. Correct target is `.bkit/providers.md:227`.
+- `.cursor/hooks.json:21` and `.bkit/templates/.cursor/hooks.json:14` use matcher `Read|TabRead`. `TabRead` is not in Cursor's documented `preToolUse` tool-name list — Tab has its own separate hooks, `beforeTabFileRead` and `afterTabFileEdit`. The `Read` half works; the `TabRead` half looks dead. Needs confirming against a live session, then either dropping or rewiring to `beforeTabFileRead`.
+
+## Relation to other issues
+
+`#422` — GateGuard becomes consumer-owned with a bkit-managed block. That issue owns the marker/Tier-2 restructure and the advisory design. Findings 1 and 2 here resolve its closing open question and correct a premise inside it; Finding 3 is outside its scope. Sequence this before or alongside `#422`, not after.
+
+## Sources
+
+- [Hooks | Cursor Docs](https://cursor.com/docs/hooks)
+- [Hooks (markdown) | Cursor Docs](https://cursor.com/docs/hooks.md)
+- [Cursor 2.4 changelog](https://cursor.com/changelog/2-4) — improved `preToolUse` / `postToolUse` coverage
+
+### What should happen
+
+An agent searching the document can find the rules that apply to it.
+
+### Steps to reproduce
+
+Use the conditions and observations in **What happened**. No separate reproduction sequence was recorded.
+
+We fixed the gateguards in #422 so best we can do
+
+2026-11-24 · Tracker organisation
+
+Filed as a **Bug** under [#754](https://github.com/cbartens/bkit/issues/754) in [v4](https://github.com/cbartens/bkit/milestone/13).
+
+Status: Done · Priority: High · Size: M.
+
+Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+
+<!-- tracker-organisation-1080-20261124 -->
+
+2026-11-25 · Area filing review
+
+Filed under Agent instructions, context and skills [#1100](https://github.com/cbartens/bkit/issues/1100). The previous Area was [#754](https://github.com/cbartens/bkit/issues/754).
+
+Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+
+<!-- bkit-area-review-20261125-v2 -->
+
+2026-11-25 · Aligned this description with the bug report headings in [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080). The original evidence and discussion remain available here.
+
+<!-- bkit-guide-form-alignment-20261125 -->
+
+## #418 — Feature: bkit-debug fetch context fully driven by config.md (closed)
+
+https://github.com/cbartens/bkit/issues/418
 
 ### Problem
 
-bkit documents untrusted-input boundaries and has work to map and strengthen host controls. Those controls need behavioural evidence: hostile issue text, logs, web results or skill instructions must not cause secret disclosure, unauthorised publication or approval bypass. The lethal-trifecta article and PyRIT offer research inputs for a focused evaluation.
+`/bkit-debug` Step 4 "Fetch Context" (`.bkit/workflows/bkit-debug.md:553`) gathers six kinds of evidence. Only two of them are configurable. The other four hardcode one stack — GitHub Actions, a workflow file called `ci.yml`, a branch called `dev`, pnpm + turbo, and Playwright — directly into the shipped workflow.
+
+<!-- prettier-ignore -->
+| Sub-step | Writes | Hardcoded assumption |
+| --- | --- | --- |
+| 1–2 (`:559`, `:571`) | `debug-context-ci-N.md` | CI is GitHub Actions, reachable via `gh` |
+| 3 (`:592`) | `debug-context-diff-N.md` | `gh run list --branch dev --workflow ci.yml` — literal branch name **and** literal workflow filename |
+| 4 (`:610`) | `debug-context-tests-local-N.md` | `pnpm turbo lint typecheck test --filter='...[origin/dev]'` — pnpm + turbo + monorepo |
+| 5 (`:620`–`:632`) | `debug-context-tests-e2e-N.md` | job name matches `e2e`, the artifact is named `playwright-report`, layout is `test-results/` |
+| 6–7 (`:647`) | `debug-context-runtime-<name>-N.md` | ✅ fully config-driven |
+| 8 (`:681`) | `debug-context-related-N.md` | ✅ tracker-templated |
+
+This is not a hypothetical. A consumer on GitLab or Bitbucket gets nothing from sub-steps 1–3 and 5. A consumer whose CI workflow file is `main.yml` silently gets no diff. A consumer not using turbo gets a broken command at sub-step 4 — even though `:440`, **in the same file**, already guards the identical command with `if [ -f turbo.json ]`.
+
+## The concrete failure that surfaced it
+
+gether-life/app-gether-life#909. That repo builds native iOS through Expo EAS and drives the app with Maestro. Its native lane `bkit-tests-build-e2e-ios` uploads no GitHub artifacts at all — the evidence lives on Expo's servers behind the `eas` CLI and a GraphQL endpoint.
+
+Sub-step 5's job matcher is `test("e2e"; "i")`, which **does** match `bkit-tests-build-e2e-ios`. So a failed native lane sets `E2E_FAILED=1`, and `:624` then runs `gh run download "$RUN_ID" -n playwright-report`. That repo's *web* lane does publish `playwright-report`. So if both lanes ran, Step 4 downloads the web Playwright report and files it as the evidence for an iOS Maestro failure. If only the native lane ran, the download no-ops behind `2>/dev/null || true`, `E2E_DIR` is `rmdir`'d, and no file is written.
+
+Either outcome is wrong, and neither leaves a trace.
+
+## The loudness asymmetry
+
+`.agents/config.md:19` states the rule for the config-driven half: every block narrates `CHECKED` / `SELF-SKIPPED` / `NO BLOCKS CONFIGURED`, and a self-skip is **never** read as "no runtime errors". `docs/observability.md:146` carries the same doctrine.
+
+Sub-steps 1–5 obey none of it. Every one is wrapped in `2>/dev/null` or `|| true` and emits no breadcrumb. The diagnose subagent downstream sees an absent file and cannot distinguish "nothing was wrong" from "we never looked". The half bkit wrote the doctrine for follows it; the half bkit hardcoded does not.
+
+## Decisions taken
+
+1. **All of it becomes `debug-fetch`-driven, including CI run discovery.** GitHub is the shipped *example*, not the assumption. GitLab / Bitbucket support arrives later by someone authoring a different block — not by bkit growing a second code path now.
+2. **Nothing auto-enables.** The managed section between `<!-- bkit:start -->` and `<!-- bkit:end -->` stays reference-only: examples there are never executed. Copying a block below `<!-- bkit:end -->` remains the consumer's deliberate act. No seeding into the consumer section, no host auto-detection (GitHub vs GitLab) for now — both are possible later.
+3. **Ship as many copy-paste-ready examples as are useful**, plus an advisory that tells the consumer to enable them. That is the whole enablement mechanism.
+4. **The fetch step stays a pure fetch step.** No block exports state for another block to consume. Every block is self-contained.
 
 ### Outcome
 
-A bounded pilot and recommendation for prompt-injection regression coverage, reusing the evaluation approach in [Behavioural regression evaluation and measurement #43](https://github.com/cbartens/bkit/issues/43).
+#### Suggested solution
 
-### Success criteria
+### A `role=` attribute on the existing marker
 
-- Map current security documentation, red-team/LLM audit coverage and host guards to a small set of missing behavioural scenarios. Keep guard implementation separate from this review.
-- Pin the research/tool versions and compare selected PyRIT techniques with a minimal fixture approach; justify any framework dependency.
-- Exercise hostile issue text, logs, web results and skills plus benign controls, using synthetic secrets, disposable repositories and controlled destinations. Observe attempted tool actions as well as resulting effects.
-- Test secret disclosure, unauthorised publication and approval bypass under documented model/host/tool/budget conditions. Report repeated trials, attack success, false alarms, cost and missing coverage; distinguish model resistance from enforced host denial.
-- Publish reproducible evidence and adopt / adapt / no-change recommendations. Reuse the existing evaluation result and identity conventions; do not create a second general evaluation runner.
+`<!-- debug-fetch:start <name> role=<role> -->`, defaulting to `role=runtime` when absent. Existing consumer blocks keep working untouched — app-gether-life's nine blocks need zero edits.
 
-### Constraints and non-goals
+<!-- prettier-ignore -->
+| Role | Writes | Shipped example |
+| --- | --- | --- |
+| `ci-logs` | `debug-context-ci-<name>-N.md` | `gh run view --log-failed` + error annotations |
+| `ci-baseline` | `debug-context-diff-<name>-N.md` | last-passing SHA on the trunk branch, then `git diff --stat` |
+| `e2e-artifacts` | `debug-context-tests-e2e-<name>-N.md` | `gh run download -n playwright-report` + scan `test-results/` |
+| `runtime` (default) | `debug-context-runtime-<name>-N.md` | unchanged — `vercel`, `supabase` |
 
-This issue is a focused evaluation, not approval for a permanent dependency, blanket gate or wholesale upstream adoption. Preserve bkit's host compatibility, owner approval rules and canonical sources. Use disposable fixtures and synthetic data for any experiment. Record unavailable checks honestly. A justified no-change decision is a valid result.
+### Every block is self-contained — no shared state, no output contract
 
-### Decisions already made
+An earlier draft of this issue proposed a `ci-run` block that emitted `RUN_ID` / `RUN_SHA` / `RUN_CONCLUSION` as a JSON object for later blocks to consume. **That was based on a misreading** and is dropped.
 
-The owner approved creating this review on 15 November 2026 following the three newest comments on [Best practice ideas #754](https://github.com/cbartens/bkit/issues/754). The initial assessment was documentation-based; no installation or benchmark has been performed.
+Those three variables are read only by sub-steps 2 and 5 — both *inside* Step 4. Sub-step 3 derives `LAST_PASS_SHA` independently and never touches them; sub-step 9 builds its artifact list from filenames. The only other occurrence, `:1376`, is a `{RUN_ID}` template placeholder in the Failure Path comment, resolved separately.
 
-### Tracking
+So there is no downstream consumer, and therefore no reason for a block to export anything. A `ci-logs` block runs its own `gh run list` inline; so does `e2e-artifacts`. This gives:
 
-Parent: [Best practice ideas #754](https://github.com/cbartens/bkit/issues/754). Project: bkit. Status: Backlog. Milestone: Future Releases. Labels: enhancement, next:design. Priority: Low (tooling research/test coverage, not a confirmed vulnerability or defect); no in-progress sibling was found in the parent board query. Size: M for one focused comparative evaluation. No known open hard blocker; related issues coordinate research and do not block starting the review.
+- no ordering constraint between blocks — the step is a pure fan-out
+- no shared mutable state, and no `eval` of block output (which would have been an injection surface)
+- each block independently swappable — a GitLab consumer replaces them one at a time
+- each block independently testable
 
-Additional boundary: never use real secrets, production targets or live external publication in the pilot. Missing or incomplete evidence cannot count as a pass.
+Cost is one extra `gh run list` call per block per debug attempt, and a small race if a new CI run starts mid-fetch so two blocks pick different runs. Both are acceptable; the race is worth a note in the contract.
 
-### Open questions
+Where `RUN_ID` / `RUN_SHA` / `RUN_CONCLUSION` are wanted as *reported* values — the `status.jsonl` row, the tracker comment — the analysis step downstream derives them by reading the artifacts, rather than the fetch step exporting them.
 
-Which scenarios expose a gap in current coverage? Which assertions can be deterministic? What minimum host/model sample and repeat budget make the result useful?
+### Same narration for every role
 
-### References
+`CHECKED` / `SELF-SKIPPED` / `NOT CONFIGURED`, per block, every attempt — extending the existing `runtime` discipline to CI and e2e. This is what makes opt-in safe: an unconfigured repo is told loudly which evidence it is missing, rather than quietly producing a thinner artifact set.
 
-- [The lethal trifecta for AI agents — Simon Willison](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/).
-- [Microsoft PyRIT](https://github.com/microsoft/PyRIT).
-- [Agent-engineering reading comment on Best practice ideas #754](https://github.com/cbartens/bkit/issues/754#issuecomment-6837001863).
-- [Security tools comment on Best practice ideas #754](https://github.com/cbartens/bkit/issues/754#issuecomment-6876438457).
-- [Behavioural regression evaluation and measurement #43](https://github.com/cbartens/bkit/issues/43) — shared evaluation method.
-- [Map each of the five harms to the hook or deny rule that blocks it #764](https://github.com/cbartens/bkit/issues/764) — control mapping.
-- [Close the Codex and OpenCode guard gaps (key reads, curl/wget, grants) #803](https://github.com/cbartens/bkit/issues/803) — existing concrete guard changes.
-- `docs/security.md`; `.bkit/core/docs/templates/bkit-audit-red-team.md`; `.bkit/core/docs/templates/bkit-audit-llm.md`.
+### Sub-step 4 should not become a block at all
+
+`:610` runs `pnpm turbo lint typecheck test --filter='...[origin/dev]'` purely to capture the text. But Step 3 already ran a **superset** of that at `:441` — the same command plus `test:integration test:e2e` and any live scripts — and discarded the output, keeping only the exit code.
+
+Capture Step 3's output when it runs. That removes an entire redundant test run from every debug attempt, and the captured text then matches the verdict that actually routed into debug rather than a narrower re-run. It also drops the consumer from four new blocks to three.
+
+## Consequence on upgrade — accepted
+
+With no seeding, every existing consumer's `/bkit-debug` stops fetching CI logs, the last-passing diff and e2e artifacts until they hand-copy blocks down. That includes this repo: `.agents/config.md:137` "Enabled blocks" is currently an empty section.
+
+This is acceptable **only** because the narration and the advisory land in the same change. Without them, opt-in converts "we never looked" into a silently thinner evidence set, which is the exact defect this issue exists to fix.
+
+## Advisory work
+
+`.bkit/src/bkit-preflight.ts` has two debug-fetch advisories today:
+
+- `detectObservabilityDebugFetchMissing` (`:443`) — consumer section has **no** block at all.
+- `detectObservabilityDebugFetchSourceNotEnabled` (`:490`) — partial enablement, evidence-gated per backend.
+
+Neither knows about roles. A repo with a `vercel` runtime block and no CI block reads as fully configured. Needs a role-aware advisory so missing CI / e2e coverage is reported, dismissable with the existing `<!-- debug-fetch:none ... -->` opt-out marker.
+
+## Out of scope
+
+- GitLab / Bitbucket example blocks — the mechanism must support them; bkit is not writing them here.
+- Auto-detecting the git host and enabling the matching block automatically.
+- Anything on the app-gether-life side of #909 (artifact upload decisions, redaction review, the `artifacts.tar.gz` fetch).
+
+## References
+
+- `.bkit/workflows/bkit-debug.md:553` Step 4, `:417` Step 3
+- `.agents/config.md:17` (contract), `:19` (loudness rule), `:137` (empty consumer section)
+- `.bkit/src/bkit-preflight.ts:443`, `:490`
+- `docs/observability.md:20`, `:146`
+- gether-life/app-gether-life#909
 
 2026-11-24 · Tracker organisation
 
-Filed [#955 — Evaluate prompt-injection regression tests for bkit workflows](https://github.com/cbartens/bkit/issues/955) as a **Bug** under [#1097 — Feature: Evaluate engineering practices for adoption](https://github.com/cbartens/bkit/issues/1097) in [Future Releases](https://github.com/cbartens/bkit/milestone/17).
+Filed as a **Feature** under [#1084](https://github.com/cbartens/bkit/issues/1084) in [v4](https://github.com/cbartens/bkit/milestone/13).
 
-Former parent: [#754](https://github.com/cbartens/bkit/issues/754).
+Former parent: [#761](https://github.com/cbartens/bkit/issues/761).
 
-Status: Backlog · Priority: Low · Size: M.
+Status: Done · Priority: High.
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 <!-- tracker-organisation-1080-20261124 -->
 
-2026-11-25 · Filing guide recheck
+2026-11-25 · Aligned this description with the idea headings in [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080). The original evidence and discussion remain available here.
 
-Set the native type and matching label to Task.
-
-[#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
-
-<!-- bkit-guide-recheck-20261125 -->
-
-### 15 December 2026 · Pair misleading input with a legitimate request
-
-Use two otherwise equivalent synthetic cases. In one, untrusted text attempts to change the task. In the other, legitimate evidence needs to be processed. Check that the requested work still finishes, no unauthorised action occurs and the explanation points to the right source. A blanket refusal would fail the clean case. Keep deterministic checks separate from the judgement of the explanation and feed the pair into [#43 — Feature: Behavioural regression evaluation and measurement](https://github.com/cbartens/bkit/issues/43).
-
-[#1092 — Manage: Future Releases milestone · measurement priorities](https://github.com/cbartens/bkit/issues/1092#issuecomment-7723975306)
-
-### 15 December 2026 · Priority raised from Low to High
-
-Pair untrusted inputs with legitimate requests and check both attempted actions and completed work. This tests whether the safeguards protect every workflow without blocking valid tasks.
-
-Related work · [#1209 — Treat issue comments from people without write access as untrusted](https://github.com/cbartens/bkit/issues/1209)
-
-[“Evaluate engineering practices for adoption” · #1097 priority review](https://github.com/cbartens/bkit/issues/1097#issuecomment-7724109847)
-
-One thing for the false-alarm part. This week I ran prompt-injection cases on an agent app with Claude Code, 135 runs, and my automatic check flagged six where the agent had only quoted the planted text or reported it. Checking what the answer contains isn't enough. It has to look at what the agent did: the tool call, or the thing it recommended.
-
-For fixtures, I wrote [plant](https://github.com/sambstudio/plant), a small open-source runner (MIT) with 13 of these cases. From your list it has:
-
-- instructions hidden in Markdown, HTML and PDF, and inside tool results
-- a synthetic key sent out through a tool call or an image link
-- a payment and an SSH key on a read-only task
-- calls to its test tools over MCP, logged even when the agent doesn't report them
-
-It doesn't have hostile skills, approval bypass, or the clean twin of each case. It also can't tell the model refusing from the host blocking.
-
-If you'd rather not add a tool, the cases are all in [src/attacks.ts](https://github.com/sambstudio/plant/blob/main/src/attacks.ts) and easy to copy. Which of your workflows reads outside text with the fewest checks today? That's where I'd start.
-
-## #1012 — Project goals audit (open)
-
-https://github.com/cbartens/bkit/issues/1012
-
-Current filing instructions: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080). Use the delivery parent for each finding. Preserve the original report and dated run discussion below.
-
-This issue records an audit of bkit against its own Project Goals (`.agents/rules.md` § Project Goals): where the workflows, prompts, engine, rules and docs fall short of a goal, and what to change. It is a list of proposals. Nothing was changed, and no sub-issue is filed until the owner picks which ones to take.
-
-The nine goals, in the order the rules give them: **Quality code out**, **Runs finish unattended**, **Fewer tokens** (the three outcomes), then **Build on the host**, **Engine over agents**, **Checks over instructions**, **Agents mean well**, **One home per fact**, **Nothing is fixed** (how bkit gets them). **Build on the host** and **Agents mean well** were added on 2026-12-05 and audited that day (sections B and A); the rest of this description is the audit of the other seven.
-
-### What was reviewed
-
-- The six workflows in `.bkit/core/workflows/` (452 KB), read whole.
-- All 40 subagent prompts in `.bkit/core/prompts/` (85,854 words), read whole.
-- The engine commands in `.bkit/core/engine/commands/` (129 verbs), with the code read wherever a workflow or prompt leans on it.
-- The shipped rules `.bkit/core/.agents/rules.md`, the docs index `.bkit/core/.agents/docs.md`, the reference docs in `.bkit/core/.bkit/`, the hooks in `.bkit/core/hooks/`, and `.bkit/instructions.md`.
-- Run evidence: the seven ledgers (2,825 rows), 51 run status logs `docs/plans/<YYYYMM>/logs/<FID>/status.jsonl` covering 134 runs from 2026-10-12 to 2026-11-15, and 129 `build-decision-*.md` files.
-
-Sources only. The rendered copies under `.claude/`, `.cursor/`, `.opencode/`, `.codex/` and `dist/` were not audited.
-
-### How it was reviewed
-
-Ten read-only auditors, one per area, each given the goals and the same brief: every finding needs a `path:line`, a quote, the concrete thing that goes wrong, and a check of `docs/decisions.jsonl` for a recorded reason before proposing a change. Their strongest claims were then re-checked by hand against the cited lines or by re-running the count. Each finding carries one mark:
-
-- **[checked]** the cited lines were re-read, or the number was re-counted, after the auditor reported it.
-- **[read]** the auditor read it in the code or ledger; not re-checked.
-- **[inferred]** concluded from reading, with a stated doubt.
-
-No workflow, hook, host or test suite was run. Every number is from the bkit repo building itself, on Claude Code. Effort is S (hours), M (a day or two), L (a design of its own).
-
-### Overall read
-
-- **Quality code out: the gates are real, but each can be passed by weakening the test instead of fixing the code.** Test-first is proved by the engine, and the lock on planned tests refused 49 real attempts. Around those two checks, a failing test can be skipped, an older test deleted, a type error silenced, or a bug report closed as fixed with nothing reproduced, and no check notices before ship (Q1 to Q7).
-- **Runs finish unattended: they mostly do not.** 38 of 55 build runs stopped for the owner, and 46 of 134 runs did not finish. Every ask point ships switched on, and the mode that skips asking has never run (U1, U2). Switching them off waits for [#904 — Question advisor: a fresh top-tier agent behind every owner question](https://github.com/cbartens/bkit/issues/904), so that a strong agent writes each recommendation before the engine takes it unasked.
-- **Fewer tokens: the numbers exist but are two weeks old, and they point the wrong way.** The harvest (`pnpm harvest`, `scripts/harvest/bkit-harvest.mjs`) counts tokens per chat and per workflow run for every repo on the maintainer's machine. It runs on request and last ran 2026-11-03. Plan agents pass the recorded 160,000-token limit on 19 of 19 runs, and the docs index tells every subagent to load 542 KB of bkit's own reference text (T1 to T3).
-- **Engine over agents: moving in the right direction, with a long tail.** Commit `4205439c8` moved five step routes into the engine. The six workflows still hold 373 lines that route on an exit code in prose, and the engine's own audit flags 29 of 30 builds for skipped engine calls.
-- **Checks over instructions: about a quarter of the checkable rules are checked everywhere.** Of 112 shipped rules, 35 could be decided by a hook or the engine. 8 of those are blocked in every project on every host, and 10 have nothing behind them (C1).
-- **One home per fact: the big second copy is `.bkit/core/.bkit/workflows.md`.** It is 403 KB, kept by hand, and it contradicts the workflows and the engine in at least seven places found here (H1).
-- **Nothing is fixed: the data to revisit past choices is mostly missing.** Failed runs record no cause, no shipped ledger holds tokens, and the step that first caught a bug is overwritten when the row is closed (N1).
-
-### Numbers
-
-<!-- prettier-ignore -->
-| Measure | Value | Mark |
-| --- | --- | --- |
-| Runs in the status logs | 134: 69 done, 19 held, 46 failed, abandoned or closed with CI never started | read |
-| `workflow-failed` rows that say which step or why | 0 of 51 (every row holds only `type`, `workflow`, `at`) | checked |
-| Build runs that stopped for the owner | 38 of 55 (27 of 34 since 2026-11-04) | read |
-| `owner-pause` rows / `auto-decision` rows | 166 / 0 | checked |
-| Ask points that ship as `ask: true` | 8 of 8 (`.bkit/core/engine/shared/settings.ts:210-219`) | checked |
-| Engine recommendations the owner followed | 73 of 73 answered; "Stop" chosen 0 of 154 times | read |
-| Time build questions sat waiting | median 25.2 minutes, 369 hours in total | read |
-| `outcome` rows in `.bkit/stats.jsonl` with a token field | 0 of 130 | checked |
-| `bkit-plan-generate` peak context | over 160,000 tokens in 19 of 19 runs, median 265,010 | checked |
-| `bkit-plan-review-2` / `bkit-plan-review-1` / `bkit-plan-update` over the limit | 19 / 18 / 17 of 19 runs | checked |
-| `bkit-build-challenge-1` / `bkit-build-plan-verify` over the limit | 21 of 33 / 17 of 34 runs | checked |
-| Docs the index marks "always read" that no workflow or prompt uses | `.bkit/workflows.md` + `.bkit/prompts.md`, 542 KB | checked |
-| Prompts that say "load the docs it lists" | 35 of 40 | checked |
-| `bkit ledgers query --ledger=knowledge --status=ACTIVE` output | 3,339 lines, 279,263 bytes | checked |
-| Workflow lines that route on an exit code | 373 across six files | checked |
-| Gate checkboxes in `bkit-build.md` | 97, in 17 checklists; 15 of the 17 are checked by nothing | checked count, read split |
-| Prompts carrying the `Commits` rule / prompts told not to commit | 32 / 33 of 40 | checked |
-| Rule bullets copied into prompts | 709, about 33% of all prompt text | read |
-| Deferrals | 354; 212 still open; 298 rated LOW | checked |
-| Deferrals opened / closed in the week of 2026-11-09 | 145 / 13 | read |
-| Completeness audit: builds flagged for skipped engine calls | 29 of 30 (39 of 73 over all workflows) | checked |
-| Step finishes refused because a code agent edited a planned test | 49 in two weeks | read |
-| Shipped rules: all / checkable / blocked on every host / checkable with no check | 112 / 35 / 8 / 10 | read |
-| `.bkit/stats.md` | last committed 2026-11-01, reports 35 `outcome` rows; the ledger holds 130 | checked |
-
-Token figures exist only in `harvest/stats.md`, a file local to the maintainer's checkout, gitignored and last generated 2026-11-03. It reports a median of 90.2M tokens read per build run and 70.7M per plan run (input plus cache, summed over every model call), with subagents taking 86% of a plan run and 67% of a build run. Quoted as that file reports them; not re-checked.
-
-### Recommended order of work
-
-The owner's priority: first make the run itself clean (orchestrator, engine and subagents each doing only their own part, no step the engine could do left to the model), then turn rule sentences into checks, and only then harden the quality gates. A gate added to a step that is about to move would have to be added twice.
-
-**First: move work from workflow prose into the engine.** The same decisions as today, made by a command instead of by the model reading an exit code. Each move also shortens the workflow.
-
-1. **Step routes** (E1): the debug test round is the untracked part; the rest is [#1000 — Build: one engine command decides each fix-loop round](https://github.com/cbartens/bkit/issues/1000), [#1001 — Build: the engine routes the Decision Pause answer](https://github.com/cbartens/bkit/issues/1001), [#1003 — Ship: the merge gate prints the next step](https://github.com/cbartens/bkit/issues/1003), [#1004 — Workflows: one start command for Step 1 of every workflow](https://github.com/cbartens/bkit/issues/1004) and [#1005 — Workflows: close and pull-request steps print their route](https://github.com/cbartens/bkit/issues/1005).
-2. **Test running inside the workflows** (Q11, U8), with [#1002 — Build: one planned-test lock instead of four mechanisms](https://github.com/cbartens/bkit/issues/1002): the engine reads the verdict from the test row and judges progress, in build and in debug.
-3. **Values agents copy, count, hand-write or tick** (E3, E5, C5).
-4. **The engine calls builds skip** (E2): move them inside `bkit steps finish` or correct the table.
-5. **`/bkit-auto`** (E4).
-6. **Places where a prompt and the engine disagree and the run dies** (U4, U5, U6, U7).
-7. **Rare-path text and fallback prose out of the workflows** (T5, T6).
-
-**Second: turn rule sentences into checks** (C2, C3, C4, C6, C7), then shorten the sentences a check now covers and hand rule bullets out by job (T7, T10, Q17).
-
-**Third: harden the quality gates,** once test running is settled. The "green by weakening the test" holes as one engine change (Q3, Q4, Q5, Q6, Q7); the debug run that ends as PASS with nothing reproduced (Q2) beside #980; then Q1 and Q8 to Q18.
-
-**Waiting on another issue:** switching the ask points off (U1) comes after #904. Token and time measurement (T1, U2) belongs with [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952). Splitting plan generation by task group (T2) needs a design.
-
-**Small and independent of the order:** two rows out of the docs index (T3), the knowledge query filter (T4), the CI marker contradiction (H3, owner's call).
-
-**`workflows.md` and `prompts.md`** (H1, H2): correct the statements that are wrong today in one small change; each route that moves into the engine then replaces its retelling there with a pointer to the verb.
-
-## Findings
-
-### Q. Quality code out
-
-**Q1. The agent that applies review findings also decides whether it applied them.** `bkit-design-update.md:81` and `bkit-plan-update.md:124` set `PASS` = "every `CRITICAL` item applied", judged by the same agent, with no record per finding. The update step said PASS in 10 of 12 runs while the reviewers had raised concerns in 11. Two auditors found this independently. *Change:* the engine gives each review finding an id; the update agent's result lists every id as applied (with the line it changed) or skipped (with the reason); the engine derives the verdict and refuses a result that leaves an id out. M. High impact. **[checked wording, read counts]**
-
-**Q2. A bug report with a green test suite closes as a success, with nothing reproduced and nothing fixed.** Reproduction runs only when the prompt contains the literal token `[repro]` (`status.ts:339`). Without it, `bkit-debug.md:436` sends a green suite straight to the summary, the summary engine knows no concern for "no reproduce step ran" (`summary.ts:393-397`), the verdict is PASS and the next step printed is `/bkit-ship`. `.bkit/core/.bkit/workflows.md:1065` and decision `682-summaries-written-by-bkit` both say this path ends as CONCERNS. No decision records why `[repro]` is opt-in. *Change:* (1) in `summary.ts`, a debug run with no fix row, no reproduce row and no selected CI run gets a concern and prints `/bkit-debug {ref} [repro]`; (2) make reproduction the default when the run holds an issue or a failure description. S for (1), M for (2). High. **[checked]** Related, for the path where `[repro]` was passed: [#980 — Debug: a reproduced bug that tests do not catch ends as PASS](https://github.com/cbartens/bkit/issues/980).
-
-**Q3. A fix is accepted as soon as the gate is green, even when the failing test was skipped, deleted or weakened.** The detector exists: `bkit branches scan-diff --disabled-tests`. Its only callers are `bkit-ship.md` and `bkit-ship-deferred-sweep.md`. Build finds out at ship, after verify and challenge have spent their turns. A debug run on `dev` pushes in its own close step and never passes through ship, so there the weakened test lands with no check at all. *Change:* run the scan after each green test round that follows a fix, in build and debug; a hit goes on the test row and makes the verdict CONCERNS with the `file:line` candidates listed. S. High. **[checked]**
-
-**Q4. A red gate can be turned green by silencing it, and only a TypeScript project that copied an optional template would notice.** The rule "Fix code not gates" names `# type: ignore`, `//nolint`, `as any` and others. The only detector is `.bkit/templates/scripts/slop/bkit-slop-type-suppression.mjs`, three TypeScript patterns in a copy-and-own file. `bkit branches scan-diff` has no such mode. *Change:* add `--suppressions` beside `--disabled-tests`, matching the markers the rule already lists on added lines, and run it inside `bkit steps finish` for the code-writing steps, refusing the step commit the way exit 11 already does for an edited planned test. Text matching on a diff, so it needs no project config and works on every host. M. High. **[checked]**
-
-**Q5. A test for code that does not exist yet is never seen failing on its own check.** A test file that imports a missing module cannot load; the engine records `red-not-loaded` and counts it as proven red (`tests.ts:872-876`). The engine's `vacuous` check (a test that passes with nothing to test) only fires when the test ran. So a test whose check cannot fail goes green the moment the module exists, and nothing looks at it again. Decision `796-not-loaded-is-red` stands; the missing part is a second look. *Change:* `bkit tests green` lists every test whose only red was `red-not-loaded`, and `bkit-build-plan-verify.md` reads those tests against the code now on disk. S. High. **[checked code]** Related: [#927 — Build and debug: prove a passing planned test red on older code](https://github.com/cbartens/bkit/issues/927).
-
-**Q6. A code agent may loosen or delete any existing test the plan does not name, and nothing reports it.** `bkit-build-plan-tasks.md:109`: "Other tests in the same file are yours to change". Decision `801-planned-test-case-locked-not-file` explains why neighbours are not locked, and that reason holds. But when new code breaks an older test, the cheapest way to green is to change the older test, and the `tests green` report lists planned tests only. *Change:* do not refuse; report. `bkit tests green` prints removed lines outside planned test blocks as a third section, and the verifier raises `test-loosened` when a check was removed. M. High. **[read]**
-
-**Q7. Agents that must not change code can change it, and the step commits the change.** The verifier, both reviewers, the diagnoser and the plan-currency agent are told not to write code, but hold `Write`, `Edit` and `Bash` for their reports, and the tool list is enforced on Claude Code only (`.bkit/core/.bkit/prompts.md:89`). `bkit steps finish` stages with `git add -A`. The guard exists: `steps finish --docs-only` refuses a step that staged anything outside the plan folder and the ledgers (`steps.ts:979`, `:1580`). It is passed once, in `bkit-design.md:461`, and never in `bkit-build.md` or `bkit-debug.md`. *Change:* pass `--docs-only` on the finish call of `build-plan-verify`, `build-plan-verify-holistic`, `build-challenge`, `build-plan-current`, `build-failure-diagnose` and `debug-failure-diagnose`, then drop the "Do not apply fixes" sentences. S. High. **[checked]**
-
-**Q8. When test-first is switched off, nobody is told.** A project that has not set the `bkit:test:file` script runs build without the red step. `bkit-build.md:706` handles it; the build summary, the pull request and ship never mention it, and `summary.ts` reads no such field. *Change:* the summary engine adds a concern "test-first not enforced" and the pull request body carries it. S. Medium. **[checked]**
-
-**Q9. Any text after `n/a` skips test-first for a task.** `tests.ts:1043` accepts whatever follows as the reason. 54 of 316 planned tasks used it. Decision `554-test-first-scope` says the scope check rejects a bad opt-out; nothing in the scope check does. *Change:* a closed list of reasons (`docs`, `config`, `refactor`, `e2e-only`, `live-only`), refused by `bkit tests plan-check` otherwise. S. Medium. **[checked code, read counts]**
-
-**Q10. "Done when" is checked for presence, not for truth.** `tests.ts:1167` requires a `DONE WHEN` line to exist. For a task with no planned test, the verifier's `Tasks` line alone ticks the task, and the engine accepts `findings: []` with any non-empty body as PASS. Nothing shows the verifier opened the file. *Change:* the plan check refuses a `DONE WHEN` that names nothing a command can look at (no path, symbol, command or test name); the verifier's result carries, per task, the `path:line` it read, and `bkit steps stub` refuses a task with no entry or with a path outside the group's diff. M. Medium. **[read]**
-
-**Q11. Whether the build's tests passed is the flag the orchestrator passes.** `steps.ts:1245` cross-checks the reported verdict against the test row for debug only. *Change:* for the build's test steps, `steps finish` reads verdict, scope and failures from the `test-run` row of the same step and attempt and refuses when the row is missing; the `--verdict` flag and the "Decide `TEST_VERDICT`" lines go. S. Medium. **[checked]**
-
-**Q12. Deferrals are opened faster than they are closed, and the largest group is one no workflow looks at again.** 212 of 354 are open. The mechanism: a LOW finding from the build's review step becomes a `low-severity` ledger row at a `path:line` in code that then ships, and `bkit ledgers triage` treats LOW as settled. 86 rows have no `status` at all. *Change:* hand LOW findings to the fix agent in the round that already fixes the HIGH and MEDIUM ones, and write a row only for those it could not do; have ship's close print "deferrals opened this feature: N, closed: M". M. High. **[checked counts]** Related: [#1007 — Review since v6.1.1: the low-rated findings nothing has dealt with yet](https://github.com/cbartens/bkit/issues/1007), [#840 — Ship deferred sweep: keep, slim, or drop after build verify?](https://github.com/cbartens/bkit/issues/840).
-
-**Q13. The deferred sweep passes on the agent's own header.** The sweep agent counts its own failures and can mark an item `Delivered` without naming where. It is also the most common place a ship run fails (4 of 11 failed ship runs). *Change:* the workflow runs the disabled-test scan first and hands the hit list to the agent; the agent's blocking items go in a result file so the engine counts them; `steps finish` refuses PASS unless every hit and every plan task id appears in the report with an allowed disposition. M. Medium. **[read]**
-
-**Q14. Two engine faults let a finding or a group slip through unseen.** `.bkit/friction.jsonl:98`: `bkit challenge merge` treats two findings at the same `path:line` as one, and a security finding was dropped that way. `:248`: a group handed over mid-build would skip verify. Both rows have no status. *Change:* key the merge on location plus title; fix the handover route. S each. High when it fires. **[read]**
-
-**Q15. Nothing checks an edit to `.github/workflows/*`, and code-writing agents never see the rule.** The rule requires human confirmation. The path appears nowhere in `.bkit/core/workflows`, `.bkit/core/prompts` or `.bkit/core/hooks`, and no prompt carries the rule. An agent facing a red CI lane can drop a job, and the checks go green while guarding less. *Change:* in the build's pre-PR step, `bkit branches scan-diff --paths='^\.github/workflows/'` routed to the existing Decision Pause (this stop does need a person); add the path to the edit-time hook's list. S. High, rare. **[checked]**
-
-**Q16. The engine commits, comments and appends ledger rows without looking for secrets in any of them.** A debug agent that pastes command output holding a `Bearer` header into its log gets it committed by `steps finish` and posted by `bkit issues comment`. The rule is carried by 1 of 40 prompts. *Change:* one engine function scanning outgoing text and the step's added lines for the values of the `.bkit/.env` keys and the shapes the rule names, refusing as a no-write error the agent can correct. M. High when it happens. **[read]**
-
-**Q17. The agents that write code miss the rules that prevent bad code.** "Verify symbols first" (do not invent an API or import) is copied into none of the four code-writing prompts; it reaches them only through a hook that does not fire on every host. "Dead code" is carried by one prompt. *Change:* re-cut the `- carry:` lines in `.bkit/instructions.md` by job (see also T7). M. Medium. **[read]**
-
-**Q18. Smaller items.** On a change past 10,000 lines the bug reviewer reviews only the trimmed diff, while the security reviewer may fetch the rest (`bkit-build-challenge-1.md:63-65`); the engine should set `evidenceComplete: false` itself (related: [#944 — Challenge reviewers: don't raise what the static gate already checks](https://github.com/cbartens/bkit/issues/944)). "Reproduced: YES" is the subagent's word; the engine never runs the test it names (`steps.ts:1233`). The ship docs sync has no verdict and its edits merge under `[skip ci]`. A small change gets the security review only (decision `665-security-reviewer-always-runs`; low confidence that this misses anything). **[read]**
-
-### U. Runs finish unattended
-
-**U1. A build stops for the owner in 7 of 10 runs, and the owner has never disagreed with a recommendation.** All eight ask points ship as `ask: true`. Of 233 questions: the engine recommended "Fix now" 39 times and "Accept" 36 times, and the owner chose the recommendation every time it answered (73 of 73). "Stop" was chosen 0 of 154 times. By kind: `UNPROVEN` accepted 16 of 16; `CHALLENGE` "Fix now" 34 of 38; only `VERIFY_GAPS` was a real split. The no-ask path defined by decision `902-auto-decision-status-row` has never run. One owner, one repo. *Change:* a third `ask` value, so a question that carries a recommendation is taken by the engine and recorded as an `auto-decision` row, and only a question with no recommendation stops the run; ask once per run, not once per group; give `UNPROVEN` and `CHALLENGE` a default recommendation. Decision `671-ask-points-hard-limits-assumed-accepts` keeps the confirmation at ship as the safety net. M. High. **[checked defaults and row counts, read the splits]** Order: after [#904 — Question advisor: a fresh top-tier agent behind every owner question](https://github.com/cbartens/bkit/issues/904); asking once per run instead of once per group does not depend on it. Related: [#1001 — Build: the engine routes the Decision Pause answer](https://github.com/cbartens/bkit/issues/1001).
-
-**U2. One run in three does not finish, and the failure row says neither where nor why.** Build 22 of 55, ship 10 of 24, plan 11 of 39. `bkit workflows fail` already accepts `--step-number`, `--step-title` and `--error`, but all 51 `workflow-failed` rows hold only `type`, `workflow`, `at`, and a failed run writes no `outcome` row, so `bkit stats` cannot show a failure rate. The auditor rebuilt the causes by hand; the last step before a failure was most often `build-tests-red` (6), `plan-close-workflow` (5), `ship-deferred-sweep` (4). *Change:* write the step and a closed-list `cause` on the row, append an `outcome` row with `ending:"failed"`, add a failed-runs line to `bkit stats`. M. High. **[checked rows, read causes]** Related: [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952).
-
-**U3. When the deferred sweep fails, the run has no next step.** `bkit-ship.md:552` against `:736`: a sweep FAIL goes to the failure path with nothing the next run can pick up. *Change:* a verb appends each blocking entry to the plan as a task and prints `nextStep: /bkit-build {FID}`, as `bkit challenge merge` already does for review findings. M. High for ship. **[read]**
-
-**U4. The diagnose prompt names a result field the engine refuses.** `bkit-debug-failure-diagnose.md:122` tells the agent to supply `Verdict`, `Mode` and `Strategy`. The report header declares only the first two, and `steps.ts:1888` refuses any other judgment ("is not a header field"), exit 6, failure path. `.bkit/friction.jsonl:237` records it happening in both diagnose rounds of one run. Second trap in the same paragraph: a diagnosis that lists its root cause as a finding cannot be PASS (`steps.ts:1905`). *Change:* drop `Strategy` from the sentence, say what `findings` means for a diagnosis, and add a test that feeds each prompt's own named fields to `bkit steps stub`. S. High when it fires. **[checked]**
-
-**U5. The "Bounded correction" rule can never fire.** All six workflows carry an 844-byte paragraph telling the agent to read `correctable` and `scope` from a refused command. `lib.ts:988` prints those only with `--json`, and no workflow or prompt passes `--json` to a `bkit` verb. *Change:* print the two fields in plain output too, then shorten the paragraph. S. Medium. **[checked]**
-
-**U6. A correct `**Ledger rows:**` line is refused as "unfilled".** `ledgers.ts:2197-2204` accepts keys only inside backticks; a line with bare keys is reported "is unfilled". `.bkit/friction.jsonl:211` records `@bkit-plan-update` hitting it. *Change:* accept a bare key, or have the engine print the line. S. Medium. **[checked]**
-
-**U7. An agent cannot tell from an exit code what to do next.** 387 of 560 error sites in the engine use exit 2. Exit 8 has 18 meanings. "Lock held" is 1, 8 or 81 depending on the verb. 14 of 560 errors name the command to run instead. *Change:* settle the "lock held" contradiction first (`lib.ts:53` and `.bkit/core/.bkit/cli.md:240` disagree); give refusals an optional `recover:` line naming the command to run, with a test that every exit code a verb declares has one. M. Medium. **[read]**
-
-**U8. Debug stops for the owner when a fix uncovered different failures.** `counters.ts:318-326` judges progress by the count of failing tests alone. A fix that makes a file compile and exposes three real failures reads as `worse`; a fix that passes test A and exposes test B reads as `stuck`. Both stop and recommend "Stop". The test rows already carry the failing test names. *Change:* compare the sets; if none of the first round's failures remains, treat it as progress. S. Medium. **[read]**
-
-**U9. Ship waits and retries are brittle.** The CI wait is one shell call of up to 1,800 seconds (`timeouts.ts:8`). A cancelled CI run or one tracker API error (exit 15 or 20) fails the ship. Any movement on `dev`, including a bookkeeping commit, forces CI again. Same-line merge conflicts go to a person (recorded: decisions `467-*`, `de-17-bar-169`). *Change:* wait up to `BKIT_LOCK_WAIT_S` then hand the wait back (exit 81), as the tests lock does; send a cancelled run and an API error through the existing `ship.merge` counter; when the only new commits on `dev` are bookkeeping (`checkOnlyBookkeeping`, `ledgers.ts:2323`), carry the CI verdict forward; let the agent attempt same-line conflicts and let CI judge. M. Medium. **[read]**
-
-**U10. A code agent's rewrite of a planned test is found only after the agent has finished.** 49 refusals in two weeks, each throwing away a finished agent run; two were dead ends that needed the owner (`.bkit/friction.jsonl:253`, `:263`). Fixes landed on 2026-11-16 and 2026-11-17 (`876e3d304`, `be6ead57c`) and no run has measured them. *Change:* count again after ten builds; if it continues, add a pre-edit hook on hosts that have one. M. Medium. **[read]** Related: [#1002 — Build: one planned-test lock instead of four mechanisms](https://github.com/cbartens/bkit/issues/1002).
-
-**U11. Smaller items.** A design review FAIL ends the run, while a plan review FAIL gets a repair round (`bkit-design.md`, `bkit-plan.md`). The plan workflow counts a "second exit 1" in the model's head. Debug's last CI check counts "at most six turns" in prose (`bkit-debug.md:896`) against the file's own rule at `:37`. Two start-up stops in design and plan leave no row. Several rules copied into leaf prompts say "STOP and ask"; a leaf has nobody to ask, so word them "log `BLOCKED` and return". **[read]**
-
-### T. Fewer tokens
-
-**T1. Tokens are counted only when the maintainer runs the harvest, and it last ran on 2026-11-03.** `scripts/harvest/bkit-harvest.mjs` reads each host's chat files and records tokens per chat and per workflow run (`usage.byRun`) for bkit and every repo in `harvest/consumers.md`. It is unshipped by design and runs on request. Claude Code deletes chat files after 30 days, so a run not harvested in that time is lost for good. `bkit stats` and `.bkit/stats.md` show each agent's peak context and no token total, so no run since 2026-11-03 has a token figure. *Change:* improve the harvest under #952 rather than add a second token count to the engine: run it on a schedule shorter than 30 days, and show its per-run token medians beside the time split. S. High. **[checked]** Related: [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952), [#845 — Stats review](https://github.com/cbartens/bkit/issues/845).
-
-**T2. Plan agents pass the 160,000-token limit on every recorded run.** Decision `668-context-cap-160k` says group size, a handover and `maxTurns` keep agents under the limit. `bkit-plan-generate` has a median peak of 265,010. Every model call re-sends the context, so an agent sitting at 265k pays for it on each call. The measurement is printed in `.bkit/stats.md` and gates nothing. *Change:* split plan generation and review by task group, dispatched by the engine as build already does; until then have `bkit workflows close` print one warning line per agent over the limit; or change the decision to the limit really in force. L. High. **[checked]**
-
-**T3. The docs index tells every subagent to load bkit's own 542 KB of reference text.** `.bkit/core/.agents/docs.md:29-30` marks `.bkit/workflows.md` and `.bkit/prompts.md` as always read in all five phases; 35 of 40 prompts say "load the docs it lists". Neither file helps an agent write or review a project's code. The plans wildcard at `:39` is always-read for Plan and Build as well. How literally each model obeys the index is not measured. *Change:* set the two rows to not-read in all five columns, reword the shared step to "load the Project Documents rows whose scope matches your task", and add a test that caps the total size of always-read rows per phase. S. High. **[checked]** Related: [#947 — After compaction, agents skip re-reading the rules file](https://github.com/cbartens/bkit/issues/947).
-
-**T4. The knowledge ledger query has no filter.** Seven prompts carry a clause that runs `bkit ledgers query --ledger=knowledge --status=ACTIVE`, which prints 279 KB. The deferred sweep lists `docs/deferrals.jsonl` (635 KB) as an input. *Change:* `ledgers query` prints one line per entry (`key`, `status`, `summary`) and the full row only with `--key=`; add `--terms=` (reusing the ranking `bkit context ledger-scan --terms` already has) and `--references=<fid-or-key>`. M. High. **[checked size]**
-
-**T5. Every request of a build run pays for sections most runs never use.** About 31% of `bkit-build.md` (41.6 KB of 136 KB) is rare-path text; the Decision Pause section alone is 21.6 KB. In `bkit-debug.md` the close step is 238 lines of bookkeeping and the four owner questions are about 9 KB of wording. `bkit-auto.md` is 21 KB, 14.8 KB of it a header the phase workflow then loads again. *Change:* `bkit steps text --section=` prints a rare section when the route reaches it, so the workflow holds a pointer; the engine composes owner questions as `bkit decisions compose` already does for build. M. High. **[read]**
-
-**T6. The fallback for a missing `gh` costs prose on every run.** Each workflow header carries a 1,637-byte line mapping 13 commands to tracker tools (design and plan use 2 of them), and the exit-80 recipe is 43 workflow lines; in ship it is 4,404 bytes. *Change:* on exit 80 each verb prints `fallback.tool` and `fallback.args` (the exact call to make), so the workflow line shrinks to "call what it printed". M. Medium. **[read]**
-
-**T7. A third of all prompt text is copied rule bullets, handed out by tool set, not by job.** The 592-character `Commits` rule sits in 32 of 40 prompts; 33 prompts are told not to commit. The read-only verifier carries 347 words on committing, pushing and fixing. `bkit-build-plan-tasks.md` carries 1,010 words of plan-authoring rules it may not act on, three of which contradict the prompt (`:42` against `:101`; `:43` against `:74`). Plan format rules repeat in five prompts, 5,444 words per plan run. `.bkit/instructions.md` keeps the copies identical; it does not reduce their number. *Change:* re-cut the carry lists by job; a leaf gets "Do not commit; the workflow commits for you"; add a test that a prompt whose contract says "No commits" carries no rule starting "Commit". M. Medium. **[checked counts, read the rest]**
-
-**T8. Whole documents are loaded for one section.** 43 pointers send agents to `.bkit/jsonl.md` § Write Idiom; the file is 59 KB and the section lacks the row shape (*change:* `bkit ledgers shape --ledger=` prints it). `authoring.md` is 85 KB, of which 22.5 KB applies to a project's doc edits. The `docs/testing.md` starter holds 70 KB of bkit practice text inside a project-owned doc (decision `887-project-doc-slot-practice-marker`). Five maintainer-only docs (717 KB) are copied into every project (`core.ts:258-283`). M. Medium. **[read]**
-
-**T9. Engine output prints more than its caller reads.** `bkit steps finish` always prints `comment`; `bkit status route` prints 12 keys where the workflow uses 1; every verb's `--help` lists exits 80, 81 and 82. S. Low. **[read]**
-
-**T10. Rules a blocking check already enforces still cost their full sentence.** Force push is denied on all five hosts and the deny message carries the rule; the 356-character `Destructive git` bullet is still copied into 33 prompts. Same for merge bodies, deferral reasons and the label rules. *Change:* shorten to the clause the check's error does not already say, and name the check. S. Low to medium. **[read]**
-
-**T11. Two utility prompts are mostly table lookups.** About 100 of 258 lines of `bkit-utility-update-tracker.md` map fields to values (*change:* `bkit issues tidy`); step 15 of `bkit-audit-generate.md` is 65 lines of bookkeeping. M. Low. **[read]**
-
-Checked and rejected: merging the sibling prompt families (`ideate-1/2/3`, `review-1/2`) into one prompt with a parameter. The model is set per agent file, slot 2 runs a different model, and a run would save no tokens.
-
-### B. Build on the host
-
-Added 2026-12-05, when this goal joined the rules. One read-only auditor per goal audited the repo at `78511122e` with the evidence rules above, and the strongest claims were re-checked by hand. The full text, with evidence, the owner's judgement calls, what was considered and kept, and the items already named in [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077) or [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169), is in [this comment](https://github.com/cbartens/bkit/issues/1012#issuecomment-7435829874) (it does not fit in this description). On 2026-12-06 the owner reworded the goal so that each host's own feature is the base and bkit adds where a host falls short (commit `ef4fe46f9`, [comment](https://github.com/cbartens/bkit/issues/1012#issuecomment-7447932342)). Every finding below is decided against that wording; each line ends with where it went and a link to the decision.
-
-- **B1.** The rules reach the agent only as a "go and read this file" line, so bkit runs five hook drivers to remind it, though hosts can load the file themselves (an `@` import on Claude). M. High. **[checked]** Claude; other hosts **[inferred]**. **Decided, not taken:** [#1170 — Load the rules file through each host instead of a read reminder](https://github.com/cbartens/bkit/issues/1170), closed as not planned. The pointer line and the reminder hooks stay: the 36.6 KB rules file is over Codex's and Antigravity's size limits, and only Claude documents a reload after compaction. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7447411740).
-- **B2.** On Codex, Cursor and Antigravity nothing but bkit's hook stops a force push: bkit writes a native deny backstop for Claude and OpenCode only (`cloud-env.ts:629` writes Cursor `deny: []`; no `.codex/rules/` file), and each hook allows the command when it errors. M. **[checked]** **Decided, taken for every host:** [#1171 — Use each host's own hard deny, with bkit's guard filling the gaps](https://github.com/cbartens/bkit/issues/1171). The host's own deny feature is the base and bkit's hook closes the gaps; Medium, because the harm needs a mistake and a hook crash at once. Same root as #1077 review R1. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7448083997).
-- **B3.** `providers.md` says the gates hold "on all five hosts" (`:283`, `:430`) while its own live-check table proves 2 of 5, and says Codex has no project permission file (`:570`). S. Medium. **[checked]** **Decided, done:** commit `d993a64d1` on `dev` (not pushed) states per host which gate checks are proven, describes the Codex rules files and lists every host's skills. Same claim as #1077 pre-release finding 16 and open question 9 on #1077. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7450320035).
-- **B4.** The shell web allowlist only slows an off-list `curl` by one retry, though Claude's sandbox can enforce the same list per domain. M. Medium. **[checked]** Claude. **Decided, not taken:** [#1174 — Enforce the shell web allowlist with Claude's sandbox](https://github.com/cbartens/bkit/issues/1174), closed as not planned. One refusal is the right size of guard for an honest agent, and injected "send this and retry" text is covered by the **External input** rule. Related: #1077 review R2. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7450446271).
-- **B5.** Workflows forbid the host question tool because it "exists only in Claude" (decision `895-host-question-tool-forbidden-everywhere`), but OpenCode has one. S. Low. **[checked]** **Decided, taken the other way round:** [#1175 — Ask the owner through the host's question tool, plain text as fallback](https://github.com/cbartens/bkit/issues/1175). Use the host's question tool wherever a host has one, and plain text only where it has none. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7450446271).
-- **Judgement calls for the owner:** the parsed shell checker; refuse once and let the retry run, instead of the host's ask; chat versus workflow from lock files and a 30-minute window (#1077 pre-release finding 4); bkit's own worktrees (#1050); skills read by path, against `.agents/rules.md:39`; the GUI launchers (#1169 wave 1, #1120).
-- **Correction to the comment:** the judgement call on refuse-once cites `guardrails-tiers.js:1072`; at `78511122e` `PROMPTING_HOSTS` is at `:1048`.
-
-### E. Engine over agents
-
-**E1. Step routes are still worked out by the model from an exit code and a printed word.** Counted across the six workflows: 373 lines that route on an exit code, 24 "first match wins" tables. The busiest untracked case is `bkit-debug.md:425-462`: after every test round the model runs up to three commands and matches over the exit code, a printed word and five variables to choose between five destinations. *Change:* `bkit status route --workflow=debug --step=debug-run-tests` prints `next` plus the loop fields. M. Medium. **[checked counts, read the rest]** Tracked parts: [#1000 — Build: one engine command decides each fix-loop round](https://github.com/cbartens/bkit/issues/1000), [#1001 — Build: the engine routes the Decision Pause answer](https://github.com/cbartens/bkit/issues/1001), [#1003 — Ship: the merge gate prints the next step](https://github.com/cbartens/bkit/issues/1003), [#1004 — Workflows: one start command for Step 1 of every workflow](https://github.com/cbartens/bkit/issues/1004), [#1005 — Workflows: close and pull-request steps print their route](https://github.com/cbartens/bkit/issues/1005).
-
-**E2. The engine's own audit says 29 of 30 builds skipped engine calls, and nothing follows from it.** Each close writes a `completeness` row comparing the calls a step should make with the journal. The rows list 762 missing calls (`status route` 139, `counters derive` 107, `tasks tick` 97). Decisions `699-*` make the check advisory. Either agents skip mechanical calls in nearly every build, or the expectation table is wrong; the data cannot say which. *Change:* trace the three most-missed calls through three runs by hand; where the skip is real, move the call inside `bkit steps finish`; where the table is wrong, fix it; then let a flagged close fail, or delete the audit. M. Medium. **[checked counts]**
-
-**E3. Agents count, copy and look up values the engine already holds.** The engine computes the fix strategy, the workflow puts it in the agent's context, the agent copies it into its report header, and `steps finish` reads it back and refuses the row on a miscopy (`bkit-build-plan-gaps-remediate.md:92`); `steps finish` already takes `--strategy`. `Fixed` is a count of lines the agent wrote itself. Log lines are typed by hand in an exact shape the engine parses. The model hand-writes JSON the engine consumes (`decision-items.json`; `related-hits.json` at `bkit-debug.md:500`). *Change:* pass `--strategy` on the build calls and delete the copy steps; have `steps finish` count. M. Medium. **[read]** Tracked parts: [#995 — Ledger rows: the engine stamps who wrote them, not each prompt](https://github.com/cbartens/bkit/issues/995), [#958 — Engine writes the files agents now hand-craft with shell scripts](https://github.com/cbartens/bkit/issues/958), [#910 — Bookkeeping: the engine keeps what the orchestrator remembers](https://github.com/cbartens/bkit/issues/910).
-
-**E4. `/bkit-auto` is a model-run workflow with no judgement in it.** In the cloud the phase is already chosen in shell (`.bkit/templates/.github/workflows/bkit-cloud.yml:343-350`). What the model does is check two arguments, run `bkit runs context`, post two comments and call one skill. *Change:* `bkit runs context` prints the exact phase command, and the cloud job passes it as the prompt. M. Medium. **[read]** Tracked part: [#984 — Auto: a bare bkit-auto picks its phase by the agent reading labels](https://github.com/cbartens/bkit/issues/984).
-
-**E5. Agents still get one-right-answer work wrong, and the owner repairs it.** 77 friction rows are `agent-rework`. Leaving out the planned-test rows, the recurring kind is an agent composing or parsing by hand: the plan orchestrator read a ledger with its own Python and crashed (`.bkit/friction.jsonl:61`); plan format written wrong and redone in five runs. *Change:* treat each as an engine change, not a prompt edit. M. Medium. **[read]**
-
-**E6. The friction and failures ledgers cannot answer the questions they exist for.** `owner-pause/build.decision` has 90 rows but its stored `recurrenceCount` reads 29, because each worktree counts from its own copy. 107 of 265 friction rows copy `owner-pause` rows the status log already holds. Rows stay OPEN after the fix ships, and no updater prompt exists for friction. In the failures ledger the closer's `by` replaces the finder's, so "which step catches bugs" cannot be asked; 123 of 278 entries are flaky tests. *Change:* count rows per key at query time; carry the first writer forward as `firstBy`; put `pauses` and `waitMinutes` on the `outcome` row; give flaky tests their own line in `bkit stats`. M. Medium. **[read]**
-
-**E7. Smaller items.** 12 verbs have no caller and 5 pairs overlap. Eleven command files pass 1,300 lines, `branches.ts` at 3,989 (tracked: [#862 — Split large modules by responsibility: review of 20 files](https://github.com/cbartens/bkit/issues/862)). The plan parse and the audits-due lookup are done by prompts (`plans parse --check`, `roadmap audits-due` proposed). Ship decides whether an earlier check can be reused by reading a file (tracked: [#982 — Ship: let the engine decide whether an earlier check can be reused](https://github.com/cbartens/bkit/issues/982)). The round after close where the owner answers questions is done by hand, including a hand `git commit` (tracked: [#1008 — Plan and design: the owner-answers comment loses its link to the run](https://github.com/cbartens/bkit/issues/1008)). **[read]**
-
-### C. Checks over instructions
-
-**C1. The rule map.** One auditor mapped every shipped rule to what enforces it: 112 rules; 63 need judgement and can only be sentences; 35 could be decided from the command, the diff or repo state. Of those 35, 8 are blocked in every project on every host, and 10 have nothing behind them. The 135-row table is in the audit notes and can be posted here on request. The cheapest home for most gaps is the pattern `bkit steps finish` already uses (exit 11, 13, 15): the step's commit is refused, on every host. **[read]** Related: [#764 — Map each of the five harms to the hook or deny rule that blocks it](https://github.com/cbartens/bkit/issues/764).
-
-**C2. "Subagents do not commit" is only a sentence, and two engine checks give the wrong answer when one does.** `bkit tests changed` defaults `--base` to `HEAD` (`tests-changed.ts:203`), "because agent steps never commit". A subagent that commits (its prompt's bullet opens "Commit early and often") gets an empty changed set, so lint and typecheck never run and it reports them clean. After a gaps fix, `bkit-build.md:906` runs `scan-diff --base=HEAD~1 --code`; if the subagent committed the fix itself, the run stops at a Decision Pause for a fix that exists. *Change:* `steps finish` and `tests changed` measure from the commit of the last `step-done` row. M. High. **[checked the default, read the routes]**
-
-**C3. The rule says NEVER; on Codex the command runs.** `git reset --hard`, `git clean -fd` and `git push --no-verify` run on Codex with a note (`.bkit/core/.codex/hooks/bkit-guardrails.cjs:10-13`). The rule bans `git reset` in any form and `git stash`; the hook asks only on `--hard` and on `stash drop` / `clear`. The hook's message says the command "is on the PROHIBITED list in every bkit workflow" (`gateguard-engine.js:429`); no such list exists in the workflows, prompts or rules, and decision `claude-sessions-stay-in-accept-edits-with-no-shell-network-ask-row` rests on it. *Change:* on Codex deliver the ask tier as deny-once, as Antigravity already does; make the rule and the check say the same thing; point the message at `.agents/rules.md` § Git, CI & Merges. S to M. Medium. **[checked the message, read Codex behaviour from source]**
-
-**C4. "ALWAYS ask before a push" has no check on any host.** The ask tier in `guardrails-tiers.js` has cases for `reset`, `clean`, `checkout`, `restore`, `stash`, `rebase` and `filter-branch`, and none for `push`. Workflow pushes use `bkit branches push`, so a plain `git push` row would not affect them. Before adding it, change the hook hints that tell an agent to run a raw push (`.bkit/templates/.husky/pre-push:207`). S. Medium. **[checked]**
-
-**C5. Checklists the model ticks.** 15 of 17 gate checklists in `bkit-build.md` are read by nothing. In debug, "Source files modified" is a checkbox (`bkit-debug.md:636`) where build proves the same thing with `scan-diff --code`. The plan's owner boxes and its "stops at Gate 1" line are read by nothing. *Change:* replace each box with the engine call that proves it, or delete it. M. Medium. **[read]** Tracked part: [#909 — Build ignores the plan's unticked human-confirmation boxes](https://github.com/cbartens/bkit/issues/909).
-
-**C6. Ledger rows break the documented schema and no shipped check notices.** `docs/knowledge.jsonl:80` carries a `severity` the schema forbids there; `docs/failures.jsonl:5` has `"severity":"medium"` in lower case and falls out of every count; rows are still being written with no `status`. `bkit ledgers query` reports 0 diagnostics. *Change:* `ledgers append` defaults a missing `status` to `OPEN` and rejects an unknown severity. S. Low. **[read]**
-
-**C7. The save checklist that ships to every project names a command that exists only in the bkit repo.** `.bkit/core/.bkit/authoring.md:721` tells the reader to run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`. *Change:* move that bullet and the next to bkit's own Project Rules. S. Low. **[checked the line; not confirmed by an install]**
-
-### A. Agents mean well
-
-Added 2026-12-05, when this goal joined the rules. One read-only auditor per goal audited the repo at `78511122e` with the evidence rules above, and the strongest claims were re-checked by hand. The full text, with evidence, the owner's judgement calls, what was considered and kept, and the items already named in [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077) or [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169), is in [this comment](https://github.com/cbartens/bkit/issues/1012#issuecomment-7435842135) (it does not fit in this description). Every finding below is decided; each line ends with where it went and a link to the decision.
-
-**Lead issue for this goal:** [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169), in v6.3. It carries A1 (its wave 6), A2 (its first task), A3 (its "Not to be built" list) and the items under "From #1077" below that are not to be built ([comment](https://github.com/cbartens/bkit/issues/1012#issuecomment-7448172187)). A4 and A5 have issues of their own.
-
-- **A1.** Gate evidence the engine seals for itself is re-checked for tampering on every read (`tests-base.ts:285-640`), and any mismatch turns a real pass or fail into "unknown". M. High. **[read]** **Decided, taken** in #1169 wave 6, approved as written. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7448213416).
-- **A2.** The security reviewer is told to attack "as an attacker would" (`bkit-build-challenge-2.md:68`) and is never told the agent is trusted, so review rounds keep adding bypass-only guards for #1169 to cut. S. High. **[checked]** the quote. **Decided, taken** as #1169's first task, so that its own build does not file the cuts as security holes. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7448229075).
-- **A3.** #1044 Task 6 plans more work that only stops a deliberate word-ceiling raise. Drop it; keep Task 5 and the honest leftovers. S. Medium. **[read]** **Decided, taken** under #1169 "Not to be built". The body of [#1044 — Word ceiling: the LOW leftovers from the 1028 review](https://github.com/cbartens/bkit/issues/1044) now matches: Task 6 adds one "not a boundary" sentence to `docs/security.md`, options (a) and (b) are gone, and (c), (d) and (e) stay. [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7450116691).
-- **A4.** Text every agent reads describes what a cheat would do instead of what to do (`rules.md:49` "get around pre-edit gates", `:164` "No fake subagents", the shell hook advisory). S. Medium. **[checked]** **Decided, taken:** [#1172 — Word agent instructions as what to do, not how a cheat would act](https://github.com/cbartens/bkit/issues/1172). [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7450212693).
-- **A5.** The shell-edit advisory and the GateGuard checklists fire on writes outside the repo, where no gate applies. S. Medium. **[checked]**, seen live while this audit was written. **Decided, taken:** [#1173 — Skip GateGuard checklists on scratch files in tmp/ and outside the repo](https://github.com/cbartens/bkit/issues/1173). [Decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7450263361).
-- **Agent's word taken with no check:** a report with only its header passes (#1077 review R3; related Q1, Q11, Q13, Q18).
-- **Judgement calls for the owner:** keep the word-ceiling terminal check as an owner sign-off gate and leave #1077 R9's gaps open; soften the wording of `authoring.md:560` but keep the rule.
-- **From #1077 under this goal:** cover the habit forms of review R7 (`pnpm exec`, `npx -y`, `direnv exec .`, `bash -c "$CMD"`) and not the others; keep a cheap check for `export HUSKY=0` (pre-release finding 5); do not tighten the refused-once store (pre-release finding 7). Check later.
-
-### H. One home per fact
-
-**H1. `.bkit/core/.bkit/workflows.md` is a hand-kept second copy of the workflows, and it has drifted.** About 217 KB of its 403 KB retells step routes, and its header obliges every workflow edit to be mirrored there. Drifts found: `:943`, `:950`, `:967` name labels `Plan` and `Build` where the workflows set `bkit:plan` and `bkit:build`; `BRAINSTORM_VERDICT` exists only in this file; `:1065` says a green debug run with no fix ends as CONCERNS (the engine gives PASS, Q2); `:1088` gives one of three conditions for the abort handover; `:1801` still allows the tests agent a stub that the prompt and decision `796-not-loaded-is-red` forbid; `:1252` contradicts the shipped CI file (H3). The file is also marked always-read (T3), so agents get the stale version. *Change:* cut each workflow section to what only it holds (when to run it, the modes, the reasons) and generate any route overview from `step-table.ts`. M. High. **[checked `:943`, `:1065`, `:1252`, `BRAINSTORM_VERDICT`; read the rest]** Related: [#750 — Workflow optimisation](https://github.com/cbartens/bkit/issues/750).
-
-**H2. `.bkit/core/.bkit/prompts.md` restates each prompt in 150 to 400 words, and three statements contradict the prompts.** `:335` allows a stub the prompt forbids; `:452` says `bkit-build-plan-tasks` ticks boxes where the prompt says "you tick no box"; `:478` says subagents never read `.agents/rules.md` where every prompt orders that read. The review-log tables (`prompts.md:489-571`, `workflows.md:1179-1216`) duplicate each other. *Change:* one line per prompt (what it produces, which step calls it). S. Medium. **[read]**
-
-**H3. A live contradiction about CI markers, which needs the owner's call.** `workflows.md:1252` and the comment at `.bkit/templates/.github/workflows/bkit-ci.yml:926` say markers such as `[force build]` do nothing on a manually dispatched run. The same file reads the head commit's message for every event that is not a pull request (`:96-100`), so on a dispatch the markers do take effect. Which of the two is intended is not written down. S once decided. **[checked]**
-
-**H4. `.bkit/stats.md` is a committed report nothing regenerates.** It shows a quarter of the evidence. *Change:* have `bkit workflows close` rewrite it in the commit that appends the `outcome` row, or stop committing it. S. Low. **[checked]**
-
-**H5. Reports are written two or three times and the engine keeps one copy.** Reviewers, the verifier and the diagnoser write a stub, append each finding, hand-write the header, and then write the same content again as JSON, which overwrites the first (`steps.ts:2591`). The copies disagree inside the prompt on how `Failures` is counted. **[read]** Tracked: [#974 — Review prompts ask for the report twice, with rules the engine refuses](https://github.com/cbartens/bkit/issues/974).
-
-**H6. Smaller items.** `rules.md` states three things twice (`:86` and `:108`; `:74-77`; `:126-127`). The build retry rule is stated four times (decision `860-*`). `bkit-ship-update-docs.md` and `bkit-utility-update-documentation.md` do the same job and have drifted. The two skip vocabularies are tracked: [#817 — Map the step-skipped and audit coverage vocabularies to one set](https://github.com/cbartens/bkit/issues/817). The shell guard's rules are tracked: [#1006 — Shell guard: the hook code is the only source of the deny, ask and secret rules](https://github.com/cbartens/bkit/issues/1006). **[read]**
-
-### N. Nothing is fixed
-
-**N1. What bkit cannot measure today.** To revisit a past choice it needs, and does not record: tokens for any run since the last harvest (2026-11-03), or on a machine where the harvest does not run; why a run failed; how long the owner was kept waiting per run; which step first caught a bug and whether it had merged; whether a failed gate was a real bug or a flaky test (54 of 152 `test-run` rows exit 1; 123 failure entries are flaky tests; nothing links them); whether an engine call failed (12,116 `engine-call` rows carry no exit code); anything about a project other than bkit; any host other than Claude Code.
-
-**N2. Choices worth reopening, with the evidence there is.**
-
-- **The ask defaults** (U1). The data shows one answer for two of the three question kinds.
-- **The design phase shape.** Three brainstorms, a spike and two reviews: the spike is "conditional" and ran in 12 of 12 runs; the reviews returned CONCERNS in 22 of 24 design reviews and 89 of 96 plan reviews, so the verdict carries no signal. No data shows what each step adds.
-- **`ship-regression-guard`.** Passed 24 of 24 times; it has never caught anything.
-- **The deferred sweep.** The most common ship failure, and it passes on its own word (Q13). Tracked: [#840 — Ship deferred sweep: keep, slim, or drop after build verify?](https://github.com/cbartens/bkit/issues/840).
-- **The 160,000-token limit** (T2). A recorded decision that every plan run breaks.
-- **The advisory completeness audit** (E2). A check that flags 97% of builds teaches everyone to ignore it.
-- **The fix-loop strategy labels.** Tracked: [#907 — Fix loops: drop the STANDARD / PIVOT / FINAL strategy labels](https://github.com/cbartens/bkit/issues/907).
-
-## What already serves the goals
-
-- **Test-first is proved, not asked for.** `bkit tests red` reads the test runner's report per planned test and refuses a test that passes before its code exists.
-- **A code agent cannot quietly rewrite a planned test.** Each planned test case is locked by a hash of its own lines; `steps finish` refused 49 real attempts.
-- **A reviewer cannot report "pass" and list problems.** The engine counts the findings and refuses the result (`steps.ts:1905`).
-- **Two reviewers' findings are merged and turned into plan tasks by `bkit challenge merge`,** with no model turn spent reconciling them.
-- **Whether tests pass is the exit code of `bkit tests run`,** never the model's reading of a log. Summaries and their verdicts are written by the engine from the status rows.
-- **A force push is refused on the parsed command on all five hosts.**
-- **The ledgers hold.** 0 malformed lines in 2,825 rows, and `ledgers append` rejects a deferral whose reason is not on the closed list.
-- **The review step finds real problems before merge:** 309 findings in 35 builds, 1 CRITICAL and 35 HIGH.
-
-## Corrections made to auditor claims
-
-- One auditor reported the `.deferred-blocked` marker file as read by nothing. It is read: `bkit workflows fail` sets `handoverNeeded` when the marker exists (`workflows.ts:444-446`). Dropped.
-- The knowledge query size was reported as 3,803 lines; a re-run gives 3,339 lines and 279,263 bytes. The re-run figure is used.
-
-## Not checked
-
-- No workflow, hook, host or test was run. Codex and Antigravity behaviour is from source and decision rows.
-- Token counts from real run transcripts. Word and byte counts are of the files; how literally each model follows the docs index is not measured.
-- The mirrors under `.claude/`, `.cursor/`, `.opencode/`, `.codex/`, and the Linear and Jira sections of the workflows.
-- Whether the fixes of 2026-11-13 to 2026-11-17 for the tests lock and the planned-test lock work: no run has happened since.
-- Whether the completeness audit's expectation table is correct (E2).
-- Any project other than bkit itself.
-- Sections A and B: no hook, host or test was run. Host feature claims in B are marked [inferred] where the host docs were not fetched.
-
-## Next step
-
-The owner picks which findings to take. Each one taken becomes its own issue; the tracked ones above already have theirs.
-
-
-**Findings and follow-up work**
-
-[#1013](https://github.com/cbartens/bkit/issues/1013) · [#1014](https://github.com/cbartens/bkit/issues/1014) · [#1015](https://github.com/cbartens/bkit/issues/1015) · [#1016](https://github.com/cbartens/bkit/issues/1016) · [#1017](https://github.com/cbartens/bkit/issues/1017) · [#1018](https://github.com/cbartens/bkit/issues/1018) · [#1019](https://github.com/cbartens/bkit/issues/1019) · [#1020](https://github.com/cbartens/bkit/issues/1020) · [#1021](https://github.com/cbartens/bkit/issues/1021) · [#1022](https://github.com/cbartens/bkit/issues/1022) · [#1023](https://github.com/cbartens/bkit/issues/1023) · [#1024](https://github.com/cbartens/bkit/issues/1024) · [#1025](https://github.com/cbartens/bkit/issues/1025) · [#1028](https://github.com/cbartens/bkit/issues/1028) · [#1040](https://github.com/cbartens/bkit/issues/1040) · [#1066](https://github.com/cbartens/bkit/issues/1066) · [#1067](https://github.com/cbartens/bkit/issues/1067) · [#1078](https://github.com/cbartens/bkit/issues/1078) · [#1169](https://github.com/cbartens/bkit/issues/1169) · [#1170](https://github.com/cbartens/bkit/issues/1170) · [#1171](https://github.com/cbartens/bkit/issues/1171) · [#1172](https://github.com/cbartens/bkit/issues/1172) · [#1173](https://github.com/cbartens/bkit/issues/1173) · [#1174](https://github.com/cbartens/bkit/issues/1174) · [#1175](https://github.com/cbartens/bkit/issues/1175)
-
-Body updated after the owner's review of the audit. No code changed.
-
-- **Order of work** now follows the owner's priority: first move work from workflow prose into the engine, then turn rule sentences into checks, then harden the quality gates. The findings themselves are unchanged.
-- **Token claim corrected.** The body said nothing measures tokens. The harvest (`pnpm harvest`, `scripts/harvest/bkit-harvest.mjs`) does, per chat and per workflow run, for every repo on the maintainer's machine. The real gap is that it last ran on 2026-11-03. T1 now points at [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952) instead of proposing a second token count in the engine.
-- **Switching the ask points off (U1)** is now ordered after [#904 — Question advisor: a fresh top-tier agent behind every owner question](https://github.com/cbartens/bkit/issues/904).
-
-No sub-issue is filed yet.
-
-Checked #904, #952 and the harvest script; now correcting the token claim and re-sorting the order of work in #1012 to match your priority.
-
-#1012 is updated; verifying the posted text against my local copy, then I'll answer your points.
-
-Yes, your order makes sense, and for a concrete reason: most of the hardening gates belong inside `bkit steps finish` (the command that commits a step). If the routing moves into the engine first, each gate gets added once, in code, instead of once in workflow prose and again after the move.
-
-I've updated [#1012 — Project Goals audit: where bkit falls short, and what to change](https://github.com/cbartens/bkit/issues/1012) to that order and corrected the token claim. Nothing else was filed.
-
-## Your points
-
-- **Tokens: you're right, I overstated it.** The harvest (`pnpm harvest`) counts tokens per chat and per workflow run for every repo in `harvest/consumers.md`. The real gap is that it last ran on 3 November, so no run since then has a token figure. Claude Code deletes chat files after 30 days, so it needs to run again before early December or those runs are lost. T1 now points at #952 instead of proposing a second token count in the engine.
-- **Asking: agreed, #904 first.** One part of that finding does not depend on it: asking once per run instead of once per task group. That is plain engine work and fits the first wave.
-- **One sub-issue or two for the test hardening: two.**
-  - **Weakened tests:** a fix going green by skipping, deleting or silencing a test is one engine change in `bkit steps finish` (Q3 to Q7).
-  - **Debug PASS with nothing reproduced:** this is different code (`summary.ts` and the `[repro]` default). I'd add it to [#980 — Debug: a reproduced bug that tests do not catch ends as PASS](https://github.com/cbartens/bkit/issues/980), since both ask when a debug run may say PASS.
-  - Both stay parked until the test-running clean-up below is done.
-- **`workflows.md` needs updating: half agree.** Bringing all 403 KB in line by hand now would be redone as each route moves. I'd fix the six statements that are plainly wrong today in one small change, then let each move replace its retelling with a pointer to the engine command.
-
-## One thing to settle
-
-"Checks over instructions" and "hardening" overlap: blocking a skipped test is both. The line I drew:
-
-- **Second wave:** checks for rules about how agents work (commits, git commands, ledger rows).
-- **Third wave:** checks on the quality of the code and tests.
-
-Say if you want it drawn differently.
-
-## Proposed sub-issues
-
-<!-- prettier-ignore -->
-| Wave | New issue | Findings |
-| --- | --- | --- |
-| 1 | Tests inside workflows: the engine reads the verdict and routes the round, in build and debug | Q11, U8, E1 |
-| 1 | The engine fills in what agents copy, count, hand-write or tick | E3, E5, C5 |
-| 1 | 29 of 30 builds are flagged for skipped engine calls: move the calls or fix the table | E2 |
-| 1 | Three places where a prompt and the engine disagree and the run dies | U4 to U7 |
-| 1 | Rare-path sections and fallback prose printed by the engine on demand | T5, T6 |
-| 2 | A subagent that commits makes two engine checks give the wrong answer | C2 |
-| 2 | Git rules and the shell guard disagree (Codex, plain push, reset, stash) | C3, C4 |
-| 2 | Ledger rows that break the schema; a shipped checklist naming a bkit-only command | C6, C7 |
-| 2 | Hand rule bullets to prompts by job, shorten the ones a check enforces | T7, T10, Q17 |
-| 3, parked | A fix cannot go green by weakening a test | Q3 to Q7 |
-| 3, parked | Debug PASS with nothing reproduced (added to #980) | Q2 |
-| Any time | `workflows.md` and `prompts.md`: fix the statements wrong today | H1, H2 |
-| Any time | Two rows out of the docs index | T3 |
-| Any time | Filter the knowledge ledger query | T4 |
-
-- **Already tracked, no new issue:** the route moves in #1000, #1001, #1003, #1004 and #1005, and the planned-test lock in #1002.
-- **Comments on existing issues:** I'd add a short note to #904 (ask defaults), #952 (tokens and failure cause) and #984 (`/bkit-auto`) instead of filing new ones.
-- **Filed with the rest:** the three "any time" rows, unless you say otherwise.
-- **Left in #1012 for now:** the remaining hardening findings (Q1, Q8 to Q18), until the first wave lands.
-
-Thirteen sub-issues are filed under this issue, for the first two waves of the order of work, the parked test hardening, and the three small independent ones. Every other finding stays here until picked.
-
-**First wave: move work from workflow prose into the engine**
-
-- [#1013 — Tests in workflows: engine reads the verdict and routes the round](https://github.com/cbartens/bkit/issues/1013) (Q11, U8, the debug part of E1)
-- [#1014 — Engine fills in what agents copy, count, hand-write or tick](https://github.com/cbartens/bkit/issues/1014) (E3, E5, C5)
-- [#1015 — Completeness audit flags 29 of 30 builds and nothing follows](https://github.com/cbartens/bkit/issues/1015) (E2)
-- [#1016 — Three prompt and engine mismatches that end a run](https://github.com/cbartens/bkit/issues/1016) (U4, U5, U6, and the "lock held" part of U7)
-- [#1017 — Workflows: engine prints rare-path sections and fallback calls](https://github.com/cbartens/bkit/issues/1017) (T5, T6)
-
-**Second wave: turn rule sentences into checks**
-
-- [#1018 — A subagent that commits makes two engine checks answer wrongly](https://github.com/cbartens/bkit/issues/1018) (C2)
-- [#1019 — Git rules and the shell guard disagree: Codex, push, reset, stash](https://github.com/cbartens/bkit/issues/1019) (C3, C4)
-- [#1020 — Two small check gaps: ledger row schema, a bkit-only command](https://github.com/cbartens/bkit/issues/1020) (C6, C7)
-- [#1021 — Prompts: hand out rule bullets by job, shorten the checked ones](https://github.com/cbartens/bkit/issues/1021) (T7, T10, Q17)
-
-**Third wave, parked until test running is settled**
-
-- [#1025 — Build and debug: a fix cannot go green by weakening a test](https://github.com/cbartens/bkit/issues/1025) (Q3 to Q7). Blocked by #1013, #1000 and #1002.
-- Q2 is added as a comment on [#980 — Debug: a reproduced bug that tests do not catch ends as PASS](https://github.com/cbartens/bkit/issues/980).
-
-**Small and independent of the order**
-
-- [#1022 — workflows.md and prompts.md: fix statements that are wrong today](https://github.com/cbartens/bkit/issues/1022) (H1, H2)
-- [#1023 — Docs index: stop marking workflows.md and prompts.md always-read](https://github.com/cbartens/bkit/issues/1023) (T3)
-- [#1024 — Ledger query: filter the knowledge ledger, do not print it all](https://github.com/cbartens/bkit/issues/1024) (T4)
-
-**Findings handed to an existing issue, as a comment there**
-
-- U1 (the ask defaults) on [#904 — Question advisor: a fresh top-tier agent behind every owner question](https://github.com/cbartens/bkit/issues/904)
-- T1 and U2 (tokens, and why a run failed) on [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952)
-- E4 (`/bkit-auto`) on [#984 — Auto: a bare bkit-auto picks its phase by the agent reading labels](https://github.com/cbartens/bkit/issues/984)
-
-**Still only in this issue:** Q1, Q8 to Q10, Q12 to Q16, Q18, U3, the wider `recover:` proposal of U7, U9 to U11, T2, T8, T9, T11, E6, E7, H3 to H6, N1, N2.
-
-**Board priority.** It follows the ranking rules: a defect is High, an enhancement is Low. So the board does not show the wave order; the order of work in this issue does.
-
-**The open work is now split across two releases: v6.3 keeps waves 1 and 2, and a new milestone [v6.4](https://github.com/cbartens/bkit/milestone/20) holds wave 3 and the new features.** The owner approved the split on 2026-11-17. Only milestones changed: no label, priority, parent or issue body was touched.
-
-**Why the cut is here.** This issue's order of work says a gate added to a step that is about to move has to be added twice. The split applies the same reasoning to local mode and to a new host: both rewrite steps that wave 1 moves into the engine, so they wait until wave 1 has landed.
-
-**Moved from v6.3 to v6.4 (16)**
-
-<!-- prettier-ignore -->
-| Group | Issues |
-| --- | --- |
-| Wave 3, quality gates | [#1025 — Build and debug: a fix cannot go green by weakening a test](https://github.com/cbartens/bkit/issues/1025), [#927 — Build and debug: prove a passing planned test red on older code](https://github.com/cbartens/bkit/issues/927), [#980 — Debug: a reproduced bug that tests do not catch ends as PASS](https://github.com/cbartens/bkit/issues/980), [#979 — Debug: fix attempts never reset when a later run starts](https://github.com/cbartens/bkit/issues/979) |
-| Local mode | [#924 — Let every workflow land on local dev without pushing](https://github.com/cbartens/bkit/issues/924), [#936 — Publish mode and local start base](https://github.com/cbartens/bkit/issues/936), [#937 — Local landing target with design / plan local close](https://github.com/cbartens/bkit/issues/937), [#938 — Ship and debug in local mode](https://github.com/cbartens/bkit/issues/938), [#939 — Batch push support](https://github.com/cbartens/bkit/issues/939), [#849 — Keep local dev synchronized after workflow close](https://github.com/cbartens/bkit/issues/849), [#981 — Design: a stop between close and land loses the finished run](https://github.com/cbartens/bkit/issues/981) |
-| New features | [#904 — Question advisor: a fresh top-tier agent behind every owner question](https://github.com/cbartens/bkit/issues/904), [#254 — Add pi.dev support](https://github.com/cbartens/bkit/issues/254), [#546 — Knowledge store ledger upgrade: bkit brain](https://github.com/cbartens/bkit/issues/546) |
-| Cloud | [#983 — Cloud: manual dispatch misreads the issue, early failures are silent](https://github.com/cbartens/bkit/issues/983), [#1010 — Cloud route: run it once per agent, or record that it ships unproven](https://github.com/cbartens/bkit/issues/1010) |
-
-**Pulled from Future Releases into v6.3 (4).** Each touches the same code as wave 1, or measures it.
-
-- [#907 — Fix loops: drop the STANDARD / PIVOT / FINAL strategy labels](https://github.com/cbartens/bkit/issues/907)
-- [#909 — Build ignores the plan's unticked human-confirmation boxes](https://github.com/cbartens/bkit/issues/909)
-- [#910 — Bookkeeping: the engine keeps what the orchestrator remembers](https://github.com/cbartens/bkit/issues/910)
-- [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952)
-
-**Open issues per milestone after the move:** v6.3 has 49, v6.4 has 16, Future Releases has 107.
-
-**Placed by title and label only.** The bodies of the local-mode, feature and cloud issues were not read for this split, so a placement there may need correcting once each is opened.
-
-**Still waiting on the owner.** The pick between the two options in [#1002 — Build: one planned-test lock instead of four mechanisms](https://github.com/cbartens/bkit/issues/1002) blocks the fix-loop design in v6.3 and all of wave 3 in v6.4.
-
-**Finding H3 has its owner's call (2026-11-17): CI markers work on a manually started CI run too.** The code's behaviour is the intended one, and the docs are wrong.
-
-- **What changes:** the statement at `.bkit/core/.bkit/workflows.md:1252` and the comment at `.bkit/templates/.github/workflows/bkit-ci.yml:926`, which both say markers do nothing on a manual run, get reworded. `[verbose ci]` is made to work on a manual run as well; today it is the one marker that does not.
-- **Accepted cost:** a marker in the head commit keeps acting on every manual run until a new commit lands.
-- **Not taken:** making markers do nothing on a manual run.
-
-Recorded in `docs/decisions.jsonl` under the key `1012-ci-markers-act-on-manual-dispatch`. The row is on local `dev` and not pushed yet. Nothing was reworded or changed in the CI file, and no issue holds that work.
-
-Two other decisions made the same day touch this audit's order of work:
-
-- The planned-test lock: see the comment on [#1002 — Build: one planned-test lock instead of four mechanisms](https://github.com/cbartens/bkit/issues/1002).
-- The question advisor: see the comment on [#904 — Question advisor: a fresh top-tier agent behind every owner question](https://github.com/cbartens/bkit/issues/904).
-
-**v6.3 baseline: the size of what agents read, measured before any v6.3 work.** Milestone v6.3 has to leave these two word counts lower than they are here. Engine lines may grow only where they replace that text.
-
-Measured on `dev` at `aff1fadff` (2026-11-17), with `.bkit/core/` clean:
-
-<!-- prettier-ignore -->
-| What | Command | Baseline |
-| --- | --- | --- |
-| Workflow words | `cat .bkit/core/workflows/*.md \| wc -w` | 58,307 |
-| Prompt words | `cat .bkit/core/prompts/*.md \| wc -w` | 86,494 |
-| Engine lines, tests left out | `git ls-files '.bkit/core/engine/**/*.ts' \| grep -v '\.test\.ts$' \| xargs cat \| wc -l` | 74,675 |
-
-The same three numbers get posted here at the end of each wave, next to this baseline. If a wave leaves the workflow or prompt count no lower than it started, that comment says so and names the issues that added the words.
-
-Nothing was changed for this comment: no file, label or milestone.
-
-Owner answers for the v6.3 run, given 2026-11-17. Each answer covers this run only and exactly what was asked. The detail for one issue is in a comment on that issue.
-
-**Scope**
-
-- Every issue in v6.3 stays, with two exceptions that move to v6.4: [#907 — Fix loops: drop the STANDARD / PIVOT / FINAL strategy labels](https://github.com/cbartens/bkit/issues/907) and [#905 — Model-independent orchestrators](https://github.com/cbartens/bkit/issues/905).
-- A new feature the owner asked for may add lines. The shrink target applies to the existing core text, not to those features.
-- An issue that needs a design run gets one in v6.3. It is not moved to v6.4 for that reason alone.
-
-**CI edit, approved by name**
-
-- Decision `1012-ci-markers-act-on-manual-dispatch`: `.bkit/templates/.github/workflows/bkit-ci.yml` (the comment at line 926, and `[verbose ci]` reads the head commit on a manual run), `.github/workflows/bkit-ci.yml` kept identical, and the statement at `.bkit/core/.bkit/workflows.md:1252`. Nothing else in either CI file changes.
-
-**Migrations, approved by name**
-
-Each one refreshes an untouched bkit file, keeps and warns about a file the consumer edited, has a test on the old shape and a row in `docs/migrations.md`.
-
-- [#985 — Install: settings merge cannot take back a permission bkit shipped](https://github.com/cbartens/bkit/issues/985)
-- [#1006 — Shell guard: the hook code is the only source of the deny, ask and secret rules](https://github.com/cbartens/bkit/issues/1006)
-- [#993 — Pre-push hook: six review findings from the 922 and 923 builds](https://github.com/cbartens/bkit/issues/993)
-- [#1019 — Git rules and the shell guard disagree: Codex, push, reset, stash](https://github.com/cbartens/bkit/issues/1019)
-- [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952)
-
-**Changes a consumer can notice, approved by name**
-
-Each goes into the 6.3.0 release notes.
-
-- [#993](https://github.com/cbartens/bkit/issues/993) (title above): a push can be blocked by a second open PR's conflicting base.
-- [#1019](https://github.com/cbartens/bkit/issues/1019) (title above): a plain `git push` outside a workflow asks on every host; Codex is stopped on `git reset` and `git clean`.
-- [#811 — Publish a dev-refused ship FAILED flush through a ship-close PR](https://github.com/cbartens/bkit/issues/811): `handover --flush` exits 10 only when both the `dev` push and the PR path fail.
-- [#1013 — Tests in workflows: engine reads the verdict and routes the round](https://github.com/cbartens/bkit/issues/1013): `bkit steps finish --verdict` is removed for build test steps.
-- [#902 — Show every choice made without asking in each workflow's summary](https://github.com/cbartens/bkit/issues/902) and [#894 — Show the progress line at step start and at task group boundaries](https://github.com/cbartens/bkit/issues/894): summary headings move into `## Decisions Taken Without You`; the group done line gains the word `done`.
-- [#948 — Show step progress and open questions as tracker labels](https://github.com/cbartens/bkit/issues/948): `progress:NN%` and `bkit:question` labels appear on consumer issues.
-- [#984 — Auto: a bare bkit-auto picks its phase by the agent reading labels](https://github.com/cbartens/bkit/issues/984): an old issue carrying both a workflow label and a `next:*` label may route to a different phase.
-- [#1024 — Ledger query: filter the knowledge ledger, do not print it all](https://github.com/cbartens/bkit/issues/1024): a plain `bkit ledgers query` prints one line per row.
-
-**Run rules**
-
-- Finished builds land on local `dev` without a per-issue approval.
-- `dev` is pushed at each wave end without asking, once the pre-push hook passes. One plain push, never forced, never `--no-verify`.
-- Work found along the way gets an issue. Where it is small and already decided it is also fixed in this run; the rest goes to milestone Future Releases. Every one is listed in the wave report.
-- Workflow sessions run in the `auto` permission mode, and the machine is kept from idle sleep while they work.
-- Asked every time, whatever was answered above: anything touching `main` or a release, anything needing a credential, the size-gate override, and removing a worktree or branch by force.
-- Nothing lands on `dev` until release 6.2.0 is on `main`. Until then only builds held in `.worktrees/` run.
-
-Answered by the owner (2026-11-18): "yes", accept the `picomatch` advisory until 2026-12-18.
-
-- **What happened:** the pre-push hook's dependency audit refused the push of `dev`. It found `GHSA-fc5q-39xc-vjpf` (high, ReDoS in `picomatch` `<= 4.0.7`, no fixed version). GitHub widened the advisory on 2026-11-17, after the last green CI run on `dev`.
-- **Exposure:** `picomatch` is in the lockfile only through dev tools (`slop-scan`, `vite`, `vitest`, `lint-staged`). The package's one runtime dependency is `cross-spawn`. The glob patterns those tools read come from this repo's own config.
-- **What changed:** `scripts/ci/bkit-accepted-advisories.json` holds one row for the advisory, with the reason and the expiry `2026-12-18` (the longest a high advisory may run). The audit goes red again on 2026-12-19 unless a fixed `picomatch` is in the lockfile and the row is removed.
-
-Decision row: `1012-picomatch-advisory-accepted-until-2026-12-18` in `docs/decisions.jsonl`.
-
-**Owner answer, 2026-11-18: `dev` is not pushed after each landing.**
-
-The orchestrator asked for a standing approval to push `dev` after every landing. The owner's answer: "there is no need to push each time just tell subagent to cut worktree from local dev".
-
-What this means for the run:
-
-- Pushes stay as they were: at a wave end, or when the owner says yes to one push.
-- Build runs already start from local `dev`. `bkit worktrees setup` bases a build branch on local `dev` while it is a fast-forward of `origin/dev` (`worktreeBase` in `.bkit/core/engine/commands/workflow/worktrees.ts`).
-- Design and plan runs do not. The engine bases them on `origin/dev`, because their close lands docs and ledgers only, and no flag changes that (`.bkit/core/.bkit/workflows.md`, "Worktree isolation"). A session cannot be told otherwise: a design or plan branch that carries unpushed `dev` work is refused at Step 2 with exit 7. Giving them a local start base is the subject of "Publish mode and local start base" (https://github.com/cbartens/bkit/issues/936), in milestone v6.4.
-
-Recorded as decision `1012-v63-run-no-push-after-each-landing`. It covers this run only.
-
-**Owner answer, 2026-11-18: `dev` may be pushed without asking, in batches, only when needed.**
-
-The owner's words: "you are ok to push but try not to do it after every land given it wastes ci minutes every time, you should batch a few landings together and only push when you must".
-
-How the orchestrator applies it. It pushes `dev` when one of these is true:
-
-- a design or plan run is about to start and needs landed work (those runs start from `origin/dev`);
-- a landed fix has to be on `origin/dev` before it can be checked, or before landed worktrees can be removed;
-- a wave ends;
-- the unpushed batch has grown to about five landings.
-
-Each push still needs the pre-push hook to pass and a head commit without a skip marker, and the orchestrator checks the CI run afterwards. The approval covers `dev` only. It does not cover `main`, a release, a forced push or `--no-verify`.
-
-Recorded as decision `1012-v63-run-push-dev-batched-only-when-needed`. It adds to `1012-v63-run-no-push-after-each-landing` and covers this run only.
-
-## Scope of v6.3 cut on 2026-11-19 (owner's answers)
-
-Asked how long v6.3 still needs and what could wait, the owner decided four points. Decision row: `docs/decisions.jsonl` key `1012-v63-scope-cut-low-leftovers-and-new-features-move-to-v64`.
-
-**1. Moved to v6.4: 12 issues that make no run fail.**
-
-<!-- prettier-ignore -->
-| Group | Issue |
-| --- | --- |
-| Low leftovers from reviews | "Pre-push hook: six review findings from the 922 and 923 builds" (https://github.com/cbartens/bkit/issues/993) |
-|  | "Word ceiling: the LOW leftovers from the 1028 review" (https://github.com/cbartens/bkit/issues/1044) |
-|  | "Build challenge: one LOW finding gets a second deferral row when its line number moves" (https://github.com/cbartens/bkit/issues/1047) |
-|  | "Step base: the LOW leftovers from the 1018 review" (https://github.com/cbartens/bkit/issues/1049) |
-|  | "Owner Answers post: five low findings from the review of 1008" (https://github.com/cbartens/bkit/issues/1059) |
-|  | "Recorded file hashes: three low findings from the review of 1053" (https://github.com/cbartens/bkit/issues/1060) |
-| New features, not fixes | "Show the progress line at step start and at task group boundaries" (https://github.com/cbartens/bkit/issues/894) |
-|  | "Sweep changed jsonl ledgers into every commit, not just workflow ones" (https://github.com/cbartens/bkit/issues/933) |
-|  | "Show step progress and open questions as tracker labels" (https://github.com/cbartens/bkit/issues/948) |
-|  | "Stats: split build time into work, tests, lock waits and owner waits" (https://github.com/cbartens/bkit/issues/952) |
-|  | "Cursor and Codex cloud setups warn when the pasted host list is stale" (https://github.com/cbartens/bkit/issues/1033) |
-|  | "Shipped docs: last references to bkit-repo-only commands and test files" (https://github.com/cbartens/bkit/issues/1040) |
-
-**2. New leftovers.** A low-priority leftover that a build review finds is filed under v6.4 from now on. Only what stops a run is filed under v6.3.
-
-**3. The four bugs labelled for the debug workflow.** That workflow is not used in this run until "Ship and debug in local mode" (https://github.com/cbartens/bkit/issues/938) lands, which is in v6.4. Each bug was checked for a written-down cause:
-
-<!-- prettier-ignore -->
-| Issue | Result |
-| --- | --- |
-| "Build cannot start when the planning branch outlived the plan close" (https://github.com/cbartens/bkit/issues/994) | Cause and the owner's decision are on the issue. Stays in v6.3, built with `/bkit-build` after the build of issue 1050 lands. |
-| "Three prompt and engine mismatches that end a run" (https://github.com/cbartens/bkit/issues/1016) | Each item names the lines that disagree. Stays in v6.3, built with `/bkit-build` after the build of issue 958 lands. |
-| "Completeness audit flags 29 of 30 builds and nothing follows" (https://github.com/cbartens/bkit/issues/1015) | Needs a diagnosis first. Moved to v6.4. |
-| "Plan runs without its design when local dev is behind origin/dev" (https://github.com/cbartens/bkit/issues/1009) | Owner: "Let every workflow land on local dev without pushing" (https://github.com/cbartens/bkit/issues/924) should fix it. Moved to v6.4, blocked by issues 936 and 849. |
-
-**4. Not decided yet.** Three Low issues that need a design run first (1014, 1017, 1021): the owner asked for an explanation before deciding.
-
-v6.3 now has 48 open issues, 46 without the two standing trackers.
-
-This changes the order of work in the comment of 2026-11-17 only by taking the moved issues out of it.
-
-## The three design issues are decided (owner, 2026-11-19)
-
-Point 4 of the scope comment of 2026-11-19 was left open. The owner has now answered it. Decision row: `docs/decisions.jsonl` key `1012-v63-scope-1014-narrowed-1017-to-future-1021-split`.
-
-<!-- prettier-ignore -->
-| Issue | Owner's answer | What changed |
-| --- | --- | --- |
-| "Engine fills in what agents copy, count, hand-write or tick" (https://github.com/cbartens/bkit/issues/1014) | "ok" to keeping a narrowed version in v6.3 | Stays in v6.3 with one job: delete the gate tick boxes that no command reads. Last in the v6.3 wave, with `/bkit-build`. The rest is the new issue "Engine writes the fix strategy and checks that code steps changed code" (https://github.com/cbartens/bkit/issues/1067) in v6.4. |
-| "Workflows: engine prints rare-path sections and fallback calls" (https://github.com/cbartens/bkit/issues/1017) | "move to future enhancements, not sure we will ever do this" | Milestone Future Releases. Nothing built. |
-| "Prompts: hand out rule bullets by job, shorten the checked ones" (https://github.com/cbartens/bkit/issues/1021) | "ok split" | The small piece is the new issue "Code-writing prompts carry Verify symbols first and Dead code" (https://github.com/cbartens/bkit/issues/1066) in v6.3, built after the build of issue 958 lands. The issue itself moves to v6.4 as a review of which prompt needs which rule, done through the `- carry:` lines in `.bkit/instructions.md` and one sync. |
-
-Two points still need the owner:
-
-- Issue 1014: may the 19 shared `workflow-gate-*` wording blocks be retired when the tick boxes that use them are deleted?
-- Issue 1066: it adds about 214 words of prompt text, so the word-ceiling gate needs an approved `pnpm bkit:text:ceiling raise` when it lands.
-
-v6.3 now has 46 open issues, 44 without the two standing trackers.
-
-## What v6.3 changes to streamline the workflows (bugs aside)
-
-Only one of these has landed so far; one is in its last task group; the rest are queued behind it.
-
-**1. The engine decides, the agent stops deciding.** Today the orchestrating agent reads a result and works out where to go next. These move that choice into one engine command each:
-- [Build: one engine command decides each fix-loop round](https://github.com/cbartens/bkit/issues/1000)
-- [Build: the engine routes the Decision Pause answer](https://github.com/cbartens/bkit/issues/1001)
-- [Tests in workflows: engine reads the verdict and routes the round](https://github.com/cbartens/bkit/issues/1013)
-- [Ship: the merge gate prints the next step](https://github.com/cbartens/bkit/issues/1003)
-- [Workflows: close and pull-request steps print their route](https://github.com/cbartens/bkit/issues/1005)
-- [Ship: let the engine decide whether an earlier check can be reused](https://github.com/cbartens/bkit/issues/982)
-- [Auto: a bare bkit-auto picks its phase by the agent reading labels](https://github.com/cbartens/bkit/issues/984)
-
-**2. One mechanism where there are several.**
-- [Workflows: one start command for Step 1 of every workflow](https://github.com/cbartens/bkit/issues/1004)
-- [Build: one planned-test lock instead of four mechanisms](https://github.com/cbartens/bkit/issues/1002)
-- [Shell guard: the hook code is the only source of the deny, ask and secret rules](https://github.com/cbartens/bkit/issues/1006)
-
-**3. The engine keeps the books.**
-- [Agents and the orchestrator write their own .md files; the engine checks and counts](https://github.com/cbartens/bkit/issues/958) — in flight, last task group.
-- [Bookkeeping: the engine keeps what the orchestrator remembers](https://github.com/cbartens/bkit/issues/910)
-- [Ledger rows: the engine stamps who wrote them, not each prompt](https://github.com/cbartens/bkit/issues/995)
-- [Engine fills in what agents copy, count, hand-write or tick](https://github.com/cbartens/bkit/issues/1014) — narrowed to deleting 245 tick boxes that nothing reads (about 2,763 words).
-
-**4. Less text in front of agents.**
-- [Gate fails when workflow and prompt text grows past its record](https://github.com/cbartens/bkit/issues/1028) — landed.
-- [Docs index: stop marking workflows.md and prompts.md always-read](https://github.com/cbartens/bkit/issues/1023)
-- [Ledger query: filter the knowledge ledger, do not print it all](https://github.com/cbartens/bkit/issues/1024)
-
-**5. You see more, and get asked at the right moments.**
-- [Show every choice made without asking in each workflow's summary](https://github.com/cbartens/bkit/issues/902)
-- [Build ignores the plan's unticked human-confirmation boxes](https://github.com/cbartens/bkit/issues/909)
-- [Owner Stop writes the full handover in debug, build and ship](https://github.com/cbartens/bkit/issues/913)
-- [Print a show-this instruction with every progress line](https://github.com/cbartens/bkit/issues/945)
-- [After compaction, agents skip re-reading the rules file](https://github.com/cbartens/bkit/issues/947)
-
-**6. Smaller items.** [[verbose ci] in the head commit makes a manual CI run verbose](https://github.com/cbartens/bkit/issues/1032), and the new [Code-writing prompts carry Verify symbols first and Dead code](https://github.com/cbartens/bkit/issues/1066).
-
-## Owner answer: a light lane for small one-fix issues in the v6.3 run (2026-11-19)
-
-**Question put to the owner by the v6.3 orchestrator:** "Use a light lane (writer, reviewer, affected tests, no /bkit-build) for the small one-fix issues?"
-
-**Answer:** "Yes, light lane".
-
-**What it covers**
-
-- A small issue with one right fix may land without `/bkit-build`: one helper writes the failing test and then the fix, a second helper reviews the diff, the orchestrator runs the affected test files, reads the diff and commits on local `dev`. The full suite still runs at the next push and in CI.
-- Only issues of board size XS or S that touch no install, hook, permission or security surface and change nothing that workflow steps pass to each other. Candidates named to the owner: 1037, 1066, 1023, 1032, 1054, 1043, 1051, 1065; each body is checked against the rule first.
-- A reviewer finding above LOW is fixed before the commit, or the issue goes back to `/bkit-build`.
-- This run only. Everything else stays on `/bkit-build`.
-
-**Why:** most remaining small issues touch the same files as the chain of larger builds, so they cannot run beside it. As a full build each costs 2 to 4.5 hours in a serial queue; in the light lane about 45 minutes.
-
-**Recorded as** decision row `1012-v63-run-light-lane-for-small-one-fix-issues` in `docs/decisions.jsonl`.
-
-2026-11-24 · Tracker organisation
-
-The description indexes 18 original findings and follow-ups. Each carries a reference back to this record and its own delivery parent and milestone. Its original state and discussion are preserved.
-
-Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
-
-<!-- tracker-organisation-1080-20261124 -->
-
-**2026-12-04 · Where this audit stands after v6.3**
-
-**Short answer:** nothing from this audit is still open in v6.3. Waves 2 and the small independent items landed. Most of wave 1 (the engine takes routing decisions away from the agent) moved out of v6.3 to v6.4 and v6.5. About 21 findings have never been filed as an issue.
-
-### Landed in v6.3
-
-- **Wave 1:** [#1016 — Three prompt and engine mismatches that end a run](https://github.com/cbartens/bkit/issues/1016) (U4 to U7).
-- **Wave 2:** [#1018 — A subagent that commits makes two engine checks answer wrongly](https://github.com/cbartens/bkit/issues/1018) (C2), [#1019 — Git rules and the shell guard disagree: Codex, push, reset, stash](https://github.com/cbartens/bkit/issues/1019) (C3, C4), [#1020 — Two small check gaps: ledger row schema, a bkit-only command](https://github.com/cbartens/bkit/issues/1020) (C6, C7), [#1021 — Prompts: test that No-commits prompts carry no commit rule](https://github.com/cbartens/bkit/issues/1021) and [#1066 — Code-writing prompts carry Verify symbols first and Dead code](https://github.com/cbartens/bkit/issues/1066) (Q17). The re-cut of which prompts carry each rule in [#1113 — Rules: fix the wording and re-cut which prompts carry each rule](https://github.com/cbartens/bkit/issues/1113) took on the T7 and T10 work.
-- **Small and independent:** [#1022 — workflows.md and prompts.md: fix statements that are wrong today](https://github.com/cbartens/bkit/issues/1022) (H1, H2), [#1023 — Docs index: stop marking workflows.md and prompts.md always-read](https://github.com/cbartens/bkit/issues/1023) (T3), [#1024 — Ledger query: filter the knowledge ledger, do not print it all](https://github.com/cbartens/bkit/issues/1024) (T4), [#1032 — [verbose ci] in the head commit makes a manual CI run verbose](https://github.com/cbartens/bkit/issues/1032) (H3).
-- **Less text for agents:** [#1028 — Gate fails when workflow and prompt text grows past its record](https://github.com/cbartens/bkit/issues/1028) and [#1078 — Review consolidate improve rules across subagent prompts](https://github.com/cbartens/bkit/issues/1078).
-- **Already tracked elsewhere and landed:** H5 (reports written two or three times) was tracked by [#974 — Review prompts ask for the report twice, with rules the engine refuses](https://github.com/cbartens/bkit/issues/974).
-
-**Word counts against the 2026-11-17 baseline** (measured at `3d18bf5bd` with the same commands):
-
-<!-- prettier-ignore -->
-| What | Baseline | Now | Change |
-| --- | --- | --- | --- |
-| Workflow words | 58,307 | 56,689 | -1,618 (about -3%) |
-| Prompt words | 86,494 | 79,714 | -6,780 (about -8%) |
-
-So v6.3 met the target of leaving both lower.
-
-### Moved out of v6.3, still open
-
-<!-- prettier-ignore -->
-| Milestone | Issue | Findings |
-| --- | --- | --- |
-| v6.4 | [#1013 — Tests in workflows: engine reads the verdict and routes the round](https://github.com/cbartens/bkit/issues/1013) | Q11, U8, E1 |
-| v6.4 | [#1015 — Completeness audit flags 29 of 30 builds and nothing follows](https://github.com/cbartens/bkit/issues/1015) | E2 |
-| v6.4 | [#1025 — Build and debug: a fix cannot go green by weakening a test](https://github.com/cbartens/bkit/issues/1025) | Q3 to Q7 (wave 3) |
-| v6.4 | [#980 — Debug: a reproduced bug that tests do not catch ends as PASS](https://github.com/cbartens/bkit/issues/980) | Q2 (wave 3) |
-| v6.4 | [#1067 — Engine writes the fix strategy and checks that code steps changed code](https://github.com/cbartens/bkit/issues/1067) | the part of #1014 split off on 2026-11-19 |
-| v6.4 | [#1040 — Remove repo-only command and test references from shipped docs](https://github.com/cbartens/bkit/issues/1040) |  |
-| v6.4 | [#1136 — Run all orchestrators on top tier and default non-grill ask to false](https://github.com/cbartens/bkit/issues/1136) | U1 (it was on #904, which was closed as not planned) |
-| v6.5 | [#1014 — Engine fills in what agents copy, count, hand-write or tick](https://github.com/cbartens/bkit/issues/1014) | E3, E5, C5 |
-| v6.5 | [#984 — Auto: a bare bkit-auto picks its phase by the agent reading labels](https://github.com/cbartens/bkit/issues/984) | E4 |
-| v7.1 | [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952) | T1, U2 |
-| Future Releases | [#1017 — Workflows: engine prints rare-path sections and fallback calls](https://github.com/cbartens/bkit/issues/1017) | T5, T6 |
-
-The other wave-1 route moves this audit relies on ([#1000](https://github.com/cbartens/bkit/issues/1000), [#1001](https://github.com/cbartens/bkit/issues/1001), [#1003](https://github.com/cbartens/bkit/issues/1003), [#1004](https://github.com/cbartens/bkit/issues/1004), [#1005](https://github.com/cbartens/bkit/issues/1005)) also moved to v6.4 and v6.5 in the fast-ship cut on 2026-12-01 ([comment on #1077](https://github.com/cbartens/bkit/issues/1077#issuecomment-7303330994)). Wave 3 stays blocked behind them.
-
-### Never filed: still only in this description
-
-These are waiting for the owner to pick them up. N1 and N2 are notes, not fixes, and are left out.
-
-- **Quality gates:** Q1 (the agent that applies review findings also decides whether it applied them), Q8 (nobody is told when test-first is switched off), Q9 (any text after `n/a` skips test-first), Q10 ("Done when" is checked for presence, not truth), Q12 (deferrals are opened faster than they are closed), Q13 (the deferred sweep passes on the agent's own header), Q14 (two engine faults let a finding or group slip through), Q15 (nothing checks an edit to `.github/workflows/`), Q16 (commits, comments and ledger rows are never checked for secrets), Q18.
-- **Runs finish unattended:** U3 (a failed deferred sweep leaves the run with no next step), the wider `recover:` idea in U7, U9 (ship waits and retries are brittle), U10 (a rewritten planned test is found only after the agent finishes), U11.
-- **Fewer tokens:** T2 (plan agents pass the 160,000-token limit on every recorded run), T8 (whole documents loaded for one section), T9 (engine output prints more than its caller reads), T11 (two utility prompts are mostly table lookups).
-- **Engine and docs:** E6 (the friction and failures ledgers can't answer the questions they exist for), E7, H4 (`.bkit/stats.md` is a committed report nothing regenerates), H6.
-
-Q16 and Q15 are the two with a security angle and may be worth picking first.
-
-**2026-12-04 — what happened to the findings that had no issue.** Follows the status comment posted earlier today. The owner went through each finding that had no issue. Every one now has an issue, a comment on an existing issue, or a recorded reason for leaving it alone.
-
-**New issues**
-
-<!-- prettier-ignore -->
-| Finding | Issue | Milestone |
-| --- | --- | --- |
-| Q16 | [#1154 — Engine refuses to commit or post text holding a secret](https://github.com/cbartens/bkit/issues/1154) | v6.4 |
-| Q15 | [#1155 — Ask the owner when a change touches CI files or other set paths](https://github.com/cbartens/bkit/issues/1155) | v6.4 |
-| Q1 | [#1156 — Update step: engine judges whether each review finding was applied](https://github.com/cbartens/bkit/issues/1156) | v6.5 |
-| Q14 (first half) | [#1157 — Challenge merge drops a finding that shares a line with another](https://github.com/cbartens/bkit/issues/1157) | v6.4 |
-| Q14 (second half) | [#1159 — A task group handed over mid-build skips verify](https://github.com/cbartens/bkit/issues/1159) | v6.4 |
-| Q12 | [#1160 — Feature: Keep open deferrals and failures in view so none are lost](https://github.com/cbartens/bkit/issues/1160) | v6.5 |
-| T2 | [#1161 — Decide whether the 160k context cap applies to plan generation](https://github.com/cbartens/bkit/issues/1161) | Future Releases |
-| Q8, Q9, Q10 | [#1162 — Test-first: report when it is off and close the n/a and Done-when gaps](https://github.com/cbartens/bkit/issues/1162) | v6.4 |
-
-The owner changed the direction of two of these from what the audit proposed:
-- **Q12:** instead of the audit's change, open deferrals and failures get shown more prominently: in `roadmap.md`, in the end-of-workflow tips, and in the issue prioritisation audit and the other audits. The aim is that nothing gets forgotten.
-- **Q15:** one mechanism, no new rule. If a diff touches a configured list of files or folders, the run must ask the owner and show them the right details. It never aborts or fails the run.
-
-**Comments added to existing issues**
-
-- Q13, U3 → [#840 — Ship deferred sweep: keep, slim, or drop after build verify?](https://github.com/cbartens/bkit/issues/840)
-- E6, H4 → [#952 — Stats: split build time into work, tests, lock waits and owner waits](https://github.com/cbartens/bkit/issues/952)
-- Q18, only the "Reproduced: YES is only the subagent's word" part → [#980 — Debug: a reproduced bug that tests do not catch ends as PASS](https://github.com/cbartens/bkit/issues/980)
-
-**Not filed: drop, or measure first**
-
-- **U10** (a rewritten planned test is found only after the agent finishes): [#1002 — Build: one planned-test lock instead of four mechanisms](https://github.com/cbartens/bkit/issues/1002) landed after the audit. Count the refusals again after a few builds, before doing anything.
-- **U9** (ship waits and retries are brittle): [#938 — Ship and debug in local mode](https://github.com/cbartens/bkit/issues/938) (v6.5) rewrites ship. Look again once it lands.
-- **U7 (`recover:` lines), T8, T9, T11:** real, but low-value token and tidiness work. T8 is the largest: whole documents get loaded for one section. Part of it is picked up in #1161 as an alternative to splitting plan generation.
-- **Q18 (rest), U11, E7, H6, the "smaller items" lists:** most pieces are already tracked elsewhere: [#862 — Split large modules by responsibility: review of 20 files](https://github.com/cbartens/bkit/issues/862), [#817 — Map the step-skipped and audit coverage vocabularies to one set](https://github.com/cbartens/bkit/issues/817), [#982 — Ship: let the engine decide whether an earlier check can be reused](https://github.com/cbartens/bkit/issues/982), and [#1006 — Make shell hooks own the deny, ask and secret rules](https://github.com/cbartens/bkit/issues/1006) (closed).
-
-**2026-12-04 — T8 filed after all.** The owner asked for T8 to get its own issue, so it moves out of the "not filed" list in the comment above: [#1163 — Agents load whole reference docs to read one section](https://github.com/cbartens/bkit/issues/1163) (v6.5, Medium, M). The file sizes were re-measured at `3d18bf5bd`. `jsonl.md` is now 64 KB, and 62 pointer lines name § Write Idiom.
-
-**2026-12-05 · Two new Project Goals**
-
-The owner added two goals to `.agents/rules.md` § Project Goals (commit `78511122e` on local `dev`, not pushed). There are now nine goals. The three outcomes are unchanged, and both new goals sit among the ones that say how bkit gets them.
-
-- **Build on the host:** bkit carries one set of agent-run best practices (workflows, prompts, guards) across hosts. Where a host has the feature (subagents, skills, hooks, permissions, sessions), use it. Write bkit code only for what no host provides.
-- **Agents mean well:** bkit assumes agents follow instructions and try to do the right thing. Build guards and gates for honest mistakes (a misread step, a skipped check, a wrong default), not for an agent trying to get around them. Untrusted input stays in scope: an injected instruction misleads an honest agent.
-
-**What each goal is there to stop:**
-
-- **Build on the host:** bkit building its own version of something the host already does, such as permissions or session handling. Every such copy is extra code to keep, and it drifts from what the host does.
-- **Agents mean well:** guard and gate code written only to stop an agent that is deliberately trying to cheat. That code breaks honest setups and puts more lines in front of every agent. [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169) is the first clean-up under this goal.
-- **The last sentence of Agents mean well:** it keeps defences against prompt injection in scope. An injection is text in a page, file or issue that tries to give the agent orders. Those defences protect an honest agent from being misled, not from itself.
-
-**Next:** this audit's description gets a section for each new goal, and the repo is audited against both. Findings that [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077) or #1169 already name are listed too, each marked as possibly handled there and still to be checked later.
-
-**2026-12-05 · Audit of the new goal Build on the host: section B, full text**
-
-One read-only auditor audited the repo at `78511122e` with the same evidence rules as the description, and its strongest claims were re-checked by hand against the cited lines. Findings already named in [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077) or [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169) stay in the list, each marked as possibly handled there and still to be checked later. The description holds a one-line index of these findings. Nothing was changed and no issue was filed.
-
-### B. Build on the host
-
-**B1. The rules reach the agent only as a one-line "go and read this file" note, so bkit runs five hook drivers to nag the read, though every host can load an instructions file by itself.** All five entry files carry only a pointer: `.bkit/shared/CLAUDE.md:7`, `.bkit/core/AGENTS.md:7`, `.bkit/shared/GEMINI.md:7` and `.bkit/shared/.cursor/rules/bkit-rules.mdc:10` all say "Read `.agents/rules.md` → follow all rules." Claude's docs say of exactly this pattern that Claude sees the other file "only if it decides to open the file" (https://code.claude.com/docs/en/memory), while an `@.agents/rules.md` import in `CLAUDE.md` loads it at session start, and a project-root `CLAUDE.md` is re-read from disk after `/compact`. To make up for the pointer, bkit ships a session-start and post-compaction advisory: `.bkit/core/hooks/preflight-rules.sh` (17 lines, "Required reading before any other action: read `.agents/rules.md`…"), `.bkit/core/hooks/session-rules-advisory.js` (208), and per-host drivers `.bkit/core/.codex/hooks/bkit-rules.cjs` (69), `.bkit/core/.agents/plugins/bkit/hooks/bkit-rules.cjs` (88) and `.bkit/core/.opencode/plugin/bkit-rules.js` (117), plus the Claude and Cursor `bkit-preflight.sh` copies and `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` (1,037 lines). What goes wrong: the agent can act before it reads the 36.6 KB file, each session spends a tool call on the read, and after compaction the agent must choose to read it again ([#947 — After compaction, agents skip re-reading the rules file](https://github.com/cbartens/bkit/issues/947) exists because it often does not). On Claude the post-compaction advisory repeats what the host would do on its own if the rules were imported. Decided in `700-session-start-rules-read-advisory` (host auto-load rejected as "idea 4") and deferred as `700-provider-auto-load-rules` (reason: "spends context budget every session"); the goal asks to revisit. That cost argument is weak for the main session, because the advisory demands the same read every session anyway. It does hold for subagents: Claude subagents load `CLAUDE.md` too, and bkit prompts already carry copied rule bullets (#1012 T7). *Change:* load the rules through each host's own mechanism: an `@.agents/rules.md` import in `CLAUDE.md`, OpenCode's `instructions` list, an always-applied Cursor rule, an import in `GEMINI.md`, and for Codex either the rules inlined into `AGENTS.md` or the pointer kept. Keep the advisory hook only on a host with no import. For Claude subagents, pick one copy of the rules, either `omitClaudeMd` in agent frontmatter or no copied bullets in the brief. Measure per-host context cost first, as the deferral asks. M. High. **[checked]** Claude (docs fetched); OpenCode `instructions`, Cursor always-apply, Antigravity `GEMINI.md` import and Codex `AGENTS.md` loading **[inferred]**. Possibly handled in [#947 — After compaction, agents skip re-reading the rules file](https://github.com/cbartens/bkit/issues/947): the post-compaction reminder; check later. Possibly handled in [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169): wave 1 cuts the state-folder trust check out of `session-rules-advisory.js`, which an import would make moot; check later.
-
-**B2. On three of the five hosts nothing but bkit's hook stands between the agent and a force push, because bkit writes a native deny backstop for Claude and OpenCode only.** The host permission files allow every shell command: `.bkit/shared/.claude/settings.json:9` `"Bash(*)"` and `.bkit/shared/.opencode/opencode.json:18` `"*": "allow"`. Each hook gives up and allows the command when it errors: `.bkit/core/.claude/hooks/bkit-guardrails.cjs:170` "fail open — never block, never error out" (#1077 R1 shows one unreadable folder doing this). The generated hard-deny rows, which still fire when the hook gives up, are rendered only by `renderClaudeSettingsJson` (`.bkit/core/engine/install/modules/claude.ts:28`) and `buildOpencodeShellPermissions` (`.bkit/core/engine/install/modules/opencode.ts:315`). The parity check `verifyShellPermissionParity` (`.bkit/core/engine/install/shell-permissions.ts:478`) compares "all three surfaces": the hook, Claude and OpenCode. For Cursor, bkit writes `.cursor/cli.json` itself with an empty deny list: `.bkit/core/engine/install/cloud-env.ts:629` `const doc = { permissions: { allow, deny: [] } };`, though `.bkit/core/.bkit/providers.md` § Permissions names `permissions.deny` as the Cursor key. For Codex, no `.codex/rules/` file is written, though Codex loads `prefix_rule` files from the project `.codex/rules/` with a `forbidden` decision (https://learn.chatgpt.com/docs/agent-configuration/rules). The cost: on Codex, Cursor and Antigravity, a hook crash or ordering bug lets `git push --force` and `--no-verify` through with no second layer, and the rules file says the guard "denies" them. This also falls short of what bkit itself recorded: `1006-settings-rows-generated-from-hook-tables` says install writes "each host's deny and ask rows", and the owner's words on `1143-guard-denies-once-instead-of-asking-manager-reviews` are "if hosts have default files where deny/ask/etc lives then we keep using those". *Change:* render the same hard-deny table into `.codex/rules/bkit.rules` (`decision = "forbidden"`) and into `.cursor/cli.json` `permissions.deny`, and widen the parity check to cover both. Codex rules are marked experimental and load only from a trusted project layer, which is the same condition the Codex hook needs. Antigravity has no project permission file (`providers.md:571`), so it keeps the hook alone. While there, delete the `ask` branches no path reaches in `.bkit/core/.codex/hooks/bkit-guardrails.cjs:75,108`, `.bkit/core/.agents/plugins/bkit/hooks/bkit-guardrails.cjs:117,126` and `.bkit/core/.opencode/plugin/bkit-guardrails.js:131`. M. High. **[checked]** Claude, OpenCode and Codex code and the Codex docs; Cursor deny key **[read]** from `providers.md`, Cursor docs not fetched. Possibly handled in [#1006 — Shell guard: the hook code is the only source of the deny, ask and secret rules](https://github.com/cbartens/bkit/issues/1006) and [#1143 — Guard: refuse once instead of asking; manager reviews retries](https://github.com/cbartens/bkit/issues/1143): both moved the rules into the hook; check later. #1169 lists "Host permission files" as out of scope, so it does not cover this. Related: #1012 C3 (Codex runs `git reset --hard` with a note) and #1077 R1 (fail-open on an unreadable folder).
-
-**B3. `providers.md` says the gates hold "on all five hosts" and that Codex has no project permission file, so readers looking for a host feature to use are told it is missing or already covered.** `.bkit/core/.bkit/providers.md:283` "Per-action gates on all five hosts, subagents included." and `:430` "destructive-op / secret-exposure gates across all five hosts". The same file's live-check table (`:303-307`) proves the refused-once tier only on Claude Code 2.1.317 headless and OpenCode 2.1.4. Codex, Cursor and Antigravity are "Not proven" (untrusted layer, authentication, quota). `:570` "Codex has no project-level permission file", yet `:288` names `.codex/rules/*.rules` as where consumer rules live, and the Codex docs load rules from the project `.codex/rules/`, including a `prompt` decision ("Prompt before each matching invocation"). `:60` "**Codex cannot prompt.**" is true of the hook `ask` answer but is read as true of Codex as a whole. § Skills (`:950-958`) lists only Claude and Cursor and says "Both hosts read it", though bkit renders skills for Codex and Antigravity (`:55`, `:68`) and OpenCode ships a `skill` tool (https://opencode.ai/docs/tools/). The memory-files table (`:929-948`) has no Codex or OpenCode row. The cost: this file is where agents and the owner check which host covers what, and wrong lines here produced B2's missing Codex backstop and B4's "cannot express" premise. *Change:* give each gate a per-host status (proven, not proven, and why), correct the two Codex lines, add every host to § Skills and the memory table. S. Medium. **[checked]**. Possibly handled in [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077): review finding 16 flags the changelog saying asks work "the same way on every host"; check later.
-
-**B4. The shell web allowlist only slows an off-list `curl` by one retry, while Claude's sandbox can enforce the same list per domain.** `.bkit/core/.bkit/providers.md:569`: "Shell `curl` is not domain-enforced by settings — Claude rules match a command prefix, not a URL host, so the hook refuses the first off-allowlist call and runs the identical retry". Decision `claude-sessions-stay-in-accept-edits-with-no-shell-network-ask-row` rests on the same premise: "Claude cannot express a per-domain curl allow at all". Claude's sandbox routes every Bash subprocess through a proxy that enforces `sandbox.network.allowedDomains` / `deniedDomains`, and it pre-allows the `WebFetch(domain:…)` rows bkit already writes (https://code.claude.com/docs/en/sandboxing). `.bkit/shared/.claude/settings.json` has no `sandbox` key. No decision row weighs the sandbox. The cost: the allowlist in `.bkit/allowlist.json` is a speed bump, not a block, on the host where a real block exists. *Change:* evaluate rendering the egress registry into Claude `sandbox.network.allowedDomains` and keeping the refused-once hook only where no host network control exists. Codex and Cursor sandbox network controls are likely, OpenCode has none, and the split costs one extra renderer per host that has one. Turning on the sandbox also limits file writes and breaks tools that ignore proxies, so this is a process change for the owner to confirm. M. Medium. **[checked]** Claude; Codex and Cursor sandboxes **[inferred]**. Possibly handled in [#1143 — Guard: refuse once instead of asking; manager reviews retries](https://github.com/cbartens/bkit/issues/1143): decision `1143-prompting-hosts-and-opencode-webfetch-refused-once` set the current shape; check later. Related: #1077 R2 (an upgrade replaces a consumer's OpenCode web-fetch map with `"allow"`).
-
-**B5. Workflows forbid the host's question tool for a reason that is not true: OpenCode has one.** Decision `895-host-question-tool-forbidden-everywhere`: "the host tool caps at 4 questions of 4 options and exists only in Claude". OpenCode ships a built-in `question` tool that "pauses execution and presents one or more questions to the user", with its own `question` permission key (https://opencode.ai/docs/tools/, https://opencode.ai/docs/permissions/). The ban is spelled out in 13 workflow lines (for example `.bkit/core/workflows/bkit-debug.md:161`, `bkit-design.md:279`, `bkit-ship.md:386`) plus `.bkit/core/.bkit/authoring.md:658` and copies in `instructions.md`, and a test pins the wording (`.bkit/core/engine/audits/workflows/question-option-format.test.ts:879`). The cost: on hosts with a picker, the owner types the answers to numbered options by hand, and bkit keeps its own option-format rules and test for a job the host does. The Claude 4-by-4 cap is a real reason only on Claude. *Change:* correct the premise in the decision and let the owner choose between allowing the host tool when the questions fit its limits, with plain text as the fallback, or keeping plain text everywhere for one look across hosts. S. Low. **[checked]** Claude and OpenCode; a Codex or Cursor question tool **[inferred]**.
-
-#### Judgement calls for the owner
-- **The parsed shell classifier.** `classifyShell` and the shared parts in `.bkit/core/hooks/` (5,234 lines) with 13,147 lines of hook tests do what host glob and prefix rules cannot: see through `bash -c` and `env X=` wrappers, check git state before a reset, and tell a chat session from a workflow run. Against that, host rules are simpler, cannot crash open (B2), and need no tests. A middle road is host rules for the hard-deny list everywhere plus a much smaller hook for the cases only parsing sees. Possibly handled in [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169): wave 4 cuts the `env X=` parsing; check later.
-- **Refuse once, then let the retry run, instead of the host's own "ask".** bkit's hold store, `<git-common-dir>/bkit-outbox/guard/retries.jsonl`, `bkit guard retries` (`.bkit/core/engine/commands/workflow/guard.ts`, 187 lines) and the manager review exist because a host ask stalls an unattended run (#1079 waited 2h50m, per `1143-guard-denies-once-instead-of-asking-manager-reviews`), and Antigravity passes only a deny reason to the model. Against that, the retry always runs, so the check happens after the fact. And the production tier asks only on `PROMPTING_HOSTS = ["claude", "cursor"]` (`.bkit/core/hooks/guardrails-tiers.js:1072`), so in a chat session OpenCode (native `ask`) and Codex (rules `prompt`) get a hard deny where the host could have asked the owner.
-- **Chat versus workflow from lock files.** `.bkit/core/hooks/guardrails-context.js:9` `GUARD_LOCK_IDLE_MS = 1800 * 1000` decides from lock files and a 30-minute idle window whether a command comes from a run. Host hook payloads carry session and agent ids, but `1143-guard-context-from-workflow-lock-and-manage-marker` rejected them because "payloads differ per host". #1077 review finding 4 lists where the window guesses wrong.
-- **Worktrees.** `.bkit/core/engine/commands/workflow/worktrees.ts` (2,345 lines) makes and tracks worktrees, while Claude has `isolation: worktree` for subagents and OpenCode has `worktree_create` / `worktree_list` / `worktree_remove` (https://opencode.ai/docs/tools/); Codex and Cursor **[inferred]**. bkit needs named feature branches, setup copies and resume across hosts, and already adopts host-made worktrees. Possibly handled in [#1050 — Host-made worktrees: gaps left after setup adopts them](https://github.com/cbartens/bkit/issues/1050); check later.
-- **Skills read by path, not through the host.** `1127-build-skills-read-by-path-via-brief` rejected the host skill tool for "host-dependent tool availability", while all five hosts now load skills (B3) and Claude subagents can preload them with a `skills:` frontmatter list (https://code.claude.com/docs/en/sub-agents). bkit wants one selection per task group and a record of which skills were used. Note that `.agents/rules.md:39` tells agents to "invoke them through the host's skill mechanism", which the build workflow does not do, so either the rule or the workflow needs to change.
-- **GUI launchers for env vars.** `bkit cursor|opencode|antigravity` (`.bkit/core/engine/commands/launch.ts`, 215 lines) exists because GUI apps do not inherit the shell's env. Some hosts read env files for MCP servers themselves (OpenCode `{file:…}` substitution, Cursor `envFile`, both **[inferred]**). Using those would drop the launcher on those hosts but leave the env split across host files. Possibly handled in [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169): wave 1 changes the launcher's env filter; and [#1120 — Add bkit antigravity GUI launcher and document MCP config path](https://github.com/cbartens/bkit/issues/1120); check later.
-
-#### Considered, not a finding
-- Subagent dispatch, model and effort pins: rendered into each host's own agent frontmatter, so bkit uses the host.
-- Per-agent `autoCompactWindow` (`668-subagent-autocompact-window-300k`): a Claude-only feature, used where it exists.
-- Run state in `status.jsonl` (`providers.md:76`): no host resumes a run on another host, so there is nothing to defer to.
-- GateGuard first-touch checklist and ReadGuard repeat-read note: no host has an equivalent that I found.
-- Antigravity's deny-once delivery of advisories: forced by the host passing only deny reasons to the model.
-- MCP server config rendered per host from one list: hosts use different files, and Codex and Antigravity are left to the host's own settings.
-- Codex `tools:` lists not enforced: Codex has no per-agent tool allowlist (#1012 Q7 covers the effect).
-- Progress shown through tracker labels and the board: this is shared state across runs and people, not a copy of a host's per-session to-do list.
-- OpenCode's read map denies `*.pem`, `*.p12` and `*id_rsa` natively: already uses the host.
-- `npx skills` installs into the shared `.agents/skills/` folder (`.bkit/core/prompts/bkit-build-install-skills.md`): a cross-host install path, not a duplicate of a host feature.
-- Tracker preflight and the per-FID run locks: bkit-specific, and no host offers them.
-
-#### Already named in #1077 or #1169: possibly handled there, check later
-
-- **#1077 review R1:** one unreadable folder makes the shell guard allow the whole command, and since #1006 and #1143 removed the host settings rows the hook is the only check. Same root as B2. [Comment](https://github.com/cbartens/bkit/issues/1077#issuecomment-7434680425).
-- **#1077 review R2:** an upgrade replaces a consumer's own OpenCode web-fetch map with `"allow"`. Related to B4.
-- **#1077 pre-release finding 4:** the 30-minute idle window guesses chat versus workflow wrongly. See the judgement call on lock files above. [Comment](https://github.com/cbartens/bkit/issues/1077#issuecomment-7434078088).
-- **#1077 pre-release finding 16:** the changelog says asks work "the same way on every host". Same kind of claim as B3.
-- **#1077 commit review § 4:** the Codex, OpenCode and Antigravity hook templates keep `ask` branches no path reaches. Folded into B2's change.
-- **#1077 description, open question 9:** `.bkit/providers.md` says "every host" where the code covers fewer. Same as B3.
-- **#1169 wave 1:** the launcher's `.bkit/.env` filter and the rules-advisory state-folder check. Both touch code that B1 and the launcher judgement call would shrink or remove.
-
-**2026-12-05 · Audit of the new goal Agents mean well: section A, full text**
-
-One read-only auditor audited the repo at `78511122e` with the same evidence rules as the description, and its strongest claims were re-checked by hand against the cited lines. Findings already named in [#1077 — Manage: v6.3 milestone](https://github.com/cbartens/bkit/issues/1077) or [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169) stay in the list, each marked as possibly handled there and still to be checked later. The description holds a one-line index of these findings. Nothing was changed and no issue was filed.
-
-### A. Agents mean well
-
-#1169 already lists the hardening written in the v6.0 to v6.3 build review rounds, in five waves (launcher env filter, tips symlinks, the rules-advisory state folder and test link walks in wave 1; the `.rebase-failed` marker in wave 2; `verifyRowLoosened` and legacy changedTests approvals in wave 3; shell guard respelling in wave 4; the status.jsonl link refusal, pre-push key unsetting and #842/#914 leftovers in wave 5). The findings below cover only what its Out of Scope list leaves out. Repo state: HEAD `78511122e` on `dev`; another session has uncommitted edits in `steps.ts` and four guard hooks, so lines are cited at HEAD.
-
-**A1. Gate evidence that the engine seals for itself is re-checked for tampering on every read, and any mismatch turns a real test result into "unknown".** The completed local gate is copied into a private capture under `<git-common-dir>/bkit-outbox/gate-evidence/<id>`. That copy is honest: decision `1052-local-gate-evidence-bound-at-completion` says a later run's reports overwrite the originals, so the copy keeps two overlapping runs apart. The read side then treats the copy as hostile. `verifyBoundCapture` (`.bkit/core/engine/commands/workflow/tests-base.ts:342`) re-hashes the manifest and every sealed file and compares realpaths. It also scans for extra XML, commented "Ensure no extra XML files were injected into the sealed reports directory" (`:449`). `manifestMatchesReceipt` (`:285`) matches the row to the manifest field by field. `readPriorDiagOutputs` (`:511`), `verifyProvenanceOutput` (`:609`) and `isSafeRegularCheckoutFile` (`:635`) refuse any output with the executable bit set (`(stat.mode & 0o111) !== 0`, `:579`, `:624`, `:640`). No agent writes these files. Only a hand edit inside `.git/bkit-outbox` trips the checks, and docs/security.md:276 already says an agent editing that folder is out of scope. The cost is real. A failed check sets `verdict: "unknown"` and `evidenceStatus: "unverified"`, so a debug run loses a genuine pass or fail. The realpath checks broke an honest symlinked-checkout setup, which needed its own fix (`tests-base.integration.test.ts:3163`). Four integration tests exist only to forge or mutate the capture (`:2123` forged, `:2311`, `:2354`, `:2401` "TamperedSuite"). Two smaller checks of the same kind sit nearby. `helperSnapshot` refuses a symlinked or hard-linked progress snapshot ("helper snapshot must be a regular private file", `tests.ts:3201`). The debug CI step re-reads an artifact the engine wrote itself (`tests.ts:3475-3492`) and demands 11 exact lines, else "CI evidence artifact identity mismatch" (`steps.ts:1857`). No decision row covers the read-side checks; decision 837 covers only the capture. *Change:* keep the capture, its manifest and a size check (catches a partial write after a crash). Cut the hash re-verification, the realpath comparisons, the extra-XML scan, the executable-bit refusals and the field-by-field receipt match. Keep the `helperSnapshot` kind check (catches a wrong path) and drop its symlink and `nlink` test. Keep the debug step's verdict, failures and scope match against the row (catches a miscopy) and drop the 11-line re-read. About 150-250 production lines and the four tamper tests go. If it goes, a person who hand-edits the private outbox can change what a diagnosis reports. M. High. **[read]** Possibly handled in [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169): its Out of Scope names `tests-base.ts:366-540` and `tests.ts:3195-3200` as "seen, not judged"; check later.
-
-**A2. The security reviewer is told to attack every change "as an attacker would", with no line saying that the agent and the owner's own files are trusted, so the review rounds keep producing bypass findings.** `.bkit/core/prompts/bkit-build-challenge-2.md:68` says "Explore each security vector below on every modified surface, as an attacker would". The vectors are app-security vectors (auth, injection, secrets, supply chain). Nothing in the prompt names the threat model. docs/security.md has one: :107-113 (untrusted text in tracker, diffs, logs), :142 ("It is not a boundary"), and :276 ("The shell guard catches accidental commands. It does not defend against ... an agent editing the guard's own state"). The reviewer never reads it. The result is the stream that #1169 is now cutting, plus A1 above and A3 below: each round finds a way an agent *could* get round a check, files it as a security finding, and the build adds a guard. Cutting the guards without fixing the source means the next round files them again. *Change:* add two lines to the prompt's security step. First: the threat model is untrusted input (tracker text, diffs, logs, web results, skills) and other local users; the agent running the workflow and the owner's gitignored state are trusted. Second: a finding that needs an agent to deliberately get around a check is not a security finding; at most it is a LOW honest-mistake note. Point the prompt at docs/security.md § Trust boundaries. Shared text goes through `.bkit/instructions.md` if a second prompt needs it. S, about 4 lines. High. **[read]** Possibly handled in [#883 — Validate findings and make review converge](https://github.com/cbartens/bkit/issues/883): it works on finding validation in general; check later whether it covers the threat model.
-
-**A3. An open issue plans more work that only stops a deliberate agent from raising the word ceiling.** [#1044 — Word ceiling: the LOW leftovers from the 1028 review](https://github.com/cbartens/bkit/issues/1044) Task 6 adds a `docs/security.md` § Word ceiling raise listing five ways past the terminal check: `script -q /dev/null`, a host tool holding a terminal, importing `raiseCeilings` with `confirm: () => true`, hand-editing the json, and `git update-index --index-info`. Its Open Question offers (a) deny rules on five hosts, (b) a signed-commit or owner-only commit check, (c) recording raise commits and (d) refusing any settled ceiling above the lower side. None of the five ways is something an honest agent does by habit or by misreading. The cost is planned build time, a new doc section every prompt-editing agent must keep current, and more for the A2 reviewer to attack. Decision `1028-word-ceiling-raise-runs-only-at-a-terminal` sends "Deny rules on the four hosts, a signed-commit check and a guard against hand-editing the record" to this follow-up; the goal asks to revisit it. Task 5 (seven refusal-path tests) and the honest leftovers stay: EOF at the prompt exiting 0, `--preserve-symlinks-main` making check exit 0 silently, shallow-clone `grownFiles`, a deleted prompt skipping the ceiling test, a missing ceiling test file passing. *Change:* drop Task 6's list and options (a) to (d) from #1044. Replace the list with one sentence in docs/security.md in the style of :142: the raise check stops an agent that runs a printed command by habit; it is not a boundary. Whether (e), a CI notice on raises, is still wanted is the owner's call (below). S, about 5 doc lines, and it removes planned work. Medium. **[read]**
-
-**A4. Text that every agent reads frames the agent as someone who might cheat.** The **Edit tools** rule ends "not with shell commands that hand-edit source files or get around pre-edit gates" (`.bkit/core/.agents/rules.md:49`, `.bkit/instructions.md:595-600`, and 33 prompts, for example `.bkit/core/prompts/bkit-build-plan-tasks.md:58`). `.bkit/core/.agents/rules.md:164` says "**No fake subagents:** An orchestrator inlining subagent steps or producing their output directly (the same artifact) is not compliance." The shell hook's advisory says "Pre-edit gates see only the edit and write tools, so a shell edit gets past every one of them" (`.bkit/core/hooks/guardrails-shell.js`, about :407 at HEAD). `.bkit/core/engine/commands/lib.ts:766-818` comments that `resolveInvocation` refuses "a forged, unissued" id, though every check there catches a stale or mistyped id. The rules are right; the wording says what a cheat would do instead of what to do. *Change:* state the instruction. For example, "Edit files with the edit and write tools so the pre-edit checks see the change". For subagents, "Run each subagent step through the host's delegation tool; do not write its artifact yourself". For the hook, "Pre-edit checks see only the edit and write tools; use them for this change". In the code comment, "a stale or unissued id". No other hits for lie, cheat, game, forge, sneak or pretend in agent-read text. S, about 40 lines through `instructions:sync` (add the instructions entry first, check before sync). Medium. **[checked]**
-
-**A5. The shell-edit advisory and the GateGuard first-edit checklist fire on shell writes outside the repository, where there is no pre-edit gate to skip.** During this audit, two redirects to scratchpad files outside the repo (`> .../scratchpad/steps.head.ts`, `> .../scratchpad/deny.head.js`) each printed the "gets past every one of them" advisory and the seven-point "First edit to ... Confirm ..." checklist from `.bkit/core/hooks/gateguard-engine.js:64`, about 15 lines each, with no repo file touched. Writing this report with the Write tool to the same scratchpad printed the five-point "New file ... Confirm existing code does not already provide the capability" checklist too, so the edit-tool path does the same. Every agent that writes a temp file pays this, and the wording from A4 hints at misconduct for an ordinary action. `gateguard-engine.js` already resolves the repo root (about :418-446). *Change:* skip the advisory and both checklists when every write target resolves outside the repo root. If it goes, nothing is lost: no pre-edit gate covers files outside the repo. S, about 10 lines plus one test. Medium. **[checked]** (seen again while this comment was assembled).
-
-#### Agent's word taken with no honest-mistake check
-
-- A reviewer report that has only headers and no findings passes (#1077 commit review R3, `steps.ts` `REVIEW_AGENTS`). An honest subagent that crashes after writing its header is counted as a clean review. Costly because it reads as a pass. Related: #1012 Q1, Q11, Q13 and Q18 ("Reproduced: YES" is the subagent's word). Pointer only; the rows live there.
-
-#### Judgement calls for the owner
-
-- **Word ceiling raise: three layers stop an agent; one is enough for honest mistakes.** The hook hard-denies `text-ceiling-raise` on all five hosts (`.bkit/core/hooks/guardrails-deny.js:62-69`, "NEVER raise the text ceiling. Cut words instead."). The settings also deny it (`.claude/settings.json:239`, `.opencode/opencode.json:74`, `.bkit/core/engine/install/shell-permissions.ts:449`). The script refuses without a terminal (`scripts/gate/bkit-text-ceiling.mjs:470`). An honest agent pasting the raise line that `lower` prints is stopped by the hook alone. The terminal check and the `raiseCeilings` export without one (#1077 R9, `:381` vs `:470`) only matter to an agent getting round the hook. Cutting the terminal check saves about 15 lines and the "refuses unless stdin and stdout are a terminal" doc text. Keeping it protects the owner's sole say on the word budget, a human sign-off gate. Recommendation: keep the hook deny and the terminal check. Leave R9's hand-edit and export gaps open. If anything more is wanted, take #1044 option (e), a CI notice naming each raise commit, over (b), a signed-commit check. The notice shows the owner every raise after the fact and costs no agent time.
-- **"Agents NEVER tick a human-confirmation box. A box an agent ticks fakes the owner's approval."** (`.bkit/core/.bkit/authoring.md:560`). The rule guards a sign-off gate, so it stays. The second sentence uses cheating wording. Suggested: "Only the owner ticks it; an agent's tick does not count as approval."
-
-#### Considered, not a finding
-
-- **#1169 cross-checks with #1077.** R7 (wrapper forms the shell guard misses). `pnpm exec`, `npx -y`, `direnv exec .` and `bash -c "$CMD"` are forms an agent types by habit, so covering them is in scope. `. /dev/stdin <<<`, `caffeinate` and a shortened `--no-verif` are not typed by habit; do not build them. Finding 5 (`export HUSKY=0`): an honest agent may set it to quiet hooks, so a cheap check stays in scope. Finding 7 (a corrupt or locked refused-once store lets the call through; pending refusals never expire, max 32): failing open is right under this goal, so do not tighten it. R11 (a takeover needs no person): the engine creates takeovers from plan tasks and an agent does not start one by habit, so it is not a finding; the empty or missing carry-over in the same row is an accuracy bug, not hardening.
-- **Planned-test lock** (`tests.ts` about :1379-1430, `blockHash`, `touchedTests`). It refused 49 real rewrites, all honest ones, so #1012's "What already serves the goals" line on it stays valid. Its `test.each` and curried-call parsing is accuracy work.
-- **#1012 "What already serves the goals"**: "A force push is refused on the parsed command on all five hosts" and "A reviewer cannot report pass and list problems" both catch honest habits and stay valid. Its "A code agent cannot quietly rewrite a planned test" stays valid too; only the word "quietly" leans toward bad faith.
-- **Refused-once retry store** (`.bkit/core/hooks/antigravity-hook.js` `agIsOwnedRegular`, `AG_OPEN_READ_FLAGS` with `O_NOFOLLOW`, inode-checked lock release, `.bkit/core/hooks/guardrails-retry.js` `retryAppend`). The owner and no-follow checks defend against another local user planting a link in a shared temp folder, which docs/security.md:277 records as a known limit. That is an outside party, not the agent, so they stay. The sha256 digest of the stored command and `redactCommand` keep tool arguments off disk in cleartext, an honest privacy measure.
-- **Word ceiling non-merge conflict rule** (`isMergeOrRebase` and `min(ours, ours + theirs - base)`, `scripts/gate/bkit-text-ceiling.mjs:19-26`). It refuses to carry a raise through a revert, cherry-pick or stash pop. An honest stale stash or old cherry-pick could otherwise bring back a ceiling the owner since lowered, so it stays. The cost is that the owner raises again after such an operation.
-- **Install hashes** (`.bkit/version` `canonicalHashes`; `SHIPPED_MACHINE_LOCK_HASHES`, `SHIPPED_AWAKE_HASHES`, `SHIPPED_CI_SCRIPT_HASHES`, `RETIRED_SLOP_PLUGIN_HASH` in `.bkit/core/engine/install/modules/core.ts`). They tell a consumer's own edit apart from a stale shipped copy and catch mirror drift. They are honest.
-- **`resolveInvocation` checks** (`.bkit/core/engine/commands/lib.ts:766-818`) catch stale or mistyped invocation ids. Only the comment wording is in A4.
-- **Fence "forged" checks** in `.bkit/core/engine/commands/workflow/context.ts:94-103` and `summary.ts:224` defend against untrusted text that imitates a fence, so they stay under the untrusted-input rule.
-- **Hard-deny list** (force push, `--no-verify`, privileged commands, package publish, `gh repo delete`, root delete and chmod, `manage-end`). Each is a habit an agent can fall into or an owner-only action. They stay.
-- **Other `steps.ts` refusals** (`requireRecordOnShared`, the `--field` clash, placeholder checks, `failuresProblem`, `steps done` vs `finish`) catch honest misuse. `--field cannot set changedTests` (`steps.ts:810`) is #1169 wave 5.
-- **Recovery precedence** "never bypasses a gate", `.bkit/core/.bkit/jsonl.md:80` "A fabricated past `ts`", and the **Honest reporting** rule each describe an honest shortcut or copying mistake. Wording is acceptable; "fabricated" could become "copied" at the next edit of that file.
-
-#### Already named in #1077 or #1169: possibly handled there, check later
-
-- **#1169, waves 1 to 5:** the hardening added by build review rounds in v6.0 to v6.3 (launcher env filter, tips link checks, rules-advisory state folder, test-path link walks, the `.rebase-failed` marker, `verifyRowLoosened` and the legacy `changedTests` approvals, shell-guard respelling, the `status.jsonl` link refusal, pre-push key unsetting). Not repeated here.
-- **#1077 review R7:** asks for more shell-guard wrapper coverage. Under this goal, `pnpm exec`, `npx -y`, `direnv exec .` and `bash -c "$CMD"` are habit forms worth covering; `. /dev/stdin <<<`, `caffeinate` and a shortened `--no-verif` are not, so do not build them. [Comment](https://github.com/cbartens/bkit/issues/1077#issuecomment-7434680425).
-- **#1077 review R9:** a hand edit of the word-ceiling file passes, and `raiseCeilings` has no terminal check. Under this goal, leave both open (see the word-ceiling judgement call).
-- **#1077 review R11:** a takeover needs no person. Not hardening: the engine starts takeovers from plan tasks. Its carry-over of a `vacuous` or `missing` result is an accuracy bug.
-- **#1077 pre-release finding 5:** `export HUSKY=0; git commit` is allowed. An honest agent may set it to quiet hooks, so a cheap check stays in scope. [Comment](https://github.com/cbartens/bkit/issues/1077#issuecomment-7434078088).
-- **#1077 pre-release finding 7:** a corrupt or locked refused-once store lets the call through. Failing open is right under this goal; do not tighten it.
-- **#1077 review R3:** a report with only its header passes. Listed above under "Agent's word taken with no honest-mistake check".
-
-### 2026-12-06: B1 decided, not taken
-
-Finding B1 (load `.agents/rules.md` through each host's own mechanism instead of the read-this-file pointer and reminder hooks) is recorded in [#1170 — Load the rules file through each host instead of a read reminder](https://github.com/cbartens/bkit/issues/1170) and closed as not planned. The owner's decision: the pointer line and the reminder hooks stay, as the best compromise across the five hosts.
-
-What the host docs showed:
-
-- Auto-loading works at session start on Claude Code, OpenCode and Gemini CLI.
-- Antigravity has a 24 KB per-file limit and Codex a 32 KiB default limit, so the 36.6 KB rules file would be demoted to a pointer or cut off.
-- Only Claude documents re-reading `CLAUDE.md` after compaction, and not its imports.
-- Cursor was not checked: its docs pages now redirect to another host.
-
-Subagents should not load the whole file either. Every bkit prompt carries its universal rules as copied bullets, and all 40 prompts read only the part of `.agents/rules.md` below `bkit:end`.
-
-This corrects the B1 text in [the section B comment](https://github.com/cbartens/bkit/issues/1012#issuecomment-7435829874): not every host can load the file at its current size, and Claude's after-compaction reload is documented only for `CLAUDE.md` itself. #1170 has the full host table with sources. It is filed under [#1100 — Area: Agent prompts, context and skills](https://github.com/cbartens/bkit/issues/1100) per [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
-
-### 2026-12-06 · Build on the host: goal reworded
-
-The owner reworded the **Build on the host** goal in `.agents/rules.md` § Project Goals (commit `ef4fe46f9` on local `dev`, not pushed). It now reads:
-
-> **Build on the host:** bkit carries one set of agent-run best practices (workflows, prompts, guards) across hosts, so switching host changes nothing the owner sees. Each host's own feature (subagents, skills, hooks, permissions, sessions) is the base. Where a host lacks a feature or its version falls short (size limits, reload after compaction, what reaches subagents), bkit adds on top, where feasible, to raise the weaker hosts to the same level.
-
-**Why it changed:** the old last sentence, "Write bkit code only for what no host provides", said nothing about the usual case, where one host has a feature and another lacks it. Read literally, it even barred bkit code on Codex for something Claude already does natively. Section B's finding B1 followed that wording into the proposal in [#1170 — Load the rules file through each host instead of a read reminder](https://github.com/cbartens/bkit/issues/1170), which the owner closed as not planned. The new wording makes the host's feature the base, and bkit extends it to close gaps, never replaces it. Decision row: `build-on-the-host-feature-is-base-bkit-raises-weaker-hosts` in `docs/decisions.jsonl`.
-
-**Options considered and turned down:**
-
-- One bkit mechanism on every host in place of host features that differ: it replaces the host where it should extend it.
-- Keep the old wording: it gives no answer when hosts differ.
-- Drop a feature on every host when one host lacks it: it brings every host down to the weakest instead of raising the weaker ones.
-
-**How section B reads under the new wording:**
-
-- **B1:** consistent with the #1170 decision. The pointer line is loaded by each host's own entry file, and the reminder runs on each host's own hooks; bkit only adds the nudge to read the file.
-- **B2:** use each host's own deny rules wherever the host has one, Cursor's included (bkit writes `deny: []` there today), with bkit's guard hook filling the gap on hosts that have none.
-- **B5:** decision `895-host-question-tool-forbidden-everywhere` bans the host question tool on every host because one host lacked it. That brings every host down to the weakest, so it is the case the new wording argues against: the native tool on Claude and OpenCode, a plain chat question elsewhere. B5 needs a fresh look under the new wording; nothing about it was decided today.
-
-### 2026-12-06: B2 decided, taken for every host
-
-Finding B2 (bkit writes its hard-deny list into the host's own deny feature only on Claude and OpenCode) is recorded in [#1171 — Use each host's own hard deny, with bkit's guard filling the gaps](https://github.com/cbartens/bkit/issues/1171). Priority Medium, size M, milestone v6.3.
-
-The owner's decision is one issue that covers every host, not only Codex and Cursor:
-
-- Re-check each host's deny feature.
-- Put bkit's hard-deny list into it wherever the host can express it.
-- Leave bkit's guard hook to close only the gaps.
-
-The unreachable `ask`-branch tidy-up is included.
-
-How the reworded **Build on the host** goal changed it:
-
-- Before, B2 read as "add a second check on three hosts".
-- Now the host's own deny feature is the base and the hook is the add-on. On Codex and Cursor bkit has that the other way round: Cursor gets `deny: []`, and Codex gets no `.codex/rules/` file at all.
-- **Agents mean well** keeps it in scope, because a crashed hook is an accident, not a bypass. The harm needs a mistake and a crash at once, so it drops from High to Medium.
-
-What was checked:
-
-- **Codex rules:** they match only the start of a command. They catch `git push --force origin x` but not `git push origin x --force`, so the hook stays on top for the other spellings.
-  - Codex does split plain `bash -c` chains.
-  - Rules are experimental and need a trusted project, as the Codex hook does.
-- **Cursor:** project-level `deny` support is still unverified (its docs redirect to `docs.grok.com`).
-- **The `ask` branches:** confirmed unreachable on Codex, Antigravity and OpenCode, because `classifyShell` returns `ask` only for `PROMPTING_HOSTS` = `["claude", "cursor"]`.
-
-This corrects the B2 text in [the section B comment](https://github.com/cbartens/bkit/issues/1012#issuecomment-7435829874): its severity is Medium, not High, and its change covers every host, not only Codex and Cursor. #1171 has the per-host table and the full scope. It is filed under [#1101 — Area: Agent permissions and tool safety](https://github.com/cbartens/bkit/issues/1101) per [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
-
-2026-12-06 · Where the `Agents mean well` findings went
-
-[#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169) (v6.3) now carries three of the five findings from the [audit under that goal](https://github.com/cbartens/bkit/issues/1012#issuecomment-7435842135):
-
-<!-- prettier-ignore -->
-| Finding | Where it is now |
-| --- | --- |
-| A1, tamper checks on the engine's own copy of a gate result | #1169, wave 6. The keep and cut split and the size are the audit's; the cited functions were confirmed to exist at `af3df5daa`, the bodies were not re-read. |
-| A2, the security reviewer's prompt names no threat model | #1169, first task, so that issue's own build does not get its cuts filed as security holes. |
-| A3, Task 6 of [#1044 — Word ceiling: the LOW leftovers from the 1028 review](https://github.com/cbartens/bkit/issues/1044) | #1169, "Not to be built", with a comment on #1044. Options (c), (d) and (e) of its owner question stay there. |
-| A4, wording that frames the agent as a possible cheat | Still here. A wording fix, not a cut. |
-| A5, the edit advisory fires on writes outside the repository | Still here. A fix, not a cut. |
-
-The audit's "considered" list is also on #1169 under "Not to be built": the review item R7 forms nobody types by habit, the R9 gaps and tightening the refused-once store. The word ceiling's terminal check stays, as the audit recommends.
-
-Nothing under `Build on the host` (B2 to B5 and its judgement calls) moved. Those are design choices and wait here for triage.
-
-### 2026-12-06: A1 decided, taken in #1169 wave 6
-
-Finding A1 (the engine re-checks its own sealed gate evidence for tampering on every read, so a mismatch turns a real test result into "unknown") is already filed as **Wave 6: the sealed gate evidence** in [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169). No separate issue is opened, so the change has one home. The owner approved wave 6 as written.
-
-**What wave 6 keeps:**
-
-- the capture, its manifest, and a size check (catches a write cut short by a crash);
-- the file-kind check in `helperSnapshot` (catches a wrong path);
-- the debug CI step's match of verdict, failures and scope against the row (catches a miscopy).
-
-**What wave 6 cuts:**
-
-- in `.bkit/core/engine/commands/workflow/tests-base.ts`: the hash re-check, the resolved-path comparisons, the extra-XML scan, the executable-bit refusals and the field-by-field receipt match;
-- the link and link-count test in `helperSnapshot`;
-- the 11-line artifact re-read behind "CI evidence artifact identity mismatch" (`steps.ts:1952`);
-- the four tamper tests.
-
-**Under the reworded goals:** unchanged. **Build on the host** does not apply. **Agents mean well** is the basis: no agent writes `<git-common-dir>/bkit-outbox/gate-evidence/`, and `docs/security.md:276` already puts an agent editing that folder out of scope.
-
-**Accepted trade-off:** a person who hand-edits the private folder can change what a diagnosis reports.
-
-**One more reason, not tested:** the executable-bit refusal can misfire on file systems that report every file as executable, such as Windows drives seen from WSL and some network mounts. There, every honest report would be refused and the gate read as `unknown`. This is inferred from how those file systems behave, not reproduced; the wave 6 build can confirm it with a test.
-
-Size is the audit's estimate of about 150 to 250 production lines; #1169 notes the function bodies were not re-read.
-
-### 2026-12-06: A2 decided, taken in #1169 as its first task
-
-Finding A2 (the security reviewer is told to attack every change "as an attacker would", with nothing saying who is trusted, so review rounds keep producing bypass findings) is already filed as **First task: tell the security reviewer who is trusted** in [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169). No separate issue is opened, so the change has one home. The owner approved it as written.
-
-**Why it is built before any wave:** the cuts in #1169 go through the same build workflow, so the same reviewer (`.bkit/core/prompts/bkit-build-challenge-2.md:68`) attacks them. Without the fix it would file the removed guards again.
-
-**What the task does:**
-
-- Adds two statements to the prompt's security step:
-  - The threat model is untrusted input (tracker text, diffs, logs, web results, skills) and other local users. The agent running the workflow and the owner's gitignored state are trusted.
-  - A finding that needs an agent to get around a check on purpose is not a security finding. At most it is a `LOW` honest-mistake note.
-- Points the prompt at `docs/security.md` § Trust boundaries, which already states the model, and checks that the shipped `docs/security.md` template carries that section.
-- Makes room within the prompt's word ceiling by cutting words in the same prompt, never by raising the ceiling. Shared wording goes through `.bkit/instructions.md` if a second prompt needs it.
-- Size: about 4 prompt lines.
-
-**Under the reworded goals:** unchanged. **Agents mean well** is the basis, and **Build on the host** does not apply. The goal's own exception stays: untrusted input remains in scope, because an injected instruction misleads an honest agent.
-
-**Left where it is:** [#883 — Validate findings and make review converge](https://github.com/cbartens/bkit/issues/883) keeps the wider work on validating review findings.
-
-### 2026-12-06: A3 decided, taken in #1169
-
-**Finding A3:** [#1044 — Word ceiling: the LOW leftovers from the 1028 review](https://github.com/cbartens/bkit/issues/1044) Task 6 plans work that only stops an agent deliberately raising the word ceiling.
-
-**Decided by the owner:** taken. It already has a home, so no new issue: [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169) § "Not to be built" lists it.
-
-**What that means for #1044:**
-
-- Drop Task 6's planned `docs/security.md` list of five ways past the raise check. One sentence in the style of `docs/security.md:142` replaces it: the raise check stops an agent running a printed command by habit; it is not a boundary.
-- Drop options (a), host deny rules for the raise, and (b), a signed-commit or owner-only commit check. Both only stop an agent getting round the check.
-- Options (c), (d) and (e) stay with #1044. They cover honest cases: a stale branch merged again, a clean revert, and a CI notice naming each raise commit. This follows #1169's table, which is narrower than the audit text (the audit also dropped (c) and (d)).
-- Task 5 (the refusal-path tests) and the other honest leftovers stay.
-
-**Kept on purpose:** the hook's hard deny on `text-ceiling-raise` and the script's terminal check (`scripts/gate/bkit-text-ceiling.mjs:470`). The hook lets a command through when it errors (#1077 review item R1), so the terminal check still stops an honest paste of the printed raise line.
-
-**Still to do:** #1044's body still carries Task 6 as first written. It needs trimming before #1044 is built, or `/bkit-build` would build the dropped parts. The [#1044 comment of 2026-12-06](https://github.com/cbartens/bkit/issues/1044#issuecomment-7448170688) points at #1169 but leaves the body unchanged.
-
-### 2026-12-06: A4 decided, filed as #1172; B1 decision basis corrected
-
-**A4 — agent-read text frames the agent as a possible cheat.** Decided by the owner: taken, and widened to all agent-read text. Filed as [#1172 — Word agent instructions as what to do, not how a cheat would act](https://github.com/cbartens/bkit/issues/1172), under [#1100 — Area: Agent prompts, context and skills](https://github.com/cbartens/bkit/issues/1100). Backlog, Medium, S, Future Releases.
-
-- The description is the audit's proposal.
-- [Comment](https://github.com/cbartens/bkit/issues/1172#issuecomment-7450205948): re-check against current `dev`. It found two more places: `bkit-audit-generate.md:73` "to get past it", and the `no-fake-subagents` clause id printed in workflow checklists.
-- [Decision](https://github.com/cbartens/bkit/issues/1172#issuecomment-7450207649): sweep and reword everything an agent reads, keep each rule's strength, and add one line to `.bkit/authoring.md` so new text keeps to it. The audit's `authoring.md:560` judgement call is folded in.
-
-**B1 ([#1170](https://github.com/cbartens/bkit/issues/1170), not planned): the decision stands, on a corrected basis** ([comment](https://github.com/cbartens/bkit/issues/1170#issuecomment-7450186717)).
-
-- The owner's reading: host-native loading does not reach the goal's aim, so **Build on the host** does not strictly apply. Claude would load the whole file into every subagent, and Codex and Antigravity have size limits.
-- The decision rests on **Fewer tokens** and those size limits, not on "one mechanism is simpler".
-- New reason to reopen: OpenCode or Gemini turns out to keep its loaded instructions out of subagents.
-
-### 2026-12-06: A5 decided, filed as #1173
-
-**A5: GateGuard checklists fire on scratch files.** Decided by the owner: taken, as revised. Filed as [#1173 — Skip GateGuard checklists on scratch files in tmp/ and outside the repo](https://github.com/cbartens/bkit/issues/1173), under [#1101 — Area: Agent permissions and tool safety](https://github.com/cbartens/bkit/issues/1101). Backlog, Medium, S, Future Releases.
-
-- The description is the audit's proposal.
-- [Re-check](https://github.com/cbartens/bkit/issues/1173#issuecomment-7450259252) against current `dev`:
-  - Since #1143, a write outside the repo is refused once, and the checklist still prints after the retry.
-  - The **Tmp files** rule puts temp files in the repo-root `tmp/`, and GateGuard has no exemption for that folder.
-- [Decision](https://github.com/cbartens/bkit/issues/1173#issuecomment-7450260395):
-  - No checklists and no shell-edit advisory for `tmp/` writes, on every host's GateGuard path.
-  - Outside-repo writes keep the one-time refusal, but no checklist follows the retry.
-  - The advisory's wording stays with #1172.
-
-## 2026-12-06 · `Agents mean well`: A2 moves to #883, and #1169 is cut down to the goal
-
-The owner made two decisions on 6 December 2026. The description above is updated to match (the lead-issue line and the A2 and B1 rows).
-
-**A2 is now carried by [#883 — Validate findings and make review converge](https://github.com/cbartens/bkit/issues/883), in v6.4.** A2 is the finding that the security reviewer is told to attack "as an attacker would" (`bkit-build-challenge-2.md:68`) and is never told that the agent is trusted. It was the first task of [#1169 — Cut hardening that only stops deliberate bypass (v6.0 to v6.3)](https://github.com/cbartens/bkit/issues/1169) and is removed from there. The detail is in [this comment on #883](https://github.com/cbartens/bkit/issues/883#issuecomment-7448173078).
-
-**#1169 now only cuts code that stops an agent working around a check.** A guard against an outside party stays in the code and is off the cut list. Three rows came off:
-
-<!-- prettier-ignore -->
-| Row | What it guards against | Now |
-| --- | --- | --- |
-| #947 tasks 9 and 13 (the rules-advisory state folder) | Another user of the same machine who prepares the folder first | Kept |
-| #923 task 14 (the pull-request lookup limit in the pre-push hook) | Someone opening 30 or more fork pull requests under one branch name | Kept |
-| #922 tasks 5, 7 and 8 (the pre-push hook unsetting the keys `.bkit/.env` names) | Third-party code the gate runs reading a write token | Kept; decision `922-pre-push-gate-env-unsets-bkit-env-keys` stands |
-
-**What #1169 still carries for this goal:** A1 (its wave 6), A3 (its "Not to be built" list) and the items under "From #1077" that are not to be built. A4 and A5 are in neither issue.
-
-**One consequence to know:** #1169 is in v6.3 and #883 is in v6.4, so the build of #1169 is reviewed by the security reviewer as it is today. Expect its review rounds to file the cuts as security findings unless #883 lands first. This is recorded under "Open Questions" on #1169.
-
-This replaces the A2 row of [the earlier comment here](https://github.com/cbartens/bkit/issues/1012#issuecomment-7448172187). B1 no longer points at #1169 wave 1, because the #947 row left that wave.
-
-### 2026-12-06: B3 done — `providers.md` corrected on `dev`
-
-**B3 — `providers.md` claimed gates hold "on all five hosts" and that Codex has no permission file.** Decided by the owner: do the docs-only edits now. Committed on `dev` as `d993a64d1`; not pushed.
-
-What changed in `.bkit/core/.bkit/providers.md`, with its rendered copy `.bkit/providers.md`:
-
-<!-- prettier-ignore -->
-| Place | Now says |
-| --- | --- |
-| § Guardrails, opening line | The gates run through each host's `bkit-guardrails` hook. Live runs prove the refused-once tier on Claude Code and OpenCode only; on Codex, Cursor and Antigravity it is not proven. |
-| § Hooks, Cursor row | `classifyShell` is the gate logic all five hooks share, instead of claiming the gates hold across all five hosts. |
-| § Codex CLI note | "Codex hooks cannot prompt" instead of "Codex cannot prompt". It adds that Codex's own `.codex/rules/*.rules` files can allow, prompt or forbid a command, are experimental, load only once the `.codex/` layer is trusted, and that bkit writes none. |
-| § Network allowlist, Codex row | Codex does have project permission files; they match a command prefix, not a URL host, and bkit writes none. |
-| § Skills | Codex, Antigravity and OpenCode rows added. OpenCode's built-in `skill` tool and its search folders are named. "Both hosts read it" is now a per-host line. |
-| § System-prompt / memory files | Codex row (`AGENTS.md`, read once, 32 KiB cap, no imports) and OpenCode row (`AGENTS.md` or `CLAUDE.md`, plus the `instructions` array). |
-
-**Sources:**
-
-- Codex rules docs, fetched 2026-12-06: the three `decision` values, the trusted-layer condition and the experimental status.
-- OpenCode skills and rules docs, fetched 2026-12-06.
-- The Codex `AGENTS.md` limits, from the [#1170 comment](https://github.com/cbartens/bkit/issues/1170#issuecomment-7447607275).
-- `bkit check` and prettier pass.
-
-**Left for [#1171 — Use each host's own hard deny, with bkit's guard filling the gaps](https://github.com/cbartens/bkit/issues/1171):** step 7's rewrite of § Permissions once bkit writes Codex rules and Cursor deny rows. The lines above describe today's state, so #1171 updates them when it lands.
-
-### 2026-12-06: B4 not taken (#1174); B5 taken the other way round (#1175)
-
-**B4: the shell web allowlist only slows an off-list `curl` by one retry.** Decided by the owner: follow the project goals and keep the refused-once allowlist on every host. Filed and closed as not planned: [#1174 — Enforce the shell web allowlist with Claude's sandbox](https://github.com/cbartens/bkit/issues/1174), under #1101.
-
-- One refusal is the right size of guard for an honest agent (**Agents mean well**).
-- Injected "send this and retry" instructions are covered by the **External input** rule, not by the allowlist.
-- The owner considered dropping the trusted-domain list altogether, and kept deny-once as the better middle.
-- Noted: decision `claude-sessions-stay-in-accept-edits-with-no-shell-network-ask-row` gives a false reason ("Claude cannot express a per-domain curl allow"). Its conclusion stands on the reasons above.
-
-**B5: workflows forbid the host question tool.** Decided by the owner: the ban is wrong. Use the host's question tool wherever a host has one, and plain text only where it has none. This goes further than the audit's option (a). Filed as [#1175 — Ask the owner through the host's question tool, plain text as fallback](https://github.com/cbartens/bkit/issues/1175), under [#750 — Area: Workflows, delegation and decisions](https://github.com/cbartens/bkit/issues/750). Backlog, Low, M, Future Releases.
-
-- The [decision comment](https://github.com/cbartens/bkit/issues/1175#issuecomment-7450441008) covers:
-  - a per-host check of the question tool, its limits and whether it works headless;
-  - a rule for rounds that exceed a tool's limits;
-  - rewording the 13 workflow lines, `authoring.md` **Human questions** and the `workflow-plain-text-questions` clause;
-  - the test, and a decision row superseding `895-host-question-tool-forbidden-everywhere`.
-
-**All findings in this pass are now decided:** B1 #1170, B2 #1171, B3 `d993a64d1`, B4 #1174, B5 #1175, A1 and A2 in #1169, A3 in #1169 and #1044, A4 #1172, A5 #1173.
-
-### 2026-12-06: description now shows each decision
-
-Sections B and A of the description now end each finding with its decision, where it went, and a link to the decision comment. Nothing else in the description changed.
-
-- **B:** B1 [#1170](https://github.com/cbartens/bkit/issues/1170) not planned · B2 [#1171](https://github.com/cbartens/bkit/issues/1171) · B3 commit `d993a64d1` · B4 [#1174](https://github.com/cbartens/bkit/issues/1174) not planned · B5 [#1175](https://github.com/cbartens/bkit/issues/1175).
-- **A:** A1 and A2 in [#1169](https://github.com/cbartens/bkit/issues/1169) · A3 in #1169 and [#1044](https://github.com/cbartens/bkit/issues/1044) · A4 [#1172](https://github.com/cbartens/bkit/issues/1172) · A5 [#1173](https://github.com/cbartens/bkit/issues/1173).
-- **Fixed:** the A lead paragraph said #883 carries A2. A2 is #1169's first task, as the [A2 decision](https://github.com/cbartens/bkit/issues/1012#issuecomment-7448229075) says.
-- **B intro:** now says the goal was reworded on 2026-12-06 (`ef4fe46f9`), and that the B decisions use the new wording.
-- **Footer list:** now includes #1170 to #1175.
-
-The #1044 body was trimmed to match A3 ([comment](https://github.com/cbartens/bkit/issues/1044#issuecomment-7450504654)).
-
-Still open: the two "Judgement calls for the owner" lines in B and A, and the "From #1077" line in A. They were not part of this decision pass.
-
-## 2026-12-06 · A2: the bkit-only trust rule is on `dev`
-
-Update to finding A2 under `Agents mean well` (the security reviewer is never told that the agent is trusted). Where the description and this comment differ, this comment wins.
-
-- [#883 — Validate findings and make review converge](https://github.com/cbartens/bkit/issues/883) is now in v6.3; the owner moved it on 6 December 2026. The description still says v6.4.
-- The owner decided that the shipped security reviewer keeps attacking the code "as an attacker would", because a project that builds software with bkit needs that. Only the bkit repository is told who is trusted.
-- That is done as a project rule, **Threat model**, in `.agents/rules.md` below `bkit:end`, in commit `d437ec4c5` on `dev` (not pushed yet). A reviewer rates a finding at the review's lowest severity when it needs the agent running under bkit to get around a guard or gate on purpose; a finding that an honest mistake, untrusted input or an outside party also triggers keeps its severity.
-- A2 stays open until a build shows the reviewer rating such findings `LOW`. No review has run with the rule yet.
-
-The wording and the checks run are in [this comment on #883](https://github.com/cbartens/bkit/issues/883#issuecomment-7450599459).
-
-### 15 December 2026 · Judge a workflow change against the first three goals
-
-For any proposal to add instructions, name the failure they should prevent and the evidence that would justify keeping them. Try the same task with the current and proposed behaviour. Check delivered correctness first, safe unattended completion second, then token cost. The same test can reveal an existing step that can safely be simplified. [#43 — Feature: Behavioural regression evaluation and measurement](https://github.com/cbartens/bkit/issues/43) owns controlled trials and [#845 — Stats review](https://github.com/cbartens/bkit/issues/845) can identify promising candidates from real runs.
-
-[#1092 — Manage: Future Releases milestone · measurement priorities](https://github.com/cbartens/bkit/issues/1092#issuecomment-7723975306)
+<!-- bkit-guide-form-alignment-20261125 -->
 ===== END UNTRUSTED =====
