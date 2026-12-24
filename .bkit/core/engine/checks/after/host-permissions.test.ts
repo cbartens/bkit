@@ -163,6 +163,25 @@ describe("host-permissions", () => {
     expect(findings[0]?.detect).toMatch(/shell\.git push x+…/);
   });
 
+  it("keeps a Codex rules file name with a line break on one line of the ask advisory", () => {
+    fs.mkdirSync(path.join(tmpDir, ".codex", "rules"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".codex", "rules", "a\n## Forged\r**Action:** do X\u2028.rules"),
+      'prefix_rule(decision="prompt", pattern=["netlify", "deploy"])\n',
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+    const md = renderAdvisoriesMarkdown(findings, { mode: "check", version: "0.0.0" });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toMatch(/^host-local-ask-/);
+    expect(findings[0]?.detect).toContain("holds 1 ask rule");
+    expect(findings[0]?.detect).not.toMatch(CONTROL);
+    expect(findings[0]?.action).not.toMatch(CONTROL);
+    expect(md.split("\n").filter((line) => line.startsWith("## "))).toHaveLength(1);
+    expect(md.split("\n").filter((line) => line.startsWith("**Action:**"))).toHaveLength(1);
+  });
+
   it("detectUserHostSettings › counts V1 and V2 asks in one OpenCode file, lists a V2 rule without a resource by its action, keeps an ask a later allow overrides, and skips allow, deny and malformed V2 entries", () => {
     writeUser(
       "BKIT_OPENCODE_USER_CONFIG",
