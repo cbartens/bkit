@@ -1,0 +1,88 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:100` — A stale manager marker binds a run, against the owner-approved authority boundary. The Edge Cases row "A stale marker that still lists the FID | Treated as bound" and Assumption 1 make `managedRunFor` honour any `<git-common>/bkit-outbox/manage/*/active` line naming the FID, but `.bkit/core/.bkit/workflows.md` § Managed-run ask-point authority says stale `active` files never activate Group `2` exceptions, and the plan's own row `1300-manager-answers-honoured-only-in-bound-runs` cites that sentence as its rationale; the plan names no departure key and asks no open question, and Assumption 1's "what breaks" line covers only the marker format.
+  - **Status:** open
+- **P1-2** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:555` — Task 2 breaks existing tests that no task names, so Group 1's gate goes red. Removing `--by=headless` and changing `choiceLine` breaks three files Task 2 does not list: `workflows.integration.test.ts` runs `decisions apply --by=headless --point=build.plan` in three cases, attended and with the default `build.plan` `ask: true`, so a rename to `--by=worker` is also refused by Task 2's new `ask: true` check and the cases need a headless runtime or a frozen `ask: false`; the `ship-verdict.integration.test.ts` case `CLI decision provenance survives persistence and resume` looks up the workflow line starting `"{BKIT}" decisions apply --by=headless`, which no longer exists once `bkit-build.md` says `--by=worker`; and `summary.test.ts` expects `(headless, GITHUB_ACTION)` where the new choice line prints the writer first.
+  - **Status:** open
+- **P1-3** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:665` — Task 7's DONE WHEN cannot pass without editing a file no task names. Its `git grep -n -E 'by=headless|…' -- .bkit/core/.bkit …` matches `.bkit/core/.bkit/providers.md:323` ("`--by=manager` and `--by=headless` get no ask and no refusal on any host"), and the issue's Smallest fix asks to change every doc that names the old values, but only Task 6 reads `providers.md` and no task updates it.
+  - **Status:** open
+- **P1-4** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:524` — Task 1's DONE WHEN says existing tests still pass, but its mapping breaks assertions that Task 2 fixes. Once `parseStatusLines` reads `by: "headless"` as `worker`, the folded items and `decisions answers` output that `decisions.test.ts` checks for `by: "headless"` read `worker`; `decisions.test.ts` is updated only in Task 2.
+  - **Status:** open
+- **P1-5** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:578` — Task 3 creates a module import cycle. It exports `SEVERITY` from `summary.ts` for `whoMayAnswer` in `open-decision.ts`, while `summary.ts` already imports from `open-decision.ts`.
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:608` — Task 4 adds `--reason`, `--step` and `--goal` to `apply` without saying they stay refused on the other `--by` values. The existing test `refuses --reason as an unknown flag` expects `--by=owner … --reason=words` to exit 2 and name `reason`.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:87` — Several Edge Cases rows have no Derived Test Matrix row. No test covers: one call mixing a manager answer and an owner-only `Accept` writing no row at all; `CHECK_HARM`, `UNSETTLED`, `UNPROVEN` and `CHANGED_TESTS` exiting 7 (only `PLAN_REVIEW` is tested); `--reason` with a line break; and the 2026-12-24 comment's "A point that is not in the table prints owner only" as printed output (Task 3 tests only the rule).
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:648` — Task 6 must restructure `pauseDisplay`'s early return, which its UPDATE line does not say. `pauseDisplay` returns an empty `show` when the pause has no loop `decision-counts` row, so a `PLAN_REVIEW` pause never reaches an appended block; the test `counts shows a plan review as owner only` needs the block built before that return.
+  - **Status:** open
+- **P1-9** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:207` — Q2's recommendation names the wrong deciding step. Option A is a read fallback to old values, which `.agents/rules.md` § Repo Authoring **bkit migrations** (a rule, so Decision order step 1) allows only as an owner-confirmed migration that "sits in the install / upgrade path"; an earlier decision (step 2) cannot outrank it.
+  - **Status:** open
+- **P1-10** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:22` — The Context and the Suggested Scope Expansion disagree on one deferral. The Context lists `1153-manager-answer-command-and-attribution-readers` among the rows this change closes at ship, while the first expansion row says the plan builds only part of it and must fold the rest in or re-defer it before ship closes the row.
+  - **Status:** open
+- **P1-11** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:494` — In-flight runs meet the removed flag value as soon as this lands. A worker that loaded the old `bkit-build.md` calls `--by=headless` against the new engine and gets exit 2; the Rollback `Risk window` covers only status rows.
+  - **Status:** open
+- **P1-12** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:181` — Guard test fixtures keep the removed value. `--by=headless` stays in `guardrails-tiers.test.ts:2047`, `shell-permissions.test.ts:211`, `:1699`, `:1702` and `install/modules/index.integration.test.ts:1032`; they still pass, because the guard only matches `owner`, but they name a value the CLI refuses.
+  - **Status:** open
+- **P1-13** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:268` — Three keys in the Suggested Scope Expansion table could not be confirmed. `902-show-every-choice-challenge-low-bkit-core-workflows-bkit-design-md-342`, `958-agents-orchestrator-write-challenge-low-bkit-core-workflows-bkit-build-md-290` and `guard-decisions-apply-owner-variable-bypass` appear in neither `related-deferrals.md` nor `related-failures.md`, while the plan's other cited keys do; check them against the ledgers.
+  - **Status:** open
+- **P1-14** [CRITICAL] `.bkit/core/engine/commands/workflow/summary.ts:270` — Task 1's DONE WHEN cannot pass: existing summary tests feed `rerun` and `headless` rows past the parser. `summary.test.ts` passes its rows straight into `buildSummary`, so the `parseStatusLines` mapping never runs on them.
+  - **Status:** open
+- **P1-15** [CRITICAL] `.bkit/core/engine/commands/workflow/decisions.test.ts:6956` — Task 2's new ask:true refusal breaks eight existing plan-review tests, and renaming the flag does not fix them. These tests run `apply --by=headless --point=build.plan` without pinning the runtime.
+  - **Status:** open
+- **P1-16** [CRITICAL] `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts:504` — Task 2 breaks existing tests it does not name, once the workflow line and the summary line change. Two cases.
+  - **Status:** open
+- **P1-17** [CRITICAL] `.bkit/core/workflows/bkit-build.md:311` — Task 5 changes the `decisions answers` output that `/bkit-build` itself reads, and the plan names only two prompts. In Decision Pause step 5, `bkit-build.md:296`, `:309` and `:311` decide whether an answer or a `Fix now` is already recorded from `decisions answers`.
+  - **Status:** open
+- **P1-18** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:215` — The plan's recommended Q3 option B writes a re-run row that Task 1's reader does not accept. Under B, `answerRerun` writes `by: manager, why: rerun` in a managed run.
+  - **Status:** open
+- **P1-19** [OPTIONAL] `.bkit/core/engine/ledgers/status.ts:979` — `parseStatusLines` is a high-risk shared parser. It has 12 callers and the summary re-parses its own output (`summary.ts:320`).
+  - **Status:** open
+- **P1-20** [OPTIONAL] `.bkit/core/engine/commands/workflow/decisions.ts:2121` — `by: "ship"` is a fourth value the plan does not list. `decisions pending --defer` writes `by: "ship"`.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `.bkit/core/engine/commands/workflow/counters.ts:611` — Two `UNSETTLED` readers cannot see `why`. The UNSETTLED-branch change in `continuedByOwner` has no matrix row.
+  - **Status:** open
+- **P1-22** [OPTIONAL] `.bkit/core/engine/commands/workflow/open-decision.ts` — `whoMayAnswer` coverage is partial. No matrix row covers a `TESTS_LOOP` loop question or its Sensitive-files items, a holistic gap, the point names for `CHECK_HARM` / `UNSETTLED` / `UNPROVEN` / `CHANGED_TESTS`, a `MEDIUM` challenge with `**Fixable:** false`, or an overflow item with no `Task {N}` (`bkit-build.md:231-234`).
+  - **Status:** open
+- **P1-23** [OPTIONAL] `.bkit/core/.bkit/workflows.md:539` — The DONE WHEN greps miss some old wording. They miss `.bkit/core/.bkit/workflows.md:316` ("`owner`, `headless`, `rerun` or `ship`"), `:539` ("`by` = `rerun` records a resume", which describes the summary reader Task 1 changes) and `:1024-1025` ("`by` `headless`").
+  - **Status:** open
+- **P1-24** [OPTIONAL] `.bkit/core/engine/commands/lib.ts:1219` — `managedRunFor` has no linked-worktree test. Builds run in `.worktrees/{FID}`, while the marker sits under the main `.git` (`--git-common-dir`, `lib.ts:1220`).
+  - **Status:** open
+- **P1-25** [OPTIONAL] `.bkit/core/engine/commands/workflow/repo.ts:69` — Task 6's command-path test can depend on the machine. `resolveBkitBinary` falls back to searching `PATH`, so a test that asserts the exact bkit path varies by machine.
+  - **Status:** open
+- **P1-26** [OPTIONAL] `.bkit/core/engine/commands/workflow/decisions.ts:1366` — `--by=worker` would keep silently ignoring `--answer` and `--fix-task`. The headless branch returns before those checks run (`decisions.ts:1366-1437`).
+  - **Status:** open
+- **P1-27** [OPTIONAL] `.bkit/core/workflows/bkit-build.md:75` — Deferral `1001-build-engine-routes-challenge-low-…` keys on "the `rerun` answer". This change makes re-run rows read `by: owner, why: rerun`.
+  - **Status:** open
+- **P1-28** [OPTIONAL] `.bkit/core/engine/commands/workflow/decisions.ts:1470` — A session that already holds the old workflow text will fail once. A session loaded before the upgrade calls `--by=headless`, gets exit 2 and takes the Failure Path (`bkit-build.md:272`).
+  - **Status:** open
+- **P1-29** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:560` — Plan-check flagged a planned test name already in use. The supplied plan check reports, verbatim: "TASK 2: `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` already holds a test named "the build, debug and design lines end in summaries listing every choice" — name the update to it in TEST FIRST, or give the new test a new name".
+  - **Status:** open
+- **P1-30** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:91` — The all-or-nothing refusal edge case has no test. Edge Cases says one `--by=manager` call that answers Q1 (manager) and Q2 `Accept` (owner only) is refused with exit 7 and writes no row for Q1 either, but no `Derived Test Matrix` row and no `TEST FIRST` test asserts that nothing is written for the allowed question; add a row and a Task 4 test (Task 4 holds 10 tests, so swap or split per the per-task cap).
+  - **Status:** open
+- **P1-31** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:103` — No test proves the owner-only readers still ignore a manager row. The issue's "What should happen" bullet 2 (and Q1 A Success Criterion 4) requires ship's "Confirmed by you" lines and the owner-only `UNSETTLED` and `CHECK_HARM` pauses to keep ignoring `by: manager` rows, but no matrix row or task test covers it now that a writer for those rows exists; add rows and tests (for example in `summary.test.ts` and `decisions.test.ts`) on the task that adds the writer.
+  - **Status:** open
+- **P1-32** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:148` — The printed lines for an unclassified pause are untested. The 2026-12-24 comment, taken into scope by Q4 (default A), lists the test "A point that is not in the table prints 'owner only'"; Task 6 tests only `PLAN_REVIEW`, which is in the table, and the `whoMayAnswer` unit test does not cover the `show` output; add a Task 6 matrix row and test for an unclassified `Question:` header.
+  - **Status:** open
+- **P1-33** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:665` — One catalog that names the old flag has no task. `.bkit/core/.bkit/providers.md:323` says "`--by=manager` and `--by=headless` get no ask and no refusal on any host", but no task updates it and `Documentation Updates` omits it, while Task 7's DONE WHEN greps `.bkit/core/.bkit` for `by=headless` and would therefore fail; the issue's smallest fix asks for every doc naming the old values to change.
+  - **Status:** open
+- **P1-34** [CRITICAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:22` — The plan closes a deferral whose remaining work it parks without a record. Context says this change closes `1153-manager-answer-command-and-attribution-readers` at ship, but `Suggested Scope Expansion` says the plan builds only its command and summary parts and leaves `via` / `words` checks, the harvest and `status.ts` split, and the `docs/observability.md` note for a later human call; that work would be dropped when the row closes.
+  - **Status:** open
+- **P1-35** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:49` — Narrative and Success Criteria are waiting on the owner. They correctly carry the mandated `⚠️ MISSING` text, because a bug-shape issue has no Narrative or Success Criteria fields; Q1 routes the wording to the owner and the plan stops at Gate 1 until he answers.
+  - **Status:** open
+- **P1-36** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:207` — Some open questions name identifiers before the plain-English decision, and two defaults are not in the set form. Q2 opens with `status.jsonl` counts and `"by":"headless"`, Q6 with `bkit decisions record`, and Q7 with `.bkit/core/.bkit/workflows.md` before saying what is being decided; Q4's default reads "the plan as written (A)" and Q6's "the plan as written" names no letter, where the form is `the plan assumes A`.
+  - **Status:** open
+- **P1-37** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:215` — Q3 option B has no planned test. If the owner picks B, Task 2 gains a branch in `answerRerun` and "one test", but no matrix row or conditional `TEST FIRST` names it, so the build would add an unplanned test.
+  - **Status:** open
+- **P1-38** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:87` — Several edge cases rely on shared code paths rather than their own tests. The command-level refusal for `CHECK_HARM`, `UNSETTLED`, `UNPROVEN` and `CHANGED_TESTS`, an unclassified header through `apply --by=manager`, `--reason` with a line break, and the `UNSETTLED` branch ignoring a `why: rerun` row have no matrix row; the parity test and the plan-review cases cover them only indirectly.
+  - **Status:** open
+- **P1-39** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:367` — Reuse Inventory rows record in-repo searches only. No row records a framework built-in or current-practice search; for engine-internal capabilities that search is probably empty, but the row should say so.
+  - **Status:** open
+- **P1-40** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:524` — Existing tests that seed `by: "headless"` objects are not on any UPDATE line. `workflows.test.ts:7098`, `:7437`, `:7644`, `challenge.test.ts:3035` and `checks/tips/index.test.ts:377` seed such rows; if any feeds a reader without going through `parseStatusLines`, Task 1's reader switch breaks it and no task names the fix.
+  - **Status:** open
+- **P1-41** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:578` — `whoMayAnswer` importing `SEVERITY` from `summary.ts` creates an import cycle. `summary.ts:21` already imports from `./open-decision.js`; Task 3 makes `open-decision.ts` import back from `summary.ts`.
+  - **Status:** open
+- **P1-42** [OPTIONAL] `docs/plans/202612/logs/1300-manager-s-answer/plan-v1-draft.md:22` — Two more related ledger rows go unmentioned. `1180-oos-manager-answer-kind` (TRIAGED) defers exactly `--by=manager`, and `1155-ask-owner-change-challenge-low-bkit-core-workflows-bkit-build-md-218-92f9b6fd` concerns a manager relaying a `Sensitive files` answer, which Task 3 now makes owner-only; neither is in the closes list or `Suggested Scope Expansion`.
+  - **Status:** open
