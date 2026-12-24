@@ -58,6 +58,82 @@ afterEach(() => {
 });
 
 describe("host-permissions", () => {
+  it('detectUserHostSettings › reports OpenCode V2 permissions rules whose effect is "ask" as an advisory and leaves the file unchanged', () => {
+    const body = JSON.stringify({
+      permissions: [{ action: "shell", resource: "git push *", effect: "ask" }],
+    });
+    const file = writeUser("BKIT_OPENCODE_USER_CONFIG", body);
+    fs.utimesSync(file, new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"));
+    const before = { body: fs.readFileSync(file), mtime: fs.statSync(file).mtimeMs };
+
+    const findings = detectUserHostSettings();
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toMatch(/^host-user-ask-/);
+    expect(findings[0]?.severity).toBe("advisory");
+    expect(findings[0]?.detect).toContain(file);
+    expect(findings[0]?.detect).toContain("holds 1 ask rule: shell.git push *: ask");
+    expect(findings[0]?.action).toContain(file);
+    expect({ body: fs.readFileSync(file), mtime: fs.statSync(file).mtimeMs }).toEqual(before);
+  });
+
+  it("detectHostPermissionAsks › reports V2 permissions ask rules in the repo-root opencode.json", () => {
+    const file = path.join(tmpDir, "opencode.json");
+    const body = JSON.stringify({
+      permissions: [{ action: "shell", resource: "git push *", effect: "ask" }],
+    });
+    fs.writeFileSync(file, body);
+
+    const findings = detectHostPermissionAsks(tmpDir);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe("host-local-ask-opencode-json");
+    expect(findings[0]?.severity).toBe("advisory");
+    expect(findings[0]?.detect).toContain("opencode.json holds 1 ask rule: shell.git push *: ask");
+    expect(findings[0]?.action).toContain("opencode.json");
+    expect(fs.readFileSync(file, "utf-8")).toBe(body);
+  });
+
+  it("detectUserHostSettings › counts V1 and V2 asks in one OpenCode file, lists a V2 rule without a resource by its action, keeps an ask a later allow overrides, and skips allow, deny and malformed V2 entries", () => {
+    writeUser(
+      "BKIT_OPENCODE_USER_CONFIG",
+      JSON.stringify({
+        permission: { bash: { "git stash drop *": "ask" } },
+        permissions: [
+          { action: "shell", resource: "git push *", effect: "ask" },
+          { action: "shell", resource: "git push *", effect: "allow" },
+          { action: "webfetch", resource: 42, effect: "ask" },
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "write", resource: "*", effect: "deny" },
+          null,
+          "ask",
+          ["ask"],
+          {},
+          { resource: "missing-action", effect: "ask" },
+          { action: 42, resource: "non-string-action", effect: "ask" },
+          { action: "missing-effect", resource: "*" },
+          { action: "invalid-effect", resource: "*", effect: "prompt" },
+        ],
+      }),
+    );
+
+    const findings = detectUserHostSettings();
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.severity).toBe("advisory");
+    expect(findings[0]?.detect).toContain("holds 3 ask rules");
+    expect(findings[0]?.detect).toContain("bash.git stash drop *: ask");
+    expect(findings[0]?.detect).toContain("shell.git push *: ask");
+    expect(findings[0]?.detect).toContain("webfetch: ask");
+    expect(findings[0]?.detect).not.toContain("webfetch.42");
+    expect(findings[0]?.detect).not.toContain("read.*");
+    expect(findings[0]?.detect).not.toContain("write.*");
+    expect(findings[0]?.detect).not.toContain("missing-action");
+    expect(findings[0]?.detect).not.toContain("non-string-action");
+    expect(findings[0]?.detect).not.toContain("missing-effect");
+    expect(findings[0]?.detect).not.toContain("invalid-effect");
+  });
+
   it("detectHostPermissionAsks › reports local ask rules per host", () => {
     fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
     fs.writeFileSync(

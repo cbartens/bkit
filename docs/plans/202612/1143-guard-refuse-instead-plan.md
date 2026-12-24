@@ -372,7 +372,7 @@ One group of two tasks: the OpenCode V2 read with the boundary comment, then the
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** List OpenCode V2 `permissions` ask rules in `jsonAsks`, and state the OpenCode boundary in a code comment
+- [x] **TASK 1:** List OpenCode V2 `permissions` ask rules in `jsonAsks`, and state the OpenCode boundary in a code comment
   - **READ:** `docs/testing.md`: § Which tier does a behaviour need? and § Test first
   - **READ:** `.bkit/core/.bkit/providers.md`: § Verified host limitations, OpenCode row ("No separate global permission-mode preset outside its permission rules (`permission` map / `permissions` array)"), the wording the code comment matches
   - **UPDATE:** `jsonAsks` in `.bkit/core/engine/checks/after/host-permissions.ts`: when `doc["permissions"]` is an array, each entry that is an object with a string `action` and `effect === "ask"` adds `{action}.{resource}: ask`, or `{action}: ask` when `resource` is not a string; other entries are skipped; rule order is not evaluated, so an `ask` that a later `allow` overrides is still listed; the existing `permissions.ask` object read and the V1 `permission` read are unchanged; the doc comment names V1 `permission`, V2 `permissions` and the OpenCode version the V2 shape was probed on (2.1.4)
@@ -390,7 +390,7 @@ One group of two tasks: the OpenCode V2 read with the boundary comment, then the
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Record the measured Cursor result in `providers.md`, rebuild `dist/`, re-render the mirrors and dogfood `bkit check`
+- [x] **TASK 2:** Record the measured Cursor result in `providers.md`, rebuild `dist/`, re-render the mirrors and dogfood `bkit check`
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files and § Docs (`providers.md` is an agent-read doc)
   - **READ:** `docs/architecture.md`: § Install Lifecycle (Three Phases) (post-install checks run in `bkit check`)
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Guardrails live-check table, Cursor row (line 334): record the #1282 field result as `Architecture & Component Changes` › `[MODIFY]` `.bkit/core/.bkit/providers.md` states it (Cursor CLI grok 2.0.25 reads `~/.grok/config.toml`, not `~/.cursor/cli-config.json`; refused-once and production ask not proven because the shipped `.cursor/hooks.json` is refused; Cursor IDE 3.35.11 keeps Run Mode in app state)

@@ -88,7 +88,7 @@ function asObject(value) {
         ? value
         : null;
 }
-/** Ask entries in a JSON host file: Claude/Cursor `permissions.ask`, OpenCode `permission.*: ask`. */
+/** Ask entries: Claude/Cursor `permissions.ask`, OpenCode V1 `permission` and V2 `permissions` (2.1.4). */
 function jsonAsks(doc) {
     const out = [];
     const ask = asObject(doc["permissions"])?.["ask"];
@@ -96,6 +96,16 @@ function jsonAsks(doc) {
         for (const row of ask)
             if (typeof row === "string")
                 out.push(row);
+    const rules = doc["permissions"];
+    if (Array.isArray(rules)) {
+        for (const row of rules) {
+            const rule = asObject(row);
+            if (typeof rule?.["action"] !== "string" || rule["effect"] !== "ask")
+                continue;
+            const resource = typeof rule["resource"] === "string" ? `.${rule["resource"]}` : "";
+            out.push(`${rule["action"]}${resource}: ask`);
+        }
+    }
     const permission = asObject(doc["permission"]);
     for (const [tool, value] of Object.entries(permission ?? {})) {
         const table = asObject(value);
@@ -272,6 +282,7 @@ function codexValue(top, key) {
     const hit = new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, "m").exec(top);
     return hit?.[1] ?? null;
 }
+// OpenCode has no separate global permission-mode preset; jsonAsks checks its permission rules.
 function alignmentFindings(host, file, text) {
     const out = [];
     const push = (key, detect, action) => void out.push({

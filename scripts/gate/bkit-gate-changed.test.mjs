@@ -48,7 +48,8 @@ function scratch(t) {
 }
 
 const gate = (files, env = {}) => {
-  const mergedEnv = { ...process.env, ...env };
+  const { BKIT_TEST_REPORT_DIR: _outerReportDir, ...inherited } = process.env;
+  const mergedEnv = { ...inherited, ...env };
   for (const [k, v] of Object.entries(mergedEnv)) {
     if (v === undefined) delete mergedEnv[k];
   }

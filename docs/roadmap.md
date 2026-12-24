@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-23T12:55:05Z)_
+_(refreshed 2026-12-24T13:47:34Z)_
 
 ### Design
 
@@ -42,7 +42,6 @@ _(refreshed 2026-12-23T12:55:05Z)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
-| 1143-guard-refuse-instead | Feature 1143-guard-refuse-instead reached PLANNED after plan close. | 1797717311685 |
 | 1156-update-step-engine | Feature 1156-update-step-engine reached PLANNED after plan close. | 1797462631040 |
 | 1168-stop-copying-docs | Feature 1168-stop-copying-docs reached PLANNED after plan close. | 1797461971726 |
 | 504-example-project | 504-example-project | 1791870640742 |
@@ -104,6 +103,7 @@ _(refreshed 2026-12-23T12:55:05Z)_
 | 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
 | 1135-keep-next-labels | Feature 1135-keep-next-labels reached BUILT after build close. | 1796906605513 |
 | 1137-orchestrators-settle-open | Feature 1137-orchestrators-settle-open reached BUILT after build close. | 1797464133435 |
+| 1143-guard-refuse-instead | Feature 1143-guard-refuse-instead reached BUILT after build close. | 1798120054787 |
 | 1148-local-build-quality | Feature 1148-local-build-quality reached BUILT after build close. | 1796859903682 |
 | 1151-rules-say-workflow | Feature 1151-rules-say-workflow reached BUILT after build close. | 1796389535166 |
 | 1153-may-answer-each | Feature 1153-may-answer-each reached BUILT after build close. | 1797469793574 |

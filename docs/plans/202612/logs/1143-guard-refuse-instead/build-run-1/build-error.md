@@ -1,0 +1,1 @@
+Worktree Setup stopped before writing build-input-1.md. workflows start resumed build run 1 with build-decision-1-11.md open for Task 64 of the previous plan. status resume reported active: false. The current two-task OpenCode plan cannot resolve that decision. Writing run 1's input would overwrite tracked evidence.
