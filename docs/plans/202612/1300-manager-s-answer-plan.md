@@ -5,7 +5,7 @@ bkitVersion: 6.3.0
 bkitLatest: 6.3.0
 -->
 
-Verdict: PENDING
+Verdict: PASS
 <!-- verdict:end -->
 
 # Record who answered each decision pause (owner, manager or worker) Implementation Plan
@@ -22,7 +22,7 @@ This plan:
 - Renames the `decision-answer.by` values per the owner's 2026-12-21 naming decision: `by` says who decided (`owner`, `manager`, `worker`), `why` says how (`headless`, `ask:false`, `settled`, `rerun`, `managed-run`).
 - Adds `bkit decisions apply --by=manager`, which checks each chosen option against the managed-run authority rules and refuses an owner-only answer.
 - Makes `bkit decisions answers` ignore a manager answer outside an active managed run bound to the decision file's FID.
-- Prints, in a bound managed run, who may answer each option and the command for each (the issue's 2026-12-24 comment; settled as Assumption 7).
+- Prints, in a bound managed run, who may answer each option and the command for each (the issue's 2026-12-24 comment; settled as Assumption 7). The owner command takes the form for the manager's host, read from a `host` file the manager writes beside the run's `active` marker; a run with no `host` file prints both forms, each labelled with its host (the owner's answer to Q5, decision `1300-manager-host-file-picks-owner-command-form`). `/bkit-manage` (#1073) writes that file in each per-host copy, and until then the manual #260 manager prompt writes it; this plan does not plan that work.
 - Fixes the readers that match `by` by exact value, and rewrites rows written before the rename once, during `bkit upgrade` (the owner's answer to Q2, decision `1300-old-by-values-migrated-on-upgrade`).
 
 **Source:** `docs/plans/202612/logs/1300-manager-s-answer/plan-input-1.md` (bug-shape issue body, four comments, owner naming decision). No design doc and no earlier plan exist. Workstreams: none named, so the whole issue is in scope. Plan caps: 5 tasks and 25 `TEST FIRST` tests per group; 10 tests across 3 test files per task.
@@ -68,11 +68,11 @@ In a managed run, the manager answers a worker's decision pause with one command
 4. Owner-only readers (ship's confirmation lines, `UNSETTLED`, `CHECK_HARM`) still ignore manager rows, while a manager `Try again` continues a loop.
 5. `bkit decisions answers` honours a `by: manager` row only inside an active managed run bound to the FID.
 
-Source: the owner adopted this wording on 2026-12-24 (answer to Q1).
+Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word for word; the owner had #1300 retyped as a Task with this wording on 2026-12-24 (answer to Q1).
 
 ### Process Sketch
 
-- **WHEN** a bound managed-run build pauses **→ THEN** the pause's `show` lines name who may answer each option and the manager and owner commands.
+- **WHEN** a bound managed-run build pauses **→ THEN** the pause's `show` lines name who may answer each option, the manager command and the owner command in the form for the host the run's `host` file names, or both owner forms, each labelled with its host, when the run has no `host` file.
 - **WHEN** the manager answers a manager-answerable option with `--by=manager` **→ THEN** a `decision-answer` row records `by: manager`, `why: managed-run`, the deciding `step` and the point, and the build routes on it as it would on the owner's answer.
 - **IF** the chosen option is owner-only (plan review, a hard blocker, a sensitive file, accepting a gap or a `HIGH` / `CRITICAL` / unfixable finding, or an unclassified pause) **→ THEN** the command exits 7, names the point and writes nothing.
 - **IF** no active managed run lists the decision file's FID **→ THEN** `--by=manager` is refused, and `decisions answers` prints any manager answer as `null` with a `flag`.
@@ -81,11 +81,11 @@ Source: the owner adopted this wording on 2026-12-24 (answer to Q1).
 
 ### Concrete Example
 
-**Setup:** The manager runs a managed run whose marker `<git-common>/bkit-outbox/manage/1094/active` lists `1288-opencode-v2-plugins`. That build holds two decision files: `build-decision-1-1.md` (`Question: PLAN_REVIEW`, `build.plan` has `ask: true`) and `build-decision-1-2.md` (`Question: VERIFY_GAPS`, `From: verify`, a used-up loop question Q1 and a fixable gap Q2).
+**Setup:** The manager runs a managed run whose marker `<git-common>/bkit-outbox/manage/1094/active` lists `1288-opencode-v2-plugins`, and whose `host` file beside it holds `claude`. That build holds two decision files: `build-decision-1-1.md` (`Question: PLAN_REVIEW`, `build.plan` has `ask: true`) and `build-decision-1-2.md` (`Question: VERIFY_GAPS`, `From: verify`, a used-up loop question Q1 and a fixable gap Q2).
 
 **Steps:**
 
-1. The worker runs `bkit decisions counts` for `build-decision-1-2.md` → the `show` lines end with a `Who may answer` block: Q1 lists A, B and C for the manager; Q2 lists B (`Fix now`) for the manager and A (`Accept`) as owner only; then the manager command and both owner command forms, each with the decision file's absolute path.
+1. The worker runs `bkit decisions counts` for `build-decision-1-2.md` → the `show` lines end with a `Who may answer` block: Q1 lists A, B and C for the manager; Q2 lists B (`Fix now`) for the manager and A (`Accept`) as owner only; then the manager command and the one owner command form for Claude Code (`"<BKIT>" decisions apply --by=owner …`), each with the decision file's absolute path.
 2. The manager runs `"<BKIT>" decisions apply --by=manager --file=<abs>/build-decision-1-2.md --answer=Q1=A --step=5 --reason="the gate failures fell after the last fix"` → exit 0; `status.jsonl` gains a `decision-answer` row with `by: manager`, `why: managed-run`, `step: 5`, `point: build.verify`.
 3. The worker runs `bkit decisions route` → it prints `granted: true`, so one more fix round runs.
 4. The manager runs `--by=manager --file=<abs>/build-decision-1-1.md --answer=Q1=A --step=3` → exit 7, `Q1 A (Accept) is owner only: ask:build.plan`; no row is written, and the manager asks the owner.
@@ -117,6 +117,9 @@ Source: the owner adopted this wording on 2026-12-24 (answer to Q1).
 | A manager answer read by `decisions answers` after the managed run's marker is gone | `answer: null` and a `flag`, so a standalone fixer does not act on it. |
 | A stale marker that still lists the FID | Treated as bound: the engine cannot tell a stale marker from a live one (Assumption 1). The owner accepted this (answer to Q8): Task 10 rewords the authority boundary sentence so that removing a finished run's marker is the manager's job. |
 | Pause shown outside a bound managed run | `show` is unchanged. |
+| The run's `host` file holds `codex` | The `Who may answer` block prints only the owner form `npx bkit decisions apply --by=owner …`. |
+| The run's `host` file holds `claude`, `cursor`, `opencode` or `antigravity` | The block prints only the owner form `"<BKIT>" decisions apply --by=owner …`. |
+| The run has no `host` file (a run started before this change), or the file names no host bkit knows | The block prints both owner forms, each labelled with its host. |
 | A standalone resume after the marker is gone, where `decisions answers` flags the manager's `Fix now` | The build asks the owner about that item and records only his reply with `--by=owner`; it never records the manager's choice as the owner's. |
 | `--reason`, `--step` or `--goal` with `--by=owner` or `--by=worker` | Exit 2 naming the flag; nothing written. |
 
@@ -174,7 +177,8 @@ Source: the owner adopted this wording on 2026-12-24 (answer to Q1).
 | Decision Pause step 5 asks the owner about an item decisions answers flags | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
 | counts shows who may answer each option in a bound managed run | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
 | counts shows an unclassified pause as owner only | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
-| counts shows the manager command and both owner command forms with the absolute decision file path | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
+| counts shows the manager command and both owner command forms with the absolute decision file path (a run with no `host` file, or one naming no known host) | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
+| counts shows only the owner command form for the host the run's host file names (one `it.each` over `codex` and `claude`) | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
 | check shows the same who-may-answer lines on resume | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
 | counts show is unchanged outside a managed run | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
 | rendered mirrors, `cli.md`, shared instructions and word ceilings match the edited sources | Static | `pnpm bkit:gate:static` (`bkit check`, `cli-doc.test.ts`, `instructions.test.ts`, `bkit:text:ceiling check`) | 10 |
@@ -204,8 +208,9 @@ Source: the owner adopted this wording on 2026-12-24 (answer to Q1).
 | `bkit decisions answers` items gain a `flag` field, and a manager answer outside a bound managed run prints `answer: null` | Output contract | `.bkit/core/workflows/bkit-build.md` Decision Pause step 5 (updated in Task 8), and the prompts that read `answers`: `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose` and `bkit-debug-failure-remediate`. |
 | `/bkit-build` Decision Pause step 5 treats an item that `decisions answers` prints with a `flag` as unanswered: it asks the owner and records only his reply with `--by=owner` | Workflow behaviour | The owner, on a standalone resume of a build a managed run paused. |
 | `bkit decisions counts` / `check` `show` gains a `Who may answer` block in a bound managed run | Output contract | The worker shows `PAUSE_SHOW` word for word and passes it to the manager. |
+| New file `<git-common>/bkit-outbox/manage/{N}/host` beside the `active` marker: one line holding the manager's host name (`claude`, `codex`, `cursor`, `opencode` or `antigravity`, the host module names of `ModuleName` in `.bkit/core/engine/install/manifest.ts`), written by the manager at run start; the engine only reads it, and a missing file or unknown name prints both owner forms | New file contract | The manager: `/bkit-manage` (#1073) writes it in each per-host copy, and until then the manual #260 manager prompt; `.bkit/core/.bkit/workflows.md` § Managed-run ask-point authority (Task 10). |
 | `## Decisions Taken Without You` lines read `({by}, {why}, {runtime})` instead of `({why}, {runtime})` | Owner-facing summary text | The owner, in every workflow summary. |
-| New names: `whoMayAnswer` (`open-decision.ts`), `MANAGER_ANSWER_POINTS` and `OWNER_ONLY_QUESTIONS` (`shared/settings.ts`), `managedRunFor` (`commands/lib.ts`), `WorkerAnswer` (replaces `HeadlessAnswer`), `EXIT_OWNER_ONLY` (`decisions.ts`), `migrateStatusAnswerText`, `migrateStatusLogs` and `isStatusLog` (`ledgers/migrate.ts`), `migrateDecisionAnswerBy` (`install/modules/core.ts`); `SEVERITY` moves from `summary.ts` to `plan-blocks.ts` | Naming | Engine code only. |
+| New names: `whoMayAnswer` (`open-decision.ts`), `MANAGER_ANSWER_POINTS` and `OWNER_ONLY_QUESTIONS` (`shared/settings.ts`), `managedRunFor` (`commands/lib.ts`, returns the bound run's folder or `null`), `WorkerAnswer` (replaces `HeadlessAnswer`), `EXIT_OWNER_ONLY` (`decisions.ts`), `migrateStatusAnswerText`, `migrateStatusLogs` and `isStatusLog` (`ledgers/migrate.ts`), `migrateDecisionAnswerBy` (`install/modules/core.ts`); `SEVERITY` moves from `summary.ts` to `plan-blocks.ts` | Naming | Engine code only. |
 
 **Sensitive-file changes:**
 
@@ -232,12 +237,8 @@ The plan touches no CI workflow, hook, guard, install permission, secret or rele
 - **Assumption 5:** Exit code `7` is unused by `bkit decisions apply` (it uses 2, 3, 4, 6 and 8 today). → If it is taken, Task 7 picks the next free code from `OWN_EXIT_MIN` to `OWN_EXIT_MAX` in `.bkit/core/engine/commands/lib.ts`.
 - **Assumption 6:** #1335 lands in its own change. Both changes edit `.bkit/core/.bkit/workflows.md` § Managed-run ask-point authority and `decisions.ts`; the conflicts are textual. → If #1335 removes `workflow:ship.confirm-assumed` first, Task 10's table edit rebases onto that.
 - **Assumption 7 — Printing who may answer each question (settled Q4):** A) Include it: Task 9 adds a `Who may answer` block to the pause's `show` lines in a bound managed run, built from the same rules the refusal uses. Step: 3. Reason: the issue's newest comment records this as the owner's idea of 24 December 2026 and says it is for this issue's plan to work out, so the issue thread itself puts it in scope; it also lists the tests Task 9 plans. Evidence: https://github.com/cbartens/bkit/issues/1300#issuecomment-8021848794. An owner answer overrides it. → If the owner overrides it, Task 9, its two `decisions.test.ts` tests and their `Derived Test Matrix` rows leave the plan, and the manager keeps routing by memory.
+- **Assumption 8 — The manager's host file (the owner's answer to Q5, decision `1300-manager-host-file-picks-owner-command-form`):** At run start the manager writes its host name into `<git-common>/bkit-outbox/manage/{N}/host`, beside the `active` marker, as one line holding `claude`, `codex`, `cursor`, `opencode` or `antigravity`. Workers do not carry the host. `/bkit-manage` (#1073) writes the file in each per-host copy, and until then the manual #260 manager prompt writes it; this plan does not plan that work. Task 9 reads the file from the folder `managedRunFor` returns, and Task 10 documents it in `.bkit/core/.bkit/workflows.md` § Managed-run ask-point authority. → If the writer uses another name, or no writer exists yet, the `Who may answer` block prints both owner forms, each labelled with its host, so the owner still gets a form that his host's guard accepts.
 
-- **Q5 — Which owner command form the printed lines show:** The owner's own answer must use a host-specific form: `npx bkit decisions apply --by=owner …` on Codex, and the quoted absolute bkit path on other hosts. The command runs in the manager's chat, and bkit does not know the manager's host. → The owner answers.
-  - A) Print both forms, each labelled with its host. — One extra line per pause; no new contract.
-  - B) Have the manager prompt write its host into the run folder, and print one form. — A new file contract with the manual prompt on #260.
-  - Recommended: A) Print both forms — Decision order step 5: fewest moving parts once built.
-  - Default if unanswered: the plan assumes A.
 - **Q9 — Runs paused in other worktrees [check this first]:** Should `bkit upgrade` also rewrite the old answers of builds paused in other worktrees? As built today, the upgrade's migrations rewrite files only in the checkout where the upgrade runs. A build paused in another worktree keeps its old answers. When it resumes, its worker runs the main checkout's bkit, so it gets the new engine without any upgrade of its own, and the new engine reads only the new names. That build can then misroute: an automatic `Stop` would stop again instead of asking, and a gate fixed by a re-run would be reported as a failure. The code settles the facts but not the choice: `migrateLedgerSchema` in `.bkit/core/engine/install/modules/core.ts` calls `migrateLedgers(process.cwd(), …)`, nothing in the install or upgrade path lists worktrees, and on 2026-12-24 `git worktree list` showed at least nine live worktrees under `.worktrees/` in this repository. → The owner answers.
   - A) The upgrade also rewrites the status logs of every other live worktree of the repository, as listed by `git worktree list --porcelain`. — Covers every paused run with no hand step. Each other worktree then holds an uncommitted change to its tracked status logs until its build commits; Task 1 reuses `activeRoots` in `.bkit/core/engine/commands/workflow/plans.ts` and adds the test `migrateDecisionAnswerBy rewrites the status logs of a linked worktree`.
   - B) The upgrade stays in its own checkout, and the engine refuses to read a status log that still holds an old `by` value, naming `bkit upgrade` in that worktree as the fix. — No misroute, but a paused run stops for a hand step; the plan needs a new detect-only check that it does not hold yet.
@@ -284,7 +285,7 @@ The issue has no `Out of Scope` section. The plan review and scope check named t
 | The rest of the covered deferral: `via` / `words` checks on `decision-answer` rows, the harvest and `status.ts` split of manager-answered stops from owner waits and `human-confirm` friction, and the `docs/observability.md` note | `docs/deferrals.jsonl` `1153-manager-answer-command-and-attribution-readers` | Manager attribution in status rows; Tasks 3 and 6 | Re-deferred under `1300-oos-manager-attribution-readers-rest` (`Out of Scope` row 2), so the original row is not closed by this plan. Fold the rest in only by human decision; the original row can then close with this change. |
 | Close the deferral that parks `--by=manager` itself | `docs/deferrals.jsonl` `1180-oos-manager-answer-kind` (TRIAGED, "The manager answer identity remains in the manager landing workstream") | Tasks 6 and 7 build exactly that answer kind | Close it with this change, by human decision. |
 | A manager's `Fix now` to a `Sensitive files` question recorded as the owner's | `docs/deferrals.jsonl` `1155-ask-owner-change-challenge-low-bkit-core-workflows-bkit-build-md-218-92f9b6fd` (TRIAGED) | Task 5 makes every option of a `Sensitive files` item owner only, and Task 7 refuses it | Close it with this change, by human decision, once Task 7's refusal lands. |
-| Show owner-answer commands only in the guard's standard form | #1303 — Show owner-answer commands only in the guard's standard form (OPEN) | Task 9's printed owner commands | Keep separate; Task 9 prints only the guard's standard forms (Q5), so #1303's planned check passes. |
+| Show owner-answer commands only in the guard's standard form | #1303 — Show owner-answer commands only in the guard's standard form (OPEN) | Task 9's printed owner commands | Keep separate; Task 9 prints only the guard's standard forms, one per the run's `host` file or both when it has none (the owner's answer to Q5), so #1303's planned check passes. |
 | Owner waits answered through `decisions apply` are counted as idle | #1334 — Owner waits answered through decisions apply are counted as idle (OPEN) | Its fix closes an `owner-pause` on a `decision-answer` with `by: owner`, which after this plan also matches re-run rows | Keep separate; note on #1334 that it should skip `why: rerun`. |
 | Let the manager accept test exceptions it can prove | #1333 — Let the manager accept test exceptions it can prove (OPEN) | `UNPROVEN` and `CHANGED_TESTS` in `OWNER_ONLY_QUESTIONS` (Task 5) | Keep separate; it depends on this issue. |
 | `earlierUsedUpPause` should skip a pause settled by an owner or manager answer | `docs/deferrals.jsonl` `1180-rules-one-decision-challenge-low-bkit-core-engine-commands-workflow-decisions-ts-301-8243057c` (OPEN) | Task 6's manager `Try again` | Keep deferred unless the human folds it in. |
@@ -296,7 +297,7 @@ The issue has no `Out of Scope` section. The plan review and scope check named t
 | `decisions record --from-grill` stamps `why: ask:false` after an owner-stopped grill | `docs/deferrals.jsonl` `902-show-every-choice-challenge-low-bkit-core-workflows-bkit-design-md-342` | Honest `why` values on `record` rows (Task 3) | Keep deferred: it needs a design-workflow change, not an engine one. |
 | A text-ceiling raise attributed only by a headless assumed answer | `docs/deferrals.jsonl` `1151-rules-say-workflow-challenge-low-scripts-gate-bkit-text-ceiling-json-3` | Who-decided attribution | Keep deferred: an owner-only file needs an owner gate, not a row value. |
 | A manager answer for `ask:design.grill` through `decisions record --by=manager` | `.bkit/core/.bkit/workflows.md` § Managed-run ask-point authority row `ask:design.grill` | `decisions record` (Task 3) | Needs a design decision: `owner-answer` rows with `by: manager` already cover grill turns. |
-| Drop the manager prompt's own routing text once the pause prints who may answer | #260 — Create and refine the bkit-manage prompt; issue comment 2026-12-24 | Task 9 output | Keep as a #260 prompt revision after this lands; the prompt is not in this repository. |
+| Drop the manager prompt's own routing text once the pause prints who may answer | #260 — Create and refine the bkit-manage prompt; issue comment 2026-12-24 | Task 9 output | Keep as a #260 prompt revision after this lands; the prompt is not in this repository. The same revision writes the run's `host` file until `/bkit-manage` (#1073) does (the owner's answer to Q5). |
 | A repeat used-up pause drops `Decide` from its loop question | `docs/deferrals.jsonl` `1180-rules-one-decision-challenge-low-bkit-core-engine-commands-workflow-decisions-ts-698-6180b6f1` | `pauseDisplay` and loop questions (Task 9) | Keep deferred: separate loop-question wording defect. |
 | The orchestrator's own Q1 on challenge, changed-tests and unproven pauses | `docs/deferrals.jsonl` `958-agents-orchestrator-write-challenge-low-bkit-core-workflows-bkit-build-md-290` | Decision Pause recording | Keep deferred. |
 | The owner-answer guard misses a bkit path held in a shell variable | `docs/failures.jsonl` `guard-decisions-apply-owner-variable-bypass` | `decisions apply --by=owner` | Keep deferred: guard work, and guard files are sensitive. |
@@ -307,7 +308,7 @@ The issue has no `Out of Scope` section. The plan review and scope check named t
 - [ ] **New API Route** — not applicable: bkit exposes no HTTP route.
 - [ ] **New DB Table/Column** — not applicable: status rows are JSONL fields in a tracked file (`docs/data-schema.md` § Checkout records).
 - [x] **Role-Gated Mutation** — the engine, not the prompt, checks who may answer: `--by=manager` refuses an owner-only option with exit 7 and refuses outside a bound managed run (Tasks 4 to 7); `decisions answers` hides an unbound manager answer, and `/bkit-build` asks the owner about it instead of recording it as his (Task 8). `--by=owner` keeps the host Allow-prompt guard from #1234, unchanged.
-- [x] **User Input** — validated in the handler: `--answer` matches `Q{n}={letter}` against the file's options; `--step` is 1-6 with `--goal` only at 6 (`stepFlags`); `--reason` and `--goal` are single lines (`lineFlag`); the decision file path stays inside its checkout (`appendRow`). Marker lines are read as plain text and compared for equality only (`docs/security.md` § Input validation).
+- [x] **User Input** — validated in the handler: `--answer` matches `Q{n}={letter}` against the file's options; `--step` is 1-6 with `--goal` only at 6 (`stepFlags`); `--reason` and `--goal` are single lines (`lineFlag`); the decision file path stays inside its checkout (`appendRow`). Marker lines are read as plain text and compared for equality only, and the run's `host` file is compared against the five host names only, never run or put into a path (`docs/security.md` § Input validation).
 - [ ] **PII** — not applicable: rows carry no personal data.
 - [ ] **Redirect URL** — not applicable.
 - [ ] **Webhook** — not applicable.
@@ -322,7 +323,7 @@ The threat model is `Agents mean well` (`.agents/rules.md` § Security & Data **
 - [x] **Package Management:** no package is added or removed; `package.json` and `pnpm-lock.yaml` are untouched.
 - [x] **Dependency Versions:** `pnpm bkit:deps:outdated` (2026-12-24) lists only dev-tool patch or minor gaps (`vitest` 5.1.0 → 5.1.2, `oxlint` 1.92.0 → 1.98.0, `prettier` 3.9.10 → 3.10.3, `tsx` 4.23.15 → 4.23.16) plus `cross-spawn` 7.1.2 → 8.0.0, `@types/node` 24 → 26 and `vite` 6 → 8 majors; none blocks this change. Node v24.22.0 matches `.nvmrc` (24); pnpm 10.34.9.
 - [x] **Existing-Solution Search (reuse over duplicate):** recorded in `Reuse Inventory`; every capability extends an existing module, and no new file is planned.
-- [x] **User Context:** every file the plan names was opened in this worktree. The missing fact is Assumption 1 (marker format), in `Open Questions & Assumptions`; the acceptance text is the owner's answer to Q1.
+- [x] **User Context:** every file the plan names was opened in this worktree. The missing fact is Assumption 1 (marker format), in `Open Questions & Assumptions`; the acceptance text comes word for word from the #1300 issue body (the owner's answer to Q1).
 - [x] **Project Context:** read `docs/decisions.jsonl` rows `1193-directed-status-rows`, `1153-managed-run-ask-point-authority`, `891-resume-reruns-a-red-gate-pause`, `902-apply-headless-point-flag`, `957-reruns-follow-answers`, `1180-headless-recommended-stop`, `1234-owner-answer-prompts-in-managed-runs-where-a-person-is-asked`, `489-no-code-without-a-production-caller` and `build-plan-execute-renamed-to-build-plan-tasks-with-read-aliases-and-an-overrides-migration`; `docs/knowledge.jsonl` row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`.
 - [x] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md` assessed through `.agents/docs.md`; the tiers and test placement follow `docs/testing.md` (see `Documentation Consultation`).
 - [x] **Prerequisite Plans:** None. #1335's plan touches the same files; see Assumption 6 and `Integration Shape` under the runbook.
@@ -366,13 +367,13 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 | setup | `docs/setup.md` | no — no local setup change | none | none | None. |
 | capabilities | `docs/capabilities.md` | yes — reuse search | `docs/capabilities.md` rows `Owner decisions`, `Persistent project knowledge` | partial | Product-level rows only; no row to change. |
 | areas | `docs/areas.md` | yes — responsibility | `docs/areas.md` § Area breakdown (`Planning, delegation and human decisions`) | covered | None. |
-| workflow catalog | `.bkit/workflows.md` | yes — ask points and authority table | `.bkit/core/.bkit/workflows.md` § Ask points, § Managed-run ask-point authority, status row table | covered | Task 10 updates it; Task 5 checks parity. |
+| workflow catalog | `.bkit/workflows.md` | yes — ask points, authority table and the managed-run folder | `.bkit/core/.bkit/workflows.md` § Ask points, § Managed-run ask-point authority (its **Active-run boundary and resolution** bullets name the `active` marker and no `host` file), status row table | covered | Task 10 updates it, including the run's `host` file (the owner's answer to Q5); Task 5 checks parity. |
 | host catalog | `.bkit/providers.md` | yes — the owner-answer guard row names `--by=headless` | `.bkit/core/.bkit/providers.md` § Guardrails, `Owner answers` row | covered | Task 10 updates the row to `--by=worker`; Task 9 reads it for the owner command forms. |
 | CLI catalog | `.bkit/cli.md` | yes — `decisions apply` flags | `.bkit/core/.bkit/cli.md` `decisions` table; `pnpm cli:sync` | covered | Regenerated in Tasks 3, 6, 7, 8 and 10. |
 | ledger format | `.bkit/jsonl.md` | yes — `decision-answer.by` | `.bkit/core/.bkit/jsonl.md` § Ledgers & Writers and status notes | covered | Task 10 updates the `by` note and the `--by=headless` example in § Ledgers & Writers. |
 | authoring | `.bkit/authoring.md` | yes — rules and workflow edits | `.agents/rules.md` § Repo Authoring; knowledge row on word-neutral edits | covered | Tasks 3, 8 and 10 keep edits word-neutral. |
 | shared instructions | `.bkit/instructions.md` | yes — rule and shared sentence | `.bkit/instructions.md` `Decide or ask` entries and the build checklist sentence | covered | Tasks 3, 8 and 10 run `pnpm instructions:sync`. |
-| decisions | `docs/decisions.jsonl` | yes | rows listed under Pre-Flight **Project Context** | covered | Seven `1300-*` decision rows and four `1300-oos-*` deferral rows written (Ledger rows line). |
+| decisions | `docs/decisions.jsonl` | yes | rows listed under Pre-Flight **Project Context** | covered | Eight `1300-*` decision rows and four `1300-oos-*` deferral rows written (Ledger rows line). |
 | knowledge | `docs/knowledge.jsonl` | yes | row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` | covered | None. |
 
 Carry each required read and each doc update into the runbook task that needs it (`READ:` and `UPDATE:` lines).
@@ -383,7 +384,7 @@ bkit has no database. The change is to the `decision-answer` row of each run's `
 
 ### Data Schema Usage
 
-- **Input (Read):** `decision-answer.by`, `.why`, `.q`, `.answer`, `.file`; `decision-counts.loop`; `workflow-started.limits`; decision file headers `Question`, `From`, `Plan`; plan task `**Severity:**` meta lines; `<git-common>/bkit-outbox/manage/*/active` lines.
+- **Input (Read):** `decision-answer.by`, `.why`, `.q`, `.answer`, `.file`; `decision-counts.loop`; `workflow-started.limits`; decision file headers `Question`, `From`, `Plan`; plan task `**Severity:**` meta lines; `<git-common>/bkit-outbox/manage/*/active` lines; the bound run's `<git-common>/bkit-outbox/manage/{N}/host` line.
 - **Output (Write):** `decision-answer` rows from `decisions apply --by=manager|worker|owner`, `decisions route --rerun` and `decisions record`; rewritten `decision-answer` rows from the `bkit upgrade` migration.
 
 ### Data Schema Changes
@@ -418,12 +419,13 @@ Every capability below is a bkit-internal contract (status rows, decision files,
 | `answers` ignores unbound manager rows | `.bkit/core/engine/commands/workflow/decisions.ts` (`answers`) | read `answers.run` | `answers` emits items from `pauseOf` | EXTEND | Null the answer and add `flag` when `managedRunFor` is false. |
 | The build asks the owner about a flagged manager answer | `.bkit/core/workflows/bkit-build.md` (Decision Pause step 5) | `git grep -n 'decisions answers' .bkit/core/workflows/bkit-build.md`; `workflow-shape.test.ts` `Decision Pause step 5 omits --by=owner when decisions answers already lists the item answered Fix now` | Step 5's `{ANSWER_FLAGS}` rule reads `decisions answers` | EXTEND | Treat an item `decisions answers` prints with a `flag` as unanswered, so the owner is asked and only his reply is recorded with `--by=owner`. |
 | Who-may-answer lines at a pause | `.bkit/core/engine/commands/workflow/decisions.ts` (`pauseDisplay`) | `git grep -n pauseDisplay`; `git grep -n resolveBkitBinary` | `pauseDisplay` builds `show` for `counts` and `check`; `resolveBkitBinary` in `repo.ts` gives the bkit path | EXTEND | Append the block when bound; reuse `resolveBkitBinary`. |
+| Owner command form for the manager's host | `.bkit/core/engine/commands/lib.ts` (`managedRunFor`) | `git grep -n -E 'bkit-outbox/manage\|"manage"'` across the engine and hooks; `git grep -n -E '"antigravity"'` for a host name list; `git grep -n -E 'export function (detectHost\|currentHost\|hostOf)'` | `isManagedRun` walks `manage/*/active` (the hooks hold their own copies); no reader of a `host` file and no runtime host detection exist; `ModuleName` in `install/manifest.ts` lists the five host names | EXTEND | `managedRunFor` returns the bound run's folder instead of a bare `true`, so `pauseDisplay` reads `host` from that folder with no second walk; the host names come from `ModuleName` (the owner's answer to Q5). |
 | Owner-only exit code | `.bkit/core/engine/commands/workflow/decisions.ts` | `git grep -n 'EXIT_[A-Z_]* = [0-9]'` | `EXIT_HARD_BLOCKERS = 4`, `EXIT_BAD_DECISION = 6`; `EXIT_ROW_REFUSED = 8` in `ledgers.ts` | EXTEND | Add `EXIT_OWNER_ONLY = 7` beside them. |
 | Built-CLI integration test | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | `git grep -l '"decisions"' -- '*.integration.test.ts'` | `choices taken without the owner reach the summary (headless, built CLI)` | EXTEND | Update the worker line and the `recordDesignAndBuild` helper; the manager summary and ship cases are unit fixtures in `summary.test.ts` (the owner's test-trim answer). |
 
 ## Architecture & Component Changes
 
-**Ledger rows:** `1300-by-names-who-decided`, `1300-manager-answers-checked-per-option`, `1300-worker-answers-follow-the-ask-setting`, `1300-rerun-answers-only-through-route`, `1300-manager-answers-honoured-only-in-bound-runs`, `1300-old-by-values-migrated-on-upgrade`, `1300-who-may-answer-rules-in-engine-with-parity-test`, `1300-oos-managed-run-marker-liveness`, `1300-oos-manager-attribution-readers-rest`, `1300-oos-later-group-takeover-gate-rerun`, `1300-oos-gate-opt-out-authority-reconcile`
+**Ledger rows:** `1300-by-names-who-decided`, `1300-manager-answers-checked-per-option`, `1300-worker-answers-follow-the-ask-setting`, `1300-rerun-answers-only-through-route`, `1300-manager-answers-honoured-only-in-bound-runs`, `1300-old-by-values-migrated-on-upgrade`, `1300-who-may-answer-rules-in-engine-with-parity-test`, `1300-manager-host-file-picks-owner-command-form`, `1300-oos-managed-run-marker-liveness`, `1300-oos-manager-attribution-readers-rest`, `1300-oos-later-group-takeover-gate-rerun`, `1300-oos-gate-opt-out-authority-reconcile`
 
 ### Database Migrations
 
@@ -494,7 +496,7 @@ None. bkit has no database. The upgrade rewrite of old status rows (Task 1) is r
 - `apply --by=rerun` branch deleted; `answerRerun` writes `why: "rerun"` with `by: "manager"` when `managedRunFor(cwd, fid)` holds, else `by: "owner"` (decision `1300-rerun-answers-only-through-route`).
 - `record`: every row carries `by: "worker"`.
 - `answers`: a `by: "manager"` item outside a bound run prints `answer: null` and `flag: "manager answer outside an active managed run for {FID}"`.
-- `pauseDisplay`: in a bound run, builds `Who may answer:`, one line per question, the manager command and both owner forms (Q5), each with the absolute decision file path from `resolveBkitBinary`. The block is built before the early return for a pause with no loop `decision-counts` row, so a `PLAN_REVIEW` or unclassified pause shows it too.
+- `pauseDisplay`: in a bound run, builds `Who may answer:`, one line per question, the manager command and the owner form for the host named in the `host` file of the folder `managedRunFor` returns (`codex` → `npx bkit decisions apply --by=owner …`; `claude`, `cursor`, `opencode` or `antigravity` → `"<BKIT>" decisions apply --by=owner …`), or both forms, each labelled with its host, when the file is missing, unreadable or names no known host (the owner's answer to Q5), each with the absolute decision file path and the bkit path from `resolveBkitBinary`. The block is built before the early return for a pause with no loop `decision-counts` row, so a `PLAN_REVIEW` or unclassified pause shows it too.
 
 ### Workflow — Decision Pause
 
@@ -508,7 +510,7 @@ None. bkit has no database. The upgrade rewrite of old status rows (Task 1) is r
 #### [MODIFY] `.bkit/core/engine/commands/lib.ts`
 
 - **Existence Check:** exists; `isManagedRun` at line 1225, `outboxRoot` at 1219.
-- New export `managedRunFor(cwd, fid)`: true when a line of some `<outboxRoot>/manage/*/active` file equals `fid` or its leading number. An unreadable marker counts as not bound (fails closed for the manager).
+- New export `managedRunFor(cwd, fid)`: returns the run folder `<outboxRoot>/manage/{N}` whose `active` file has a line equal to `fid` or its leading number, else `null`; callers treat a folder as bound. An unreadable marker counts as not bound (fails closed for the manager). Task 9 reads the run's `host` file from the returned folder.
 
 #### [MODIFY] `.bkit/core/engine/shared/settings.ts`
 
@@ -520,7 +522,7 @@ None. bkit has no database. The upgrade rewrite of old status rows (Task 1) is r
 #### [MODIFY] `.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/jsonl.md`, `.bkit/core/.bkit/providers.md`, `.bkit/core/.bkit/cli.md`, `.bkit/core/.agents/rules.md`
 
 - **Existence Check:** all exist.
-- New `by` and `why` values; `--by=worker` and `--by=manager` in § Ask points and § Managed-run ask-point authority; the refusal exit and the `Who may answer` block; **Decide or ask** names `--by=worker` and `--by=manager` (word-neutral); `providers.md` § Guardrails `Owner answers` row names `--by=worker`; `cli.md` regenerated by `pnpm cli:sync`; host mirrors by `pnpm tsx .bkit/core/engine/cli.ts upgrade`.
+- New `by` and `why` values; `--by=worker` and `--by=manager` in § Ask points and § Managed-run ask-point authority; the refusal exit and the `Who may answer` block; the run's `host` file and the owner form it picks (`workflows.md`); **Decide or ask** names `--by=worker` and `--by=manager` (word-neutral); `providers.md` § Guardrails `Owner answers` row names `--by=worker`; `cli.md` regenerated by `pnpm cli:sync`; host mirrors by `pnpm tsx .bkit/core/engine/cli.ts upgrade`.
 
 ### Cron Jobs & Scheduled Tasks
 
@@ -550,7 +552,7 @@ None.
 | Doc | Change required |
 | --- | --- |
 | `docs/knowledge.jsonl` | None planned. |
-| `docs/decisions.jsonl` | Seven `1300-*` rows written with this plan (Ledger rows line). |
+| `docs/decisions.jsonl` | Eight `1300-*` rows written with this plan (Ledger rows line). |
 | `docs/deferrals.jsonl` | Four `1300-oos-*` rows written with this plan, one per `Out of Scope` row (Ledger rows line). |
 | `docs/architecture.md` | None: no new component or boundary. |
 | `docs/technology.md` | None. |
@@ -559,7 +561,7 @@ None.
 | `docs/testing.md` | § Key test files: only the rows whose description this change makes wrong are updated, and no row copies a test name (the owner's test-trim answer). |
 | `docs/observability.md` | § Bookkeeping effects and receipts: `## Decisions Taken Without You` lines name who decided. |
 | `docs/migrations.md` | § Migrations: row for the upgrade rewrite of old `decision-answer.by` values (Task 1). |
-| `.bkit/core/.bkit/workflows.md` (mirror `.bkit/workflows.md`) | Status row table `decision-answer` (line 316); the verify-pause coverage row on re-runs (line 539); § Ask points `--by=worker`, `by: worker` (lines 1020, 1024 and 1054); § Managed-run ask-point authority: the manager records with `bkit decisions apply --by=manager`, exit 7 refusal, the `Who may answer` block, and the stale-marker sentence per Q8. |
+| `.bkit/core/.bkit/workflows.md` (mirror `.bkit/workflows.md`) | Status row table `decision-answer` (line 316); the verify-pause coverage row on re-runs (line 539); § Ask points `--by=worker`, `by: worker` (lines 1020, 1024 and 1054); § Managed-run ask-point authority: the manager records with `bkit decisions apply --by=manager`, exit 7 refusal, the `Who may answer` block, the run's `host` file and the owner form it picks (Q5), and the stale-marker sentence per Q8. |
 | `.bkit/core/.bkit/jsonl.md` (mirror `.bkit/jsonl.md`) | Replace the `headless` / `rerun` note with the `by` and `why` value lists; § Ledgers & Writers names `bkit decisions apply --by=worker`. |
 | `.bkit/core/.bkit/providers.md` (mirror `.bkit/providers.md`) | § Guardrails `Owner answers` row: `--by=manager` and `--by=worker` get no ask and no refusal on any host. |
 | `.bkit/core/workflows/bkit-build.md` (host mirrors) | `--by=worker` in the Limits bullet, Decision Pause step 3 and the step checklist (Task 3); step 5 asks the owner about an item `decisions answers` flags (Task 8). |
@@ -683,7 +685,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 <!-- bkit:task 4 start -->
 
 - [ ] **TASK 4:** Tell whether an active managed run lists a FID, and name the manager on a re-run answer in that run
-  - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: new export `managedRunFor(cwd, fid)` beside `isManagedRun`: true when a line of some `<outboxRoot>/manage/*/active` equals the FID or its leading number; the marker is found under the main `.git` (`--git-common-dir`) from the main checkout and from a linked worktree; an unreadable marker is not a match; `isManagedRun` keeps its one caller (`workflows.ts`)
+  - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: new export `managedRunFor(cwd, fid)` beside `isManagedRun`: returns the run folder `<outboxRoot>/manage/{N}` whose `active` has a line equal to the FID or its leading number, else `null`, so Task 9 can read the run's `host` file from it; the marker is found under the main `.git` (`--git-common-dir`) from the main checkout and from a linked worktree; an unreadable marker is not a match; `isManagedRun` keeps its one caller (`workflows.ts`)
   - **UPDATE:** `answerRerun` in `.bkit/core/engine/commands/workflow/decisions.ts`: writes `by: "manager"` with `why: "rerun"` when `managedRunFor(cwd, fid)` holds, else `by: "owner"` with `why: "rerun"` (the owner's answer to Q3, decision `1300-rerun-answers-only-through-route`)
   - **READ:** `outboxRoot` in `.bkit/core/engine/commands/lib.ts`: the `<git-common>/bkit-outbox` path
   - **READ:** `isManagedRun` in `.bkit/core/engine/commands/lib.ts`: the directory walk `managedRunFor` shares
@@ -801,16 +803,19 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 <!-- bkit:task 9 start -->
 
 - [ ] **TASK 9:** Show who may answer each option, with the commands, at a bound managed-run pause
-  - **UPDATE:** `pauseDisplay` in `.bkit/core/engine/commands/workflow/decisions.ts`: when `managedRunFor` holds, build `Who may answer:`, one line per unanswered question (`Q{n}: manager may answer {letters and options}. Only the owner may answer {letters and options}.`, or `Q{n}: owner only ({point}).`), then the manager command, the Codex owner form (`npx bkit decisions apply --by=owner …`) and the other-hosts owner form (`"<BKIT>" decisions apply --by=owner …`), each with the absolute decision file path and the bkit path from `resolveBkitBinary`; build the block before the early return for a pause with no loop `decision-counts` row (line 296), so a `PLAN_REVIEW` or unclassified pause shows it too
+  - **UPDATE:** `pauseDisplay` in `.bkit/core/engine/commands/workflow/decisions.ts`: when `managedRunFor` returns a run folder, build `Who may answer:`, one line per unanswered question (`Q{n}: manager may answer {letters and options}. Only the owner may answer {letters and options}.`, or `Q{n}: owner only ({point}).`), then the manager command and the owner command, each with the absolute decision file path and the bkit path from `resolveBkitBinary`; build the block before the early return for a pause with no loop `decision-counts` row (line 296), so a `PLAN_REVIEW` or unclassified pause shows it too
+  - **UPDATE:** `pauseDisplay` in `.bkit/core/engine/commands/workflow/decisions.ts`: the owner command's form comes from the first line of `{run folder}/host`, trimmed: `codex` → the Codex form (`npx bkit decisions apply --by=owner …`); `claude`, `cursor`, `opencode` or `antigravity` → the other-hosts form (`"<BKIT>" decisions apply --by=owner …`); a missing or unreadable file, or any other name, → both forms, each labelled with its host (the owner's answer to Q5, decision `1300-manager-host-file-picks-owner-command-form`); the file is only compared against those names, never run or joined into a path
+  - **READ:** `ModuleName` in `.bkit/core/engine/install/manifest.ts`: the five host module names the `host` file holds
   - **READ:** `resolveBkitBinary` in `.bkit/core/engine/commands/workflow/repo.ts`: the absolute bkit path, which falls back to a `PATH` search; tests pin `node_modules/.bin/bkit` in the temporary checkout or assert the command's shape, so they do not depend on the machine
   - **READ:** `.bkit/core/engine/commands/workflow/open-decision.ts`: Task 5's `whoMayAnswer` per-option answer
   - **READ:** `.bkit/core/.bkit/providers.md`: § Guardrails, the `Owner answers` row, for the two standard owner forms
   - **DEPENDS ON:** 4, 5, 6
-  - **DONE WHEN:** the four tests below pass, and `counts show is unchanged outside a managed run` in `.bkit/core/engine/commands/workflow/decisions.test.ts` passes; `pnpm build` leaves `dist/` matching the source. A plan review takes the same early-return path as the unclassified pause below, and Task 5's `a plan review is the owner's and names ask:build.plan` proves its point (the owner's test-trim answer).
+  - **DONE WHEN:** the five tests below pass, and `counts show is unchanged outside a managed run` in `.bkit/core/engine/commands/workflow/decisions.test.ts` passes; `pnpm build` leaves `dist/` matching the source. A plan review takes the same early-return path as the unclassified pause below, and Task 5's `a plan review is the owner's and names ask:build.plan` proves its point (the owner's test-trim answer).
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows who may answer each option in a bound managed run` fails on `show` holding no "Who may answer" block
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows an unclassified pause as owner only` fails on `show` holding no "owner only (unclassified)" line
-    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows the manager command and both owner command forms with the absolute decision file path` fails on `show` holding no `--by=manager` command line
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows the manager command and both owner command forms with the absolute decision file path` (one `it.each` over a run with no `host` file and one whose `host` file names no known host, its title without `%s`, so both rows report this name) fails on `show` holding no `--by=manager` command line and no owner form labelled with its host
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows only the owner command form for the host the run's host file names` (one `it.each` over `codex` and `claude`, its title without `%s`, so both rows report this name) fails on `show` holding no owner command, or both owner forms, instead of only the form for the named host
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `check shows the same who-may-answer lines on resume` fails on the `check` output's `show` holding no "Who may answer" block
 
 <!-- bkit:task 9 end -->
@@ -819,6 +824,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 - [ ] **TASK 10:** Bring the catalogs, rules and project docs in line with the new values and the manager command
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: status row table `decision-answer` (`by` and `why` values, line 316, keeping `ship`); the verify-pause coverage row that says `by` = `rerun` records a resume (line 539) reads `why` = `rerun`; § Ask points `--by=worker` and `by: worker` (lines 1020, 1024 and 1054, naming `--by=headless` and `by` `headless`); § Managed-run ask-point authority: the manager records with `bkit decisions apply --by=manager`, an owner-only answer exits 7, and a bound pause shows the `Who may answer` block
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Managed-run ask-point authority **Active-run boundary and resolution** gains one bullet: at run start the manager writes its host name (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) as one line into `<git-common>/bkit-outbox/manage/{N}/host`, beside `active`, and the `Who may answer` block prints that host's owner command form, or both forms, each labelled with its host, when the file is missing or names another host (the owner's answer to Q5); word-neutral, balanced by trimming filler in the same file
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Managed-run ask-point authority's stale-marker sentence says that removing a finished run's marker is the manager's job, because the engine treats any marker that lists the FID as live (the owner's answer to Q8)
   - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: replace the `headless` / `rerun` note with the `by` values (`owner`, `manager`, `worker`, and `ship` from `decisions pending --defer`) and the `why` values, including that a re-run row says `by: manager` in a bound managed run, else `by: owner`; § Ledgers & Writers names `bkit decisions apply --by=worker`
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Guardrails `Owner answers` row (line 323): `--by=manager` and `--by=worker` get no ask and no refusal on any host
@@ -883,7 +889,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 > [!CAUTION]
 > **Owner-run acceptance checks, advisory only.** An unticked box blocks nothing: not the merge, and not plan approval. This is not a Gate 1 human-confirmation section.
 
-- [ ] **Step 1:** In a scratch consumer from `pnpm build` → `node dist/cli.js install` (`.agents/rules.md` § Repo Authoring **Verify before complete**), write a `VERIFY_GAPS` decision file with a loop question and a fixable gap, run `bkit decisions counts`, and create `<git-common>/bkit-outbox/manage/test/active` listing the FID. Expect `show` to end with the `Who may answer` block.
+- [ ] **Step 1:** In a scratch consumer from `pnpm build` → `node dist/cli.js install` (`.agents/rules.md` § Repo Authoring **Verify before complete**), write a `VERIFY_GAPS` decision file with a loop question and a fixable gap, run `bkit decisions counts`, and create `<git-common>/bkit-outbox/manage/test/active` listing the FID. Expect `show` to end with the `Who may answer` block and both owner forms, each labelled with its host. Then write `codex` into `<git-common>/bkit-outbox/manage/test/host` and run `bkit decisions counts` again. Expect only the `npx bkit decisions apply --by=owner` form.
 - [ ] **Step 2:** Run `bkit decisions apply --by=manager --file=<abs path> --answer=Q1=A --step=5 --reason="test"`. Expect exit 0 and a `status.jsonl` row with `"by":"manager"` and `"why":"managed-run"`.
 - [ ] **Step 3:** Run the same command with `--answer=Q2=A` (`Accept` on the gap). Expect exit 7 naming `workflow:build.hard-blocker-accept` and no new row.
 - [ ] **Step 4:** Delete the marker and run `bkit decisions answers --file=<abs path>`. Expect Q1 with `answer: null` and a `flag`.

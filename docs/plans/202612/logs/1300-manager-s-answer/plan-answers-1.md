@@ -57,3 +57,18 @@ The owner answered on 24 December 2026, at about 12:35 UTC, in the manager chat.
   7. Tasks 7 and 9: fold the `UNSETTLED` and `CHECK_HARM` cases into one `it.each`, drop `refuses an unclassified pause question` (Task 5 already proves it), and drop `counts shows a plan review as owner only`.
   8. Task 10: in `docs/testing.md` § Key test files, update only the rows whose description is now wrong, and add no rows that copy test names.
 - Decision: none
+
+The owner answered on 24 December 2026, at about 12:40 UTC, in the manager chat. The manager relayed the answers word for word.
+
+### Q5 — Which owner command form the printed lines show
+
+- Question put to the owner (Q109, manager's recommendation): "Q109 (how the manager tells bkit its host): I recommend B, a small host file the manager writes into the run folder at run start."
+- Owner's answer: "ok"
+- Applied as: B, adapted. At run start the manager writes its host name into one small file in the run folder, beside the `active` marker: `<git-common>/bkit-outbox/manage/{N}/host`, holding one host name. bkit reads that file and prints the one owner-command form for that host. A run with no host file (one started before this change) prints both forms, each labelled with its host. Workers do not carry the host. `/bkit-manage` (#1073) writes the file in each per-host copy; until then the manual #260 manager prompt writes it. The plan names #1073 as the writer of the file and does not plan #1073's work. Keep the file's format as small as the plan needs.
+- Decision: 1300-manager-host-file-picks-owner-command-form
+
+### Q1 — The acceptance scenario has no source text
+
+- Owner's answer: the owner had issue #1300 retyped as a Task. The accepted Narrative and Success Criteria are now in the issue body, word for word, under `### Narrative` and `### Success Criteria`.
+- Applied as: the plan's `Acceptance Scenario` cites the #1300 issue body as the source of its Narrative and Success Criteria. Their text does not change.
+- Decision: none
