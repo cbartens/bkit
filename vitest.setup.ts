@@ -1,12 +1,13 @@
 // vitest.setup.ts — runs in every test worker before its test files load.
 //
-// Six jobs: strip inherited git environment variables (below), fail any test that
-// changes the git identity or core.bare of the repo the suite runs from, point the bkit
-// config and cache folders at an empty temp folder, set `BKIT_LOAD_CHECKED=1` so fixture
-// CLI calls never wait on the machine's real load, set the fixed CI / local test
-// limits as each test file starts (bottom, via vitest.timeout-budget.ts), and give every
-// synchronous child call that sets no `timeout` the running test's remaining time, so a hung
-// child fails the test instead of blocking the worker (vitest.child-deadline.ts).
+// Seven jobs: strip inherited git environment variables (below), stop git's search for a repo
+// at the temp folder, fail any test that changes the git identity or core.bare of the repo the
+// suite runs from, point the bkit config and cache folders at an empty temp folder, set
+// `BKIT_LOAD_CHECKED=1` so fixture CLI calls never wait on the machine's real load, set the
+// fixed CI / local test limits as each test file starts (bottom, via
+// vitest.timeout-budget.ts), and give every synchronous child call that sets no `timeout` the
+// running test's remaining time, so a hung child fails the test instead of blocking the worker
+// (vitest.child-deadline.ts).
 //
 // `globals` is not enabled in vitest.config.ts, so these are imported, not free.
 import childProcess from "node:child_process";
@@ -45,6 +46,11 @@ for (const key of Object.keys(process.env)) {
     delete process.env[key];
   }
 }
+
+// Stop git's search for a repo at the temp folder. With TMPDIR inside a checkout, a test's
+// temp folder that is not a repo of its own would otherwise resolve to that checkout, and an
+// engine command under test would append its rows to the checkout's real ledgers.
+process.env.GIT_CEILING_DIRECTORIES = os.tmpdir();
 
 // The strip above covers inherited variables only. A test whose git command still reaches
 // the real repo — a cwd or `-C` path outside its temp dir — writes its fixture identity or

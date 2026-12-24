@@ -7,6 +7,9 @@
 # core.bare=true into the main checkout's shared `.git/config`, and a fixture's
 # `git config user.email` lands there too. setup_suite clears every GIT_* variable first.
 #
+# It then stops git's search for a repo at the temp folder. With TMPDIR inside a checkout, a
+# test's temp dir that is not a repo of its own would otherwise resolve to that checkout.
+#
 # user.name / user.email / core.bare / core.worktree of the repo bats runs from are read before
 # the run and after it. A change fails the run (teardown_suite), prints both values, and puts
 # the old values back.
@@ -27,6 +30,7 @@ setup_suite() {
   for var in $(compgen -e); do
     case "$var" in GIT_*) unset "$var" ;; esac
   done
+  export GIT_CEILING_DIRECTORIES="${TMPDIR:-/tmp}"
   BKIT_REPO_CONFIG=""
   BKIT_REPO_CONFIG_BEFORE=""
   if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
