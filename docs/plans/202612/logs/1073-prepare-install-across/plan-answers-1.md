@@ -30,5 +30,5 @@
     - While revising, name by content (section, heading or symbol) any `path:line` reference whose line moved on local `dev` since `36fd28bc7`, instead of a stale line number.
   - Decision: none
 - Question: Wording of the Out of Scope row for the live host runs (manager wording fix, not an owner answer)
-  - Applied as: write the row as "The owner runs the five live host runs over time, outside this issue", with no pronoun. Remove "himself" / "he" from that row and from the other plan lines that describe the live runs, and from deferral `1073-oos-owner-live-host-runs` (append an update with the same key). The owner's quoted words stay verbatim.
+  - Applied as: write the row as "The owner runs the five live host runs over time, outside this issue", with no pronoun. Remove the gendered pronoun from that row and from the other plan lines that describe the live runs, and from deferral `1073-oos-owner-live-host-runs` (append an update with the same key). The owner's quoted words stay verbatim.
   - Decision: none

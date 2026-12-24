@@ -693,7 +693,7 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
   - **DONE WHEN:** The workflow never requires a proposed command, and each host copy holds only its own host's lines.
     - The seven tests below pass.
     - `catalog-parity.test.ts`, `trackers.test.ts`, `.bkit/core/engine/tools/instructions.test.ts` and every `ALL`-driven test in `workflow-shape.test.ts` pass with `manage` included.
-    - The directory-driven workflow tests pass with `bkit-manage.md` in the corpus: `hosts.test.ts` `workflow progress narration`, `owner-wait-rows.test.ts`, `ask-point-authority.test.ts`, and the workflow-fence-syntax, runtime-prose, generated-marker, verdict-vocabulary, untrusted-fence, slash-arg-expansion, question-option-format, block-locality, auto-fid-guard and shipped-docs-refs audits under `.bkit/core/engine/audits/workflows/`.
+    - The directory-driven workflow tests pass with `bkit-manage.md` in the corpus: `hosts.test.ts` `workflow progress narration`, `owner-wait-rows.test.ts`, `ask-point-authority.test.ts`, and the workflow-fence-syntax, runtime-prose, generated-marker, verdict-vocabulary, untrusted-fence, slash-arg-expansion, question-option-format, block-locality and auto-fid-guard audits under `.bkit/core/engine/audits/workflows/`, and `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts`.
     - `git grep -n -i 'smaller fix' -- .bkit/core/workflows/bkit-manage.md` hits the Proportionality and simplicity check.
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `manage calls only verbs and flags the CLI has` fails on the manager workflow being absent (the `it.each(ALL)` instance that adding `manage` to `ALL` creates).
