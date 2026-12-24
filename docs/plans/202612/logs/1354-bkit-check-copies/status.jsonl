@@ -80,3 +80,5 @@
 {"type":"engine-call","workflow":"debug","at":"2026-12-24T16:16:32Z","noun":"steps","verb":"finish","flags":["file","workflow","step","field","attempt-of","agent","artifact","message","number","post","title"]}
 {"type":"engine-action","action":"comment","key":"debug/1/debug-failure-diagnose/-/2/comment","hash":"63d7b7b1cbcd2aa05d5e262ad788925d2dd7e0a0a4819611f61a4026b25f423c","ref":"https://github.com/cbartens/bkit/issues/1354#issuecomment-8039168661","at":"2026-12-24T16:16:33Z"}
 {"type":"step-done","workflow":"debug","step":"debug-failure-diagnose","status":"DONE","at":"2026-12-24T16:16:33Z","parentSha":"211e8b231284ef2efcb1360e3150fe9bcb8b19d0","artifacts":["docs/plans/202612/logs/1354-bkit-check-copies/debug-failure-diagnose-2.md"],"verdict":"CONCERNS","attempt":2,"ciGeneration":1}
+{"type":"engine-call","workflow":"debug","at":"2026-12-24T16:16:40Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"debug","at":"2026-12-24T16:16:40Z","reason":"decision"}
