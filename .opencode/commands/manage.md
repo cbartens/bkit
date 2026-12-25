@@ -97,6 +97,7 @@
     - Append a timed entry after every event.
 11. Run the repo's static, lint and build checks (plus any in `.agents/rules.md` § Project Rules) on local `dev` before branching. Fix format and lint failures, and resolve or escalate the rest.
 12. Read quota (§ Quota) and record the first sample.
+13. Save this prompt, word for word, as `{RUN_DIR}/prompt.md`.
 
 ## Opening round
 
@@ -133,8 +134,9 @@
    - **If** an earlier owner answer covers the work → carry it through worker, verifier and reviewer without asking. Reopen it only when the diff exceeds what was approved or the workflow requires a separate sign-off. Never widen a narrow grant.
    - **If** a fix loop is exhausted (verify, holistic or gate limit, or red-on-base pause) → run § Convergence check instead of forwarding it.
 4. Route by the point, its authority group and its setting (`bkit counters max --point={POINT} --file={STATUS} --workflow={WORKFLOW}`), never by whether a worker asked or paused. First match wins:
-   - **If** the point is `build.plan` (plan review) **and** `ask: false` → have the worker record `Accept (assumed)` and carry on.
-   - **If** a `/bkit-ship` worker asks to confirm assumed items (`reason=assumed`) → do not ask the owner. Have the worker confirm none, write their deferrals (`bkit-ship.md` § Confirm Assumed Items, step 4) and merge. Report the items.
+   - **If** the point is `build.plan` (plan review) **and** the run's saved `ask` is true (`bkit counters max --point=build.plan` prints `ask: true`; headless runs always print false) → hold the build and ask the owner. Only the owner answers it; never answer it as the manager.
+   - **If** the point is `build.plan` **and** the saved `ask` is false or the run is headless → the worker records `Accept (assumed)` and carries on. Report the plan as unreviewed.
+   - **If** a `/bkit-ship` worker lists assumed items → nothing to answer. `/bkit-ship` § List and Defer Assumed Items reports every open item and writes one `needs-decision` deferral for each without asking. Report the items.
    - **If** § Manager Rules or Group 4 makes it owner-only → ask the owner.
    - **If** `ask: false` → apply the file's recommendation with `bkit decisions apply --by=headless --point={POINT} --file={FILE}` (`--by=rerun` for load-only red gates), and journal step and goal as assumed. List any differing pick under `Open for you`.
    - **If** `ask: true` → answer by `Decision order` as a `by: manager` assumption where the authority table allows, else ask the owner. Never pass `--by=headless` on an owner-required pause.
@@ -214,6 +216,7 @@
     - Checkout, branch, starting `dev` SHA, prior state and resume rules.
     - Mandate, decision keys, approved protected edits, allowed and excluded files, `Removes:`, available tools and the repo's own ask rules for this host.
     - `.agents/rules.md`, naming its managed-run worker rules (§ Orchestrator Rules, `Workflows & Process`), plus the worker lines in § Workarounds and the brief lines in § Host tools.
+    - Copy the worker lines in § Workarounds into each brief from `{RUN_DIR}/prompt.md`, not from memory.
     - Under `publish=false`, the stop before remote close (`bkit branches land` for design and plan) and the final branch SHA request.
 11. Replace a worker without asking in these cases: a host safeguard stopped it, it is superseded or blocked on the owner for several hours, or it has compacted 3 times and is between steps.
     - Record its open decisions, unfinished helper work and current commit.
@@ -245,7 +248,7 @@
    - Tell a stalled worker from one that is making progress or waiting for a test slot.
 3. Reconcile board status (`In progress`, `Ready`, `Backlog`, `In review`) at every start, pause, handoff and landing, and recheck milestone membership at handoff.
 4. After each build lands, or on bkit's once-per-chat compaction advice, checkpoint the journal, status comment and logs, verify them against live workers and compact in this same chat. Save the **run state**: landed and unpushed SHAs, worker IDs, cursors, branches, decisions, open questions with comment links, next question number, alerts sent, quota with reset time, queue and next action.
-5. After compaction or a restart, recover before you act on any message: re-read `.agents/rules.md` first, then the journal tail, tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and the recovery notes in § Host tools. Never dispatch a task that is already running. Replace lost workers from saved state.
+5. After compaction or a restart, recover before you act on any message: re-read `.agents/rules.md` first, then `{RUN_DIR}/prompt.md`, then the journal tail, tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and the recovery notes in § Host tools. Never dispatch a task that is already running. Replace lost workers from saved state.
 6. Fill permitted slots in the same turn. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits. Require >= 40 GB free disk space before a new worktree.
 7. On macOS, **If** tests or a push stall on the load limit, or 1-minute load exceeds 15 → measure load, swap, `fseventsd` CPU and resident memory, and heavy non-bkit watchers (`ps -o pid,pcpu,rss,comm`).
    - **If** `fseventsd` exceeds 100% CPU across three checks 1 minute apart, or exceeds 1 GB resident memory while load is above the test limit or swap is heavily used:
@@ -321,7 +324,9 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
    - Check for unrequested guard or allow-list changes, ledger entries, oversized skill installs, vendored manifests and out-of-criteria work.
    - **If** `Publish: local` → once any docs fix for the issue is on the branch (the sweep fails on docs that do not match the code), have the worker run `@bkit-ship-deferred-sweep` with the plan, `build-summary.md` and the branch diff against `dev` as Read and `deferred-sweep-{N}.md` in the run's log folder as Create. A `FAIL` goes back to the same worker.
    - **If** `tests green` reports `taken-over → passed` with no red recorded → require an old-versus-new evidence pair before landing.
-   - Report every open assumed acceptance, unreviewed plans included. Never ask the owner to confirm one or hold the landing for one.
+   - Open assumed acceptances:
+     - **If** `Publish: remote` → land each build through `/bkit-ship`, whose list-and-defer route reports every open assumed acceptance, unreviewed plans included. Never ask the owner to confirm one or hold the landing for one.
+     - **If** `Publish: local` → report every open assumed acceptance, unreviewed plans included. Never ask the owner to confirm one or hold the landing for one.
 2. For any prompt, workflow, rule or template change, check `.bkit/authoring.md` compliance and dense wording without losing meaning. **If** the repo declares `bkit:text:ceiling` (here and on mid-build ceiling pauses):
    - **If** genuine new wording raises the count → verify that the edits are staged (the script counts staged text only), and give the owner its interactive `update` command. Never recommend trimming equal filler to stay word-neutral.
    - **If** the count shrinks → run its `lower` action.
