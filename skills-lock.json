@@ -1,52 +1,51 @@
 {
-  "version": 2,
   "skills": {
     "bash-scripting": {
-      "source": "sickn33/agentic-awesome-skills",
-      "sourceType": "github",
+      "computedHash": "65eb8decc0f08c2761e9219ce9c266fb771c1850e881290866b5d524fc3474c9",
       "skillPath": "skills/bash-scripting/SKILL.md",
-      "computedHash": "65eb8decc0f08c2761e9219ce9c266fb771c1850e881290866b5d524fc3474c9"
+      "source": "sickn33/agentic-awesome-skills",
+      "sourceType": "github"
     },
     "bats-testing-patterns": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
+      "computedHash": "352fe7871adc33210cbb48836c6ac5378560a9f6925be61957d21303170a0434",
       "skillPath": "plugins/shell-scripting/skills/bats-testing-patterns/SKILL.md",
-      "computedHash": "352fe7871adc33210cbb48836c6ac5378560a9f6925be61957d21303170a0434"
+      "source": "wshobson/agents",
+      "sourceType": "github"
     },
     "brainstorming": {
-      "source": "obra/superpowers",
+      "computedHash": "8ed6b8f3cea9867f5daf3e43c8d736f58f0f977c50f38a13b34fe4e532e4e877",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/brainstorming/SKILL.md",
-      "computedHash": "8ed6b8f3cea9867f5daf3e43c8d736f58f0f977c50f38a13b34fe4e532e4e877"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "dispatching-parallel-agents": {
-      "source": "obra/superpowers",
+      "computedHash": "014c05e8e453a48efb22744d71d87ce386ad96d23da867c9e0a4bbaa2c81a718",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/dispatching-parallel-agents/SKILL.md",
-      "computedHash": "014c05e8e453a48efb22744d71d87ce386ad96d23da867c9e0a4bbaa2c81a718"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "executing-plans": {
-      "source": "obra/superpowers",
+      "computedHash": "daf71a2ff93033ad57d0df7af773312736a56d57aae8d1f8a57b65e0cc3391f8",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/executing-plans/SKILL.md",
-      "computedHash": "daf71a2ff93033ad57d0df7af773312736a56d57aae8d1f8a57b65e0cc3391f8"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "find-skills": {
-      "source": "vercel-labs/skills",
-      "sourceType": "github",
-      "skillPath": "skills/find-skills/SKILL.md",
+      "commit": "50894c1d98bc45ca1ab127213e59d6525065b5e7",
       "computedHash": "7bc223e2aafbdbf6e50ea243ba6ef67fe432bb069ab439fea0390795dac0bf7f",
-      "commit": "50894c1d98bc45ca1ab127213e59d6525065b5e7"
+      "skillPath": "skills/find-skills/SKILL.md",
+      "source": "vercel-labs/skills",
+      "sourceType": "github"
     },
     "finishing-a-development-branch": {
-      "source": "obra/superpowers",
+      "computedHash": "d6627142a1e17471fe2609cfc6be9511c469dc3ae2fe439419ab8cbb6fe0984b",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/finishing-a-development-branch/SKILL.md",
-      "computedHash": "d6627142a1e17471fe2609cfc6be9511c469dc3ae2fe439419ab8cbb6fe0984b"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "hook-development": {
       "source": "anthropics/claude-plugins-official",
@@ -56,119 +55,127 @@
       "commit": "c9308d8f85c0dd11919e9c9620743e5246980241"
     },
     "mcp-builder": {
-      "source": "anthropics/skills",
       "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
-      "sourceType": "github",
+      "computedHash": "5a699fa929d99d7e6b1ebe10f13bf960d9ad452b70bd0733efd5d1de9524e285",
       "skillPath": "skills/mcp-builder/SKILL.md",
-      "computedHash": "5a699fa929d99d7e6b1ebe10f13bf960d9ad452b70bd0733efd5d1de9524e285"
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "node": {
+      "commit": "3a0074d0e7b404a57990e9270bf4ddbe787823fb",
+      "computedHash": "00efdd7392ec937a8db0a33f5562a74af20e67504002ad18c83996b1726596e6",
+      "skillPath": "skills/node/SKILL.md",
+      "source": "mcollina/skills",
+      "sourceType": "github"
     },
     "perl-patterns": {
-      "source": "affaan-m/ECC",
-      "sourceType": "github",
+      "computedHash": "c1a203a08327d7d4b3beb6fa45dbce185bdf45200e3cf8419cfa3332811cea68",
       "skillPath": "skills/perl-patterns/SKILL.md",
-      "computedHash": "c1a203a08327d7d4b3beb6fa45dbce185bdf45200e3cf8419cfa3332811cea68"
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
     },
     "property-based-testing": {
-      "source": "trailofbits/skills",
-      "sourceType": "github",
+      "computedHash": "1fadba845ba4a8f8916bb58f5b61dda6142780851ffb6a5a5ff82574b7798bfa",
       "skillPath": "plugins/property-based-testing/skills/property-based-testing/SKILL.md",
-      "computedHash": "1fadba845ba4a8f8916bb58f5b61dda6142780851ffb6a5a5ff82574b7798bfa"
+      "source": "trailofbits/skills",
+      "sourceType": "github"
     },
     "receiving-code-review": {
-      "source": "obra/superpowers",
+      "computedHash": "3df6da2ae32c1d4027720a3201a14f81126a776d15c73806b042020bad55fcf2",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/receiving-code-review/SKILL.md",
-      "computedHash": "3df6da2ae32c1d4027720a3201a14f81126a776d15c73806b042020bad55fcf2"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "requesting-code-review": {
-      "source": "obra/superpowers",
+      "computedHash": "1e71fff95a1b2ba2c9ef10ef45db2063587d44f734a12940583e7e5fd0c2b68a",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/requesting-code-review/SKILL.md",
-      "computedHash": "1e71fff95a1b2ba2c9ef10ef45db2063587d44f734a12940583e7e5fd0c2b68a"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "setup": {
-      "source": "vale-cli/agent-tools",
       "commit": "38310a02f0c57d5f72e68ac79186bbc426df0f76",
-      "sourceType": "github",
+      "computedHash": "c862013204e1534ac6932229624f5d3203b77f790d369f7d315387465024e029",
       "skillPath": "skills/setup/SKILL.md",
-      "computedHash": "c862013204e1534ac6932229624f5d3203b77f790d369f7d315387465024e029"
+      "source": "vale-cli/agent-tools",
+      "sourceType": "github"
     },
     "setup-serena-mcp": {
-      "source": "NeoLabHQ/context-engineering-kit",
       "commit": "23e2428e809d77717f8acc9659c374a3a1fcb93e",
-      "sourceType": "github",
+      "computedHash": "d52fe21d8a2efa7225d919cb0711d6d15b3e0a181586cef2ec24bc01cd637b0b",
       "skillPath": "skills/setup-serena-mcp/SKILL.md",
-      "computedHash": "d52fe21d8a2efa7225d919cb0711d6d15b3e0a181586cef2ec24bc01cd637b0b"
+      "source": "NeoLabHQ/context-engineering-kit",
+      "sourceType": "github"
     },
     "subagent-driven-development": {
-      "source": "obra/superpowers",
+      "computedHash": "035a3d6bb4d021f9521b6da69eb39a54525f0dfd8dc3253cc53742ebb4342f92",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/subagent-driven-development/SKILL.md",
-      "computedHash": "035a3d6bb4d021f9521b6da69eb39a54525f0dfd8dc3253cc53742ebb4342f92"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "systematic-debugging": {
-      "source": "obra/superpowers",
+      "computedHash": "751e6931da84004b4fe61e8bbd7e7f61f993a9e9ee198917ddac88e47ff33b4f",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/systematic-debugging/SKILL.md",
-      "computedHash": "751e6931da84004b4fe61e8bbd7e7f61f993a9e9ee198917ddac88e47ff33b4f"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "test-driven-development": {
-      "source": "obra/superpowers",
+      "computedHash": "369b5a744a14e2594789897e7d97d2575abd5c067fd9cd92c033a6dfc79376af",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/test-driven-development/SKILL.md",
-      "computedHash": "369b5a744a14e2594789897e7d97d2575abd5c067fd9cd92c033a6dfc79376af"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "typescript-advanced-types": {
-      "source": "wshobson/agents",
-      "sourceType": "github",
+      "computedHash": "34c5b3863fde1fc85981ac583ecaf0140471b374d0b7002ac5bc0bea2cf38b24",
       "skillPath": "plugins/javascript-typescript/skills/typescript-advanced-types/SKILL.md",
-      "computedHash": "34c5b3863fde1fc85981ac583ecaf0140471b374d0b7002ac5bc0bea2cf38b24"
+      "source": "wshobson/agents",
+      "sourceType": "github"
     },
     "using-git-worktrees": {
-      "source": "obra/superpowers",
+      "computedHash": "e1d061b546e98e9c6ee2c79ca41c5669bbc9617d004ee30de09ce34179ccdd40",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/using-git-worktrees/SKILL.md",
-      "computedHash": "e1d061b546e98e9c6ee2c79ca41c5669bbc9617d004ee30de09ce34179ccdd40"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "using-superpowers": {
-      "source": "obra/superpowers",
+      "computedHash": "caaf5b55d175a1384575180038f4d6803cdb70609e16e1d48e796476b920c516",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/using-superpowers/SKILL.md",
-      "computedHash": "caaf5b55d175a1384575180038f4d6803cdb70609e16e1d48e796476b920c516"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "verification-before-completion": {
-      "source": "obra/superpowers",
+      "computedHash": "27005a4d9747d1d65cdfe1446113b7bfb1b0e5a62db47a02a1570ef7aa9d4723",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/verification-before-completion/SKILL.md",
-      "computedHash": "27005a4d9747d1d65cdfe1446113b7bfb1b0e5a62db47a02a1570ef7aa9d4723"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "vitest": {
-      "source": "antfu/skills",
-      "sourceType": "github",
+      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d",
       "skillPath": "skills/vitest/SKILL.md",
-      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d"
+      "source": "antfu/skills",
+      "sourceType": "github"
     },
     "writing-plans": {
-      "source": "obra/superpowers",
+      "computedHash": "337091429b2e13dcb943cd8b6b57d2d3a5ff8a9a114ec54687b771bfc1f06dc1",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/writing-plans/SKILL.md",
-      "computedHash": "337091429b2e13dcb943cd8b6b57d2d3a5ff8a9a114ec54687b771bfc1f06dc1"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     },
     "writing-skills": {
-      "source": "obra/superpowers",
+      "computedHash": "55ac15744929e859f174757dd644973f595eebe8a84f38ad691348027f47c872",
       "ref": "v5.0.7",
-      "sourceType": "github",
       "skillPath": "skills/writing-skills/SKILL.md",
-      "computedHash": "55ac15744929e859f174757dd644973f595eebe8a84f38ad691348027f47c872"
+      "source": "obra/superpowers",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

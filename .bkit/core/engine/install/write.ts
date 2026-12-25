@@ -658,6 +658,13 @@ export const RETIRED_SETTINGS_ENTRIES: readonly RetiredSettingsEntry[] = [
     path: "permissions.allow",
     value: "Bash(git push --force-with-lease:*)",
   },
+  // Cursor, v2.0.0-v6.3.0: `sessionStop` is no Cursor event, so Cursor refused the whole file.
+  {
+    file: ".cursor/hooks.json",
+    path: "hooks.sessionStop",
+    value: "echo '[bkit] session stopped'",
+    hook: true,
+  },
   // v3.0.0-v5.4.0, dropped in v5.5.0.
   { file: ".claude/settings.json", path: "permissions.allow", value: "mcp__claude_ai_Linear__*" },
   // v0.4.0-v2.2.3 (get_issue, list_issues, save_issue, list_comments, save_comment from v0.4.0;
@@ -977,7 +984,11 @@ export function pruneRetiredSettingsEntries(
         if (!Array.isArray(child)) return node;
         if (entry.hook === true) {
           const stripped = stripHookCommands(child, (c) => c === entry.value);
-          return stripped.changed ? { ...node, [keys[i]!]: stripped.entries } : node;
+          if (!stripped.changed) return node;
+          if (stripped.entries.length === 0) {
+            return Object.fromEntries(Object.entries(node).filter(([k]) => k !== keys[i]));
+          }
+          return { ...node, [keys[i]!]: stripped.entries };
         }
         if (!child.includes(entry.value)) return node;
         return { ...node, [keys[i]!]: child.filter((x) => x !== entry.value) };

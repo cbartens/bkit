@@ -3196,7 +3196,7 @@ Filing group: **Execution environments, models and integrations**.
 
 Related Areas: [Workflow engine, dispatch and resume](https://github.com/cbartens/bkit/issues/1206) · [Agent permissions and tool safety](https://github.com/cbartens/bkit/issues/1101).
 
-[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/components.md#host-and-provider-adaptation). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#host-and-provider-adaptation). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 <details><summary>Earlier grouping</summary>
 
@@ -3210,7 +3210,7 @@ Completed issues with no other parent sit under the closed sub-issue #761 — Pr
 
 2026-11-24 · Tracker organisation
 
-This standing Area owns Host and provider adaptation. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#host-and-provider-adaptation), and the local component map links back. Delivery work is tracked through native sub-issues.
+This standing Area owns Host and provider adaptation. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#host-and-provider-adaptation), and the local component map links back. Delivery work is tracked through native sub-issues.
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
@@ -3220,7 +3220,7 @@ The Area is now **Agent hosts and model providers**. The matching component-map 
 
 2026-11-25 · Area filing review
 
-Run bkit across local and cloud agent hosts. Adapt host configuration, model selection and reasoning effort to each provider. File a cloud-only host failure or wrong model selection here. The engine coordinates worktrees and agent permissions govern tool grants. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#host-and-provider-adaptation).
+Run bkit across local and cloud agent hosts. Adapt host configuration, model selection and reasoning effort to each provider. File a cloud-only host failure or wrong model selection here. The engine coordinates worktrees and agent permissions govern tool grants. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#host-and-provider-adaptation).
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 

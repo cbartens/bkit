@@ -6,6 +6,7 @@ import { stampManagedVersion } from "../version-file.js";
 import { applyT1, applyT2, applyT3 } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
+export { CURSOR_HOOK_EVENTS } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { writeCursorCloudDoc, writeCursorCliPermissionsArtifact } from "../cloud-env.js";
 import { writeGrokAskArtifact } from "../shell-permissions.js";

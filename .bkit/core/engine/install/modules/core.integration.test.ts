@@ -32,7 +32,7 @@ import {
 import { dispatchModules, listStampedFiles, type ModuleContext } from "./index";
 import { readInstallingVersion } from "../../shared/package-json";
 import { getBkitDocsRoot, getPkgRoot, getTemplatesRoot } from "../../shared/package-roots";
-import { BKIT_GATE_CHANGED_SCRIPT, BKIT_GATE_SCRIPTS } from "../manifest";
+import { BKIT_GATE_CHANGED_SCRIPT, BKIT_GATE_SCRIPTS, CURSOR_HOOK_EVENTS } from "../manifest";
 import { readBkitConfig } from "../../shared/settings";
 import { runUninstall } from "../../commands/install/uninstall";
 import { hashFile, readBkitVersion, readManagedVersion, writeBkitVersion } from "../version-file";
@@ -3662,5 +3662,54 @@ describe("shared hook behaviour footprint (fresh install and upgrade)", () => {
     expect(upgraded[0].matcher).toContain("NotebookEdit");
     expect(upgraded[0].hooks).toContainEqual(consumerHook);
     expect(JSON.stringify(groups).split("scripts/my-check.js")).toHaveLength(2);
+  });
+
+  describe("Cursor hooks file from the da97be38 shipped text", () => {
+    const upgradeCursor = (): { cursorPath: string; read: () => string } => {
+      const shipped = fs.readFileSync(
+        path.join(getPkgRoot(), "tests/fixtures/shipped-text/da97be38/.cursor/hooks.json"),
+        "utf-8",
+      );
+      const cursorPath = path.join(tmpDir, ".cursor", "hooks.json");
+      fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
+      fs.writeFileSync(cursorPath, shipped, "utf-8");
+      const modules = new Set<import("../../cli").ModuleFlag>(["core", "cursor"] as never);
+      const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+      const ctx = (): ModuleContext =>
+        makeCtx({
+          modelLookup: parseModelLookup(promptsMd),
+          codexModelLookup: buildOpencodeModelLookup(promptsMd, "openai"),
+          antigravityModelLookup: buildAntigravityModelLookup(promptsMd),
+          effortMap: parseEffortMap(promptsMd),
+        });
+      dispatchModules(modules, ctx());
+      return {
+        cursorPath,
+        read: () => {
+          dispatchModules(modules, ctx());
+          return fs.readFileSync(cursorPath, "utf-8");
+        },
+      };
+    };
+
+    it("upgrade from the da97be38 Cursor hooks file leaves only documented events", () => {
+      const { cursorPath } = upgradeCursor();
+      const doc = JSON.parse(fs.readFileSync(cursorPath, "utf-8")) as {
+        hooks: Record<string, unknown>;
+      };
+      expect(Object.keys(doc.hooks)).not.toContain("sessionStop");
+      const unknown = Object.keys(doc.hooks).filter(
+        (k) => !(CURSOR_HOOK_EVENTS as readonly string[]).includes(k),
+      );
+      expect(unknown).toEqual([]);
+      expect(Object.keys(doc.hooks)).toContain("sessionEnd");
+    });
+
+    it("second upgrade of the migrated Cursor hooks file is a no-op", () => {
+      const { cursorPath, read } = upgradeCursor();
+      const first = fs.readFileSync(cursorPath, "utf-8");
+      expect(JSON.parse(first).hooks.sessionStop).toBeUndefined();
+      expect(read()).toBe(first);
+    });
   });
 });

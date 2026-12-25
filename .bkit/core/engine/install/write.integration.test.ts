@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WriteSet } from "./write";
 import { writeTier2JsonContained } from "./write";
+import { CURSOR_HOOK_EVENTS } from "./manifest";
 
 // ---------------------------------------------------------------------------
 // modules-upgrade
@@ -80,16 +81,27 @@ describe("modules-upgrade", () => {
   // ---------------------------------------------------------------------------
 
   describe("cursor-v1-schema sanity", () => {
-    it("template has version===1, hooks.sessionStart/sessionStop arrays, no __bkit__", () => {
+    it("template has version===1, hooks.sessionStart and hooks.sessionEnd arrays, no __bkit__", () => {
       const templatePath = path.resolve(__dirname, "../../../shared/.cursor/hooks.json");
       expect(fs.existsSync(templatePath)).toBe(true);
       const doc = JSON.parse(fs.readFileSync(templatePath, "utf-8"));
       expect(doc.version).toBe(1);
       expect(Array.isArray(doc.hooks.sessionStart)).toBe(true);
-      expect(Array.isArray(doc.hooks.sessionStop)).toBe(true);
+      expect(Array.isArray(doc.hooks.sessionEnd)).toBe(true);
       expect(doc["__bkit__"]).toBeUndefined();
       // No flat-array hooks
       expect(Array.isArray(doc.hooks)).toBe(false);
+    });
+
+    it("every hooks key of the installed Cursor template is a documented Cursor event", () => {
+      const templatePath = path.resolve(__dirname, "../../../shared/.cursor/hooks.json");
+      const doc = JSON.parse(fs.readFileSync(templatePath, "utf-8")) as {
+        hooks: Record<string, unknown>;
+      };
+      const unknown = Object.keys(doc.hooks).filter(
+        (k) => !(CURSOR_HOOK_EVENTS as readonly string[]).includes(k),
+      );
+      expect(unknown).toEqual([]);
     });
   });
 

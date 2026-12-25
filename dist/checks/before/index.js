@@ -11,11 +11,12 @@
 //   readBkitConfig        — from shared/settings.ts (the consumer's `bkit` settings)
 //   readInstallingVersion — from shared/package-json.ts (the version of the bkit doing the install)
 //   readTemplate          — from render/parts.ts (template with its shared parts spliced in)
+//   CURSOR_HOOK_EVENTS    — from install/manifest.ts (the hook events Cursor documents)
 //   parsePlanBlocks       — from commands/workflow/plan-blocks.ts (a plan's group and task blocks)
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { detectBkitNotOnPath, detectMalformedPackageJson, detectNoPackageJson, detectNotGitRepo, detectInvalidAskSettings, detectInvalidAutoCompactWindow, detectInvalidEscalateSettings, detectBuildPublish, detectInvalidTaskCaps, detectTaskCapFormStale, detectUnmarkedPlans, } from "./repo.js";
-import { MARKERED_TEXT_DRIFT_PATHS, detectGitignoreBlockDuplicates, detectPlaywrightReporterHostile, detectOpencodeSubstringFetchGrants, detectCloudBootstrapFingerprintMissing, detectTier2JsonDrift, detectTier2TextDrift, JSON_DRIFT_PATHS, } from "./files.js";
+import { MARKERED_TEXT_DRIFT_PATHS, detectGitignoreBlockDuplicates, detectPlaywrightReporterHostile, detectOpencodeSubstringFetchGrants, detectCloudBootstrapFingerprintMissing, detectCursorHooksUnknownEvent, detectTier2JsonDrift, detectTier2TextDrift, JSON_DRIFT_PATHS, } from "./files.js";
 import { detectBkitVersionMajorDowngrade, detectBkitVersionPinStale } from "./version.js";
 import { detectContextFetchContextMissing, detectContextFetchMissing, detectContextFetchProvisionMissing, detectContextFetchSourceNotEnabled, detectContextFetchUnbounded, } from "./context-fetch.js";
 import { detectExtraMcpServers, detectMissingMcpServers } from "./mcp.js";
@@ -74,6 +75,9 @@ export function runPreflight(modules, cwd = process.cwd(), installingVersion, is
         if (driftAdvisory)
             advisories.push(driftAdvisory);
     }
+    const cursorUnknownEvent = detectCursorHooksUnknownEvent(cwd);
+    if (cursorUnknownEvent)
+        advisories.push(cursorUnknownEvent);
     // Phase 2: markered-text block drift advisory (BAR-167)
     for (const relPath of MARKERED_TEXT_DRIFT_PATHS) {
         const textDriftAdvisory = detectTier2TextDrift(cwd, relPath);

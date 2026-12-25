@@ -24,6 +24,7 @@ import {
 } from "./write";
 import { stripManagedBlock, detectMarkerStyle } from "./managed-block";
 import { renderOpencodeJson } from "./modules/opencode";
+import { CURSOR_HOOK_EVENTS } from "./manifest";
 import type { PreflightFinding } from "../checks/before/index";
 
 // ---------------------------------------------------------------------------
@@ -2733,7 +2734,7 @@ describe("Phase 3 — install/write.ts doc-block no Tier 1/2/3 strings", () => {
 // ---------------------------------------------------------------------------
 
 describe("cursor-v1-schema", () => {
-  it("parsed template has version===1, hooks.sessionStart/sessionStop arrays, no __bkit__, no flat-array hooks", () => {
+  it("parsed template has version===1, hooks.sessionStart and hooks.sessionEnd arrays, no __bkit__, no flat-array hooks", () => {
     const templatePath = path.resolve(__dirname, "../../../shared/.cursor/hooks.json");
     expect(fs.existsSync(templatePath)).toBe(true);
     const doc = JSON.parse(fs.readFileSync(templatePath, "utf-8"));
@@ -2741,8 +2742,19 @@ describe("cursor-v1-schema", () => {
     expect(typeof doc.hooks).toBe("object");
     expect(Array.isArray(doc.hooks)).toBe(false);
     expect(Array.isArray(doc.hooks.sessionStart)).toBe(true);
-    expect(Array.isArray(doc.hooks.sessionStop)).toBe(true);
+    expect(Array.isArray(doc.hooks.sessionEnd)).toBe(true);
     expect(doc["__bkit__"]).toBeUndefined();
+  });
+
+  it("every hooks key of the shipped Cursor template is a documented Cursor event", () => {
+    const templatePath = path.resolve(__dirname, "../../../shared/.cursor/hooks.json");
+    const doc = JSON.parse(fs.readFileSync(templatePath, "utf-8")) as {
+      hooks: Record<string, unknown>;
+    };
+    const unknown = Object.keys(doc.hooks).filter(
+      (k) => !(CURSOR_HOOK_EVENTS as readonly string[]).includes(k),
+    );
+    expect(unknown).toEqual([]);
   });
 });
 
@@ -3667,5 +3679,81 @@ describe("writeTier2 — retired Codex and OpenCode bkit-rules drivers (docs/mig
       expect(fs.readFileSync(dst, "utf-8")).toContain("// consumer custom line");
       expect(updatedWarnings).toBe("");
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cursor hooks.json — bkit's undocumented sessionStop echo entry (docs/migrations.md)
+// ---------------------------------------------------------------------------
+
+describe("writeTier2JsonContained — retired Cursor sessionStop echo entry", () => {
+  const ECHO = { command: "echo '[bkit] session stopped'" };
+  const TEMPLATE = {
+    version: 1,
+    hooks: {
+      sessionStart: [{ command: ".cursor/hooks/bkit-preflight.sh", failClosed: true }],
+      sessionEnd: [ECHO],
+    },
+  };
+
+  function seedCursor(hooks: Record<string, unknown>): { src: string; dst: string } {
+    const src = path.join(tmpDir, "template-hooks.json");
+    const dst = path.join(tmpDir, ".cursor", "hooks.json");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(src, JSON.stringify(TEMPLATE, null, 2) + "\n", "utf-8");
+    fs.writeFileSync(dst, JSON.stringify({ version: 1, hooks }, null, 2) + "\n", "utf-8");
+    return { src, dst };
+  }
+
+  const START = [{ command: ".cursor/hooks/bkit-preflight.sh", failClosed: true }];
+
+  it("prunes the shipped sessionStop echo entry and drops the emptied key", () => {
+    const { src, dst } = seedCursor({ sessionStart: START, sessionStop: [ECHO] });
+    const ws = makeWriteSet();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      writeTier2JsonContained(src, dst, false, ws);
+    } finally {
+      log.mockRestore();
+    }
+    const after = JSON.parse(fs.readFileSync(dst, "utf-8"));
+    expect(Object.keys(after.hooks)).not.toContain("sessionStop");
+    expect(after.hooks.sessionStart).toEqual(START);
+    expect(ws.writes).toEqual([{ path: dst, action: "update" }]);
+  });
+
+  it("keeps a consumer entry under sessionStop and an edited echo command", () => {
+    const consumer = { command: "node scripts/consumer-stop.js" };
+    const edited = { command: "echo '[bkit] session stopped, edited'" };
+    const { src, dst } = seedCursor({
+      sessionStart: START,
+      sessionStop: [ECHO, consumer, edited],
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      writeTier2JsonContained(src, dst, false, makeWriteSet());
+    } finally {
+      log.mockRestore();
+    }
+    const after = JSON.parse(fs.readFileSync(dst, "utf-8"));
+    expect(after.hooks.sessionStop).toEqual([consumer, edited]);
+  });
+
+  it("prints one retired-entry line for the Cursor sessionStop entry", () => {
+    const { src, dst } = seedCursor({ sessionStart: START, sessionStop: [ECHO] });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    let lines: string[];
+    try {
+      writeTier2JsonContained(src, dst, false, makeWriteSet());
+      lines = log.mock.calls.map((c) => c.join(" "));
+    } finally {
+      log.mockRestore();
+    }
+    const removed = lines
+      .filter((l) => l.includes(".cursor/hooks.json"))
+      .filter((l) => l.includes("removed"));
+    expect(removed).toHaveLength(1);
+    expect(removed[0]).toContain("hooks.sessionStop");
+    expect(lines.filter((l) => l.includes("settings.local.json"))).toEqual([]);
   });
 });
