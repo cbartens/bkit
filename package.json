@@ -182,7 +182,7 @@
         },
         "escalate": {
           "ask": true,
-          "maxEscalate": 2
+          "maxEscalate": 3
         }
       },
       "plan": {
@@ -195,30 +195,30 @@
         },
         "escalate": {
           "ask": true,
-          "maxEscalate": 2
+          "maxEscalate": 3
         }
       },
       "build": {
         "comments": "plan: confirm a plan nobody reviewed. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "plan": {
           "ask": true,
-          "maxAttempts": 1
+          "maxAttempts": 3
         },
         "verify": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "holistic": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "challenge": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "tests": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "publish": {
           "remote": false,
@@ -226,33 +226,33 @@
         },
         "escalate": {
           "ask": true,
-          "maxEscalate": 2
+          "maxEscalate": 3
         }
       },
       "debug": {
         "comments": "fix: diagnose-and-fix rounds. soak: add logging and retry when the cause stays unknown. For both, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "fix": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "soak": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "escalate": {
           "ask": true,
-          "maxEscalate": 2
+          "maxEscalate": 3
         }
       },
       "ship": {
         "comments": "merge: merging the PR; ask: true = ask you, false = take the recommendation; maxAttempts: refused or failed merges before the run asks or stops. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "merge": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "escalate": {
           "ask": true,
-          "maxEscalate": 2
+          "maxEscalate": 3
         }
       }
     },
