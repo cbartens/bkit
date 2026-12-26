@@ -6,6 +6,16 @@ Format: `## [version] — YYYY-MM-DD`
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **`BKIT_PUSH_FAST=1 git push origin <branch>` gives one push the whole machine.** The push goes to the front of the `tests` line, lets running tests finish, then takes every tests slot with one worker per core minus one. Every check still runs, and later test runs wait until it ends. `bkit tests jump` can still move another run ahead of a waiting fast push. The guard refuses the variable once for an agent on every host. The pre-push hook needs no change.
+
+### Upgrade Notes
+
+- **The fast push needs the current `scripts/ci/bkit-machine-lock.sh`.** `bkit upgrade` replaces a copy nobody edited. For an edited copy it warns that the template must be merged by hand; until then a push with `BKIT_PUSH_FAST=1` says so and runs at normal speed.
+
 ## [6.3.0] — 2026-12-08
 
 ### Added
