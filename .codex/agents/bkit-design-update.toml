@@ -83,7 +83,7 @@ developer_instructions = """
 13. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording, or was `rejected` with its rejection reason logged, counts as applied.
     - `CONCERNS` = no `FAIL` condition holds, but at least one `OPTIONAL` item was skipped.
-    - `FAIL` = a non-`rejected` `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
+    - `FAIL` = a non-`rejected` `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for. An unrevised design element that a spike's `Design Impact` invalidates is always `FAIL`.
 
 **Output format:**
 

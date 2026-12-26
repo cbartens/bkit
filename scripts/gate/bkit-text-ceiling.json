@@ -4,8 +4,8 @@
     "reason": "Restore manager and worker rules lost in the 18 Dec prompt restructure (1304)"
   },
   "prompts": {
-    "ceiling": 86558,
-    "reason": "Restore manager and worker rules lost in the 18 Dec prompt restructure (1304)"
+    "ceiling": 86571,
+    "reason": "design update: an unrevised design element that a spike invalidates is always FAIL"
   },
   "workflows": {
     "ceiling": 58512,

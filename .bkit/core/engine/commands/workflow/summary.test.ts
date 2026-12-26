@@ -376,6 +376,53 @@ describe("buildSummary", () => {
     expect(buildSummary(input({ workflow: "design", rows })).verdict).toBe("FAIL");
   });
 
+  describe("a spike FAIL before a design update that is not a PASS", () => {
+    const summarise = (update: Record<string, unknown>, spike: string) =>
+      buildSummary(
+        input({
+          workflow: "design",
+          rows: [
+            { type: "step-done", step: "design-spike", verdict: "FAIL", artifacts: ["spike.md"] },
+            { type: "step-done", step: "design-apply-review", ...update },
+          ],
+          read: reader({ "spike.md": spike }),
+        }),
+      );
+    const unsettled = (text: string) =>
+      `## Unsettled\n\n${text}\n\n## Verdict Reasoning\nDisproven assumption.`;
+
+    it("a CONCERNS update answers the disproven claims and keeps unsettled claims as concerns", () => {
+      const s = summarise({ verdict: "CONCERNS" }, unsettled("Capacity is BLOCKED"));
+      expect(s.verdict).toBe("CONCERNS");
+      expect(s.failures).toBe(0);
+      expect(s.reasons).toContain("design-spike: unsettled claims remain");
+      expect(s.reasons).not.toContain("design-spike FAIL");
+    });
+
+    it("a CONCERNS update with no unsettled claims leaves only its own concern", () => {
+      const s = summarise({ verdict: "CONCERNS" }, unsettled("None"));
+      expect(s.verdict).toBe("CONCERNS");
+      expect(s.failures).toBe(0);
+      expect(s.reasons).toEqual(["design-apply-review CONCERNS"]);
+      expect(s.markdown).toContain("design-spike FAIL, resolved by design-apply-review");
+    });
+
+    it("a FAIL update leaves the spike failure", () => {
+      const s = summarise({ verdict: "FAIL", failures: 1 }, unsettled("None"));
+      expect(s.verdict).toBe("FAIL");
+      expect(s.reasons).toContain("design-spike FAIL");
+    });
+
+    it.each([
+      ["missing", "## Verdict Reasoning\nDisproven assumption."],
+      ["empty", unsettled("")],
+    ])("a CONCERNS update leaves the spike failure when `Unsettled` is %s", (_label, spike) => {
+      const s = summarise({ verdict: "CONCERNS" }, spike);
+      expect(s.verdict).toBe("FAIL");
+      expect(s.reasons).toContain("design-spike FAIL");
+    });
+  });
+
   it("retains remediation warnings and unrelated group failures after a verification PASS", () => {
     const s = buildSummary(
       input({

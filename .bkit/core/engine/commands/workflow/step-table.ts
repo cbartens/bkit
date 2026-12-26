@@ -50,7 +50,13 @@ export const WORKFLOW_STEPS: Readonly<Record<ResumableWorkflow, readonly Workflo
     { step: "design-spike", number: 7, title: "Spike" },
     { step: "design-apply-review", number: 8, title: "Apply Review" },
     { step: "design-organise", number: 9, title: "Design Organise" },
-    { step: "design-summary", number: 10, title: "Summary" },
+    // A failing summary stops the run: Step 10 again.
+    {
+      step: "design-summary",
+      number: 10,
+      title: "Summary",
+      resumeOnVerdict: { FAIL: "design-summary" },
+    },
     { step: "design-workstream-suggest", number: 11, title: "Suggest Plans" },
     { step: "design-close-workflow", number: 12, title: "Close Workflow" },
   ],

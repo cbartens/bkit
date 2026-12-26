@@ -578,7 +578,7 @@ export function buildSummary(input) {
             .map(lastOf)
             .find(({ row: r, index: i }) => i > index &&
             (answers.includes(String(r.step)) || runAnswers.includes(String(r.step))) &&
-            (r.verdict === "PASS" || (review && r.verdict === "CONCERNS")) &&
+            (r.verdict === "PASS" || ((review || spike) && r.verdict === "CONCERNS")) &&
             (r.failures === undefined || r.failures === 0) &&
             (WHOLE_RUN.has(String(r.step)) || taskGroupOf(r) === sub) &&
             (!review || r.attempt === row.attempt) &&

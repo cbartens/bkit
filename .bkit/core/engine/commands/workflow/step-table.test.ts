@@ -381,6 +381,23 @@ describe("bkit status resume", () => {
     });
   });
 
+  it.each([
+    ["FAIL", "design-summary", 10],
+    ["CONCERNS", "design-workstream-suggest", 11],
+    ["PASS", "design-workstream-suggest", 11],
+  ])("a design summary with verdict %s resumes at %s (Step %i)", async (verdict, step, number) => {
+    const file = log([
+      ...setUp("design"),
+      done("design", "design-organise", { verdict: "PASS" }),
+      done("design", "design-summary", { verdict, attempt: 1 }),
+    ]);
+    expect((await resume("design", file)).json).toMatchObject({
+      step,
+      number,
+      after: "design-summary",
+    });
+  });
+
   it("bkit status resume ignores ship rows for the removed failure steps", async () => {
     const file = log([
       ...setUp("ship"),
