@@ -225,6 +225,9 @@ const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const STORE = fs.readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8");
 const CLAUSES = parseInstructions(STORE).clauses;
 const CORPUS = loadCorpus(REPO_ROOT);
+let findingsOnce: ReturnType<typeof checkClauses> | undefined;
+/** Every clause checked against every shipped file, worked out on first use and then shared. */
+const repoFindings = () => (findingsOnce ??= checkClauses(CLAUSES, CORPUS));
 const PROMPT_MIN = SHARED_MIN.prompt!;
 const WORKFLOW_MIN = SHARED_MIN.workflow!;
 const AUDIT_MIN = SHARED_MIN.audit!;
@@ -377,7 +380,7 @@ describe("the corpus matches the instructions store", () => {
   });
 
   it("has no findings", CORPUS_CASE, () => {
-    const findings = checkClauses(CLAUSES, CORPUS).map(formatFinding);
+    const findings = repoFindings().map(formatFinding);
     expect(
       findings,
       `${findings.length} finding(s); run pnpm instructions:sync, then fix the rest by hand`,
@@ -624,7 +627,7 @@ describe("the plan-runbook-tasks clause", () => {
     expect(carriersLine(entry, CORPUS)).toBe(
       "prompt `bkit-plan-*`, `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`",
     );
-    expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+    expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
   });
 });
 
@@ -653,7 +656,7 @@ describe("the plan-out-of-scope clause", () => {
         );
         expect(body, name).toContain(text);
       }
-      expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+      expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
     },
   );
 });
@@ -709,7 +712,7 @@ describe("the plan-supersession-inventory clause", () => {
         );
         expect(body, name).toContain(text);
       }
-      expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+      expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
     },
   );
 });
@@ -1852,7 +1855,7 @@ describe("ledgers query readers", () => {
 
       const summaryNames = new Set(summaryClauses.map((c) => c.name));
       expect(
-        checkClauses(CLAUSES, CORPUS)
+        repoFindings()
           .filter((f) => summaryNames.has(f.clause))
           .map(formatFinding),
       ).toEqual([]);
@@ -1882,7 +1885,7 @@ describe("ledgers query readers", () => {
       "prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`",
     );
     expect(
-      checkClauses(CLAUSES, CORPUS)
+      repoFindings()
         .filter((f) => f.clause === entry.name)
         .map(formatFinding),
     ).toEqual([]);
@@ -1971,7 +1974,7 @@ describe("ledgers query readers", () => {
       expect(shipStep6Scan).toMatch(/\b(whole|full)\b/i);
       expect(shipStep6Scan).toMatch(/`reason`|`references`|`description`/);
 
-      expect(checkClauses(CLAUSES, CORPUS).map(formatFinding)).toEqual([]);
+      expect(repoFindings().map(formatFinding)).toEqual([]);
       expect(syncStore(STORE, CORPUS)).toBe(STORE);
     },
   );
@@ -2465,7 +2468,7 @@ it(
       );
     }
 
-    expect(checkClauses(CLAUSES, CORPUS)).toEqual([]);
+    expect(repoFindings()).toEqual([]);
     expect(syncClauses(CLAUSES, CORPUS).size).toBe(0);
   },
 );

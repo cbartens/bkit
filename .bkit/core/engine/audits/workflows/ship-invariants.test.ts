@@ -637,7 +637,7 @@ describe("bkit-ship.md — canonical 12 ship-* step-key set", () => {
   it("bkit-ship.md — canonical 12 ship-* step-key set publishes the canonical 12 ship-* step-key set (no invented names)", () => {
     // Finding 7: agents invent step names. Every canonical key is written, and
     // nothing else is. `ship-close-workflow` is written by `workflows close --flush`
-    // (commands/workflow/workflows.test.ts); every other key by a
+    // (commands/workflow/workflows-close.test.ts); every other key by a
     // `bkit steps done|finish --step=<key>` call.
     const lines = fencedLinesByStep(readShip()).map((l) => l.line);
     const written = writtenStepKeys(lines);
@@ -808,7 +808,7 @@ describe("bkit-ship.md — Failure Path single-write contract", () => {
   // clearing) is `bkit workflows fail`; the one-commit, one-push flush (reconcile
   // through a throwaway origin/dev checkout, keeping the record in the book root
   // when the push is refused) is `bkit workflows handover
-  // --flush` — both in commands/workflow/workflows.test.ts.
+  // --flush` — in commands/workflow/workflows-close.test.ts and workflows.test.ts.
   it("records the failure through bkit workflows fail, booked where the runtime books", () => {
     const fence = fences(failurePathBlock(readShip())).find((f) =>
       /"\{BKIT\}" workflows fail --post --issue="\{ISSUE_ID\}" --workflow=ship\b/.test(f),

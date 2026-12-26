@@ -83,15 +83,18 @@ const fences = fs
     );
   });
 
-/** `<shell> -n` over every fence; one line per fence that does not parse. */
+/** `<shell> -n` once per distinct fence body; one line per fence that does not parse. */
 function syntaxErrors(shell: string): string[] {
+  const errorOf = new Map<string, string | undefined>();
   return fences.flatMap((fence) => {
-    const script = path.join(dir, `${fence.file}-${fence.tracker}-${fence.line}.sh`);
-    fs.writeFileSync(script, fence.body);
-    const r = spawnSync(shell, ["-n", script], { encoding: "utf-8" });
-    return r.status === 0
-      ? []
-      : [`${fence.file} (${fence.tracker}):${fence.line}: ${r.stderr.trim()}`];
+    if (!errorOf.has(fence.body)) {
+      const script = path.join(dir, `${fence.file}-${fence.tracker}-${fence.line}.sh`);
+      fs.writeFileSync(script, fence.body);
+      const r = spawnSync(shell, ["-n", script], { encoding: "utf-8" });
+      errorOf.set(fence.body, r.status === 0 ? undefined : r.stderr.trim());
+    }
+    const error = errorOf.get(fence.body);
+    return error === undefined ? [] : [`${fence.file} (${fence.tracker}):${fence.line}: ${error}`];
   });
 }
 
