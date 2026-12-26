@@ -91,3 +91,8 @@ Permanent skills for every project, installed through § Install / Update and lo
 <!-- bkit:end -->
 
 ## Project Skills
+
+<!-- prettier-ignore -->
+| Package | Skills | Purpose |
+| --- | --- | --- |
+| None (hand-added file) | manage | Manager prompt for a managed run. Load it only when the owner asks for it. |
