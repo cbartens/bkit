@@ -583,6 +583,24 @@ Written by `pnpm tsx .bkit/core/engine/cli.ts upgrade` from the NEW source, neve
 - `.agents/plugins/bkit/skills/bkit-manage/SKILL.md`
 - the re-rendered `.bkit/*.md` docs and the root `AGENTS.md`
 
+### Hand-added prompt files
+
+`dev` carries the #260 prompts as five hand-added files named `manage`. The generated `bkit-manage` files replace them (Task 5). `bkit upgrade` removes only leftover files whose name starts with `bkit-`, so the build deletes these by hand.
+
+#### [DELETE] `.claude/commands/manage.md`
+
+#### [DELETE] `.cursor/commands/manage.md`
+
+#### [DELETE] `.opencode/commands/manage.md`
+
+#### [DELETE] `.agents/skills/manage/SKILL.md`
+
+#### [DELETE] `.agents/plugins/bkit/skills/manage/SKILL.md`
+
+#### [MODIFY] `.agents/skills.md`
+
+- Delete the `manage` row from § Project Skills, below `bkit:end`. Delete the table too when no other row is left, and keep the heading. `bkit-manage` needs no row, because `bkit skills prune` always keeps a skill whose name starts with `bkit-`.
+
 ### Cron Jobs & Scheduled Tasks
 
 None.
@@ -594,6 +612,11 @@ None.
 | --- | --- | --- | --- |
 | The five per-host copy-and-paste manager prompts on #260 (comments 8025518744, 8025518251, 8025518927, 8025519608, 8025520503) | `.bkit/core/workflows/bkit-manage.md` and its five rendered copies | RETAIN-WITH-REASON | (b) staged rollout. The pasted prompts stay usable until this plan lands, then #260 gets a new comment that points to `/bkit-manage`. Kill date: when #1073 closes. Follow-up issue: #260 itself (open), where the orchestrator's new comment pointing to `/bkit-manage` retires the five prompts and updates the index comment's `v7` row. Tracker comments are not repo files, so no `[DELETE]` task exists. |
 | Text in `.bkit/core/.bkit/prompts.md` and `.bkit/core/.bkit/providers.md` that tells the owner to paste the manager prompt | The `/bkit-manage` entry text (Tasks 3 and 4) | DELETE | The installed command replaces the paste. Task 3 rewrites the `prompts.md` lines in place, and Task 4 rewrites the `providers.md` lines. |
+| `.claude/commands/manage.md` | `.claude/commands/bkit-manage.md` | DELETE | The generated Claude command replaces the hand-added prompt (Task 5). Git keeps its version history. |
+| `.cursor/commands/manage.md` | `.cursor/commands/bkit-manage.md` | DELETE | The generated Cursor command replaces the hand-added prompt (Task 5). |
+| `.opencode/commands/manage.md` | `.opencode/commands/bkit-manage.md` | DELETE | The generated OpenCode command replaces the hand-added prompt (Task 5). |
+| `.agents/skills/manage/SKILL.md` | `.agents/skills/bkit-manage/SKILL.md` | DELETE | The generated Codex skill replaces the hand-added prompt (Task 5). The `manage` row in `.agents/skills.md` goes with it. |
+| `.agents/plugins/bkit/skills/manage/SKILL.md` | `.agents/plugins/bkit/skills/bkit-manage/SKILL.md` | DELETE | The generated Antigravity skill replaces the hand-added prompt (Task 5). |
 
 No test file becomes obsolete. The tests whose workflow counts, lists or Claude render change are updated in place (Tasks 1, 2 and 5).
 
@@ -611,6 +634,7 @@ No test file becomes obsolete. The tests whose workflow counts, lists or Claude 
 | `docs/testing.md` | None. The new tests use existing tiers and patterns. |
 | `docs/observability.md` | None. The error reuses the `[bkit-render]` prefix. |
 | `docs/areas.md` | The Core row names the manager (Task 4). |
+| `.agents/skills.md` | The `manage` row leaves § Project Skills (Task 5). |
 | `.bkit/core/AGENTS.md` | `bkit-manage` in the `**Workflows:**` gate (Task 3). |
 | `.bkit/core/.bkit/router.md` | `manage` command (Task 3). |
 | `.bkit/core/.bkit/workflows.md` | File Layout, When to Run, the `/bkit-manage` section, the workflow counts, and the host-block authoring note (Task 3). |
@@ -761,9 +785,16 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
   - **READ:** `renderManagedOutputs` in `.bkit/core/engine/install/modules/index.ts`: the upgrade path.
   - **UPDATE:** `.bkit/core/engine/install/modules/index.integration.test.ts`: to check the generated copies. Use the existing installer and regenerate the mirrors with `pnpm tsx .bkit/core/engine/cli.ts upgrade`.
   - **UPDATE:** `ROUTED` in `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: gains `manage`, after the upgrade has written the five mirrors.
+  - **DELETE:** `.claude/commands/manage.md`: after the upgrade has written the five mirrors. Before deleting this file and the four below, compare each with its host's `bkit-manage` copy, and carry over any instruction that is missing without a reason in this plan.
+  - **DELETE:** `.cursor/commands/manage.md`: the same.
+  - **DELETE:** `.opencode/commands/manage.md`: the same.
+  - **DELETE:** `.agents/skills/manage/SKILL.md`: the same, with its folder.
+  - **DELETE:** `.agents/plugins/bkit/skills/manage/SKILL.md`: the same, with its folder.
+  - **UPDATE:** `.agents/skills.md`: delete the `manage` row from § Project Skills, below `bkit:end`, and the table when no other row is left.
   - **DEPENDS ON:** 4
   - **DONE WHEN:**
     - The two tests below pass.
+    - `git ls-files | grep -E '(^|/)manage(\.md|/SKILL\.md)$'` and `git grep -nw manage -- .agents/skills.md` both print nothing.
     - `pnpm tsx .bkit/core/engine/cli.ts upgrade` has written the five `bkit-manage` mirrors listed in `Architecture & Component Changes` and the root `AGENTS.md`, and `bkit check` reports no drift.
     - A dogfood run of the packed tarball (`pnpm build`, `pnpm pack`, then `bkit install` with all five host flags in a fresh scratch consumer, then `bkit upgrade`) leaves exactly one `bkit-manage` entry per host on disk, with no `bkit:host` marker in any copy. A host's entry is the file at its own path; a host that also lists the Codex copy under `.agents/skills/` does not count as a second entry.
     - On the final code, the affected test files pass (`.agents/rules.md` § Local tests; the pre-push hook and CI run the full suite and gates):
