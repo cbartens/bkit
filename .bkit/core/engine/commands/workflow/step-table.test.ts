@@ -45,7 +45,7 @@ function log(rows: object[]) {
   return file;
 }
 
-async function resume(workflow: string, file: string) {
+async function resume(workflow: string, file: string, cwd = process.cwd()) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCommand(
@@ -53,6 +53,7 @@ async function resume(workflow: string, file: string) {
     COMMANDS,
     {
       classicVerbs: new Set(["status"]),
+      cwd,
       io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
     },
   );
@@ -528,7 +529,14 @@ describe("bkit status resume", () => {
   });
 
   it("challengeDone is true once a round-2 challenge has merged", async () => {
-    const doneOf = async (rows: object[]) => (await resume("build", log(rows))).json.challengeDone;
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-resume-limits-")));
+    dirs.push(cwd);
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ bkit: { workflows: { build: { challenge: { maxAttempts: 2 } } } } }),
+    );
+    const doneOf = async (rows: object[]) =>
+      (await resume("build", log(rows), cwd)).json.challengeDone;
     const r1 = [...setUp("build"), done("build", "build-challenge", { round: 1 })];
     expect(await doneOf(r1)).toBe(false);
     const r2 = [

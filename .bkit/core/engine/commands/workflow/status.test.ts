@@ -1257,15 +1257,29 @@ describe("bkit status route --prompt-file (debug Step 1)", () => {
     fs.writeFileSync(f, text);
     return f;
   };
+  /** A folder whose settings allow two fix and two soak rounds, whatever this repo's own limits are. */
+  const twoRoundLimits = () => {
+    const cwd = tmp();
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        bkit: { workflows: { debug: { fix: { maxAttempts: 2 }, soak: { maxAttempts: 2 } } } },
+      }),
+    );
+    return cwd;
+  };
   const route = (file: string, promptText = "/bkit-debug 7-x", ...extra: string[]) =>
-    run([
-      "status",
-      "route",
-      `--file=${file}`,
-      "--workflow=debug",
-      `--prompt-file=${prompt(promptText)}`,
-      ...extra,
-    ]);
+    run(
+      [
+        "status",
+        "route",
+        `--file=${file}`,
+        "--workflow=debug",
+        `--prompt-file=${prompt(promptText)}`,
+        ...extra,
+      ],
+      twoRoundLimits(),
+    );
   const fixRound = (at: string) => done("debug", "debug-failure-remediate", at);
   const closed = (at: string) => ({ type: "workflow-done", workflow: "debug", at });
   const soak = (at: string) => done("debug", "debug-failure-soak", at);
