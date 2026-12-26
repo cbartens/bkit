@@ -24,7 +24,7 @@ Verdict: PASS
 
 ## Acceptance Scenario
 
-Built from the input's `Draft Acceptance Scenario` (accepted by the manager under Q7, not yet by the owner). Each change to the draft has a `Decisions` row (D13, D15, D16). Design review round 1 and the spike (`design-spike.md`) changed Success criteria 2 (D23), 3 (D11) and 6 (D25, D26), the Key Edge Cases (D4, D17, D18, D24, D25, D27) and the Process Sketch (D10, D11, D26). The owner's answer Q152 B (https://github.com/cbartens/bkit/issues/1305#issuecomment-8071398172) made the message fixed text, and the owner's decision `1305-reread-rules-workflow-then-run-record` set its three steps (D31). Together they changed Success criteria 1 and 4, the Narrative and the Process Sketch.
+Built from the input's `Draft Acceptance Scenario` (accepted by the manager under Q7, not yet by the owner). Each change to the draft has a `Decisions` row (D13, D15, D16). Design review round 1 and the spike (`design-spike.md`) changed Success criteria 2 (D23), 3 (D11) and 6 (D25), the Key Edge Cases (D4, D17, D18, D24, D25, D27) and the Process Sketch (D10, D11). The owner's answer Q152 B (https://github.com/cbartens/bkit/issues/1305#issuecomment-8071398172) made the message fixed text, and the owner's decision `1305-reread-rules-workflow-then-run-record` set its three steps (D31). Together they changed Success criteria 1 and 4, the Narrative and the Process Sketch.
 
 ### Narrative
 
@@ -37,7 +37,7 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 3. On Antigravity App and CLI, the same message arrives at most once per compaction, through the transcript's `CHECKPOINT` record (proven on Antigravity CLI `agy` 1.6.4), using no storage beyond the existing per-user state dir (the chat's state file plus one short-lived claim entry per compaction, D32) and no new hook registration. On a surface where the record is not proven live, the documented "no route" applies, with the fallback: the steps-finish compaction recommendation gives the owner the same fixed message to send after `/compact`.
 4. The message says to read the workflow file to its last line, continuing from where a read stops early. On no host does the read guard report these post-compaction re-reads as repeats, OpenCode 2.x and Antigravity included (Antigravity only where the stand-in is proven).
 5. `.bkit/core/.bkit/providers.md` § Rules-read advisory and § ReadGuard describe the wider message and the reset for each host, with the live-verified versions. They keep no stale Cursor or Antigravity lines and no stale "Claude and Cursor's `SessionStart` hooks hold no state on disk" line.
-6. `workflows start` and `steps finish` warn on stderr, naming the estimated re-read size and the window, when the estimate passes 40% of `bkit.providers.autoCompactWindow`. `BKIT_COMPACT_REREAD=off` restores today's rules-only message on every host and turns the Antigravity stand-in off.
+6. `BKIT_COMPACT_REREAD=off` restores today's rules-only message on every host and turns the Antigravity stand-in off.
 
 ### Key Edge Cases
 
@@ -57,13 +57,12 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 - WHEN a chat that runs no workflow compacts → THEN it gets the same fixed message; only the rules part applies to it.
 - WHEN a Cursor chat compacts → THEN `preCompact` re-arms the message and the next `postToolUse` delivers it once as `additional_context` with that tool's result. WHEN a Cursor surface does not deliver it live → THEN `providers.md` records no route for that surface, with the version and the fallback.
 - WHEN an Antigravity CLI chat compacts and its next read-guarded tool call finds a new `CHECKPOINT` record in the transcript → THEN that call is denied once with the message as the reason, and the read guard forgets that conversation's reads.
-- WHEN the estimated re-read passes 40% of the configured window at `workflows start` or `steps finish` → THEN the engine warns on stderr and carries the estimate in its output.
 - WHEN Antigravity App reaches the size bkit recommends compacting at → THEN the steps-finish recommendation also gives the owner the fixed message to send after `/compact`.
 
 ## Out of Scope
 
 - **The `/bkit-manage` re-read line.** The fixed message covers `/bkit-manage` by name and sends it to its manager notes. #1073 still carries its own line in the manager's header, in the same order, and neither issue waits for the other (`docs/deferrals.jsonl` key `1305-bkit-manage-reread-line`).
-- **Counting compactions and warning on too many** (#1301), and **compaction thresholds** (#1132, #690). Both are owned by their own open issues (`docs/deferrals.jsonl` key `1305-compaction-count-warning`). The re-read size estimate and warning (D26) stay in scope.
+- **Counting compactions and warning on too many** (#1301), and **compaction thresholds** (#1132, #690). Both are owned by their own open issues (`docs/deferrals.jsonl` key `1305-compaction-count-warning`).
 - **Re-reading only from the step the chat had reached.** It could cut the re-read to the header plus the current step and later steps. Q2 picks the whole file (a partial read can miss a loop-back step), so this is deferred (`docs/deferrals.jsonl` key `1305-reread-from-current-step`).
 - **Naming the run's exact files in the message.** Ruled out by the owner's answer Q152 B: the message stays fixed text per decision `700-session-start-rules-read-advisory`.
 - **Antigravity App `swarm` workers.** They run no workspace-plugin hook at all (`.bkit/core/.bkit/providers.md` § Rules-read advisory, the existing documented limit), so no route exists to add.
@@ -80,7 +79,6 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 | Per-chat hook state (`compactPending`, and the new `compactedAt`, `agCheckpoint`, `agOffset`) | `.bkit/core/hooks/session-rules-advisory.js` state dir, `readRulesStateFile`, `writeRulesStateFile` | `EXTEND` | Adds keys to the existing `<chat id>.json`. Q3 allows no new storage, and the trust checks already exist. |
 | Telling a `/bkit-*` workflow from a chat inside a hook | `guardContext` (`.bkit/core/hooks/guardrails-context.js:131`) | `REJECTED` | The fixed message names no run, so no hook needs to know which run a chat is on. |
 | The post-compaction message | `RULES_COMPACT_ADVISORY` in `session-rules-advisory.js`, `BKIT_RULES_COMPACT_ADVISORY` in `preflight-rules.sh` | `EXTEND` | Both constants gain the two fixed workflow sentences, so the wording keeps one home per part, kept equal by the existing parity test. No composer and no interpolation (decision `700-session-start-rules-read-advisory`). |
-| Workflow file size for the re-read estimate | The packaged source `.bkit/core/workflows/bkit-{workflow}.md`, from which every host's installed copy renders | `USE` | The estimate (D26) reads the source's size, so it needs no host lookup and no host-to-installed-file map. |
 | Claude delivery | `preflight-rules.sh` `"source":"compact"` branch | `EXTEND` | It emits the extended constant. It reads no state, so no `python3` and no JSON parsing, as decision `700-session-start-rules-read-advisory` requires. |
 | Codex delivery | `.bkit/core/.codex/hooks/bkit-rules.cjs` → `rulesCompactAdvice` on `SessionStart` `source: "compact"` | `EXTEND` | Returns the extended constant, inside the part. The driver (`bkit-rules.cjs:58-62`, below `// bkit:end`) stays unchanged. |
 | OpenCode delivery | `.bkit/core/.opencode/plugin/bkit-rules.js` → `rearmRulesCompactAdvice` and the re-armed branch of `rulesReadAdviceOnce` | `EXTEND` | Same: the re-armed branch returns the extended constant. The 2.x `session.compaction.ended` subscription already exists in the driver and already calls `rearmRulesCompactAdvice`, so no driver changes. |
@@ -91,17 +89,15 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 | Delivering driver changes on upgrade | `RETIRED_DRIVER_HASHES` (`.bkit/core/engine/install/write.ts:1194`), `EDITED_DRIVER_FIXES` (`:1250`), `docs/migrations.md` rows 21-27 | `REJECTED` | Every behaviour change sits inside a managed block, which `bkit upgrade` rewrites (D22). |
 | Run-time signal that a route still delivers | The chat statistics' `usage.*.compactionRulesRereads` (`.bkit/jsonl.md` § Per-Kind Fields, `chat`): compactions followed by a `.agents/rules.md` read | `USE` | The message names the rules file first, so a host release that breaks a route shows as a drop in this count on every host, Claude included, with no new hook write (D30). |
 | Antigravity App fallback line | `.bkit/core/engine/commands/workflow/compaction-advice.ts` `formatCompactionSentence` (`recommend-once` at `steps finish`) | `EXTEND` | The recommendation already reaches the owner, who runs `/compact` by hand on the App; it gains the fixed message as the line to send. |
-| Re-read size warning | `workflows start` and `steps finish` stderr | `EXTEND` | One stderr warning line, no output field, no new log and no new row type. |
 
 ## Architecture
 
-One fixed message, five delivery routes. Each host's compaction route delivers the same extended constant from the hook parts. The engine writes nothing to the per-chat state file; it only estimates the re-read size. No new dir, ledger or advisory system is added (issue constraint, Q3); the only new files are the Antigravity stand-in's short-lived claim entries in the existing state dir (D32). Every behaviour change sits inside a `bkit:start` / `bkit:end` managed block, so `bkit upgrade` delivers it to existing installs (D22).
+One fixed message, five delivery routes. Each host's compaction route delivers the same extended constant from the hook parts. The engine writes nothing to the per-chat state file; it only adds the App fallback line to the steps-finish recommendation. No new dir, ledger or advisory system is added (issue constraint, Q3); the only new files are the Antigravity stand-in's short-lived claim entries in the existing state dir (D32). Every behaviour change sits inside a `bkit:start` / `bkit:end` managed block, so `bkit upgrade` delivers it to existing installs (D22).
 
 ```mermaid
 flowchart LR
     subgraph ENGINE["CLI process"]
-        START["workflows start<br/>(re-read estimate)"]
-        FINISH["steps finish<br/>(re-read estimate;<br/>App fallback line)"]
+        FINISH["steps finish<br/>(App fallback line)"]
     end
     subgraph HOOKS["Host hooks"]
         SH["preflight-rules.sh<br/>Claude"]
@@ -116,13 +112,12 @@ flowchart LR
 <!-- prettier-ignore -->
 | Component | Owns | Boundary |
 | --- | --- | --- |
-| Engine estimate (`workflows start`, `steps finish`) | Estimating the re-read tokens of the rules file and the packaged workflow source against the window. | Reads file sizes only; writes no hook state and no output field. An estimate error skips the warning and never fails the verb. |
 | Hook part `session-rules-advisory.js` | The startup sentence, the extended post-compaction constant, the merge-on-write rule, the `compactedAt` merge on re-arm and the `BKIT_COMPACT_REREAD=off` switch. | Plain declarations only: `renderParts` inlines it into each host driver, so no `export` or `import`. |
 | Hook part `antigravity-hook.js` | The Antigravity stand-in: the `CHECKPOINT` check over the transcript bytes appended since `agOffset`, the claim before the deny, and the deny-once delivery. | Antigravity drivers only. Fail-open: any read or claim error allows the call and drops the message (D25). |
 | Hook part `preflight-rules.sh` | The same constant for the shell hosts, the state-write skip under Grok and the off switch. | No `python3`, no `node`, no state read on compaction. Fail-open and bash 3.2-safe (D24). |
 | Host drivers | Delivery on each host's compaction route (table below). | Behaviour changes stay inside the managed blocks, so no driver needs a migration. |
 | Read guards | Forgetting a chat's reads on the same signal that delivers the message. | Claude, Codex and Cursor already reset on `PreCompact`. OpenCode 2.x resets when the state file's `compactedAt` is newer than its log. The Antigravity read guard hosts the stand-in and resets its own log. |
-| `providers.md` | The per-host route, the live-checked version, the fallback, the off switch beside `BKIT_READGUARD=off` and `BKIT_COMPACTION_ADVICE=off`, the re-read size floor and its stderr warning in § Context compaction, and the per-release recheck of each route. | One home for host facts (goal **One home per fact**). |
+| `providers.md` | The per-host route, the live-checked version, the fallback, the off switch beside `BKIT_READGUARD=off` and `BKIT_COMPACTION_ADVICE=off`, the re-read's token cost in § Context compaction, and the per-release recheck of each route. | One home for host facts (goal **One home per fact**). |
 
 **Delivery per host:**
 
@@ -138,7 +133,7 @@ flowchart LR
 
 The spike's C2 and C3 runs delivered a message naming the exact files; the fixed message's wording is checked live per host in build Task 0 check 5 (Flow 4).
 
-**Integration points:** the start verb and `steps finish` (re-read estimate), `compaction-advice.ts` (its `autoCompactWindow` read serves the re-read estimate, and `formatCompactionSentence` carries the App fallback line), and the renders that inline the parts into each host's driver.
+**Integration points:** `steps finish` through `compaction-advice.ts` (`formatCompactionSentence` carries the App fallback line), and the renders that inline the parts into each host's driver.
 
 ## Data Model
 
@@ -171,8 +166,6 @@ The state file lives in OS temp and never in the repo.
 No output field, no `status.jsonl` row and no ledger changes.
 
 ## Components / Flows
-
-**Flow 1: re-read estimate.** `workflows start` (fresh or resumed) and every `steps finish` estimate the re-read tokens from the byte sizes of `.agents/rules.md` and the packaged workflow source `.bkit/core/workflows/bkit-{workflow}.md`, at about 4 bytes per token, and read `bkit.providers.autoCompactWindow` as `compaction-advice.ts` does. When the estimate passes 40% of the window, the verb writes one `[bkit-workflows]` or `[bkit-steps]` warning to stderr naming both numbers. The warning is for the owner: the agent takes no action on it, and the workflow files gain no text for it.
 
 **Flow 2: compaction delivery.**
 
@@ -210,13 +203,12 @@ No output field, no `status.jsonl` row and no ledger changes.
 | D16. Success criteria 4 and 5 gain the Antigravity "only where proven" limit and the stale "no state on disk" line | Leave them to the plan | Step 1: the "no state on disk" line in `providers.md` § Rules-read advisory, Dedup scope, is wrong today: `bkit_record_host` writes the file (`preflight-rules.sh:23-44`). |
 | D17. Subagents get the same fixed message as every other chat | Per-host subagent checks (Claude `agent_id`, Antigravity `rootConversationId`) that send subagents the rules-only line | Step 5: the fixed message names no run, so Q5's purpose, that a subagent is never told its parent's run, holds on every host with no check. A subagent runs no `/bkit-*` workflow, so the conditional half does not apply to it. Per-host checks would add moving parts and could not yet cover Codex: a Codex subagent carries its own `agent_id` (spike C17, `SETTLED`), but whether its own compaction fires `SessionStart` with that marker is unsettled (spike C18, `BLOCKED`). |
 | D18. Only a compaction gets the wider message; a resume gets today's startup line | Every resume gets the wider message | Step 3 (Q6): the read is lost only when a summary replaces the history, and no host fires its compaction signal on a resume (spike C20). |
-| D20. Diagnostics: `workflows start` and `steps finish` warn on stderr with a `[bkit-workflows]` or `[bkit-steps]` line, described in `providers.md` § Context compaction; no output field; hooks store no `lastAdvice` and no delivered count | An output field; a `status.jsonl` field; a last-outcome key written by every hook; a delivered count merged by the JS hooks | Step 5, goal **Fewer tokens**: nothing reads an output field, because the agent takes no action on the estimate, so the stderr line alone reaches the owner with no output contract change. The chat statistics already show deliveries (D30). A hook-side key or count adds a write to every delivery path. |
 | D21. Every hook, guard, registration and state-file edit is listed for the owner's plan-time approval and not decided here | Decide them in the design | Q7 and the `Sensitive files` rule. |
 | D22. Every behaviour change sits inside a `bkit:start` / `bkit:end` managed block, with no exception | Owner-confirmed driver migrations (a retired-driver hash in `write.ts:1194`, an `EDITED_DRIVER_FIXES` entry at `:1250`, a `docs/migrations.md` row and a fixture test) for the OpenCode read guard | Step 1, rule `bkit migrations`: an edit outside the markers reaches existing installs only through a migration the owner confirms first. Step 5: in-block changes reach every install through `bkit upgrade`, need no migration and no hand sync of bkit's own Tier-2 mirrors. |
 | D23. Draft Success criterion 2 changed from "before the next tool call" to "with the next tool result", and names the Cursor CLI and IDE | Keep "before the next tool call" | D10: only `postToolUse` delivers on the Cursor CLI before 20 other calls have run (spike C5, C6). |
 | D24. The new shell code (the extended constant, the state-write skip under Grok and the off switch) is fail-open and bash 3.2-safe; a Bats test runs the part under `set -euo pipefail` in both drivers under `/bin/bash` and asserts exit 0 and one valid JSON document | Untested shell branches | Step 1: both drivers run under `set -euo pipefail`, and Cursor registers `sessionStart` `failClosed: true` (`.bkit/shared/.cursor/hooks.json:5`), so a fault refuses the Cursor session; on Claude it stops the script before the tracker guard. |
 | D25. The Antigravity stand-in claims a `CHECKPOINT` before it denies, allows and drops the message on any claim or read failure, treats a missing `agCheckpoint` or `agOffset` as no compaction, and never fires twice on one `CHECKPOINT`; `BKIT_COMPACT_REREAD=off` turns the stand-in and the wider message off, listed beside `BKIT_READGUARD=off` and `BKIT_COMPACTION_ADVICE=off` | Deny first, then record (the draft order); no switch | Step 1: each hook call is its own process, so a deny it cannot record blocks every retry (`adviseOnceDelivery` in `antigravity-hook.js`), and three parallel first calls all denied in spike C15. A lost reminder costs less than a blocked chat. Step 2: the two existing switches are the precedent. |
-| D26. The engine estimates the re-read's tokens at `workflows start` and `steps finish` from the rules file and the packaged workflow source, and warns on stderr when the estimate passes 40% of `autoCompactWindow`; `providers.md` § Context compaction records the re-read floor | No size signal; sizing each host's installed copy through a host-to-installed-file map, a router-table parity test and a host lookup; a partial read for oversize runs (rejected by Settled question 5) | Step 5, goal **Fewer tokens**: every host's copy renders from the one source, so its size is a close enough estimate for a warning, with no map, no parity test and no host lookup. Step 6, goal **Runs finish unattended**. Measured in this repo: `.claude/commands/bkit-build.md` holds 127,710 characters and `.agents/rules.md` 46,456, so a build chat re-reads about 43,500 tokens, against an allowed window floor of 100,000 and Claude's documented kill after three refills in a row. The packaged source is slightly larger (135,230 bytes), so the estimate for a build is about 45,400. At 40%, a build chat warns on a 100,000 window and stays quiet on a 200,000 one. |
+| D26. The engine does not measure the re-read or warn about its size; `providers.md` § Context compaction states the token cost as a plain fact | A stderr warning at `workflows start` and `steps finish` when the re-read passes 40% of `bkit.providers.autoCompactWindow` | Step 1: the owner dropped the warning (decision `1305-drop-reread-size-warning`). Only a build passes 40%, and only when the window is between 100,000 (the minimum) and about 114,000 tokens, so the code and tests would serve a case that rarely happens. |
 | D27. The shell part recognises a Claude-compat run under Grok Build (`GROK_SESSION_ID` set, `CURSOR_PROJECT_DIR` unset), still emits its line and skips only the state write; with `cursor_hook_entries` on, the chat gets the startup line twice | Emit nothing and write nothing; write nothing only when the file names another host; skip the write when the file names this host | Step 1: Grok runs `.cursor/hooks.json` entries only with `cursor_hook_entries` on, off by default (`.bkit/core/.bkit/providers.md` § Guardrails and § ReadGuard, Gaps), so emitting nothing would leave a default Cursor CLI chat with no startup rules line at all. The spike enabled hook entries per run (`GROK_CURSOR_HOOK_ENTRIES=1`, `design-spike.md:42`) and so never saw that case. Step 3: spike C9 captured both env shapes and the overwrite, which drops the Cursor chat's re-arm. Skipping only the write keeps the re-arm and the line; a duplicate line costs less than none. |
 | D30. The run-time signal that a route still delivers is the existing chat statistics' `compactionRulesRereads`; the new Cursor `bkit-rules.cjs` joins the `bkit check` mirror drift gate with the other four hosts' drivers; `providers.md` carries each route's per-release recheck | A delivered count merged by the JS hooks and copied to `status.jsonl` at `steps finish`; an automated canary | Step 2: the count already exists and covers every host, Claude included. Step 5: it adds no hook write. A canary is out of scope (Out of Scope). |
 | D31. The post-compaction message is fixed text: today's rules sentences plus two generic ones, which tell a chat running a `/bkit-*` workflow to re-read its workflow file to its last line, then find its place in the run's record and carry on without first running Steps 1-2 again. The record is what `bkit status resume` prints for the step workflows, and the manager notes for `/bkit-manage`. The message carries no run-specific value, and the engine writes no per-chat record of the run | An engine-written per-chat record holding a message with the run's paths, feature id, run number and line counts; re-reading the run's input file as well | Step 1: for fixed text, owner answer Q152 B ("q152 - I'd prefer fixed text", https://github.com/cbartens/bkit/issues/1305#issuecomment-8071398172); for the three steps, owner decision `1305-reread-rules-workflow-then-run-record`. Step 2: decision `700-session-start-rules-read-advisory` keeps the advisory a constant. The input file is left out because mostly subagents read it, their dispatch names it under **Read**, and a step in which the main chat needs it names it too. It is also large: build inputs in this repo have a median of about 45,000 characters and ship inputs of about 167,000. `status resume` reads `status.jsonl` (median 64k characters, up to 397k), changes nothing and prints only the step to continue at, so the agent need not load the log. "Without first running Steps 1-2 again" is there because the **Resume** rule is written for a new chat and runs Steps 1-2 again: after a compaction the same chat still holds the feature lock, and Step 1's `locks acquire` exits 8 when the run stepped within the last 30 minutes (`liveReason`, `.bkit/core/engine/commands/workflow/locks.ts:263-291`). |
@@ -227,7 +219,7 @@ No output field, no `status.jsonl` row and no ledger changes.
 <!-- prettier-ignore -->
 | Approach | Verdict | Why |
 | --- | --- | --- |
-| One fixed sentence added to the shared message, no record (the issue's smallest fix; pragmatic B, optimal-trade-off C, risk-premortem B) | `KEPT` | D31: the owner's answer Q152 B. The Cursor and Antigravity routes, the read-guard resets and the size estimate are layered on. |
+| One fixed sentence added to the shared message, no record (the issue's smallest fix; pragmatic B, optimal-trade-off C, risk-premortem B) | `KEPT` | D31: the owner's answer Q152 B. The Cursor and Antigravity routes and the read-guard resets are layered on. |
 | Engine-written per-chat record holding the finished message, with three reader outcomes, merge-on-write, clear by run and a refresh at `steps finish` (pragmatic A, optimal-trade-off A, risk-premortem A and its mitigations) | `REJECTED` | Step 1: the owner's answer Q152 B keeps the message fixed text per decision `700-session-start-rules-read-advisory`. |
 | Hook composes the message from stored fields, with the shell hook calling `node` on a compaction (optimal-trade-off A's maintenance choice) | `REJECTED` | No run-specific text is composed (D31). |
 | A fixed message that tells the agent to run an engine verb that prints its files (optimal-trade-off B, risk-premortem B mitigation 1) | `REJECTED` | The agent has just lost its workflow file, and with it the `{BKIT}` invocation line, so the fixed text must guess how to call `bkit` in every consumer. The fixed message names `status resume` only after the workflow file is read again, so the agent takes the full command from that file (D31). |
@@ -246,7 +238,7 @@ No output field, no `status.jsonl` row and no ledger changes.
 ## Trade-offs Accepted
 
 - **Fixed text (D31).** Gain: one constant per part, no second writer of the state file, no reader rules and no per-chat record to clear or refresh, and decision `700-session-start-rules-read-advisory` stays whole. Sacrifice: the message names neither the run nor its workflow file, so an agent whose summary lost which run it was on, or which host copy of the workflow it loaded, cannot follow the workflow sentences. The owner accepted this with Q152 B.
-- **Whole-file re-read (D8, Q2).** Gain: no skipped loop-back step. Sacrifice: tokens on every compaction. A build chat re-reads about 32k tokens of `bkit-build.md` (127,710 characters, 1,533 lines) plus about 11,600 tokens of `.agents/rules.md`, and on Claude part of that duplicates the half the host already restored. On a small window this raises the floor after a summary and can bring the next compaction sooner. The warning (D26) shows it but does not prevent it (Settled question 5).
+- **Whole-file re-read (D8, Q2).** Gain: no skipped loop-back step. Sacrifice: tokens on every compaction. A build chat re-reads about 43,500 tokens: about 32k of `bkit-build.md` (127,710 characters, 1,533 lines) and about 11,600 of `.agents/rules.md` (46,456 characters). On Claude part of that duplicates the half the host already restored. On a small window this raises the floor after a summary and can bring the next compaction sooner (Settled question 5).
 - **Subagents get the same message (D17).** Gain: no per-host subagent checks. Sacrifice: a compacted subagent reads two workflow sentences that do not apply to it.
 - **Antigravity stand-in (D11, D25).** Gain: the CLI, which can compact by itself, gets the message. Sacrifice: a small appended-bytes read on every read-guarded tool call, a transient claim entry per compaction in the state dir, the bus-factor risk of depending on host internals, and a live recheck on each Antigravity release. A compaction followed first by an edit tool call waits for the next read-guarded call, because the stand-in rides the read guard's registration.
 - **Cursor delivery with the tool result (D10, D23).** Gain: the message reaches the model after the first tool call that follows a compaction. Sacrifice: the agent has already made that one call before it reads the message.
@@ -259,8 +251,8 @@ No output field, no `status.jsonl` row and no ledger changes.
   - Step: 3. On Antigravity CLI `agy` 1.6.4 the transcript gains a `CHECKPOINT` record after both a manual and an automatic compaction (spike C11), and a deny-once stand-in on it made the agent re-read the files to their last line (spike C15). The size-drop backup adds a 256 KiB tail read and an unproven false-drop risk.
   - Evidence: `docs/plans/202612/logs/1305-compaction-re-read/design-spike.md:26`.
   - An owner answer overrides it.
-- **Settled question 5 (assumption) — what happens when the re-read is too large for the chat's window?** The message always says to read the whole workflow file, and the engine only warns when the estimate passes 40% of the window (D26). No partial read for oversize runs. The run's input file is not part of the re-read for a run of any size, by the owner's decision `1305-reread-rules-workflow-then-run-record`.
-  - Step: 6, goal **Runs finish unattended**. A partial read can skip a step the run still needs, which the whole-file answer (Q2) exists to prevent; the warning leaves the window size to the owner.
+- **Settled question 5 (assumption) — what happens when the re-read is too large for the chat's window?** The message always says to read the whole workflow file. No partial read for oversize runs. The run's input file is not part of the re-read for a run of any size, by the owner's decision `1305-reread-rules-workflow-then-run-record`.
+  - Step: 6, goal **Runs finish unattended**. A partial read can skip a step the run still needs, which the whole-file answer (Q2) exists to prevent.
   - Evidence: goal **Runs finish unattended**.
   - An owner answer overrides it.
 - **Settled question 6 (assumption) — does the Cursor route also work in the Cursor IDE?** Ship the route for both surfaces once build Task 0 check 2 proves it on the CLI, check the IDE in build Task 0 check 1, and record "no route" with the fallback in `providers.md` for a surface whose check fails.
@@ -278,7 +270,7 @@ No output field, no `status.jsonl` row and no ledger changes.
 - **The Antigravity stand-in can deny tool calls.** A false `CHECKPOINT` match, a claim that does not land, or parallel first calls could deny more than once. D25 claims before it denies, allows on any failure, and `BKIT_COMPACT_REREAD=off` turns it off.
 - **A host release can stop a route without any error.** A renamed event, field or `source` value ends delivery silently. The chat statistics' `compactionRulesRereads` shows the drop, and `providers.md` carries each route's per-release recheck (D30).
 - **Old installed drivers.** A consumer whose drivers predate this change keeps today's rules-only line and replaces the whole state file on its next hook write, dropping the new keys. That is safe, and `bkit check` reports the stale driver.
-- **Token cost per compaction (Q2).** About 32k tokens for `bkit-build.md` plus about 11,600 for `.agents/rules.md`: about 43,500 tokens for a build chat (D26, Settled question 5). Counting compactions stays with #1301.
+- **Token cost per compaction (Q2).** About 32k tokens for `bkit-build.md` plus about 11,600 for `.agents/rules.md`: about 43,500 tokens for a build chat (Settled question 5). Counting compactions stays with #1301.
 - **Doc drift found while designing.** In scope (Success criterion 5): `providers.md` § Rules-read advisory, Dedup scope, says Claude and Cursor's `SessionStart` hooks hold no state on disk, which `bkit_record_host` contradicts; and § ReadGuard says OpenCode 2.0 plugins get no event subscription, while `bkit-rules.js` subscribes on 2.6.5. Outside this design: `docs/security.md:22` still says "Cursor runs no bkit hook today", stale since #1289 closed. That line belongs to the owner-answer guard, so it is proposed here, not fixed.
 - **Sensitive-file changes for the owner to approve at plan time (Q7), named, not decided:**
   - `.bkit/core/hooks/session-rules-advisory.js`: the extended post-compaction constant, merge-on-write in the four writes, the `compactedAt` merge on re-arm, and the off switch.
@@ -369,21 +361,6 @@ Domain boundary: the part is the single home of the JS wording and the state wri
 
 Domain boundary: the shell hosts cannot parse JSON or call `node` (decision `700-session-start-rules-read-advisory`), so the shell part is its own unit with its own test tier (Bats). It needs WS-2's settled constant wording.
 
-### WS-4: Engine re-read size estimate
-
-#### Scope
-
-- Flow 1: the re-read estimate at `workflows start` (fresh or resumed) and every `steps finish`, from `.agents/rules.md` and the packaged source `.bkit/core/workflows/bkit-{workflow}.md`, against `compaction-advice.ts`'s `autoCompactWindow` read; the 40% `[bkit-workflows]` / `[bkit-steps]` stderr warning (D20, D26, Settled question 5). No output field and no workflow text change.
-- `pnpm build` and `dist/` in the same change.
-
-#### Requires
-
-[WS-1]
-
-#### Rationale
-
-Domain boundary: an engine-only read of file sizes, with no hook code and no state-file write.
-
 ### WS-5: OpenCode 2.x read-guard reset
 
 #### Scope
@@ -408,7 +385,7 @@ Domain boundary: the read guard is a separate guard with its own parity test; it
 
 - `.bkit/core/.bkit/providers.md` § Rules-read advisory: the wider fixed message, the Claude, Codex and OpenCode routes with their spike versions (Claude Code 2.1.358, codex-cli 0.179.0, OpenCode 2.6.5), subagents getting the same message (D17), resume behaviour, the `BKIT_COMPACT_REREAD=off` switch beside `BKIT_READGUARD=off` and `BKIT_COMPACTION_ADVICE=off`; remove the stale "Claude and Cursor's `SessionStart` hooks hold no state on disk" line (Success criterion 5, D16).
 - § ReadGuard: the reset per host for Claude, Codex and OpenCode 2.x; fix the stale "OpenCode 2.0 plugins get no event subscription" line.
-- § Context compaction: the re-read size floor and its stderr warning (D20, D26).
+- § Context compaction: one line with the re-read's token cost, about 43,500 tokens for a build (D26).
 - The per-release recheck line for Claude, Codex and OpenCode, and `compactionRulesRereads` named as the run-time signal (D30).
 - The Build Task 0 check 5 results from WS-13, with their versions.
 - `pnpm tsx .bkit/core/engine/cli.ts upgrade` once at the end to re-render the mirrors.
@@ -417,11 +394,11 @@ Domain boundary: the read guard is a separate guard with its own parity test; it
 
 #### Requires
 
-[WS-2, WS-3, WS-4, WS-5, WS-13]
+[WS-2, WS-3, WS-5, WS-13]
 
 #### Rationale
 
-Organisational boundary: `providers.md` is the one home for host facts, and its lines must state what the code in WS-2 to WS-5 actually does, in the same change (Docs must match code).
+Organisational boundary: `providers.md` is the one home for host facts, and its lines must state what the code in WS-2, WS-3 and WS-5 actually does, in the same change (Docs must match code).
 
 ### WS-8: Cursor live checks
 
@@ -515,11 +492,11 @@ Domain boundary: an engine-side change to the owner-facing recommendation, separ
 
 #### Deliverable
 
-The fixed-message live check, then the extended fixed post-compaction message delivered on Claude, Codex and OpenCode, with merge-on-write hook state, the state-write skip under Grok, the OpenCode 2.x read-guard reset, the re-read size warning, the off switch, and the matching `providers.md` text. It also carries the owner's approval of every protected edit for all three plans.
+The fixed-message live check, then the extended fixed post-compaction message delivered on Claude, Codex and OpenCode, with merge-on-write hook state, the state-write skip under Grok, the OpenCode 2.x read-guard reset, the off switch, and the matching `providers.md` text. It also carries the owner's approval of every protected edit for all three plans.
 
 #### Covers
 
-[WS-1, WS-13, WS-2, WS-3, WS-4, WS-5, WS-7]
+[WS-1, WS-13, WS-2, WS-3, WS-5, WS-7]
 
 #### Requires
 
