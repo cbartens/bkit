@@ -49,7 +49,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Contract:**
 
-- **Update / Create:** Maintain one live parent status comment, question comments, the manager notes (`{RUN_DIR}/manager-notes.md`) and the `active` file (§ Set up the run, steps 4-5).
+- **Update / Create:** Maintain one live parent status comment, question comments, the manager notes (`{RUN_DIR}/notes.md`) and the `active` file (§ Set up the run, steps 4-5).
 - **Mandate:** Start, message, stop and close workers, run workflows per `Landing`, review and squash-land local builds on `dev`, and push `dev` ONLY under § Push.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
@@ -105,20 +105,22 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - **If** `.agents/rules.md` has no `### Manager Rules` → stop, and tell the owner that this repo's bkit is too old for this prompt.
    - Confirm that the main checkout is on `dev` (`git branch --show-current`, `git worktree list`). **If** you are in a host-made copy, a shared or branch workspace, or on another branch → stop and report it.
    - Check this chat against **Start**, because the owner may have opened it with no options. Fix what you can from here, and ask for the rest in the preflight summary. **If** a required item is missing → stop, and give the owner the step that adds it.
-   - Check your own live permissions: write a file, run `git commit --dry-run`, and find the tracker write tools and the start-worker tool. Never test a push. Treat a failure as § Route and start workers, step 7 does.
+   - Check your own live permissions: write a file in `{RUN_DIR}` (step 4), run `git commit --dry-run`, and find the tracker write tools and the start-worker tool. Never test a push. Treat a failure as § Route and start workers, step 7 does.
 2. Run `bkit check`, plus `bkit tips --workflow=manage` when available.
 3. Keep feature worktrees at `.worktrees/{FID}` in the main checkout. **If** the host blocks that path:
    - Name both paths and each queued workflow that needs a new worktree, ask the owner once and keep that layout for the run. bkit adopts the host's checkout.
    - Let workers in existing `.worktrees/{FID}` continue after you verify their branch.
 4. Read the parent issue, its newest comments and the issue behind a linked comment. The latest handover wins.
-   - Keep all run files in `{RUN_DIR}` (the handover folder or `tmp/manage-{PARENT}/`, never a session scratchpad), and verify it with `git check-ignore`.
+   - Keep all run files in `{RUN_DIR}` = `<git-common>/bkit-outbox/manage/{PARENT}`, never in a session scratchpad. `git rev-parse --path-format=absolute --git-common-dir` prints `<git-common>`.
    - Save large tracker pages there and parse them in Bash.
+   - Put only files the run can lose at any time, such as test temp folders and Git backups, in the repo-root `tmp/`.
+   - **If** the handover names another run folder → copy the run files it names into `{RUN_DIR}`.
 5. Create `<git-common>/bkit-outbox/manage/{PARENT}/active` listing the bound child FIDs, which activates Group 2 authority and the managed Failure Path hand-off. Update it on scope changes.
 6. Run `bkit status`. **If** the host is not installed → point briefs to `.bkit/core/workflows/bkit-{WORKFLOW}.md`, and ask in § Opening round to install it on `dev`.
 7. Check that the `Landing` route works in this repo. **If** it does not → say why. NEVER switch from `local` to `pr` without the owner's yes.
 8. **If** the repo vendors a local bkit archive → rebase any worktree missing its latest commit on `dev` (`git merge-base --is-ancestor {COMMIT} {BRANCH}`) at the next step boundary (for builds, after a passing group gate), refresh dependencies and verify that `bkit check` exits 0.
 9. Read `.bkit/workflows.md` § Concurrency lock and `Publish resolution` (under `/bkit-build`), and run `bkit ledgers query --ledger=decisions`. Rows with `decided.by: owner` stand, and `Decision order` weighs the rest.
-10. Initialise the manager notes, `{RUN_DIR}/manager-notes.md`, with scope, order, decisions, open questions, held work, landing chores, unpushed landings, alerts sent, actual test slots (`BKIT_TEST_SLOTS` or the lock default) and the next free question number (`Q1` for a new run).
+10. Initialise the manager notes, `{RUN_DIR}/notes.md`, with scope, order, decisions, open questions, held work, landing chores, unpushed landings, alerts sent, actual test slots (`BKIT_TEST_SLOTS` or the lock default) and the next free question number (`Q1` for a new run).
     - Keep worker IDs and routing here, never in `docs/decisions.jsonl`.
     - Append a timed entry after every event.
 11. Run the repo's static, lint and build checks (plus any in `.agents/rules.md` § Project Rules) on local `dev` before branching, and resolve or escalate each failure.

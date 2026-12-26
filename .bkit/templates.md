@@ -1025,7 +1025,7 @@ cp .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs ~/.config/bkit/di
 - The example worktree step removes a `.worktrees/*` only when nothing is lost: it is clean, and every commit is on a remote or at a merged pull request's head (`gh`; squash merges). It removes it via `bkit worktrees remove`, or plain `git worktree remove` when no workflow made it.
   - Branches stay.
   - It keeps a locked worktree, or one committed to in 2 days, and notes the rest.
-- The example outbox step deletes stale `.git/bkit-outbox` run folders and `gate-evidence` captures untouched for 2 days. It keeps shared lock folders (`publication-locks`, `compat-locks`), active worktrees and locked workflows.
+- The example outbox step deletes stale `.git/bkit-outbox` run folders and `gate-evidence` captures untouched for 2 days. It keeps shared lock folders (`publication-locks`, `compat-locks`), managed run files (`manage`), active worktrees and locked workflows.
 - Adapt: keep a step only when what it deletes comes back by itself. These are left out on purpose: named Docker volumes (local databases), runtimes and SDKs, and the whole pnpm store (`node_modules` hard-link into it).
 - macOS clutter the steps leave out (caches, logs and temporary files outside build tools, leftovers of uninstalled apps): run Mole (`brew install mole`) by hand, `mo clean --dry-run` first, then `mo clean`.
   - Keep `mo clean` out of the step files: Mole's own whitelist, not the step, decides what it deletes, and deleted logs do not come back.
