@@ -1,0 +1,74 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:649` — Task 4 has no stop for the owner when the Antigravity App check fails. The design says a failed check 5 on the App is recorded in `providers.md` and the build stops for the owner, through the manager, before WS-2 starts; Tasks 1, 2 and 3 carry that stop, but Task 4's `DONE WHEN` only records a row, so a failed App check would let Group 2 start on an unproven route.
+  - **Status:** open
+- **P1-2** [CRITICAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:875` — Two design-required `providers.md` facts have no task. WS-7 requires `compactionRulesRereads` to be named as the run-time signal (D30), and WS-11 requires `rootConversationId` to be recorded as Antigravity's subagent marker (D11); Task 15's `UPDATE` list and the `Documentation Updates` row name neither, and neither name is in `.bkit/core/.bkit/providers.md` today, so the build would finish without them.
+  - **Status:** open
+- **P1-3** [CRITICAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:122` — The stale-driver check promised by the design and the Edge Cases has no task, test row or `DONE WHEN`. WS-7's dogfood item says old installed drivers keep the rules-only line and `bkit check` reports them, and the plan's Edge Cases row promises the same, but no `Derived Test Matrix` row covers it and Task 17 only checks a fresh tarball install, upgrade and check.
+  - **Status:** open
+- **P1-4** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:648` — Three `DEPENDS ON` lines leave out tasks whose output they use. The runbook order already puts every producer first, so nothing breaks, but the lines should name what each task consumes: Task 4's re-render publishes the Task 2 and Task 3 rows (add 2, 3); Task 8 re-renders the Claude and Cursor preflight mirrors that carry Task 5's and Task 7's `preflight-rules.sh` changes (add 5, 7); Task 16's `docs/testing.md` rows describe the coverage Tasks 5-11 add (add 5-11).
+  - **Status:** open
+- **P1-5** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:877` — Task 15's `DONE WHEN` search misses two of the stale lines it deletes, and one more goes stale. The `rg` pattern finds only "hold no state on disk" and "never reset on a summary"; add "neither host exposes a verified native post-compaction" (`providers.md:448`) and "2.0 none" (`providers.md:584`).
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:666` — Task 5 names one of the three paths that return the post-compaction line. `rulesReadAdviceOnce` returns `RULES_COMPACT_ADVISORY` on the on-disk pending branch, on the in-process re-arm with no state file, and in its catch path; Task 5 says only "the pending branch", so `BKIT_COMPACT_REREAD=off` could still send the wider line on the other two.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:687` — Task 6's random temp-file name has no stated source, and three hosts cannot reach `crypto`. The plan's Pre-Flight says the hooks use `node:crypto`, but the Codex `bkit-rules.cjs`, OpenCode `bkit-rules.js` and OpenCode `bkit-readguard.js` (which Task 8 makes splice the part) import only `fs`, `os` and `path`, and `advisoryHook`'s `vm` context passes no `crypto`; a `crypto` call there would throw, be swallowed by the fail-open catch, and silently drop the message.
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:751` — The renamed parts test still carries a wrong count. The test named "seventeen host hooks" already lists 20 templates, and the Cursor driver makes 21, so "eighteen" is wrong too; use a name with no count, or "twenty-one".
+  - **Status:** open
+- **P1-9** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:668` — New hook cases can pick up the developer's shell variables. Several JS hook cases spawn with `{ ...process.env, ...
+  - **Status:** open
+- **P1-10** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:143` — One matrix row points at the wrong file for half its behaviour. The resume / startup / clear row covers Claude and Codex but names only `preflight-sh.integration.test.ts`; the Codex case lives in `session-rules-advisory.integration.test.ts`.
+  - **Status:** open
+- **P1-11** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:248` — Q1 could cite the design's own boundary and the right splice count. The design puts the stand-in in `antigravity-hook.js` (WS-11) yet limits it to "Antigravity drivers only" (component table) and says it "runs inside the Antigravity read guard's managed block" (Reuse); `antigravity-hook.js` is spliced into 12 drivers, gateguard and guardrails on all five hosts among them, not 11.
+  - **Status:** open
+- **P1-12** [CRITICAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:700` — Task 6's non-object-body test cannot fail first. The red reason "the hook throwing or sending no message" cannot happen on the current code: `rulesCompactAdvice` writes without parsing and returns the message even when its write throws, `rearmRulesCompactAdvice` and the pending branch overwrite without reading, and the only parse sits inside a `try` whose `catch` returns.
+  - **Status:** open
+- **P1-13** [CRITICAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:855` — The carried Antigravity recommendation has no test for the fallback line. `formatCompactionSentence` builds the sentence on two paths, the carry path (an unposted advice carried to the next posted step) and the advised path, and Task 14's three cases exercise only a recommendation built and posted in one step.
+  - **Status:** open
+- **P1-14** [CRITICAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:796` — The new claim-entry writer has no planned state-dir trust test. Task 11 adds a third kind of write into the per-user state dir (the `O_EXCL` claim entry), but the only test that every writer refuses a dir failing the trust check covers the Codex and OpenCode writers.
+  - **Status:** open
+- **P1-15** [OPTIONAL] ``session-rules-advisory.integration.test.ts` around `:786`; plan `:693`` — An existing test goes hollow under rename. `delivers compact advisory once when an existing session state file cannot be overwritten` makes the file read-only (`0o400`), but a rename needs only write access to the dir, so after Task 6 the overwrite succeeds and the in-process fallback (`session-rules-advisory.js:159-162`, `:221-227`) is no longer reached.
+  - **Status:** open
+- **P1-16** [OPTIONAL] `plan `:874-878`` — Task 15 does not name the parser over the table it edits. `compaction-parity.test.ts` requires the six headers (`:23-30`, `:101`) and a byte-equal core and mirror section (`:104`).
+  - **Status:** open
+- **P1-17** [OPTIONAL] `.bkit/core/.bkit/providers.md:406` — The providers.md parts table goes stale. The row "`session-rules-advisory.js` | Codex, Antigravity, OpenCode `rules`" misses the OpenCode and Antigravity read guards (Tasks 8, 11) and the Cursor rules driver (Task 9).
+  - **Status:** open
+- **P1-18** [OPTIONAL] `plan `:648`, `:728`` — Two re-render tasks are missing dependencies. Task 8 re-renders both preflight mirrors, whose source Task 7 edits, but depends on Task 6 only.
+  - **Status:** open
+- **P1-19** [OPTIONAL] `plan `:751`, `:762`` — The renamed parts test states a wrong count. It is to be renamed `...the eighteen host hooks`, but the list holds 20 templates today and will hold 21 after Task 9.
+  - **Status:** open
+- **P1-20** [OPTIONAL] `plan `:637`` — A Cursor IDE `sessionStart` re-fire would erase the re-arm. The shell writer replaces the whole state file, so a `sessionStart` that re-fires after a summary drops the `compactPending` that `preCompact` set, and `postToolUse` then sends nothing.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `plan `:791`, `:812-820`` — The stand-in rescans the transcript on every call and can skip a record. `agOffset` advances only on a claim, so every read-guarded call re-reads all transcript bytes since the last claim or baseline.
+  - **Status:** open
+- **P1-22** [OPTIONAL] ``session-rules-advisory.integration.test.ts` around `:488`` — An exported off switch would leak into the default-path tests. `runHook` passes `process.env` by default, so a developer's exported `BKIT_COMPACT_REREAD=off` flips the default-path cases.
+  - **Status:** open
+- **P1-23** [OPTIONAL] `plan `:687`` — The temp-name randomness must not depend on `crypto`. The OpenCode read-guard block, the Codex rules block (`.bkit/core/.codex/hooks/bkit-rules.cjs:39-41`) and the OpenCode rules block (`.bkit/core/.opencode/plugin/bkit-rules.js:32-34`) declare only `fs`, `os` and `path`, and the engine's vm context has no `crypto` either.
+  - **Status:** open
+- **P1-24** [OPTIONAL] `plan `:720`` — A failed read-log write would make the OpenCode reset fire on every call. When the read-log write fails, the log stays in memory and the files' newest modification time never passes `compactedAt`.
+  - **Status:** open
+- **P1-25** [OPTIONAL] `plan `:857-859`` — The agent will see the fixed message in its progress line. `steps.ts:2481-2486` adds the Antigravity sentence, now carrying "Read it again now, before your next action", to `progressLine`, which the agent itself reads before any compaction.
+  - **Status:** open
+- **P1-26** [OPTIONAL] `docs/plans/202612/1305-compaction-re-read-design.md:59` — The design disagrees with itself on the estimate's output. Its Process Sketch says the engine "carries the estimate in its output", while D20 and WS-4 say no output field.
+  - **Status:** open
+- **P1-27** [CRITICAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:874` — Two design-required `providers.md` lines have no build or verification task. The design's WS-7 scope says `providers.md` names `compactionRulesRereads` as the run-time route signal (D30), and WS-11 and D11 say it records `rootConversationId` as Antigravity's subagent marker; Task 15's `UPDATE` list and its `DONE WHEN` name neither, so add both to Task 15's `UPDATE` line and its `DONE WHEN` check.
+  - **Status:** open
+- **P1-28** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:626` — The Cursor "no route" fallback is never defined. Success criterion 2 and Tasks 2 and 3 say a failed Cursor surface records "the fallback", but Q4 A puts the fallback line only in the Antigravity recommendation, so no task says what a Cursor owner does; name the Cursor fallback (for example, the owner sends the fixed text by hand) in Task 2 and Task 15.
+  - **Status:** open
+- **P1-29** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:249` — Q1 does not lead with plain English in its options and recommendation. Option A opens with `.bkit/core/hooks/antigravity-hook.js`, option B with the read-guard path, and the recommendation with `Decision order` step 3 and `parts.test.ts`, before saying plainly what each choice does; restate each option and the reason in plain words first (for example "put the check in the one hook that runs it"), then name the files.
+  - **Status:** open
+- **P1-30** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:637` — Task 4 has no Q3 B branch. Task 3 handles Q3 B for "both desktop apps", but Task 4's `DONE WHEN` still requires the owner to have run `/compact` in the Antigravity App, so under Q3 B Task 4 can never be done; add the same "**If** Q3 is answered B" branch to Task 4.
+  - **Status:** open
+- **P1-31** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:171` — A partial last transcript line can lose a `CHECKPOINT`. The stand-in finds "the last complete" `CHECKPOINT` record, yet the matrix row says `agOffset` "advances to the bytes read"; if the host is still writing the record when the hook reads, moving `agOffset` past the cut line skips that compaction for good.
+  - **Status:** open
+- **P1-32** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:143` — The resume matrix row names the wrong target file for its Codex half. The row "A resume, startup or clear session start keeps today's startup line on Claude and Codex" targets only `preflight-sh.integration.test.ts`, but the Codex test Task 5 relies on lives in `session-rules-advisory.integration.test.ts:561`; split the row or name both files.
+  - **Status:** open
+- **P1-33** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:185` — The Static matrix row has no target file. Its `Target file` cell lists three commands (`bkit check`, `pnpm bkit:lint:prose`, `pnpm bkit:text:ceiling check`) instead of a file; name the files they check, or drop the row since Task 17 is a landing chore with `TEST FIRST` n/a.
+  - **Status:** open
+- **P1-34** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:122` — The "old installed driver" edge case is never checked. WS-7 asks the dogfood run to show that old installed drivers keep the rules-only line and that `bkit check` reports them, but Task 17's packed-tarball run checks only a fresh install and upgrade; add an upgrade-from-the-previous-release step, or state that the existing stale-block check already covers it.
+  - **Status:** open
+- **P1-35** [OPTIONAL] `docs/plans/202612/logs/1305-compaction-re-read/plan-v1-draft.md:215` — The cost of the Cursor `postToolUse` process is not measured. `Breaking Changes` says every Cursor tool call now also starts `node .cursor/hooks/bkit-rules.cjs`, while Task 12 measures only the Antigravity stand-in's latency; record the Cursor driver's added latency per call in the Task 2 live-check row too.
+  - **Status:** open

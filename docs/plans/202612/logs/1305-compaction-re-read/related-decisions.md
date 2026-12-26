@@ -12779,27 +12779,6 @@ rows:
     rationale: accepted by owner: get this unstuck and moving
   -
     schema: 3
-    ts: 1794451724683
-    firstTs: 1794451724683
-    updates: 1
-    kind: decision
-    key: 916-queue-race-test-intermittent-guard
-    repo: cbartens/bkit
-    bkit:
-      version: 6.1.1
-    by:
-      workflow: build
-      step: build-decision
-    references:
-      - "916"
-      - docs/plans/202611/916-tests-lock-waiting-plan.md
-      - docs/plans/202611/logs/916-tests-lock-waiting/build-plan-verify-4-2.md
-      - .bkit/core/engine/audits/templates/machine-lock.integration.test.ts
-      - .bkit/templates/scripts/ci/bkit-machine-lock.sh
-    summary: 916-tests-lock-waiting step 9: gap TASK 14 accepted: the race test 'concurrent first takes on a fresh cache exit 0 with no cannot-create refusal' (16 takes x 50 fresh caches) caught the mkdir race on start commit e929f8d63 in 1 of 3 runs, so it stays an intermittent guard, with no raised counts and no test-only hook in the lock script
-    rationale: accepted by owner: get this unstuck and moving
-  -
-    schema: 3
     ts: 1794451908945
     firstTs: 1794451908945
     updates: 1
@@ -22751,33 +22730,6 @@ rows:
       step: 1
   -
     schema: 3
-    ts: 1797746974192
-    firstTs: 1797746974192
-    updates: 1
-    kind: decision
-    key: 1234-cursor-keeps-managed-run-owner-answer-refusal
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: build
-      step: build-plan-tasks
-    references:
-      - "1234"
-      - 1234-owner-answer-asks-on-prompting-hosts
-      - .bkit/core/hooks/guardrails-tiers.js
-      - .bkit/core/.bkit/providers.md
-      - docs/plans/202612/logs/1234-owner-answer-chat/build-decision-1-2.md
-    summary: Cursor keeps the managed-run refusal of `bkit decisions apply --by=owner` until a Cursor verification run passes.
-    description: `classifyShell` refuses the owner answer on every host outside `MANAGED_OWNER_ASK_HOSTS` (now Claude Code only) in a bkit-manage run. A host joins that list only after a verification run under the managed-run permission settings shows it prompts or refuses. Cursor field tests: the IDE and the CLI in a Cursor-only repo ran every owner-answer form with no prompt, and Cursor runs no bkit hook today because `.cursor/hooks.json` names the unknown `sessionStop` event. `PROMPTING_HOSTS` keeps its meaning for every other tier.
-    rationale: The owner chose to keep the refusal until a Cursor check passes (Q1, Fix now, 2026-12-20), the same rule the owner set for Codex and OpenCode.
-    alternatives: Keep the unchecked Cursor ask in managed runs.
-    status: ACTIVE
-    decided:
-      by: owner
-      step: 1
-  -
-    schema: 3
     ts: 1797748700990
     firstTs: 1797746974195
     updates: 2
@@ -25442,36 +25394,6 @@ rows:
       step: 2
   -
     schema: 3
-    ts: 1798083218687
-    firstTs: 1798083218687
-    updates: 1
-    kind: decision
-    key: 1234-owner-answer-prompts-in-managed-runs-where-a-person-is-asked
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: utility
-      step: utility:manual
-    references:
-      - "1234"
-      - "1289"
-      - 1234-owner-answer-asks-on-prompting-hosts
-      - 1234-cursor-keeps-managed-run-owner-answer-refusal
-      - .bkit/core/hooks/guardrails-tiers.js
-      - .bkit/core/engine/install/shell-permissions.ts
-      - .bkit/core/.bkit/providers.md
-      - docs/plans/202612/1234-owner-answer-hosts-plan.md
-    summary: An owner answer (`bkit decisions apply --by=owner`) shows the host's own prompt in every mode on Claude Code, Antigravity, Grok Build, Codex with reviewer `user` and OpenCode with bkit's `policies` rows; in a bkit-manage run the guard refuses it wherever it cannot tell that a person will be asked.
-    description: Antigravity asks through the hook (`force_ask`). Codex and OpenCode ask through their own rows, so in a managed run the guard first reads the latest turn's `approvals_reviewer` from the Codex session log, or bkit's `experimental.tool.auto` rows in `.opencode/opencode.json`, and refuses when they are missing, when the Codex prompt rule is not installed, or when another OpenCode config or an environment variable can undo the rows. Those OpenCode rows also make `--auto` ask outside a managed run. Grok Build runs no bkit hook for shell calls, so install merges four `ask` rows into `.grok/config.toml` and keeps the consumer's content. Install still writes the Claude Code `permissions.ask`, OpenCode `permission.bash` and Codex `prefix_rule` rows. Cursor keeps the managed-run refusal. `--by=manager` and `--by=headless` never prompt. On Codex the manager chat uses reviewer `user`; worker chats may use `auto_review`.
-    rationale: The owner wants to answer from the chat on every host that can prompt, with the same rule everywhere for what a manager may decide, and accepted that OpenCode also prompts under `--auto` outside managed runs (2026-12-24). Live checks showed each listed setting prompts and that Codex `auto_review` and plain OpenCode `--auto` do not. The agent chose the four plain Grok rows after live checks.
-    alternatives: Keep the refusal on every host but Claude Code and answer from a terminal; lift it without checking the setting, which lets an automatic reviewer approve an owner answer.
-    status: ACTIVE
-    decided:
-      by: owner
-      step: 1
-  -
-    schema: 3
     ts: 1798086680683
     firstTs: 1798086680683
     updates: 1
@@ -25751,32 +25673,6 @@ rows:
       step: 3
   -
     schema: 3
-    ts: 1798120716855
-    firstTs: 1798116336847
-    updates: 2
-    kind: decision
-    key: 1073-bkit-manage-non-step-workflow-on-existing-commands
-    repo: cbartens/bkit
-    bkit:
-      version: 6.3.0
-    by:
-      workflow: plan
-      step: plan-close-workflow
-    references:
-      - "1073"
-      - https://github.com/cbartens/bkit/issues/1073#issuecomment-8029419514
-      - https://github.com/cbartens/bkit/issues/260#issuecomment-8025545253
-      - "1352"
-      - docs/plans/202612/1073-prepare-install-across-plan.md
-    summary: /bkit-manage is a non-step workflow source like /bkit-auto: it calls only existing bkit verbs, takes no workflow lock, writes no status.jsonl, and points to .agents/rules.md § Manager Rules and .bkit/workflows.md § Managed-run ask-point authority instead of restating them
-    description: `.bkit/core/workflows/bkit-manage.md` is adapted from the 24 December 2026 per-host manager prompts on #260 (shared text once, host text in host blocks) plus #260 rule 5 for landing and batch push. It resolves `{BKIT}` through `bkit repo info` in its first section, keeps the `active` marker, the run journal and the worker rules the prompt uses today, and lands code only through `/bkit-ship`. A local run checks at kickoff that local landing exists, briefs every worker with `publish=false`, pushes `dev` in batches and never switches to remote by itself. The router, `.bkit/workflows.md`, `.bkit/prompts.md` § Orchestrators and `.bkit/providers.md` register it.
-    alternatives: A numbered step pipeline with a per-FID lock and status rows (needs new CLI workflow enums); restating the Manager Rules in the workflow header (two homes for one rule); keeping the hand-run squash landing until #924 ships (a landing routine of the manager's own, which the issue's success criteria exclude).
-    status: ACTIVE
-    rationale: answered by owner: everything lands through bkit-ship in either local or remote mode
-    decided:
-      by: owner
-  -
-    schema: 3
     ts: 1798120975120
     firstTs: 1798118673380
     updates: 2
@@ -25839,12 +25735,856 @@ rows:
     status: ACTIVE
     decided:
       by: owner
+  -
+    schema: 3
+    ts: 1798244708709
+    firstTs: 1798244708709
+    updates: 1
+    kind: decision
+    key: 924-one-landing-setting-replaces-publish
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - "924"
+      - "936"
+      - "938"
+      - "939"
+      - "715"
+      - "1133"
+      - "1293"
+      - https://github.com/cbartens/bkit/issues/924
+      - docs/plans/202611/924-every-workflow-land-design.md
+      - 715-build-publish-setting
+    status: ACTIVE
+    summary: One setting, `workflows.landing` (`pr` or `local`), will decide how all five workflows land; it replaces `build.publish`, and upgrade converts the old setting.
+    description: `pr` (default) lands code on `dev` through a pull request on GitHub. `local` lands on local `dev`, and the owner pushes in batches. A `landing=pr|local` token overrides the setting for one run. Cloud and CI runs use `pr` until #1293 lets them land locally. Install and upgrade convert `build.publish.local: false` to `local` and anything else to `pr`, then remove `build.publish`; in this repo that rewrites one file. #936 builds it. Until then `715-build-publish-setting` describes the current behaviour. This replaces the #924 answer of 2026-11-12 that gave each workflow its own setting.
+    rationale: The old keys `local` and `remote` name where a build runs, while the manager prompt's `Publish: local|remote` names where the code lands. `pr` and `local` name only the landing, one value rules out mixed defaults, and no key is left that accepts a single value. The conversion stops a repo that holds its builds from pushing them after an upgrade.
+    alternatives: One `publish.local` / `publish.remote` pair per workflow - rejected. `publish: remote | local` - rejected, because `remote` can be read as running in the cloud. Converting `publish.local: false` to `pr` - rejected, because #715 recommends `false` for landing several small local builds together. This reverses the rejection of `pr` / `local` in `715-build-publish-setting`.
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1798245214158
+    firstTs: 1798083218687
+    updates: 2
+    kind: decision
+    key: 1234-owner-answer-prompts-in-managed-runs-where-a-person-is-asked
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:cursor-owner-answer
+    references:
+      - "1234"
+      - "1289"
+      - 1234-owner-answer-asks-on-prompting-hosts
+      - 1234-cursor-asks-for-the-owner-answer-in-managed-runs
+      - .bkit/core/hooks/guardrails-tiers.js
+      - .bkit/core/engine/install/shell-permissions.ts
+      - .bkit/core/.bkit/providers.md
+      - docs/plans/202612/1234-owner-answer-hosts-plan.md
+    summary: An owner answer (`bkit decisions apply --by=owner`) shows the host's own prompt in every mode on Claude Code, Cursor, Antigravity, Grok Build, Codex with reviewer `user` and OpenCode with bkit's `policies` rows; in a bkit-manage run the guard refuses it wherever it cannot tell that a person will be asked.
+    description: Cursor (`ask`) and Antigravity (`force_ask`) ask through the hook. Codex and OpenCode ask through their own rows, so in a managed run the guard first reads the latest turn's `approvals_reviewer` from the Codex session log, or bkit's `experimental.tool.auto` rows in `.opencode/opencode.json`, and refuses when they are missing, when the Codex prompt rule is not installed, or when another OpenCode config or an environment variable can undo the rows. Those OpenCode rows also make `--auto` ask outside a managed run. Grok Build runs no bkit hook for shell calls, so install merges four `ask` rows into `.grok/config.toml` and keeps the consumer's content. Install still writes the Claude Code `permissions.ask`, OpenCode `permission.bash` and Codex `prefix_rule` rows. `--by=manager` and `--by=headless` never prompt. On Codex the manager chat uses reviewer `user`; worker chats may use `auto_review`.
+    rationale: The owner wants to answer from the chat on every host that can prompt, with the same rule everywhere for what a manager may decide, and accepted that OpenCode also prompts under `--auto` outside managed runs (2026-12-24). Live checks showed each listed setting prompts and that Codex `auto_review` and plain OpenCode `--auto` do not. The agent chose the four plain Grok rows after live checks.
+    alternatives: Keep the refusal on every host but Claude Code and answer from a terminal; lift it without checking the setting, which lets an automatic reviewer approve an owner answer.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1798245214159
+    firstTs: 1798245214159
+    updates: 1
+    kind: decision
+    key: 1234-cursor-asks-for-the-owner-answer-in-managed-runs
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:cursor-owner-answer
+    references:
+      - "1234"
+      - "1282"
+      - "1283"
+      - "1289"
+      - 1234-cursor-keeps-managed-run-owner-answer-refusal
+      - 1289-live-cursor-checks-deferred-to-owner-use
+      - https://github.com/cbartens/bkit/issues/1282#issuecomment-7879876183
+      - .bkit/core/hooks/guardrails-tiers.js
+      - .bkit/core/.bkit/providers.md
+    summary: On Cursor the guard asks for an owner answer (`bkit decisions apply --by=owner`) in a bkit-manage run too, as on Claude Code and Antigravity.
+    description: `ownerPromptGap` returns no gap for every host in `OWNER_ASK_HOSTS` (Claude Code, Cursor, Antigravity), so the standard form gets the hook's `ask` in every mode. Any other spelling, and an owner answer chained with another guarded command, stays a hard deny.
+    rationale: The owner approved this exact guard change on 2026-12-26 and wants Cursor aligned with the other hosts, because bkit trusts agents. Cursor loads bkit's hooks since #1289, and the #1282 field test saw the same `ask` raise Cursor IDE's approval card for `git push origin main`, also under `Run Everything (Unsandboxed)`. The card for the owner answer itself is not yet seen live.
+    alternatives: Keep the managed-run refusal until a live Cursor run shows the owner-answer card.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1798249812845
+    firstTs: 1798249812845
+    updates: 1
+    kind: decision
+    key: push-fast-switch-takes-the-tests-lock-whole
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:push-fast
+    references:
+      - .bkit/templates/scripts/ci/bkit-machine-lock.sh
+      - .bkit/core/engine/commands/ci/push-gate.ts
+      - .bkit/core/hooks/guardrails-tiers.js
+      - .bkit/core/.bkit/templates.md
+    summary: `BKIT_PUSH_FAST=1 git push` gives one push the whole machine; it is an explicit switch, never automatic.
+    description: `bkit ci push-gate` reads the variable, skips the load wait and sets `LOCAL_STACK_LOCK_WHOLE=1`, so the lock script puts the run at the front of the tests line, lets current holders finish, takes every slot at once and exports cores - 1 workers. All checks still run. The guard refuses an agent's use once, like `bkit tests jump`.
+    rationale: The owner approved this design, the lock script change and the guard change on 2026-12-26. A push normally gets half the cores because the other tests slot is kept for a second run, even when nobody else is waiting. An automatic whole-machine push would make the pushes of parallel builds wait for one another. The slots are taken all or none, because two fast pushes each holding one slot would wait for each other for good.
+    alternatives: Lower BKIT_TEST_SLOTS to 1 for one push: it takes slot 1 only, does not go first and leaves slot 2 open to a second run. Take the whole machine automatically when nobody waits: later runs would then wait for the full push.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 1
+  -
+    schema: 3
+    ts: 1798255639183
+    firstTs: 1794451724683
+    updates: 3
+    kind: decision
+    key: 916-queue-race-test-intermittent-guard
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:test-speed
+    references:
+      - "916"
+      - tests/manual/machine-lock-race.manual.ts
+      - .bkit/core/engine/audits/templates/machine-lock.integration.test.ts
+      - .bkit/templates/scripts/ci/bkit-machine-lock.sh
+    summary: The race test 'concurrent first takes on a fresh cache exit 0 with no cannot-create refusal' is out of every gate: it sits in `tests/manual/machine-lock-race.manual.ts` and runs only by hand. The fix it guards, `mkdir($queue) || -d $queue` in the lock script, stays.
+    rationale: answered by owner: take it out of the normal run, in a separate file so it can be re-enabled easily. It took 392 to 426 s of the integration run and caught the mkdir race in only 1 of 3 runs with the bug present: overkill for a one-line fix.
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1798256956340
+    firstTs: 1798116336847
+    updates: 3
+    kind: decision
+    key: 1073-bkit-manage-non-step-workflow-on-existing-commands
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - "1073"
+      - "938"
+      - "936"
+      - "924"
+      - "260"
+      - "1352"
+      - 924-one-landing-setting-replaces-publish
+      - https://github.com/cbartens/bkit/issues/1073#issuecomment-8083794074
+      - docs/plans/202612/1073-prepare-install-across-plan.md
+    summary: /bkit-manage is a non-step workflow source like /bkit-auto; its Landing setting defaults to local and wins over package.json, and until #938 the manager squash-lands local builds by hand
+    description: `.bkit/core/workflows/bkit-manage.md` is adapted from the `manage` prompts on `dev` (shared text once, host text in host blocks). It calls only existing bkit verbs, takes no workflow lock, writes no status.jsonl, and points to `.agents/rules.md` § Manager Rules and `.bkit/workflows.md` § Managed-run ask-point authority instead of restating them. Every run setting has a default, listed in the manager's first message, and the run carries on without asking. `Landing: pr` lands through `/bkit-ship`. `Landing: local` (the default) lands by the manager's hand squash on local `dev`, with batch pushes. `Landing` wins over the landing setting in `package.json`, and the run never switches from `local` to `pr` by itself. #938 replaces the hand squash with `/bkit-ship`.
+    rationale: The owner wants local landing as the default now, with the hand squash as a workaround, and the workaround removed once `/bkit-ship` supports local landing. Landing only through `/bkit-ship` before then would make a plain run deliver nothing. No new CLI: #1352 assesses one separately.
+    alternatives: Landing only through `/bkit-ship` from the start (the answer of 2026-12-24, which this replaces); `pr` as the default until #938 lands - rejected by the owner; holding #1073 until local mode exists - rejected by the owner; a numbered step pipeline with a per-FID lock and status rows (needs new CLI workflow enums); restating the Manager Rules in the workflow (two homes for one rule).
+    status: ACTIVE
+    decided:
+      by: owner
+  -
+    schema: 3
+    ts: 1798259401967
+    firstTs: 1798259401967
+    updates: 1
+    kind: decision
+    key: 1305-owner-accepts-reviewed-v3-design-over-spike-fail
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - https://github.com/cbartens/bkit/issues/1305
+      - https://github.com/cbartens/bkit/issues/1305#issuecomment-8071563634
+      - docs/plans/202612/1305-compaction-re-read-design.md
+      - docs/plans/202612/logs/1305-compaction-re-read/design-spike.md
+      - docs/plans/202612/logs/1305-compaction-re-read/manager-diagnose-1.md
+      - 397-owner-accepts-reviewed-v3-design-over-spike-fail
+    summary: Owner accepted the reviewed v3 #1305 design over design run 1's spike FAIL; promoted with bkit workflows promote, no re-run.
+    description: Design run 1 for #1305 failed at Step 10 Summary because the engine clears a spike FAIL only when the later review-apply verdict is exactly PASS, and this run's was CONCERNS (one optional review item left out). The live spike had disproved four first-draft claims about Cursor and Antigravity, and the reviewed design was rewritten around that evidence. The owner accepted v3 (Q153 A). The worker ended the manager hand-off with workflows fail --escalate-declined, corrected the design's Cursor postToolUse overclaim into an explicit build Task 0 check, and promoted v3. Two landing-review rounds then fixed one HIGH and five MEDIUM findings before landing. Run 1's status rows, including the spike FAIL, stay unchanged.
+    rationale: answered by owner (2026-12-26, manager chat): "Q153 A" (Decision order step 2: the same case as 397-owner-accepts-reviewed-v3-design-over-spike-fail).
+    alternatives: Re-run /bkit-design #1305 as run 2, whose spike still cannot reach PASS while the Cursor and Antigravity desktop-app checks need a person; or fix the summary scoring first (failures row design-summary-spike-fail-needs-apply-review-pass), then re-run.
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 2
+  -
+    schema: 3
+    ts: 1798259401970
+    firstTs: 1798259401970
+    updates: 1
+    kind: decision
+    key: 1305-compaction-message-stays-fixed-text
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:manual
+    references:
+      - https://github.com/cbartens/bkit/issues/1305
+      - https://github.com/cbartens/bkit/issues/1305#issuecomment-8071398172
+      - https://github.com/cbartens/bkit/issues/1305#issuecomment-8084296585
+      - docs/plans/202612/1305-compaction-re-read-design.md
+      - 700-session-start-rules-read-advisory
+    summary: The after-compaction message stays fixed text: the rules sentence plus one fixed conditional sentence to re-read the running workflow's file and the run's input file; it carries no run-specific values and never issue or user text.
+    description: The #1305 design proposed a message built per run from engine-checked values (feature id, run number, line counts, exact paths). The owner chose fixed text instead (Q152 B), keeping decision 700-session-start-rules-read-advisory whole. The design (D31) dropped the per-chat run record and everything that depended on it. What fixed text leaves unmet is listed in the design's Risks: it cannot name the agent's own host copy of the workflow file, a chat running no workflow gets the conditional sentence too, an agent whose summary lost its run cannot follow the second sentence, and Cursor and Antigravity deliver it after the next tool call.
+    rationale: answered by owner (2026-12-26, manager chat): "q152 - I'd prefer fixed text" (Decision order step 2: decision 700 stands).
+    alternatives: Allow engine-checked run values in the message, so an agent whose summary lost its run still gets its exact files (departs from decision 700).
+    status: ACTIVE
+    decided:
+      by: owner
+      step: 2
+  -
+    schema: 3
+    ts: 1798260702494
+    firstTs: 1798260702494
+    updates: 1
+    kind: decision
+    key: 1305-d31-compaction-message-fixed-text
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - https://github.com/cbartens/bkit/issues/1305
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D31
+      - 1305-compaction-message-stays-fixed-text
+      - 700-session-start-rules-read-advisory
+    summary: The post-compaction message is one fixed text: the rules sentence plus one conditional sentence telling a chat running a /bkit-* workflow to re-read its workflow file and its run's input file to the last line; no run-specific value and no engine-written run record.
+    rationale: Owner answer Q152 B (decision 1305-compaction-message-stays-fixed-text); decision 700-session-start-rules-read-advisory keeps the advisory a constant.
+    alternatives:
+      - An engine-written per-chat record holding a message with the run's paths, feature id, run number and line counts
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702499
+    firstTs: 1798260702499
+    updates: 1
+    kind: decision
+    key: 1305-d12-readguard-resets-on-message-signal
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D12
+      - readguard-repeat-read-hook
+    summary: Every read guard forgets a chat's reads on the signal that delivers the post-compaction message: OpenCode 2.x resets in its own driver's managed block when the state file's compactedAt is newer than its log, and the Antigravity read guard, which hosts the stand-in, resets its own log.
+    rationale: Success criterion 4 fails otherwise, and on Antigravity the first page of each re-read would be refused once; decision readguard-repeat-read-hook already clears the session on compaction; both routes sit inside managed blocks.
+    alternatives:
+      - Reset inside the shared readguard-engine.js, which the Claude, Codex and Cursor read guards splice without session-rules-advisory.js
+      - Subscribe in the OpenCode read guard's setup(ctx) below // bkit:end
+      - Exempt the re-read files from the read guard
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702500
+    firstTs: 1798260702500
+    updates: 1
+    kind: decision
+    key: 1305-d13-d15-d16-d23-acceptance-changes
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D13, D15, D16, D23
+    summary: The design changed the draft Acceptance Scenario: one fixed message for every chat (D13), the Antigravity App fallback and the Cursor preCompact re-arm route (D15), the Antigravity only-where-proven limit and the stale no-state-on-disk line in Success criteria 4 and 5 (D16), and Cursor delivery with the next tool result instead of before the next tool call (D23).
+    rationale: D13 follows the owner answer Q152 B; D15 and D23 follow the live spike (C4, C5, C6, C11); D16 corrects a providers.md line that bkit_record_host contradicts.
+    alternatives:
+      - Keep the draft's exact files per chat and rules-only for a chat without a run
+      - Keep 'before the next tool call' for Cursor
+      - Leave the limits to the plan
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702501
+    firstTs: 1798260702501
+    updates: 1
+    kind: decision
+    key: 1305-d21-protected-edits-owner-approved-at-plan
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D21
+      - .agents/rules.md § Sensitive files
+    summary: Every hook, guard, registration and state-file edit for 1305 is listed in the plan's Sensitive-file changes for the owner to approve at plan review; the design decides none of them.
+    rationale: Grill Q7 and the Sensitive files rule in .agents/rules.md.
+    alternatives:
+      - Decide the protected edits in the design
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702502
+    firstTs: 1798260702502
+    updates: 1
+    kind: decision
+    key: 1305-d22-behaviour-changes-inside-managed-blocks
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D22
+      - .agents/rules.md § bkit migrations
+    summary: Every 1305 behaviour change sits inside a bkit:start / bkit:end managed block, so bkit upgrade delivers it and no driver migration is needed; the new Cursor bkit-rules.cjs driver is a new file.
+    rationale: Rule bkit migrations: an edit outside the markers reaches existing installs only through an owner-confirmed migration; in-block changes reach every install through bkit upgrade.
+    alternatives:
+      - Owner-confirmed driver migrations (RETIRED_DRIVER_HASHES, EDITED_DRIVER_FIXES, a docs/migrations.md row and a fixture test) for the OpenCode read guard
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702503
+    firstTs: 1798260702503
+    updates: 1
+    kind: decision
+    key: 1305-d24-shell-part-fail-open-bash32
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D24
+      - .bkit/shared/.cursor/hooks.json
+    summary: The new shell code in preflight-rules.sh (the wider constant, the state-write skip under Grok and the off switch) is fail-open and bash 3.2-safe, tested under /bin/bash in both drivers for exit 0 and one valid JSON document.
+    rationale: Both drivers run under set -euo pipefail and Cursor registers sessionStart failClosed: true, so a fault refuses the Cursor session; on Claude it stops the script before the tracker guard.
+    alternatives:
+      - Untested shell branches
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702505
+    firstTs: 1798260702505
+    updates: 1
+    kind: decision
+    key: 1305-d25-antigravity-standin-claim-then-deny-fail-open
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D25
+      - docs/plans/202612/logs/1305-compaction-re-read/design-spike.md
+    summary: The Antigravity stand-in claims a CHECKPOINT before it denies, allows and drops the message on any claim or read failure, treats a missing agCheckpoint or agOffset as no compaction, never fires twice on one CHECKPOINT, and BKIT_COMPACT_REREAD=off turns it and the wider message off.
+    rationale: Each hook call is its own process, so a deny it cannot record blocks every retry, and three parallel first calls all denied in spike C15; a lost reminder costs less than a blocked chat. BKIT_READGUARD=off and BKIT_COMPACTION_ADVICE=off are the precedent for the switch.
+    alternatives:
+      - Deny first, then record
+      - No off switch
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702506
+    firstTs: 1798260702506
+    updates: 1
+    kind: decision
+    key: 1305-d27-shell-skips-state-write-under-grok
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D27
+      - .bkit/core/hooks/preflight-rules.sh
+    summary: The shell part recognises a Claude-compat run under Grok Build (GROK_SESSION_ID set, CURSOR_PROJECT_DIR unset), still emits its startup line and skips only the state write; with cursor_hook_entries on, the chat gets the startup line twice.
+    rationale: Grok runs .cursor/hooks.json only with cursor_hook_entries on, off by default, so emitting nothing would leave a default Cursor CLI chat with no startup rules line; spike C9 showed the Claude preflight overwriting the Cursor chat's state file and dropping its re-arm.
+    alternatives:
+      - Emit nothing and write nothing
+      - Write nothing only when the file names another host
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702507
+    firstTs: 1798260702507
+    updates: 1
+    kind: decision
+    key: 1305-d32-antigravity-claim-entry-per-compaction
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D32
+      - https://github.com/cbartens/bkit/issues/1305
+    summary: The Antigravity stand-in claims each CHECKPOINT with an exclusive create (O_EXCL) of a <conversation id>.ckpt-<index> entry in the existing per-user state dir, removed by the existing 24h clean-up; this departs from grill Q3's no-new-storage answer, a manager answer the manager settled.
+    rationale: A claim inside a state file that is rewritten is not atomic: two parallel calls can both read unclaimed and both deny, as spike C15 saw three times; an exclusive create is the atomic claim the filesystem gives without a new dir or lock daemon.
+    alternatives:
+      - Keep the claim inside the chat's state file
+      - No claim
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 1
+  -
+    schema: 3
+    ts: 1798260702975
+    firstTs: 1798260702975
+    updates: 1
+    kind: decision
+    key: 1305-d30-route-signal-is-chat-statistics
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D30
+      - .bkit/jsonl.md § Per-Kind Fields (chat)
+    summary: The run-time signal that a post-compaction route still delivers is the existing chat statistics' compactionRulesRereads; the new Cursor bkit-rules.cjs joins the bkit check hook coverage with the other hosts' drivers, and providers.md lists each route's one live check and its per-release recheck.
+    rationale: The count already exists on every host, Claude included, and adds no hook write.
+    alternatives:
+      - A delivered count merged by the JS hooks and copied to status.jsonl at steps finish
+      - An automated canary
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 2
+  -
+    schema: 3
+    ts: 1798260702979
+    firstTs: 1798260702979
+    updates: 1
+    kind: decision
+    key: 1305-js-state-writer-write-then-rename
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Risks & Open Questions (Hook writes can race)
+      - .bkit/core/hooks/preflight-rules.sh
+      - .bkit/core/hooks/session-rules-advisory.js
+    summary: The JS rules-advisory state writer merges and then writes through a temporary file in the same private dir followed by a rename over the state file, so a reader never sees a truncated file; it still refuses a symbolic-link or non-regular state path.
+    rationale: The design left in-place O_TRUNC versus write-then-rename to the plan (WS-1, Risks 'Hook writes can race'). The shell writer already writes then renames (preflight-rules.sh:37-40); with merge-on-write, a truncated read would drop every key the writer does not own.
+    alternatives:
+      - Keep the in-place O_TRUNC write, which leaves a window where a merging reader sees an empty file
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 2
+  -
+    schema: 3
+    ts: 1798260702980
+    firstTs: 1798260702980
+    updates: 1
+    kind: decision
+    key: 1305-ws8-cursor-text-failure-stops-for-owner
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - https://github.com/cbartens/bkit/issues/1305
+      - docs/plans/202612/1305-compaction-re-read-design.md § Suggested Workstreams WS-8, WS-13
+    summary: On the Cursor live checks, a route that does not deliver the message is recorded in providers.md as no route with the fallback, while a route that delivers it but whose agent does not follow the fixed text is recorded in providers.md and stops the build for the owner, as WS-13 does for the other hosts.
+    rationale: The landing review asked the plan to align WS-8's failure action with WS-13; a delivered text that agents ignore is a wording problem only the owner can rule on, while a missing route is a host fact.
+    alternatives:
+      - Record no route for both failure kinds
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 2
+  -
+    schema: 3
+    ts: 1798260703430
+    firstTs: 1798260703430
+    updates: 1
+    kind: decision
+    key: 1305-d4-hook-writes-keep-unowned-keys
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D4
+      - .bkit/core/hooks/session-rules-advisory.js
+    summary: Every JS rules-advisory hook write reads the state file, keeps every key it does not own and writes the merged body, so compactedAt, agCheckpoint and agOffset survive unrelated hook writes.
+    rationale: The four JS writes (session-rules-advisory.js:158, :177, :209, :215) replace the whole file today; a sidecar file is new storage, which grill Q3 rules out.
+    alternatives:
+      - A separate file for the new keys
+      - Leave the whole-file writes as they are
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1798260703434
+    firstTs: 1798260703434
+    updates: 1
+    kind: decision
+    key: 1305-d10-cursor-precompact-rearm-posttooluse-delivery
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D10
+      - https://docs.grok.com/build/agents-window/hooks
+    summary: Cursor delivers the post-compaction message through a new .cursor/hooks/bkit-rules.cjs: preCompact re-arms by merge and the next postToolUse delivers the message once as additional_context, neither entry registered failClosed; build Task 0 check 2 proves the path after a real compaction first.
+    rationale: Cursor's hooks page gives additional_context only to postToolUse; on Grok Build 2.0.25 no sessionStart follows /compact (spike C4), preToolUse fires only for Shell (C5), postToolUse additional_context reached the model (C6) and the preCompact payload carries the chat id (C7).
+    alternatives:
+      - Shell branch on a re-fired sessionStart
+      - preToolUse deny-once with agent_message
+      - Send the message at preCompact
+      - Record no route straight away
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1798260703435
+    firstTs: 1798260703435
+    updates: 1
+    kind: decision
+    key: 1305-d11-antigravity-checkpoint-standin
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D11
+      - antigravity-advisories-deny-once
+      - 1198-compaction-advice-at-steps-finish-only
+    summary: Antigravity gets the post-compaction message from a stand-in that fires on a new CHECKPOINT record in the transcript, runs in the read guard's own process and delivers by deny-once; on the App the steps-finish compaction recommendation also carries the fixed message.
+    rationale: On agy 1.6.4 a CHECKPOINT appears after /compact and after an automatic compaction (spike C11) and the deny-once made the agent read to the last line (C15); initialNumSteps never drops (C14); reading only the bytes appended since agOffset in the read guard's process adds no registration and no parser.
+    alternatives:
+      - A drop in PLANNER_RESPONSE context size
+      - PreInvocation injectSteps delivery
+      - A new PreToolUse registration for bkit-rules.cjs
+      - Always no route
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1798260703436
+    firstTs: 1798260703436
+    updates: 1
+    kind: decision
+    key: 1305-d18-resume-keeps-startup-line
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D18
+    summary: Only a compaction gets the wider post-compaction message; a resumed chat gets today's startup line.
+    rationale: The read is lost only when a summary replaces the history, and no host fires its compaction signal on a resume (spike C20).
+    alternatives:
+      - Every resume gets the wider message
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1798260703437
+    firstTs: 1798260703437
+    updates: 1
+    kind: decision
+    key: 1305-off-switch-keeps-rules-only-constant
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Acceptance Scenario (Success criterion 6)
+      - .bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts
+    summary: Both hook parts hold two literal compaction constants: the wider message and today's rules-only line, which BKIT_COMPACT_REREAD=off selects; each is one literal string, so the existing equality tests and the engine's advisoryHook loader read it unchanged.
+    rationale: The parity tests read the constants by literal pattern (session-rules-advisory.integration.test.ts), and Success criterion 6 needs today's line back under the switch.
+    alternatives:
+      - Compose the wider message at run time from two pieces
+      - Drop today's line and have no off switch
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1798260703438
+    firstTs: 1798260703438
+    updates: 1
+    kind: decision
+    key: 1305-estimate-and-fallback-stay-in-compaction-leaf
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - .bkit/core/engine/commands/workflow/compaction-advice.ts
+      - .bkit/core/engine/commands/workflow/run-facts.ts
+    summary: The re-read size estimate and the Antigravity fallback line live in compaction-advice.ts, which stays a leaf module: steps.ts and workflows.ts call the estimate, and steps.ts passes the post-compaction constant (read from the hook part by run-facts.ts's advisoryHook loader) into prepareCompactionAdvice.
+    rationale: compaction-advice.ts is documented as a leaf strictly below run-facts.ts and steps.ts with zero workflow-command imports, and run-facts.ts imports it, so it cannot import run-facts.ts back.
+    alternatives:
+      - Import run-facts.ts from compaction-advice.ts
+      - A second copy of the constant in the engine
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1798260703439
+    firstTs: 1798260703439
+    updates: 1
+    kind: decision
+    key: 1305-shell-tests-extend-preflight-integration
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D24
+      - .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts
+    summary: The shell-part tests for 1305 extend .bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts, which already spawns both rendered preflight drivers, and run them under /bin/bash, instead of adding a new Bats file.
+    rationale: Reuse over a new file: the existing test already renders and spawns both drivers; running it under /bin/bash covers bash 3.2, the purpose of design D24.
+    alternatives:
+      - A new tests/shell/*.bats file
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 3
+  -
+    schema: 3
+    ts: 1798260703837
+    firstTs: 1798260703837
+    updates: 1
+    kind: decision
+    key: 1305-d17-subagents-get-same-fixed-message
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D17
+    summary: Subagents get the same fixed post-compaction message as every other chat, with no per-host subagent checks.
+    rationale: The fixed message names no run, so no subagent is told its parent's run (grill Q5's purpose) on any host; per-host checks would add moving parts and could not yet cover Codex (spike C18 blocked).
+    alternatives:
+      - Per-host subagent checks (Claude agent_id, Antigravity rootConversationId) that send subagents the rules-only line
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 5
+  -
+    schema: 3
+    ts: 1798260703842
+    firstTs: 1798260703842
+    updates: 1
+    kind: decision
+    key: 1305-d20-reread-warning-stderr-only
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D20
+    summary: workflows start and steps finish report the re-read estimate only as one [bkit-workflows] or [bkit-steps] stderr warning line; no output field, no status.jsonl field and no hook-side delivered count.
+    rationale: The agent takes no action on the estimate, so a stderr line reaches the owner with no output-contract change; the chat statistics already show deliveries.
+    alternatives:
+      - An output field on both verbs
+      - A status.jsonl field
+      - A last-outcome key or delivered count written by every hook
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 5
+  -
+    schema: 3
+    ts: 1798260703843
+    firstTs: 1798260703843
+    updates: 1
+    kind: decision
+    key: 1305-d26-reread-estimate-from-packaged-source
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D26
+    summary: The engine estimates the post-compaction re-read at workflows start and steps finish from the byte sizes of .agents/rules.md, the packaged workflow source .bkit/core/workflows/bkit-{workflow}.md and the run's input file (about 4 bytes per token), and warns on stderr when it passes 40% of bkit.providers.autoCompactWindow.
+    rationale: Every host's installed copy renders from the one source, so its size is close enough for a warning with no host-to-file map; measured build inputs put the median build re-read near 54k tokens against a 100,000 window floor.
+    alternatives:
+      - No size signal
+      - Size each host's installed copy through a host-to-installed-file map and host lookup
+      - A partial read or a dropped input file for oversize runs
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 5
+  -
+    schema: 3
+    ts: 1798260704304
+    firstTs: 1798260704304
+    updates: 1
+    kind: decision
+    key: 1305-d8-reread-to-last-line-no-limits
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: plan
+      step: plan-generate
+      subagent: bkit-plan-generate
+      modelSource: unavailable
+    references:
+      - docs/plans/202612/1305-compaction-re-read-design.md § Decisions D8
+    summary: The post-compaction message says to read each file to its last line, continuing from where a read stops early, and gives no host read-limit numbers and no line counts.
+    rationale: Grill Q2 asks how a capped read reads the whole file; host limits change with host releases, and line counts would be run-specific values, which D31 rules out.
+    alternatives:
+      - Host page sizes in the text
+      - Line counts in the text
+    status: ACTIVE
+    decided:
+      by: agent
+      step: 6
+      goal: Quality code out
 nextCursor: null
-snapshot: 387940e7653697d5
-total: 1049
+snapshot: 0f30a2f9a12b6193
+total: 1076
 diagnostics: []
 coverage:
   status: clean
   clean: true
   malformedLines: 0
-  lines: 1160
+  lines: 1193
