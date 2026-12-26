@@ -1,3 +1,5 @@
+Manage — Run one parent issue or milestone to completion, only when the owner asks
+
 # Manage one parent issue to completion
 
 **Until:** ship

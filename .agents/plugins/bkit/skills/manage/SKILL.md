@@ -1,3 +1,8 @@
+---
+name: manage
+description: "Manage — Run one parent issue or milestone to completion, only when the owner asks (Antigravity)"
+---
+
 # Manage one parent issue to completion
 
 **Until:** ship
@@ -12,6 +17,7 @@
 
 **Start:**
 
+- **Whole prompt:** Read this file in full with `view_file` (`.agents/plugins/bkit/skills/manage/SKILL.md`) before you do anything else, because the skill loader passes on only its first 24,000 bytes. The last section is § Reports and finish.
 - **Desktop:** `gemini-4-neon-high`.
 - **CLI:** `agy --remote-control --model gemini-4-neon-high --mode auto`
 - **Required:** The `/swarm` instructions are loaded in this chat `(probe)`. The owner types `/swarm` by hand before the prompt, because a pasted one may not register.

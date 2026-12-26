@@ -1,3 +1,9 @@
+**Session prompt:**
+
+$ARGUMENTS
+
+---
+
 # Manage one parent issue to completion
 
 **Until:** ship

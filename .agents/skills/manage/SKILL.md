@@ -1,3 +1,10 @@
+---
+name: manage
+description: "Manage — Run one parent issue or milestone to completion, only when the owner asks (Codex)"
+---
+
+> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/manage/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/manage/SKILL.md` instead.
+
 # Manage one parent issue to completion
 
 **Until:** ship
