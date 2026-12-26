@@ -1414,7 +1414,11 @@ describe("guardrails ask tier on Codex — held once, then the identical retry p
   });
 });
 
-type Classify = (command: string, host: string, ctx: unknown) => { tier: string } | null;
+type Classify = (
+  command: string,
+  host: string,
+  ctx: unknown,
+) => { id: string; tier: string } | null;
 
 /** `classifyShell` from the rendered Cursor hook's managed block, saved under a neutral name. */
 function loadClassifyShell(): Classify {
