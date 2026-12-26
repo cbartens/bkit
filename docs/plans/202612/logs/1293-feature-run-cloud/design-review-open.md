@@ -1,0 +1,52 @@
+# Open Review Findings (design-review, round 1)
+
+## Open Findings
+
+- **D1-1** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:77` — The run's `inbox.jsonl` does not exist, and #1073 does not create it. `bkit branches follow` writes "one `inbox.jsonl` line per new transition" in "the shape #1073 defines".
+  - **Status:** open
+- **D1-2** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:72` — #1300 is a missing blocker: `--by=manager` and the FID-bound reader are not on `dev`. F4 step 5 says `bkit decisions apply --by=manager` "works unchanged", and D2 extends `bkit decisions answers`' bound-run check.
+  - **Status:** open
+- **D1-3** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:174` — In the cloud clone, a cloud build's own change set includes every unpushed landing on local `dev`. `feat/{FID}` is cut from local `dev` while `dev` is ahead of `origin/dev` (Q4).
+  - **Status:** open
+- **D1-4** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:129` — The fence does not stop a cloud session that fetches it, and that session then lands through a PR. D13 and success criterion 5 rely on the old session's next plain push being refused.
+  - **Status:** open
+- **D1-5** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:143` — The Cursor row names a CLI that cannot wake an existing cloud agent. The installed `cursor-agent` is a symlink to `~/.grok/bin/agent-host`.
+  - **Status:** open
+- **D1-6** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:132` — `bkit ci wip-push` must query REST with `head={owner}:{branch}`. GitHub ignores a bare branch name in `pulls?head=` and returns every open PR.
+  - **Status:** open
+- **D1-7** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:198` — A consumer's older copy of `.husky/pre-push` keeps the full gate on every cloud push. The template is copy-and-own, so `bkit upgrade` never updates a consumer's copy.
+  - **Status:** open
+- **D1-8** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:378` — The list of `active` marker readers misses the managed Failure Path hand-off. `bkit workflows fail` hands a managed run back to the manager (exit 8 / 17) only when `isManagedRun` sees an `active` marker.
+  - **Status:** open
+- **D1-9** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:238` — Nudges to cloud workers are not counted by the engine's unstick counter. `Unsticks per issue` is counted from `directed-fix` rows with `by: manager` (`managerUnstickEpisodes`), but a host wake message writes no row.
+  - **Status:** open
+- **D1-10** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:190` — `follow` cannot read a threshold from prose in the manager prompt. Until #1355 lands, pass the stall threshold to `follow` as a flag whose value the manager takes from its prompt, and state its default.
+  - **Status:** open
+- **D1-11** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:142` — Make sure the cloud session clones from GitHub and never uploads a bundle. Without the Claude GitHub App on the repo, `claude --cloud` uploads "your repository history across all branches, plus uncommitted changes to tracked files".
+  - **Status:** open
+- **D1-12** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:151` — The 10-minute command limit can be raised. Name `BASH_MAX_TIMEOUT_MS` / `BASH_DEFAULT_TIMEOUT_MS` on the Claude environment in `cloud.md` as the fix for a consumer whose `bkit:gate:min` is slow, so the "Command time limits" risk has a remedy.
+  - **Status:** open
+- **D1-13** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:129` — C1. A fenced branch stops only a session that pushes, so a session that reads the fence first can flip to the PR route. The design stops a fenced worker when its push is refused (F3 step 3).
+  - **Status:** open
+- **D1-14** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:188` — C2. A failed step on a cloud worker reports nothing to the manager, so the most common stop looks like silence. In a managed run `bkit workflows fail` exits 8 with `handoff` = manager or owner before it writes anything.
+  - **Status:** open
+- **D1-15** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:191` — C3. The `silent` verdict is the only detector for cloud trouble, and it can be wrong in both directions before it triggers a hard-to-undo fence. Four gaps, one fix.
+  - **Status:** open
+- **D1-16** [CRITICAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:132` — C4. Failures of the push itself cannot be reported through the branch, and the design neither bounds nor names them. D1 makes the branch the only report channel, so a worker that cannot push looks exactly like a silent one.
+  - **Status:** open
+- **D1-17** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:157` — O1. Add counters and a cloud marker to the stats rows. The design's reason for existing is throughput, but nothing records whether it pays off.
+  - **Status:** open
+- **D1-18** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:155` — O2. Name the log lines and list `docs/observability.md` and `docs/deployments.md` among the doc surfaces. The build changes signals, alerts and the pre-push gate choice, but the design's doc list (:155) leaves out both files.
+  - **Status:** open
+- **D1-19** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:188` — O3. Give every inbox kind a manager action, and add the missing ones. F5 covers `silent`, and F4 covers `pause-open`.
+  - **Status:** open
+- **D1-20** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:134` — O4. Say what happens when the fence push itself fails. The manager's fence is a plain push on top of the head it last followed.
+  - **Status:** open
+- **D1-21** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:53` — O5. Bound running cloud sessions at the 90% mark and when the manager is gone. "No new builds start" (D7) leaves running cloud workers burning the shared quota, and the design cannot stop a session (§ Dependencies and probes).
+  - **Status:** open
+- **D1-22** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:205` — O6. Make the remote branch delete observable and retried. `bkit worktrees remove` is the only thing that deletes `origin/feat/{FID}`, from this machine, and F1 step 6 sweeps leftovers only at the next run start.
+  - **Status:** open
+- **D1-23** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:202` — O7. Put the fix in the run-start CI warning and keep the warnings across a restart. F1 step 4 names each workflow file and trigger but not what to change (for example add a branch filter or an `if:` on the `create` and `delete` events).
+  - **Status:** open
+- **D1-24** [OPTIONAL] `docs/plans/202612/logs/1293-feature-run-cloud/design-v1-draft.md:174` — O8. Mark cloud-built landings so a red batch push can be traced. The owner's push of `dev` is the first full-suite run on cloud-built code, and cloud machines run Linux while this machine runs macOS (:382).
+  - **Status:** open
