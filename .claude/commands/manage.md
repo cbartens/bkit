@@ -18,7 +18,7 @@
 
 - **Desktop:** `claude-opus-5-5` at `high`, in `Bypass permissions` mode.
 - **CLI:** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 claude --remote-control "Manage {PARENT}" --permission-mode bypassPermissions --model claude-opus-5-5 --effort high`
-- **Required on the CLI:** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` (`printenv`), because workers need it and a running chat cannot set it.
+- **Required on the CLI:** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` (`printenv`), because workers need it. **If** it is missing → give the owner a command that adds it to `env` in `.claude/settings.local.json`. A running chat picks it up without a restart.
 
 **Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
 
