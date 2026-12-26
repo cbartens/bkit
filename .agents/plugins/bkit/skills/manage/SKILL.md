@@ -12,7 +12,13 @@
 
 **Weekly build cutoff (% used):** 90
 
-**Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, as the swarm coordinator.
+**Start:**
+
+- **Desktop:** `gemini-4-neon-high`.
+- **CLI:** `agy --remote-control --model gemini-4-neon-high --mode auto`
+- **Required:** The `/swarm` instructions are loaded in this chat `(probe)`. The owner types `/swarm` by hand before the prompt, because a pasted one may not register.
+
+**Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
 
 **Scope:** Every sub-issue under the parent or milestone, except the parent itself and standing trackers. Write no feature code: delegate every edit, § Unstick by hand included, to a worker or helper.
 
@@ -25,7 +31,7 @@
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Read `.agents/rules.md` → follow all rules, § Manager Rules and § Orchestrator Rules included.
+- **Rules file:** Read `.agents/rules.md` → follow all rules, § Orchestrator Rules and every § Manager Rules (also under `Project Rules`) included.
 - **Order:** Run § Set up the run and § Opening round once, then loop until done.
 - **Host tools:** Take every host action from § Host tools. An action marked `(probe)` is untested: try it on a throwaway worker before you rely on it.
 - **Plain English:** Lead with the answer, name each term once, and keep paths, commands, keys and numbers exact.
@@ -42,6 +48,7 @@
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
 - **One manager:** Keep this chat and its model for the whole run, including after compaction.
 - **Run settings:** Settings in the owner's accompanying message win over the header. Ask for a missing `Parent`, `Until` or `Publish` before dispatch.
+- **Workflow settings:** Follow every `bkit.workflows` setting in `package.json`: never override one, ignore one or skip a question it asks. Only the header's `Publish` wins over its setting (`build.publish`), because the owner chose it for this run.
 - **Authority:** § Manager Rules says what is owner-only and what counts as the owner's answer. Read and follow `.bkit/workflows.md` § Managed-run ask-point authority, which puts each ask point in Group 1-4. Also ask the owner before:
   - A push outside § Push and the `Publish: remote` grant, landing or pushing foreign commits, a sixth follow-up issue or permanent deletion outside the repo.
   - Going past a host refusal of your own planned action, an owner-only override, or forced worktree or branch removal (`bkit worktrees remove` is routine).
@@ -68,26 +75,34 @@
 | --- | --- |
 | Start worker | Resolve exact IDs with `swarm(action="models")`, and put them in call and brief: `swarm(action="add", name="issue-{N}", model="{MODEL}", workspace="inherit", brief=...)`. |
 | Message / return | Mention on the board. Workers return to `@coordinator`. Subagents use `send_message` with the conversation ID. |
-| Wait | Reactive mentions and `swarm_wait`, the built-in stall monitor, and one watchdog (`schedule` with `DurationSeconds=1500`, `TimerCondition="never"`), because the monitor misses a worker that hangs while marked `working`. |
+| Wait | Reactive mentions and `swarm_wait`, the built-in stall monitor, and one watchdog (`schedule` with `DurationSeconds=1500`, `TimerCondition="never"`), because the monitor misses a worker that hangs while marked `working`. Word its message `Re-read .agents/rules.md § Manager Rules before you act.`, because nothing else reminds you after a compaction `(probe)`. |
 | Approval prompt | Desktop: main window or subagent panel. CLI: Alt+J, or "Needs you" in Agent View. |
 | Close worker | Leave a finished worker `waiting`, or `swarm(action="kill", name="issue-{N}")`. A killed name cannot be reused, so give a replacement a new one. |
 | Read quota | `agy usage --json` (`gemini-weekly`, `gemini-5h`, `3p-weekly`, `3p-5h`), else the `swarm(action="models")` quota fields and host warnings. |
 | Alerts | Desktop: Settings, Notifications. CLI: `"notifications": true` (off by default). The `--remote-control` start flag gives the phone access to this chat only, and ends with it. |
 
-- **Your helpers:** Use `invoke_subagent(TypeName="self", Workspace="inherit", Model="inherit")` for same-model helpers, and pinned `swarm` members for independent reviewers or another effort. Never pass `Model: "pro"`, which downgrades Neon and Carbon to Hydrogen.
-- **Brief lines:** Point to `.agents/plugins/bkit/skills/bkit-{WORKFLOW}/SKILL.md`. Workers have no `invoke_subagent`: they add helpers with `swarm(action="add", …)` and remove them with `kill`. State every push and destructive-command limit, because bkit's hooks do not run in swarm workers.
-- **Board:** Keep public posts short, omit `@` when saying whom not to mention, and call `swarm(action="status")` sparingly.
-- **Background commands:** End the turn when `run_command` backgrounds. `swarm_wait` would park the subagent until timeout.
-- **Quota:** Use `3p-weekly` early for authorized cross-family reviews, and reserve 6% of Gemini weekly usage for handover.
-- **Recovery notes:** Closing a plain `agy` terminal stops running turns, while the shared server (`agy agentview`) keeps them. After a restart, mention each `stopped` worker to wake it, and send the stall monitor `resume`. After compaction, re-read `swarm_pane/SKILL.md` before updating `.system_generated/swarm/plan.json` (write only `goal`, `tasks` and `threads`).
 - **Close check:** Verify every close. Retry once on a busy or hook refusal, and report any that remains.
+- **Your helpers:** Use `invoke_subagent(TypeName="self", Workspace="inherit", Model="inherit")` for same-model helpers, and pinned `swarm` members for independent reviewers or another effort. Never pass `Model: "pro"`, which downgrades Neon and Carbon to Hydrogen.
+- **Brief lines:**
+  - Point to `.agents/plugins/bkit/skills/bkit-{WORKFLOW}/SKILL.md`.
+  - Workers have no `invoke_subagent`: they add helpers with `swarm(action="add", …)` and remove them with `kill`.
+  - State every push and destructive-command limit, because bkit's hooks do not run in swarm workers.
+- **Brief lines that bind you too:**
+  - End the turn when `run_command` goes to the background, because `swarm_wait` would park you until it times out.
+  - Set `TimerCondition="never"` on every fallback timer.
+  - Omit `@` when you name someone you do not mean to call.
+- **Board:** Keep public posts short, and call `swarm(action="status")` sparingly.
+- **Raise effort:** Switch the worker's model with `swarm(action="model")`.
+- **Quota:** Apply the weekly build cutoff to `gemini-weekly` only. Use `3p-weekly` early for authorized cross-family reviews, and reserve 6% of Gemini weekly usage for handover.
+- **Recovery notes:** Closing a plain `agy` terminal stops running turns, while the shared server (`agy agentview`) keeps them. After a restart, mention each `stopped` worker to wake it, and send the stall monitor `resume`. After compaction, re-read `swarm_pane/SKILL.md` before updating `.system_generated/swarm/plan.json` (write only `goal`, `tasks` and `threads`).
 
 ## Set up the run
 
 1. Check that this prompt can run here:
    - **If** `.agents/rules.md` has no `### Manager Rules` → stop, and tell the owner that this repo's bkit is too old for this prompt.
-   - **If** the `/swarm` instructions are not loaded in this chat `(probe)` → stop, and ask the owner to start again by typing `/swarm` before the prompt.
    - Confirm that the main checkout is on `dev` (`git branch --show-current`, `git worktree list`). **If** you are in a host-made copy, a shared or branch workspace, or on another branch → stop and report it.
+   - Check this chat against **Start**, because the owner may have opened it with no options. Fix what you can from here, and ask for the rest in the preflight summary. **If** a required item is missing → stop, and give the owner the step that adds it.
+   - Check your own live permissions: write a file, run `git commit --dry-run`, and find the tracker write tools and the start-worker tool. Never test a push. Treat a failure as § Route and start workers, step 7 does.
 2. Run `bkit check`, plus `bkit tips --workflow=manage` when available.
 3. Keep feature worktrees at `.worktrees/{FID}` in the main checkout. **If** the host blocks that path:
    - Name both paths and each queued workflow that needs a new worktree, ask the owner once and keep that layout for the run. bkit adopts the host's checkout.
@@ -146,7 +161,6 @@
 4. Route by the point, its authority group and its setting (`bkit counters max --point={POINT} --file={STATUS} --workflow={WORKFLOW}`), never by whether a worker asked or paused. First match wins:
    - **If** the point is `build.plan` (plan review) **and** the run's saved `ask` is true (the command prints `ask: true`; headless runs always print false) → hold the build and ask the owner. Never answer it as the manager.
    - **If** the point is `build.plan` → the worker records `Accept (assumed)` and carries on.
-   - **If** a `/bkit-ship` worker lists assumed items → nothing to answer, because ship writes one `needs-decision` deferral for each.
    - **If** § Manager Rules or Group 4 makes it owner-only → ask the owner.
    - **If** `ask: false` → apply the file's recommendation with `bkit decisions apply --by=headless --point={POINT} --file={FILE}` (`--by=rerun` for load-only red gates), and journal step and goal as assumed. List any differing pick under `Open for you`.
    - **If** `ask: true` → answer by `Decision order` as a `by: manager` assumption where the authority table allows, else ask the owner. Never pass `--by=headless` on an owner-required pause.
@@ -206,7 +220,10 @@
 5. Carry each issue through its phases. Queue each hand-off for step 6 with a fresh worker briefed from the landed files, and close the finished worker:
    - Design landed → `/bkit-plan`. Plan landed → `/bkit-build`. **If** an open question is owner-only → park the issue, ask, and hand it on once answered.
    - Build finished → § Review and land. **If** `Publish: remote` (branch pushed, PR open, CI started) → run only its steps 1-4, then start `/bkit-ship`, which waits for CI, merges the PR and closes the issue.
-   - Failure Path with `next:debug`, or red CI on a remote build's PR → `/bkit-debug`, then back to the build or ship it came from. A build stuck in its own fix loop stays with § Unsticking a worker.
+   - Failure Path with `next:debug`, or red CI on a remote build's PR:
+     - **If** `Publish: remote` → `/bkit-debug`, then back to the build or ship it came from.
+     - **Else** → § Workarounds, **Debug under `Publish: local`**.
+   - A build stuck in its own fix loop stays with § Unsticking a worker.
 6. Start a worker only when it can run to its next real stop (no `"plan, then hold"` chats).
    - Use one worker per issue per phase, reused for retries, on the worker model in § Host tools.
    - Before every build start, check § Quota, `Parallel builds`, free test slots, landed blockers and live clashes on the same files. Never wait for machine load: model-only work runs at any load, and bkit's test commands wait by themselves (`bkit.testing.maxLoadPerCore`).
@@ -226,6 +243,7 @@
     - Issue link and title, workflow with `#{N} publish={false|true}` per `Publish`, model and return address.
     - Checkout, branch, starting `dev` SHA, prior state and resume rules.
     - Mandate, decision keys, approved protected edits, allowed and excluded files, `Removes:`, available tools and the repo's own ask rules for this host.
+    - Each forbidden command, written out exactly, because a loose ban can block one of the workflow's own steps.
     - `.agents/rules.md`, naming its managed-run worker rules (§ Orchestrator Rules, `Workflows & Process`).
     - The worker lines in § Workarounds and any brief lines in § Host tools, copied from `{RUN_DIR}/prompt.md`, not from memory.
     - Under `publish=false`, the stop before remote close (`bkit branches land` for design and plan) and the final branch SHA request.
@@ -255,7 +273,6 @@
    - Handle each event once: recover a missed wake-up from recorded state, and ignore a late duplicate.
    - Set the watchdog to 25 minutes.
    - **If** the whole run has waited on the owner for 6 hours → post a handover (§ Quota, step 5) and stand down, so that a fresh chat restarts from it.
-   - Word its message `Re-read .agents/rules.md § Manager Rules before you act.`, because nothing else reminds you after a compaction `(probe)`.
 2. When the watchdog fires, inspect authoritative state before paging:
    - Read the last commit, `status.jsonl` tail, recent `docs/plans/**/logs/` mtimes, worktrees missing or quiet for over 25 minutes, open decision files, `PENDING` artifacts older than 20 minutes and `tests.lock` / `tests.queue` holders, and apply any watch notes in § Host tools.
    - Tell a stalled worker from one that is making progress or waiting for a test slot.
@@ -336,7 +353,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
    - Check for unrequested guard or allow-list changes, ledger entries, oversized skill installs, vendored manifests and out-of-criteria work.
    - **If** `Publish: local` → once any docs fix for the issue is on the branch (the sweep fails on docs that do not match the code), have the worker run `@bkit-ship-deferred-sweep` with the plan, `build-summary.md` and the branch diff against `dev` as Read and `deferred-sweep-{N}.md` in the run's log folder as Create. A `FAIL` goes back to the same worker.
    - **If** `tests green` reports `taken-over → passed` with no red recorded → require an old-versus-new evidence pair before landing.
-   - Every open assumed acceptance, unreviewed plans included, is reported: by `/bkit-ship` under `Publish: remote`, and by you under `Publish: local`. Never ask the owner to confirm one or hold the landing for one.
+   - Every open assumed acceptance, unreviewed plans included, is reported: by `/bkit-ship` under `Publish: remote`, and by you under `Publish: local`. Never add a question of your own about one, or hold a landing for one. **If** `/bkit-ship` asks about one → § Decisions and worker pauses, step 4.
 2. For any prompt, workflow, rule or template change, check `.bkit/authoring.md` compliance and dense wording without losing meaning. **If** the repo declares `bkit:text:ceiling` (here and on mid-build ceiling pauses):
    - **If** genuine new wording raises the count → verify that the edits are staged (the script counts staged text only), and give the owner its interactive `update` command. Never recommend trimming equal filler to stay word-neutral.
    - **If** the count shrinks → run its `lower` action.
@@ -394,6 +411,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 
 Each item routes around a current engine gap:
 
+- **Debug under `Publish: local`:** Never start `/bkit-debug`, because it pushes the branch and opens a PR. Take the failed run to § Convergence check. This applies until [#938 — Ship and debug in local mode](https://github.com/cbartens/bkit/issues/938) lands.
 - **Shared-DB migration wipes:** On a branch adding database migrations, wrap every `bkit tests …` call in the repo's locked throwaway-database wrapper in outer-to-inner lock order (`machine lock --lock tests` → `stack lock` → `throwaway DB`), never in reverse (exits 73).
 - **Fresh-worktree workspace prebuild:** In a monorepo's fresh worktree, build workspace packages before `tests red`, and treat missing-package import errors as setup problems, not valid red baselines.
 - **Verify-limit `decisions check` exit 6:** When `decisions counts` builds a Stop-only loop question on a decision file carrying items, drop the items, record `Try again` alone, and let the gap-fix round carry the fixes and takeovers.
@@ -402,7 +420,9 @@ Each item routes around a current engine gap:
 - **Local-only sync and gate scope:** Use `bkit branches sync --merge --target=refs/heads/dev` for local-only bases, and remove reintroduced harvested friction rows or duplicate roadmap-refresh lines before committing. `bkit:gate:changed` omits `bkit:slop:delta`.
 - **Empty tests-only brief:** **If** `bkit context brief --tests-only` returns no tests **and** `bkit tasks takeover --pending` returns `null` for an unticked task → stop repeating the brief and run § Convergence check (only a refused code edit creates a takeover).
 - **Early effort raise:** **If** you answer a worker's fix-loop pause with `Try again` (trend `stuck` or `worse`, the same gap reported again, or an attempt limit the owner extended) → raise that worker one step first, as in § Unsticking a worker, step 3. Restore `medium` once the check passes, and otherwise carry the raise into that section.
-- **Worker lines (put them in every brief):**
+- **Worker lines (put them in every brief, and send a changed one to every running worker):**
+  - Start every agent that a step names, several at once where the step says parallel. **If** one cannot start → stop, and report the exact error.
+  - Pass this brief's ask rules on to every agent you start.
   - Append your latest `Progress:` line verbatim to each `Build {N}:` message.
   - NEVER run `--by=owner`: tell the manager that the owner answered in your chat, and the manager reads the answer there and records it. NEVER run an owner-only override.
   - Give each shell call one purpose, avoid stdin waits, and inspect processes by name only (`ps -o pid,comm`, never `ps aux` or `pgrep -fl`).
@@ -410,7 +430,7 @@ Each item routes around a current engine gap:
   - Re-enter machine-lock exit 75 within 120 seconds under the same run name.
   - Start each test run once, and check on it instead of starting another.
   - **If** a gate is red only from timeouts → rerun it once before a fix round.
-  - Before you end a turn, send the manager a report or leave a timer or background task running that will wake you.
+  - Before you end a turn, send the manager a report, or leave a timer or command running whose end wakes you.
   - Rebase onto `dev` only after a passing group gate and before `build-group-start`. The rebase that the workflow itself runs on resume is allowed.
   - Under `publish=false`, NEVER push, open a PR, modify `main` or `dev`, or run `workflows handover --push`.
 

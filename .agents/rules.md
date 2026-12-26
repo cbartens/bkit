@@ -246,6 +246,12 @@ Before creating, moving, prioritising or closing tracker work in this repository
 
 - **Managed-run orchestration:** The top-level chat always runs `bkit-manage` and leads any native team or swarm. It uses native tools to coordinate workers. bkit retains responsibility for scheduling, workflow execution, owner approvals, verification, recovery and landing.
 
+### Manager Rules
+
+#### Security & Data
+
+- **Security weaknesses stay private:** This repository is public, so describe a possible security weakness ONLY in your chat with the owner. In tracker text, commits, PRs and tracked files, write `told privately` instead.
+
 ## Project Goals
 
 Goals decide by `Decision order`: no option is picked against one, and the earlier goal breaks a tie. The first three are the outcomes, in priority order; the rest are how bkit gets them. A goal never widens a task (`Scope discipline`): outside your task, propose the change.
