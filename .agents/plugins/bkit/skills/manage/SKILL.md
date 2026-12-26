@@ -352,7 +352,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 6. In the feature worktree:
    - Run `git merge dev --no-edit`. **If** it conflicts → have the worker run `@bkit-ship-conflict-resolve` there. A conflict it cannot resolve as routine goes to § Convergence check.
    - After any merge, rebase or cherry-pick touching `*.jsonl`, verify that each ledger equals the destination plus the source's added rows.
-   - Regenerate generated files, run landing chores and related tests (`Local tests`), and commit.
+   - Regenerate generated files, run landing chores (`.agents/rules.md` § Project Rules, else the repo's docs) and related tests (`Local tests`), and commit.
 7. In the main checkout, require `git diff --cached --quiet` and no overlap with uncommitted edits. Hash foreign staged and unstaged diffs before and after landing, and stop on a mismatch.
 8. Squash-land with `git merge --squash feat/{FID}`, and commit with `-F` from a file outside `.git` (include `Removes:`, issue title and URL).
    - Verify that `bkit ci skip-token --ref=HEAD` prints `token: null`.
@@ -411,6 +411,9 @@ Each item routes around a current engine gap:
   - Give each shell call one purpose, avoid stdin waits, and inspect processes by name only (`ps -o pid,comm`, never `ps aux` or `pgrep -fl`).
   - Give background helpers a 20-minute timer (one retry). The workflow's own gate and `steps finish` commands get no kill timer.
   - Re-enter machine-lock exit 75 within 120 seconds under the same run name.
+  - Start each test run once, and check on it instead of starting another.
+  - **If** a gate is red only from timeouts → rerun it once before a fix round.
+  - Before you end a turn, send the manager a report or leave a timer or background task running that will wake you.
   - Rebase onto `dev` only after a passing group gate and before `build-group-start`. The rebase that the workflow itself runs on resume is allowed.
   - Under `publish=false`, NEVER push, open a PR, modify `main` or `dev`, or run `workflows handover --push`.
 
@@ -418,7 +421,7 @@ Each item routes around a current engine gap:
 
 1. In every owner message, follow `Tracker issue mentions`, and add one plain line on what each issue covers, even when mentioned earlier.
 2. Update the live parent status comment at every start, stop and landing: landed and unpushed SHAs, active workers with their `Progress:` lines, open question links, manager decisions with deciding step and goal, open assumed acceptances (unreviewed plans included), out-of-goal `MEDIUM` findings, stop details (step, cause, restart condition) and `bkit stats` split timings. Routine progress goes only here.
-3. At wave end, run `bkit-utility-update-documentation`, `bkit-utility-update-deferrals` and `bkit-utility-update-decisions`, sweep any extra doc sources in `.agents/rules.md` § Project Rules, run landing chores, push and check CI in `ship` mode, and post the wave report on the parent. Say in it how long the run waited on the owner, what moved meanwhile and which owner actions were not really needed.
+3. At wave end, run `bkit-utility-update-documentation` on the docs in `.agents/docs.md` that the wave's landed commits affect, run `bkit-utility-update-deferrals` and `bkit-utility-update-decisions`, run landing chores, push and check CI in `ship` mode, and post the wave report on the parent. Say in it how long the run waited on the owner, what moved meanwhile and which owner actions were not really needed.
 4. Report at wave end, when the owner is needed or on request, in short paragraphs.
 5. Alert the owner in this chat, the status comment and the `Alerts` route in § Host tools:
    - Alert once when a new owner action appears, when the required action changes or when a resolved blocker returns. Combine reasons that arrive together.

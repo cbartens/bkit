@@ -1,11 +1,11 @@
 {
   "rules": {
-    "ceiling": 5751,
-    "reason": "add Manager Rules and move the worker rules (1304)"
+    "ceiling": 5844,
+    "reason": "Restore manager and worker rules lost in the 18 Dec prompt restructure (1304)"
   },
   "prompts": {
-    "ceiling": 86042,
-    "reason": "#1238 plan and design reviews on shared findings engine"
+    "ceiling": 86558,
+    "reason": "Restore manager and worker rules lost in the 18 Dec prompt restructure (1304)"
   },
   "workflows": {
     "ceiling": 58512,

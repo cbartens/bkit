@@ -1742,7 +1742,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - drift:
-  - `bkit-build-plan-gaps-remediate:111`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:114`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1754,6 +1754,17 @@ Clause section lines:
 **Local pre-commit:** Before a commit, run only the tests the change affects (tests importing changed code or naming a changed file's path) and static checks on changed files, not a full suite or a `bkit:gate:*` script. `/bkit-*` steps run their own gates.
 **Local pre-commit:** Before a commit → run ONLY the tests the change affects (tests importing changed code or naming a changed file's path) and static checks on changed files; NEVER a full suite or a `bkit:gate:*` script. `/bkit-*` steps run their own gates.
 **Local pre-commit:** Before a commit → ONLY the tests the change affects (tests importing changed code or naming a changed file's path) and static checks on changed files; NEVER a full suite or `bkit:gate:*` script. `/bkit-*` steps run their own gates.
+```
+
+### headless-browser-tests
+
+- rule: Universal Rules › Testing & Debugging
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
+- prompt:
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
+
+```text
+**Headless browser tests:** Run browser tests headless, never in a window on the desktop. **If** a test needs a real window → run it on an isolated display or in CI, else report it as not run.
 ```
 
 ### name-the-suites-you-ran
@@ -1810,7 +1821,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:90`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:93`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1898,6 +1909,17 @@ Clause section lines:
 **Shared local stack:** Worktrees share every local service with a fixed name or port (Docker database, emulator), so start, reset, stop and test against those services only through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`). A fix hint that prints a raw command is a bug.
 **Shared local stack:** Worktrees share every local service with fixed names / ports (Docker database, emulator) → start / reset / stop / test against them ONLY through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`). A fix hint that prints a raw command is a bug.
 **Shared local stack:** worktrees share every local service with fixed names / ports (Docker database, emulator) → start / reset / stop / test against them ONLY through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`); a fix hint printing a raw command = bug.
+```
+
+### own-cleanup-only
+
+- rule: Universal Rules › Testing & Debugging
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
+- prompt:
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
+
+```text
+**Own cleanup only:** Stop or delete only containers, databases and processes that your own run started, matched by exact project ID, worktree path or process ID, NEVER by name pattern, age or count.
 ```
 
 ### tests-discriminate
@@ -1996,6 +2018,17 @@ Clause section lines:
 ```retired
 **Migrations:** Remote migrations apply ONLY in CI's migration lane; NEVER apply them by hand (e.g. `supabase db push`).
 **Migrations:** Remote migrations apply ONLY in CI's migration lane; NEVER apply by hand (e.g. `supabase db push`).
+```
+
+### production-writes
+
+- rule: Universal Rules › Security & Data
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+- prompt:
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+
+```text
+**Production writes:** NEVER change production data directly without the owner's approval of that exact change. Read-only checks need no approval.
 ```
 
 ### pii

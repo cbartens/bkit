@@ -40,7 +40,7 @@ const EXPECTED_HEADERS = [
 const VALID_GROUPS = new Set(["1", "2", "3", "4"]);
 
 /** Canonical Group 4 completeness invariants enforced on shipped authority tables. */
-const EXPECTED_GROUP4_COUNT = 29;
+const EXPECTED_GROUP4_COUNT = 30;
 const ASK_POINT_EXPECTED_GROUP: Readonly<Record<string, string>> = Object.fromEntries(
   ASK_POINTS.map((point) => [point, point === "build.plan" ? "4" : "2"]),
 );
@@ -55,6 +55,7 @@ const REQUIRED_GROUP4_POINTS = [
   "rule:pushes",
   "rule:production-merge",
   "rule:check-secrets-first",
+  "rule:production-writes",
   "rule:owner-only-questions",
   "rule:owners-answers",
   "rule:project-rules-confirm",

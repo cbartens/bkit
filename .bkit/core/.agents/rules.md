@@ -131,6 +131,7 @@
 - **Cloud setup gaps:** In a cloud session, read `.bkit/.unavailable` first when it exists. Each line names a provision recipe that failed setup, and the reason, so treat what it provides as absent: do not retry its install, and name it wherever it leaves a check not run.
 - **Existing evidence first:** Search and read existing reports, logs and artifacts before requesting a new remote CI run; request one only when the existing evidence is insufficient, stale or absent.
 - **Local tests:** While working and before a commit, run only affected tests (importing changed code or naming a changed file's path), targeted repros, and static checks on changed files. Name each test file, never a folder, a pattern, the full suite or a `bkit:gate:*` script, because the pre-push hook and CI run the full suite and gates. A `/bkit-*` step's named command is the only wider run.
+- **Headless browser tests:** Run browser tests headless, never in a window on the desktop. **If** a test needs a real window → run it on an isolated display or in CI, else report it as not run.
 - **Name the suites you ran:** State the test tiers you ran (`unit`, `integration`, `e2e`, `@live`) as evidence, not "all tests green" or a bare task count.
 - **One runner, two callers:** One script is the only definition of each test tier, and CI calls the same file. Do not inline tier commands into CI workflows or add a second local copy.
 - **Tests move with code:** Update every test that exercises changed source in the same change.
@@ -139,6 +140,7 @@
 - **Check secrets first:** Before asking for a secret, token or env var, probe direnv for its presence with `direnv exec . sh -c '[ -n "${VAR}" ] && echo set || echo unset'`, and ask only when it prints `unset`. Report names, NEVER values (`Secrets in output`).
 - **New worktree:** `bkit worktrees setup` prepares a new worktree. In a worktree made without it, run `direnv allow` before the first test, verify or build command, because `git worktree add` does not carry direnv trust. Then bring in the gitignored inputs (env files, installed dependencies, build outputs, tool assets): copy the `package.json` `bkit.workflows.worktrees.copy` entries, link read-only inputs, and copy or reinstall written ones. A red result from a missing input is a setup problem, not a failure of the change under test. Remove the links before `git worktree remove`. NEVER `--force` the removal of a worktree that holds real work.
 - **Shared local stack:** Worktrees share every local service with a fixed name or port (Docker database, emulator), so start, reset, stop and test against those services only through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`).
+- **Own cleanup only:** Stop or delete only containers, databases and processes that your own run started, matched by exact project ID, worktree path or process ID, NEVER by name pattern, age or count.
 - **Tests discriminate:** Assert on the surface the behaviour changes, so the test fails when the behaviour breaks. Do not assert only a transport status (e.g. HTTP 200) or a proxy surface, and do not mock away the boundary under test.
 - **Test-only files:** Keep mocks and test configs out of the production build.
 - **Explicit logging:** Automatic capture (e.g. log drains, change-data capture) does not replace explicit logs. Log each edge case it misses with the project's structured logger, per `docs/observability.md` when it is present; if it is missing, follow the project's existing logging conventions.
@@ -150,6 +152,7 @@
 
 - **Data access:** Deny by default at the data layer (row / tenant policies, e.g. Postgres RLS). NEVER leak tenancy-scope columns.
 - **Migrations:** Remote migrations apply ONLY in CI's migration lane; do not apply them by hand (e.g. `supabase db push`).
+- **Production writes:** NEVER change production data directly without the owner's approval of that exact change. Read-only checks need no approval.
 - **PII:** NEVER log raw PII; log an opaque id or a redacted value instead.
 - **Self-asserting migrations:** End a migration that uses `IF EXISTS` / `IF NOT EXISTS` with a block that re-queries the catalog and fails loudly if the change did not land, because a mistyped identifier turns the guard into a silent no-op that still records as applied.
 - **Secrets sync:** **If** the repo has adopted the secrets sync template (`scripts/secrets/bkit-secrets.mjs`) → set remote secrets only through it, NEVER directly with a provider CLI: edit the env files and `scripts/secrets/bkit-secrets.config.mjs`, then run `node scripts/secrets/bkit-secrets.mjs sync`, with `--dry-run` first; `drift` proves parity.
