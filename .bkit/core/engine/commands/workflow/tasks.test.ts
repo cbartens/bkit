@@ -248,7 +248,7 @@ describe("bkit tasks tick", () => {
         { type: "decision-counts", workflow: "build", at: "2026-11-01T00:00:00Z", file: decision },
         answer(1, "Accept — minor"),
         answer(2, "Fix now — add a test", { fixTask: 2 }),
-        answer(3, "Accept (assumed) — headless", { assumed: true, by: "headless" }),
+        answer(3, "Accept (assumed) — headless", { assumed: true, by: "worker" }),
       ]
         .map((row) => JSON.stringify(row))
         .join("\n") + "\n",

@@ -163,32 +163,32 @@ describe("every ask point records the choice it takes without asking", () => {
     "design.grill": { file: "bkit-design.md", line: /decisions record .*--from-grill=/ },
     "build.plan": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.verify": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.holistic": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.challenge": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "build.tests": {
       file: "bkit-build.md",
-      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+      line: /decisions apply --by=worker .*--point=\{PAUSE_POINT\}/,
     },
     "debug.fix": { file: "bkit-debug.md", line: FIX_POINT_LINE },
     "debug.soak": { file: "bkit-debug.md", line: SOAK_POINT_LINE },
     "ship.merge": null,
   };
 
-  it("bkit-build.md passes its ask point to decisions apply --by=headless", () => {
+  it("bkit-build.md passes its ask point to decisions apply --by=worker", () => {
     const apply = lines("bkit-build.md").filter((l) =>
-      /"\{BKIT\}" decisions apply --by=headless --file=/.test(l),
+      /"\{BKIT\}" decisions apply --by=worker --file=/.test(l),
     );
     expect(apply.length).toBeGreaterThan(0);
     for (const l of apply) expect(l).toContain("--point={PAUSE_POINT}");

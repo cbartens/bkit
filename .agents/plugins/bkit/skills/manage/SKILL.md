@@ -121,6 +121,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Put only files the run can lose at any time, such as test temp folders and Git backups, in the repo-root `tmp/`.
    - **If** the handover names another run folder → copy the run files it names into `{RUN_DIR}`.
 5. Create `<git-common>/bkit-outbox/manage/{PARENT}/active` listing the bound child FIDs, which activates Group 2 authority and the managed Failure Path hand-off. Update it on scope changes.
+   - Write your host (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) as one line into `host` beside `active`, so a pause prints that host's owner command.
 6. Run `bkit status`. **If** the host is not installed → point briefs to `.bkit/core/workflows/bkit-{WORKFLOW}.md`, and ask in § Opening round to install it on `dev`.
 7. Check that the `Landing` route works in this repo. **If** it does not → say why. NEVER switch from `local` to `pr` without the owner's yes.
 8. **If** the repo vendors a local bkit archive → rebase any worktree missing its latest commit on `dev` (`git merge-base --is-ancestor {COMMIT} {BRANCH}`) at the next step boundary (for builds, after a passing group gate), refresh dependencies and verify that `bkit check` exits 0.
@@ -179,8 +180,8 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - **If** the point is `build.plan` (plan review) **and** the run's saved `ask` is true (the command prints `ask: true`; headless runs always print false) → hold the build and ask the owner. Never answer it as the manager.
    - **If** the point is `build.plan` → the worker records `Accept (assumed)` and carries on.
    - **If** § Manager Rules or Group 4 makes it owner-only → ask the owner.
-   - **If** `ask: false` → apply the file's recommendation with `bkit decisions apply --by=headless --point={POINT} --file={FILE}` (`--by=rerun` for load-only red gates), and record step and goal as assumed in the manager notes. List any differing pick under `Open for you`.
-   - **If** `ask: true` → answer by `Decision order` as a `by: manager` assumption where the authority table allows, else ask the owner. Never pass `--by=headless` on an owner-required pause.
+   - **If** `ask: false` → apply the file's recommendation with `bkit decisions apply --by=worker --point={POINT} --file={FILE}` (`bkit decisions route --rerun --file={FILE}` for load-only red gates), and record step and goal as assumed in the manager notes. List any differing pick under `Open for you`.
+   - **If** `ask: true` → answer by `Decision order` where the authority table allows with `bkit decisions apply --by=manager --file={FILE} --answer=Q{n}={letter} --step={N} --reason="{why}"` (add `--goal={G}` at step 6), else ask the owner. Never pass `--by=worker` on an owner-required pause.
 5. Ask in rounds. At kickoff and at every later pause, show all pending independent questions together, each once. Never hold back an urgent one to fill a round, and go one at a time when the owner asks.
    - Post one new comment per issue concerned, never in the status comment. Questions on several issues or the whole run go on the parent.
      - Do the same for a one-off request made during the run and for a later approval of a protected edit. **If** no child issue owns the question → say so in the comment.

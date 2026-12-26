@@ -721,7 +721,9 @@ describe("resume facts", () => {
     expect(step2.slice(hold)).toContain(
       "`decisions counts` (ordinary) or `decisions check` (resume)",
     );
-    expect(step2.slice(hold)).toMatch(/`show` as `PAUSE_SHOW`, empty when null/);
+    expect(step2.slice(hold)).toMatch(
+      /`show` as `PAUSE_SHOW` and its `handoverShow` as `PAUSE_HANDOVER_SHOW`, each empty when null/,
+    );
     const ask = pause.slice(pause.indexOf("\n4. Ask the owner"), pause.indexOf("\n5. "));
     expect(ask).toMatch(/word for word[^\n]*`PAUSE_SHOW`/);
     expect(ask).not.toMatch(/after repair|decisions counts/);
@@ -1677,6 +1679,37 @@ describe("build", () => {
     expect(pre).toMatch(/\*\*Else\*\*/);
     expect(pre).toContain("--by=owner --answer=Q{n}={letter}");
     expect(pre).not.toMatch(/^\s*Otherwise:\s*$/m);
+  });
+
+  it("Decision Pause step 5 asks the owner about an item decisions answers flags", () => {
+    const pause = section(build, /Decision Pause/);
+    const step4 = pause.slice(
+      pause.indexOf("4. Ask the owner in this session"),
+      pause.indexOf("5. Apply each decision"),
+    );
+    const step5 = pause.slice(
+      pause.indexOf("5. Apply each decision"),
+      pause.indexOf("6. Write the decisions"),
+    );
+    expect(step4).toContain("`flag`");
+    const at = step5.indexOf("`flag`");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const rule = step5.slice(Math.max(0, at - 400), at + 600);
+    expect(rule).toMatch(/unanswered/);
+    expect(rule).toContain("--by=owner");
+    expect(rule).toMatch(/manager/);
+  });
+
+  it("Decision Pause step 7 quotes the handover show, never PAUSE_SHOW", () => {
+    const pause = section(build, /Decision Pause/);
+    const at = pause.indexOf("7. **If** `PAUSE_ASK`");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const step7 = String(pause.slice(at).split(/\n\d+\. /)[0]);
+    const context = String(step7.split("\n").find((l) => l.includes("Owner Stop:")));
+    expect(context).toContain("Owner Stop:");
+    expect(context).toContain("PAUSE_HANDOVER_SHOW");
+    expect(context).not.toMatch(/PAUSE_SHOW/);
+    expect(build).toMatch(/`handoverShow`[^\n]*`PAUSE_HANDOVER_SHOW`/);
   });
 
   it("Decision Pause step 5 records each Fix now item's Fix task line before tests plan-check", () => {

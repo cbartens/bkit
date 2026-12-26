@@ -2381,6 +2381,79 @@ describe("migrateLedgerSchema (via runBkitDocs)", () => {
   });
 });
 
+describe("migrateDecisionAnswerBy (via runBkitDocs)", () => {
+  const LOG = path.join("docs", "plans", "202612", "logs", "1300-x", "status.jsonl");
+  const OLD_HEADLESS =
+    '{"workflow":"build","at":"2026-12-01T13:42:29Z","file":"docs/plans/202612/logs/1300-x/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Try again","by":"headless","assumed":false,"runtime":"LOCAL"}\n';
+  const OLD_RERUN =
+    '{"workflow":"build","at":"2026-12-01T13:50:00Z","file":"docs/plans/202612/logs/1300-x/build-decision-1-3.md","type":"decision-answer","q":1,"answer":"Try again","by":"rerun"}\n';
+  const run = (dryRun = false): ModuleContext => {
+    const ctx = makeCtx({ dryRun });
+    runBkitDocs(ctx.dryRun, ctx.tokens, ctx.ws, ctx.logPrefix);
+    return ctx;
+  };
+  const paths = (ctx: ModuleContext): string[] => ctx.ws.writes.map((w) => path.normalize(w.path));
+  const seed = (root: string): string => {
+    const file = path.join(root, LOG);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, OLD_HEADLESS + OLD_RERUN, "utf-8");
+    return file;
+  };
+
+  it("migrateDecisionAnswerBy (via runBkitDocs) rewrites old status rows once and a dry run records the same writes", () => {
+    const file = seed(tmpDir);
+    const dry = run(true);
+    expect(fs.readFileSync(file, "utf-8")).toBe(OLD_HEADLESS + OLD_RERUN);
+    expect(paths(dry)).toContain(LOG);
+    const ctx = run();
+    const rows = fs
+      .readFileSync(file, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows[0]).toMatchObject({ by: "worker" });
+    expect(rows[1]).toMatchObject({ by: "owner", why: "rerun" });
+    expect(paths(ctx)).toContain(LOG);
+    const once = fs.readFileSync(file, "utf-8");
+    expect(paths(run())).not.toContain(LOG);
+    expect(fs.readFileSync(file, "utf-8")).toBe(once);
+  });
+
+  it("migrateDecisionAnswerBy leaves a linked worktree's status log byte for byte unchanged", () => {
+    const git = (args: string[], cwd = tmpDir): void => {
+      const res = spawnSync("git", args, { cwd, encoding: "utf-8" });
+      expect(res.status, res.stderr).toBe(0);
+    };
+    git(["init", "-q", "-b", "main"]);
+    git([
+      "-c",
+      "user.email=t@t",
+      "-c",
+      "user.name=t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    const linked = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-linked-"));
+    fs.rmSync(linked, { recursive: true, force: true });
+    try {
+      git(["worktree", "add", "-q", "-b", "other", linked]);
+      const linkedFile = seed(linked);
+      const mainFile = seed(tmpDir);
+      const before = fs.readFileSync(linkedFile, "utf-8");
+      const ctx = run();
+      expect(fs.readFileSync(linkedFile, "utf-8")).toBe(before);
+      expect(fs.readFileSync(linkedFile, "utf-8")).toBe(OLD_HEADLESS + OLD_RERUN);
+      expect(paths(ctx).some((p) => p.startsWith(linked))).toBe(false);
+      expect(fs.readFileSync(mainFile, "utf-8")).toContain('"by":"worker"');
+    } finally {
+      fs.rmSync(linked, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("migrateRetiredLite (via runBkitDocs)", () => {
   const OLD = path.join(".agents", "shortcuts.md");
   const LITE = path.join(".bkit", "lite.md");

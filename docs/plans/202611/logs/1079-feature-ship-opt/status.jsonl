@@ -114,7 +114,7 @@
 {"workflow":"build","at":"2026-12-02T04:02:32Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-1.md","type":"decision-counts","sourceChanged":false,"gate":"FAIL","baseCheck":{"verdict":"none","reason":null,"base":"838948cdc187a956f50f1026f12c894ef963af89","source":"local","failing":1,"baseRed":0,"branch":1,"undetermined":0,"adopt":false},"loop":{"title":"Verify","question":"another fix round? The gate ran in only some of the rounds (not run → ran), so their counts cannot be compared.","options":["Try again","Stop"],"recommended":"Try again","reason":"none of the 1 failing tests fail on `dev`; the failures come from this branch or this run (a timeout, for example). the limit is used up and the counts cannot show whether the rounds helped (The gate ran in only some of the rounds (not run → ran), so their counts cannot be compared.)","attempt":"2","max":"2","progress":{"problems":"2 → 1","gateFailures":"? → 1","codeChanged":null,"lastStrategy":"STANDARD","nextStrategy":"STANDARD","finalSpent":false,"minutesPerRound":14,"trend":"unknown"}}}
 {"type":"engine-call","workflow":"build","at":"2026-12-02T04:02:33Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-02T04:02:33Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
-{"workflow":"build","at":"2026-12-02T04:04:01Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"headless","assumed":false,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-02T04:04:01Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"worker","assumed":false,"runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2026-12-02T04:04:01Z","noun":"counters","verb":"grant","flags":["name","of","group","point","file","workflow"]}
 {"type":"allowance-granted","workflow":"build","at":"2026-12-02T04:04:01Z","point":"build.verify","group":1,"value":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-02T04:04:01Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
@@ -243,7 +243,7 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-03T02:20:02Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T02:20:02Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-03T02:20:02Z","reason":"decision"}
-{"workflow":"build","at":"2026-12-03T02:20:24Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"headless","assumed":false,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-03T02:20:24Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"worker","assumed":false,"runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T02:20:31Z","noun":"counters","verb":"grant","flags":["name","of","group","point","file","workflow"]}
 {"type":"allowance-granted","workflow":"build","at":"2026-12-03T02:20:31Z","point":"build.verify","group":3,"value":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T02:20:35Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
@@ -300,7 +300,7 @@
 {"workflow":"build","at":"2026-12-03T03:08:54Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-4.md","type":"decision-counts","sourceChanged":false,"gate":"FAIL","baseCheck":{"verdict":"none","reason":null,"base":"838948cdc187a956f50f1026f12c894ef963af89","source":"local","failing":2,"baseRed":0,"branch":2,"undetermined":0,"adopt":false},"loop":{"title":"Verify","question":"another fix round? The gate ran in only some of the rounds (not run → not run → not run → ran), so their counts cannot be compared.","options":["Try again","Stop"],"recommended":"Try again","reason":"none of the 2 failing tests fail on `dev`; the failures come from this branch or this run (a timeout, for example). the limit is used up and the counts cannot show whether the rounds helped (The gate ran in only some of the rounds (not run → not run → not run → ran), so their counts cannot be compared.)","attempt":"4","max":"4","progress":{"problems":"5 → 3 → 1 → 2","gateFailures":"? → ? → ? → 2","codeChanged":null,"lastStrategy":"STANDARD","nextStrategy":"STANDARD","finalSpent":false,"minutesPerRound":16,"trend":"unknown"}}}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T03:08:59Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-03T03:08:59Z","reason":"decision"}
-{"workflow":"build","at":"2026-12-03T03:09:24Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-4.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"headless","assumed":false,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-03T03:09:24Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-4.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"worker","assumed":false,"runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T03:09:28Z","noun":"counters","verb":"grant","flags":["name","of","group","point","file","workflow"]}
 {"type":"allowance-granted","workflow":"build","at":"2026-12-03T03:09:28Z","point":"build.verify","group":3,"value":4}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T03:09:33Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
@@ -464,7 +464,7 @@
 {"type":"owner-pause","workflow":"build","at":"2026-12-03T06:27:25Z","reason":"decision"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T06:27:49Z","noun":"status","verb":"row","flags":["file","workflow","type"]}
 {"type":"owner-answer","workflow":"build","at":"2026-12-03T06:27:49Z"}
-{"workflow":"build","at":"2026-12-03T06:27:49Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-6.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"headless","assumed":false,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-03T06:27:49Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-6.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"worker","assumed":false,"runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T06:27:54Z","noun":"counters","verb":"grant","flags":["name","of","group","point","file","workflow"]}
 {"type":"allowance-granted","workflow":"build","at":"2026-12-03T06:27:54Z","point":"build.verify","group":5,"value":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T06:27:54Z","noun":"tasks","verb":"takeover","flags":["pending","plan","file"]}
@@ -621,8 +621,8 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-03T08:41:45Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T08:41:53Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-03T08:41:53Z","reason":"decision"}
-{"workflow":"build","at":"2026-12-03T08:42:17Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-7.md","type":"decision-answer","q":1,"answer":"Decide — recommended; applied without asking (LOCAL)","by":"headless","assumed":false,"runtime":"LOCAL"}
-{"workflow":"build","at":"2026-12-03T08:42:17Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-7.md","type":"decision-answer","q":2,"answer":"Fix now — recommended; applied without asking (LOCAL)","by":"headless","assumed":false,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-03T08:42:17Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-7.md","type":"decision-answer","q":1,"answer":"Decide — recommended; applied without asking (LOCAL)","by":"worker","assumed":false,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-03T08:42:17Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-7.md","type":"decision-answer","q":2,"answer":"Fix now — recommended; applied without asking (LOCAL)","by":"worker","assumed":false,"runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T08:44:16Z","noun":"counters","verb":"grant","flags":["name","of","group","point","file","workflow"]}
 {"type":"allowance-granted","workflow":"build","at":"2026-12-03T08:44:16Z","point":"build.verify","group":8,"value":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T08:44:34Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
@@ -687,7 +687,7 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-03T09:34:29Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T09:34:33Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-03T09:34:33Z","reason":"decision"}
-{"workflow":"build","at":"2026-12-03T09:35:13Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-8.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"headless","assumed":false,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-03T09:35:13Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-8.md","type":"decision-answer","q":1,"answer":"Try again — recommended; applied without asking (LOCAL)","by":"worker","assumed":false,"runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T09:35:17Z","noun":"counters","verb":"grant","flags":["name","of","point","file","workflow"]}
 {"type":"allowance-granted","workflow":"build","at":"2026-12-03T09:35:17Z","point":"build.tests","value":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T09:35:20Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
@@ -719,7 +719,7 @@
 {"workflow":"build","at":"2026-12-03T10:34:22Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-9.md","type":"decision-counts"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T10:34:34Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-03T10:34:34Z","reason":"decision"}
-{"workflow":"build","at":"2026-12-03T10:35:22Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-9.md","type":"decision-answer","q":1,"answer":"Accept (assumed) — the edits are list-building only and the test's assertions are unchanged. Accept it? You write the reason, and it is recorded as your TEST EXCEPTION. (ask:false, LOCAL, 2026-12-03)","by":"headless","assumed":true,"runtime":"LOCAL"}
+{"workflow":"build","at":"2026-12-03T10:35:22Z","file":"docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-9.md","type":"decision-answer","q":1,"answer":"Accept (assumed) — the edits are list-building only and the test's assertions are unchanged. Accept it? You write the reason, and it is recorded as your TEST EXCEPTION. (ask:false, LOCAL, 2026-12-03)","by":"worker","assumed":true,"runtime":"LOCAL"}
 {"type":"engine-call","workflow":"build","at":"2026-12-03T10:35:30Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/9/comment","hash":"4c88880e9749b222a70d255f0d94ae66b5f46462c29bfb1effc826fead4fd0c5","ref":"https://github.com/cbartens/bkit/issues/1079#issuecomment-7375460969","at":"2026-12-03T10:35:31Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-03T10:35:31Z","parentSha":"e877d5a2998a341c250e4219f3e07493b27df944","artifacts":["docs/plans/202611/logs/1079-feature-ship-opt/build-decision-1-9.md"],"attempt":9,"route":"summary"}

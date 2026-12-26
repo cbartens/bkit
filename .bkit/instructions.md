@@ -1269,7 +1269,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:515`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:517`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:219`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -2180,10 +2180,12 @@ Clause section lines:
   - `.bkit/workflows.md` § Managed-run ask-point authority
 
 ```text
-**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record `by: manager` with the deciding `step` and any deciding `goal` as an assumption instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
+**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=worker` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record an assumption with `bkit decisions apply --by=manager --step=N [--goal=G]` (the deciding step, goal) instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
 ```
 
 ```retired
+**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=worker` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record an assumption with `bkit decisions apply --by=manager --step=N [--goal=G]` (deciding step, goal) instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
+**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record `by: manager` with the deciding `step` and any deciding `goal` as an assumption instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
 **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
 **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Otherwise** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
 ```
@@ -11128,7 +11130,7 @@ Hold `fixTasks` as `CHALLENGE_TASKS`, `fixTaskIds` as `CHALLENGE_TASK_IDS`, `tre
 NEVER go on to Step 11 sub-step 6: the pause routes.
 **If** `gateRerun` = true → the **Gate rerun** steps below.
 **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
-**Else** → set `PAUSE_SHOW` empty → **Decision Pause** step 3.
+**Else** → set `PAUSE_SHOW` and `PAUSE_HANDOVER_SHOW` empty → **Decision Pause** step 3.
 **If** `gateRerun` = true **and** `rerunFrom` = `verify` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then `VERIFY_VERDICT` = PASS, the held `{VERIFY_ATTEMPT}` unchanged → Step 8 sub-step 7.
 **If** `gateRerun` = true **and** `rerunFrom` = `holistic` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then `HOLISTIC_VERDICT` = PASS → Step 10 sub-step 4.
 **If** `VERIFY_LOOSENED` != `none` → restore the loosened tests with the sub-steps below; no fixer runs this round. The tests step removed or loosened an expectation of an existing test (each `test-loosened` gap of the verify report, `Fixable: true`). The tests step restores it, because no code step may rewrite a planned test:
@@ -11177,7 +11179,7 @@ Title each task item `Task {N} {id} [{loc}]` and each overflow item `{id} [{loc}
 **If** `PAUSE_QUESTION` = `UNSETTLED` → write one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]`, listing its checks, results and unknowns, with options `Try again` and `Stop` and no `Accept`.
 Check a red gate against the base commit, before the file exists. **If** `GATE_VERDICT` = FAIL **or** `PAUSE_QUESTION` = `TESTS_LOOP` → set `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`, `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10, or `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log` otherwise:
 One question per item, in item order, from `Q2` when the pause has a loop (`PAUSE_LOOP` set, or `TESTS_LOOP`), else from `Q1`:
-Offer only the file's options for each question; NEVER add one.
+Offer only the file's options; NEVER add one.
 `decisions counts` or `decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
 Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix per `problem`, retry once. Failure → **Failure Path**.
 **If** `PAUSE_ASK` = false **and** a resume into a live session finds an automatic `Stop` for Q1 → step 4 asks the stopped question; a headless resume stops again → step 7.
@@ -11185,7 +11187,7 @@ Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix pe
 Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`) and no `by`. Name `{FID}`, step `{PAUSE_STEP}` and the gap or finding in `summary`, with `rationale` = `accepted by owner: {human's reason}`.
 **If** exit 4 **and** `RUNTIME_HEADLESS` = true → **Failure Path** naming each printed `hardBlockers` question.
 **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
-Discuss the follow-ups with the owner; ask a `Fix now` with no direction what it should do.
+Discuss the follow-ups with the owner; ask what a directionless `Fix now` should do.
 Route — first match wins:
 **If** `GATE_VERDICT` = FAIL → sub-step 7, for a round that fixes the gate.
 **If** exit 0 **and** `VERIFY_VERDICT` = FAIL **and** either `VERIFY_FIXABLE` = false **or** `VERIFY_ROUNDS` = `PAUSE_MAX` → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause**.
@@ -11202,7 +11204,7 @@ On success → **Decision Pause** step 2's final hold, then step 3.
 On a loop pause, items need no decision.
 **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
 Record the wait with the `owner-pause` block above.
-**Wait:** End the turn and wait for the answers.
+**Wait:** End the turn.
 Apply each decision:
 [recommend-do-not-decide; major-changes] **Accept** by the owner → write the acceptance ONLY with explicit owner approval (including "yes" to an `Accept` recommendation).
 **If** the item is an `exception-refused` gap **or** an `UNPROVEN` item → write a `- **TEST EXCEPTION:**` field as the last field of the task's block in `docs/plans/{YYYYMM}/{FID}-plan.md`:
@@ -11223,7 +11225,7 @@ Keep it open; Step 7 builds it.
 Use the task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), numbered one above the plan's highest task.
 Give it `**DONE WHEN:**` and `**TEST FIRST:**` the same way.
 Add one `Derived Test Matrix` row per test in that `TEST FIRST`: ``| {test name} | {tier} | `{test file}` | {task} |``, with the tier its file's name gives.
-Shape it by the owner's direction, if given.
+Follow the owner's direction.
 Place it:
 **If** `From: verify` **and** group `{GROUP}` stays within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests with it → put it inside group `{GROUP}`.
 **If** `From: verify` **and** adding it exceeds either cap → put it in a new group right after `{GROUP}`, increment later group markers and headings by 1, and tick the gapped task `[x]` ending ` — gaps carried by TASK {N}`.
@@ -11253,7 +11255,7 @@ No-progress holistic round routed
 [workflow-pushes] **If** `PUBLISH` = false → keep the record in the kept worktree, linked by branch, and NEVER pass `--push`:
 [workflow-pushes] **Else** → push the record, but NEVER onto a branch with an open PR:
 Red gate checked against the base commit (`tests base`); counts written (`decisions counts`); decision file checked (`decisions check`)
-Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=headless --point`)
+Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=worker --point`)
 Hard blockers asked in a session, or sent to the Failure Path when headless
 Acceptances written only on the owner's approval; assumed ones left without a ledger row or `TEST EXCEPTION`
 Resolve the repo, the branch and how far the branch is behind `dev`:
@@ -11421,7 +11423,9 @@ Re-read the issue's labels after the push, to report a removed `bkit:auto`:
 Labels re-read before the close commit
 Lock released
 PR created
-**If** the file is a reopened `DECIDED` / `ASSUMED` pause → skip items `decisions answers` already lists as answered: write no second `docs/decisions.jsonl` row, no second title suffix or `TEST EXCEPTION`, and keep existing plan ticks.
+**If** the file is a reopened `DECIDED` / `ASSUMED` pause → skip items `decisions answers` already lists as answered: write no second `docs/decisions.jsonl` row, no second title suffix or `TEST EXCEPTION`, and keep plan ticks.
+A `flag` item is unanswered, manager's choice aside:
+Record the owner's reply, `--by=owner`.
 **If** `decisions answers` already lists the item with a `fixTask` → reuse that task and write no second block.
 Before `tests plan-check`, record the fix task `{N}`:
 **If** `decisions answers` already lists `Fix now` → `{ANSWER_FLAGS}` = empty.
@@ -11440,7 +11444,7 @@ Set `PAUSE_POINT`: `UNSETTLED` → `build.challenge`, `UNPROVEN` → `build.veri
 **Gate rerun:** Skip **Decision Pause** step 3 and re-run the gate:
 Run **Decision Pause** step 6's `decisions route` block with `--rerun` added. The engine answers the loop question `Try again` and grants no allowance. An interruption before step 6's `steps finish` leaves the pause `OPEN`, so the next resume re-runs the gate.
 Run step 6's `steps finish --step=build-decision` block, then its jump.
-Hold the latest `decisions counts` (ordinary) or `decisions check` (resume) output `show` as `PAUSE_SHOW`, empty when null.
+Hold the latest `decisions counts` (ordinary) or `decisions check` (resume) output `show` as `PAUSE_SHOW` and its `handoverShow` as `PAUSE_HANDOVER_SHOW`, each empty when null.
 **If** the owner says stop, **or** answers `Stop` → step 7.
 Exit 6 → fix `problem`, retry once. Other failures or a failed retry → **Failure Path**.
 Hold `record` as `DECISION_ROUTE`, `number` as `ROUTE_NUMBER`, `subStep` as `ROUTE_SUB_STEP`, `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DONE`.

@@ -18,6 +18,7 @@ import {
   ghUnavailable,
   isManagedRun,
   lockStatusFile,
+  managedRunFor,
   outboxRoot,
   parseFlags,
   readAncestry,
@@ -1534,5 +1535,59 @@ describe("isManagedRun", () => {
     fs.symlinkSync(loopA, loopB);
     expect(() => isManagedRun(root)).not.toThrow();
     expect(isManagedRun(root)).toBe(true);
+  });
+});
+
+describe("managedRunFor", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  const makeGitRepo = () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-run-for-")));
+    dirs.push(root);
+    spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root });
+    return root;
+  };
+  const marker = (root: string, run: string, text: string) => {
+    const dir = path.join(outboxRoot(root)!, "manage", run);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "active"), text);
+    return dir;
+  };
+
+  it("managedRunFor matches a marker line naming the FID or its issue number", () => {
+    const root = makeGitRepo();
+    expect(managedRunFor(root, "7-x")).toBeNull();
+    const byFid = marker(root, "1", "3-other\n7-x\n");
+    const byNumber = marker(root, "2", "12\n9\n");
+    expect(managedRunFor(root, "7-x")).toBe(byFid);
+    expect(managedRunFor(root, "9-y")).toBe(byNumber);
+    // A line that merely starts with the number, or a longer number, is no match.
+    expect(managedRunFor(root, "1-z")).toBeNull();
+    expect(managedRunFor(root, "70-x")).toBeNull();
+    // A run folder with no marker file matches nothing.
+    fs.mkdirSync(path.join(outboxRoot(root)!, "manage", "3"), { recursive: true });
+    expect(managedRunFor(root, "3-other")).toBe(byFid);
+    expect(managedRunFor(root, "4-none")).toBeNull();
+  });
+
+  it("managedRunFor finds the marker from a linked worktree", () => {
+    const root = makeGitRepo();
+    spawnSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"],
+      { cwd: root },
+    );
+    const linked = path.join(root, ".worktrees", "7-x");
+    const added = spawnSync("git", ["worktree", "add", "-q", "-b", "feat/7-x", linked], {
+      cwd: root,
+      encoding: "utf-8",
+    });
+    expect(added.status, added.stderr).toBe(0);
+    const dir = marker(root, "1", "7-x\n");
+    expect(managedRunFor(linked, "7-x")).toBe(dir);
+    expect(managedRunFor(linked, "8-y")).toBeNull();
   });
 });

@@ -75,7 +75,7 @@ description: "Build Feature — Autonomous implementation (Codex)"
          - On success → **Decision Pause** step 2's final hold, then step 3.
        - **If** `gateRerun` = true → the **Gate rerun** steps below.
        - **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
-       - **Else** → set `PAUSE_SHOW` empty → **Decision Pause** step 3.
+       - **Else** → set `PAUSE_SHOW` and `PAUSE_HANDOVER_SHOW` empty → **Decision Pause** step 3.
   - **Gate rerun:** Skip **Decision Pause** step 3 and re-run the gate:
     1. Run **Decision Pause** step 6's `decisions route` block with `--rerun` added. The engine answers the loop question `Try again` and grants no allowance. An interruption before step 6's `steps finish` leaves the pause `OPEN`, so the next resume re-runs the gate.
     2. Run step 6's `steps finish --step=build-decision` block, then its jump.
@@ -97,7 +97,7 @@ description: "Build Feature — Autonomous implementation (Codex)"
 - **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 sub-step 4 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 
-- **Limits:** `bkit.workflows.build.verify` / `.challenge` / `.tests` / `.holistic` each hold `ask` and `maxAttempts`, read via `bkit counters route --point=`. Verify counts rounds per group, challenge counts rounds (`CHALLENGE_ROUND`, Step 11; the last round's fixes get no further challenge round), tests counts test rounds, holistic counts its fix rounds over the whole run. A verify, tests or holistic limit used up asks the owner at the **Decision Pause** when `ask` = true in a session; the owner's `Fix now`, `Try again` or `Accept` gives that loop alone one more full allowance (`bkit decisions route`), and asks again once it is used up. `ask` = false, or headless → a used-up limit goes to the **Failure Path**, and the **Decision Pause** takes each recommendation (`bkit decisions apply --by=headless`); a question never resets a count; hard blockers (no recommendation) are asked in a session and go to the **Failure Path** headless.
+- **Limits:** `bkit.workflows.build.verify` / `.challenge` / `.tests` / `.holistic` each hold `ask` and `maxAttempts`, read via `bkit counters route --point=`. Verify counts rounds per group, challenge counts rounds (`CHALLENGE_ROUND`, Step 11; the last round's fixes get no further round), tests counts rounds, holistic counts fix rounds over the run. A verify, tests or holistic limit used up asks the owner at the **Decision Pause** when `ask` = true in a session; the owner's `Fix now`, `Try again` or `Accept` gives that loop one more allowance (`bkit decisions route`), and asks again when used up. `ask` = false, or headless → a used-up limit goes to the **Failure Path**, and the **Decision Pause** takes each recommendation (`bkit decisions apply --by=worker`); a question never resets a count; hard blockers (no recommendation) are asked in a session and go to the **Failure Path** headless.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
@@ -173,7 +173,7 @@ Drop `--next-step` when `NEXT_STEP` is not held.
 
 ## 🤖 Decision Pause
 
-A resume reads `verificationRecovery` before this section applies or asks for any answer; a non-null value restarts verification at sub-step 1, and the fresh verdict routes.
+A resume reads `verificationRecovery` before this section applies or asks; a non-null value restarts verification at sub-step 1, and the fresh verdict routes.
 
 1. Derive the decision number:
    ```bash
@@ -236,7 +236,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    ```
 
    - `decisions counts` or `decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
-   - Hold the latest `decisions counts` (ordinary) or `decisions check` (resume) output `show` as `PAUSE_SHOW`, empty when null.
+   - Hold the latest `decisions counts` (ordinary) or `decisions check` (resume) output `show` as `PAUSE_SHOW` and its `handoverShow` as `PAUSE_HANDOVER_SHOW`, each empty when null.
 
 3. Read the runtime:
    ```bash
@@ -247,7 +247,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    - **If** `PAUSE_ASK` = false **and** a resume into a live session finds an automatic `Stop` for Q1 → step 4 asks the stopped question; a headless resume stops again → step 7.
    - **Else** → take each recommendation:
    ```bash
-   "{BKIT}" decisions apply --by=headless --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md" --point={PAUSE_POINT}
+   "{BKIT}" decisions apply --by=worker --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md" --point={PAUSE_POINT}
    ```
    Route:
    - **If** exit 0 **and** `loop` = `Stop` (`TESTS_LOOP` included) → step 7.
@@ -256,8 +256,8 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    - **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
    - **Else** → **Failure Path**.
 4. Ask the owner in this session; NEVER hand questions or acceptances to subagents:
-   - Show word for word: `PAUSE_SHOW`, each unanswered question with its options, `Recommended:` and `Default if unanswered:`, then the reply line. Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text.
-   - Offer only the file's options for each question; NEVER add one.
+   - Show word for word: `PAUSE_SHOW`, each unanswered question (a `flag` item included) with its options, `Recommended:` and `Default if unanswered:`, then the reply line. Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text.
+   - Offer only the file's options; NEVER add one.
    - Look up facts in the repo, docs and tools, and never ask the owner for them.
    - Decide nothing on the owner's behalf. Reply with a letter per question, or "yes" to take every recommendation. "yes" never answers a `Recommended: none — {why}` question. Show the `Or say "one by one" and I'll ask them one at a time.` line only when asking 3 or more questions. **If** the owner replies "one by one" → ask each unanswered question in its own message, per § Human questions. Narrate `Decision pause {DECISION}: {count} question(s)` → record the wait → end turn → wait for answers:
      ```bash
@@ -273,12 +273,14 @@ A resume reads `verificationRecovery` before this section applies or asks for an
      - **If** the loop question **or** every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` **or** `Skip check` → step 6.
        - On a loop pause, items need no decision.
      - **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
-       - Discuss the follow-ups with the owner; ask a `Fix now` with no direction what it should do.
+       - Discuss the follow-ups with the owner; ask what a directionless `Fix now` should do.
        - Record the wait with the `owner-pause` block above.
-       - **Wait:** End the turn and wait for the answers.
+       - **Wait:** End the turn.
      - **Else** → step 5.
 5. Apply each decision:
-   - **If** the file is a reopened `DECIDED` / `ASSUMED` pause → skip items `decisions answers` already lists as answered: write no second `docs/decisions.jsonl` row, no second title suffix or `TEST EXCEPTION`, and keep existing plan ticks.
+   - **If** the file is a reopened `DECIDED` / `ASSUMED` pause → skip items `decisions answers` already lists as answered: write no second `docs/decisions.jsonl` row, no second title suffix or `TEST EXCEPTION`, and keep plan ticks.
+   - A `flag` item is unanswered, manager's choice aside:
+     - Record the owner's reply, `--by=owner`.
    - **Accept** by the owner → write the acceptance ONLY with explicit owner approval (including "yes" to an `Accept` recommendation).
      - **If** the item is an `exception-refused` gap **or** an `UNPROVEN` item → write a `- **TEST EXCEPTION:**` field as the last field of the task's block in `docs/plans/{YYYYMM}/{FID}-plan.md`:
        - Give the field one sub-bullet per test, in `TEST FIRST` form, each ending `— {human's reason} (owner, {YYYY-MM-DD})`.
@@ -309,7 +311,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
        - Use the task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), numbered one above the plan's highest task.
        - Give it `**DONE WHEN:**` and `**TEST FIRST:**` the same way.
        - Add one `Derived Test Matrix` row per test in that `TEST FIRST`: ``| {test name} | {tier} | `{test file}` | {task} |``, with the tier its file's name gives.
-       - Shape it by the owner's direction, if given.
+       - Follow the owner's direction.
        - Place it:
          - **If** `From: verify` **and** group `{GROUP}` stays within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests with it → put it inside group `{GROUP}`.
          - **If** `From: verify` **and** adding it exceeds either cap → put it in a new group right after `{GROUP}`, increment later group markers and headings by 1, and tick the gapped task `[x]` ending ` — gaps carried by TASK {N}`.
@@ -359,7 +361,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover >/dev/null
    ```
    **Subagent:** Invoke `@bkit-debug-abort-handover` using `spawn_agent` tool (`fork_turns: "none"`):
-   Context: Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Owner Stop: quote `PAUSE_SHOW` and the decision file, ending with `Stopped by {the owner|the recommendation} ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.` **If** `REF` is empty → use `{FID}`.
+   Context: Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Owner Stop: quote `PAUSE_HANDOVER_SHOW` and the decision file, ending with `Stopped by {the owner|the recommendation} ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.` **If** `REF` is empty → use `{FID}`.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md`.
    **If** the agent fails or leaves no file → note the error, and still run handover and step 8.
@@ -382,7 +384,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
 ### 🔒 Gate — Decision Pause
 
 - [ ] Red gate checked against the base commit (`tests base`); counts written (`decisions counts`); decision file checked (`decisions check`)
-- [ ] Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=headless --point`)
+- [ ] Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=worker --point`)
 - [ ] Hard blockers asked in a session, or sent to the Failure Path when headless
 - [ ] Acceptances written only on the owner's approval; assumed ones left without a ledger row or `TEST EXCEPTION`
 - [ ] Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)

@@ -501,7 +501,7 @@ describe("choices taken without the owner reach the summary (headless, built CLI
     startRun("build");
     write(`${LOG_REL}/build-decision-1-1.md`, DECISION_MD);
     runLine(`"{BKIT}" decisions counts --decision=${LOG_REL}/build-decision-1-1.md`);
-    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=headless'));
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=worker'));
   }
 
   beforeEach(() => {
@@ -586,7 +586,7 @@ process.exit(1);
     expect(build).toContain("build.challenge");
     expect(build).toContain("Task 3 [src/a.ts:10]");
     expect(build).toContain("taken as A) Accept");
-    expect(build).toContain("(headless, GITHUB_ACTION)");
+    expect(build).toContain("(worker, headless, GITHUB_ACTION)");
     expect(summaryOf("build")).not.toContain("- Assumed, not confirmed:");
 
     runLine(lineStarting(wfFile("bkit-debug.md"), '"{BKIT}" workflows summary'));
@@ -697,7 +697,7 @@ process.exit(1);
       ]),
     );
     runLine(`"{BKIT}" decisions counts --decision=${rel("build-decision-1-1.md")}`);
-    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=headless'));
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=worker'));
     write(
       rel("design-grill-1.md"),
       [
@@ -767,7 +767,7 @@ process.exit(1);
         q: 1,
         answer:
           "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-11-30)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.challenge",

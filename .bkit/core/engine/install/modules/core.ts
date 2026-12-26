@@ -63,7 +63,7 @@ import {
   BKIT_LINT_FILE_SCRIPT,
   BKIT_TEST_FILE_SCRIPT,
 } from "../manifest.js";
-import { migrateLedgers } from "../../ledgers/migrate.js";
+import { migrateLedgers, migrateStatusLogs } from "../../ledgers/migrate.js";
 import type { ModuleContext } from "./index.js";
 
 export function listMdFiles(dir: string, prefix?: string): string[] {
@@ -354,6 +354,7 @@ export function runBkitDocs(
   migrateRetiredLite(dryRun, ws, logPrefix);
   migrateRetiredDevLock(dryRun, ws, logPrefix);
   migrateLedgerSchema(dryRun, ws, logPrefix);
+  migrateDecisionAnswerBy(dryRun, ws, logPrefix);
   migrateJiraKeyName(dryRun, logPrefix);
   migrateModelOverrideAgentNames(dryRun, ws, logPrefix);
   migrateTemplateNotes(dryRun, ws, logPrefix);
@@ -538,6 +539,20 @@ export function migrateLedgerSchema(dryRun: boolean, ws: WriteSet, logPrefix: st
     const copies = dropped > 0 ? `, ${dropped} old copy(ies) of rewritten rows dropped` : "";
     console.log(
       `${logPrefix} ${dryRun ? "[dry-run] " : ""}core: ${file} — ${rewritten} row(s) rewritten to schema 2${copies}`,
+    );
+  }
+}
+
+// Migration (installs up to 6.3.x, `docs/migrations.md`): `decision-answer` rows in run
+// status logs carry `by` as who decided. `headless` becomes `worker`; `rerun` becomes
+// `owner` with `why: "rerun"`. Only this checkout's logs are rewritten, and each is
+// recorded in the write set; another worktree migrates in its own upgrade.
+export function migrateDecisionAnswerBy(dryRun: boolean, ws: WriteSet, logPrefix: string): void {
+  for (const { file, rewritten, dropped } of migrateStatusLogs(process.cwd(), dryRun)) {
+    ws.writes.push({ path: file, action: "update" });
+    const copies = dropped > 0 ? `, ${dropped} old copy(ies) dropped` : "";
+    console.log(
+      `${logPrefix} ${dryRun ? "[dry-run] " : ""}core: ${file} — ${rewritten} decision-answer row(s) renamed${copies}`,
     );
   }
 }

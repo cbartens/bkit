@@ -877,7 +877,7 @@ describe("buildSummary", () => {
         },
       ],
     });
-    const answer = (by: string) => ({
+    const answer = (by: string, why?: string) => ({
       type: "decision-answer",
       workflow: "build",
       at: at(),
@@ -885,6 +885,7 @@ describe("buildSummary", () => {
       q: 1,
       answer: "Try again — the owner resumed the run, so the gate runs again first (2026-11-19)",
       by,
+      ...(why === undefined ? {} : { why }),
     });
     const run = (rows: SummaryInput["rows"], decisionFile: string) => {
       const started = {
@@ -909,7 +910,7 @@ describe("buildSummary", () => {
     const resolvedOf = (s: ReturnType<typeof buildSummary>) =>
       s.markdown.split("## Resolved Findings")[1]?.split("## ")[0] ?? "";
 
-    function retry(from: "verify" | "holistic", by: "owner" | "headless") {
+    function retry(from: "verify" | "holistic", by: "owner" | "worker" | "manager") {
       const grouped = from === "verify";
       const group = grouped ? { group: 2 } : {};
       const gate = grouped ? "build-group-gate" : "build-holistic-gate";
@@ -926,7 +927,7 @@ describe("buildSummary", () => {
             by === "owner"
               ? "Try again — the owner's choice (owner, 2026-11-19)"
               : "Try again — recommended; applied without asking (GITHUB_ACTION)",
-          ...(by === "headless" ? { assumed: false, runtime: "GITHUB_ACTION" } : {}),
+          ...(by === "worker" ? { assumed: false, runtime: "GITHUB_ACTION" } : {}),
         },
         recorded: step("build-decision", undefined, { artifacts: [DEC], route: "retry" }),
         green: step(gate, "PASS", { ...group, attempt: 3 }),
@@ -935,27 +936,83 @@ describe("buildSummary", () => {
       return { file, rows, gate, label: grouped ? `${fixer} (group 2)` : fixer };
     }
 
-    it.each([
-      ["owner", []],
-      ["headless", ["build-plan-tests", "build-tests-red"]],
-    ] as const)(
-      "a gate-only Try again by %s clears the no-code fixer's FAIL when its gate passes directly",
-      (by, pendingTakeovers) => {
-        for (const from of ["verify", "holistic"] as const) {
-          minute = 0;
-          const { rows, file, label, gate } = retry(from, by);
-          const { red, fixer, counts, answer, recorded, green, tests } = rows;
-          const takeovers = pendingTakeovers.map((name) =>
-            step(name, "PASS", { group: 4, at: recorded.at }),
-          );
-          const s = run([red, fixer, counts, answer, recorded, ...takeovers, green, tests], file);
-          expect(resolvedOf(s)).toContain(
-            `${label} FAIL, resolved by ${gate} on the gate re-run (\`${DEC}\`)`,
-          );
-          expect(s.verdict).not.toBe("FAIL");
-        }
-      },
-    );
+    const gateOnlyTryAgain = (
+      by: "owner" | "worker" | "manager",
+      pendingTakeovers: readonly string[],
+    ) =>
+      (["verify", "holistic"] as const).map((from) => {
+        minute = 0;
+        const { rows, file, label, gate } = retry(from, by);
+        const { red, fixer, counts, answer, recorded, green, tests } = rows;
+        const takeovers = pendingTakeovers.map((name) =>
+          step(name, "PASS", { group: 4, at: recorded.at }),
+        );
+        const s = run([red, fixer, counts, answer, recorded, ...takeovers, green, tests], file);
+        return {
+          resolved: resolvedOf(s),
+          expected: `${label} FAIL, resolved by ${gate} on the gate re-run (\`${DEC}\`)`,
+          verdict: s.verdict,
+        };
+      });
+    it("a gate-only Try again by owner clears the no-code fixer's FAIL when its gate passes directly", () => {
+      const outcomes = gateOnlyTryAgain("owner", []);
+      expect(outcomes.map((o) => o.resolved.includes(o.expected))).toEqual([true, true]);
+      expect(outcomes.map((o) => o.verdict)).not.toContain("FAIL");
+    });
+
+    it("a gate-only Try again by worker clears the no-code fixer's FAIL when its gate passes directly", () => {
+      const outcomes = gateOnlyTryAgain("worker", ["build-plan-tests", "build-tests-red"]);
+      expect(outcomes.map((o) => o.resolved.includes(o.expected))).toEqual([true, true]);
+      expect(outcomes.map((o) => o.verdict)).not.toContain("FAIL");
+    });
+
+    it("a gate-only Try again by manager clears the no-code fixer's FAIL when its gate passes directly", () => {
+      const outcomes = gateOnlyTryAgain("manager", []);
+      expect(outcomes.map((o) => o.resolved.includes(o.expected))).toEqual([true, true]);
+      expect(outcomes.map((o) => o.verdict)).not.toContain("FAIL");
+    });
+
+    it("a gate re-run answered by owner with why rerun resolves the failed gate", () => {
+      minute = 0;
+      const pause = decision("holistic");
+      const s = run(
+        [
+          step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+          step("build-holistic-gate", "FAIL"),
+          step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+          ...pause.rows,
+          answer("owner", "rerun"),
+          step("build-holistic-gate", "PASS"),
+          step("build-run-tests", "PASS", { failures: 0 }),
+        ],
+        pause.file,
+      );
+      expect(s.reasons).not.toContain("build-plan-gaps-remediate-holistic FAIL");
+      expect(resolvedOf(s)).toContain(
+        `build-plan-gaps-remediate-holistic FAIL, resolved by build-holistic-gate on the gate re-run (\`${DEC}\`)`,
+      );
+    });
+
+    it("a gate re-run answered by manager with why rerun resolves the failed gate", () => {
+      minute = 0;
+      const pause = decision("holistic");
+      const s = run(
+        [
+          step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+          step("build-holistic-gate", "FAIL"),
+          step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+          ...pause.rows,
+          answer("manager", "rerun"),
+          step("build-holistic-gate", "PASS"),
+          step("build-run-tests", "PASS", { failures: 0 }),
+        ],
+        pause.file,
+      );
+      expect(s.reasons).not.toContain("build-plan-gaps-remediate-holistic FAIL");
+      expect(resolvedOf(s)).toContain(
+        `build-plan-gaps-remediate-holistic FAIL, resolved by build-holistic-gate on the gate re-run (\`${DEC}\`)`,
+      );
+    });
 
     it("keeps a fix round red when a retry lacks a qualifying pause or a direct passing gate for that attempt", () => {
       minute = 0;
@@ -1048,7 +1105,7 @@ describe("buildSummary", () => {
             strategy: "STANDARD",
           }),
           ...pause.rows,
-          answer("rerun"),
+          answer("owner", "rerun"),
           step("build-holistic-gate", "PASS"),
           step("build-run-tests", "PASS", { failures: 0 }),
         ],
@@ -1069,7 +1126,7 @@ describe("buildSummary", () => {
         step("build-group-gate", "FAIL", { group: 1 }),
         step("build-plan-gaps-remediate", "FAIL", { group: 1, strategy: "STANDARD" }),
         ...pause.rows,
-        answer("rerun"),
+        answer("owner", "rerun"),
         step("build-group-gate", "PASS", { group: 1 }),
       ];
       const s = run([...groupRows(), step("build-run-tests", "PASS", { failures: 0 })], pause.file);
@@ -1103,7 +1160,7 @@ describe("buildSummary", () => {
             step("build-holistic-gate", "FAIL"),
             step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
             ...pause.rows,
-            answer("rerun"),
+            answer("owner", "rerun"),
             step("build-holistic-gate", "PASS"),
           ],
           pause.file,
@@ -1128,7 +1185,12 @@ describe("buildSummary", () => {
       const otherLoop = decision("verify", 1);
       stays(
         run(
-          [...fixRound(), ...otherLoop.rows, answer("rerun"), step("build-holistic-gate", "PASS")],
+          [
+            ...fixRound(),
+            ...otherLoop.rows,
+            answer("owner", "rerun"),
+            step("build-holistic-gate", "PASS"),
+          ],
           otherLoop.file,
         ),
       );
@@ -1144,7 +1206,7 @@ describe("buildSummary", () => {
             [
               ...fixRound(),
               ...pause.rows,
-              answer("rerun"),
+              answer("owner", "rerun"),
               step("build-holistic-gate", last.verdict, last.extra),
             ],
             pause.file,
@@ -1160,7 +1222,7 @@ describe("buildSummary", () => {
             step("build-plan-verify-holistic", "PASS", { failures: 0 }),
             step("build-holistic-gate", "FAIL"),
             ...early.rows,
-            answer("rerun"),
+            answer("owner", "rerun"),
             step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
             step("build-holistic-gate", "PASS"),
           ],
@@ -1179,7 +1241,7 @@ describe("buildSummary", () => {
         ...pause.rows,
       ];
       const stillRed = run(
-        [...head(), answer("rerun"), step("build-holistic-gate", "FAIL")],
+        [...head(), answer("owner", "rerun"), step("build-holistic-gate", "FAIL")],
         pause.file,
       );
       expect(stillRed.reasons).toContain("build-plan-gaps-remediate-holistic FAIL");
@@ -1202,7 +1264,12 @@ describe("buildSummary", () => {
       ];
       const own = decision("verify", 1);
       const otherGate = run(
-        [...head(), ...own.rows, answer("rerun"), step("build-group-gate", "PASS", { group: 2 })],
+        [
+          ...head(),
+          ...own.rows,
+          answer("owner", "rerun"),
+          step("build-group-gate", "PASS", { group: 2 }),
+        ],
         own.file,
       );
       expect(otherGate.reasons).toContain("build-plan-gaps-remediate (group 1) FAIL");
@@ -1211,7 +1278,12 @@ describe("buildSummary", () => {
       minute = 0;
       const other = decision("verify", 2);
       const otherPause = run(
-        [...head(), ...other.rows, answer("rerun"), step("build-group-gate", "PASS", { group: 1 })],
+        [
+          ...head(),
+          ...other.rows,
+          answer("owner", "rerun"),
+          step("build-group-gate", "PASS", { group: 1 }),
+        ],
         other.file,
       );
       expect(otherPause.reasons).toContain("build-plan-gaps-remediate (group 1) FAIL");
@@ -2752,7 +2824,7 @@ describe("buildSummary", () => {
     assumed: true,
     ...over,
   });
-  /** What `decisions apply --by=headless --point=...` writes for one settled item. */
+  /** What `decisions apply --by=worker --point=...` writes for one settled item. */
   const buildRow = (q: number, over: Record<string, unknown> = {}) => ({
     type: "decision-answer",
     workflow: "build",
@@ -2760,7 +2832,7 @@ describe("buildSummary", () => {
     file: DEC,
     q,
     answer: "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-11-30)",
-    by: "headless",
+    by: "worker",
     assumed: true,
     runtime: "GITHUB_ACTION",
     point: "build.challenge",
@@ -2805,8 +2877,32 @@ describe("buildSummary", () => {
     expect(section).toContain("Task 3 [src/a.ts:10]");
     expect(section).toContain("taken as A) Accept");
     expect(section).toContain("the caller already caps it");
-    expect(section).toContain("(headless, GITHUB_ACTION)");
+    expect(section).toContain("(worker, headless, GITHUB_ACTION)");
     expect(section).toContain(`(\`${DEC}\`)`);
+  });
+
+  it("a choice line names who decided before how", () => {
+    const section = sectionOf(
+      buildSummary(
+        input({ rows: [buildRow(1, { by: "worker", why: "ask:false", runtime: "LOCAL" })] }),
+      ).markdown,
+    );
+    expect(section).toContain("(worker, ask:false, LOCAL)");
+  });
+
+  it("a manager answer in a managed run reaches the build summary", () => {
+    const row = buildRow(2, {
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — the manager chose a fix (manager, 2026-12-25)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    const section = sectionOf(buildSummary(input({ rows: [row] })).markdown);
+    expect(section).toContain("build.challenge");
+    expect(section).toContain("(manager, managed-run, LOCAL)");
   });
 
   it("marks a build row that needs confirmation", () => {
@@ -3199,6 +3295,31 @@ describe("buildSummary", () => {
       expect(line).toContain("state unknown (");
     });
 
+    it("a manager Accept is listed as assumed, not confirmed by you, at ship", () => {
+      const managerAccept = buildRow(1, {
+        by: "manager",
+        why: "managed-run",
+        runtime: "LOCAL",
+        answer: "Accept (assumed) — the manager accepted it (manager, 2026-12-25)",
+        assumed: true,
+      });
+      const section = sectionOf(
+        buildSummary(
+          shipInput({
+            featureRows: [managerAccept],
+            decisionFiles: [DEC],
+            read: files([counts]),
+          }),
+        ).markdown,
+      );
+      const line = section
+        .split("\n")
+        .filter((l) => l.includes("Task 3 [src/a.ts:10]"))
+        .join("\n");
+      expect(line).toContain("(manager, managed-run");
+      expect(line).not.toContain("Confirmed by you");
+    });
+
     it("ship renders state unknown for a rolled-up build row whose decision file is gone", () => {
       const gone = `${LOG}/build-decision-9-9.md`;
       const s = buildSummary(
@@ -3274,7 +3395,7 @@ describe("buildSummary", () => {
           planReviewed: false,
           rows: [decisionStepRow],
           decisionFiles: [PLAN_DEC],
-          read: planStatusReader({ by: "headless", assumed: true }),
+          read: planStatusReader({ by: "worker", assumed: true }),
         }),
       );
       expect(s.verdict).toBe("CONCERNS");
@@ -3340,7 +3461,7 @@ describe("buildSummary", () => {
           file: PLAN_DEC,
           q: 1,
           answer: "A",
-          by: "headless",
+          by: "worker",
           assumed: true,
         },
         {
@@ -3385,7 +3506,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3480,7 +3601,7 @@ describe("buildSummary", () => {
           file: PLAN_DEC,
           q: 2,
           answer: "A",
-          by: "headless",
+          by: "worker",
           assumed: true,
         },
       ];
@@ -3510,7 +3631,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3586,7 +3707,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3656,7 +3777,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",
@@ -3725,7 +3846,7 @@ describe("buildSummary", () => {
         file: PLAN_DEC,
         q: 1,
         answer: "Accept (assumed)",
-        by: "headless",
+        by: "worker",
         assumed: true,
         runtime: "GITHUB_ACTION",
         point: "build.plan",

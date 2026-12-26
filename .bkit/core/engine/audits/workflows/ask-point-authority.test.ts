@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ASK_POINTS } from "../../shared/settings";
+import { ASK_POINTS, MANAGER_ANSWER_POINTS, OWNER_ONLY_QUESTIONS } from "../../shared/settings";
 import { parseRuleEntries, ruleBullets } from "../../tools/instructions-sources";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
@@ -2506,5 +2506,42 @@ describe("managed-run ask-point authority", () => {
         recovery: expect.any(String),
       });
     }
+  });
+});
+
+/** Every string a list or a name-to-point map holds. */
+const pointsOf = (v: unknown): string[] =>
+  typeof v === "string"
+    ? [v]
+    : Array.isArray(v)
+      ? v.flatMap(pointsOf)
+      : v !== null && typeof v === "object"
+        ? Object.values(v).flatMap(pointsOf)
+        : [];
+
+const askKey = (point: string): string => (point.startsWith("ask:") ? point : `ask:${point}`);
+
+describe("who-may-answer points", () => {
+  it("the engine's who-may-answer points match the authority table groups", () => {
+    const coreMd = readRepo(CORE_WORKFLOWS_DOC);
+    const { rows, diagnostics } = parseAuthorityTable(coreMd, CORE_WORKFLOWS_DOC);
+    expect(diagnostics, JSON.stringify(diagnostics, null, 2)).toEqual([]);
+    const byPoint = new Map(rows.map((r) => [r.point, r]));
+
+    const managerPoints = pointsOf(MANAGER_ANSWER_POINTS);
+    expect(managerPoints.length).toBeGreaterThanOrEqual(4);
+    for (const point of managerPoints) {
+      const key = askKey(point);
+      expect(byPoint.get(key)?.group, `${key} must be a Group 2 row`).toBe("2");
+    }
+
+    const ownerPoints = pointsOf(OWNER_ONLY_QUESTIONS);
+    expect(ownerPoints.length).toBeGreaterThanOrEqual(4);
+    for (const point of ownerPoints) {
+      expect(byPoint.get(point)?.group, `${point} must be a Group 4 row`).toBe("4");
+    }
+    expect(Object.keys(OWNER_ONLY_QUESTIONS).sort()).toEqual(
+      ["CHANGED_TESTS", "CHECK_HARM", "PLAN_REVIEW", "UNPROVEN", "UNSETTLED"].sort(),
+    );
   });
 });

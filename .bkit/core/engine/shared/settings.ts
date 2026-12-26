@@ -98,6 +98,25 @@ export const ASK_POINTS = [
 ] as const;
 export type AskPoint = (typeof ASK_POINTS)[number];
 
+/**
+ * The build pause questions a manager may answer, by `From`, as the `ask:` points they sit under
+ * in the managed-run authority table (Group 2). A bare string holds for every `From`.
+ */
+export const MANAGER_ANSWER_POINTS = {
+  VERIFY_GAPS: { verify: "build.verify", holistic: "build.holistic" },
+  TESTS_LOOP: "build.tests",
+  CHALLENGE: "build.challenge",
+} as const;
+
+/** The build pause questions only the owner may answer, with the authority table row (Group 4) each sits under. */
+export const OWNER_ONLY_QUESTIONS = {
+  PLAN_REVIEW: "ask:build.plan",
+  CHECK_HARM: "workflow:build.check-harm",
+  UNSETTLED: "workflow:build.unsettled",
+  UNPROVEN: "workflow:build.test-exception",
+  CHANGED_TESTS: "workflow:build.test-exception",
+} as const;
+
 /** Points where an orchestrator settles open questions by `Decision order` before close. */
 export const SETTLE_POINTS = ["design.questions", "plan.questions"] as const;
 export type SettlePoint = (typeof SETTLE_POINTS)[number];

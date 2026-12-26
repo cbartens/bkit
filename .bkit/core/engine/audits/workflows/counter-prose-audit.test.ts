@@ -895,7 +895,7 @@ describe("10. unattended loops and used-up limits take their recommendation (Dec
   it("a headless tests-loop Stop reaches the handover", () => {
     const text = pause();
     const take = text.slice(
-      text.indexOf("decisions apply --by=headless"),
+      text.indexOf("decisions apply --by=worker"),
       text.indexOf("4. Ask the owner in this session"),
     );
     expect(take.length, "step 3 takes the recommendations").toBeGreaterThan(0);

@@ -755,7 +755,7 @@ describe("bkit counters grant", () => {
       file: pause,
       q: 1,
       answer: "Stop — recommended; applied without asking (LOCAL)",
-      by: "headless",
+      by: "worker",
       assumed: false,
     };
     // Only the automatic Stop: nobody agreed, so nothing is granted.
@@ -2048,6 +2048,38 @@ describe("bkit counters progress without strategy fields", () => {
       1,
     );
     expect(pNonStr.codeChanged).toBeNull();
+  });
+});
+
+describe("continuedByOwner — loop re-run rows", () => {
+  it("a Try again with why rerun does not count as the owner continuing", () => {
+    const pause = "build-decision-1-1.md";
+    const rows = (answer: Record<string, unknown>) => [
+      started("build", "2026-10-01T00:00:00Z"),
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        file: pause,
+        loop: { title: "Verify", options: ["Try again", "Stop"], recommended: "Stop" },
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: pause,
+        q: 1,
+        answer: "Try again — the gate re-runs",
+        ...answer,
+      },
+    ];
+    expect(
+      continuedByOwner(log(rows({ by: "owner", why: "rerun" })), "build", "build.verify"),
+    ).toBe(false);
+    expect(
+      continuedByOwner(log(rows({ by: "manager", why: "rerun" })), "build", "build.verify"),
+    ).toBe(false);
+    expect(continuedByOwner(log(rows({ by: "owner" })), "build", "build.verify")).toBe(true);
   });
 });
 

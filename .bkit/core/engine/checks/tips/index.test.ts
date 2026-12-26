@@ -374,7 +374,7 @@ describe("tipsText pending plan reviews", () => {
           file,
           q: 1,
           answer: "A",
-          by: "headless",
+          by: "worker",
           assumed: true,
         },
       ]

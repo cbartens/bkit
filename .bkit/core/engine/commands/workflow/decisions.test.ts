@@ -12,15 +12,10 @@ import {
   decisionsCommand,
   EXIT_BAD_DECISION,
   EXIT_HARD_BLOCKERS,
+  EXIT_OWNER_ONLY,
 } from "./decisions";
 import { EXIT_ROW_REFUSED } from "./ledgers";
-import {
-  decisionHeader,
-  decisionItems,
-  openDecision,
-  parseDecisionItems,
-  pauseStatus,
-} from "./open-decision";
+import { decisionHeader, decisionItems, openDecision, parseDecisionItems } from "./open-decision";
 
 vi.mock("node:fs", { spy: true });
 
@@ -186,211 +181,9 @@ function bareCountsRow(logs: string, file: string) {
   );
 }
 
-const readFileOrNull = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, "utf-8") : null);
-
 /** The text of a decision file and its engine file, read as the pause the engine reads. */
 const pauseItems = (out: string) =>
   decisionItems((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf-8") : null), out);
-
-describe("bkit decisions apply --by=rerun", () => {
-  const rerun = (root: string, out: string) =>
-    run(["decisions", "apply", "--by=rerun", `--file=${out}`], root);
-
-  it("records the re-run under Q1 and closes the file", async () => {
-    const { root, logs } = checkout();
-    const status = path.join(logs, "status.jsonl");
-    const verify = (at: string) => ({
-      type: "step-done",
-      workflow: "build",
-      step: "build-plan-verify",
-      status: "DONE",
-      at,
-      group: 1,
-      failures: 4,
-    });
-    fs.writeFileSync(
-      status,
-      [
-        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
-        verify("2026-10-01T00:10:00Z"),
-        verify("2026-10-01T00:20:00Z"),
-      ]
-        .map((x) => JSON.stringify(x))
-        .join("\n") + "\n",
-    );
-    const out = orchestratorPause(logs, [], 2, false);
-    fs.writeFileSync(
-      path.join(root, "base.json"),
-      JSON.stringify({
-        verdict: "none",
-        reason: null,
-        base: "abc",
-        source: "local",
-        failing: 4,
-        baseRed: 0,
-        adopt: false,
-      }),
-    );
-    const counted = await run(
-      [
-        "decisions",
-        "counts",
-        `--decision=${out}`,
-        "--loop=verify",
-        `--file=${status}`,
-        "--group=1",
-        "--attempt=2",
-        "--max=2",
-        `--base-check=${path.join(root, "base.json")}`,
-      ],
-      root,
-    );
-    expect(counted.code).toBe(0);
-    expect(statusRows(out).find((x) => x.type === "decision-counts")).toMatchObject({
-      gate: "FAIL",
-    });
-    const r = await rerun(root, out);
-    expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ status: "DECIDED" });
-    const rows = statusRows(out);
-    expect(JSON.stringify(rows)).not.toMatch(/Status:/);
-    const answer = rows.find((x) => x.type === "decision-answer");
-    expect(answer).toMatchObject({ q: 1, by: "rerun" });
-    expect(String(answer?.answer)).toMatch(
-      /^Try again — the owner resumed the run, so the gate runs again first \(\d{4}-\d{2}-\d{2}\)$/,
-    );
-    expect(rows.indexOf(answer!)).toBeGreaterThan(
-      rows.findIndex((x) => x.type === "decision-counts"),
-    );
-  });
-
-  it("records the re-run as a Q1 row and the pause reads DECIDED", async () => {
-    const { root, logs } = checkout();
-    const out = orchestratorPause(logs, [], 2, false);
-    countsRow(logs, out, {
-      title: "Verify",
-      question: "another fix round?",
-      options: ["Try again", "Stop"],
-      recommended: "Try again",
-      reason: "the last round made progress",
-    });
-    const before = fs.readFileSync(out, "utf-8");
-    const r = await rerun(root, out);
-    expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ status: "DECIDED" });
-    expect(fs.readFileSync(out, "utf-8")).toBe(before);
-    expect(fs.existsSync(engineOf(out))).toBe(false);
-    const answer = statusRows(out).find((x) => x.type === "decision-answer");
-    expect(answer).toMatchObject({ q: 1, by: "rerun" });
-    expect(String(answer?.answer)).toMatch(/^Try again — /);
-    const q1 = pauseItems(out).find((i) => i.n === 1)!;
-    expect(q1.options).toContain(String(q1.decision).split(" — ")[0]);
-    expect(pauseStatus(readFileOrNull, out)).toBe("DECIDED");
-  });
-
-  it("refuses a file without Gate: FAIL or not OPEN", async () => {
-    const { root, logs } = checkout();
-    const plain = await compose(root, logs, [ITEMS[1]]);
-    const before = fs.readFileSync(plain.out, "utf-8");
-    const noGate = await rerun(root, plain.out);
-    expect(noGate.code).toBe(2);
-    expect(noGate.err).toContain("Gate: FAIL");
-    expect(noGate.err).not.toContain("--by must be headless or owner");
-    expect(fs.readFileSync(plain.out, "utf-8")).toBe(before);
-
-    const gated = await compose(root, logs, [ITEMS[1]], "--header=Gate=FAIL");
-    const closed = fs.readFileSync(gated.out, "utf-8").replace("Status: OPEN", "Status: DECIDED");
-    fs.writeFileSync(gated.out, closed);
-    const notOpen = await rerun(root, gated.out);
-    expect(notOpen.code).toBe(2);
-    expect(notOpen.err).toContain("DECIDED");
-    expect(notOpen.err).not.toContain("--by must be headless or owner");
-    expect(fs.readFileSync(gated.out, "utf-8")).toBe(closed);
-  });
-
-  it("refuses a Gate: FAIL file whose Q1 is an item, not the loop question", async () => {
-    const { root, logs } = checkout();
-    const { out } = await compose(root, logs, [BLOCKER], "--header=Gate=FAIL");
-    const before = fs.readFileSync(out, "utf-8");
-    const r = await rerun(root, out);
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("Q1");
-    expect(fs.readFileSync(out, "utf-8")).toBe(before);
-    expect(fs.readFileSync(out, "utf-8")).toMatch(/^Status: OPEN$/m);
-    expect(statusRows(out).some((x) => x.by === "rerun")).toBe(false);
-  });
-
-  it("refuses a loop file with an undecided item question", async () => {
-    const { root, logs } = checkout();
-    const status = path.join(logs, "status.jsonl");
-    const verify = (at: string) => ({
-      type: "step-done",
-      workflow: "build",
-      step: "build-plan-verify",
-      status: "DONE",
-      at,
-      group: 1,
-      failures: 4,
-    });
-    fs.writeFileSync(
-      status,
-      [
-        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
-        verify("2026-10-01T00:10:00Z"),
-        verify("2026-10-01T00:20:00Z"),
-      ]
-        .map((x) => JSON.stringify(x))
-        .join("\n") + "\n",
-    );
-    const out = orchestratorPause(logs, ["Task 5 [src/c.ts:1]"], 2, false);
-    fs.writeFileSync(
-      path.join(root, "base.json"),
-      JSON.stringify({
-        verdict: "none",
-        reason: null,
-        base: "abc",
-        source: "local",
-        failing: 4,
-        baseRed: 0,
-        adopt: false,
-      }),
-    );
-    await run(
-      [
-        "decisions",
-        "counts",
-        `--decision=${out}`,
-        "--loop=verify",
-        `--file=${status}`,
-        "--group=1",
-        "--attempt=2",
-        "--max=2",
-        `--base-check=${path.join(root, "base.json")}`,
-      ],
-      root,
-    );
-    const before = fs.readFileSync(out, "utf-8");
-    const r = await rerun(root, out);
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("Q2");
-    expect(fs.readFileSync(out, "utf-8")).toBe(before);
-    expect(statusRows(out).some((x) => x.type === "decision-counts")).toBe(true);
-    expect(statusRows(out).some((x) => x.by === "rerun")).toBe(false);
-  });
-
-  it("refuses a file whose only Gate: FAIL line is in an item body", async () => {
-    const { root, logs } = checkout();
-    const smuggled = { ...ITEMS[1], question: "Fix it?\nGate: FAIL" };
-    const { out } = await compose(root, logs, [smuggled]);
-    const before = fs.readFileSync(out, "utf-8");
-    const r = await rerun(root, out);
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("Gate: FAIL");
-    expect(r.err).not.toContain("--by must be headless or owner");
-    expect(fs.readFileSync(out, "utf-8")).toBe(before);
-    expect(fs.readFileSync(out, "utf-8")).toMatch(/^Status: OPEN$/m);
-  });
-});
 
 describe("bkit decisions skip", () => {
   /** A settled verify pause: the loop question and two gap items, each answer as given. */
@@ -522,7 +315,7 @@ describe("bkit decisions skip", () => {
         })}\n`,
       );
     answer("Accept (assumed) — the caller caps it (no owner, LOCAL, 2026-11-17)", {
-      by: "headless",
+      by: "worker",
       assumed: true,
     });
     const settled = await run(["decisions", "skip", `--file=${file}`], root);
@@ -546,7 +339,7 @@ describe("bkit decisions skip", () => {
   });
 });
 
-describe("bkit decisions apply --by=headless", () => {
+describe("bkit decisions apply --by=worker", () => {
   it("an answered legacy CHANGED_TESTS pause resumes at summary without another changed-test question", async () => {
     const { root, logs } = checkout();
     const { out } = await composeCounted(root, logs, [ITEMS[0]!]);
@@ -559,7 +352,7 @@ describe("bkit decisions apply --by=headless", () => {
     );
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const applied = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(applied.code, applied.err).toBe(0);
@@ -572,7 +365,7 @@ describe("bkit decisions apply --by=headless", () => {
     });
     expect(pauseItems(out)[0]).toMatchObject({
       decision: expect.stringMatching(/^Accept \(assumed\)/),
-      by: "headless",
+      by: "worker",
     });
     expect(fs.readFileSync(out, "utf-8")).toBe(before);
     expect(statusRows(out).filter((row) => row.type === "decision-answer")).toHaveLength(1);
@@ -586,7 +379,7 @@ describe("bkit decisions apply --by=headless", () => {
     const { out } = await composeCounted(root, logs, ITEMS);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(0);
@@ -612,7 +405,7 @@ describe("bkit decisions apply --by=headless", () => {
     const { out } = await composeCounted(root, logs, [ITEMS[0], BLOCKER]);
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
@@ -636,7 +429,7 @@ describe("bkit decisions apply --by=headless", () => {
     expect(checked.code).toBe(0);
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
@@ -644,7 +437,7 @@ describe("bkit decisions apply --by=headless", () => {
     expect(statusRows(out).some((x) => x.q === 2)).toBe(false);
   });
 
-  it("apply --by=headless leaves a Recommended: none item for the owner", async () => {
+  it("apply --by=worker leaves a Recommended: none item for the owner", async () => {
     const { root, logs } = checkout();
     const out = path.join(logs, "build-decision-1-1.md");
     fs.writeFileSync(
@@ -663,7 +456,7 @@ describe("bkit decisions apply --by=headless", () => {
     bareCountsRow(logs, out);
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
@@ -687,12 +480,98 @@ describe("bkit decisions apply --by=headless", () => {
     const { out } = await composeCounted(wt, logs, [ITEMS[0]]);
     delete process.env.BKIT_RUNTIME;
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       wt,
     );
     expect(r.code).toBe(0);
     expect(JSON.stringify(statusRows(out))).toContain("(ask:false, CLOUD_CURSOR, ");
   });
+});
+
+describe("bkit decisions apply --by=worker", () => {
+  const apply = (root: string, out: string, by = "worker") =>
+    run(["decisions", "apply", `--by=${by}`, `--file=${out}`, "--point=build.verify"], root);
+
+  it("apply --by=worker records by worker with why ask:false at an ask:false point", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, [ITEMS[0]!]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await apply(root, out);
+    expect(r.code, r.err).toBe(0);
+    const answers = statusRows(out).filter((x) => x.type === "decision-answer");
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ q: 1, by: "worker", why: "ask:false", runtime: "LOCAL" });
+  });
+
+  it("apply --by=worker records why headless in a headless run", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, [ITEMS[0]!]);
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const r = await apply(root, out);
+    expect(r.code, r.err).toBe(0);
+    const answers = statusRows(out).filter((x) => x.type === "decision-answer");
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({
+      by: "worker",
+      why: "headless",
+      runtime: "GITHUB_ACTION",
+    });
+  });
+
+  it("apply --by=worker refuses an ask:true point in an attended run", async () => {
+    const { root, logs } = checkout();
+    fs.writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "x", bkit: { workflows: { build: { verify: { ask: true } } } } }),
+    );
+    const { out } = await composeCounted(root, logs, [ITEMS[0]!]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await apply(root, out);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("build.verify");
+    expect(r.err).toContain("asks the owner");
+    expect(statusRows(out).filter((x) => x.type === "decision-answer")).toEqual([]);
+  });
+
+  it("apply --by=worker refuses a plan review passed with another build point when build.plan asks the owner", async () => {
+    const { root, logs } = checkout();
+    const out = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      out,
+      [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        "",
+        "**Q1 — Plan review:** the plan is ready to build. Accept it?",
+        "A) Accept — the plan is built",
+        "B) Stop — the run ends here",
+        "Recommended: A) Accept — step 5: the plan is ready to build",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    bareCountsRow(logs, out);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await apply(root, out);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("build.plan");
+    expect(r.err).toContain("asks the owner");
+    expect(statusRows(out).filter((x) => x.type === "decision-answer")).toEqual([]);
+  });
+
+  it.each(["headless", "rerun"])(
+    "apply refuses a retired --by value and names owner, manager and worker",
+    async (by) => {
+      const { root, logs } = checkout();
+      const { out } = await composeCounted(root, logs, [ITEMS[0]!]);
+      process.env.BKIT_RUNTIME = "LOCAL";
+      const r = await apply(root, out, by);
+      expect(r.code).toBe(2);
+      expect(r.err).toContain("--by must be owner, manager or worker");
+      expect(statusRows(out).filter((x) => x.type === "decision-answer")).toEqual([]);
+    },
+  );
 });
 
 describe("parseDecisionItems", () => {
@@ -933,7 +812,7 @@ describe("applyRecommendations", () => {
     expect(r.rows[0]).toMatchObject({
       type: "decision-answer",
       q: 1,
-      by: "headless",
+      by: "worker",
       assumed: true,
       runtime: "LOCAL",
     });
@@ -987,10 +866,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
       { ...ITEMS[0], title: "Task 6 [src/d.ts:4]" },
     ]);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
-    await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
-      root,
-    );
+    await run(["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"], root);
     return { root, out };
   }
   const pending = (root: string, ...extra: string[]) =>
@@ -2442,7 +2318,7 @@ describe("bkit decisions counts", () => {
   });
 });
 
-describe("bkit decisions apply --by=headless", () => {
+describe("bkit decisions apply --by=worker", () => {
   it("appends an assumed Accept row per question and leaves the decision file unchanged", async () => {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]", "Task 4 [src/b.ts:2]"], 1);
@@ -2450,7 +2326,7 @@ describe("bkit decisions apply --by=headless", () => {
     const before = fs.readFileSync(out, "utf-8");
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(0);
@@ -2460,7 +2336,7 @@ describe("bkit decisions apply --by=headless", () => {
     const answers = rows.filter((x) => x.type === "decision-answer");
     expect(answers.map((x) => x.q)).toEqual([1, 2]);
     for (const a of answers) {
-      expect(a).toMatchObject({ by: "headless", assumed: true });
+      expect(a).toMatchObject({ by: "worker", assumed: true });
       expect(String(a.answer)).toMatch(
         /Accept \(assumed\) — the caller already caps it \(headless, GITHUB_ACTION, /,
       );
@@ -2498,7 +2374,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
         q: 1,
         answer:
           "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-10-28)",
-        by: "headless",
+        by: "worker",
         assumed: true,
       })}\n`,
     );
@@ -2547,10 +2423,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1);
     seedStatus(logs);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
-    await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
-      root,
-    );
+    await run(["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"], root);
     return { root, logs, out };
   };
   const owner = (root: string, out: string, ...extra: string[]) =>
@@ -2610,18 +2483,18 @@ describe("bkit decisions apply --by=owner and pending", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
           root,
         )
       ).code,
     ).toBe(0);
     const headless = answerRows(out).find((x) => x.q === 2)!;
-    expect(headless).toMatchObject({ by: "headless" });
+    expect(headless).toMatchObject({ by: "worker" });
     const r = await lone(root, out, "--fix-task=Q2=31");
     expect(r.code).toBe(0);
     const last = answerRows(out).at(-1)!;
-    expect(last).toMatchObject({ q: 2, by: "headless", fixTask: 31, answer: headless.answer });
-    expect(pauseItems(out).find((i) => i.n === 2)).toMatchObject({ by: "headless", fixTask: 31 });
+    expect(last).toMatchObject({ q: 2, by: "worker", fixTask: 31, answer: headless.answer });
+    expect(pauseItems(out).find((i) => i.n === 2)).toMatchObject({ by: "worker", fixTask: 31 });
     const before = answerRows(out).length;
     const refused = await lone(root, out, "--fix-task=Q1=32");
     expect(refused.code).toBe(2);
@@ -2636,7 +2509,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
           root,
         )
       ).code,
@@ -2658,7 +2531,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
           root,
         )
       ).code,
@@ -2666,7 +2539,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
     const r = await lone(root, out, "--fix-task=Q2=31");
     expect(r.code, r.err).toBe(0);
     expect(r.err).not.toContain("missing required flag --by");
-    expect(answerRows(out).at(-1)).toMatchObject({ q: 2, by: "headless", fixTask: 31 });
+    expect(answerRows(out).at(-1)).toMatchObject({ q: 2, by: "worker", fixTask: 31 });
   });
 
   it("a lone --fix-task with --by is refused, naming the lone form", async () => {
@@ -2676,7 +2549,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
           root,
         )
       ).code,
@@ -2709,12 +2582,12 @@ describe("bkit decisions apply --by=owner and pending", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
           root,
         )
       ).code,
     ).toBe(0);
-    expect(answerRows(out).find((x) => x.q === 2)).toMatchObject({ by: "headless" });
+    expect(answerRows(out).find((x) => x.q === 2)).toMatchObject({ by: "worker" });
     const before = answerRows(out).length;
     const r = await lone(root, out, "--answer=Q2=B", "--fix-task=Q2=31");
     const text = `${r.err}${JSON.stringify(r.json)}`;
@@ -2798,7 +2671,7 @@ describe("bkit decisions apply --by=owner and pending", () => {
   });
 });
 
-describe("bkit decisions apply --by=headless", () => {
+describe("bkit decisions apply --by=worker", () => {
   it("exits non-zero on a decision file with no readable question", async () => {
     const { root, logs } = checkout();
     const out = path.join(logs, "build-decision-1-1.md");
@@ -2806,7 +2679,7 @@ describe("bkit decisions apply --by=headless", () => {
     bareCountsRow(logs, out);
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(6);
@@ -2816,7 +2689,7 @@ describe("bkit decisions apply --by=headless", () => {
   });
 });
 
-describe("bkit decisions apply --by=headless", () => {
+describe("bkit decisions apply --by=worker", () => {
   it("exits 6 on a loop pause whose own questions decisions check refuses", async () => {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, ["Gap 1"], 2, false);
@@ -2830,7 +2703,7 @@ describe("bkit decisions apply --by=headless", () => {
     });
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(6);
@@ -2847,6 +2720,7 @@ describe("bkit decisions apply --by=headless", () => {
       3,
       EXIT_HARD_BLOCKERS,
       EXIT_BAD_DECISION,
+      EXIT_OWNER_ONLY,
       EXIT_ROW_REFUSED,
     ]);
     expect(apply.exitCodes?.[EXIT_BAD_DECISION]).toContain("decisions check");
@@ -2875,7 +2749,7 @@ describe("bkit decisions answers", () => {
         1,
         "Accept (assumed) \u2014 the caller caps it (headless, LOCAL, 2026-11-17)",
         {
-          by: "headless",
+          by: "worker",
           assumed: true,
         },
       ),
@@ -2885,7 +2759,7 @@ describe("bkit decisions answers", () => {
         2,
         "Accept (assumed) \u2014 the caller caps it (headless, LOCAL, 2026-11-17)",
         {
-          by: "headless",
+          by: "worker",
           assumed: true,
         },
       ),
@@ -2901,7 +2775,7 @@ describe("bkit decisions answers", () => {
     expect(r.json.items[0]).toMatchObject({
       q: 1,
       title: "Task 3 [src/a.ts:10]",
-      by: "headless",
+      by: "worker",
       assumed: true,
     });
     expect(r.json.items[1]).toMatchObject({
@@ -3020,7 +2894,7 @@ describe("a pause file and its decision-counts row", () => {
       expect(read.json.items[0]).toMatchObject({ q: 1, answer: null, by: null });
       process.env.BKIT_RUNTIME = "LOCAL";
       const applied = await run(
-        ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+        ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
         root,
       );
       expect(applied.code).toBe(EXIT_BAD_DECISION);
@@ -3040,7 +2914,7 @@ describe("a pause file and its decision-counts row", () => {
     ["CHANGED_TESTS", "tests"],
     ["UNPROVEN", "summary"],
   ])(
-    "a %s pause in a run the engine marked: check exits 6 until counts runs, and headless never answers its hard blocker",
+    "a %s pause in a run the engine marked: check exits 6 until counts runs, and a worker never answers its hard blocker",
     async (question, from) => {
       const { root, logs } = checkout();
       markedRun(logs);
@@ -3050,14 +2924,14 @@ describe("a pause file and its decision-counts row", () => {
       expect(String(before.json.problem)).toContain("decision-counts");
       process.env.BKIT_RUNTIME = "LOCAL";
       const early = await run(
-        ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+        ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
         root,
       );
       expect(early.code).toBe(EXIT_BAD_DECISION);
       expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
       expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
       const applied = await run(
-        ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+        ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
         root,
       );
       expect(applied.code).toBe(EXIT_HARD_BLOCKERS);
@@ -3121,7 +2995,7 @@ describe("a pause file and its decision-counts row", () => {
     expect(String(checked.json.problem)).toContain('"Ask the owner"');
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(EXIT_BAD_DECISION);
@@ -3129,14 +3003,14 @@ describe("a pause file and its decision-counts row", () => {
     return answers(file);
   }
 
-  it("headless apply writes no row for a recommendation decisions check refuses, with no loop", async () => {
+  it("worker apply writes no row for a recommendation decisions check refuses, with no loop", async () => {
     const { root, logs } = checkout();
     const file = blockerPause(logs, "VERIFY_GAPS", "verify", 1);
     expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
     expect(await applyRefusedRecommendation(root, file)).toEqual([]);
   });
 
-  it("headless apply writes no row for a recommendation decisions check refuses, on a loop pause", async () => {
+  it("worker apply writes no row for a recommendation decisions check refuses, on a loop pause", async () => {
     const { root, logs } = checkout();
     const file = blockerPause(logs, "VERIFY_GAPS", "verify", 2);
     countsRow(logs, file, {
@@ -3149,7 +3023,7 @@ describe("a pause file and its decision-counts row", () => {
     expect(await applyRefusedRecommendation(root, file)).toEqual([]);
   });
 
-  it("headless apply writes no row when the loop question was built for a different question count", async () => {
+  it("worker apply writes no row when the loop question was built for a different question count", async () => {
     const { root, logs } = checkout();
     const file = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2, false);
     countsRow(logs, file, {
@@ -3163,7 +3037,7 @@ describe("a pause file and its decision-counts row", () => {
     expect(checked.code).toBe(EXIT_BAD_DECISION);
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(EXIT_BAD_DECISION);
@@ -3191,7 +3065,7 @@ describe("a pause file and its decision-counts row", () => {
     });
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(0);
@@ -3216,7 +3090,6 @@ describe("a pause file and its decision-counts row", () => {
       "--by=owner --reject",
       (root: string) => ["--by=owner", "--reject", "--q=1", `--reason-file=${reasonFile(root)}`],
     ],
-    ["--by=rerun", (_root: string) => ["--by=rerun"]],
   ])(
     "apply %s on a file decisions check refuses writes no row and exits 6",
     async (_form, flags) => {
@@ -3276,19 +3149,6 @@ describe("a pause file and its decision-counts row", () => {
     },
   );
 
-  it("apply --by=rerun on a red-gate file whose loop question was built for a different question count writes no row and exits 6", async () => {
-    const { root, logs } = checkout();
-    markedRun(logs);
-    const file = orchestratorPause(logs, [], 2, false);
-    countsRow(logs, file, loopFor(true));
-    const checked = await run(["decisions", "check", `--file=${file}`], root);
-    expect(checked.code).toBe(EXIT_BAD_DECISION);
-    const r = await run(["decisions", "apply", "--by=rerun", `--file=${file}`], root);
-    expect(r.code).toBe(EXIT_BAD_DECISION);
-    expect(r.json.problem).toBe(checked.json.problem);
-    expect(answers(file)).toEqual([]);
-  });
-
   it("apply --by=owner on a counted file an answer line was added to after the check writes no row and exits 6", async () => {
     const { root, logs } = checkout();
     markedRun(logs);
@@ -3307,24 +3167,6 @@ describe("a pause file and its decision-counts row", () => {
     );
     expect(r.code).toBe(EXIT_BAD_DECISION);
     expect(String(r.json.problem)).toContain('"Decision:"');
-    expect(answers(file)).toEqual([]);
-  });
-
-  it("apply --by=rerun on a red-gate file a header line was added to after the check writes no row and exits 6", async () => {
-    const { root, logs } = checkout();
-    markedRun(logs);
-    const file = orchestratorPause(logs, [], 2, false);
-    countsRow(logs, file, loopFor(false));
-    expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
-    fs.writeFileSync(
-      file,
-      fs
-        .readFileSync(file, "utf-8")
-        .replace("From: verify\n", "From: verify\nSource changed: false\n"),
-    );
-    const r = await run(["decisions", "apply", "--by=rerun", `--file=${file}`], root);
-    expect(r.code).toBe(EXIT_BAD_DECISION);
-    expect(String(r.json.problem)).toContain('"Source changed:"');
     expect(answers(file)).toEqual([]);
   });
 
@@ -4320,6 +4162,19 @@ describe("bkit decisions record --from-grill", () => {
     expect(String(rows[0]!.artifact)).toContain("design-grill-1.md");
   });
 
+  it("record writes by worker on every row", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, ["- Q2 Retention: 30 days", "- Q3 Format: CSV"]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(answerRows(status).map((x) => x.by)).toEqual(["worker", "worker"]);
+  });
+
   it("writes nothing and exits 0 for None.", async () => {
     const { root, logs } = checkout();
     const status = seedStatus(logs);
@@ -4429,13 +4284,13 @@ describe("bkit decisions record --from-grill", () => {
   });
 });
 
-describe("bkit decisions apply --by=headless", () => {
+describe("bkit decisions apply --by=worker", () => {
   it("writes one auto-decision row per item it settles", async () => {
     const { root, logs } = checkout();
     const { out } = await composeCounted(root, logs, ITEMS);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code, r.err).toBe(0);
@@ -4459,7 +4314,7 @@ describe("bkit decisions apply --by=headless", () => {
     });
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code, r.err).toBe(0);
@@ -4474,7 +4329,7 @@ describe("bkit decisions apply --by=headless", () => {
     const { out } = await composeCounted(root, logs, [ITEMS[0]!, BLOCKER]);
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
@@ -4489,7 +4344,7 @@ describe("bkit decisions apply --by=headless", () => {
     const status = path.join(logs, "status.jsonl");
     const statusBefore = fs.readFileSync(status, "utf-8");
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(["decisions", "apply", "--by=worker", `--file=${out}`], root);
     expect(r.code).toBe(2);
     expect(`${JSON.stringify(r.json)}${r.err}`).toContain("--point");
     expect(fs.readFileSync(status, "utf-8")).toBe(statusBefore);
@@ -4502,7 +4357,7 @@ describe("bkit decisions apply --by=headless", () => {
     const statusBefore = fs.readFileSync(status, "utf-8");
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=debug.fix"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=debug.fix"],
       root,
     );
     expect(r.code).toBe(2);
@@ -4519,7 +4374,7 @@ describe("bkit decisions apply --by=headless", () => {
     const before = fs.readFileSync(out, "utf-8");
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(3);
@@ -4586,7 +4441,7 @@ describe("decision provenance on new pauses", () => {
     const { out: headerOut } = await compose(header.root, header.logs, ITEMS);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const headerApplied = await run(
-      ["decisions", "apply", "--by=headless", `--file=${headerOut}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${headerOut}`, "--point=build.verify"],
       header.root,
     );
     expect(headerApplied.code, headerApplied.err).toBe(0);
@@ -4601,7 +4456,7 @@ describe("decision provenance on new pauses", () => {
     expect(countsRowsOf(rowsOut)).toHaveLength(1);
     expect((await run(["decisions", "check", `--file=${rowsOut}`], rows.root)).code).toBe(0);
     const rowsApplied = await run(
-      ["decisions", "apply", "--by=headless", `--file=${rowsOut}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${rowsOut}`, "--point=build.verify"],
       rows.root,
     );
     expect(rowsApplied.code, rowsApplied.err).toBe(0);
@@ -4623,7 +4478,7 @@ describe("decision provenance on new pauses", () => {
     expect((await register(root, file)).code).toBe(0);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const applied = await run(
-      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
       root,
     );
     expect(applied.code, applied.err).toBe(0);
@@ -4718,7 +4573,7 @@ describe("decision provenance on new pauses", () => {
     expect((await register(root, file)).code).toBe(0);
     process.env.BKIT_RUNTIME = "LOCAL";
     const r = await run(
-      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
       root,
     );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
@@ -4795,12 +4650,12 @@ describe("a pause whose loop took an automatic Stop", () => {
     fs.writeFileSync(status, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const applied = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(applied.code, applied.err).toBe(0);
     const automatic = statusRows(out).find((r) => r.type === "decision-answer");
-    expect(automatic).toMatchObject({ q: 1, by: "headless" });
+    expect(automatic).toMatchObject({ q: 1, by: "worker" });
     expect(String(automatic?.answer)).toMatch(/^Stop — recommended; applied without asking/);
     return { root, logs, out };
   }
@@ -4822,7 +4677,7 @@ describe("a pause whose loop took an automatic Stop", () => {
     expect(answers.code).toBe(0);
     expect(answers.json.status).not.toBe("OPEN");
     expect(String(answers.json.items[0].answer)).toMatch(/^Stop/);
-    expect(answers.json.items[0]).toMatchObject({ q: 1, by: "headless" });
+    expect(answers.json.items[0]).toMatchObject({ q: 1, by: "worker" });
     expect(openDecision(logs, root, "build", 1)).toMatchObject({ status: "DECIDED" });
   });
 
@@ -4839,16 +4694,16 @@ describe("a pause whose loop took an automatic Stop", () => {
     expect(String(answers.items[0].answer)).toMatch(/^Try again/);
     const rows = statusRows(out).filter((r) => r.type === "decision-answer");
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ q: 1, by: "headless" });
+    expect(rows[0]).toMatchObject({ q: 1, by: "worker" });
     expect(String(rows[0]!.answer)).toMatch(/^Stop — recommended; applied without asking/);
     expect(rows[1]).toMatchObject({ q: 1, by: "owner" });
   });
 
-  it("a live-session apply --by=headless on a pause whose loop already took an automatic Stop asks instead of stopping again", async () => {
+  it("a live-session apply --by=worker on a pause whose loop already took an automatic Stop asks instead of stopping again", async () => {
     const { root, out } = await stoppedPause();
     process.env.BKIT_RUNTIME = "LOCAL";
     const again = await run(
-      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      ["decisions", "apply", "--by=worker", `--file=${out}`, "--point=build.verify"],
       root,
     );
     expect(again.code, again.err).toBe(4);
@@ -5181,6 +5036,341 @@ describe("bkit decisions route", () => {
     ["Task 1 gap", "Accept — minor"],
     ["Task 3 gap", "Accept (assumed) — headless"],
   ];
+
+  /** An OPEN gate-only holistic pause with no takeover group: `route --rerun` answers it Try again. */
+  const redGatePause = () =>
+    pauseText({
+      from: "holistic",
+      headers: ["Status: OPEN", "Gate: FAIL"],
+      loop: "B",
+      items: [],
+    })
+      .replace("Status: DECIDED\n", "Status: OPEN\n")
+      .replace("Status: OPEN\nGate", "Gate")
+      .replace(/Decision: B\n/, "");
+  const rawAnswers = (status: string) =>
+    fs
+      .readFileSync(status, "utf-8")
+      .split("\n")
+      .filter((l) => l.includes('"type":"decision-answer"'));
+
+  it("route --rerun records Try again by owner with why rerun", async () => {
+    const f = fixture({ pause: redGatePause() });
+    const r = await f.route("--rerun");
+    expect(r.code, r.err).toBe(0);
+    const lines = rawAnswers(f.status);
+    expect(lines).toHaveLength(1);
+    const row = JSON.parse(String(lines[0])) as Record<string, unknown>;
+    expect(row["by"]).toBe("owner");
+    expect(row["why"]).toBe("rerun");
+  });
+
+  it("route --rerun in a bound managed run records Try again by manager with why rerun", async () => {
+    const f = fixture({ pause: redGatePause() });
+    const run1 = path.join(f.root, ".git", "bkit-outbox", "manage", "1");
+    fs.mkdirSync(run1, { recursive: true });
+    fs.writeFileSync(path.join(run1, "active"), "7-x\n");
+    const r = await f.route("--rerun");
+    expect(r.code, r.err).toBe(0);
+    const lines = rawAnswers(f.status);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"by":"manager"');
+    expect(lines[0]).toContain('"why":"rerun"');
+    expect(lines[0]).not.toContain('"by":"owner"');
+  });
+
+  /** `bkit tests base` output for a gate red on the branch only, outside the checkout. */
+  const redBase = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-base-"));
+    dirs.push(dir);
+    const f = path.join(dir, "base-check.json");
+    fs.writeFileSync(
+      f,
+      JSON.stringify({
+        verdict: "none",
+        reason: null,
+        base: "abc1234",
+        source: "local",
+        failing: 3,
+        baseRed: 0,
+        branch: 3,
+        undetermined: 0,
+        cases: [],
+        adopt: false,
+      }),
+    );
+    return f;
+  };
+  /** One gap item numbered `n`, its body lines after the question line from `body`. */
+  const gapItem = (n: number, body: string[] = []) => [
+    `**Q${n} — Task 3 gap:** MEDIUM: the retry has no cap. Accept it?`,
+    ...body,
+    "A) Accept — the item is recorded as accepted",
+    "B) Fix now — a fix task is added to the plan",
+    "Recommended: A) Accept — step 3: the caller already caps it",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+  ];
+  /**
+   * A holistic pause in this engine's layout, counted by `decisions counts`: with `loop` the
+   * holistic loop question is Q1, with `red` the gate is recorded red, and `items` gap items follow.
+   */
+  async function countedPause(o: { loop: boolean; red: boolean; items?: number }) {
+    const first = o.loop ? 2 : 1;
+    const text = [
+      "From: holistic",
+      "",
+      ...Array.from({ length: o.items ?? 0 }, (_, i) => gapItem(first + i)).flat(),
+    ].join("\n");
+    const f = fixture({ pause: text });
+    const counted = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${f.file}`,
+        ...(o.loop ? ["--loop=holistic", `--file=${f.status}`, "--attempt=2", "--max=2"] : []),
+        ...(o.red ? [`--base-check=${redBase()}`] : []),
+      ],
+      f.root,
+    );
+    expect(counted.code, counted.err).toBe(0);
+    return f;
+  }
+  const decisionText = (file: string) => fs.readFileSync(file);
+
+  it("route --rerun answers a counted gate-only red pause Q1 Try again after its counts row and leaves the pause DECIDED", async () => {
+    const f = await countedPause({ loop: true, red: true });
+    const check = await run(["decisions", "check", `--file=${f.file}`], f.root);
+    expect(check.json).toMatchObject({ problem: null, gateRerun: true, rerunFrom: "holistic" });
+    const before = decisionText(f.file);
+    const r = await f.route("--rerun");
+    expect(r.code, r.err).toBe(0);
+    const rows = statusRows(f.file);
+    const answers = rows.filter((x) => x.type === "decision-answer");
+    expect(answers).toHaveLength(1);
+    expect(answers[0]!.q).toBe(1);
+    expect(String(answers[0]!.answer)).toMatch(
+      /^Try again — the owner resumed the run, so the gate runs again first \(\d{4}-\d{2}-\d{2}\)$/,
+    );
+    const at = rows.indexOf(answers[0]!);
+    expect(at).toBe(rows.length - 1);
+    expect(rows.slice(0, at).map((x) => x.type)).toContain("decision-counts");
+    expect(decisionText(f.file)).toEqual(before);
+    const answered = await run(["decisions", "answers", `--file=${f.file}`], f.root);
+    expect(answered.code, answered.err).toBe(0);
+    expect(answered.json.status).toBe("DECIDED");
+  });
+
+  /** `route --rerun` on `f`, with the decision file and the answer row count read before and after. */
+  async function rerunOf(f: ReturnType<typeof fixture>) {
+    const before = { text: decisionText(f.file), answers: rawAnswers(f.status).length };
+    const r = await f.route("--rerun");
+    const after = { text: decisionText(f.file), answers: rawAnswers(f.status).length };
+    return { r, before, after };
+  }
+
+  it("route --rerun refuses with exit 2 a counted pause with no Gate: FAIL", async () => {
+    const { r, before, after } = await rerunOf(await countedPause({ loop: true, red: false }));
+    expect(r.code, r.err).toBe(2);
+    expect(after).toEqual(before);
+  });
+
+  it("route --rerun refuses with exit 2 a counted red pause that is no longer OPEN", async () => {
+    const f = await countedPause({ loop: true, red: true });
+    const stop = await run(
+      ["decisions", "apply", "--by=owner", `--file=${f.file}`, "--answer=Q1=B"],
+      f.root,
+    );
+    expect(stop.code, stop.err).toBe(0);
+    const answered = await run(["decisions", "answers", `--file=${f.file}`], f.root);
+    expect(answered.json.status).not.toBe("OPEN");
+    const { r, before, after } = await rerunOf(f);
+    expect(r.code, r.err).toBe(2);
+    expect(after).toEqual(before);
+  });
+
+  it("route --rerun refuses with exit 2 a counted red pause whose Q1 is an item, not the loop question", async () => {
+    const { r, before, after } = await rerunOf(
+      await countedPause({ loop: false, red: true, items: 1 }),
+    );
+    expect(r.code, r.err).toBe(2);
+    expect(r.err).toContain("is not an open pause that only asks to retry a red gate");
+    expect(after).toEqual(before);
+  });
+
+  it("route --rerun refuses with exit 2 a counted red pause with an undecided item beside the loop question", async () => {
+    const { r, before, after } = await rerunOf(
+      await countedPause({ loop: true, red: true, items: 1 }),
+    );
+    expect(r.code, r.err).toBe(2);
+    expect(after).toEqual(before);
+  });
+
+  /** An old-layout holistic pause's `## Progress` block: the loop question Q1, unanswered. */
+  const OLD_LOOP = [
+    "## Progress",
+    "",
+    "**Q1 — Verify loop:** decide the items below instead of another round?",
+    "A) Try again — another fix round runs",
+    "B) Decide — the questions below are asked instead of another round",
+    "Recommended: B) Decide — another round is unlikely to help",
+    "",
+  ];
+  /** An old-layout gap item Q2, answered `Accept`. */
+  const OLD_ACCEPTED_GAP = [
+    "**Q2 — Task 3 gap:** MEDIUM: the retry has no cap. Accept it?",
+    "A) Accept — the item is recorded as accepted",
+    "B) Fix now — a fix task is added to the plan",
+    "Recommended: A) Accept — step 3: the caller already caps it",
+    "Decision: Accept — minor",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+  ];
+
+  it("route --rerun refuses with exit 2 an old-layout pause whose only Gate: FAIL line is in an item body", async () => {
+    const pause = [
+      "Status: OPEN",
+      "From: holistic",
+      "",
+      ...OLD_LOOP,
+      "**Q2 — Task 3 gap:** MEDIUM: the retry has no cap. Accept it?",
+      "Gate: FAIL",
+      ...OLD_ACCEPTED_GAP.slice(1),
+    ].join("\n");
+    const { r, before, after } = await rerunOf(fixture({ pause }));
+    expect(r.code, r.err).toBe(2);
+    expect(after).toEqual(before);
+  });
+
+  it("route --rerun answers the same old-layout pause when its Gate: FAIL line is in the header", async () => {
+    const pause = [
+      "Status: OPEN",
+      "From: holistic",
+      "Gate: FAIL",
+      "",
+      ...OLD_LOOP,
+      ...OLD_ACCEPTED_GAP,
+    ].join("\n");
+    const { r, before, after } = await rerunOf(fixture({ pause }));
+    expect(r.code, r.err).toBe(0);
+    expect(after.text).toEqual(before.text);
+    expect(after.answers).toBe(before.answers + 1);
+  });
+
+  /** The `problem` `decisions check` reports for `f`'s decision file, with its exit code. */
+  const checkOf = async (f: ReturnType<typeof fixture>) => {
+    const check = await run(["decisions", "check", `--file=${f.file}`], f.root);
+    return { code: check.code, problem: check.json.problem as unknown };
+  };
+
+  it("route --rerun refuses with exit 6 a red pause whose loop question was built for another question count", async () => {
+    const f = await countedPause({ loop: true, red: true });
+    fs.appendFileSync(f.file, gapItem(2).join("\n"));
+    const check = await checkOf(f);
+    expect(check.code).toBe(EXIT_BAD_DECISION);
+    expect(check.problem).toContain("built for a different question count");
+    const { r, before, after } = await rerunOf(f);
+    expect(r.code, r.err).toBe(EXIT_BAD_DECISION);
+    expect(r.json.problem).toBe(check.problem);
+    expect(after).toEqual(before);
+  });
+
+  it("route --rerun refuses with exit 6 a red pause with no items whose loop question offers Decide", async () => {
+    const f = await countedPause({ loop: true, red: true, items: 1 });
+    const counts = statusRows(f.file).filter((x) => x.type === "decision-counts");
+    expect((counts.at(-1)!.loop as { options: string[] }).options).toContain("Decide");
+    fs.writeFileSync(f.file, "From: holistic\n");
+    const check = await checkOf(f);
+    expect(check.code).toBe(EXIT_BAD_DECISION);
+    expect(check.problem).toContain("built for a different question count");
+    const { r, before, after } = await rerunOf(f);
+    expect(r.code, r.err).toBe(EXIT_BAD_DECISION);
+    expect(r.json.problem).toBe(check.problem);
+    expect(after).toEqual(before);
+  });
+
+  it("route --rerun refuses with exit 6 a red pause that gained a Source changed: header line after the check", async () => {
+    const f = await countedPause({ loop: true, red: true });
+    fs.writeFileSync(f.file, `Source changed: true\n${fs.readFileSync(f.file, "utf-8")}`);
+    const check = await checkOf(f);
+    expect(check.code).toBe(EXIT_BAD_DECISION);
+    expect(check.problem).toContain('"Source changed:" line');
+    const { r, before, after } = await rerunOf(f);
+    expect(r.code, r.err).toBe(EXIT_BAD_DECISION);
+    expect(r.json.problem).toBe(check.problem);
+    expect(after).toEqual(before);
+  });
+
+  it("route --rerun refuses with exit 6 a pause no decision-counts row names", async () => {
+    const f = fixture({ pause: ["From: holistic", "", ...gapItem(1)].join("\n") });
+    const check = await checkOf(f);
+    expect(check.code).toBe(EXIT_BAD_DECISION);
+    expect(check.problem).toContain("no `decision-counts` row names");
+    const { r, before, after } = await rerunOf(f);
+    expect(r.code, r.err).toBe(EXIT_BAD_DECISION);
+    expect(r.json.problem).toBe(check.problem);
+    expect(after).toEqual(before);
+  });
+
+  it("a manager Try again at a used-up verify loop grants one more fix round", async () => {
+    const decisionRel = "docs/plans/202610/logs/7-x/build-decision-1-1.md";
+    const pause = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 2",
+      "",
+      "**Q2 — Task 2 gap:** MEDIUM: gap remains. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: B) Fix now — step 1: fix required",
+      "Default if unanswered: the run waits for you; taken as B when nobody can be asked",
+      "",
+    ].join("\n");
+    const f = fixture({
+      pause,
+      limits: { "build.verify": { ask: true, max: 2 } },
+      rows: (sha) => [
+        rowOf("build-plan-verify", 4, sha, { group: 1 }),
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: at(5),
+          file: decisionRel,
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: "decide the items below instead of another round?",
+            options: ["Try again", "Decide"],
+            recommended: "Decide",
+            reason: "another round is unlikely to help",
+          },
+        },
+      ],
+    });
+    const run1 = path.join(f.root, ".git", "bkit-outbox", "manage", "1");
+    fs.mkdirSync(run1, { recursive: true });
+    fs.writeFileSync(path.join(run1, "active"), "7-x\n");
+
+    const applied = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${f.file}`,
+        "--answer=Q1=A",
+        "--step=2",
+        "--reason=the gap needs one more round",
+      ],
+      f.root,
+    );
+    expect(applied.code, applied.err).toBe(0);
+    const routed = await f.route();
+    expect(routed.code, routed.err).toBe(0);
+    expect(routed.json).toMatchObject({ granted: true });
+    expect(f.allowances()).toHaveLength(1);
+    expect(f.allowances()[0]).toMatchObject({ workflow: "build", point: "build.verify" });
+  });
 
   it("decisions route covers every route in DECISION_ROUTES refuses OPEN or invalid pauses with exit 6 and ticks accepted verify and holistic tasks once", async () => {
     const cases: Array<{
@@ -6428,7 +6618,7 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
     question: "UNSETTLED" | "CHECK_HARM";
     from: "summary" | "challenge";
     items: Array<{ title: string; body: string; options: string[] }>;
-    answers: Array<{ q: number; by: "owner" | "headless"; answer: string }>;
+    answers: Array<{ q: number; by: "owner" | "worker"; answer: string }>;
   }) {
     const { root, logs } = checkout();
     const sha = spawnSync(
@@ -6523,7 +6713,7 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
     root: string,
     status: string,
     file: string,
-    answers: Array<{ q: number; by: "owner" | "headless"; answer: string }>,
+    answers: Array<{ q: number; by: "owner" | "worker"; answer: string }>,
   ) {
     const counted = await run(["decisions", "counts", `--decision=${file}`], root);
     expect(counted.code, counted.err).toBe(0);
@@ -6626,8 +6816,8 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
       answers: [],
     });
     await countAndAnswer(headlessTry.root, headlessTry.status, headlessTry.file, [
-      { q: 1, by: "headless", answer: "Try again — grant more challenge rounds" },
-      { q: 2, by: "headless", answer: "Try again — grant more challenge rounds" },
+      { q: 1, by: "worker", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "worker", answer: "Try again — grant more challenge rounds" },
     ]);
     const headlessRes = await run(
       ["decisions", "route", `--file=${headlessTry.file}`],
@@ -6754,7 +6944,7 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
       answers: [],
     });
     await countAndAnswer(headlessHarm.root, headlessHarm.status, headlessHarm.file, [
-      { q: 1, by: "headless", answer: "Run check — run the command" },
+      { q: 1, by: "worker", answer: "Run check — run the command" },
     ]);
     const routeRes = await run(
       ["decisions", "route", `--file=${headlessHarm.file}`],
@@ -6910,8 +7100,8 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
       ].join("\n"),
     );
     await countAndAnswer(root, status, routedPause, [
-      { q: 1, by: "headless", answer: "Try again — grant more challenge rounds" },
-      { q: 2, by: "headless", answer: "Try again — grant more challenge rounds" },
+      { q: 1, by: "worker", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "worker", answer: "Try again — grant more challenge rounds" },
     ]);
 
     const r = await run(["decisions", "route", `--file=${routedPause}`], root);
@@ -6922,10 +7112,90 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
     });
     expect(readAllowances(status)).toHaveLength(0);
   });
+
+  it.each([
+    [
+      "UNSETTLED",
+      "summary",
+      unsettledItems.slice(0, 1),
+      "Try again — grant more challenge rounds",
+      "workflow:build.unsettled",
+    ],
+    [
+      "CHECK_HARM",
+      "challenge",
+      [
+        {
+          title: "C1-1 [src/a.ts:10]",
+          body: "Reproducing check may modify external state. Run it?",
+          options: [
+            "A) Run check — run the command",
+            "B) Skip check — leave unsettled",
+            "C) Stop — end the build here",
+          ],
+        },
+      ],
+      "Run check — run the command",
+      "workflow:build.check-harm",
+    ],
+  ])(
+    "apply --by=manager refuses an owner-only pause and route still waits for the owner",
+    async (question, from, items, answer, point) => {
+      const f = setupChallengePause({
+        question: question as "UNSETTLED" | "CHECK_HARM",
+        from: from as "summary" | "challenge",
+        items,
+        answers: [],
+      });
+      const run1 = path.join(f.root, ".git", "bkit-outbox", "manage", "1");
+      fs.mkdirSync(run1, { recursive: true });
+      fs.writeFileSync(path.join(run1, "active"), "7-x\n");
+      await countAndAnswer(f.root, f.status, f.file, []);
+
+      const applied = await run(
+        [
+          "decisions",
+          "apply",
+          "--by=manager",
+          `--file=${f.file}`,
+          "--answer=Q1=A",
+          "--step=1",
+          "--reason=nothing blocks it",
+        ],
+        f.root,
+      );
+      expect(applied.code).toBe(7);
+      const said = `${JSON.stringify(applied.json)}${applied.err}`;
+      expect(said).toContain(point);
+      expect(said).toContain("Q1");
+      expect(fs.readFileSync(f.status, "utf-8")).not.toContain('"by":"manager"');
+
+      // A manager row that reached the log anyway never continues the pause.
+      fs.appendFileSync(
+        f.status,
+        `${JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-10-01T00:06:00Z",
+          file: path.relative(f.root, f.file),
+          q: 1,
+          by: "manager",
+          why: "managed-run",
+          answer,
+        })}\n`,
+      );
+      const routed = await run(["decisions", "route", `--file=${f.file}`], f.root);
+      expect(routed.json?.step).not.toBe("build-challenge");
+      expect(routed.json?.granted).not.toBe(true);
+      expect(readAllowances(f.status)).toHaveLength(0);
+    },
+  );
 });
 
 describe("From: plan Decision Pause routing and deferral", () => {
   function planReviewPause() {
+    // A headless run takes the recommendation at `build.plan`, whatever the attended default asks.
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
     const { root, logs } = checkout();
     const out = path.join(logs, "build-decision-1-1.md");
     fs.writeFileSync(
@@ -6953,7 +7223,7 @@ describe("From: plan Decision Pause routing and deferral", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+          ["decisions", "apply", "--by=worker", "--point=build.plan", `--file=${out}`],
           root,
         )
       ).code,
@@ -6976,7 +7246,7 @@ describe("From: plan Decision Pause routing and deferral", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+          ["decisions", "apply", "--by=worker", "--point=build.plan", `--file=${out}`],
           root,
         )
       ).code,
@@ -7034,7 +7304,7 @@ describe("From: plan Decision Pause routing and deferral", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${firstOut}`],
+          ["decisions", "apply", "--by=worker", "--point=build.plan", `--file=${firstOut}`],
           root,
         )
       ).code,
@@ -7134,7 +7404,7 @@ describe("From: plan Decision Pause routing and deferral", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+          ["decisions", "apply", "--by=worker", "--point=build.plan", `--file=${out}`],
           root,
         )
       ).code,
@@ -7209,7 +7479,7 @@ describe("From: plan Decision Pause routing and deferral", () => {
       expect(
         (
           await run(
-            ["decisions", "apply", "--by=headless", "--point=build.plan", `--file=${out}`],
+            ["decisions", "apply", "--by=worker", "--point=build.plan", `--file=${out}`],
             root,
           )
         ).code,
@@ -7261,7 +7531,7 @@ describe("From: plan Decision Pause routing and deferral", () => {
     expect(
       (
         await run(
-          ["decisions", "apply", "--by=headless", "--point=build.challenge", `--file=${out}`],
+          ["decisions", "apply", "--by=worker", "--point=build.challenge", `--file=${out}`],
           root,
         )
       ).code,
@@ -7320,5 +7590,691 @@ describe("From: plan Decision Pause routing and deferral", () => {
     }
 
     expect(fs.readFileSync(status, "utf-8")).toBe(before);
+  });
+});
+
+describe("bkit decisions apply --by=manager", () => {
+  const LOOP = {
+    title: "Verify",
+    question: "decide the items below instead of another round?",
+    options: ["Try again", "Decide"],
+    recommended: "Decide",
+    reason: "another round is unlikely to help",
+  };
+  const PLAN = "docs/plans/202610/7-x-plan.md";
+
+  /** A managed run's `active` marker beside the checkout's git dir, listing `fid`. */
+  const bind = (root: string, fid = "7-x") => {
+    const dir = path.join(root, ".git", "bkit-outbox", "manage", "1");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "active"), `${fid}\n`);
+  };
+
+  const gap = (n: number, title: string, rec: string, extra: string[] = []) => [
+    `**Q${n} — ${title}:** MEDIUM: the retry has no cap. Accept it?`,
+    "A) Accept — the item is recorded as accepted",
+    "B) Fix now — a fix task is added to the plan",
+    ...extra,
+    `Recommended: ${rec}`,
+    "Default if unanswered: the run waits for you; taken as B when nobody can be asked",
+    "",
+  ];
+
+  /** A counted pause file with the given header lines and item lines; returns its path. */
+  const pauseFile = (logs: string, headers: string[], items: string[], loop = false) => {
+    const file = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(file, [...headers, "", ...items].join("\n"), "utf-8");
+    if (loop) countsRow(logs, file, LOOP);
+    else bareCountsRow(logs, file);
+    return file;
+  };
+
+  /** A plan with one challenge task per `[task, severity]`, all `Fixable: true`. */
+  const writePlan = (root: string, tasks: Array<[number, string]>) => {
+    fs.mkdirSync(path.join(root, "docs/plans/202610"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, PLAN),
+      [
+        "# Plan",
+        "",
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: findings",
+        ...tasks.flatMap(([n, sev]) => [
+          `<!-- bkit:task ${n} start -->`,
+          `- [ ] **TASK ${n}:** a finding`,
+          `  **Severity:** ${sev} · **Fixable:** true · **Location:** \`src/a.ts:10\` · **Round:** 1`,
+          "  - **DONE WHEN:** it is fixed",
+          `<!-- bkit:task ${n} end -->`,
+          "",
+        ]),
+        "<!-- bkit:group 1 end -->",
+        "",
+      ].join("\n"),
+    );
+  };
+
+  const manager = (root: string, file: string, ...extra: string[]) =>
+    run(["decisions", "apply", "--by=manager", `--file=${file}`, ...extra], root);
+  const answerRows = (file: string) => statusRows(file).filter((r) => r.type === "decision-answer");
+  const said = (r: { json: unknown; err: string }) => `${JSON.stringify(r.json)}${r.err}`;
+
+  const verifyPause = (logs: string) =>
+    pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1", "Verify attempt: 2"],
+      gap(2, "Task 2 gap", "B) Fix now — step 1: fix required"),
+      true,
+    );
+
+  it("apply --by=manager answers a verify loop question in a bound managed run", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = verifyPause(logs);
+    const before = fs.readFileSync(file, "utf-8");
+    const r = await manager(
+      root,
+      file,
+      "--answer=Q1=A",
+      "--step=2",
+      "--reason=another round is cheaper than a decision",
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(file);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      why: "managed-run",
+      step: 2,
+      reason: "another round is cheaper than a decision",
+    });
+    expect(String(rows[0]!.answer)).toMatch(/^Try again/);
+    expect(String(rows[0]!.point)).toContain("build.verify");
+    expect(rows[0]!.goal).toBeUndefined();
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
+  it("apply --by=manager in a bound managed run refuses with exit 6 a pause no decision-counts row names", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    seedStatus(logs);
+    const file = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      file,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        ...gap(1, "Task 2 gap", "B) Fix now — step 1: fix required"),
+      ].join("\n"),
+      "utf-8",
+    );
+    const check = await run(["decisions", "check", `--file=${file}`], root);
+    expect(check.code).toBe(EXIT_BAD_DECISION);
+    expect(check.json.problem).toContain("no `decision-counts` row names");
+    const before = fs.readFileSync(file);
+    const r = await manager(root, file, "--answer=Q1=B", "--step=1", "--reason=fix required");
+    expect(r.code, r.err).toBe(EXIT_BAD_DECISION);
+    expect(r.json.problem).toBe(check.json.problem);
+    expect(fs.readFileSync(file)).toEqual(before);
+    expect(answerRows(file)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses when no active marker lists the FID", async () => {
+    const { root, logs } = checkout();
+    const file = verifyPause(logs);
+    const none = await manager(root, file, "--answer=Q1=A", "--step=2", "--reason=go");
+    expect(none.code).toBe(2);
+    expect(said(none)).toContain("no active managed run lists");
+    bind(root, "9-other");
+    const other = await manager(root, file, "--answer=Q1=A", "--step=2", "--reason=go");
+    expect(other.code).toBe(2);
+    expect(said(other)).toContain("no active managed run lists");
+    expect(answerRows(file)).toEqual([]);
+  });
+
+  it("apply --by=manager needs --step and --goal at step 6", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = verifyPause(logs);
+    const noStep = await manager(root, file, "--answer=Q1=A", "--reason=go");
+    expect(noStep.code).toBe(2);
+    expect(said(noStep)).toContain("--step");
+    const noGoal = await manager(root, file, "--answer=Q1=A", "--step=6", "--reason=go");
+    expect(noGoal.code).toBe(2);
+    expect(said(noGoal)).toContain("--goal");
+    expect(answerRows(file)).toEqual([]);
+    const ok = await manager(
+      root,
+      file,
+      "--answer=Q1=A",
+      "--step=6",
+      "--goal=Fewer tokens",
+      "--reason=go",
+    );
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(file)).toEqual([
+      expect.objectContaining({ q: 1, by: "manager", step: 6, goal: "Fewer tokens" }),
+    ]);
+  });
+
+  it("apply --by=manager records Accept as Accept (assumed)", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [[3, "MEDIUM"]]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+    );
+    const r = await manager(root, file, "--answer=Q1=A", "--step=5", "--reason=the caller caps it");
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(file);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ q: 1, by: "manager", why: "managed-run", assumed: true });
+    expect(String(rows[0]!.answer)).toMatch(/^Accept \(assumed\)/);
+  });
+
+  it("apply --by=manager refuses a plan review and names ask:build.plan", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = pauseFile(
+      logs,
+      ["Question: PLAN_REVIEW", "From: plan"],
+      [
+        "**Q1 — Plan review:** the plan is ready to build. Accept it?",
+        "A) Accept — the plan is built",
+        "B) Stop — the run ends here",
+        "Recommended: A) Accept — step 5: the plan is ready to build and stays unblocked",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const r = await manager(root, file, "--answer=Q1=A", "--step=5", "--reason=ready");
+    expect(r.code).toBe(7);
+    expect(said(r)).toContain("ask:build.plan");
+    expect(said(r)).toContain("Q1");
+    expect(answerRows(file)).toEqual([]);
+  });
+
+  it("apply --by=manager takes a MEDIUM challenge Accept when a fenced example shows the same task as HIGH", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [[3, "MEDIUM"]]);
+    const planPath = path.join(root, PLAN);
+    fs.writeFileSync(
+      planPath,
+      [
+        "# Plan",
+        "",
+        "```markdown",
+        "<!-- bkit:task 3 start -->",
+        "- [ ] **TASK 3:** a finding",
+        "  **Severity:** HIGH · **Fixable:** true · **Location:** `src/a.ts:10` · **Round:** 1",
+        "<!-- bkit:task 3 end -->",
+        "```",
+        "",
+        fs.readFileSync(planPath, "utf-8"),
+      ].join("\n"),
+    );
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+    );
+    const r = await manager(root, file, "--answer=Q1=A", "--step=5", "--reason=the caller caps it");
+    expect(r.code, r.err).toBe(0);
+    expect(answerRows(file)).toEqual([
+      expect.objectContaining({ q: 1, by: "manager", assumed: true }),
+    ]);
+  });
+
+  it("apply --by=manager takes Fix now and refuses Accept on a HIGH challenge finding", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [[4, "HIGH"]]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 4 [src/b.ts:2]", "B) Fix now — step 1: a secret reaches the log"),
+    );
+    const accept = await manager(root, file, "--answer=Q1=A", "--step=1", "--reason=fine");
+    expect(accept.code).toBe(7);
+    expect(said(accept)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(file)).toEqual([]);
+    const fix = await manager(root, file, "--answer=Q1=B", "--step=1", "--reason=a secret leaks");
+    expect(fix.code, fix.err).toBe(0);
+    expect(answerRows(file)).toEqual([
+      expect.objectContaining({ q: 1, by: "manager", why: "managed-run" }),
+    ]);
+    expect(String(answerRows(file)[0]!.answer)).toMatch(/^Fix now/);
+  });
+
+  it("apply --by=manager refuses a question the owner already answered", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [[3, "MEDIUM"]]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+    );
+    const owner = await run(
+      ["decisions", "apply", "--by=owner", `--file=${file}`, "--answer=Q1=B"],
+      root,
+    );
+    expect(owner.code, owner.err).toBe(0);
+    const before = answerRows(file);
+    expect(before).toHaveLength(1);
+    const r = await manager(root, file, "--answer=Q1=A", "--step=5", "--reason=the caller caps it");
+    expect(r.code).toBe(7);
+    expect(said(r)).toContain("Q1");
+    expect(said(r)).toMatch(/owner already answered/);
+    expect(answerRows(file)).toEqual(before);
+    const answers = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(String(answers.json.items[0].answer)).toMatch(/^Fix now/);
+    const again = await run(
+      ["decisions", "apply", "--by=owner", `--file=${file}`, "--answer=Q1=A"],
+      root,
+    );
+    expect(again.code, again.err).toBe(0);
+  });
+
+  it("apply --by=manager writes no row when one answer in the call is owner only", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [
+      [3, "MEDIUM"],
+      [4, "HIGH"],
+    ]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      [
+        ...gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+        ...gap(2, "Task 4 [src/b.ts:2]", "B) Fix now — step 1: a secret reaches the log"),
+      ],
+    );
+    const r = await manager(
+      root,
+      file,
+      "--answer=Q1=A",
+      "--answer=Q2=A",
+      "--step=5",
+      "--reason=both are minor",
+    );
+    expect(r.code).toBe(7);
+    expect(said(r)).toContain("workflow:build.hard-blocker-accept");
+    expect(said(r)).toContain("Q2");
+    expect(answerRows(file)).toEqual([]);
+  });
+
+  it("apply --by=manager run from the main checkout takes a MEDIUM challenge Accept on a worktree pause", async () => {
+    const { main, wt, logs } = linkedWorktree();
+    bind(main);
+    writePlan(wt, [[3, "MEDIUM"]]);
+    expect(fs.existsSync(path.join(main, PLAN))).toBe(false);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+    );
+    const r = await manager(main, file, "--answer=Q1=A", "--step=5", "--reason=the caller caps it");
+    expect(r.code, `${r.err}${JSON.stringify(r.json)}`).toBe(0);
+    expect(answerRows(file)).toEqual([
+      expect.objectContaining({ q: 1, by: "manager", assumed: true }),
+    ]);
+  });
+
+  it("apply --by=manager reads the challenge task severity from the decision file's checkout when run from another checkout", async () => {
+    const { main, wt, logs } = linkedWorktree();
+    bind(main);
+    writePlan(main, [[3, "MEDIUM"]]);
+    writePlan(wt, [[3, "HIGH"]]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+    );
+    const before = fs.readFileSync(file, "utf8");
+    const r = await manager(main, file, "--answer=Q1=A", "--step=5", "--reason=the caller caps it");
+    expect(r.code, `${r.err}${JSON.stringify(r.json)}`).toBe(7);
+    expect(said(r)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(file)).toEqual([]);
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("apply --by=manager refuses a question whose recorded answer already carries a fix task", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [[3, "MEDIUM"]]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "B) Fix now — step 1: the retry has no cap"),
+    );
+    const first = await manager(root, file, "--answer=Q1=B", "--step=1", "--reason=no cap");
+    expect(first.code, first.err).toBe(0);
+    const lone = await run(["decisions", "apply", `--file=${file}`, "--fix-task=Q1=31"], root);
+    expect(lone.code, lone.err).toBe(0);
+    const before = answerRows(file);
+    expect(before.at(-1)).toMatchObject({ q: 1, by: "manager", fixTask: 31 });
+    const again = await manager(root, file, "--answer=Q1=B", "--step=1", "--reason=no cap");
+    expect(again.code).toBe(2);
+    expect(said(again)).toContain("Q1");
+    expect(said(again)).toMatch(/already acted/);
+    expect(answerRows(file)).toEqual(before);
+    const answers = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(answers.json.items[0].fixTask).toBe(31);
+  });
+
+  it("apply --by=manager refuses a pause a build-decision row already routed", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [[3, "MEDIUM"]]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+    );
+    fs.appendFileSync(
+      seedStatus(logs),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-decision",
+        status: "DONE",
+        at: "2026-10-01T00:20:00Z",
+        artifacts: [path.relative(root, file)],
+        group: 1,
+      })}\n`,
+    );
+    const before = answerRows(file);
+    const r = await manager(root, file, "--answer=Q1=A", "--step=5", "--reason=the caller caps it");
+    expect(r.code).toBe(2);
+    expect(said(r)).toContain("build-decision-1-1.md");
+    expect(said(r)).toMatch(/already acted/);
+    expect(answerRows(file)).toEqual(before);
+    expect(answerRows(file).filter((x) => x.by === "manager")).toEqual([]);
+  });
+});
+
+/** A managed run's folder beside the checkout's git dir, its `active` marker listing `fid`. */
+function bindManagedRun(root: string, fid = "7-x", host?: string) {
+  const dir = path.join(root, ".git", "bkit-outbox", "manage", "1");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "active"), `${fid}\n`);
+  if (host !== undefined) fs.writeFileSync(path.join(dir, "host"), `${host}\n`);
+  return dir;
+}
+
+describe("bkit decisions answers for a manager answer", () => {
+  it("answers nulls a manager answer outside an active managed run and flags it", async () => {
+    const { root, logs } = checkout();
+    const file = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1);
+    fs.appendFileSync(
+      seedStatus(logs),
+      `${JSON.stringify({
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-25T00:01:00Z",
+        file: path.relative(root, file),
+        q: 1,
+        answer: "Fix now \u2014 a secret leaks (manager, 2026-12-25)",
+        by: "manager",
+        why: "managed-run",
+        step: 1,
+      })}\n`,
+    );
+    const outside = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(outside.code, outside.err).toBe(0);
+    expect(outside.json.items).toHaveLength(1);
+    expect(outside.json.items[0].answer).toBeNull();
+    expect(String(outside.json.items[0].flag)).toContain(
+      "manager answer outside an active managed run for 7-x",
+    );
+    bindManagedRun(root);
+    const inside = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(inside.code, inside.err).toBe(0);
+    expect(String(inside.json.items[0].answer)).toMatch(/^Fix now/);
+    expect(inside.json.items[0].flag).toBeUndefined();
+  });
+
+  it("answers prints a manager answer inside a bound managed run", async () => {
+    const { root, logs } = checkout();
+    const file = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1);
+    fs.appendFileSync(
+      seedStatus(logs),
+      `${JSON.stringify({
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-25T00:01:00Z",
+        file: path.relative(root, file),
+        q: 1,
+        answer: "Fix now \u2014 a secret leaks (manager, 2026-12-25)",
+        by: "manager",
+        why: "managed-run",
+        step: 1,
+      })}\n`,
+    );
+    bindManagedRun(root);
+    const r = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.items).toHaveLength(1);
+    expect(String(r.json.items[0].answer)).toMatch(/^Fix now/);
+    expect(r.json.items[0].flag).toBeUndefined();
+  });
+});
+
+describe("bkit decisions counts in a bound managed run", () => {
+  /** The first line of `show` that contains `needle`, with the line before it. */
+  const around = (show: string[], needle: string) => {
+    const i = show.findIndex((l) => l.includes(needle));
+    return i < 0 ? "" : `${show[i - 1] ?? ""}\n${show[i]}`;
+  };
+  const counted = async (root: string, logs: string) => {
+    const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
+    seedStatus(logs);
+    const r = await run(["decisions", "counts", `--decision=${out}`], root);
+    expect(r.code, r.err).toBe(0);
+    return { out, show: (r.json.show as string[]) ?? [] };
+  };
+  const OTHER_FORM = /"[^"\n]*bkit" decisions apply --by=owner/;
+  const CODEX_FORM = "npx bkit decisions apply --by=owner";
+
+  it("counts shows who may answer each option in a bound managed run", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const { show } = await counted(root, logs);
+    const text = show.join("\n");
+    expect(text).toContain("Who may answer:");
+    expect(text).toMatch(/Q1: manager may answer [^\n]*Fix now/);
+    expect(text).toMatch(/Only the owner may answer [^\n]*Accept/);
+  });
+
+  it("counts show is unchanged outside a managed run", async () => {
+    const { root, logs } = checkout();
+    const { show } = await counted(root, logs);
+    const text = show.join("\n");
+    expect(text).not.toContain("Who may answer");
+    expect(text).not.toContain("--by=manager");
+    expect(text).not.toContain("decisions apply --by=owner");
+  });
+
+  it("counts shows an unclassified pause as owner only", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
+    fs.writeFileSync(
+      out,
+      fs.readFileSync(out, "utf-8").replace("Question: CHALLENGE", "Question: BRAND_NEW_PAUSE"),
+    );
+    seedStatus(logs);
+    const r = await run(["decisions", "counts", `--decision=${out}`], root);
+    expect(r.code, r.err).toBe(0);
+    const text = (r.json.show as string[]).join("\n");
+    expect(text).toContain("Who may answer:");
+    expect(text).toContain("Q1: owner only (unclassified)");
+  });
+
+  it.each([{ host: undefined }, { host: "mystery-host" }])(
+    "counts shows the manager command and both owner command forms with the absolute decision file path",
+    async ({ host }) => {
+      const { root, logs } = checkout();
+      fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
+      fs.writeFileSync(path.join(root, "node_modules/.bin/bkit"), "#!/bin/sh\n");
+      bindManagedRun(root, "7-x", host);
+      const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
+      seedStatus(logs);
+      const r = await run(["decisions", "counts", `--decision=${out}`], root);
+      expect(r.code, r.err).toBe(0);
+      const show = r.json.show as string[];
+      const handover = r.json.handoverShow as string[];
+      const text = show.join("\n");
+      const manager = show.find((l) => l.includes("--by=manager"));
+      expect(manager).toBeDefined();
+      expect(manager).toContain(out);
+      expect(manager).toContain("node_modules/.bin/bkit");
+      const codex = show.find((l) => l.includes(CODEX_FORM));
+      const other = show.find((l) => OTHER_FORM.test(l));
+      expect(codex).toBeDefined();
+      expect(other).toBeDefined();
+      expect(codex).toContain(out);
+      expect(other).toContain(out);
+      expect(around(show, CODEX_FORM)).toMatch(/codex/i);
+      expect(around(show, other as string)).toMatch(/claude/i);
+      expect(text).not.toContain("--by=headless");
+      expect(Array.isArray(handover)).toBe(true);
+      const handoverText = handover.join("\n");
+      expect(handoverText).not.toContain("--by=manager");
+      expect(handoverText).not.toContain("--by=owner");
+      expect(handoverText).toContain("Who may answer:");
+    },
+  );
+
+  it("counts handover show holds no absolute checkout path in a bound managed run", async () => {
+    const { root, logs } = checkout();
+    fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
+    fs.writeFileSync(path.join(root, "node_modules/.bin/bkit"), "#!/bin/sh\n");
+    bindManagedRun(root);
+    const { out } = await counted(root, logs);
+    const r = await run(["decisions", "counts", `--decision=${out}`], root);
+    expect(r.code, r.err).toBe(0);
+    const handover = r.json.handoverShow as string[];
+    expect(Array.isArray(handover)).toBe(true);
+    const text = handover.join("\n");
+    for (const abs of [root, fs.realpathSync(root), out, path.join(root, "node_modules/.bin/bkit")])
+      expect(text).not.toContain(abs);
+    expect(text).toContain("Who may answer:");
+    expect(text).toMatch(/Q1: manager may answer [^\n]*Fix now/);
+    expect(text).toMatch(/Only the owner may answer [^\n]*Accept/);
+  });
+
+  it.each([
+    { host: "codex", codex: true, other: false },
+    { host: "claude", codex: false, other: true },
+  ])(
+    "counts shows only the owner command form for the host the run's host file names",
+    async ({ host, codex, other }) => {
+      const { root, logs } = checkout();
+      bindManagedRun(root, "7-x", host);
+      const { show } = await counted(root, logs);
+      const text = show.join("\n");
+      expect(text).toContain("--by=manager");
+      expect(text.includes(CODEX_FORM)).toBe(codex);
+      expect(show.some((l) => OTHER_FORM.test(l))).toBe(other);
+    },
+  );
+
+  it("check shows the same who-may-answer lines on resume", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const { out, show } = await counted(root, logs);
+    const checked = await run(["decisions", "check", `--file=${out}`], root);
+    expect(checked.code, checked.err).toBe(0);
+    expect(show.join("\n")).toContain("Who may answer:");
+    expect(checked.json.show).toEqual(show);
+  });
+
+  it("check prints the same handover show on resume", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const { out } = await counted(root, logs);
+    const again = await run(["decisions", "counts", `--decision=${out}`], root);
+    expect(again.code, again.err).toBe(0);
+    const checked = await run(["decisions", "check", `--file=${out}`], root);
+    expect(checked.code, checked.err).toBe(0);
+    expect(Array.isArray(again.json.handoverShow)).toBe(true);
+    expect((again.json.handoverShow as string[]).length).toBeGreaterThan(0);
+    expect(checked.json.handoverShow).toEqual(again.json.handoverShow);
+  });
+
+  it("counts and check write no absolute checkout path to the decision file or the status log in a bound managed run", async () => {
+    const { root, logs } = checkout();
+    fs.mkdirSync(path.join(root, "node_modules/.bin"), { recursive: true });
+    fs.writeFileSync(path.join(root, "node_modules/.bin/bkit"), "#!/bin/sh\n");
+    bindManagedRun(root);
+    const { out } = await counted(root, logs);
+    const checked = await run(["decisions", "check", `--file=${out}`], root);
+    expect(checked.code, checked.err).toBe(0);
+    const written = [
+      fs.readFileSync(out, "utf-8"),
+      fs.readFileSync(path.join(logs, "status.jsonl"), "utf-8"),
+    ];
+    expect(written[1]).toContain("decision-counts");
+    for (const text of written)
+      for (const abs of [root, fs.realpathSync(root)]) expect(text).not.toContain(abs);
+  });
+});
+
+/** A main checkout with one commit and a linked worktree beside it, each holding a `node_modules/.bin/bkit`; the worktree's log folder for `7-x`. */
+function linkedWorktree() {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-decisions-linked-")));
+  dirs.push(base);
+  const main = path.join(base, "main");
+  const wt = path.join(base, "linked-wt");
+  fs.mkdirSync(main);
+  const git = (args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd: main,
+      encoding: "utf-8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+  };
+  git(["init", "-q", "-b", "dev"]);
+  git(["commit", "-q", "--allow-empty", "-m", "i"]);
+  git(["worktree", "add", "-q", "-b", "feat/7-x", wt]);
+  for (const dir of [main, wt]) {
+    fs.mkdirSync(path.join(dir, "node_modules/.bin"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules/.bin/bkit"), "#!/bin/sh\n");
+  }
+  const logs = path.join(wt, "docs/plans/202610/logs/7-x");
+  fs.mkdirSync(logs, { recursive: true });
+  return { main, wt, logs };
+}
+
+describe("bkit decisions counts in a linked worktree", () => {
+  it("counts in a linked worktree prints the owner command with the main checkout's bkit path", async () => {
+    const { main, wt, logs } = linkedWorktree();
+    bindManagedRun(main);
+    const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
+    seedStatus(logs);
+    const r = await run(["decisions", "counts", `--decision=${out}`], wt);
+    expect(r.code, r.err).toBe(0);
+    const show = r.json.show as string[];
+    const mainBkit = path.join(main, "node_modules/.bin/bkit");
+    const wtBkit = path.join(wt, "node_modules/.bin/bkit");
+    const other = show.find((l) => /"[^"\n]*bkit" decisions apply --by=owner/.test(l));
+    const manager = show.find((l) => l.includes("--by=manager"));
+    expect(other).toBeDefined();
+    expect(manager).toBeDefined();
+    expect(other).toContain(`"${mainBkit}"`);
+    expect(manager).toContain(`"${mainBkit}"`);
+    expect(show.join("\n")).not.toContain(wtBkit);
+    expect(other).toContain(out);
+    const handover = (r.json.handoverShow as string[]).join("\n");
+    expect(handover).not.toContain(mainBkit);
+    expect(handover).not.toContain(wtBkit);
   });
 });

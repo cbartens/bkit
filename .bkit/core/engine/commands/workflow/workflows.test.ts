@@ -3116,7 +3116,7 @@ describe("bkit workflows summary", () => {
     };
     const assumedRow = answer("build", "2020-01-01T00:05:00Z", {
       answer: "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-10-28)",
-      by: "headless",
+      by: "worker",
       assumed: true,
     });
     const shipRow = answer("ship", "2020-01-01T00:11:00Z", {
@@ -3455,7 +3455,7 @@ describe("bkit workflows summary", () => {
           file: `${SREL}/build-decision-1-1.md`,
           q: 1,
           answer: "Fix now — recommended; applied without asking (LOCAL)",
-          by: "headless",
+          by: "worker",
         }),
         { type: "workflow-started", workflow: "debug", at: "2020-01-03T00:00:00Z" },
         choice("debug", "2020-01-03T00:01:00Z", "debug.fix"),
@@ -3662,7 +3662,7 @@ describe("bkit workflows close — build.planReviewed", () => {
     vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
     vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
 
-    const assumedCwd = closablePlanReview({ by: "headless", assumed: true });
+    const assumedCwd = closablePlanReview({ by: "worker", assumed: true });
     expect((await run(assumedCwd, wf("close", "build"))).code).toBe(0);
     const assumedOutcome = rows(path.join(assumedCwd, ".bkit/stats.jsonl")).find(
       (x) => x.kind === "outcome",

@@ -22,7 +22,7 @@
 // The old layout is still read: one `Options: A) {A} / B) {B}` line in place of the option lines,
 // and `No recommendation — {why}` in place of `Recommended: none — {why}`.
 //
-// `apply --by=headless` takes each recommendation when nobody can or should be asked: an
+// `apply --by=worker` takes each recommendation when nobody can or should be asked: an
 // `Accept` is written `Accept (assumed)` and the pause reads `ASSUMED`. It never writes a
 // `docs/decisions.jsonl` row or a `TEST EXCEPTION`: only the owner's words do. Ship lists the
 // assumed items with `pending`; the owner confirms each (`apply --by=owner --confirm`, which
@@ -33,17 +33,20 @@ import * as path from "node:path";
 import { activeDoneSteps, appendLine, appendLocked, parseStatusLines, statusTimestamp, } from "../../ledgers/status.js";
 import { queryLedger } from "../../ledgers/telemetry.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
-import { CommandError, EXIT, git } from "../lib.js";
+import { CommandError, EXIT, git, mainCheckoutRoot, managedRunFor, } from "../lib.js";
 import { askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loops.js";
-import { checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, } from "./open-decision.js";
+import { checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, whoMayAnswer, } from "./open-decision.js";
+import { resolveBkitBinary } from "./repo.js";
 import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
 import { nextChallengeState, resolveDecisionTarget, resumePoint, WORKFLOW_STEPS, recoveryTarget, } from "./step-table.js";
 import { readBkitConfig, SETTLE_POINTS, } from "../../shared/settings.js";
-/** Exit code: `apply --by=headless` left hard blockers (no recommendation) for the owner. */
+/** Exit code: `apply --by=worker` left hard blockers (no recommendation) for the owner. */
 export const EXIT_HARD_BLOCKERS = 4;
+/** Exit code: `apply --by=manager` was given an answer only the owner may give; nothing was written. */
+export const EXIT_OWNER_ONLY = 7;
 /** The option list as it is written: `A) {A} / B) {B}`. */
 const letteredOptions = (options) => options.map((o, i) => `${letterAt(i)}) ${o}`).join(" / ");
 const today = () => new Date().toISOString().slice(0, 10);
@@ -179,6 +182,67 @@ function debugLoopQuestion(ctx, loop) {
     });
     return EXIT.OK;
 }
+/** Hosts a run's `host` file may name; `codex` takes the `npx` owner command form, the other four the quoted bkit path. */
+const OWNER_FORM_HOSTS = ["claude", "codex", "cursor", "opencode", "antigravity"];
+/**
+ * The `Who may answer:` lines of a pause in a managed run that lists the file's FID: per unanswered
+ * question the options each side may answer, then the manager command and the owner command in the
+ * form the run's `host` file names, or both forms labelled by host when it names none.
+ */
+function whoMayAnswerParts(file) {
+    const none = { questions: [], commands: [] };
+    const dir = path.dirname(file);
+    const run = managedRunFor(dir, path.basename(dir));
+    if (run === null)
+        return none;
+    const items = pauseOf(file).items.filter((i) => i.decision === null);
+    if (items.length === 0)
+        return none;
+    const top = git(dir, ["rev-parse", "--show-toplevel"]) ?? dir;
+    const readAt = (rel) => readIf(path.resolve(top, rel));
+    const lines = ["Who may answer:"];
+    for (const it of items) {
+        const manager = [];
+        const owner = [];
+        let ownerPoint = "";
+        it.options.forEach((option, i) => {
+            const who = whoMayAnswer(readAt, file, it, option);
+            const label = `${letterAt(i)}) ${option}`;
+            if (who.by === "manager")
+                manager.push(label);
+            else {
+                owner.push(label);
+                ownerPoint = who.point;
+            }
+        });
+        if (manager.length === 0)
+            lines.push(`Q${it.n}: owner only (${ownerPoint}).`);
+        else
+            lines.push(`Q${it.n}: manager may answer ${manager.join(", ")}.${owner.length === 0 ? "" : ` Only the owner may answer ${owner.join(", ")}.`}`);
+    }
+    const questions = lines;
+    const bkit = resolveBkitBinary(mainCheckoutRoot(dir) ?? top);
+    let host = "";
+    try {
+        host = (fs.readFileSync(path.join(run, "host"), "utf-8").split(/\r?\n/)[0] ?? "").trim();
+    }
+    catch {
+        host = "";
+    }
+    const known = OWNER_FORM_HOSTS.includes(host);
+    const codexForm = `npx bkit decisions apply --by=owner --file="${file}" --answer=Q{n}={letter}`;
+    const otherForm = `"${bkit}" decisions apply --by=owner --file="${file}" --answer=Q{n}={letter}`;
+    const commands = [
+        "",
+        "Manager command:",
+        `"${bkit}" decisions apply --by=manager --file="${file}" --answer=Q{n}={letter} --step={1-6} --reason="{why}"`,
+    ];
+    if (known)
+        commands.push("Owner command:", host === "codex" ? codexForm : otherForm);
+    else
+        commands.push("Owner command, Codex:", codexForm, "Owner command, Claude, Cursor, OpenCode and Antigravity:", otherForm);
+    return { questions, commands };
+}
 function pauseDisplay(file) {
     const counts = decisionRows(readIf, file)
         .filter((r) => r.type === "decision-counts")
@@ -187,8 +251,11 @@ function pauseDisplay(file) {
     const rerun = gateRerun({ gate: header.Gate ?? null, status: pauseStatus(readIf, file), from: header.From ?? "" }, readIf, file);
     const show = [];
     const loop = counts?.loop;
-    if (loop === undefined)
-        return { ...rerun, show };
+    if (loop === undefined) {
+        const parts = whoMayAnswerParts(file);
+        const lines = parts.questions.length === 0 ? [] : [...parts.questions, ...parts.commands];
+        return { ...rerun, show: lines, handoverShow: parts.questions };
+    }
     const config = Object.values(LOOPS).find((l) => l.workflow === "build" && l.title === loop.title);
     if (config !== undefined && loop.attempt !== undefined && loop.max !== undefined)
         show.push(`build ${config.point}: attempt ${loop.attempt} of ${loop.max}`, "");
@@ -216,7 +283,14 @@ function pauseDisplay(file) {
             recommended: loop.recommended,
             gateFirst: rerun.rerunFrom === "verify" || rerun.rerunFrom === "holistic",
         }));
-    return { ...rerun, show };
+    const parts = whoMayAnswerParts(file);
+    const handoverShow = [...show];
+    if (parts.questions.length > 0) {
+        const gap = show.at(-1) === "" ? [] : [""];
+        show.push(...gap, ...parts.questions, ...parts.commands);
+        handoverShow.push(...gap, ...parts.questions);
+    }
+    return { ...rerun, show, handoverShow };
 }
 // ---------------------------------------------------------------------------
 // apply
@@ -281,7 +355,30 @@ function earlierUsedUpPause(decision, title, decisionText) {
 }
 /** One `decision-answer` row for question `q` of the decision file. */
 const answerRow = (file, cwd, q, answer, by, extra = {}) => appendRow(file, cwd, { type: "decision-answer", q, answer, by, ...extra });
-/** `--by=rerun`: answers the loop question `Try again` of an open red-gate pause; a usage error when the pause does not qualify. */
+/** The ask point a decision file's header names, else null: `Question` picks it, `From` picks a gap pause's. */
+function headerAskPoint(file) {
+    const header = decisionFileHeader(readIf, file);
+    switch (header.Question) {
+        case "PLAN_REVIEW":
+            return "build.plan";
+        case "CHALLENGE":
+            return "build.challenge";
+        case "TESTS_LOOP":
+            return "build.tests";
+        case "VERIFY_GAPS":
+            return header.From === "holistic" ? "build.holistic" : "build.verify";
+        default:
+            return null;
+    }
+}
+/** Whether the latest `decision-answer` row of question `q` is a `why: rerun` row. */
+function ownerRerunRow(file, q) {
+    const row = decisionRows(readIf, file)
+        .filter((r) => r.type === "decision-answer" && r.q === q)
+        .at(-1);
+    return row?.why === "rerun";
+}
+/** `route --rerun`: answers the loop question `Try again` of an open red-gate pause; a usage error when the pause does not qualify. */
 function answerRerun(file, cwd) {
     const name = path.basename(file);
     const header = decisionFileHeader(readIf, file);
@@ -295,7 +392,7 @@ function answerRerun(file, cwd) {
         throw new CommandError(EXIT.USAGE, `${name}: Q1 is not the loop question (no decision-counts loop), so a re-run cannot answer it; undecided: ${undecided.join(", ") || "none"}`);
     if (undecided.length > 0)
         throw new CommandError(EXIT.USAGE, `${name} has undecided questions besides the loop question: ${undecided.join(", ")}`);
-    answerRow(file, cwd, 1, `Try again — the owner resumed the run, so the gate runs again first (${today()})`, "rerun");
+    answerRow(file, cwd, 1, `Try again — the owner resumed the run, so the gate runs again first (${today()})`, managedRunFor(cwd, path.basename(path.dirname(file))) === null ? "owner" : "manager", { why: "rerun" });
 }
 /**
  * Each undecided item's recommendation as a `decision-answer` row; hard blockers left for the
@@ -323,7 +420,7 @@ export function applyRecommendations(items, hasLoop, runtime, why) {
             answer: assumed
                 ? `Accept (assumed) — ${it.reason} (${why}, ${runtime}, ${today()})`
                 : `${it.recommended} — recommended; applied without asking (${runtime})`,
-            by: "headless",
+            by: "worker",
             assumed,
             runtime,
             ...(it.step === null ? {} : { step: it.step }),
@@ -653,7 +750,7 @@ export const decisionsCommand = {
     summary: "Build decision files: check the orchestrator's questions, write the engine's counts, apply recommendations, list assumed items.",
     verbs: {
         check: {
-            summary: "Check the orchestrator's decision file: a decision-counts row names it, lettered options with effects, a Recommended and a Default if unanswered line per question, no repeated number, no Q1 beside the engine's loop question.",
+            summary: "Check the orchestrator's decision file: a decision-counts row names it, lettered options with effects, a Recommended and a Default if unanswered line per question, no repeated number, no Q1 beside the engine's loop question. Print show and handoverShow, the handover's copy without the command lines.",
             use: "workflow",
             flags: [{ name: "file", type: "string", required: true, help: "the decision file" }],
             output: {
@@ -663,6 +760,7 @@ export const decisionsCommand = {
                 gateRerun: "whether the checked pause qualifies for a red gate re-run",
                 rerunFrom: "verify | holistic | tests when gateRerun is true, else null",
                 show: "the recorded loop display lines with the current retry effect; empty without a loop",
+                handoverShow: "the same lines without the manager and owner command lines and their absolute paths; the handover quotes this, never show",
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file has a malformed line",
@@ -678,7 +776,7 @@ export const decisionsCommand = {
                     problem,
                     ...(problem === null
                         ? pauseDisplay(file)
-                        : { gateRerun: false, rerunFrom: null, show: [] }),
+                        : { gateRerun: false, rerunFrom: null, show: [], handoverShow: [] }),
                 });
                 if (problem !== null)
                     ctx.log(`${path.basename(file)}: ${problem}`);
@@ -686,7 +784,7 @@ export const decisionsCommand = {
             },
         },
         counts: {
-            summary: "Append the engine's pause counts as a decision-counts row to the status.jsonl beside the decision file (Source changed from git, Gate, with --loop the loop question Q1; with no count flag a bare row). Print the owner's display lines and gateRerun / rerunFrom from the resume rule.",
+            summary: "Append the engine's pause counts as a decision-counts row to the status.jsonl beside the decision file (Source changed from git, Gate, with --loop the loop question Q1; with no count flag a bare row). Print the owner's display lines (show), handoverShow (the same without the command lines, for a handover) and gateRerun / rerunFrom from the resume rule.",
             use: "workflow",
             flags: [
                 {
@@ -720,6 +818,7 @@ export const decisionsCommand = {
                 gateRerun: "whether the open pause only asks to retry a red gate, using the resume rule",
                 rerunFrom: "verify | holistic | tests when gateRerun is true, else null",
                 show: "the attempt, progress, base-check and loop question lines the owner is shown",
+                handoverShow: "show without the manager and owner command lines and their absolute paths; a handover quotes this, never show",
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file is missing or has a malformed line; nothing written",
@@ -964,6 +1063,7 @@ export const decisionsCommand = {
                     workflow,
                     at: statusTimestamp(),
                     point,
+                    by: "worker",
                     why: isSettle ? "settled" : runtime === "GITHUB_ACTION" ? "headless" : "ask:false",
                     runtime,
                 };
@@ -1025,19 +1125,19 @@ export const decisionsCommand = {
             },
         },
         apply: {
-            summary: "Settle a pause's questions, appending decision-answer rows to the status.jsonl beside the decision file: --by=headless takes each recommendation; --by=owner confirms or rejects one assumed item or answers questions; --by=rerun answers the loop question Try again; --fix-task alone, with no --by, adds the fix task to a recorded Fix now and keeps who answered it.",
+            summary: "Settle a pause's questions, appending decision-answer rows to the status.jsonl beside the decision file: --by=worker takes each recommendation; --by=manager records the manager's answers in an active managed run, refusing any the owner alone may give; --by=owner confirms or rejects one assumed item or answers questions; --fix-task alone, with no --by, adds the fix task to a recorded Fix now and keeps who answered it.",
             use: "workflow",
             flags: [
                 { name: "file", type: "string", required: true, help: "the decision file" },
                 {
                     name: "by",
                     type: "string",
-                    help: "headless | owner | rerun; leave it off only for a lone --fix-task",
+                    help: "owner | manager | worker; leave it off only for a lone --fix-task",
                 },
                 {
                     name: "point",
                     type: "string",
-                    help: "--by=headless: the build ask point the pause belongs to, e.g. build.verify (required)",
+                    help: "--by=worker: the build ask point the pause belongs to, e.g. build.verify (required)",
                 },
                 { name: "q", type: "string", help: "--by=owner --confirm / --reject: the question number" },
                 { name: "confirm", type: "boolean", help: "--by=owner: confirm the assumed Accept" },
@@ -1046,13 +1146,24 @@ export const decisionsCommand = {
                     name: "answer",
                     type: "string",
                     repeatable: true,
-                    help: "--by=owner: one answer, Q{n}={option letter}, e.g. Q2=B; repeat for each question",
+                    help: "--by=owner or --by=manager: one answer, Q{n}={option letter}, e.g. Q2=B; repeat for each question",
+                },
+                {
+                    name: "step",
+                    type: "string",
+                    help: "--by=manager: the Decision order step (1-6) that decided",
+                },
+                { name: "goal", type: "string", help: "--by=manager at step 6: the goal that decided" },
+                {
+                    name: "reason",
+                    type: "string",
+                    help: "--by=manager: why the manager chose it, one line",
                 },
                 {
                     name: "fix-task",
                     type: "string",
                     repeatable: true,
-                    help: "--by=owner with --answer: Q{n}={task number} for a question answered Fix now in the same call; alone, with no --by, for a Fix now already recorded, keeping who answered it",
+                    help: "--by=owner or --by=manager with --answer: Q{n}={task number} for a question answered Fix now in the same call; alone, with no --by, for a Fix now already recorded, keeping who answered it",
                 },
                 {
                     name: "reason-file",
@@ -1067,18 +1178,19 @@ export const decisionsCommand = {
             ],
             output: {
                 status: "the pause's Status after the call: OPEN | ASSUMED | DECIDED",
-                applied: "--by=headless: question numbers settled on their recommendation",
-                hardBlockers: "--by=headless: question numbers with no recommendation, left for the owner",
-                loop: "--by=headless: the loop answer (Try again | Decide | Stop), or null",
-                fixNow: "--by=headless: question numbers settled as Fix now",
-                recorded: "--by=headless: the number of decision-answer rows appended",
+                applied: "--by=worker: question numbers settled on their recommendation",
+                hardBlockers: "--by=worker: question numbers with no recommendation, left for the owner",
+                loop: "--by=worker: the loop answer (Try again | Decide | Stop), or null",
+                fixNow: "--by=worker: question numbers settled as Fix now",
+                recorded: "--by=worker: the number of decision-answer rows appended",
                 decisionKey: "--by=owner --confirm: key of the decision row written",
-                problem: "why nothing was applied: the `decisions check` problem (no decision-counts row, no readable question, or a broken item rule); --by=owner and --by=rerun pass an old file, read as written",
+                problem: "why nothing was applied: the `decisions check` problem (no decision-counts row, no readable question, or a broken item rule); every --by form passes an old file, read as written",
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file is missing or has a malformed line; nothing written",
-                [EXIT_HARD_BLOCKERS]: "--by=headless: hard blockers remain (headless → Failure Path; a session asks them); --by=owner --confirm: the decisions.jsonl append failed",
+                [EXIT_HARD_BLOCKERS]: "--by=worker: hard blockers remain (headless → Failure Path; a session asks them); --by=owner --confirm: the decisions.jsonl append failed",
                 [EXIT_BAD_DECISION]: "nothing applied, as `problem` says: the file fails `decisions check`; no row written",
+                [EXIT_OWNER_ONLY]: "--by=manager: an answer only the owner may give (or an unclassified pause); nothing written for any answer in the call",
                 [EXIT_ROW_REFUSED]: "--by=owner --confirm: decisions.jsonl refused the decision row",
             },
             run: (ctx) => {
@@ -1086,15 +1198,24 @@ export const decisionsCommand = {
                 const pause = pauseOf(file);
                 const by = ctx.flags.by === undefined ? undefined : String(ctx.flags.by);
                 const statusNow = () => pauseStatus(readIf, file);
-                if (by === "headless") {
+                if (by !== "manager")
+                    for (const name of ["step", "goal", "reason"])
+                        if (ctx.flags[name] !== undefined)
+                            throw new CommandError(EXIT.USAGE, `unknown flag --${name}`);
+                if (by === "worker") {
                     if (typeof ctx.flags.point !== "string" || ctx.flags.point === "")
-                        throw new CommandError(EXIT.USAGE, "--by=headless needs --point (a build.* point)");
+                        throw new CommandError(EXIT.USAGE, "--by=worker needs --point (a build.* point)");
                     const point = askPoint(ctx.flags.point);
                     if (!point.startsWith("build."))
                         throw new CommandError(EXIT.USAGE, `--point must be a build. point, not ${point}`);
                     const statusFile = path.join(path.dirname(file), "status.jsonl");
                     if (!fs.existsSync(statusFile))
                         throw new CommandError(EXIT_NO_STATUS, `${statusFile} does not exist`);
+                    const askOf = (p) => (frozenAskSetting(statusFile, "build", p) ?? askSetting(ctx.cwd, p)).ask;
+                    const headerPoint = headerAskPoint(file);
+                    const asking = [point, ...(headerPoint === null ? [] : [headerPoint])].find(askOf);
+                    if (asking !== undefined && !headlessRun(ctx.cwd))
+                        throw new CommandError(EXIT.USAGE, `${asking} asks the owner in an attended run, so a worker cannot answer it; ask the owner`);
                     const refused = pauseProblem(readIf, file);
                     if (refused !== null) {
                         ctx.emit({
@@ -1109,6 +1230,7 @@ export const decisionsCommand = {
                         return EXIT_BAD_DECISION;
                     }
                     const runtime = classifyAt(ctx.cwd);
+                    const why = headlessRun(ctx.cwd) ? "headless" : "ask:false";
                     // A live session resuming a stopped loop asks the stopped question instead of stopping again.
                     if (!headlessRun(ctx.cwd) &&
                         pause.items.find((i) => i.n === 1)?.decision === null &&
@@ -1124,8 +1246,7 @@ export const decisionsCommand = {
                         ctx.log("hard blockers need the owner: Q1 (its loop already took an automatic Stop)");
                         return EXIT_HARD_BLOCKERS;
                     }
-                    const r = applyRecommendations(pause.items, undecidedBesidesLoop(readIf, file).hasLoop, runtime, runtime === "GITHUB_ACTION" ? "headless" : "ask:false");
-                    const why = runtime === "GITHUB_ACTION" ? "headless" : "ask:false";
+                    const r = applyRecommendations(pause.items, undecidedBesidesLoop(readIf, file).hasLoop, runtime, why);
                     for (const row of r.rows) {
                         const it = pause.items.find((i) => i.n === row.q);
                         const at = it.recommended === null ? -1 : it.options.indexOf(it.recommended);
@@ -1170,13 +1291,29 @@ export const decisionsCommand = {
                             : "--answer needs --by=owner");
                     }
                     if (!loneFixTask)
-                        throw new CommandError(EXIT.USAGE, "--by must be headless, owner or rerun; leave it off only for a lone --fix-task");
+                        throw new CommandError(EXIT.USAGE, "--by must be owner, manager or worker; leave it off only for a lone --fix-task");
                 }
-                else if (by !== "owner" && by !== "rerun") {
-                    throw new CommandError(EXIT.USAGE, "--by must be headless, owner or rerun");
+                else if (by !== "owner" && by !== "manager") {
+                    throw new CommandError(EXIT.USAGE, "--by must be owner, manager or worker");
                 }
-                else if (by === "owner" && loneFixTask) {
+                else if (loneFixTask) {
                     throw new CommandError(EXIT.USAGE, "--fix-task alone takes no --by: it adds the task to a recorded Fix now and keeps who answered it");
+                }
+                const fid = path.basename(path.dirname(file));
+                let managerFlags = null;
+                if (by === "manager") {
+                    if (managedRunFor(ctx.cwd, fid) === null)
+                        throw new CommandError(EXIT.USAGE, `no active managed run lists ${fid}`);
+                    if (answers.length === 0)
+                        throw new CommandError(EXIT.USAGE, "--by=manager needs --answer=Q{n}={letter}");
+                    if (confirmation || reasonFile !== undefined)
+                        throw new CommandError(EXIT.USAGE, "--by=manager takes --answer, not --confirm, --reject, --q or --reason-file");
+                    if (ctx.flags.step === undefined)
+                        throw new CommandError(EXIT.USAGE, "--by=manager needs --step (1-6)");
+                    managerFlags = {
+                        ...stepFlags(ctx.flags.step, ctx.flags.goal),
+                        reason: lineFlag("reason", ctx.flags.reason),
+                    };
                 }
                 // The full check the fold applies, so a row is written exactly when it counts. An old
                 // file passes.
@@ -1185,11 +1322,6 @@ export const decisionsCommand = {
                     ctx.emit({ status: statusNow(), problem: refused });
                     ctx.log(`${path.basename(file)}: ${refused}`);
                     return EXIT_BAD_DECISION;
-                }
-                if (by === "rerun") {
-                    answerRerun(file, ctx.cwd);
-                    ctx.emit({ status: statusNow() });
-                    return EXIT.OK;
                 }
                 if (answers.length > 0) {
                     if (ctx.flags.confirm === true ||
@@ -1217,6 +1349,55 @@ export const decisionsCommand = {
                         if (picked.get(q) !== "Fix now")
                             throw new CommandError(EXIT.USAGE, `--fix-task=${f}: Q${q} is not answered Fix now in this call`);
                         tasks.set(q, task);
+                    }
+                    if (managerFlags !== null) {
+                        const { reason, ...why } = managerFlags;
+                        const top = git(path.dirname(file), ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+                        const readAt = (rel) => readIf(path.resolve(top, rel));
+                        if (decisionRouted(readIf, file))
+                            throw new CommandError(EXIT.USAGE, `${path.basename(file)}: the build already acted on this pause (a build-decision row names it); no manager answer is written`);
+                        const acted = [...picked.keys()].filter((q) => pause.items.find((i) => i.n === q)?.fixTask != null);
+                        if (acted.length > 0)
+                            throw new CommandError(EXIT.USAGE, `${acted.map((q) => `Q${q}`).join(", ")}: the build already acted on the recorded answer (a fix task is recorded); no manager answer is written`);
+                        const denied = [...picked].flatMap(([q, option]) => {
+                            const who = whoMayAnswer(readAt, file, pause.items.find((i) => i.n === q), option);
+                            return who.by === "owner" ? [{ q, option, point: who.point }] : [];
+                        });
+                        if (denied.length > 0) {
+                            const lines = denied.map((d) => `Q${d.q} ${d.option}: owner only (${d.point})`);
+                            ctx.emit({ status: statusNow(), refused: denied });
+                            ctx.log(`only the owner may answer: ${lines.join("; ")}`);
+                            return EXIT_OWNER_ONLY;
+                        }
+                        const ownerHeld = [...picked.keys()].filter((q) => {
+                            const it = pause.items.find((i) => i.n === q);
+                            return it.by === "owner" && it.decision !== null && !ownerRerunRow(file, q);
+                        });
+                        if (ownerHeld.length > 0) {
+                            ctx.emit({ status: statusNow(), refused: ownerHeld.map((q) => ({ q })) });
+                            ctx.log(`only the owner may change an owner answer: ${ownerHeld.map((q) => `Q${q}`).join(", ")} (the owner already answered; he can change it with --by=owner)`);
+                            return EXIT_OWNER_ONLY;
+                        }
+                        const runtime = classifyAt(ctx.cwd);
+                        for (const [q, option] of picked) {
+                            const it = pause.items.find((i) => i.n === q);
+                            const accepted = option === "Accept";
+                            answerRow(file, ctx.cwd, q, accepted
+                                ? `Accept (assumed) \u2014 ${reason} (manager, ${runtime}, ${today()})`
+                                : `${option} \u2014 ${reason} (manager, ${today()})`, "manager", {
+                                why: "managed-run",
+                                point: whoMayAnswer(readAt, file, it, option).point.replace(/^ask:/, ""),
+                                question: it.title,
+                                chose: `${letterAt(it.options.indexOf(option))}) ${option}`,
+                                reason,
+                                ...why,
+                                runtime,
+                                ...(accepted ? { assumed: true } : {}),
+                                ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
+                            });
+                        }
+                        ctx.emit({ status: statusNow(), decisionKey: null });
+                        return EXIT.OK;
                     }
                     for (const [q, option] of picked) {
                         const prev = pause.items.find((i) => i.n === q);
@@ -1295,7 +1476,7 @@ export const decisionsCommand = {
             output: {
                 file: "the decision file read",
                 status: "the pause's Status: OPEN | ASSUMED | DECIDED",
-                items: "[{q, title, answer, by, assumed, rejected, deferred, fixTask}], answer null while unanswered",
+                items: "[{q, title, answer, by, assumed, rejected, deferred, fixTask, flag?}], answer null while unanswered, or with a flag when a manager answer stands outside an active managed run bound to the file's FID",
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file has a malformed line",
@@ -1303,19 +1484,25 @@ export const decisionsCommand = {
             run: (ctx) => {
                 const file = path.resolve(ctx.cwd, String(ctx.flags.file));
                 const items = pauseOf(file).items;
+                const fid = path.basename(path.dirname(file));
+                const bound = items.some((i) => i.by === "manager") && managedRunFor(ctx.cwd, fid) !== null;
                 ctx.emit({
                     file: path.relative(ctx.cwd, file),
                     status: pauseStatus(readIf, file),
-                    items: items.map((i) => ({
-                        q: i.n,
-                        title: i.title,
-                        answer: i.decision,
-                        by: i.by,
-                        assumed: i.assumed,
-                        rejected: i.rejected,
-                        deferred: i.deferred,
-                        fixTask: i.fixTask,
-                    })),
+                    items: items.map((i) => {
+                        const stray = i.by === "manager" && !bound;
+                        return {
+                            q: i.n,
+                            title: i.title,
+                            answer: stray ? null : i.decision,
+                            by: i.by,
+                            assumed: i.assumed,
+                            rejected: i.rejected,
+                            deferred: i.deferred,
+                            fixTask: i.fixTask,
+                            ...(stray ? { flag: `manager answer outside an active managed run for ${fid}` } : {}),
+                        };
+                    }),
                 });
                 return EXIT.OK;
             },

@@ -27,6 +27,8 @@ export const PLAN_FIELDS = [
     "TEST FIRST",
     "TEST EXCEPTION",
 ];
+/** A challenge or review task's `**Severity:**` meta value. */
+export const SEVERITY = /\*\*Severity:\*\*\s*(CRITICAL|HIGH|MEDIUM|LOW)\b/;
 /** Why every plan reader (`tests`, `tasks`, `ledgers triage`) refuses a plan with no task blocks. */
 export const NO_MARKERS_REASON = "this plan has no task markers; run /bkit-build again to convert it";
 /** Heading title of an engine-appended test-takeover group. */

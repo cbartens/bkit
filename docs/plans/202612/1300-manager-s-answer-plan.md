@@ -23,7 +23,7 @@ This plan:
 - Adds `bkit decisions apply --by=manager`, which checks each chosen option against the managed-run authority rules and refuses an owner-only answer.
 - Makes `bkit decisions answers` ignore a manager answer outside an active managed run bound to the decision file's FID.
 - Prints, in a bound managed run, who may answer each option and the command for each (the issue's 2026-12-24 comment; settled as Assumption 7). The owner command takes the form for the manager's host, read from a `host` file the manager writes beside the run's `active` marker; a run with no `host` file prints both forms, each labelled with its host (the owner's answer to Q5, decision `1300-manager-host-file-picks-owner-command-form`). `/bkit-manage` (#1073) writes that file in each per-host copy, and until then the manual #260 manager prompt writes it; this plan does not plan that work.
-- Fixes the readers that match `by` by exact value, and rewrites rows written before the rename once, during `bkit upgrade`, in the checkout it runs in and in every other live worktree (the owner's answers to Q2 and Q9, decision `1300-old-by-values-migrated-on-upgrade`).
+- Fixes the readers that match `by` by exact value, and rewrites rows written before the rename once, during `bkit upgrade`, in the checkout it runs in only; another worktree's logs are rewritten by its own upgrade once it has merged the new engine (the owner's answers to Q2 and Q128, decision `1300-old-by-values-migrated-on-upgrade`).
 
 **Source:** `docs/plans/202612/logs/1300-manager-s-answer/plan-input-1.md` (bug-shape issue body, four comments, owner naming decision). No design doc and no earlier plan exist. Workstreams: none named, so the whole issue is in scope. Plan caps: 5 tasks and 25 `TEST FIRST` tests per group; 10 tests across 3 test files per task.
 
@@ -77,7 +77,7 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 - **IF** the chosen option is owner-only (plan review, a hard blocker, a sensitive file, accepting a gap or a `HIGH` / `CRITICAL` / unfixable finding, or an unclassified pause) **→ THEN** the command exits 7, names the point and writes nothing.
 - **IF** no active managed run lists the decision file's FID **→ THEN** `--by=manager` is refused, and `decisions answers` prints any manager answer as `null` with a `flag`.
 - **WHEN** a worker takes recommendations with `--by=worker` **→ THEN** the row says `by: worker` and an honest `why`; **IF** the point has `ask: true` in an attended run **→ THEN** the command is refused.
-- **WHEN** `bkit upgrade` runs over status logs written before the rename **→ THEN** it rewrites each `by: headless` row to `by: worker` and each `by: rerun` row to `by: owner` with `why: rerun`, once, in the checkout it runs in and in every other live worktree that `git worktree list --porcelain` lists, so a run paused across the upgrade routes and summarises as before (the owner's answer to Q9).
+- **WHEN** `bkit upgrade` runs over status logs written before the rename **→ THEN** it rewrites each `by: headless` row to `by: worker` and each `by: rerun` row to `by: owner` with `why: rerun`, once, in the checkout it runs in only, and leaves every other worktree's status logs byte for byte unchanged, so a build still running the old engine keeps reading the values it matches; that worktree's own upgrade rewrites its logs after it merges the new engine (the owner's answer to Q128).
 
 ### Concrete Example
 
@@ -113,7 +113,7 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 | A manager `Try again` at a used-up `build.verify` loop | `decisions route` grants one more fix round, as for the owner. |
 | A run paused before the upgrade with an automatic `Stop` written `by: headless` | `bkit upgrade` rewrites the row to `by: worker`, so it is still read as an automatic `Stop` and a live resume asks the stopped question. |
 | `bkit upgrade` runs twice, or over a status log another branch merged back with an old copy of a rewritten row | The second run changes nothing; an old copy whose rewrite is already in the file is dropped. |
-| A status log in this checkout and a run paused in another worktree | The upgrade rewrites the logs of the checkout it runs in and of every other live worktree (the owner's answer to Q9); the other worktree holds an uncommitted change to its tracked run log until its build commits, and a resume keeps the run's own log through the carry commit. |
+| A status log in this checkout and a run paused in another worktree | The upgrade rewrites the logs of the checkout it runs in only; the other worktree's log stays byte for byte unchanged until that worktree merges the new engine and runs its own upgrade (the owner's answer to Q128). |
 | A manager answer read by `decisions answers` after the managed run's marker is gone | `answer: null` and a `flag`, so a standalone fixer does not act on it. |
 | A stale marker that still lists the FID | Treated as bound: the engine cannot tell a stale marker from a live one (Assumption 1). The owner accepted this (answer to Q8): Task 10 rewords the authority boundary sentence so that removing a finished run's marker is the manager's job. |
 | Pause shown outside a bound managed run | `show` is unchanged. |
@@ -134,7 +134,7 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 | migrateStatusAnswerText leaves other rows, by ship and rewritten rows unchanged and drops an old copy of a rewritten row | Unit | `.bkit/core/engine/ledgers/migrate.test.ts` | 1 |
 | mergeCanonicalHashes keeps status logs out of canonicalHashes | Unit | `.bkit/core/engine/install/version-file.test.ts` | 1 |
 | migrateDecisionAnswerBy (via runBkitDocs) rewrites old status rows once and a dry run records the same writes | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 1 |
-| migrateDecisionAnswerBy rewrites the status logs of a linked worktree | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 1 |
+| migrateDecisionAnswerBy leaves a linked worktree's status log byte for byte unchanged | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 1 |
 | an automatic Stop by worker stays automatic in a live session | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 2 |
 | a Try again with why rerun does not count as the owner continuing | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 2 |
 | a gate re-run answered by owner with why rerun resolves the failed gate | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 2 |
@@ -182,6 +182,23 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 | check shows the same who-may-answer lines on resume | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
 | counts show is unchanged outside a managed run | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
 | rendered mirrors, `cli.md`, shared instructions and word ceilings match the edited sources | Static | `pnpm bkit:gate:static` (`bkit check`, `cli-doc.test.ts`, `instructions.test.ts`, `bkit:text:ceiling check`) | 10 |
+| migrateDecisionAnswerBy leaves a linked worktree's status log byte for byte unchanged | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 11 |
+| route --rerun records Try again by owner with why rerun | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 11 |
+| whoMayAnswer reads a challenge task's severity from the plan's task blocks, not a fenced example | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 12 |
+| apply --by=manager takes a MEDIUM challenge Accept when a fenced example shows the same task as HIGH | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| apply --by=manager refuses a question the owner already answered | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 13 |
+| apply --by=worker refuses a plan review passed with another build point when build.plan asks the owner | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 14 |
+| counts shows the manager command and both owner command forms with the absolute decision file path | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 15 |
+| counts handover show holds no absolute checkout path in a bound managed run | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 15 |
+| check prints the same handover show on resume | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 15 |
+| counts and check write no absolute checkout path to the decision file or the status log in a bound managed run | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 15 |
+| Decision Pause step 7 quotes the handover show, never PAUSE_SHOW | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 15 |
+| this repository's tracked run logs hold no retired `by` value and `bkit check` reports no drift | Static | `pnpm bkit:gate:static` (`bkit check`) | 16 |
+| migrateStatusLogs leaves the target of a symbolic link at its temporary path unchanged | Unit | `.bkit/core/engine/ledgers/migrate.test.ts` | 17 |
+| counts in a linked worktree prints the owner command with the main checkout's bkit path | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 18 |
+| apply --by=manager run from the main checkout takes a MEDIUM challenge Accept on a worktree pause | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 19 |
+| apply --by=manager refuses a question whose recorded answer already carries a fix task | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 20 |
+| apply --by=manager refuses a pause a build-decision row already routed | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 20 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -197,10 +214,10 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 <!-- prettier-ignore -->
 | Change | Kind | Who notices |
 | --- | --- | --- |
-| `bkit decisions apply --by=headless` becomes `--by=worker`; `--by=headless` exits 2 with `--by must be owner, manager or worker` | Breaking CLI flag | Any script or prompt that calls the old flag. bkit's only caller is `.bkit/core/workflows/bkit-build.md` (the Limits bullet, Decision Pause step 3 and the step checklist), updated in Task 3. A session that loaded the old workflow text before the upgrade gets exit 2 once; the message names the new values, so the agent can retry with `--by=worker`. |
-| `bkit decisions apply --by=rerun` is removed | Breaking CLI flag | No workflow calls it; `bkit decisions route --rerun` stays the re-run writer. |
+| `bkit decisions apply --by=headless` becomes `--by=worker`; `--by=headless` exits 2 with `--by must be owner, manager or worker` | Breaking CLI flag | Any script or prompt that calls the old flag. bkit's callers are `.bkit/core/workflows/bkit-build.md` (the Limits bullet, Decision Pause step 3 and the step checklist), updated in Task 3, and the five manager prompt copies (`.claude/commands/manage.md`, `.cursor/commands/manage.md`, `.opencode/commands/manage.md`, `.agents/skills/manage/SKILL.md`, `.agents/plugins/bkit/skills/manage/SKILL.md`), which now name `--by=worker`, `--by=manager` and the `host` file. A session that loaded the old workflow text before the upgrade gets exit 2 once; the message names the new values, so the agent can retry with `--by=worker`. |
+| `bkit decisions apply --by=rerun` is removed | Breaking CLI flag | No workflow calls it. The five manager prompt copies called it for load-only red gates and now name `bkit decisions route --rerun`, which stays the re-run writer. |
 | `decision-answer.by` values: `owner`, `manager`, `worker`; `headless` and `rerun` are no longer written. `ship`, written by `decisions pending --defer`, stays unchanged and is not rewritten. | Status row contract | Engine readers (Task 2), `.bkit/core/.bkit/jsonl.md`, `docs/data-schema.md`. |
-| `bkit upgrade` rewrites every `decision-answer` row with `by: headless` to `by: worker`, and every row with `by: rerun` to `by: owner` with `why: rerun`, in the status logs of the checkout it runs in and of every other live worktree that `git worktree list --porcelain` lists, once (Task 1, the owner's answer to Q9). On 2026-12-24 that is 36 tracked `status.jsonl` files and 210 rows (200 `headless`, 10 `rerun`) in this checkout. Each other worktree then holds an uncommitted change to its tracked run log until its build commits; a resume keeps the run's own log through the carry commit. | Upgrade migration | Every consumer's run history, including builds paused in other worktrees; `docs/migrations.md`. |
+| `bkit upgrade` rewrites every `decision-answer` row with `by: headless` to `by: worker`, and every row with `by: rerun` to `by: owner` with `why: rerun`, in the status logs of the checkout it runs in only, once (Task 1, the owner's answer to Q128). On 2026-12-24 that is 36 tracked `status.jsonl` files and 210 rows (200 `headless`, 10 `rerun`) in this checkout. Another worktree's logs stay unchanged until that worktree merges the new engine and runs its own upgrade. | Upgrade migration | Every consumer's run history, one checkout per upgrade; `docs/migrations.md`. |
 | `decision-answer.why` gains `rerun` and `managed-run` beside `headless`, `ask:false` and `settled`; a re-run row is recognised by `why: rerun` whatever its `by`; `decisions route --rerun` writes `by: manager` when an active managed run lists the FID, else `by: owner` | Status row contract | Same readers and docs. |
 | `bkit decisions record` rows carry `by: worker` | Status row contract | `DecisionRecordRow` in `.bkit/core/engine/ledgers/status.ts`. |
 | `--by=worker` refuses a point whose resolved `ask` is `true` in an attended run | Behaviour | A workflow that ignored `PAUSE_ASK`; the shipped build already calls it only when `PAUSE_ASK` is false. |
@@ -253,7 +270,7 @@ The plan touches no CI workflow, hook, guard, install permission, secret or rele
 4. **Keep `--by=rerun` as a CLI mode that writes `by: owner`.** Rejected, Decision order step 2: decision `489-no-code-without-a-production-caller`; `decisions route --rerun` is the only caller (decision `1300-rerun-answers-only-through-route`).
 5. **Write `--by=worker` rows at an `ask: true` point with a new `why`.** Rejected, Decision order step 3: **Decide or ask** says such a point is asked (decision `1300-worker-answers-follow-the-ask-setting`).
 6. **Bind manager answers through prompt text only.** Rejected, Decision order step 3: `.bkit/workflows.md` § Managed-run ask-point authority limits Group 2 to a bound child FID, and the deferral this closes asks for the engine to check it (decision `1300-manager-answers-honoured-only-in-bound-runs`).
-7. **Read old rows as the new values at parse time, or no migration.** Rejected by the owner's answer to Q2 (decision `1300-old-by-values-migrated-on-upgrade`): an idempotent migration rewrites the old rows once during `bkit upgrade`, as the **bkit migrations** rule requires, and it also reaches every other live worktree (the owner's answer to Q9).
+7. **Read old rows as the new values at parse time, or no migration.** Rejected by the owner's answer to Q2 (decision `1300-old-by-values-migrated-on-upgrade`): an idempotent migration rewrites the old rows once during `bkit upgrade`, as the **bkit migrations** rule requires, in the checkout the upgrade runs in only (the owner's answer to Q128).
 8. **Parse the authority table at run time.** Rejected by the owner's answer to Q7 (decision `1300-who-may-answer-rules-in-engine-with-parity-test`): engine lists plus a parity test.
 9. **A liveness check on the managed-run marker.** Rejected by the owner's answer to Q8 (decision `1300-manager-answers-honoured-only-in-bound-runs`): the boundary sentence makes marker removal the manager's job; the liveness contract itself is `Out of Scope`.
 10. **Future phase:** a `decisions record --by=manager` for a manager answering `ask:design.grill` turns, and the harvest's split of manager-answered stops from owner waits. Both are listed under `Suggested Scope Expansion` for the owner, and the harvest split is also an `Out of Scope` row.
@@ -404,7 +421,6 @@ Every capability below is a bkit-internal contract (status rows, decision files,
 | Old row values rewritten on upgrade | `.bkit/core/engine/ledgers/migrate.ts` | `git grep -n 'migrateLedgers\|migrateLedgerText'`; `git grep -n 'migrateLedgerSchema'`; `docs/migrations.md` § Migrations | `migrateLedgerText` / `migrateLedgers` rewrite ledger rows in place (drop an old copy, temp file + rename, `withTargetLock`, `pendingLedgerIntentsFor`); they cover only `SCHEMA_LEDGERS`, not status logs | EXTEND | Add `migrateStatusAnswerText` and `migrateStatusLogs` beside them, on the same write path (decision `1300-old-by-values-migrated-on-upgrade`). |
 | Upgrade-path call of the status rewrite | `.bkit/core/engine/install/modules/core.ts` | `git grep -n 'migrateLedgerSchema\|function runBkitDocs'` | `migrateLedgerSchema`, called by `runBkitDocs` on install and upgrade | EXTEND | Add `migrateDecisionAnswerBy` beside it, recorded in the write set the same way, so a dry run computes the same writes. |
 | Status logs kept out of drift hashes | `.bkit/core/engine/install/version-file.ts` (`mergeCanonicalHashes`) | `git grep -n isSchemaLedger` | `isSchemaLedger` keeps ledgers out of `canonicalHashes` | EXTEND | Also skip paths `isStatusLog` matches, so a rewritten run log never gets a hash. |
-| Live worktrees for the rewrite | `.bkit/core/engine/commands/workflow/plans.ts` (`activeRoots`) | `git grep -n -E '"worktree", "list", "--porcelain"'` | `activeRoots` (main checkout plus every live worktree); `parseWorktreeHolding` in `commands/lib.ts` finds one branch's worktree only | EXTEND | Export `activeRoots` and loop `migrateStatusLogs` over it (the owner's answer to Q9). |
 | Exact-value readers | `open-decision.ts`, `summary.ts`, `counters.ts` | `git grep -n -E 'by (===\|!==) "(headless\|rerun\|owner\|manager)"'` | `isAutomaticStop`, `gateRerunPause`, `continuedByOwner` | EXTEND | Switch to the new values and skip `why: rerun` where only the owner's own answer counts. |
 | Re-run writer | `.bkit/core/engine/commands/workflow/decisions.ts` (`answerRerun`) | `git grep -n 'answerRerun\|by=rerun'` | `answerRerun`, called by `route --rerun` and `apply --by=rerun` | EXTEND | Write `why: rerun` with `by: manager` when `managedRunFor` holds, else `by: owner`; drop the `apply` caller. |
 | `record` rows say who | `.bkit/core/engine/commands/workflow/decisions.ts` (`record`) | read `record.run` | `base` row builder | EXTEND | Add `by: worker` to `base`. |
@@ -436,17 +452,12 @@ None. bkit has no database. The upgrade rewrite of old status rows (Task 1) is r
 #### [MODIFY] `.bkit/core/engine/install/modules/core.ts`
 
 - **Existence Check:** exists; `runBkitDocs` at line 326, `migrateLedgerSchema` at 535.
-- New `migrateDecisionAnswerBy(dryRun, ws, logPrefix)`, called by `runBkitDocs` after `migrateLedgerSchema`: runs `migrateStatusLogs(process.cwd(), dryRun)`, records each rewritten file in the write set and logs one `core:` line per file. It also runs `migrateStatusLogs` on every other live worktree from `activeRoots`, logging those files without recording them, because the write set holds paths of this checkout only (the owner's answer to Q9).
+- New `migrateDecisionAnswerBy(dryRun, ws, logPrefix)`, called by `runBkitDocs` after `migrateLedgerSchema`: runs `migrateStatusLogs(process.cwd(), dryRun)`, records each rewritten file in the write set and logs one `core:` line per file. It reads no other worktree: it never calls `activeRoots` or `git worktree list`, so a build running the old engine elsewhere keeps its own log (the owner's answer to Q128).
 
 #### [MODIFY] `.bkit/core/engine/install/version-file.ts`
 
 - **Existence Check:** exists; `mergeCanonicalHashes` skips `isSchemaLedger` paths (lines 190 and 201).
 - `mergeCanonicalHashes` also skips `isStatusLog` paths (Sensitive-file changes).
-
-#### [MODIFY] `.bkit/core/engine/commands/workflow/plans.ts`
-
-- **Existence Check:** exists; module-private `activeRoots` at line 495.
-- Exports `activeRoots` for `migrateDecisionAnswerBy`.
 
 ### Engine — status rows and readers
 
@@ -553,7 +564,7 @@ None.
 | `docs/design.md` | None: no UI. |
 | `docs/testing.md` | § Key test files: only the rows whose description this change makes wrong are updated, and no row copies a test name (the owner's test-trim answer). |
 | `docs/observability.md` | § Bookkeeping effects and receipts: `## Decisions Taken Without You` lines name who decided. |
-| `docs/migrations.md` | § Migrations: row for the upgrade rewrite of old `decision-answer.by` values in this checkout and every other live worktree (Task 1). |
+| `docs/migrations.md` | § Migrations: row for the upgrade rewrite of old `decision-answer.by` values in the checkout the upgrade runs in only (Task 1). |
 | `.bkit/core/.bkit/workflows.md` (mirror `.bkit/workflows.md`) | Status row table `decision-answer` (line 316); the verify-pause coverage row on re-runs (line 539); § Ask points `--by=worker`, `by: worker` (lines 1020, 1024 and 1054); § Managed-run ask-point authority: the manager records with `bkit decisions apply --by=manager`, exit 7 refusal, the `Who may answer` block, the run's `host` file and the owner form it picks (Q5), and the stale-marker sentence per Q8. |
 | `.bkit/core/.bkit/jsonl.md` (mirror `.bkit/jsonl.md`) | Replace the `headless` / `rerun` note with the `by` and `why` value lists; § Ledgers & Writers names `bkit decisions apply --by=worker`. |
 | `.bkit/core/.bkit/providers.md` (mirror `.bkit/providers.md`) | § Guardrails `Owner answers` row: `--by=manager` and `--by=worker` get no ask and no refusal on any host. |
@@ -568,7 +579,7 @@ None.
 | --- | --- | --- |
 | **DB** | None: no database. | Status rows are append-only text. |
 | **Code** | `git revert {COMMIT}` of the change, then `pnpm build` and `pnpm tsx .bkit/core/engine/cli.ts upgrade`. | The old engine does not read `by: worker` or `why: rerun`, and the revert does not undo the upgrade's rewrite of old rows, so a run paused across the revert can misroute: an automatic `Stop` would stop again, and a gate fixed by a re-run would read as a failure. Finish or restart such runs after the revert. |
-| **Risk window** | Runs paused while the engine version changes, and sessions that loaded the old workflow text. | The upgrade migration (Task 1) covers old rows in the checkout it runs in and in every other live worktree; nothing covers new rows read by an old engine. A session that loaded the old `bkit-build.md` calls `--by=headless` and gets exit 2 once, taking the Failure Path; the refusal names `owner, manager or worker`, so the agent can retry with `--by=worker`. |
+| **Risk window** | Runs paused while the engine version changes, and sessions that loaded the old workflow text. | The upgrade migration (Task 1) covers old rows in the checkout it runs in; another worktree's old rows are covered by its own upgrade after it merges the new engine; nothing covers new rows read by an old engine. A session that loaded the old `bkit-build.md` calls `--by=headless` and gets exit 2 once, taking the Failure Path; the refusal names `owner, manager or worker`, so the agent can retry with `--by=worker`. |
 
 Code-only — `git revert` sufficient.
 
@@ -584,12 +595,12 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Rewrite old `by` values once during `bkit upgrade`
+- [x] **TASK 1:** Rewrite old `by` values once during `bkit upgrade` — gaps carried by TASK 11
   - **UPDATE:** `.bkit/core/engine/ledgers/migrate.ts`: new exports `migrateStatusAnswerText(text)`, `migrateStatusLogs(root, dryRun)` and `isStatusLog(relPath)`, as `Architecture & Component Changes` describes: a `decision-answer` row with `by: "headless"` becomes `by: "worker"`, one with `by: "rerun"` becomes `by: "owner"` with `why: "rerun"`, every other line stays byte for byte, and an old copy whose rewrite is already in the file is dropped
   - **UPDATE:** `runBkitDocs` in `.bkit/core/engine/install/modules/core.ts`: calls the new `migrateDecisionAnswerBy(dryRun, ws, logPrefix)` after `migrateLedgerSchema`; it runs `migrateStatusLogs(process.cwd(), dryRun)`, records each rewritten file in the write set and logs one `core:` line per file, so a dry run computes the same writes
   - **UPDATE:** `mergeCanonicalHashes` in `.bkit/core/engine/install/version-file.ts`: also skips `isStatusLog` paths, so a rewritten run log never gets a drift hash
-  - **UPDATE:** `activeRoots` in `.bkit/core/engine/commands/workflow/plans.ts`: exported; `migrateDecisionAnswerBy` also runs `migrateStatusLogs` on every other live worktree it lists, logging those files without recording them in the write set (the owner's answer to Q9)
-  - **UPDATE:** `docs/migrations.md`: § Migrations row `Old decision-answer by values renamed` (where it runs, including every other live worktree, what it rewrites, release range "up to 6.3.x", the test files below)
+  - **UPDATE:** `migrateDecisionAnswerBy` in `.bkit/core/engine/install/modules/core.ts`: rewrites `process.cwd()` only and calls neither `activeRoots` nor `git worktree list`; `activeRoots` in `.bkit/core/engine/commands/workflow/plans.ts` stays module-private (the owner's answer to Q128)
+  - **UPDATE:** `docs/migrations.md`: § Migrations row `Old decision-answer by values renamed` (where it runs: the checkout the upgrade runs in only, with another worktree migrated by its own upgrade; what it rewrites, release range "up to 6.3.x", the test files below)
   - **READ:** `migrateLedgerText` in `.bkit/core/engine/ledgers/migrate.ts`: the rewrite and old-copy pattern
   - **READ:** `migrateLedgers` in `.bkit/core/engine/ledgers/migrate.ts`: target lock, pending-intent refusal, temp file and rename
   - **READ:** `migrateLedgerSchema` in `.bkit/core/engine/install/modules/core.ts`: the write-set and log-line pattern
@@ -597,19 +608,19 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
   - **READ:** `.agents/rules.md`: § Repo Authoring **bkit migrations**
   - **READ:** `docs/testing.md`: § Test first, § Key test files
   - **READ:** `docs/data-schema.md`: § Checkout records
-  - **DONE WHEN:** the five tests below pass; `docs/migrations.md` holds the new row; `pnpm build` leaves `dist/` matching the source; `pnpm tsx .bkit/core/engine/cli.ts upgrade` rewrites this checkout's status logs, never a hand edit (36 tracked files and 210 rows on 2026-12-24), and after it `git grep -l -E '"by":"(headless|rerun)"' -- 'docs/plans/**/status.jsonl'` prints nothing, a second upgrade run logs no status-log rewrite, `bkit check` passes, and `.bkit/version` holds no `status.jsonl` hash.
+  - **DONE WHEN:** the five tests below pass; `docs/migrations.md` holds the new row; `pnpm build` leaves `dist/` matching the source; `pnpm tsx .bkit/core/engine/cli.ts upgrade` rewrites this checkout's status logs, never a hand edit (36 tracked files and 210 rows on 2026-12-24), and after it `git grep -l -E '"by":"(headless|rerun)"' -- 'docs/plans/**/status.jsonl'` prints nothing, a second upgrade run logs no status-log rewrite in this checkout, no other worktree's `status.jsonl` changes, `bkit check` passes, and `.bkit/version` holds no `status.jsonl` hash.
   - **TEST FIRST:**
     - `.bkit/core/engine/ledgers/migrate.test.ts` `migrateStatusAnswerText rewrites old decision-answer by values to worker and owner with why rerun` fails on `migrateStatusAnswerText` not being exported, so a `by: headless` row is never rewritten to `by: worker`
     - `.bkit/core/engine/ledgers/migrate.test.ts` `migrateStatusAnswerText leaves other rows, by ship and rewritten rows unchanged and drops an old copy of a rewritten row` fails on `migrateStatusAnswerText` not being exported
     - `.bkit/core/engine/install/version-file.test.ts` `mergeCanonicalHashes keeps status logs out of canonicalHashes` fails on a `docs/plans/…/status.jsonl` path keeping its hash
     - `.bkit/core/engine/install/modules/core.integration.test.ts` `migrateDecisionAnswerBy (via runBkitDocs) rewrites old status rows once and a dry run records the same writes` fails on the seeded status log still holding `"by":"headless"` after `runBkitDocs`
-    - `.bkit/core/engine/install/modules/core.integration.test.ts` `migrateDecisionAnswerBy rewrites the status logs of a linked worktree` fails on the linked worktree's status log still holding `"by":"headless"`
+    - `.bkit/core/engine/install/modules/core.integration.test.ts` `migrateDecisionAnswerBy leaves a linked worktree's status log byte for byte unchanged` fails on the linked worktree's status log being rewritten to `"by":"worker"` by an upgrade run in the main checkout of a temp-dir repo
 
 <!-- bkit:task 1 end -->
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Switch the status-log readers to `worker`, `manager` and `owner` with `why: rerun`
+- [x] **TASK 2:** Switch the status-log readers to `worker`, `manager` and `owner` with `why: rerun`
   - **UPDATE:** `isAutomaticStop` in `.bkit/core/engine/commands/workflow/open-decision.ts`: matches `by === "worker"`
   - **UPDATE:** `continuedByOwner` in `.bkit/core/engine/commands/workflow/counters.ts`: the loop branch skips a row with `why === "rerun"`; the `UNSETTLED` branch and the `UNSETTLED` route check in `decisions.ts` (line 1846) stay as they are, because no re-run writer reaches an `UNSETTLED` pause
   - **UPDATE:** `gateRerunPause` in `.bkit/core/engine/commands/workflow/summary.ts`: the re-run match reads `why === "rerun"` whatever `by` says, because a re-run row names the owner or the manager; the in-session `Try again` accepts `owner`, `worker` or `manager` rows whose `why` is not `rerun`
@@ -631,7 +642,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Write `by: worker` with an honest `why`, retire `--by=headless` and `--by=rerun`, and name who decided in the summary
+- [x] **TASK 3:** Write `by: worker` with an honest `why`, retire `--by=headless` and `--by=rerun`, and name who decided in the summary — gaps carried by TASK 11
   - **UPDATE:** `apply` in `.bkit/core/engine/commands/workflow/decisions.ts`: `--by` takes `owner` or `worker`; the worker branch keeps the headless branch's `--point` and exit codes, takes `why` from `headlessRun` (→ `headless`) or the point's resolved `ask` (`frozenAskSetting`, else `askSetting`; false → `ask:false`), and exits 2 naming the point and `asks the owner` when `ask` is true in an attended run, writing nothing; any other value exits 2 with `--by must be owner, manager or worker`
   - **UPDATE:** `applyRecommendations` in `.bkit/core/engine/commands/workflow/decisions.ts`: rows carry `by: "worker"`; returns `WorkerAnswer` rows
   - **DELETE:** `HeadlessAnswer` in `.bkit/core/engine/commands/workflow/decisions.ts`: replaced by `WorkerAnswer`
@@ -677,7 +688,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Tell whether an active managed run lists a FID, and name the manager on a re-run answer in that run
+- [x] **TASK 4:** Tell whether an active managed run lists a FID, and name the manager on a re-run answer in that run
   - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: new export `managedRunFor(cwd, fid)` beside `isManagedRun`: returns the run folder `<outboxRoot>/manage/{N}` whose `active` has a line equal to the FID or its leading number, else `null`, so Task 9 can read the run's `host` file from it; the marker is found under the main `.git` (`--git-common-dir`) from the main checkout and from a linked worktree; an unreadable marker is not a match; `isManagedRun` keeps its one caller (`workflows.ts`)
   - **UPDATE:** `answerRerun` in `.bkit/core/engine/commands/workflow/decisions.ts`: writes `by: "manager"` with `why: "rerun"` when `managedRunFor(cwd, fid)` holds, else `by: "owner"` with `why: "rerun"` (the owner's answer to Q3, decision `1300-rerun-answers-only-through-route`)
   - **READ:** `outboxRoot` in `.bkit/core/engine/commands/lib.ts`: the `<git-common>/bkit-outbox` path
@@ -696,11 +707,34 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:group 2 start -->
 
-### TASK GROUP 2: Who may answer, and the manager's answer command
+### TASK GROUP 2: The upgrade migration stays in its own checkout
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Keep the status-log rename to the checkout the upgrade runs in, and clear the last retired `by` literal
+  - **UPDATE:** `migrateDecisionAnswerBy` in `.bkit/core/engine/install/modules/core.ts`: rewrites `process.cwd()` only; delete the loop over `activeRoots(process.cwd())` and the `activeRoots` import, so it calls neither `activeRoots` nor `git worktree list` (the owner's answer to Q128, decision `1300-old-by-values-migrated-on-upgrade`)
+  - **UPDATE:** `activeRoots` in `.bkit/core/engine/commands/workflow/plans.ts`: module-private again, with no export
+  - **UPDATE:** `docs/migrations.md`: § Migrations row `Old decision-answer by values renamed` says it rewrites the checkout the upgrade runs in only, and that another worktree is migrated by its own upgrade after it merges the new engine
+  - **UPDATE:** `.bkit/core/engine/install/modules/core.integration.test.ts`: the test `migrateDecisionAnswerBy rewrites the status logs of a linked worktree` is replaced by the `TEST FIRST` test below; every test of the migration runs in a temporary repository, never the real checkout
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: in `route --rerun records Try again by owner with why rerun`, the negative check on the raw status line reads the parsed row's `by` instead of holding the retired literal, so Task 3's search for retired `by` values prints nothing
+  - **READ:** `docs/plans/202612/logs/1300-manager-s-answer/build-plan-verify-1-2.md`: § Identified Gaps Log
+  - **READ:** `docs/plans/202612/logs/1300-manager-s-answer/build-decision-1-2.md`: Q2-Q5
+  - **DONE WHEN:** the two tests below pass; `git grep -n -E 'activeRoots|worktree", "list' -- .bkit/core/engine/install/modules/core.ts` prints nothing; `git grep -n -E 'by: "(headless|rerun)"|"by":"(headless|rerun)"' -- ':(glob).bkit/core/engine/**/*.test.ts' ':!.bkit/core/engine/ledgers/migrate.test.ts' ':!.bkit/core/engine/install/modules/core.integration.test.ts'` prints nothing; `docs/migrations.md` names the checkout the upgrade runs in only; `pnpm build` leaves `dist/` matching the source; a dry run of the built `dist/` (`node dist/cli.js check`) logs no status-log rename outside this checkout.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/modules/core.integration.test.ts` `migrateDecisionAnswerBy leaves a linked worktree's status log byte for byte unchanged` fails on the linked worktree's status log being rewritten to `"by":"worker"` by an upgrade run in the main checkout of a temp-dir repo
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `route --rerun records Try again by owner with why rerun` fails on the parsed status row's `by` not being `"owner"` or its `why` not being `"rerun"`, checked on the parsed row instead of a retired literal
+
+<!-- bkit:task 11 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Who may answer, and the manager's answer command
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Decide in the engine who may answer each option of a build pause
+- [x] **TASK 5:** Decide in the engine who may answer each option of a build pause
   - **UPDATE:** `.bkit/core/engine/shared/settings.ts`: new exports `MANAGER_ANSWER_POINTS` (`VERIFY_GAPS` from `verify` → `build.verify`, from `holistic` → `build.holistic`, `TESTS_LOOP` → `build.tests`, `CHALLENGE` → `build.challenge`) and `OWNER_ONLY_QUESTIONS` (`PLAN_REVIEW` → `ask:build.plan`, `CHECK_HARM` → `workflow:build.check-harm`, `UNSETTLED` → `workflow:build.unsettled`, `UNPROVEN` and `CHANGED_TESTS` → `workflow:build.test-exception`), beside `ASK_POINTS`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/open-decision.ts`: new export `whoMayAnswer(read, rel, item, option)` returning `{ by: "manager" | "owner", point }` per the rules in `Architecture & Component Changes`; a challenge `Accept` reads the task's `**Severity:**` and `**Fixable:**` from the `Plan:` file through `parsePlanBlocks`, and an unreadable task is owner only
   - **UPDATE:** `.bkit/core/engine/commands/workflow/plan-blocks.ts`: exports `SEVERITY`, moved from `summary.ts`, for `whoMayAnswer`
@@ -728,7 +762,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Add `bkit decisions apply --by=manager`, bound to an active managed run that lists the FID
+- [x] **TASK 6:** Add `bkit decisions apply --by=manager`, bound to an active managed run that lists the FID
   - **UPDATE:** `apply` in `.bkit/core/engine/commands/workflow/decisions.ts`: `--by` also takes `manager`; it needs `managedRunFor(cwd, fid)` (else exit 2, `no active managed run lists {FID}`), `--answer=Q{n}={letter}` (repeatable), `--step` (1-6, `stepFlags`), `--goal` at step 6 and `--reason` (one line, `lineFlag`); rows carry `by: "manager"`, `why: "managed-run"`, `point`, `question`, `chose`, `reason`, `step`, `goal`, `runtime`, and an `Accept` is written `Accept (assumed)` with `assumed: true`; `--fix-task` works with it as with `--by=owner`; `--step`, `--goal` and `--reason` stay refused as unknown flags with `--by=owner` and `--by=worker`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: flag help names `--by=manager`
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerated by `pnpm cli:sync`
@@ -751,7 +785,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Refuse a manager answer that only the owner may give, before anything is written
+- [x] **TASK 7:** Refuse a manager answer that only the owner may give, before anything is written
   - **UPDATE:** `apply` in `.bkit/core/engine/commands/workflow/decisions.ts`: with `--by=manager`, every `--answer` passes `whoMayAnswer` before any row is written; one refused answer refuses the whole call with exit `EXIT_OWNER_ONLY`, naming each refused question, option and point, and writes no row for the allowed answers either
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: new `EXIT_OWNER_ONLY = 7` beside `EXIT_HARD_BLOCKERS`, listed in `apply`'s `exitCodes`
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerated by `pnpm cli:sync`
@@ -767,15 +801,31 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 7 end -->
 
-<!-- bkit:group 2 end -->
+<!-- bkit:task 12 start -->
 
-<!-- bkit:group 3 start -->
+- [x] **TASK 12:** Read a challenge task's severity and fixable line through `parsePlanBlocks` in `whoMayAnswer`
+  - **UPDATE:** `whoMayAnswer` in `.bkit/core/engine/commands/workflow/open-decision.ts`: looks the challenge task up in `parsePlanBlocks(text).tasks` and reads `SEVERITY` and `**Fixable:**` from that task's text; delete the hand-written task-marker and `**Fixable:**` regexes, so a task marker inside a fenced example or outside a group is never matched
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/open-decision.test.ts`: the `whoPlan` fixture wraps its task blocks in a `<!-- bkit:group 1 start -->` / `<!-- bkit:group 1 end -->` group, so `parsePlanBlocks` counts them
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: the `writePlan` fixture wraps its task blocks in a group the same way
+  - **READ:** `parsePlanBlocks` in `.bkit/core/engine/commands/workflow/plan-blocks.ts`: the task list, fence handling and group membership
+  - **READ:** `docs/plans/202612/logs/1300-manager-s-answer/build-plan-verify-3-1.md`: § Identified Gaps Log
+  - **READ:** `docs/plans/202612/logs/1300-manager-s-answer/build-plan-gaps-remediate-3-1-log.md`: the `BLOCKED` reason
+  - **DONE WHEN:** the two tests below pass; every Task 5, 6 and 7 test still passes; `git grep -n -E 'bkit:task .*start' -- .bkit/core/engine/commands/workflow/open-decision.ts` prints no regex over task markers; `pnpm build` leaves `dist/` matching the source.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `whoMayAnswer reads a challenge task's severity from the plan's task blocks, not a fenced example` fails on `whoMayAnswer` returning `owner` for a `MEDIUM` challenge task's `Accept` because a fenced example earlier in the plan shows the same task marker as `HIGH`
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager takes a MEDIUM challenge Accept when a fenced example shows the same task as HIGH` fails on exit 7 (owner only) instead of exit 0
 
-### TASK GROUP 3: What the build reads and shows, and the docs
+<!-- bkit:task 12 end -->
+
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: What the build reads and shows, and the docs
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Make `bkit decisions answers` ignore a manager answer outside a bound managed run, and have the build ask the owner about it
+- [x] **TASK 8:** Make `bkit decisions answers` ignore a manager answer outside a bound managed run, and have the build ask the owner about it
   - **UPDATE:** `answers` in `.bkit/core/engine/commands/workflow/decisions.ts`: an item whose `by` is `manager` prints `answer: null` and `flag: "manager answer outside an active managed run for {FID}"` unless `managedRunFor(cwd, fid)` holds; other items unchanged; the `output` description names `flag`
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Decision Pause step 5 treats an item that `decisions answers` prints with a `flag` as unanswered: step 4 asks the owner about it, and step 5 records only his reply with `--by=owner`, never the manager's choice; word-neutral, balancing added words by trimming filler in the same file (knowledge row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`)
   - **UPDATE:** `.bkit/instructions.md`: the matching `## Local Instructions` lines, through `pnpm instructions:sync`
@@ -795,7 +845,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Show who may answer each option, with the commands, at a bound managed-run pause
+- [x] **TASK 9:** Show who may answer each option, with the commands, at a bound managed-run pause
   - **UPDATE:** `pauseDisplay` in `.bkit/core/engine/commands/workflow/decisions.ts`: when `managedRunFor` returns a run folder, build `Who may answer:`, one line per unanswered question (`Q{n}: manager may answer {letters and options}. Only the owner may answer {letters and options}.`, or `Q{n}: owner only ({point}).`), then the manager command and the owner command, each with the absolute decision file path and the bkit path from `resolveBkitBinary`; build the block before the early return for a pause with no loop `decision-counts` row (line 296), so a `PLAN_REVIEW` or unclassified pause shows it too
   - **UPDATE:** `pauseDisplay` in `.bkit/core/engine/commands/workflow/decisions.ts`: the owner command's form comes from the first line of `{run folder}/host`, trimmed: `codex` → the Codex form (`npx bkit decisions apply --by=owner …`); `claude`, `cursor`, `opencode` or `antigravity` → the other-hosts form (`"<BKIT>" decisions apply --by=owner …`); a missing or unreadable file, or any other name, → both forms, each labelled with its host (the owner's answer to Q5, decision `1300-manager-host-file-picks-owner-command-form`); the file is only compared against those names, never run or joined into a path
   - **READ:** `ModuleName` in `.bkit/core/engine/install/manifest.ts`: the five host module names the `host` file holds
@@ -815,7 +865,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Bring the catalogs, rules and project docs in line with the new values and the manager command
+- [x] **TASK 10:** Bring the catalogs, rules and project docs in line with the new values and the manager command
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: status row table `decision-answer` (`by` and `why` values, line 316, keeping `ship`); the verify-pause coverage row that says `by` = `rerun` records a resume (line 539) reads `why` = `rerun`; § Ask points `--by=worker` and `by: worker` (lines 1020, 1024 and 1054, naming `--by=headless` and `by` `headless`); § Managed-run ask-point authority: the manager records with `bkit decisions apply --by=manager`, an owner-only answer exits 7, and a bound pause shows the `Who may answer` block
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Managed-run ask-point authority **Active-run boundary and resolution** gains one bullet: at run start the manager writes its host name (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) as one line into `<git-common>/bkit-outbox/manage/{N}/host`, beside `active`, and the `Who may answer` block prints that host's owner command form, or both forms, each labelled with its host, when the file is missing or names another host (the owner's answer to Q5); word-neutral, balanced by trimming filler in the same file
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Managed-run ask-point authority's stale-marker sentence says that removing a finished run's marker is the manager's job, because the engine treats any marker that lists the FID as live (the owner's answer to Q8)
@@ -835,7 +885,104 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 
 <!-- bkit:task 10 end -->
 
-<!-- bkit:group 3 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** A manager answer silently replaces an answer the owner already recorded on the same question, so the owner's `Stop` becomes the manager's `Try again` or the owner's `Fix now` becomes `Accept (assumed)`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1648` · **Round:** 1
+  - **DONE WHEN:** `apply --by=manager` exits 7 (`EXIT_OWNER_ONLY`), names the question and that the owner already answered it, and writes no row for any question in the call whose folded answer is the owner's own (a `why: rerun` row excepted); the owner can still change his own answer with `--by=owner`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a question the owner already answered` fails on exit 0 and a `by: manager` row that replaces the owner's Q1 answer in `decisions answers`
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** A worker that passes the wrong `--point` answers an owner-asked plan review itself, recorded as `why: ask:false`, because the new attended-run refusal trusts the flag instead of the decision file's header
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1472` · **Round:** 1
+  - **DONE WHEN:** in an attended run, `apply --by=worker` on a decision file whose header names an ask point (`PLAN_REVIEW` → `build.plan`, `VERIFY_GAPS` by `From`, `TESTS_LOOP`, `CHALLENGE`) reads that point's `ask` as well as `--point`'s, and exits 2 naming the header's point and `asks the owner`, writing nothing, when either asks the owner; the workflow's `UNPROVEN` → `build.verify` and `UNSETTLED` / `CHECK_HARM` → `build.challenge` mappings keep working.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=worker refuses a plan review passed with another build point when build.plan asks the owner` fails on exit 0 and an `Accept (assumed)` row with `why: ask:false` on the `PLAN_REVIEW` file
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** An owner or manager `Stop` at a bound managed-run pause publishes the operator's absolute home-directory paths, because the new `Who may answer` block lands in `PAUSE_SHOW`, which the handover quotes into a tracked file and the tracker
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:342` · **Round:** 1
+  - **DONE WHEN:** the owner's route 1 holds (decision file `build-decision-1-6.md` Q1): `decisions counts` and `decisions check` keep the live `show` unchanged, with the `Manager command:` and `Owner command` lines and their absolute paths, and also print `handoverShow`, the same lines without the command headings and command lines, so the per-question `Who may answer` lines stay; Decision Pause step 7 in `.bkit/core/workflows/bkit-build.md` holds `handoverShow` as `PAUSE_HANDOVER_SHOW` and its `@bkit-debug-abort-handover` Context quotes `PAUSE_HANDOVER_SHOW`, never `PAUSE_SHOW`, so `build-handover.md` and the handover comment hold no home-folder path; the decision file and the status log a bound pause writes hold no absolute checkout path; `.bkit/core/.bkit/cli.md` and `.bkit/core/.bkit/workflows.md` § Managed-run ask-point authority name `handoverShow`; `pnpm build` leaves `dist/` matching the source.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows the manager command and both owner command forms with the absolute decision file path` (Task 9's test, taken over) fails on the output holding no `handoverShow`, or a `handoverShow` that still holds the `--by=manager` and `--by=owner` command lines, while `show` keeps them
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts handover show holds no absolute checkout path in a bound managed run` fails on `handoverShow` missing, holding the absolute decision file path or the absolute bkit path, or dropping the `Who may answer:` question lines
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `check prints the same handover show on resume` fails on the `check` output holding no `handoverShow` equal to the one `counts` printed
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts and check write no absolute checkout path to the decision file or the status log in a bound managed run` fails on the decision file or a `status.jsonl` row written by the calls holding the temporary checkout's absolute path
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `Decision Pause step 7 quotes the handover show, never PAUSE_SHOW` fails on step 7's `@bkit-debug-abort-handover` Context in `bkit-build.md` quoting `PAUSE_SHOW` or not quoting `PAUSE_HANDOVER_SHOW`
+
+<!-- bkit:task 15 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: This repository's run logs carry the migrated answer labels
+
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** Commit the upgrade migration's rewrite of this repository's tracked run logs, so `bkit check` stops reporting drift
+  - **UPDATE:** `docs/plans/**/status.jsonl`: in the tracked logs of other features, run `pnpm tsx .bkit/core/engine/cli.ts upgrade` in this worktree and keep only Task 1's `decision-answer` rewrite (`"by":"headless"` → `"by":"worker"`; `"by":"rerun"` → `"by":"owner"` with `"why":"rerun"`); every other byte of each log stays as it is on `dev`, and any other change a `dev` merge or the upgrade brings to another feature's log is restored to `dev`'s content (the owner's answer to Q2 of `build-decision-1-7.md`)
+  - **UPDATE:** `.bkit/version`: only the hash pins the upgrade writes for files this change touches; it holds no hash for any `status.jsonl` (Task 1's `mergeCanonicalHashes`)
+  - **READ:** `.bkit/core/engine/ledgers/migrate.ts`: `migrateStatusAnswerText`, the one rewrite this task commits
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** `git grep -l -E '"by":"(headless|rerun)"' -- 'docs/plans/**/status.jsonl'` prints nothing; `git diff dev -- 'docs/plans/**/status.jsonl' ':!docs/plans/202612/logs/1300-manager-s-answer/**'` shows only `by` (and `why: rerun`) changes on `decision-answer` rows; `node dist/cli.js check` exits 0 with no `DRIFT DETECTED`; no linked worktree's `status.jsonl` changed; the task log records the final file and row counts against the plan's 36 files and 210 rows.
+  - **TEST FIRST:** n/a — committed migration output only; Task 1's `migrate.test.ts` and `core.integration.test.ts` tests cover the rewrite, and the Static tier's `bkit check` checks the repository's state.
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 2 findings
+
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** A security weakness in `migrateStatusLogs`: told privately
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/migrate.ts:189` · **Round:** 2
+  - **DONE WHEN:** told privately; every test of it runs in a temporary repository.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/ledgers/migrate.test.ts` `migrateStatusLogs leaves the target of a symbolic link at its temporary path unchanged` fails on the case told privately
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** A manager or owner who runs the owner command that a worktree build's `Who may answer` block prints gets a hard deny on Claude Code, Cursor, OpenCode and Antigravity, because the block quotes the worktree's bkit path while the guard accepts only the main checkout's
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:336` · **Round:** 2
+  - **DONE WHEN:** `whoMayAnswerParts` resolves the bkit path for the main checkout, as `repo info` does (`repoRoot` / `mainCheckoutRoot` of the decision file's folder), so a pause written in a linked worktree prints manager and owner commands whose quoted path equals the guard's `ownerBkitPath`; the `--file` path stays the decision file's absolute path, and `handoverShow` stays free of both.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts in a linked worktree prints the owner command with the main checkout's bkit path` fails on the other-hosts owner form quoting `<worktree>/node_modules/.bin/bkit` instead of `<main>/node_modules/.bin/bkit` when the main checkout and the linked worktree each hold a `node_modules/.bin/bkit`
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** A manager who runs the printed `--by=manager` command from the main checkout is refused, with exit 7, every `Accept` of a fixable `MEDIUM` / `LOW` challenge finding that the `Who may answer` block says he may give, because the engine reads the main checkout's copy of the plan, which lacks the challenge tasks the build wrote into its worktree
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1692` · **Round:** 2
+  - **DONE WHEN:** `apply --by=manager` reads the `Plan:` file from the decision file's own checkout, the root `whoMayAnswerParts` uses, so a call from the main checkout, a linked worktree or any other folder returns the same verdict as the printed `Who may answer` lines for the same file.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager run from the main checkout takes a MEDIUM challenge Accept on a worktree pause` fails on exit 7 naming `workflow:build.hard-blocker-accept`, because the main checkout's plan holds no block for the `MEDIUM` task that only the linked worktree's plan holds
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** A manager that sends its answer a second time (a repeated relay, a re-run of its own command) after the worker recorded the fix task or routed the pause replaces the row the build acted on, so the item loses its `fixTask`, a resume writes a second fix task block, and the summary keeps the verify FAIL
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1690` · **Round:** 2
+  - **DONE WHEN:** `apply --by=manager` exits 2 and writes no row for any question in the call when that question's folded answer already carries a `fixTask`, or when a `build-decision` `step-done` row names the decision file in `artifacts`, naming the question or the file and that the build already acted on it; a manager answer on an unrouted question with no recorded fix task is written as today.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a question whose recorded answer already carries a fix task` fails on exit 0 and `decisions answers` then printing the item with `fixTask: null`
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a pause a build-decision row already routed` fails on exit 0 and a new `by: manager` row for the routed file
+
+<!-- bkit:task 20 end -->
+<!-- bkit:group 7 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

@@ -1248,6 +1248,37 @@ export function isManagedRun(cwd: string): boolean {
   return false;
 }
 
+/**
+ * The run folder `<outboxRoot>/manage/{N}` whose `active` marker has a line equal to `fid`
+ * or to its leading issue number, else null. An unreadable marker matches nothing.
+ */
+export function managedRunFor(cwd: string, fid: string): string | null {
+  const outbox = outboxRoot(cwd);
+  if (outbox === null) return null;
+  const dir = path.join(outbox, "manage");
+  const number = /^\d+/.exec(fid)?.[0];
+  let parents: string[];
+  try {
+    parents = fs.readdirSync(dir).sort();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw err;
+  }
+  for (const parent of parents) {
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(dir, parent, "active"), "utf-8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/).map((l) => l.trim());
+    if (lines.includes(fid) || (number !== undefined && lines.includes(number)))
+      return path.join(dir, parent);
+  }
+  return null;
+}
+
 /** An outbox path as a committed record names it: relative to the main checkout, never a home path. */
 export function outboxRel(cwd: string, file: string): string {
   const root = outboxRoot(cwd);

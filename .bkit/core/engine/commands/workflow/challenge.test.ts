@@ -3032,7 +3032,7 @@ describe("bkit challenge merge — shared findings integration", () => {
         file: unprovenDec,
         q: 1,
         answer: "A",
-        by: "headless",
+        by: "worker",
       },
     ];
     write(`${LOG}/status.jsonl`, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");

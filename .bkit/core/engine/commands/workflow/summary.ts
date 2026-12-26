@@ -19,7 +19,7 @@ import {
   type DecisionItem,
   type RerunFrom,
 } from "./open-decision.js";
-import { parsePlanBlocks } from "./plan-blocks.js";
+import { parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
 import type { UnfilledProjectDoc } from "../../checks/after/tools.js";
 import { SETTLE_POINTS } from "../../shared/settings.js";
 import { managerUnstickEpisodes, type StatusRow } from "../../ledgers/status.js";
@@ -147,7 +147,6 @@ const RESOLVED_BY_RERUN: Readonly<
 };
 
 const RUN_TESTS = new Set(["build-run-tests", "debug-run-tests"]);
-const SEVERITY = /\*\*Severity:\*\*\s*(CRITICAL|HIGH|MEDIUM|LOW)\b/;
 const TEST_EXCEPTION = "**TEST EXCEPTION:**";
 
 type Row = Record<string, unknown>;
@@ -267,7 +266,7 @@ function gateRerunPause(
     return undefined;
   const pause = rows.find((r, i) => {
     if (i <= index || i >= last.index) return false;
-    if (r.type !== "decision-answer" || r.by !== "rerun" || r.q !== 1) return false;
+    if (r.type !== "decision-answer" || r.why !== "rerun" || r.q !== 1) return false;
     if (typeof r.file !== "string" || read(r.file) === null) return false;
     const header = decisionFileHeader(read, r.file);
     return (
@@ -308,7 +307,8 @@ function gateRerunPause(
       .filter((r) => r.file === file && r.workflow === "build");
     const answer = events.filter((r) => r.type === "decision-answer" && r.q === 1).at(-1);
     if (
-      (answer?.by !== "owner" && answer?.by !== "headless") ||
+      (answer?.by !== "owner" && answer?.by !== "worker" && answer?.by !== "manager") ||
+      answer.why === "rerun" ||
       typeof answer.answer !== "string" ||
       answer.answer.split(" — ")[0] !== "Try again"
     )
@@ -512,7 +512,8 @@ function choiceLine(
   const artifact = str(row.artifact) ?? str(row.file);
   const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
   const decided = decidedBy(row);
-  const who = `(${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+  const writer = str(row.by);
+  const who = `(${writer === undefined ? "" : `${writer}, `}${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
   const note = decided === "" ? "" : ` Decided by ${decided}.`;
   const question = String(row.question);
   const numbered =

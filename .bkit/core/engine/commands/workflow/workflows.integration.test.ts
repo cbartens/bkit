@@ -722,7 +722,14 @@ describe("plan review reminders real-CLI integration", () => {
     write(
       cwd,
       statusFile,
-      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: at(),
+          limits: { "build.plan": { ask: false, max: 1 } },
+        },
+      ]),
     );
     write(cwd, decisionFile, planReviewPauseMarkdown());
 
@@ -732,7 +739,7 @@ describe("plan review reminders real-CLI integration", () => {
     const applied = runCliJson(cwd, home, [
       "decisions",
       "apply",
-      "--by=headless",
+      "--by=worker",
       "--point=build.plan",
       `--file=${decisionFile}`,
     ]);
@@ -865,7 +872,14 @@ describe("plan review reminders real-CLI integration", () => {
     write(
       wtAbs,
       statusFile,
-      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: at(),
+          limits: { "build.plan": { ask: false, max: 1 } },
+        },
+      ]),
     );
     write(wtAbs, decisionFile, planReviewPauseMarkdown());
 
@@ -875,7 +889,7 @@ describe("plan review reminders real-CLI integration", () => {
     const applied = runCliJson(wtAbs, home, [
       "decisions",
       "apply",
-      "--by=headless",
+      "--by=worker",
       "--point=build.plan",
       `--file=${decisionFile}`,
     ]);
@@ -927,7 +941,14 @@ describe("plan review reminders real-CLI integration", () => {
     write(
       wtAbs,
       statusFile,
-      jsonl([{ type: "workflow-started", workflow: "build", at: at(), limits: {} }]),
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: at(),
+          limits: { "build.plan": { ask: false, max: 1 } },
+        },
+      ]),
     );
     write(wtAbs, decisionFile, planReviewPauseMarkdown());
 
@@ -937,7 +958,7 @@ describe("plan review reminders real-CLI integration", () => {
     const applied = runCliJson(wtAbs, home, [
       "decisions",
       "apply",
-      "--by=headless",
+      "--by=worker",
       "--point=build.plan",
       `--file=${decisionFile}`,
     ]);

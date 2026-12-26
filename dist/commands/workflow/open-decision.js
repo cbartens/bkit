@@ -11,8 +11,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fold, parseStatusLines, } from "../../ledgers/status.js";
 import { CommandError, runGit } from "../lib.js";
-import { doneTasks, parsePlanBlocks } from "./plan-blocks.js";
+import { doneTasks, parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
 import { activeRunRows, normalizeLocation, snapshotFindings, } from "./review-findings.js";
+import { MANAGER_ANSWER_POINTS, OWNER_ONLY_QUESTIONS } from "../../shared/settings.js";
 import { headlessRun } from "./runtime.js";
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
 export const EXIT_NO_STATUS = 3;
@@ -144,6 +145,15 @@ function statusRowsBeside(read, rel) {
         throw new CommandError(EXIT_NO_STATUS, `${statusRel} line ${parsed.line} is ${parsed.problem}`);
     return parsed.rows;
 }
+/** Whether a `build-decision` `step-done` row in the `status.jsonl` beside `rel` names `rel` in its `artifacts`. */
+export function decisionRouted(read, rel) {
+    const name = path.basename(rel);
+    return statusRowsBeside(read, rel).some((r) => r.type === "step-done" &&
+        r.workflow === "build" &&
+        r.step === "build-decision" &&
+        Array.isArray(r.artifacts) &&
+        r.artifacts.some((a) => typeof a === "string" && path.basename(a) === name));
+}
 /**
  * The `decision-counts` and `decision-answer` rows naming `rel` in the `status.jsonl` beside it,
  * in file order. A row names a file by its name: the rows sit in the file's own folder.
@@ -194,10 +204,10 @@ const isOldLayout = (read, rel, header, rows) => "Status" in header &&
     startedBeforeMarker(read, rel);
 /** The last row of a type, in file order. */
 const lastOf = (rows, type) => rows.filter((r) => r.type === type).at(-1) ?? null;
-/** A loop question's automatic `Stop` row: Q1 answered `Stop` by a headless apply. */
+/** A loop question's automatic `Stop` row: Q1 answered `Stop` by a worker apply. */
 const isAutomaticStop = (r) => r.type === "decision-answer" &&
     Number(r.q) === 1 &&
-    r.by === "headless" &&
+    r.by === "worker" &&
     /^Stop — recommended; applied without asking/.test(String(r.answer));
 /** Whether the pause's loop question already holds an automatic `Stop` row. */
 export function loopAutoStopped(read, rel) {
@@ -473,7 +483,7 @@ export function checkProblem(read, rel) {
 }
 /**
  * The `checkProblem` of a pause a resume reads; null for an old file (`isOldLayout`), which is
- * read as written. `decisions apply --by=owner` and `--by=rerun` refuse a file on it.
+ * read as written. `decisions apply` and `decisions route` refuse a file on it.
  */
 export function pauseProblem(read, rel) {
     if (isOldLayout(read, rel, decisionHeader(read(rel) ?? ""), decisionRows(read, rel)))
@@ -1031,6 +1041,45 @@ export const BARE_COUNT_QUESTIONS = [
     "CHECK_HARM",
     "PLAN_REVIEW",
 ];
+const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
+/**
+ * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: the
+ * loop question and every fix, stop or retry on a verify, holistic, tests or challenge pause go to
+ * the manager; accepting a gap, a hard blocker, a `Sensitive files` item, an owner-only pause
+ * question, an unknown question and a challenge finding the manager may not accept go to the owner.
+ */
+export function whoMayAnswer(read, rel, item, option) {
+    const folded = foldDecision(read, rel);
+    const { Question: question = "", From: from = "", Plan: plan = "" } = folded.header;
+    const ownerOnly = OWNER_ONLY_QUESTIONS[question];
+    if (ownerOnly !== undefined)
+        return { by: "owner", point: ownerOnly };
+    const entry = MANAGER_ANSWER_POINTS[question];
+    const managerPoint = typeof entry === "string" ? entry : entry?.[from];
+    if (managerPoint === undefined)
+        return { by: "owner", point: "unclassified" };
+    if (/\bSensitive files\b/i.test(item.title)) {
+        return { by: "owner", point: "workflow:build.sensitive-file" };
+    }
+    const manager = { by: "manager", point: `ask:${managerPoint}` };
+    const owner = { by: "owner", point: HARD_BLOCKER_POINT };
+    if (item.recommended === null)
+        return owner;
+    if (loopItemOf(folded.items, folded.hasLoop)?.n === item.n)
+        return manager;
+    if (bareName(option.trim()) !== "Accept")
+        return manager;
+    if (question !== "CHALLENGE")
+        return owner;
+    const task = /^task\s+(\d+)\b/i.exec(item.title.trim());
+    const text = plan === "" ? null : read(plan);
+    if (task === null || text === null)
+        return owner;
+    const block = parsePlanBlocks(text).tasks.find((t) => t.task === Number(task[1]))?.text;
+    const severity = block === undefined ? undefined : SEVERITY.exec(block)?.[1];
+    const fixable = block !== undefined && /\*\*Fixable:\*\*\s*true\b/.test(block);
+    return (severity === "MEDIUM" || severity === "LOW") && fixable ? manager : owner;
+}
 /** Whether a decision file header belongs to a `PLAN_REVIEW` pause. */
 export const isPlanReviewHeader = (header) => header.From === "plan" && header.Question === "PLAN_REVIEW";
 /** Drops malformed JSONL lines from `status.jsonl` text so read-only checks never throw. */

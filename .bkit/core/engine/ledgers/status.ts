@@ -950,7 +950,7 @@ export type DecisionAnswerRow = {
   goal?: string;
 } & Record<string, unknown>;
 
-/** One choice made without asking the owner, appended by `decisions record`; it has no decision file, `q`, `answer` or `by`. */
+/** One choice made without asking the owner. A `decisions record` row has no decision file, `q` or `answer`; a `decisions apply --by=worker` row adds these fields to its `file`, `q` and `answer` and has no `artifact`. */
 export type DecisionRecordRow = {
   type: "decision-answer";
   workflow: string;
@@ -959,7 +959,9 @@ export type DecisionRecordRow = {
   question: string;
   chose: string;
   reason: string;
-  /** `"headless"`, `"ask:false"`, or `"settled"` for a settle-point row. */
+  /** Who decided: `"worker"` for a row `decisions record` writes, `"manager"` for a managed run's answer. */
+  by?: string;
+  /** How it was decided: `"headless"`, `"ask:false"`, `"settled"` for a settle-point row, or `"managed-run"`. */
   why: string;
   runtime: string;
   artifact?: string;

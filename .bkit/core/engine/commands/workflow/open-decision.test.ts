@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   decisionHeader,
@@ -11,6 +11,7 @@ import {
   gateRerun,
   hasOwnerPlanReview,
   isPauseSettled,
+  loopAutoStopped,
   openDecision,
   optionAnswer,
   parseDecisionItems,
@@ -22,6 +23,7 @@ import {
   statusOf,
   suppressedPlanReviewFiles,
   undecidedBesidesLoop,
+  whoMayAnswer,
 } from "./open-decision.js";
 
 const tmpDirs: string[] = [];
@@ -213,7 +215,7 @@ describe("decision file readers", () => {
       countsRow(),
       answerRow(2, "Accept (assumed) — cosmetic (no owner, LOCAL, 2026-11-17)", {
         assumed: true,
-        by: "headless",
+        by: "worker",
       }),
       answerRow(2, "Fix now — the owner chose a fix"),
     ]);
@@ -226,7 +228,7 @@ describe("decision file readers", () => {
     const { read, rel } = rowDir(orchestratorFile(), [
       countsRow(),
       answerRow(2, "Accept — recommended; applied without asking (GITHUB_ACTION)", {
-        by: "headless",
+        by: "worker",
       }),
       answerRow(2, "Fix now — the owner chose a fix"),
     ]);
@@ -530,6 +532,42 @@ describe("decision rows", () => {
     answer: "Fix now — the owner's choice",
   });
 
+  it("an automatic Stop by worker stays automatic in a live session", () => {
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    try {
+      const stopLoop = {
+        ...LOOP_QUESTION,
+        options: ["Try again", "Stop"],
+        recommended: "Stop",
+      };
+      const { read, rel } = rowDir(
+        pause({
+          headers: [
+            "Question: VERIFY_GAPS",
+            "Status: OPEN",
+            "From: verify",
+            "Group: 1",
+            "Gate: FAIL",
+          ],
+          loop: null,
+          answer: null,
+        }),
+        [
+          startRow(true),
+          countsRow({ loop: stopLoop }),
+          answerRow(1, "Stop — recommended; applied without asking (LOCAL)", {
+            by: "worker",
+            assumed: false,
+          }),
+        ],
+      );
+      expect(loopAutoStopped(read, rel)).toBe(true);
+      expect(decisionItems(read, rel).find((i) => i.n === 1)!.decision).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("a 6.2.0 red-gate pause keeps its loop question and the owner's in-file answer after the gate re-run's row", () => {
     const before = rowDir(inFlight, [startRow(false)]);
     const open = openDecision(before.logDir, before.tree, "build", 1);
@@ -540,7 +578,7 @@ describe("decision rows", () => {
     });
     const after = rowDir(inFlight, [
       startRow(false),
-      answerRow(1, "Try again — the gate re-runs", { by: "rerun" }),
+      answerRow(1, "Try again — the gate re-runs", { by: "owner", why: "rerun" }),
     ]);
     expect(decisionItems(after.read, after.rel).find((i) => i.n === 2)!.decision).toBe(
       "Fix now — the owner's choice",
@@ -1075,7 +1113,7 @@ describe("hasOwnerPlanReview", () => {
 
     fs.writeFileSync(
       path.join(logDir, "status.jsonl"),
-      [startRow(true), planCountsRow(), answerRow(1, "A", { by: "headless", assumed: true })]
+      [startRow(true), planCountsRow(), answerRow(1, "A", { by: "worker", assumed: true })]
         .map((r) => JSON.stringify(r))
         .join("\n") + "\n",
     );
@@ -1090,7 +1128,7 @@ describe("hasOwnerPlanReview", () => {
     const buildDir = rowDir(PLAN_REVIEW_FILE, [
       startRow(true),
       planCountsRow(),
-      answerRow(1, "A", { by: "headless", assumed: true }),
+      answerRow(1, "A", { by: "worker", assumed: true }),
       answerRow(1, "A", { workflow: "build", by: "owner", assumed: false }),
     ]);
     expect(hasOwnerPlanReview(buildDir.read, "logs/status.jsonl", [buildDir.rel])).toBe(true);
@@ -1098,7 +1136,7 @@ describe("hasOwnerPlanReview", () => {
     const shipDir = rowDir(PLAN_REVIEW_FILE, [
       startRow(true),
       planCountsRow(),
-      answerRow(1, "A", { by: "headless", assumed: true }),
+      answerRow(1, "A", { by: "worker", assumed: true }),
       answerRow(1, "A", { workflow: "ship", by: "owner", assumed: false }),
     ]);
     expect(hasOwnerPlanReview(shipDir.read, "logs/status.jsonl", [shipDir.rel])).toBe(true);
@@ -1184,5 +1222,277 @@ describe("hasOwnerPlanReview", () => {
     expect(() => suppressedPlanReviewFiles(diskRead, "", [rel])).not.toThrow();
     expect(suppressedPlanReviewFiles(diskRead, "", [rel])).toEqual(new Set([rel]));
     expect(calls).not.toContain("");
+  });
+});
+
+const WHO_PLAN = "docs/plans/202612/x-plan.md";
+
+/** A plan with one challenge task block per `[task, severity, fixable]`. */
+const whoPlan = (tasks: Array<[number, string, boolean]>) =>
+  [
+    "<!-- bkit:group 1 start -->",
+    "### TASK GROUP 1: findings",
+    ...tasks.map(([n, sev, fix]) =>
+      [
+        `<!-- bkit:task ${n} start -->`,
+        `- [ ] **TASK ${n}:** a finding`,
+        `  **Severity:** ${sev} · **Fixable:** ${fix} · **Location:** \`src/a.ts:10\` · **Round:** 1`,
+        "  - **DONE WHEN:** it is fixed",
+        `<!-- bkit:task ${n} end -->`,
+      ].join("\n"),
+    ),
+    "<!-- bkit:group 1 end -->",
+  ].join("\n");
+
+const whoItem = (n: number, title: string, rec: string, opts = ["Accept", "Fix now"]) =>
+  [
+    `**Q${n} — ${title}:** something to decide. Accept it?`,
+    ...opts.map((o, k) => `${String.fromCharCode(65 + k)}) ${o} — what it does`),
+    `Recommended: ${rec}`,
+    "Default if unanswered: the run waits for you",
+    "",
+  ].join("\n");
+
+/** A pause file under a tree: header, items, an optional loop `decision-counts` row, an optional plan. */
+function whoPause(o: {
+  question: string;
+  from: string;
+  items: string[];
+  loop?: boolean;
+  plan?: string;
+}) {
+  const dir = pauseDir(
+    [
+      `Question: ${o.question}`,
+      `From: ${o.from}`,
+      `Plan: ${WHO_PLAN}`,
+      "Group: 1",
+      "",
+      ...o.items,
+    ].join("\n"),
+  );
+  fs.writeFileSync(
+    path.join(dir.logDir, "status.jsonl"),
+    [startRow(true), ...(o.loop === true ? [countsRow()] : [])]
+      .map((r) => JSON.stringify(r))
+      .join("\n") + "\n",
+  );
+  if (o.plan !== undefined) {
+    fs.mkdirSync(path.join(dir.tree, path.dirname(WHO_PLAN)), { recursive: true });
+    fs.writeFileSync(path.join(dir.tree, WHO_PLAN), o.plan);
+  }
+  const items = decisionItems(dir.read, dir.rel);
+  const item = (n: number) => items.find((i) => i.n === n)!;
+  return { ...dir, item };
+}
+
+describe("whoMayAnswer", () => {
+  it("a verify loop question is the manager's for every option", () => {
+    for (const [question, from, point] of [
+      ["VERIFY_GAPS", "verify", "build.verify"],
+      ["VERIFY_GAPS", "holistic", "build.holistic"],
+      ["TESTS_LOOP", "tests", "build.tests"],
+    ] as const) {
+      const d = whoPause({
+        question,
+        from,
+        loop: true,
+        items: [whoItem(2, "Task 3", "B) Fix now — step 1: it is broken")],
+      });
+      const q1 = d.item(1);
+      expect(q1.options.length).toBeGreaterThan(0);
+      for (const option of q1.options) {
+        const who = whoMayAnswer(d.read, d.rel, q1, option);
+        expect(who.by, `${from} ${option}`).toBe("manager");
+        expect(who.point).toContain(point);
+      }
+    }
+  });
+
+  it("a verify gap is the manager's to fix and the owner's to accept", () => {
+    const d = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      loop: true,
+      items: [whoItem(2, "Task 3", "B) Fix now — step 1: it is broken")],
+    });
+    const q2 = d.item(2);
+    const fix = whoMayAnswer(d.read, d.rel, q2, "Fix now");
+    expect(fix.by).toBe("manager");
+    expect(fix.point).toContain("build.verify");
+    expect(whoMayAnswer(d.read, d.rel, q2, "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+  });
+
+  it("a challenge Accept is the manager's for MEDIUM and the owner's for HIGH", () => {
+    const d = whoPause({
+      question: "CHALLENGE",
+      from: "verify",
+      plan: whoPlan([
+        [3, "MEDIUM", true],
+        [4, "HIGH", true],
+        [5, "LOW", true],
+        [6, "MEDIUM", false],
+      ]),
+      items: [
+        whoItem(2, "Task 3 [src/a.ts:10]", "A) Accept — step 5: capped"),
+        whoItem(3, "Task 4 [src/a.ts:10]", "B) Fix now — step 1: unsafe"),
+        whoItem(4, "Task 5 [src/a.ts:10]", "A) Accept — step 5: minor"),
+        whoItem(5, "Task 6 [src/a.ts:10]", "A) Accept — step 5: minor"),
+      ],
+    });
+    const accept = (n: number) => whoMayAnswer(d.read, d.rel, d.item(n), "Accept");
+    expect(accept(2).by).toBe("manager");
+    expect(accept(2).point).toContain("build.challenge");
+    expect(accept(3)).toEqual({ by: "owner", point: "workflow:build.hard-blocker-accept" });
+    expect(accept(4).by).toBe("manager");
+    expect(accept(5).by).toBe("owner");
+    const fix = whoMayAnswer(d.read, d.rel, d.item(3), "Fix now");
+    expect(fix.by).toBe("manager");
+    expect(fix.point).toContain("build.challenge");
+  });
+
+  it("whoMayAnswer reads a challenge task's severity from the plan's task blocks, not a fenced example", () => {
+    const fenced = [
+      "# Plan",
+      "",
+      "An example block:",
+      "",
+      "```markdown",
+      "<!-- bkit:task 3 start -->",
+      "- [ ] **TASK 3:** a finding",
+      "  **Severity:** HIGH · **Fixable:** true · **Location:** `src/a.ts:10` · **Round:** 1",
+      "<!-- bkit:task 3 end -->",
+      "```",
+      "",
+      whoPlan([[3, "MEDIUM", true]]),
+      "",
+    ].join("\n");
+    const d = whoPause({
+      question: "CHALLENGE",
+      from: "verify",
+      plan: fenced,
+      items: [whoItem(2, "Task 3 [src/a.ts:10]", "A) Accept — step 5: capped")],
+    });
+    const accept = whoMayAnswer(d.read, d.rel, d.item(2), "Accept");
+    expect(accept.by).toBe("manager");
+    expect(accept.point).toContain("build.challenge");
+  });
+
+  it("a challenge finding with no readable severity is the owner's to accept", () => {
+    const items = [whoItem(2, "Task 3 [src/a.ts:10]", "A) Accept — step 5: capped")];
+    const missingPlan = whoPause({ question: "CHALLENGE", from: "verify", items });
+    expect(whoMayAnswer(missingPlan.read, missingPlan.rel, missingPlan.item(2), "Accept").by).toBe(
+      "owner",
+    );
+    const noTask = whoPause({
+      question: "CHALLENGE",
+      from: "verify",
+      plan: whoPlan([[9, "MEDIUM", true]]),
+      items,
+    });
+    expect(whoMayAnswer(noTask.read, noTask.rel, noTask.item(2), "Accept").by).toBe("owner");
+    const noSeverity = whoPause({
+      question: "CHALLENGE",
+      from: "verify",
+      plan: "<!-- bkit:task 3 start -->\n- [ ] **TASK 3:** a finding\n<!-- bkit:task 3 end -->\n",
+      items,
+    });
+    expect(whoMayAnswer(noSeverity.read, noSeverity.rel, noSeverity.item(2), "Accept").by).toBe(
+      "owner",
+    );
+  });
+
+  it("an item with no recommended option is the owner's for every option", () => {
+    const d = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [
+        whoItem(2, "Task 3", "none — only the owner may decide this", [
+          "Accept",
+          "Fix now",
+          "Stop",
+        ]),
+      ],
+    });
+    const q2 = d.item(2);
+    expect(q2.recommended).toBeNull();
+    for (const option of q2.options) {
+      expect(whoMayAnswer(d.read, d.rel, q2, option)).toEqual({
+        by: "owner",
+        point: "workflow:build.hard-blocker-accept",
+      });
+    }
+  });
+
+  it("a Sensitive files item is the owner's for every option", () => {
+    const d = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [
+        whoItem(2, "Task 3 — .github/workflows/ci.yml — Sensitive files", "B) Fix now — step 1: x"),
+      ],
+    });
+    const q2 = d.item(2);
+    for (const option of q2.options) {
+      expect(whoMayAnswer(d.read, d.rel, q2, option)).toEqual({
+        by: "owner",
+        point: "workflow:build.sensitive-file",
+      });
+    }
+  });
+
+  it("a plan review is the owner's and names ask:build.plan", () => {
+    const d = whoPause({
+      question: "PLAN_REVIEW",
+      from: "plan",
+      items: [
+        whoItem(1, "Plan review", "A) Accept — step 5: the plan is ready", ["Accept", "Stop"]),
+      ],
+    });
+    for (const option of ["Accept", "Stop"]) {
+      expect(whoMayAnswer(d.read, d.rel, d.item(1), option)).toEqual({
+        by: "owner",
+        point: "ask:build.plan",
+      });
+    }
+  });
+
+  it("an unknown pause question is the owner's and reads unclassified", () => {
+    const d = whoPause({
+      question: "SOMETHING_NEW",
+      from: "verify",
+      items: [whoItem(2, "Task 3", "B) Fix now — step 1: x")],
+    });
+    for (const option of d.item(2).options) {
+      expect(whoMayAnswer(d.read, d.rel, d.item(2), option)).toEqual({
+        by: "owner",
+        point: "unclassified",
+      });
+    }
+  });
+
+  it("each owner-only pause question names its table point", () => {
+    const cases: Array<[string, string, string[], string]> = [
+      ["CHECK_HARM", "verify", ["Run check", "Skip check", "Stop"], "workflow:build.check-harm"],
+      ["UNSETTLED", "verify", ["Try again", "Stop"], "workflow:build.unsettled"],
+      ["UNPROVEN", "tests", ["Accept", "Stop"], "workflow:build.test-exception"],
+      ["CHANGED_TESTS", "summary", ["Accept", "Stop"], "workflow:build.test-exception"],
+    ];
+    for (const [question, from, opts, point] of cases) {
+      const d = whoPause({
+        question,
+        from,
+        items: [whoItem(2, "Task 3", `A) ${opts[0]} — step 5: fine`, opts)],
+      });
+      for (const option of opts) {
+        expect(whoMayAnswer(d.read, d.rel, d.item(2), option), `${question} ${option}`).toEqual({
+          by: "owner",
+          point,
+        });
+      }
+    }
   });
 });

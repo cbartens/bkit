@@ -5,7 +5,7 @@
 import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionHeader, decisionItems, decisionRows, gateRerunAtCounts, hasOwnerPlanReview, isPlanReviewHeader, settledPause, suppressedPlanReviewFiles, unwrittenPause, } from "./open-decision.js";
-import { parsePlanBlocks } from "./plan-blocks.js";
+import { parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
 import { SETTLE_POINTS } from "../../shared/settings.js";
 import { managerUnstickEpisodes } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
@@ -107,7 +107,6 @@ const RESOLVED_BY_RERUN = {
     },
 };
 const RUN_TESTS = new Set(["build-run-tests", "debug-run-tests"]);
-const SEVERITY = /\*\*Severity:\*\*\s*(CRITICAL|HIGH|MEDIUM|LOW)\b/;
 const TEST_EXCEPTION = "**TEST EXCEPTION:**";
 const str = (v) => (typeof v === "string" ? v : undefined);
 const artifactsOf = (r) => Array.isArray(r.artifacts) ? r.artifacts.filter((a) => typeof a === "string") : [];
@@ -156,7 +155,7 @@ function gateRerunPause(rows, groups, index, sub, rule, read) {
     const pause = rows.find((r, i) => {
         if (i <= index || i >= last.index)
             return false;
-        if (r.type !== "decision-answer" || r.by !== "rerun" || r.q !== 1)
+        if (r.type !== "decision-answer" || r.why !== "rerun" || r.q !== 1)
             return false;
         if (typeof r.file !== "string" || read(r.file) === null)
             return false;
@@ -195,7 +194,8 @@ function gateRerunPause(rows, groups, index, sub, rule, read) {
             .slice(0, decision)
             .filter((r) => r.file === file && r.workflow === "build");
         const answer = events.filter((r) => r.type === "decision-answer" && r.q === 1).at(-1);
-        if ((answer?.by !== "owner" && answer?.by !== "headless") ||
+        if ((answer?.by !== "owner" && answer?.by !== "worker" && answer?.by !== "manager") ||
+            answer.why === "rerun" ||
             typeof answer.answer !== "string" ||
             answer.answer.split(" — ")[0] !== "Try again")
             continue;
@@ -372,7 +372,8 @@ function choiceLine(row, workflow, read, planReview) {
     const artifact = str(row.artifact) ?? str(row.file);
     const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
     const decided = decidedBy(row);
-    const who = `(${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+    const writer = str(row.by);
+    const who = `(${writer === undefined ? "" : `${writer}, `}${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
     const note = decided === "" ? "" : ` Decided by ${decided}.`;
     const question = String(row.question);
     const numbered = typeof row.q === "number" && !/^Q\d+\b/.test(question) ? `Q${row.q} — ${question}` : question;

@@ -375,6 +375,7 @@ export function continuedByOwner(file, workflow, point, pauseFile) {
                 path.basename(String(r.file)) === pause &&
                 Number(r.q) === 1 &&
                 (r.by === "owner" || r.by === "manager") &&
+                r.why !== "rerun" &&
                 /^Try again\b/.test(String(r.answer)));
         }
     }

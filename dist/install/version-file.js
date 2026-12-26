@@ -15,7 +15,7 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { parseJson } from "../shared/json.js";
 import { getTemplatesRoot, templateRelPath } from "../shared/package-roots.js";
-import { isSchemaLedger } from "../ledgers/migrate.js";
+import { isSchemaLedger, isStatusLog } from "../ledgers/migrate.js";
 // ---------------------------------------------------------------------------
 // Parse
 // ---------------------------------------------------------------------------
@@ -135,15 +135,16 @@ export function mergeCanonicalHashes(cwd, existing, fresh, removing = []) {
             isRemoving(relPath) ||
             isTemplateSetPath(relPath) ||
             isSchemaLedger(relPath) ||
+            isStatusLog(relPath) ||
             isAgentsPath(relPath)) {
             pruned++;
             continue;
         }
         canonicalHashes[relPath] = hash;
     }
-    // A ledger is append-only data a migration may rewrite, never a managed file.
+    // A ledger or run status log is append-only data a migration may rewrite, never a managed file.
     // `.agents/*` files are block-merged doctrine the owner writes below `bkit:end`; no entry is kept.
-    const kept = Object.fromEntries(Object.entries(fresh).filter(([p]) => !isSchemaLedger(p) && !isAgentsPath(p)));
+    const kept = Object.fromEntries(Object.entries(fresh).filter(([p]) => !isSchemaLedger(p) && !isStatusLog(p) && !isAgentsPath(p)));
     return { canonicalHashes: { ...canonicalHashes, ...kept }, pruned };
 }
 /** True when `relPath` is under `.agents/`, whose files carry no recorded hash. */

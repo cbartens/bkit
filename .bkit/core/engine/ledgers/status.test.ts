@@ -1035,7 +1035,7 @@ describe("directed status rows", () => {
   });
 
   it("directedRowProblems refuses an owner-answer by outside owner and manager", () => {
-    const problems = directedRowProblems("owner-answer", { by: "headless" });
+    const problems = directedRowProblems("owner-answer", { by: "worker" });
     expect(problems.length).toBeGreaterThan(0);
     expect(problems.join("\n")).toContain("by");
   });
