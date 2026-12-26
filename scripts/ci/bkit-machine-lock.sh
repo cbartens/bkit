@@ -60,9 +60,13 @@
 # BKIT_RUNTIME unset, when .bkit/.runtime-cursor exists in the main checkout or CLAUDE_CODE_REMOTE
 # is set to anything but empty, false, FALSE, False, 0, no or NO. BKIT_TEST_SLOTS (whole number
 # >= 1) overrides. Taking tests exports BKIT_TEST_WORKERS=max(1, floor(cores / slots) - 1) for the
-# runner to use.
+# runner to use. A run nested in a live tests holder keeps the holder's BKIT_TEST_WORKERS.
+# LOCAL_STACK_LOCK_WHOLE=1 makes a run take tests whole: it joins the queue at the front (as a jump
+# made at that moment), lets the current holders finish, takes every slot at once, and exports
+# BKIT_TEST_WORKERS=cores - 1. No later waiter starts beside it. It changes no other lock, and run
+# unsets it for its command. bkit ci push-gate sets it for a push started with BKIT_PUSH_FAST=1.
 # LOCAL_STACK_LOCK_WAIT_S caps the wait; otherwise it is 60s without a TTY, 3600s
-# with a TTY. Named releases save each checkout's held seconds in <name>.last.
+# with a TTY or for a whole run. Named releases save each checkout's held seconds in <name>.last.
 # Waiting notes name every holder, that checkout's last run and the run's place in line.
 # CI=true / CI=1 is a no-op.
 # Waiters are served in the order they started waiting: each keeps a ticket in a <name>.queue/
@@ -178,8 +182,11 @@ _local_stack_lock_slots() {
   _lsl_slots="$_lsl_default"
 }
 
+# The runs that share the cores: one when this run takes the tests lock whole, else its slots.
 _local_stack_lock_workers() {
-  BKIT_TEST_WORKERS=$((_lsl_cores / _lsl_slots - 1))
+  _lsl_share="$_lsl_slots"
+  if [ "${LOCAL_STACK_LOCK_WHOLE:-}" = 1 ]; then _lsl_share=1; fi
+  BKIT_TEST_WORKERS=$((_lsl_cores / _lsl_share - 1))
   [ "$BKIT_TEST_WORKERS" -ge 1 ] || BKIT_TEST_WORKERS=1
   export BKIT_TEST_WORKERS
 }
@@ -212,7 +219,7 @@ _local_stack_lock_helper() {
     use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
     use JSON::PP qw(encode_json);
     use Encode qw(decode_utf8);
-    my ($file, $owner, $who, $checkout, $fifo, $wait_s, $mode, $label, $slots, $name) = @ARGV;
+    my ($file, $owner, $who, $checkout, $fifo, $wait_s, $mode, $label, $slots, $name, $whole) = @ARGV;
     # The caller is the parent of this process. When it exits, this process goes to init (or a
     # subreaper) at once, while `kill 0` would still find it until whoever started it reaps it.
     my $parent = getppid();
@@ -343,6 +350,17 @@ _local_stack_lock_helper() {
       }
       return ($place, $count, $ahead);
     };
+    # Writes a <ms>.jump marker naming $line; returns undef, or why it could not.
+    my $jump = sub {
+      my $line = shift;
+      my $temp = "$queue/.jump.$$.tmp";
+      my $marker = "$queue/" . int(Time::HiRes::time() * 1000) . ".jump";
+      my $m;
+      return undef if open($m, ">", $temp) && print($m "$line\n") && close($m) && rename($temp, $marker);
+      my $why = "$!";
+      unlink $temp;
+      return $why;
+    };
     # queue prints the line of each live ticket and held place in queue order. jump writes a
     # <ms>.jump marker naming the one line of run $who (and checkout $checkout, when given): exit 0
     # printing that line, 1 when none matches, 3 when several do (printing them).
@@ -396,12 +414,7 @@ _local_stack_lock_helper() {
       my @matches = grep { index($_, "$who — ") == 0 && ($checkout eq "" || $_ eq "$who — $checkout") } @lines;
       exit 1 unless @matches;
       if (@matches > 1) { print "$_\n" for @matches; exit 3 }
-      my $temp = "$queue/.jump.$$.tmp";
-      my $marker = "$queue/" . int(Time::HiRes::time() * 1000) . ".jump";
-      my $m;
-      unless (open($m, ">", $temp) && print($m "$matches[0]\n") && close($m) && rename($temp, $marker)) {
-        my $why = $!;
-        unlink $temp;
+      if (defined(my $why = $jump->($matches[0]))) {
         print STDERR "[machine-lock] ❌ cannot write a jump marker in $queue: $why\n";
         exit 73;
       }
@@ -435,8 +448,9 @@ _local_stack_lock_helper() {
       open($ticket_fh, ">", $temp) or do { print $out "error cannot write a ticket in $queue: $!\n"; exit 1 };
       flock($ticket_fh, LOCK_EX);
       $ticket_fh->autoflush(1);
-      # The second line is the slots this run asks for; readers of the first line ignore it.
-      print $ticket_fh "$line\nslots=$slots\n";
+      # The second line is the slots this run asks for; readers of the first line ignore it. A
+      # whole run names no number, so every slot is closed to the runs behind it.
+      print $ticket_fh "$line\nslots=" . ($whole ? "all" : $slots) . "\n";
       my $name_of_ticket = "$time-$$";
       unless (rename($temp, "$queue/$name_of_ticket")) {
         my $why = $!;
@@ -446,8 +460,32 @@ _local_stack_lock_helper() {
       }
       $ticket = "$queue/$name_of_ticket";
       unlink "$queue/$held_name" if defined $held_name;
+      # A whole run asks for the front once: asking again after a give-up keeps its first marker,
+      # so a run jumped since then stays ahead.
+      if ($whole) {
+        my $marked = 0;
+        if (opendir(my $dir, $queue)) {
+          for my $entry (readdir $dir) {
+            next unless $entry =~ /^\d+\.jump$/;
+            my $first = $first_line->("$queue/$entry");
+            $marked = 1 if defined $first && $first eq $line;
+          }
+          closedir $dir;
+        }
+        if (!$marked && defined(my $why = $jump->($line))) {
+          print $out "error cannot write a jump marker in $queue: $why\n";
+          exit 1;
+        }
+      }
     }
-    my ($lock, $held_file);
+    my ($lock, $held_file, @rest);
+    # Every slot of the lock, for a whole run: the configured ones and any other numbered slot file.
+    my $every_slot = sub {
+      my %files = map { ($_ == 1 ? $file : "$stem.$_.lock") => 1 } 1 .. $slots;
+      $files{$_} = 1 for grep { /^\Q$stem\E\.\d+\.lock$/ } bsd_glob("$stem.*.lock");
+      delete $files{$file};
+      return ($file, sort keys %files);
+    };
     my $start = time;
     my $next_note = 0;
     while (1) {
@@ -458,7 +496,23 @@ _local_stack_lock_helper() {
       # A waiter may take slot k only while no live ticket ahead of it asks for k or more slots,
       # so a 1-slot waiter ahead never blocks slot 2 and equal asks keep arrival order.
       my $first_slot = $mode eq "try" ? 1 : $ahead + 1;
-      for my $slot ($first_slot .. $slots) {
+      if ($whole) {
+        # All slots or none: a run holding one slot while it waits for another could block a run
+        # jumped ahead of it for good.
+        my @taken;
+        for my $candidate ($ahead ? () : $every_slot->()) {
+          open(my $next, ">>", $candidate) or do { print $out "error cannot open $candidate: $!\n"; exit 1 };
+          unless (flock($next, LOCK_EX | LOCK_NB)) { @taken = (); last }
+          push @taken, [$next, $candidate];
+        }
+        if (@taken) {
+          ($lock, $held_file) = @{ shift @taken };
+          @rest = @taken;
+          # A killed holder leaves its note behind; this run is named once, on slot 1.
+          for my $slot (@rest) { unlink "$slot->[1].holder", "$slot->[1].holder.identity" }
+        }
+      }
+      for my $slot ($whole ? () : $first_slot .. $slots) {
         my $candidate = $slot == 1 ? $file : "$stem.$slot.lock";
         open(my $next, ">>", $candidate) or do { print $out "error cannot open $candidate: $!\n"; exit 1 };
         if (flock($next, LOCK_EX | LOCK_NB)) { $lock = $next; $held_file = $candidate; last }
@@ -543,7 +597,7 @@ _local_stack_lock() {
   local _lsl_mode="$1" _lsl_who="$2" _lsl_name="${3:-}"
   local _lsl_pid_var _lsl_owner_var _lsl_name_var _lsl_owner _lsl_existing
   local _lsl_file _lsl_label _lsl_fifo _lsl_pid _lsl_reply _lsl_checkout
-  local _lsl_slots=1 _lsl_cores=1 _lsl_wait _lsl_var _lsl_held_name _lsl_held_name_var
+  local _lsl_slots=1 _lsl_share=1 _lsl_cores=1 _lsl_whole="" _lsl_wait _lsl_var _lsl_held_name _lsl_held_name_var
   _LOCAL_STACK_LOCK_EXIT=73
   _LOCAL_STACK_LOCK_HOLDER=""
   _LOCAL_STACK_LOCK_SLOTS=1
@@ -552,10 +606,16 @@ _local_stack_lock() {
   _lsl_existing="${!_lsl_pid_var:-}"
   if [ "${CI:-}" = "true" ] || [ "${CI:-}" = "1" ]; then return 0; fi
   if [ "$_lsl_name" = tests ]; then
+    # A live parent's lock comes with its share of the cores.
+    case "${BKIT_TEST_WORKERS:-}" in
+      *[!0-9]*|""|0*) ;;
+      *) if [ -n "$_lsl_owner" ] && kill -0 "$_lsl_owner" 2>/dev/null; then return 0; fi ;;
+    esac
     _local_stack_lock_cores
     _local_stack_lock_slots
     _local_stack_lock_workers
-    _LOCAL_STACK_LOCK_SLOTS="$_lsl_slots"
+    _LOCAL_STACK_LOCK_SLOTS="$_lsl_share"
+    if [ "${LOCAL_STACK_LOCK_WHOLE:-}" = 1 ] && [ "$_lsl_mode" != try ]; then _lsl_whole=1; fi
   fi
   if [ -n "$_lsl_owner" ] && kill -0 "$_lsl_owner" 2>/dev/null; then return 0; fi
   if [ -n "$_lsl_existing" ] && kill -0 "$_lsl_existing" 2>/dev/null; then return 0; fi
@@ -573,7 +633,7 @@ _local_stack_lock() {
   fi
   if [ "${LOCAL_STACK_LOCK_WAIT_S+x}" = x ]; then
     _lsl_wait="$LOCAL_STACK_LOCK_WAIT_S"
-  elif [ -t 0 ]; then
+  elif [ -t 0 ] || [ -n "$_lsl_whole" ]; then
     _lsl_wait=3600
   else
     _lsl_wait=60
@@ -602,7 +662,7 @@ _local_stack_lock() {
 
   # The holder answers on the fifo once: ok, busy <holder>, timeout <holder> or error <why>.
   _local_stack_lock_helper \
-    "$_lsl_file" "$$" "$_lsl_who" "$_lsl_checkout" "$_lsl_fifo" "$_lsl_wait" "$_lsl_mode" "$_lsl_label" "$_lsl_slots" "$_lsl_name" </dev/null >/dev/null &
+    "$_lsl_file" "$$" "$_lsl_who" "$_lsl_checkout" "$_lsl_fifo" "$_lsl_wait" "$_lsl_mode" "$_lsl_label" "$_lsl_slots" "$_lsl_name" "$_lsl_whole" </dev/null >/dev/null &
   _lsl_pid=$!
   # The fifo is opened read-write, so the read never blocks on a holder that died before it
   # answered (a failed fork under load, a killed perl): the loop stops once it is gone.
@@ -703,14 +763,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       fi
       _lsl_sub_file="$(local_stack_lock_file "$_lsl_sub_name")" || exit 73
       _local_stack_lock_helper \
-        "$_lsl_sub_file" "" "${1:-}" "${2:-}" "" 0 "$_lsl_sub" "$_lsl_sub_name" 1 "$_lsl_sub_name" </dev/null
+        "$_lsl_sub_file" "" "${1:-}" "${2:-}" "" 0 "$_lsl_sub" "$_lsl_sub_name" 1 "$_lsl_sub_name" "" </dev/null
       ;;
     slots)
       [ "$#" -eq 1 ] || _lsl_run_usage
       _local_stack_lock_cores
       _local_stack_lock_slots
       _local_stack_lock_workers
-      printf 'slots=%s workers=%s\n' "$_lsl_slots" "$BKIT_TEST_WORKERS"
+      printf 'slots=%s workers=%s\n' "$_lsl_share" "$BKIT_TEST_WORKERS"
       exit 0
       ;;
     *) _lsl_run_usage ;;
@@ -777,6 +837,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     esac
     exit "$_LOCAL_STACK_LOCK_EXIT"
   fi
+  # The whole take is this wrapper's own: its command and anything it starts wait as usual.
+  unset LOCAL_STACK_LOCK_WHOLE
   _lsl_run_acquired_ms="$(_lsl_now_ms)"
   _lsl_run_wait_ms="$(_lsl_elapsed_ms "$_lsl_run_wait_start_ms" "$_lsl_run_acquired_ms")"
   _lsl_run_started=$SECONDS

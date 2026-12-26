@@ -2267,6 +2267,32 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
     expect(fs.readFileSync(statusFile, "utf-8")).toContain("slots=1\n");
   });
 
+  it("a LOCAL_STACK_LOCK_WHOLE run with no terminal waits up to 3600 s unless told otherwise", async () => {
+    const oneSlot = (extra: Record<string, string> = {}) =>
+      tenCores({ BKIT_TEST_SLOTS: "1", ...extra });
+    const holder = await queueHolder(oneSlot(), "tests");
+    const waits = async (who: string, env: NodeJS.ProcessEnv, budget: string) => {
+      const waiter = wrapped(who, env, "true", { lock: "tests" });
+      await expect
+        .poll(() => waiter.output.stderr, { timeout: BUDGET.hookTimeout })
+        .toContain(`${who} is waiting for`);
+      expect(waiter.output.stderr).toContain(`(up to ${budget}s)`);
+      return waiter;
+    };
+    const unset = (extra: Record<string, string>) => {
+      const env = oneSlot(extra);
+      delete env.LOCAL_STACK_LOCK_WAIT_S;
+      return env;
+    };
+    const waiters = [
+      await waits("plain", unset({}), "60"),
+      await waits("fast", unset({ LOCAL_STACK_LOCK_WHOLE: "1" }), "3600"),
+      await waits("capped", oneSlot({ LOCAL_STACK_LOCK_WHOLE: "1" }), "60"),
+    ];
+    holder.release();
+    await expectAllExit(waiters);
+  });
+
   it("LOCAL_STACK_LOCK_WHOLE changes the slots subcommand and no lock but tests", async () => {
     const whole = tenCores({ LOCAL_STACK_LOCK_WHOLE: "1" });
     const printed = spawnSync("bash", [SCRIPT, "slots"], { env: whole, encoding: "utf-8" });

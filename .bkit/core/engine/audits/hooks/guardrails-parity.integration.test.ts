@@ -1468,6 +1468,26 @@ it("bkit tests jump is refused once on every host", async () => {
   expect(await verdictByHost("bkit tests jump")).toEqual(ALL("ask"));
 });
 
+it("BKIT_PUSH_FAST=1 on a push is refused once on every host, and a production push still asks", () => {
+  const classify = loadClassifyShell();
+  const ctx = { cwd: GENERATED, root: GENERATED, dirs: [GENERATED] };
+  for (const host of ["claude", "codex", "cursor", "antigravity", "opencode"]) {
+    const verdict = (command: string) => {
+      const v = classify(command, host, ctx);
+      return { host, tier: v?.tier, id: v?.id };
+    };
+    expect(verdict("BKIT_PUSH_FAST=1 git push origin dev")).toEqual({
+      host,
+      tier: "refuse-once",
+      id: "push-fast",
+    });
+    expect(verdict("BKIT_PUSH_FAST=1 git push origin main")).toEqual(
+      verdict("git push origin main"),
+    );
+    expect(verdict("BKIT_PUSH_FAST=1 git push --force origin dev").tier).toBe("deny");
+  }
+});
+
 /** A scratch hold-once store folder, removed after `use` returns. */
 function withState<T>(use: (state: string) => T): T {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-read-state-"));

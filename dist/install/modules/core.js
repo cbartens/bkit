@@ -794,7 +794,8 @@ const SHIPPED_MACHINE_LOCK_HASHES = [
 ];
 // Migration (6.1.0-6.3.0 installs, docs/migrations.md): replace an unedited adopted machine-lock
 // copy with the current template; warn about an edited copy that lacks the queue, never writes
-// the status file, has no hold limit or omits wait_ms=/held_ms= timings. A copy that starts
+// the status file, has no hold limit, omits wait_ms=/held_ms= timings or cannot take the lock
+// whole. A copy that starts
 // bkit-test-awake.mjs gets that file beside it (see `migrateHoldSupervisor`).
 function migrateMachineLockCopy(dryRun, ws, logPrefix) {
     const file = path.join("scripts", "ci", "bkit-machine-lock.sh");
@@ -836,6 +837,8 @@ function migrateMachineLockCopy(dryRun, ws, logPrefix) {
         manual("the copy has no LOCAL_STACK_LOCK_HOLD_S hold limit", "a hung run holds the tests lock until someone stops it by hand");
     if (!text.includes("wait_ms="))
         manual("the copy writes no wait_ms= / held_ms= timings to the lock status file", "lock-wait and held-time durations stay 0 until merged");
+    if (!text.includes("LOCAL_STACK_LOCK_WHOLE"))
+        manual("the copy has no LOCAL_STACK_LOCK_WHOLE mode", "a push started with BKIT_PUSH_FAST=1 runs at normal speed");
 }
 // sha256 of every scripts/ci/bkit-test-awake.mjs template text in history older than the current one.
 const SHIPPED_AWAKE_HASHES = [

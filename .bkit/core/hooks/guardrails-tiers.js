@@ -1,7 +1,7 @@
 // --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
 // source). Each host maps a tier to its own output shape and wording. Needs `fs` and `path`
 // in scope; `shellCommands`, `commandPlaces`, `newEvidence`, `checkoutTop`, `operands`,
-// `VALUE_OPTIONS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
+// `VALUE_OPTIONS`, `ASSIGNING_HEADS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
 // `nearestFolder`, `realPathOf` and `FRESH_FOLDER` from `guardrails-cmd.js` (plus optional
 // `shellEditTargets` and `hasEditEvidence` from `guardrails-shell.js`); and `parseGit`,
 // `runsWords` and `denyRule` from `guardrails-deny.js`, above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
@@ -231,6 +231,13 @@ const SHELL_TIER_TABLE = [
     sub: "push",
     productionPush: true,
     what: "a git push to the default branch or a release tag",
+  },
+  {
+    id: "push-fast",
+    tier: "refuse-once",
+    kind: "assigns",
+    assignment: "BKIT_PUSH_FAST=1",
+    what: "BKIT_PUSH_FAST=1, which makes every other test run on this machine wait",
   },
   {
     id: "git-push",
@@ -517,6 +524,11 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
       );
     case "tests-jump":
       return isTestsJump(c.words);
+    case "assigns":
+      return (
+        (c.prefix || []).includes(rule.assignment) ||
+        (ASSIGNING_HEADS.has(c.program) && c.words.includes(rule.assignment))
+      );
     default:
       return false;
   }

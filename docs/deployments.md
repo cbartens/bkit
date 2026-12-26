@@ -568,7 +568,7 @@ Renovate's `osvVulnerabilityAlerts: true` opens CVE-driven PRs against `dev` imm
 
 ### Pre-push checklist
 
-The full pre-push gate checks the same static, unit and integration tiers as CI. `.husky/pre-push` runs `bkit check` first, then calls `bkit ci push-gate` with `bkit:gate:static-unit-integration`, which chains `bkit:gate:static-unit`. Build Step 12 runs the same deepest gate through `bkit tests run` and records the same receipt, so the first push of a build branch skips this gate when only bookkeeping commits follow the Step 12 commit; any code change after it runs the full gate. Revert and minimum-gate selection are described below. The table groups checks by purpose; it is not their execution order.
+The full pre-push gate checks the same static, unit and integration tiers as CI. `.husky/pre-push` runs `bkit check` first, then calls `bkit ci push-gate` with `bkit:gate:static-unit-integration`, which chains `bkit:gate:static-unit`. Build Step 12 runs the same deepest gate through `bkit tests run` and records the same receipt, so the first push of a build branch skips this gate when only bookkeeping commits follow the Step 12 commit; any code change after it runs the full gate. `BKIT_PUSH_FAST=1 git push origin <branch>` runs the same gate on the whole machine, ahead of every waiting test run (`.bkit/templates.md` § Machine lock). Revert and minimum-gate selection are described below. The table groups checks by purpose; it is not their execution order.
 
 <!-- prettier-ignore -->
 | # | Gate | Command | Hook block | Failure mode |

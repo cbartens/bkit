@@ -472,6 +472,33 @@ describe("cursor guardrails.cjs — deny, ask and secret rules read parsed words
     }
   });
 
+  it("BKIT_PUSH_FAST=1 is refused once on every host, and text that names it is not", () => {
+    for (const command of [
+      "BKIT_PUSH_FAST=1 git push origin dev",
+      "env BKIT_PUSH_FAST=1 git push origin dev",
+      "export BKIT_PUSH_FAST=1",
+      "BKIT_PUSH_FAST=1 bkit branches land",
+    ]) {
+      expect({
+        command,
+        cursor: run({ command }).permission,
+        antigravity: antigravityDecision(command),
+        codex: codexDecision(command),
+      }).toEqual({ command, cursor: "deny", antigravity: "deny", codex: "deny" });
+    }
+    for (const command of [
+      "BKIT_PUSH_FAST=0 bkit status",
+      'echo "BKIT_PUSH_FAST=1 git push"',
+      "grep -rn BKIT_PUSH_FAST=1 docs",
+    ]) {
+      expect({
+        command,
+        cursor: run({ command }).permission,
+        codex: codexDecision(command),
+      }).toEqual({ command, cursor: "allow", codex: "allow" });
+    }
+  });
+
   it("cat of an env file asks and a grep for the word env in docs does not", () => {
     expect(run({ command: "cat .env" }).permission).toBe("deny");
     expect(run({ command: "timeout 5 cat .bkit/.env" }).permission).toBe("deny");

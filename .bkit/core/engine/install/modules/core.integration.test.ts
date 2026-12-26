@@ -458,6 +458,10 @@ describe("machine-lock copy migration", () => {
         expect(timingWarnings[0]).toContain(template);
         expect(timingWarnings[0]).toContain("by hand");
         expect(timingWarnings[0]).toContain("0");
+        const wholeWarnings = lines.filter((l) => l.includes("LOCAL_STACK_LOCK_WHOLE"));
+        expect(wholeWarnings, `${release.version} fast push warning`).toHaveLength(1);
+        expect(wholeWarnings[0]).toContain("by hand");
+        expect(wholeWarnings[0]).toContain("BKIT_PUSH_FAST=1");
       } finally {
         warn.mockRestore();
       }
