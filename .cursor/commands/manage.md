@@ -15,8 +15,7 @@
 **Start:**
 
 - **Desktop:** the Agents Window, on `grok-4.7` at `high`.
-- **CLI:** `grok -m grok-4.7 --effort high`, with the owner's `--permission-mode`.
-- **Required on the CLI:** a trusted folder, because the owner-answer prompt works only there.
+- **CLI:** `grok -m grok-4.7 --effort high`, with the owner's `--permission-mode`, in a trusted folder, because bkit's permission rows load only there.
 - **Phone access:** `/remote`, then Enter on **Remote Control** until it reads `Connected`.
 
 **Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
@@ -68,7 +67,7 @@
 
 **Models:** Manager `grok-4.7` at `high`, worker `grok-4.7` at `medium`, landing reviewer a fresh worker.
 
-**Owner answers:** Run `"{BKIT}" decisions apply --by=owner {other flags}` in this chat as a call of its own, and the owner approves the prompt with a one-time yes, never `Always allow`, which can let later owner answers run without asking. `{BKIT}` is the absolute path of the main checkout's `bkit` (`node_modules/.bin/bkit`, else the one on `PATH`). Write that path out, and keep the quotes and flag order, because other spellings are refused or run with no prompt. **If** it is refused → give the owner the same command for a terminal. **If** it runs with no prompt → tell the owner, and give them each later one for a terminal.
+**Owner answers:** Run `"{BKIT}" decisions apply --by=owner {other flags}` as a call of its own, and the owner approves any prompt. `{BKIT}` is the absolute path of the main checkout's `bkit` (`node_modules/.bin/bkit`, else the one on `PATH`). Keep the quotes, spacing and flag order, because the guard refuses other spellings. **If** it is refused → give the owner the same command for a terminal.
 
 **Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one, and run each owner-answer command straight after the owner replies.
 
@@ -418,7 +417,7 @@ Each item routes around a current engine gap:
   - Start every agent that a step names, several at once where the step says parallel. **If** one cannot start → stop, and report the exact error.
   - Pass this brief's ask rules on to every agent you start.
   - Append your latest `Progress:` line verbatim to each `Build {N}:` message.
-  - NEVER run `--by=owner`: tell the manager that the owner answered in your chat, and the manager reads the answer there and records it. NEVER run an owner-only override.
+  - Run `--by=owner` only when the owner typed the answer in your chat. **If** it is refused → tell the manager, who reads your chat and records it. NEVER run an owner-only override.
   - Give each shell call one purpose, avoid stdin waits, and inspect processes by name only (`ps -o pid,comm`, never `ps aux` or `pgrep -fl`).
   - Give background helpers a 20-minute timer (one retry). The workflow's own gate and `steps finish` commands get no kill timer.
   - Re-enter machine-lock exit 75 within 120 seconds under the same run name.

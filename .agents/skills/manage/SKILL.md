@@ -69,7 +69,7 @@
 
 **Models:** Manager `gpt-6.3-astra` at `high`, worker `gpt-6.3-astra` at `medium`, landing reviewer a fresh worker.
 
-**Owner answers:** Run `npx bkit decisions apply --by=owner {other flags}` in this chat as a call of its own, and the owner approves the prompt. Keep the flag order, and use no redirect, variable, substitution or backslash, because the guard refuses other spellings. It also refuses unless this chat's approvals reviewer is `user`. **If** it is refused → tell the owner the setting it names, and give them the same command for a terminal.
+**Owner answers:** Run `npx bkit decisions apply --by=owner {other flags}` as a call of its own, and the owner approves any prompt. Keep the spacing and flag order, and use no redirect, variable, substitution or backslash, because the guard refuses other spellings. It also refuses unless the approvals reviewer is `user`. **If** it is refused → give the owner the same command for a terminal.
 
 **Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one, and run each owner-answer command straight after the owner replies.
 
@@ -418,7 +418,7 @@ Each item routes around a current engine gap:
   - Start every agent that a step names, several at once where the step says parallel. **If** one cannot start → stop, and report the exact error.
   - Pass this brief's ask rules on to every agent you start.
   - Append your latest `Progress:` line verbatim to each `Build {N}:` message.
-  - NEVER run `--by=owner`: tell the manager that the owner answered in your chat, and the manager reads the answer there and records it. NEVER run an owner-only override.
+  - Run `--by=owner` only when the owner typed the answer in your chat. **If** it is refused → tell the manager, who reads your chat and records it. NEVER run an owner-only override.
   - Give each shell call one purpose, avoid stdin waits, and inspect processes by name only (`ps -o pid,comm`, never `ps aux` or `pgrep -fl`).
   - Give background helpers a 20-minute timer (one retry). The workflow's own gate and `steps finish` commands get no kill timer.
   - Re-enter machine-lock exit 75 within 120 seconds under the same run name.

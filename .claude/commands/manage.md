@@ -12,7 +12,7 @@
 
 **Weekly build cutoff (% used):** 90
 
-**Spare workers (desktop only):** 2
+**Spare workers (desktop only):** 3
 
 **Start:**
 
@@ -69,7 +69,7 @@
 
 **Models:** Manager `claude-opus-5-5` at `high`, worker `claude-opus-5-5` at `medium`, landing reviewer a fresh worker.
 
-**Owner answers:** Run `"{BKIT}" decisions apply --by=owner {other flags}` as a call of its own, and the owner taps Allow. `{BKIT}` is the absolute path of the main checkout's `bkit` (`node_modules/.bin/bkit`, else the one on `PATH`). Keep the quotes and flag order, because the guard refuses other spellings. **If** it is refused → give the owner the same command for a terminal.
+**Owner answers:** Run `"{BKIT}" decisions apply --by=owner {other flags}` as a call of its own, and the owner approves any prompt. `{BKIT}` is the absolute path of the main checkout's `bkit` (`node_modules/.bin/bkit`, else the one on `PATH`). Keep the quotes, spacing and flag order, because the guard refuses other spellings. **If** it is refused → give the owner the same command for a terminal.
 
 **Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one, and run each owner-answer command straight after the owner replies.
 
@@ -84,7 +84,6 @@
 | Alerts | `PushNotification` under 200 characters, with Remote Control on for this chat. | The same. A chat started without `--remote-control` needs `/remote-control`. |
 
 - **Close check:** Verify every close. Retry once on a busy or hook refusal, and report any that remains.
-- **Owner-answer command text:** Keep the text `decisions apply` with `--by=owner` out of every other shell command (journal lines, commit messages, comment bodies), because a broad local `permissions.ask` row matches it anywhere and prompts. Journal "owner answer recorded", and quote the command only through the Write or Edit tool or `--body-file`.
 
 **Desktop:**
 
@@ -431,7 +430,7 @@ Each item routes around a current engine gap:
   - Start every agent that a step names, several at once where the step says parallel. **If** one cannot start → stop, and report the exact error.
   - Pass this brief's ask rules on to every agent you start.
   - Append your latest `Progress:` line verbatim to each `Build {N}:` message.
-  - Run `--by=owner` only when the owner typed the answer in your chat. NEVER run an owner-only override.
+  - Run `--by=owner` only when the owner typed the answer in your chat. **If** it is refused → tell the manager, who reads your chat and records it. NEVER run an owner-only override.
   - Give each shell call one purpose, avoid stdin waits, and inspect processes by name only (`ps -o pid,comm`, never `ps aux` or `pgrep -fl`).
   - Give background helpers a 20-minute timer (one retry). The workflow's own gate and `steps finish` commands get no kill timer.
   - Re-enter machine-lock exit 75 within 120 seconds under the same run name.
