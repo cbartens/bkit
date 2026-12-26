@@ -192,12 +192,13 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - **If** a rule forces a second owner approval for mechanical work → name that rule in the ask, and propose a narrow upstream change.
    - Shape each question per `.bkit/authoring.md` § Workflows Only, **Human questions**. Number `Q{n}` across the whole run, and keep a pause's option wording and letters exact.
    - **If** an option has choices of its own → number them under its letter (`B.1`, `B.2`), and use the full pick in the recommendation (`I recommend B.1`) and in the reply line (`Q7 B.1`).
-   - Sort each round in chat into two groups, in this order. First match wins:
+   - Sort each round in chat into two groups. First match wins:
      - **Needs your decision:** no option is recommended, `Decision order` step 7 leaves it open, or the recommendation departs from an earlier owner decision, changes scope or trades one goal against another. Show each in full, with what the recommendation costs.
      - **Routine sign-off:** the recommendation follows from an earlier owner decision, a rule or a precedent. Give each one line: what it approves, and the decision, rule or precedent behind it. Its question comment holds the full question.
      - **Else** → **Needs your decision**.
+   - Show **Routine sign-off** first, then **Needs your decision**.
    - Close with one fenced block per thing the owner sends or runs:
-     - One reply per group, giving every question in it its recommended pick (`Q7 B.1, Q8 A`, with `Q9 ?` where none is recommended), in place of any `yes` reply. Say that either reply is valid alone.
+     - One reply per group, in the same order, giving every question in it its recommended pick (`Q7 B.1, Q8 A`, with `Q9 ?` where none is recommended), in place of any `yes` reply. Say that either reply is valid alone.
      - Each terminal command, per `Human-run commands` and preview-checked where possible.
      - Each exact text for a worker chat, under that chat's link and title.
    - **If** the acting worker chat needs the owner's consent directly (`TEST EXCEPTION`, manual-check replacement) → give that line for the worker's chat in the first ask.
