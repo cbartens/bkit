@@ -3201,7 +3201,7 @@ describe("antigravityTranscripts", () => {
 });
 
 describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
-  it("vitest.setup.ts strips ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_APP_DATA_DIR alongside Claude session vars", () => {
+  it("vitest.setup.ts strips ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_APP_DATA_DIR alongside Claude session vars, and points the Claude and Codex chat folders at an empty temp folder", () => {
     const root = process.cwd();
     const dir = tmp();
     const observedFile = path.join(dir, "observed.json");
@@ -3219,6 +3219,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
         "const moduleEnv = {",
         "  CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID ?? null,",
         "  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
+        "  CODEX_HOME: process.env.CODEX_HOME ?? null,",
         "  ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
         "  ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
         "  hostChat: hostChat(process.env, { ancestry: [], hooks: [] }),",
@@ -3229,6 +3230,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
         "    testEnv: {",
         "      CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID ?? null,",
         "      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
+        "      CODEX_HOME: process.env.CODEX_HOME ?? null,",
         "      ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
         "      ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
         "      hostChat: hostChat(process.env, { ancestry: [], hooks: [] }),",
@@ -3243,6 +3245,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
       CI: "1",
       CLAUDE_CODE_SESSION_ID: "claude-live-session-123",
       CLAUDE_CONFIG_DIR: path.join(dir, "live-claude"),
+      CODEX_HOME: path.join(dir, "live-codex"),
       ANTIGRAVITY_CONVERSATION_ID: "agy-live-conversation-456",
       ANTIGRAVITY_APP_DATA_DIR: path.join(dir, "live-antigravity"),
     };
@@ -3259,7 +3262,8 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
     expect(run.status, output).toBe(0);
     const stripped = {
       CLAUDE_CODE_SESSION_ID: null,
-      CLAUDE_CONFIG_DIR: null,
+      CLAUDE_CONFIG_DIR: expect.stringMatching(/bkit-test-xdg-[^/\\]+[/\\]claude$/),
+      CODEX_HOME: expect.stringMatching(/bkit-test-xdg-[^/\\]+[/\\]codex$/),
       ANTIGRAVITY_CONVERSATION_ID: null,
       ANTIGRAVITY_APP_DATA_DIR: null,
       hostChat: { platform: "unknown" },

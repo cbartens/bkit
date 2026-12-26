@@ -102,6 +102,8 @@ const BARE = new RegExp(
     String.raw`\}, ?[0-9][0-9_]{3,}\);`,
     // a numeric literal bound to a constant that is then the test option or the trailing limit
     String.raw`\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*[0-9][0-9_]{3,}\s*;[\s\S]*?(?:\btimeout:\s*\2\b|\}, ?\2\);)`,
+    // a numeric literal a file sets for all its tests or hooks
+    String.raw`\bsetConfig\(\{[^}]*\b(?:testTimeout|hookTimeout):\s*[0-9]`,
   ].join("|"),
 );
 
@@ -126,6 +128,8 @@ describe("no test file sets a bare limit", () => {
     expect(BARE.test('it("x", { timeout: 30_000 }, fn)')).toBe(true);
     expect(BARE.test("it('x', () => {\n}, 30_000);")).toBe(true);
     expect(BARE.test('it("x", { timeout: localLimit(30_000) }, fn)')).toBe(false);
+    expect(BARE.test("vi.setConfig({ testTimeout: 60_000 });")).toBe(true);
+    expect(BARE.test("vi.setConfig({ testTimeout: localLimit(60_000) });")).toBe(false);
     // a child process's own limit is not a test limit, but a test limit beside one still is
     expect(BARE.test('cp.spawnSync("sleep", ["30"], { timeout: 200 });')).toBe(false);
     expect(BARE.test('execFileSync("git", ["log"], { timeout: 5_000 });')).toBe(false);

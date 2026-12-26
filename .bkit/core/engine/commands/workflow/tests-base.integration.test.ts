@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 
 import { useGateRunner } from "../../../../../vitest.gate-fixture";
 import { spawnGroup, stopGroup } from "../../../../../vitest.process-group";
@@ -23,7 +24,7 @@ import { changedBetween, snapshotTree } from "./tests-changed";
 
 useGateRunner();
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: localLimit(60_000) });
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
 const CLI_ENTRY = path.join(REPO_ROOT, ".bkit/core/engine/cli.ts");

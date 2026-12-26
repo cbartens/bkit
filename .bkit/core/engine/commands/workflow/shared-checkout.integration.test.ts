@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
@@ -18,7 +19,7 @@ import { newRecord, readRecord, removeRecord, writeRecord } from "./ledgers";
 
 useGateRunner();
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: localLimit(60_000) });
 
 const FID = "650-shared-dev";
 const MONTH = "202610";

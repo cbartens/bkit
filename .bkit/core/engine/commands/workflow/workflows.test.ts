@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 
 import { contractUnits, deriveContract } from "../../checks/status-holes";
@@ -23,7 +24,7 @@ import { artifactLinks, workflowsCommand } from "./workflows";
 useGateRunner();
 
 // Real git repos and worktrees per test; a busy machine needs more than the default 5s.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: localLimit(30_000) });
 
 /** A hook run as `removeWorktree` is entered, before it removes anything. */
 const removing = vi.hoisted(() => ({ onEnter: null as null | (() => void) }));
