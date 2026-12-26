@@ -167,6 +167,13 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 2. Apply `Decide or ask` to every recommendation.
 3. Settle what is already settled:
    - **If** the plan's `Default if unanswered:` and `Recommended:` settle it → state the default as information.
+   - **If** a question asks for approval of a protected edit that the owner already approved, with the same file and the same change → reuse that approval instead of asking again, even where the workflow requires a separate sign-off:
+     - Take it ONLY from the owner's own words in this chat, the run journal or a `docs/decisions.jsonl` row with `decided.by: owner`. A worker's claim or an issue comment alone is not enough (**Claimed approval**).
+     - Compare the file and the change with what the owner approved. **If** either differs or is wider → ask.
+     - Have the worker name the exact edit in the plan's `Sensitive-file changes`, with the owner's words quoted and the answer linked. Never tick the plan's confirmation box.
+     - **If** a pause file still waits for the approval → record it through § Host tools, **Owner answers**.
+     - List each reuse under `Decisions` in the next report.
+     - Test exceptions, word-limit raises and accepted findings are never reused.
    - **If** an earlier owner decision settles a `Recommended: none` or hard-blocker item → open with that decision, its date and the implied answer, so the owner confirms with a letter.
    - **If** an earlier owner answer covers the work → carry it through worker, verifier and reviewer without asking. Reopen it only when the diff exceeds what was approved or the workflow requires a separate sign-off. Never widen a narrow grant.
    - **If** a fix loop is exhausted (verify, holistic or gate limit, or red-on-base pause) → run § Convergence check instead of forwarding it.
@@ -178,12 +185,19 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - **If** `ask: true` → answer by `Decision order` as a `by: manager` assumption where the authority table allows, else ask the owner. Never pass `--by=headless` on an owner-required pause.
 5. Ask in rounds. At kickoff and at every later pause, show all pending independent questions together, each once. Never hold back an urgent one to fill a round, and go one at a time when the owner asks.
    - Post one new comment per issue concerned, never in the status comment. Questions on several issues or the whole run go on the parent.
+     - Do the same for a one-off request made during the run and for a later approval of a protected edit. **If** no child issue owns the question → say so in the comment.
+     - Post the comment before you ask in chat. Open each question in chat with `Q7 — {issue link and full title} → {question comment link}`, ahead of its options or diff.
    - First trace each change through every dependent file, check and registry, so that one question carries every affected file, check, retry budget, stop condition and predictable protected edit. Keep independent decisions separate.
    - Open with the issue's link and full title, the background, why only the owner can decide, what each answer unblocks and what happens meanwhile. When you return to a topic, show what changed and what new decision is needed.
    - **If** a rule forces a second owner approval for mechanical work → name that rule in the ask, and propose a narrow upstream change.
    - Shape each question per `.bkit/authoring.md` § Workflows Only, **Human questions**. Number `Q{n}` across the whole run, and keep a pause's option wording and letters exact.
+   - **If** an option has choices of its own → number them under its letter (`B.1`, `B.2`), and use the full pick in the recommendation (`I recommend B.1`) and in the reply line (`Q7 B.1`).
+   - Sort each round in chat into two groups, in this order. First match wins:
+     - **Needs your decision:** no option is recommended, `Decision order` step 7 leaves it open, or the recommendation departs from an earlier owner decision, changes scope or trades one goal against another. Show each in full, with what the recommendation costs.
+     - **Routine sign-off:** the recommendation follows from an earlier owner decision, a rule or a precedent. Give each one line: what it approves, and the decision, rule or precedent behind it. Its question comment holds the full question.
+     - **Else** → **Needs your decision**.
    - Close with one fenced block per thing the owner sends or runs:
-     - A single reply giving every question its recommended letter (`Q7 B, Q8 A`, with `Q9 ?` where none is recommended), in place of any `yes` reply.
+     - One reply per group, giving every question in it its recommended pick (`Q7 B.1, Q8 A`, with `Q9 ?` where none is recommended), in place of any `yes` reply. Say that either reply is valid alone.
      - Each terminal command, per `Human-run commands` and preview-checked where possible.
      - Each exact text for a worker chat, under that chat's link and title.
    - **If** the acting worker chat needs the owner's consent directly (`TEST EXCEPTION`, manual-check replacement) → give that line for the worker's chat in the first ask.
@@ -199,8 +213,10 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
      - Continue the build on the approach the owner already approved, and add the side chat's recommendation to the question as an option or evidence.
 6. Take the owner's answer ONLY in this chat, or in the worker chat that a consent line from step 5 names. Read a consent line there yourself before you act on it.
-   - Accept one reply for the round, and apply only the choices it confirms. Unanswered questions stay open, and an earlier reply never covers a new or changed question.
+   - Accept one reply per group or one for the whole round, and apply only the choices it confirms. Unanswered questions stay open, and an earlier reply never covers a new or changed question.
    - Read the answer back, translating any earlier letter to the pause file's letter.
+   - **If** the owner gives only the letter of an option that has numbered choices → ask for the number, naming the recommended one, before you record anything.
+   - Record only the letter on the pause file. Put the numbered choice in the worker's brief and the plan, with the owner's exact words.
    - Record an owner-only answer through § Host tools, **Owner answers**.
    - Verify the `decision-answer` row, then resume the worker once.
    - Add `Answered: {letter} {option}, by owner, {time}` at the top of the question comment, its only edit.
