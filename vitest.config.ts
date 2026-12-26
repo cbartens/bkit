@@ -1,6 +1,6 @@
 import * as path from "node:path";
 
-import { configDefaults, defineConfig } from "vitest/config";
+import { defineConfig } from "vitest/config";
 
 import { unitTimeouts } from "./vitest.timeout-budget.ts";
 import { testWorkers } from "./vitest.test-lock.ts";
@@ -8,15 +8,18 @@ import { testWorkers } from "./vitest.test-lock.ts";
 // `bkit tests run` hands every gate a folder in BKIT_TEST_REPORT_DIR and counts the
 // failing test cases in the JUnit files written there. One file per vitest process,
 // so the unit and integration runs of one gate never overwrite each other.
+// `default` is named in both cases: with no reporters set, Vitest prints only failures when an
+// AI agent starts the run, so a long run is silent and a hung one looks the same.
 const reportDir = process.env.BKIT_TEST_REPORT_DIR;
-// The progress line keeps a long local run visible in the terminal and in tmp/pre-push.log.
-const progress = "./scripts/ci/bkit-vitest-progress.mjs";
 const reporting = reportDir
   ? {
-      reporters: ["default", "junit", progress],
+      reporters: ["default", "junit"],
       outputFile: { junit: path.join(reportDir, `vitest-${process.pid}.xml`) },
     }
-  : { reporters: [...configDefaults.reporters, progress] };
+  : {
+      reporters:
+        process.env.GITHUB_ACTIONS === "true" ? ["default", "github-actions"] : ["default"],
+    };
 
 export default defineConfig({
   test: {

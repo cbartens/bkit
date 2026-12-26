@@ -7,7 +7,8 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   INTEGRATION_TEST_TIMEOUT_MS,
@@ -179,6 +180,35 @@ describe("no test file sets a limit through a named constant", () => {
     );
     const offenders = files.flatMap((f) => namedLimits(read(f)).map((n) => `${f}:${n}`));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("a run lists each test file as it finishes, whoever starts it", () => {
+  const reportersOf = async (env: Record<string, string>) => {
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    // A new query loads the config again, so it reads the environment set above.
+    const url = `${pathToFileURL(path.join(ROOT, "vitest.config.ts")).href}?${new URLSearchParams(env)}`;
+    const config = (await import(url)) as { default: { test: { reporters?: string[] } } };
+    return config.default.test.reporters;
+  };
+  const LOCAL = { BKIT_TEST_WORKERS: "1", BKIT_TEST_REPORT_DIR: "", GITHUB_ACTIONS: "" };
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("names the default reporter, because Vitest picks a failures-only one for an AI agent", async () => {
+    expect(await reportersOf(LOCAL)).toEqual(["default"]);
+  });
+
+  it("keeps the JUnit report of a gate run and the annotations of a GitHub Actions run", async () => {
+    expect(await reportersOf({ ...LOCAL, BKIT_TEST_REPORT_DIR: "reports" })).toEqual([
+      "default",
+      "junit",
+    ]);
+    expect(await reportersOf({ ...LOCAL, GITHUB_ACTIONS: "true" })).toEqual([
+      "default",
+      "github-actions",
+    ]);
   });
 });
 

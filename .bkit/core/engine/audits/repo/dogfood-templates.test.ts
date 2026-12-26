@@ -379,7 +379,6 @@ const ADOPTED: Record<string, Entry> = {
   "scripts/ci/bkit-machine-lock.sh": identical,
   "scripts/ci/bkit-test-awake.mjs": identical,
   "scripts/ci/bkit-test-awake.test.mjs": identical,
-  "scripts/ci/bkit-vitest-progress.mjs": identical,
   "scripts/ci/bkit-check-capstone.mjs": identical,
   "scripts/ci/bkit-check-capstone.test.mjs": identical,
   "scripts/ci/bkit-check-dependency-audit.mjs": identical,

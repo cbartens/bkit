@@ -80,7 +80,6 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Unit worker allocation | `.bkit/templates/scripts/ci/bkit-unit-budget.mjs` | `scripts/ci/` | Copy for concurrent package runners. See § Machine lock. |
 | Changed-files gate | `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` | `scripts/ci/bkit-gate-changed.mjs` | that file, adapted to your stack |
 | Local test sleep prevention | `.bkit/templates/scripts/ci/bkit-test-awake.mjs`, `bkit-test-awake.test.mjs` | `scripts/ci/` | both files |
-| Test progress line | `.bkit/templates/scripts/ci/bkit-vitest-progress.mjs` | `scripts/ci/` | that file |
 | Context-fetch blocks | `.bkit/templates/context/bkit-<provider>.md` | below `<!-- bkit:end -->` in `.agents/context.md` | the blocks you use |
 | Cloud SessionStart hook | `.bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh` | `.claude/hooks/bkit-cloud-bootstrap.sh` | that file; it compares `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` with `.bkit/allowlist.json` and warns on a mismatch, and `bkit check` raises `cloud-bootstrap-fingerprint-missing` for a copy that never reads the variable |
 
@@ -229,27 +228,22 @@ On macOS, the wrapper holds `caffeinate -is -w` against its own process and rele
 
 `bkit tests` already protects the commands it launches using the packaged wrapper. Adopt this template for direct scripts and hooks. Existing consumer-owned scripts are not rewritten on upgrade.
 
-## Test progress line
+## Test output
 
-When an AI agent starts Vitest, Vitest prints only failures until the run ends, so a hung run looks the same as a healthy one. `bkit-vitest-progress.mjs` adds one line a minute, in the terminal and in `tmp/pre-push.log`:
-
-```text
-[test:integration] 41 of 73 test files done, 0 failed, 6m elapsed
-```
-
-Copy `.bkit/templates/scripts/ci/bkit-vitest-progress.mjs` into `scripts/ci/`, and add it to each Vitest config with its path relative to that config's root:
+Set `reporters: ["default"]` in every Vitest config, so each test file is listed as it finishes, in the terminal and in `tmp/pre-push.log`. With no reporters set, Vitest prints only failures when an AI agent starts the run, so a long run is silent and a hung run looks the same as a healthy one.
 
 ```ts
-import { configDefaults, defineConfig } from "vitest/config";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { reporters: [...configDefaults.reporters, "./scripts/ci/bkit-vitest-progress.mjs"] },
+  test: {
+    reporters: process.env.GITHUB_ACTIONS === "true" ? ["default", "github-actions"] : ["default"],
+  },
 });
 ```
 
-- **If** a script passes `--reporter` → add `--reporter=./scripts/ci/bkit-vitest-progress.mjs` to it, because the flag replaces the config's `reporters`.
-- **If** the test scripts already set `default` as a reporter → skip this template, because Vitest then lists each finished file.
-- CI runs print no progress line.
+- Name `github-actions` as shown, because setting `reporters` removes the failure annotations Vitest adds there by itself.
+- **If** a script passes `--reporter` → also pass `--reporter=default`, because the flag replaces the config's `reporters`.
 
 ## CI workflow — `bkit-ci.yml`
 
