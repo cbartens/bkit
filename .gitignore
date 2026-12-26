@@ -29,6 +29,7 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 *.swp
+.vscode/
 
 # Tmp / pack artifacts
 tmp/**
