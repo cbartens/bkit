@@ -145,7 +145,7 @@ The outbox holds the progress source cache and the session folders, whose names 
 
 ## Word ceiling update
 
-`pnpm bkit:text:ceiling update` refuses unless stdin and stdout are a terminal and the person types `UPDATE`, which stops an agent from running a printed update command by habit; it is not a boundary.
+The owner approves each raise of a word ceiling. The first `pnpm bkit:text:ceiling update` writes nothing and prints the old and new counts. The agent shows them to the owner, and runs the printed command, which carries the approved counts, only after the owner's yes in chat. The script refuses when the counts have changed since. It cannot check for the yes itself, so it is not a boundary.
 
 ## Secrets
 

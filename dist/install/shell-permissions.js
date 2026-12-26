@@ -473,7 +473,7 @@ const CANONICAL_REPRESENTATIVES = [
     { cmd: "bun publish", expect: "deny" },
     { cmd: "gh repo delete o/r", expect: "deny" },
     { cmd: "bkit manage end", expect: "deny" },
-    { cmd: "pnpm bkit:text:ceiling update", expect: "deny" },
+    { cmd: "pnpm bkit:text:ceiling update", expect: "allow" },
     { cmd: "gh pr close 1", expect: "allow" },
     { cmd: "gh release delete v1", expect: "allow" },
     { cmd: "bkit tests jump", expect: "allow" },

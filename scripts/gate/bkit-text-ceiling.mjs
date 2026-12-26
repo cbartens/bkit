@@ -6,10 +6,12 @@
  * kept in a committed record.
  *   check   exit 1 when a total is above or below its ceiling, 0 when equal
  *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling
- *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down; owner only,
- *           refuses unless stdin and stdout are a terminal and the person types the confirmation;
- *           refuses before asking when no total is above its ceiling, and names each other worktree
- *           of the repo whose total on disk is above its own record, with a cd command
+ *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down.
+ *           The first try writes nothing: it prints each old ceiling, change and new ceiling to
+ *           show the owner, and the command to run after the owner's yes in chat, which adds
+ *           --approved <source>=<new ceiling>,... ; refuses when those are not the current totals.
+ *           Refuses when no total is above its ceiling, and names each other worktree of the repo
+ *           whose total on disk is above its own record, with a cd command
  * Counted text: check counts the *.md files on disk. Inside a git work tree, lower and update count
  *   them as staged in the index, name each file whose unstaged changes they leave out and each
  *   counted file whose staged change is not yet in HEAD, and refuse before any count while a
@@ -36,7 +38,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -59,6 +60,8 @@ const counted = (rel) =>
     s.folder ? path.posix.dirname(rel) === s.folder && rel.endsWith(".md") : rel === s.file,
   );
 const UPDATE = 'pnpm bkit:text:ceiling update --reason "<why>"';
+const RAISE =
+  "Only the owner approves a raise. For the counts to show the owner, and the command to run after the owner's yes in chat, run: pnpm bkit:text:ceiling update --reason";
 const RECORD_REL = "scripts/gate/bkit-text-ceiling.json";
 
 class CeilingError extends Error {}
@@ -304,7 +307,7 @@ function settleConflict(root, recordPath, ctx) {
     if (total > allowed) {
       over.push(
         `${name}: ${total} words is above the allowed ${allowed}, ${how}.\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
+          `  Shorten the text, or ask for a raise. ${RAISE}`,
       );
     }
     const kept = (merge && t > o ? theirs[name] : ours[name]) ?? theirs[name] ?? ours[name];
@@ -405,7 +408,7 @@ function problems(root, recordPath, ctx) {
         .join("\n");
       out.push(
         `${name}: ${total} words is above the ceiling of ${ceiling}, over the ceiling by ${total - ceiling} words. Files that grew most:\n${grown}\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
+          `  Shorten the text, or ask for a raise. ${RAISE}`,
       );
     } else if (total < ceiling) {
       out.push(
@@ -488,13 +491,12 @@ function nothingToRaise(root, ctx, why) {
 }
 
 /**
- * The write path of `update`. Refuses before asking when no total is above its ceiling, and names
- * any other worktree of the repo where one is. `confirm` receives one aligned line per source with its old ceiling,
- * the signed change and the new ceiling, and resolves true only when the person typed the
- * confirmation; the record is written only then.
- * Returns true when written.
+ * The write path of `update`. Refuses when no total is above its ceiling, and names any other
+ * worktree of the repo where one is. Refuses with the counts and the command to run next unless
+ * `approved` names every changed source's new ceiling. Returns one aligned line per source with its
+ * old ceiling, the signed change and the new ceiling.
  */
-export async function updateCeilings({ root, record, reason, confirm }) {
+export function updateCeilings({ root, record, reason, approved }) {
   const recordPath = path.resolve(record ?? path.join(root, RECORD_REL));
   const ctx = load(path.resolve(root), recordPath, { staged: "update" });
   noteStaged(ctx);
@@ -530,29 +532,25 @@ export async function updateCeilings({ root, record, reason, confirm }) {
         `${r.delta.padStart(width("delta"))} -> ${r.now.padStart(width("now"))}`,
     )
     .join("\n");
-  if (!(await confirm(shown))) {
+  const counts = Object.keys(SOURCES)
+    .filter((n) => ctx.record?.[n]?.ceiling !== proposed[n].ceiling)
+    .map((n) => `${n}=${proposed[n].ceiling}`)
+    .join(",");
+  if (approved !== counts) {
+    const cause = approved
+      ? `the counts differ from the approved ones: approved ${approved}, now ${counts}`
+      : "the owner approves the counts first";
     throw new CeilingError(
-      "update cancelled: the confirmation was not given; the record is unchanged.",
+      `update refused: ${cause}. The record is unchanged.\n${shown}\n` +
+        "Show the owner these counts and ask for approval. After the owner's yes in chat, run:\n" +
+        `  pnpm bkit:text:ceiling update --reason ${shellQuote(why)} --approved ${counts}`,
     );
   }
   writeRecord(recordPath, proposed);
-  return true;
+  return shown;
 }
 
-/** Shows the old ceiling, change and new ceiling on `output` and resolves true only when `input` answers UPDATE. */
-export async function typedConfirm(shown, { input = process.stdin, output = process.stdout } = {}) {
-  const rl = readline.createInterface({ input, output });
-  const closed = new Promise((resolve) => rl.once("close", () => resolve("")));
-  try {
-    output.write(`Update the text ceilings (owner only):\n${shown}\n`);
-    const answer = await Promise.race([rl.question("Type UPDATE to write the record: "), closed]);
-    return answer.trim() === "UPDATE";
-  } finally {
-    rl.close();
-  }
-}
-
-async function main(argv) {
+function main(argv) {
   const command = argv[0];
   const opt = (name) => {
     const i = argv.indexOf(`--${name}`);
@@ -596,33 +594,23 @@ async function main(argv) {
     );
     if (above || grew) {
       console.error(
-        "[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
+        `[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. ${RAISE}`,
       );
       process.exit(1);
     }
     writeRecord(recordPath, next(ctx, undefined));
     console.log("[bkit:text:ceiling] ceilings lowered to the current totals");
   } else if (command === "update") {
-    const ctx = load(root, recordPath, { staged: "update" });
-    requireFolders(ctx);
-    if (!(opt("reason") ?? "").trim()) {
-      throw new CeilingError(`update refused: a non-empty --reason is required. Usage: ${UPDATE}`);
-    }
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
-      throw new CeilingError(
-        "update refused: it runs only at a terminal (stdin and stdout) and the owner types the confirmation.",
-      );
-    }
-    await updateCeilings({
+    const shown = updateCeilings({
       root,
       record: recordPath,
       reason: opt("reason"),
-      confirm: typedConfirm,
+      approved: opt("approved"),
     });
-    console.log("[bkit:text:ceiling] ceilings updated to the current totals");
+    console.log(`[bkit:text:ceiling] ceilings updated to the current totals\n${shown}`);
   } else {
     console.error(
-      "Usage: bkit-text-ceiling.mjs check|lower|update [--reason <why>] [--root <dir>] [--record <file>]",
+      "Usage: bkit-text-ceiling.mjs check|lower|update [--reason <why>] [--approved <counts>] [--root <dir>] [--record <file>]",
     );
     process.exit(1);
   }
@@ -639,11 +627,11 @@ function isEntryScript() {
 }
 
 if (isEntryScript()) {
-  main(process.argv.slice(2)).catch((e) => {
-    if (e instanceof CeilingError) {
-      console.error(`[bkit:text:ceiling] ${e.message}`);
-      process.exit(1);
-    }
-    throw e;
-  });
+  try {
+    main(process.argv.slice(2));
+  } catch (e) {
+    if (!(e instanceof CeilingError)) throw e;
+    console.error(`[bkit:text:ceiling] ${e.message}`);
+    process.exit(1);
+  }
 }

@@ -2523,15 +2523,6 @@ function shellDenyTable() {
       fix: "NEVER delete a repository from a run.",
     },
     {
-      id: "text-ceiling-update",
-      kind: "words",
-      heads: ["bkit:text:ceiling"],
-      subwords: ["update"],
-      commands: ["pnpm bkit:text:ceiling update"],
-      what: "the owner-only text ceiling update",
-      fix: "NEVER run the text ceiling update: only the owner does. Cut words instead.",
-    },
-    {
       id: "manage-end",
       kind: "words",
       heads: ["bkit", "cli.js", "cli.ts"],

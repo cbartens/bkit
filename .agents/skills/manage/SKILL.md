@@ -375,7 +375,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
    - **If** `tests green` reports `taken-over → passed` with no red recorded → require an old-versus-new evidence pair before landing.
    - Every open assumed acceptance, unreviewed plans included, is reported: by `/bkit-ship` under `Landing: pr`, and by you under `Landing: local`. Never add a question of your own about one, or hold a landing for one. **If** `/bkit-ship` asks about one → § Decisions and worker pauses, step 4.
 2. For any prompt, workflow, rule or template change, check `.bkit/authoring.md` compliance and dense wording without losing meaning. **If** the repo declares `bkit:text:ceiling` (here and on mid-build ceiling pauses):
-   - **If** genuine new wording raises the count → verify that the edits are staged (the script counts staged text only), and give the owner its interactive `update` command. Never recommend trimming equal filler to stay word-neutral.
+   - **If** genuine new wording raises the count → verify that the edits are staged (the script counts staged text only), and run `pnpm bkit:text:ceiling update --reason "<why>"`. It refuses and prints the old and new counts: show them to the owner, and run the printed command after the owner's yes in chat. Never recommend trimming equal filler to stay word-neutral.
    - **If** the count shrinks → run its `lower` action.
 3. Have a fresh landing reviewer (§ Host tools, **Models**) test a fixed commit range with goal, non-goals and verification command, independent of the writer's conclusions.
    - Review only new commits in each fix round.

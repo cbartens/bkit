@@ -68,14 +68,6 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["pnpm", "bkit:text:ceiling", "update"],
-    decision = "forbidden",
-    justification = "NEVER run the text ceiling update: only the owner does. Cut words instead.",
-    match = ["pnpm bkit:text:ceiling update"],
-    not_match = ["pnpm --version"],
-)
-
-prefix_rule(
     pattern = ["bkit", "manage", "end"],
     decision = "forbidden",
     justification = "NEVER end a manage run from the shell. The owner ends it.",

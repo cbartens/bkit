@@ -172,7 +172,7 @@ it("hard tier › sudo and doas are refused", () => {
   expect(actual).toEqual(expected);
 });
 
-it("hard tier › publish, gh repo delete, text ceiling update and manage end are refused", () => {
+it("hard tier › publish, gh repo delete and manage end are refused", () => {
   const { actual, expected } = hardRows("publishAndAdmin");
   expect(actual).toEqual(expected);
 });
