@@ -1,0 +1,35 @@
+## Settled questions
+
+- Open question 2 — what does a Codex chat get, given that Codex hooks inside a subagent report the parent's session id?
+  - Settled: B) Codex main chats get the exact files once build Task 0 shows that a subagent's compaction fires no `SessionStart`; until then, and if it does fire, every Codex chat gets the fixed sentence (option A).
+  - Step: 3
+  - Reason: The live evidence decides: the spike settled that a Codex subagent carries its own agent_id on tool calls but left its own compaction event unsettled, so the outcome follows Task 0's live check, keeps the assumed no-parent-run guarantee on every outcome, and needs no driver migration.
+  - Evidence: docs/plans/202612/logs/1305-compaction-re-read/design-spike.md:33
+- Open question 3 — how should the Antigravity stand-in detect a compaction?
+  - Settled: A) Use only the `CHECKPOINT` record, reading the transcript bytes appended since the last call.
+  - Step: 3
+  - Reason: The spike proved on Antigravity CLI agy 1.6.4 that the transcript gains a CHECKPOINT record after both a manual and an automatic compaction, and that a deny-once stand-in on it makes the agent re-read the files to their last line; the size-drop backup adds a 256 KiB tail read and an unproven false-drop risk.
+  - Evidence: docs/plans/202612/logs/1305-compaction-re-read/design-spike.md:26
+- Open question 4 — should `/bkit-auto` be named too?
+  - Settled: A) Accept the gap; the record names the dispatched phase's run only.
+  - Step: 5
+  - Reason: Option B adds a flag to the start contract and a second message path to cover a handful of lines of bkit-auto.md, so A has fewer moving parts with no loss on usability, speed or cost for the phase runs.
+  - Evidence: docs/plans/202612/logs/1305-compaction-re-read/design-v3-organised.md:341
+- Open question 5 — what happens when the re-read is too large for the chat's window?
+  - Settled: A) Keep the whole files always, and only warn when the estimate passes 40% of the window.
+  - Step: 6
+  - Goal: Runs finish unattended
+  - Reason: Options B and C bring back a partial read that can skip a step the run still needs, which the whole-file answer exists to prevent; the warning leaves the window size to the owner without losing any step.
+  - Evidence: goal:Runs finish unattended
+- Open question 6 — does the Cursor route proven on the Cursor CLI also work in the Cursor IDE?
+  - Settled: A) Ship the CLI-proven route for both surfaces, check the IDE in build Task 0, and record "no route" with the fallback in providers.md for the IDE if it fails.
+  - Step: 6
+  - Goal: Build on the host
+  - Reason: The route costs nothing where it does not fire, and Task 0 settles the IDE before any claim about it ships, so the weaker surface gets the message wherever it works.
+  - Evidence: goal:Build on the host
+- Open question 7 — does the Antigravity App write the same `CHECKPOINT` record as the CLI?
+  - Settled: A) Use the stand-in on the App where build Task 0 finds the record, else rely on the fallback line in the steps-finish recommendation.
+  - Step: 6
+  - Goal: Build on the host
+  - Reason: The assumed Antigravity answer fills the gap wherever a live check proves a signal, and one more live check is the only cost.
+  - Evidence: goal:Build on the host
