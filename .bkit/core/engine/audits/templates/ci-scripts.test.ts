@@ -9,7 +9,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { configDefaults } from "vitest/config";
 import { parse as parseYamlText } from "yaml";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
@@ -56,6 +57,84 @@ it("CI without a lock uses the documented fallback and honours an override", () 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("BKIT_TEST_WORKERS");
   }
+});
+
+describe("bkit-vitest-progress.mjs", () => {
+  interface Progress {
+    onTestRunStart(specifications: readonly unknown[]): void;
+    onTestModuleEnd(testModule: { state(): string }): void;
+    onTestRunEnd(): void;
+  }
+  const load = async (file: string) =>
+    (
+      (await import(pathToFileURL(path.resolve(file)).href)) as {
+        default: new (options?: { write?: (line: string) => void }) => Progress;
+      }
+    ).default;
+  const start = async (files: number) => {
+    const lines: string[] = [];
+    const Reporter = await load(".bkit/templates/scripts/ci/bkit-vitest-progress.mjs");
+    const reporter = new Reporter({ write: (line) => lines.push(line) });
+    vi.useFakeTimers();
+    reporter.onTestRunStart(Array.from({ length: files }));
+    return { reporter, lines };
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it("prints one line a minute with the files done, the failures and the time", async () => {
+    vi.stubEnv("CI", "");
+    vi.stubEnv("npm_lifecycle_event", "test:integration");
+    const { reporter, lines } = await start(3);
+    vi.advanceTimersByTime(59_999);
+    expect(lines).toEqual([]);
+    vi.advanceTimersByTime(1);
+    reporter.onTestModuleEnd({ state: () => "passed" });
+    reporter.onTestModuleEnd({ state: () => "failed" });
+    vi.advanceTimersByTime(60_000);
+    expect(lines).toEqual([
+      "[test:integration] 0 of 3 test files done, 0 failed, 1m elapsed\n",
+      "[test:integration] 2 of 3 test files done, 1 failed, 2m elapsed\n",
+    ]);
+  });
+
+  it("stops when the run ends and counts from zero in the next run", async () => {
+    vi.stubEnv("CI", "");
+    vi.stubEnv("npm_lifecycle_event", undefined);
+    const { reporter, lines } = await start(3);
+    reporter.onTestModuleEnd({ state: () => "failed" });
+    reporter.onTestRunEnd();
+    vi.advanceTimersByTime(300_000);
+    expect(lines).toEqual([]);
+    reporter.onTestRunStart(Array.from({ length: 5 }));
+    vi.advanceTimersByTime(60_000);
+    expect(lines).toEqual(["[vitest] 0 of 5 test files done, 0 failed, 1m elapsed\n"]);
+  });
+
+  it("prints nothing in CI, where every finished file is listed", async () => {
+    vi.stubEnv("CI", "true");
+    const { lines } = await start(3);
+    vi.advanceTimersByTime(300_000);
+    expect(lines).toEqual([]);
+  });
+
+  it("this repo's Vitest config loads it beside the reporters of every run", async () => {
+    const reportersOf = async (query: string) => {
+      const url = pathToFileURL(path.resolve("vitest.config.ts")).href;
+      const config = (await import(`${url}?${query}`)) as {
+        default: { test: { reporters: string[] } };
+      };
+      return config.default.test.reporters;
+    };
+    vi.stubEnv("BKIT_TEST_WORKERS", "1");
+    vi.stubEnv("BKIT_TEST_REPORT_DIR", "");
+    const progress = "./scripts/ci/bkit-vitest-progress.mjs";
+    expect(await reportersOf("plain")).toEqual([...configDefaults.reporters, progress]);
+    vi.stubEnv("BKIT_TEST_REPORT_DIR", os.tmpdir());
+    expect(await reportersOf("reports")).toEqual(["default", "junit", progress]);
+  });
 });
 
 interface Finding {

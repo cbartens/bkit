@@ -1,6 +1,6 @@
 import * as path from "node:path";
 
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 import { unitTimeouts } from "./vitest.timeout-budget.ts";
 import { testWorkers } from "./vitest.test-lock.ts";
@@ -9,12 +9,14 @@ import { testWorkers } from "./vitest.test-lock.ts";
 // failing test cases in the JUnit files written there. One file per vitest process,
 // so the unit and integration runs of one gate never overwrite each other.
 const reportDir = process.env.BKIT_TEST_REPORT_DIR;
-const junit = reportDir
+// The progress line keeps a long local run visible in the terminal and in tmp/pre-push.log.
+const progress = "./scripts/ci/bkit-vitest-progress.mjs";
+const reporting = reportDir
   ? {
-      reporters: ["default", "junit"],
+      reporters: ["default", "junit", progress],
       outputFile: { junit: path.join(reportDir, `vitest-${process.pid}.xml`) },
     }
-  : {};
+  : { reporters: [...configDefaults.reporters, progress] };
 
 export default defineConfig({
   test: {
@@ -32,7 +34,7 @@ export default defineConfig({
     // Unit-tier limits: strict under CI, a fixed multiple elsewhere (vitest.timeout-budget.ts).
     // vitest.setup.ts re-applies the tier per test file.
     ...unitTimeouts(),
-    ...junit,
+    ...reporting,
     // Report-only coverage — dogfoods the bkit-stub:coverage scaffold shipped to
     // consumers. json-summary + json are load-bearing: vitest-coverage-report-action
     // reads coverage-summary.json and coverage-final.json. No thresholds here, so the

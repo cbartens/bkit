@@ -76,6 +76,7 @@ function envFor(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   delete env.BKIT_RUNTIME;
   delete env.CLAUDE_CODE_REMOTE;
   delete env.LOCAL_STACK_LOCK_STATUS_FILE;
+  delete env.LOCAL_STACK_LOCK_WHOLE;
   for (const key of Object.keys(env)) {
     if (key.startsWith("LOCAL_STACK_LOCK_OWNER") || key.startsWith("LOCAL_STACK_LOCK_PID")) {
       delete env[key];
@@ -2162,6 +2163,121 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
     fs.writeFileSync(path.join(tmp, "done-narrow"), "");
     fs.writeFileSync(path.join(tmp, "done-w2"), "");
     await expectAllExit([narrow, w1, w2]);
+  });
+
+  /** Appends `<who> <workers>` to `order`, then runs until `done-<who>` exists. */
+  const reportWorkers = (who: string, order: string) =>
+    `echo "${who} $BKIT_TEST_WORKERS" >> "${order}"; while [ ! -f "${tmp}/done-${who}" ]; do sleep 0.05; done`;
+  /** A local 10-core machine with the default two tests slots. */
+  const tenCores = (extra: Record<string, string> = {}) =>
+    coresEnv(10, { LOCAL_STACK_LOCK_WAIT_S: "60", ...extra });
+
+  it("a LOCAL_STACK_LOCK_WHOLE run goes first, waits for every slot, then runs alone with cores - 1 workers", async () => {
+    const order = path.join(tmp, "order");
+    const slotA = await queueHolder(tenCores(), "tests", "slot-a");
+    const slotB = await queueHolder(tenCores(), "tests", "slot-b");
+    const w1 = await queuedWaiter("w1", tenCores(), order, "tests", reportWorkers("w1", order));
+    const whole = tenCores({ LOCAL_STACK_LOCK_WHOLE: "1" });
+    const fast = await queuedWaiter("fast", whole, order, "tests", reportWorkers("fast", order));
+    slotB.release();
+    await slotB.proc.done;
+    await delay(800);
+    expect(readLines(order)).toEqual([]);
+    slotA.release();
+    await expect.poll(() => readLines(order), { timeout: BUDGET.hookTimeout }).toEqual(["fast 9"]);
+    await delay(800);
+    expect(readLines(order)).toEqual(["fast 9"]);
+    const holders = run("local_stack_lock_holder tests", tenCores()).stdout.trim().split("\n");
+    expect(holders).toHaveLength(1);
+    expect(holders[0]).toContain("fast — ");
+    fs.writeFileSync(path.join(tmp, "done-fast"), "");
+    await expect
+      .poll(() => readLines(order), { timeout: BUDGET.hookTimeout })
+      .toEqual(["fast 9", "w1 4"]);
+    fs.writeFileSync(path.join(tmp, "done-w1"), "");
+    await expectAllExit([fast, w1]);
+    expect(fs.readdirSync(queueOf("tests"))).toEqual([]);
+  });
+
+  it("a run jumped after a LOCAL_STACK_LOCK_WHOLE run goes ahead of it, also once that run gave up and asks again", async () => {
+    const order = path.join(tmp, "order");
+    const queue = queueOf("tests");
+    const slotA = await queueHolder(tenCores(), "tests", "slot-a");
+    const slotB = await queueHolder(tenCores(), "tests", "slot-b");
+    const w1 = await queuedWaiter("w1", tenCores(), order, "tests", reportWorkers("w1", order));
+    const whole = { LOCAL_STACK_LOCK_WHOLE: "1" };
+    const gaveUp = wrapped(
+      "fast",
+      tenCores({ ...whole, LOCAL_STACK_LOCK_WAIT_S: "1" }),
+      reportWorkers("fast", order),
+      { lock: "tests" },
+    );
+    expect((await gaveUp.done).status).toBe(75);
+    plantJump(queue, "w1", Date.now() + 1);
+    const again = await queuedWaiter(
+      "fast",
+      tenCores(whole),
+      order,
+      "tests",
+      reportWorkers("fast", order),
+    );
+    slotA.release();
+    slotB.release();
+    await expect.poll(() => readLines(order), { timeout: BUDGET.hookTimeout }).toEqual(["w1 4"]);
+    await delay(500);
+    expect(readLines(order)).toEqual(["w1 4"]);
+    fs.writeFileSync(path.join(tmp, "done-w1"), "");
+    await expect
+      .poll(() => readLines(order), { timeout: BUDGET.hookTimeout })
+      .toEqual(["w1 4", "fast 9"]);
+    fs.writeFileSync(path.join(tmp, "done-fast"), "");
+    await expectAllExit([w1, again]);
+  });
+
+  it("a wrapper nested in a LOCAL_STACK_LOCK_WHOLE run keeps its workers, and the command never sees the variable", () => {
+    const statusFile = path.join(tmp, "whole-status");
+    const result = spawnSync(
+      "bash",
+      [
+        SCRIPT,
+        "run",
+        "fast",
+        "--lock",
+        "tests",
+        "--",
+        "bash",
+        SCRIPT,
+        "run",
+        "nested",
+        "--lock",
+        "tests",
+        "--",
+        "sh",
+        "-c",
+        'echo "workers=$BKIT_TEST_WORKERS whole=${LOCAL_STACK_LOCK_WHOLE-unset}"',
+      ],
+      {
+        env: tenCores({ LOCAL_STACK_LOCK_WHOLE: "1", LOCAL_STACK_LOCK_STATUS_FILE: statusFile }),
+        encoding: "utf-8",
+        timeout: BUDGET.testTimeout,
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("workers=9 whole=unset\n");
+    expect(fs.readFileSync(statusFile, "utf-8")).toContain("slots=1\n");
+  });
+
+  it("LOCAL_STACK_LOCK_WHOLE changes the slots subcommand and no lock but tests", async () => {
+    const whole = tenCores({ LOCAL_STACK_LOCK_WHOLE: "1" });
+    const printed = spawnSync("bash", [SCRIPT, "slots"], { env: whole, encoding: "utf-8" });
+    expect(printed.stdout).toBe("slots=1 workers=9\n");
+    const order = path.join(tmp, "order");
+    const holder = await queueHolder(tenCores(), "database");
+    const first = await queuedWaiter("w1", tenCores(), order, "database");
+    const second = await queuedWaiter("fast", whole, order, "database");
+    holder.release();
+    await expectAllExit([first, second]);
+    expect(readLines(order)).toEqual(["w1", "fast"]);
   });
 
   it("a ticket with no slot count blocks every slot behind it", async () => {

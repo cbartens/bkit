@@ -80,6 +80,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Unit worker allocation | `.bkit/templates/scripts/ci/bkit-unit-budget.mjs` | `scripts/ci/` | Copy for concurrent package runners. See § Machine lock. |
 | Changed-files gate | `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` | `scripts/ci/bkit-gate-changed.mjs` | that file, adapted to your stack |
 | Local test sleep prevention | `.bkit/templates/scripts/ci/bkit-test-awake.mjs`, `bkit-test-awake.test.mjs` | `scripts/ci/` | both files |
+| Test progress line | `.bkit/templates/scripts/ci/bkit-vitest-progress.mjs` | `scripts/ci/` | that file |
 | Context-fetch blocks | `.bkit/templates/context/bkit-<provider>.md` | below `<!-- bkit:end -->` in `.agents/context.md` | the blocks you use |
 | Cloud SessionStart hook | `.bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh` | `.claude/hooks/bkit-cloud-bootstrap.sh` | that file; it compares `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` with `.bkit/allowlist.json` and warns on a mismatch, and `bkit check` raises `cloud-bootstrap-fingerprint-missing` for a copy that never reads the variable |
 
@@ -227,6 +228,28 @@ Keep each script's existing runner flags and report settings when adding the pre
 On macOS, the wrapper holds `caffeinate -is -w` against its own process and releases it when the command exits. It forwards cancellation to the command and retains the caller's process group so external hard timeouts still reach the tests. POSIX `--shell` chains stop after cancellation and wait for descendant cleanup. Signals reach command owners first; surviving orphan roots receive cancellation after their owner exits. Live owners retain responsibility for their descendants and machine-lock lifetime. A command that starts cleanup children during cancellation must wait for them before exiting. If process inspection is unavailable, the wrapper reports that limitation and waits for foreground completion or a successful cleanup inspection. Linux and Windows do not require `caffeinate`. Test timeouts are unchanged. A Ctrl-C at the terminal already reaches the command, so the wrapper does not send INT again, but a `--shell` chain still waits for descendant cleanup. `--hold-s <N> [--grace-s <G>] [--stopped-file <P>] [--pass-fds <A,B>] --` before the command is the machine lock's hold limit (§ Machine lock): after N seconds the wrapper stops the command and every process under it and exits 124. `--stopped-file` names a file the wrapper creates as that stop starts, so a caller can tell it from the command's own 124. `--pass-fds` hands the command the listed open descriptors above 2, which it otherwise does not receive. Leave it to the lock script; a test script does not pass it. Keep the lid open; `.bkit/workflows.md` § Test and release mechanics describes the limits.
 
 `bkit tests` already protects the commands it launches using the packaged wrapper. Adopt this template for direct scripts and hooks. Existing consumer-owned scripts are not rewritten on upgrade.
+
+## Test progress line
+
+When an AI agent starts Vitest, Vitest prints only failures until the run ends, so a hung run looks the same as a healthy one. `bkit-vitest-progress.mjs` adds one line a minute, in the terminal and in `tmp/pre-push.log`:
+
+```text
+[test:integration] 41 of 73 test files done, 0 failed, 6m elapsed
+```
+
+Copy `.bkit/templates/scripts/ci/bkit-vitest-progress.mjs` into `scripts/ci/`, and add it to each Vitest config with its path relative to that config's root:
+
+```ts
+import { configDefaults, defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: { reporters: [...configDefaults.reporters, "./scripts/ci/bkit-vitest-progress.mjs"] },
+});
+```
+
+- **If** a script passes `--reporter` → add `--reporter=./scripts/ci/bkit-vitest-progress.mjs` to it, because the flag replaces the config's `reporters`.
+- **If** the test scripts already set `default` as a reporter → skip this template, because Vitest then lists each finished file.
+- CI runs print no progress line.
 
 ## CI workflow — `bkit-ci.yml`
 
