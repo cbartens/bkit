@@ -105,10 +105,7 @@
     - Append a timed entry after every event.
 11. Run the repo's static, lint and build checks (plus any in `.agents/rules.md` § Project Rules) on local `dev` before branching, and resolve or escalate each failure.
 12. Read quota (§ Quota) and record the first sample.
-13. Save this prompt as `{RUN_DIR}/prompt.md` with this command, never by retyping it. It replaces any prompt an earlier handover names.
-    ```bash
-    gh api --paginate 'repos/cbartens/bkit/issues/260/comments?since=2026-12-26T00:00:00Z&per_page=100' --jq '.[] | select(.author_association == "OWNER" and (.body | startswith("## Manager prompt for Antigravity · 26 December 2026"))) | .body' > "{RUN_DIR}/prompt.md"
-    ```
+13. Save this prompt with `cp .agents/plugins/bkit/skills/manage/SKILL.md "{RUN_DIR}/prompt.md"`, never by retyping it. It replaces any prompt an earlier handover names.
     - **If** `grep -c '^## Reports and finish' "{RUN_DIR}/prompt.md"` does not print `1` → ask the owner to save the prompt there.
     - Set its header lines, and any other line the owner changed, to this run's values.
 
