@@ -1062,10 +1062,15 @@ cp .bkit/templates/scripts/ci/bkit-machine-lock.sh .bkit/templates/scripts/ci/bk
 <!-- prettier-ignore -->
 | Wire into | How | Holds the lock |
 | --- | --- | --- |
-| every test-running `bkit:gate:*` script in `package.json` | `"bash scripts/ci/bkit-machine-lock.sh run --lock tests -- <gate command>"` | for the whole gate, across repositories on this machine |
+| every heavy test script in the root `package.json`: each test-running `bkit:gate:*` script, and each full-suite, integration, end-to-end or live test script that a person or agent can run directly | `"bash scripts/ci/bkit-machine-lock.sh run --lock tests -- <test command>"` | for the whole command, across repositories on this machine |
 | a gate that chains commands | `"bkit:gate:static-unit": "bash scripts/ci/bkit-machine-lock.sh run --lock tests -- sh -c 'pnpm bkit:gate:static && pnpm test'"` | for the complete chain |
 | `package.json` scripts that start / reset / stop the stack | `"db:reset": "bash scripts/ci/bkit-machine-lock.sh run db:reset -- <reset command>"` | for the command; its exit status passes on |
 | local runners that test against the stack | `. scripts/ci/bkit-machine-lock.sh`, then `take_local_stack_lock "<who>"` before the first stack command; non-zero → exit | until the runner exits or calls `release_local_stack_lock` |
+
+- Which test scripts to wrap:
+  - Leave single-file runs (`bkit:test:file`) without the lock.
+  - Wrap the root script, not the per-package scripts a task runner starts. A task runner that filters environment variables hides the parent's lock, so the inner run would wait for its own parent.
+  - A heavy script without the `tests` lock can still hold the stack lock, and then every locked run waits behind it.
 
 - API (all functions are safe under `set -e`):
   - `take_local_stack_lock "<who>" [name]` waits; every refusal returns 1.
