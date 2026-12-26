@@ -2004,7 +2004,7 @@ it("production — Codex, OpenCode and Antigravity deny with the advice to use a
 // only in the standard form `"<BKIT>" decisions apply --by=owner <other flags>`, `<BKIT>` being
 // the path `resolveBkitBinary` returns for the main checkout; every other owner-answer spelling
 // is refused on all five hosts. For the standard form,
-// Claude Code and Antigravity ask in every context, and Cursor outside a managed run; Codex and
+// Claude Code, Cursor and Antigravity ask in every context; Codex and
 // OpenCode run it outside a managed run and, inside one, only under a setting that the managed-run
 // owner-ask verification record in `.bkit/core/.bkit/providers.md` § Guardrails gives the verdict
 // `host rule`. The record is a table in that section whose header has a `Result` and a
@@ -2145,8 +2145,7 @@ async function ownerApplyDecision(
 
 /** The decision `decisions apply --by=owner` should get on `host` in `mode`. */
 function expectedOwnerApply(host: MatrixHost, mode: GuardContextName): string {
-  if (host === "claude" || host === "antigravity") return "ask";
-  if (host === "cursor" && mode !== "managed") return "ask";
+  if (host === "claude" || host === "cursor" || host === "antigravity") return "ask";
   if (mode !== "managed") return "allow";
   return "deny"; // no reviewer and no policy: nothing shows that the host asks
 }
@@ -2250,8 +2249,8 @@ it(
         expect({ name, command, decision }).toEqual({ name, command, decision: "deny" });
       }
     }
-    // Cursor ran no bkit hook and showed no prompt, so it keeps the refusal
-    expect(record.Cursor?.verdict).toBe("refuse");
+    // Cursor asks through bkit's hook, as Claude Code does
+    expect(record.Cursor?.verdict).toBe("ask");
     const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-codex-standard-"));
     try {
       const result = hostCall(

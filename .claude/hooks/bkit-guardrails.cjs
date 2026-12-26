@@ -4202,11 +4202,11 @@ function codexRulesAsk(root) {
 
 /**
  * What keeps `host` from being certain to put the standard owner answer `command` to a person in a
- * managed run, as the step that changes it; null when the host is certain to ask. A host is
- * certain only where a verification run under the managed-run permission settings shows it prompts.
+ * managed run, as the step that changes it; null when bkit's own hook asks there
+ * (`OWNER_ASK_HOSTS`) or the settings the guard can read show that the host's own rule asks.
  */
 function ownerPromptGap(host, command, ctx) {
-  if (host === "claude" || host === "antigravity") return null;
+  if (OWNER_ASK_HOSTS.includes(host)) return null;
   if (host === "codex") {
     const reviewer = ctx.approvalsReviewer && ctx.approvalsReviewer();
     if (!reviewer) {

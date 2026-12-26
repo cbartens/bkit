@@ -1376,9 +1376,8 @@ it("shell-lex reads $'...' as one quoted word and does not decode its escapes", 
 // `bkit decisions apply --by=owner`: the owner answers through the host's own Allow prompt,
 // and only in the standard form `"<BKIT>" decisions apply --by=owner <other flags>`, where
 // `<BKIT>` is the path `resolveBkitBinary` returns for the main checkout. For the standard form,
-// Claude Code and Antigravity ask in every mode; Cursor asks in a chat and a workflow run and
-// keeps the managed-run refusal; Codex and OpenCode are allowed outside a managed run (their own
-// rule asks) and inside one only where that rule is certain to reach a person: Codex with the
+// Claude Code, Cursor and Antigravity ask in every mode; Codex and OpenCode are allowed outside a
+// managed run (their own rule asks) and inside one only where that rule is certain to reach a person: Codex with the
 // reviewer `user` and bkit's prompt rule in the checkout, OpenCode with bkit's policy rows in the
 // project config and no config above it that names the same policy. Every other
 // owner-answer spelling is refused on every host and mode, with the standard form as the retry.
@@ -1474,12 +1473,12 @@ const OWNER_APPLY_VARIABLE_FORMS = [
  * carries no proof that the host's own rule prompts (no Codex reviewer, no OpenCode policy).
  */
 function expectedOwnerApply(host: string, mode: GuardMode) {
-  if (host === "claude" || host === "antigravity") return { tier: "ask", table: undefined };
+  if (["claude", "cursor", "antigravity"].includes(host)) return { tier: "ask", table: undefined };
   if (mode === "managed") return { tier: "deny", table: "hard" };
-  return { tier: host === "cursor" ? "ask" : null, table: undefined };
+  return { tier: null, table: undefined };
 }
 
-it("decisions apply --by=owner asks on Claude and Antigravity in every mode and on Cursor outside a managed run, and a managed run refuses it on Cursor, and on Codex and OpenCode without proof of a prompt", () => {
+it("decisions apply --by=owner asks on Claude, Cursor and Antigravity in every mode, and a managed run refuses it on Codex and OpenCode without proof of a prompt", () => {
   const repo = ownerAnswerRepo();
   const bkit = resolveBkitBinary(repo);
   const standard = [
@@ -1513,20 +1512,13 @@ it("decisions apply --by=owner asks on Claude and Antigravity in every mode and 
     }
   }
   const lone = standardOwnerAnswer(bkit, "--file=d.md --answer=Q1=A");
-  // Cursor's managed-run verdict is the hard refusal; its chat verdict stays an ask
-  expect(classifyShell(lone, "cursor", guardedCtx(repo, "managed"))).toMatchObject({
-    tier: "deny",
-    table: "hard",
-  });
-  expect(classifyShell(lone, "cursor", guardedCtx(repo, "chat"))).toMatchObject({
-    tier: "ask",
-    id: "decisions-apply-owner",
-  });
-  // the managed-run ask on Claude names the owner-apply row
-  expect(classifyShell(lone, "claude", guardedCtx(repo, "managed"))).toMatchObject({
-    tier: "ask",
-    id: "decisions-apply-owner",
-  });
+  // the managed-run ask names the owner-apply row
+  for (const host of ["claude", "cursor"]) {
+    expect(classifyShell(lone, host, guardedCtx(repo, "managed"))).toMatchObject({
+      tier: "ask",
+      id: "decisions-apply-owner",
+    });
+  }
   // the bare literal no longer asks on Claude in a managed run
   expect(classifyShell(OWNER_APPLY_LITERAL, "claude", guardedCtx(repo, "managed"))).toMatchObject({
     tier: "deny",
@@ -1662,7 +1654,7 @@ it("an owner answer chained with a refused-once, secret-read or fetch command is
   const lone: Record<string, (string | undefined)[]> = {
     // chat, workflow, managed
     claude: ["ask", "ask", "ask"],
-    cursor: ["ask", "ask", "deny"],
+    cursor: ["ask", "ask", "ask"],
     codex: [undefined, undefined, "deny"],
     antigravity: ["ask", "ask", "ask"],
     opencode: [undefined, undefined, "deny"],
