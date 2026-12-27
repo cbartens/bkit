@@ -431,6 +431,7 @@ Each item routes around a current engine gap:
 - **Debug under `Landing: local`:** Never start `/bkit-debug`, because it pushes the branch and opens a PR. Take the failed run to § Convergence check. This applies until [#938 — Ship and debug in local mode](https://github.com/cbartens/bkit/issues/938) lands.
 - **Shared-DB migration wipes:** On a branch adding database migrations, wrap every `bkit tests …` call in the repo's locked throwaway-database wrapper in outer-to-inner lock order (`machine lock --lock tests` → `stack lock` → `throwaway DB`), never in reverse (exits 73).
 - **Fresh-worktree workspace prebuild:** In a monorepo's fresh worktree, build workspace packages before `tests red`, and treat missing-package import errors as setup problems, not valid red baselines.
+- **Worktree setup without a terminal:** **If** `bkit worktrees setup` exits 5 with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY` → have the worker run `CI=true pnpm install --frozen-lockfile` in that worktree, then run setup again without `CI`, because bkit reads `CI` as a cloud run. This applies until [#1367 — Worktree setup fails when pnpm asks to rebuild node_modules](https://github.com/cbartens/bkit/issues/1367) lands.
 - **Verify-limit `decisions check` exit 6:** When `decisions counts` builds a Stop-only loop question on a decision file carrying items, drop the items, record `Try again` alone, and let the gap-fix round carry the fixes and takeovers.
 - **All-ignored changed-files lint gate:** When a changed-files lint gate exits non-zero with zero findings because every changed file is linter-ignored (such as after rebasing a bkit install commit), treat it as a tool false-red, and leave the gate config alone.
 - **Takeover task missing verifier reason:** When an engine-created takeover task says only that a test changed, supply the verifier's exact gap text and refused diff to the takeover tests writer.
@@ -448,6 +449,7 @@ Each item routes around a current engine gap:
   - Start each test run once, and check on it instead of starting another.
   - **If** a gate is red only from timeouts → rerun it once before a fix round.
   - Before you end a turn, send the manager a report, or leave a timer or command running whose end wakes you.
+  - **If** you resume an agent → check for its report file instead of waiting for its finish notice, which may go to another chat.
   - Rebase onto `dev` only after a passing group gate and before `build-group-start`. The rebase that the workflow itself runs on resume is allowed.
   - Under `publish=false`, NEVER push, open a PR, modify `main` or `dev`, or run `workflows handover --push`.
 
