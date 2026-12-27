@@ -2,7 +2,7 @@
 name: bkit-ship-conflict-resolve
 description: Senior engineer resolving mechanical merge conflicts before handover.
 effort: medium
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tools:
   - Read
   - Grep

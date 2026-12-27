@@ -134,7 +134,7 @@ const OPENCODE_VARIANT_LEVELS = {
 const VARIANT_RANK = ["none", "low", "medium", "high", "xhigh", "max"];
 /**
  * Models at or above the sonnet bar on the LiveBench 2.0 board (`providers.md` § LiveBench 2.0
- * board). They keep the agent's own Claude effort on opencode; every other model takes the
+ * board), plus the Claude models bkit pins. They keep the agent's own Claude effort on opencode; every other model takes the
  * "OpenCode" ladder, which raises it to the top rung to close the gap to the bar.
  */
 const OPENCODE_AT_BAR_MODELS = [
@@ -143,14 +143,19 @@ const OPENCODE_AT_BAR_MODELS = [
     "gemini-4-neon",
     "gpt-6-astra",
     "gpt-6.3-astra",
+    "claude-opus-5.6",
     "claude-opus-5.5",
     "gemini-4-carbon",
     "gpt-6.2-sol",
+    "claude-sonnet-5.6",
     "claude-sonnet-5.5",
 ];
-/** The effort ladder for `model` on opencode: the agent's own for an at-bar model, else "opencode". */
+/**
+ * The effort ladder for `model` on opencode: the agent's own for an at-bar model, else "opencode".
+ * Zen writes a Claude version with a hyphen (`claude-opus-5-6`), OpenRouter with a dot.
+ */
 function opencodeEffortProgram(model) {
-    const slug = model.split("/").pop() ?? model;
+    const slug = (model.split("/").pop() ?? model).replace(/^(claude-[a-z]+-\d+)-(\d+)$/, "$1.$2");
     return OPENCODE_AT_BAR_MODELS.includes(slug) ? "claude" : "opencode";
 }
 /**

@@ -2,7 +2,7 @@
 name: bkit-utility-update-failures
 description: Senior editor closing failures the codebase has already resolved.
 effort: medium
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

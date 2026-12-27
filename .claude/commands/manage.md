@@ -18,8 +18,8 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Start:**
 
-- **Desktop:** `claude-opus-5-5` at `high`, in `Bypass permissions` mode.
-- **CLI:** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 claude --remote-control "Manage {PARENT}" --permission-mode bypassPermissions --model claude-opus-5-5 --effort high`
+- **Desktop:** `claude-opus-5-6` at `high`, in `Bypass permissions` mode.
+- **CLI:** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 claude --remote-control "Manage {PARENT}" --permission-mode bypassPermissions --model claude-opus-5-6 --effort high`
 - **Required on the CLI:** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` (`printenv`), because workers need it. **If** it is missing → give the owner a command that adds it to `env` in `.claude/settings.local.json`. A running chat picks it up without a restart.
 
 **Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
@@ -73,7 +73,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Surface:** `mcp__ccd_session__start_session` exists (search deferred tools first) → desktop. `CLAUDE_CODE_ENTRYPOINT` = `cli` → CLI. Use only that column.
 
-**Models:** Manager `claude-opus-5-5` at `high`, worker `claude-opus-5-5` at `medium`, landing reviewer a fresh worker.
+**Models:** Manager `claude-opus-5-6` at `high`, worker `claude-opus-5-6` at `medium`, landing reviewer a fresh worker.
 
 **Owner answers:** Run `"{BKIT}" decisions apply --by=owner {other flags}` as a call of its own, and the owner approves any prompt. `{BKIT}` is the absolute path of the main checkout's `bkit` (`node_modules/.bin/bkit`, else the one on `PATH`). Keep the quotes, spacing and flag order, because the guard refuses other spellings. **If** it is refused → give the owner the same command for a terminal.
 

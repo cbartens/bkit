@@ -2,7 +2,7 @@
 name: bkit-utility-update-knowledge
 description: Senior editor correcting gotchas the docs or codebase have since contradicted.
 effort: medium
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

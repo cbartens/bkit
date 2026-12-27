@@ -2,7 +2,7 @@
 name: bkit-audit-generate
 description: Senior auditor running one audit template into a report.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

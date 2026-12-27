@@ -2,7 +2,7 @@
 name: bkit-debug-failure-soak
 description: Senior debug engineer soaking unknown-cause runtime failures — one accumulating-context instrument-and-fix step per iteration.
 effort: xhigh
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

@@ -2,7 +2,7 @@
 name: bkit-design-organise
 description: Senior architect decomposing reviewed designs into dependency-annotated workstreams and plans.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

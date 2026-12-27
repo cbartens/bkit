@@ -77,8 +77,8 @@ describe("parseModelLookup", () => {
     const claude = parseModelLookupForColumn(file, "Anthropic");
     const codex = parseModelLookupForColumn(file, "OpenAI");
     const tiers = new Map([
-      ["claude-opus-5-5", "gpt-6.3-astra"],
-      ["claude-sonnet-5-5", "gpt-6.2-sol"],
+      ["claude-opus-5-6", "gpt-6.3-astra"],
+      ["claude-sonnet-5-6", "gpt-6.2-sol"],
     ]);
     expect(codex.size).toBe(claude.size);
     for (const [name, model] of claude) {

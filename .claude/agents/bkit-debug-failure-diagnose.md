@@ -2,7 +2,7 @@
 name: bkit-debug-failure-diagnose
 description: Senior debug engineer specialising in CI / runtime failure root-cause analysis.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

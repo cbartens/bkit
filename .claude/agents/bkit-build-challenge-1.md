@@ -2,7 +2,7 @@
 name: bkit-build-challenge-1
 description: Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
 effort: xhigh
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

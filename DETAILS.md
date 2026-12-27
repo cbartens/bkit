@@ -110,7 +110,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/bkit-models-dark.svg">
-    <img alt="Opus 5.5 runs all five Claude workflows and 27 agents. Sonnet 5.5 runs 13 agents. Use Fable 5.2 manually to refine an idea or investigate a stuck bug." src=".github/assets/bkit-models-light.svg" width="100%">
+    <img alt="Opus 5.6 runs all five Claude workflows and 27 agents. Sonnet 5.6 runs 13 agents. Use Fable 5.2 manually to refine an idea or investigate a stuck bug." src=".github/assets/bkit-models-light.svg" width="100%">
   </picture>
 </p>
 
@@ -119,7 +119,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 <!-- prettier-ignore -->
 | Tool | Hardest jobs: design, plans, reviews, security, audits | Everyday jobs: writing code and docs, the second model in each review pair |
 | --- | --- | --- |
-| Claude | `claude-opus-5-5` · bar **72.8** | `claude-sonnet-5-5` · bar **62.5** |
+| Claude | `claude-opus-5-6` · bar **72.8** | `claude-sonnet-5-6` · bar **62.5** |
 | Codex | `gpt-6.3-astra` · 74.4 for all 27 Opus roles | `gpt-6.2-sol` · 63.6 for all 13 Sonnet roles |
 | Antigravity | `gemini-4-neon` · 82.6 | `gemini-4-neon` · 82.6 |
 | Cursor | `grok-4.7-high` · 45.3; `grok-4.7-xhigh` · 45.3 for reviews; `grok-4.7-medium` · 45.3 for ledger updates | `composer-2.5` · not measured |
@@ -130,7 +130,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 
 **Reading the table:**
 
-- **Every score comes from the same benchmark.** `claude-opus-5-5` scores **72.8** and `claude-sonnet-5-5` **62.5** on Long Agentic: the bars every OpenCode pick is measured against.
+- **Every score comes from the same benchmark.** The bars every OpenCode pick is measured against are the Claude 5.5 scores on Long Agentic: **72.8** for Opus and **62.5** for Sonnet. LiveBench has not scored Opus 5.6 or Sonnet 5.6 yet.
 - **Four key gates get the strongest model the budget carries.** These are the checks where a miss reaches the merge unnoticed: `bkit-build-plan-verify` (decides a build is done), `bkit-ship-deferred-sweep` (last check before merge), `bkit-debug-failure-diagnose` (picks the root cause the fix chases) and `bkit-build-challenge-2` (the security review). On OpenCode that is `gpt-6.2-sol` on OpenRouter and Zen, `gemini-4-argon` on Go, which has no Sol, and DeepSeek on Ollama, which has nothing stronger.
 - **DeepSeek thinks at its maximum on every OpenCode agent**, because it sits under the Claude bar. `gpt-6.2-sol` already sits near the bar, so it keeps the agent's own Claude effort: effort only goes as high as it takes to get close to Claude, never past it.
 - **On Cursor, bkit pins Cursor's own models**, the ones its plan includes: `grok-4.7` and `composer-2.5`. `grok-4.7` scores 45.3 on LiveBench 2.0; `composer-2.5` is not measured. Claude and GPT models in Cursor spend paid API credits, so they're opt-in through [Model Overrides](.bkit/prompts.md#model-overrides).
@@ -140,7 +140,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 
 **On Codex**, start each of the five workflows on `gpt-6.3-astra` at `medium` effort and the manager on the same model at `high`. The table above lists the models the agents use independently of the session.
 
-**On Claude**, start each workflow on Opus 5.5 at the default effort. Use `claude --model claude-fable-5-2` outside the workflow to refine an idea or investigate a stuck bug. Each agent sets its own effort. See [session setup](.bkit/prompts.md#orchestrators-slash-commands).
+**On Claude**, start each workflow on Opus 5.6 at the default effort. Use `claude --model claude-fable-5-2` outside the workflow to refine an idea or investigate a stuck bug. Each agent sets its own effort. See [session setup](.bkit/prompts.md#orchestrators-slash-commands).
 
 <a id="why-its-different"></a>
 

@@ -12,8 +12,14 @@ Format: `## [version] — YYYY-MM-DD`
 
 - **`BKIT_PUSH_FAST=1 git push origin <branch>` gives one push the whole machine.** The push goes to the front of the `tests` line, lets running tests finish, then takes every tests slot with one worker per core minus one. Every check still runs, and later test runs wait until it ends. `bkit tests jump` can still move another run ahead of a waiting fast push. The guard refuses the variable once for an agent on every host. The pre-push hook needs no change.
 
+### Changed
+
+- **bkit's Claude agents run on Opus 5.6 and Sonnet 5.6.** The 27 Opus agents move to `claude-opus-5-6` and the 13 Sonnet agents to `claude-sonnet-5-6`, each at the effort it already had, and the session setup in `.bkit/prompts.md` launches workflows and the manager on `claude-opus-5-6`. Token prices are the same as on 5.5. Models on the other hosts do not change. LiveBench has not scored 5.6, so the bars OpenCode picks are measured against stay on the 5.5 scores.
+- **Claude models you choose yourself on OpenCode keep the agent's own effort.** Opus 5.6 and Sonnet 5.6 join the models that are not raised to maximum effort, and a Claude model on OpenCode Zen, which spells the version with a hyphen (`claude-opus-5-6`), is now recognised too.
+
 ### Upgrade Notes
 
+- **Claude agents need Claude Code 2.1.354 or later.** Run `claude update` before `bkit upgrade`. On an Enterprise plan, your organization must allow Opus 5.6. An organization with zero data retention must be eligible for it, because Opus 5.6 otherwise needs 30-day retention.
 - **The fast push needs the current `scripts/ci/bkit-machine-lock.sh`.** `bkit upgrade` replaces a copy nobody edited. For an edited copy it warns that the template must be merged by hand; until then a push with `BKIT_PUSH_FAST=1` says so and runs at normal speed.
 
 ## [6.3.0] — 2026-12-08

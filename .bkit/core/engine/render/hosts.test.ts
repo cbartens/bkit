@@ -1329,6 +1329,10 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
     for (const [provider, model] of [
       ["openrouter", "openai/gpt-6.2-sol"],
       ["opencode-zen", "gpt-6.2-sol"],
+      ["openrouter", "anthropic/claude-opus-5.6"],
+      ["openrouter", "anthropic/claude-sonnet-5.6"],
+      ["opencode-zen", "claude-opus-5-6"],
+      ["opencode-zen", "claude-sonnet-5-6"],
     ]) {
       const lookup = new Map([["judge", model]]);
       expect(applyOpencodeAgent(agentAt("high"), lookup, effortMap, provider)).toContain(

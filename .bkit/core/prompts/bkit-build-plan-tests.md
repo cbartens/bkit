@@ -2,7 +2,7 @@
 name: bkit-build-plan-tests
 description: Senior test engineer writing one task group's planned tests before any of its code exists.
 effort: medium
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tools:
   - Read
   - Grep

@@ -2,7 +2,7 @@
 name: bkit-design-review-1
 description: Senior engineer assessing whether designs are buildable with the approved stack.
 effort: xhigh
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

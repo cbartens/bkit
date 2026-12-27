@@ -2,7 +2,7 @@
 name: bkit-design-update
 description: Senior architect merging design-review critiques into the design, no scope expansion.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

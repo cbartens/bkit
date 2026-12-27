@@ -2,7 +2,7 @@
 name: bkit-design-brainstorm-ideate-3
 description: Senior architect proposing 2-3 risk-tested design approaches with explicit trade-offs.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

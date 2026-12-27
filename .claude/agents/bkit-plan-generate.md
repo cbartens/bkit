@@ -2,7 +2,7 @@
 name: bkit-plan-generate
 description: Senior architect translating design docs into chronological implementation plans.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep

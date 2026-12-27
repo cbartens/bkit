@@ -2,7 +2,7 @@
 name: bkit-utility-update-roadmap
 description: Senior PM ranking next best items to work on from board and ledgers.
 effort: medium
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep
