@@ -155,7 +155,7 @@ No breaking changes to existing CLI commands, flags, JSONL schemas, or workflow 
 
 **Sensitive-file changes:**
 
-- **Not approved yet:** this list was added on 27 December 2026, after the confirmation below, so that tick does not cover it. These files need the owner's approval at build time.
+- **Owner approval:** the owner reviewed this revised plan and approved the three changes listed here on 27 December 2026, and only these edits.
 - `.bkit/core/engine/commands/workflow/tests.ts` (holds the checks that judge plans, planned tests and `TEST EXCEPTION` lines), Task 2: moves the listed read-only check helpers to `plan-evidence.ts` and re-exports them, with no change to what any check accepts.
 - `.bkit/core/engine/commands/conventions.test.ts` (a repo convention check), Task 2: adds `plan-evidence.ts` to `HELPER_SOURCES`, the list of helper files that export no command.
 - `.bkit/version` (the file hashes that `bkit check` compares), Task 6: re-pinned by `pnpm tsx .bkit/core/engine/cli.ts upgrade`, with no hand edit.
