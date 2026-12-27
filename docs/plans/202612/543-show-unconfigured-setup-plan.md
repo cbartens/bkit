@@ -13,7 +13,7 @@ Verdict: PASS
 
 > [!CAUTION]
 > **Purpose:** The residual implementation plan for host setup guidance and output-reader detection.
-> **Rules:** Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs. Human confirmation boxes remain unchecked.
+> **Rules:** Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs. Human confirmation boxes stay unchecked, except `Breaking Changes confirmed`, which the owner confirmed on 27 December 2026.
 
 ## Context
 
@@ -119,8 +119,9 @@ The input contains no formal Key Edge Cases table. These validation and boundary
 
 None — no public signature, tip id, config schema or transport changes. The tracker guidance corrects its legacy opt-out example to the already-supported `bkit.tracker.default` shape. New test filename follows the existing commands directory and `.integration.test.ts` convention.
 
-**Sensitive-file changes:** Approval requested, not assumed.
+**Sensitive-file changes:**
 
+- **Owner approval:** The owner approved the four changes listed here on 27 December 2026, and only these edits.
 - `.bkit/core/engine/checks/tips/catalogue.ts`: rewrite only the `tracker` ask to distinguish installer-managed tracker entries for Claude (`.mcp.json`), Cursor (`.cursor/mcp.json`) and OpenCode (`.opencode/opencode.json`, preserving consumer extras) from consumer-managed Codex configuration and Antigravity's documented setup route; correct its opt-out example to `bkit.tracker.default = "none"`. Expand `bkit-output-json.steps` to list `.claude/hooks/`, `.cursor/hooks/`, `.codex/hooks/`, `.opencode/plugin/`, `.agents/plugins/bkit/hooks/` and the existing shared locations. Preserve `gh-mcp` implementation and already-correct routes.
 - `.bkit/core/engine/checks/tips/detect.ts`: add `.cursor/hooks`, `.codex/hooks`, `.opencode/plugin` and `.agents/plugins/bkit/hooks` to `OUTPUT_READER_DIRS`; retain `.claude/hooks`, `.husky`, `.github/workflows`, `scripts`, traversal depth, `node_modules` exclusion and detection expressions.
 - `dist/checks/tips/catalogue.js`: compiler-generated equivalent of the approved catalogue source edits, produced only with `pnpm build`.
@@ -130,7 +131,7 @@ No host settings, environment files, CI config, hook registration, installer, to
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] Breaking Changes confirmed.
+- [x] Breaking Changes confirmed. _(Confirmed by owner on 2026-12-27)_
 
 ## 👤 ⚠️ Open Questions & Assumptions
 
@@ -140,7 +141,7 @@ No host settings, environment files, CI config, hook registration, installer, to
   - A) Approve the two bounded source changes listed below — closes the residual parity gaps while preserving shared token behavior.
   - B) Keep the current sources — leaves the misleading tracker claim and incomplete scan in place.
   - Recommended: A — Decision order step 1 requires owner approval for sensitive files; step 3 establishes the missing paths and incorrect installer claim from the current code and host catalog. No goal overrides approval.
-  - Default if unanswered: the plan stops at Gate 1 until you answer.
+  - Owner answer (Owner, 27 December): A — only the tip text in `catalogue.ts` and the folder list in `detect.ts`, plus their built copies in `dist/`.
 
 The exact edits are in `catalogue.ts` for the tracker guidance and output-reader directory list, and `detect.ts` for `OUTPUT_READER_DIRS`, as detailed in Sensitive-file changes. The existing `gh-mcp` route and token implementation stay as read-only regression coverage. The historical original Narrative is not a fresh description of the consumer experience; the owner reviews that source mismatch with the acceptance section.
 
@@ -199,7 +200,7 @@ None — no new routes, DB writes, secrets, or user input. Existing filesystem i
 - [x] **User Context:** Exact worktree paths and branch verified. Superseded canonical plan is absent. No credentials or user-global file contents were read.
 - [x] **Project Context:** Queried decisions `1041-mcp-checks-read-every-host-config` and `1123-antigravity-mcp-detection-and-env-isolated-global-path`; queried knowledge `hook-driver-below-bkit-end-is-consumer-owned-so-install-never-updates-it`. The bounded ledger text inventory covered matching keys and summaries, not every ledger row.
 - [x] **Project Documents:** Four mandatory topics assessed and applicable sections read; see Documentation Consultation.
-- [ ] **Prerequisite Plans:** None must finish first; #1041 shared reader is present. Owner approval of the exact sensitive edits remains required at Gate 1.
+- [ ] **Prerequisite Plans:** None must finish first; #1041 shared reader is present. The owner approved the exact sensitive edits on 27 December 2026 (`Sensitive-file changes`).
 
 ### Conditional
 
