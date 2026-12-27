@@ -214,7 +214,7 @@ Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing 
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -248,7 +248,7 @@ Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing 
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -258,6 +258,7 @@ Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing 
 > 🛑 The owner reads and confirms this section.
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
+- **Owner answer (2026-12-27) — wording of the four "publish `dev`" refusals:** one message for every run, as Task 4 has it: look at the unpushed commits with `git log --oneline origin/dev..dev`, then publish or drop them. The wording does not depend on whether the run pushes `dev`, which #1315 had asked for.
 - **Assumption:** `syncLocalDev` runs from `pushBranch` whenever the pushed branch is `dev` (the record-based `pushOwnCommits` route and the plain `git push origin dev` route without a record), and from `ciDispatchGate` after `landEmptyOwnCommits` lands on `dev`, not only from `pushOwnCommits` as the design wrote. → If wrong, a `branches push` or empty re-trigger `runs dispatch` on `dev` reports no `localDev` and the reachability test (Task 8) fails on it. (`branches force-build` refuses `dev`/`main` before calling `pushBranch`, so its passthrough `localDev` is always `null`.)
 - **Assumption:** The `not-applicable` state (design) stays alongside the six states the issue lists, for runtimes that cannot push `dev` and clones with no local `dev`. → If wrong, a cloud session reports a false `blocked` or `unavailable` where nothing could ever be synced.
 - **Assumption:** `blocked` reasons read from `git worktree list --porcelain`, `git diff --name-only` and `git ls-files --others --exclude-standard` are the same in every git locale, so the plan adds no non-English-locale test (the issue's Scope decision lists such tests among the cases nobody has seen). → If a porcelain field were ever localised, `occupied` or `edited-files` would fall through to `git-refused`: still `blocked`, still exit 0, only the reason wrong.
@@ -267,7 +268,7 @@ Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing 
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 

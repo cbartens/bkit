@@ -205,7 +205,7 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -237,7 +237,7 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 - On Antigravity, the steps-finish compaction recommendation gains one line with the fixed message: in the step's tracker comment when it posts, and in the agent's progress line when the comment is not posted (tracker `none` or a failed post).
 - No database, route, API or layout change.
 
-**Sensitive-file changes:** None of these is approved. Each waits for the owner's approval at plan review.
+**Sensitive-file changes:** The owner approved the changes listed here on 27 December 2026.
 
 - `.bkit/core/hooks/session-rules-advisory.js`: the wider post-compaction constant and the rules-only constant, the `BKIT_COMPACT_REREAD=off` switch, merge-on-write by write-then-rename at the writes at `:158`, `:177`, `:206`, `:209` and `:215` (the temp-file name built from `process.pid`, `Date.now()` and `Math.random()`, never `crypto`, which the Codex and OpenCode hosts and the engine's `vm` context do not declare), and the `compactedAt` merge in `rearmRulesCompactAdvice`. It renders into the Codex, OpenCode and Antigravity rules hooks and, after this change, into the OpenCode and Antigravity read guards and the new Cursor rules driver.
 - `.bkit/core/hooks/preflight-rules.sh`: the wider constant and the rules-only constant, the off switch, and the state-write skip under Grok (`GROK_SESSION_ID` set, `CURSOR_PROJECT_DIR` unset). It renders into the Claude and Cursor `bkit-preflight.sh`.
@@ -254,7 +254,7 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -275,11 +275,13 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
   - B) Stop after the workflow file, with no place-finding sentence — the message is shorter, but the chat has to guess its step from the summary, or follows the **Resume** rule as written and meets its own lock in Step 1.
   - Recommended: A) — `Decision order` step 1: the owner's decision includes the third step, and B departs from it.
   - Default if unanswered: the plan assumes A.
+  - Owner answer (Owner, 27 December): A — use the text above.
 - **Q3 — Who runs the two desktop-app checks:** Two of the live checks need a person at a desktop app: the Cursor IDE check and the Antigravity App check. An agent can run the four command-line hosts itself, but not these two. → The owner decides, through the manager in a managed run, because option B changes two success criteria.
   - A) The build stops once in Group 1 and asks the owner to run both desktop checks (Tasks 3 and 4) with the steps the tasks give, then carries on — Success criteria 2 and 3 are met as written; it costs one owner stop.
   - B) The build skips both and records the Cursor IDE and the Antigravity App as "not checked live", with the fallback and a deferral row — the run finishes unattended, but Success criterion 2 ("shown live ... on the Cursor IDE") and the App half of Success criterion 3 are no longer met, which is a scope change.
   - Recommended: A) — `Decision order` step 1: B drops part of two success criteria, and a scope change goes to the owner; step 6, goal **Quality code out**: a route claimed for a surface nobody ran is the false claim the spike already caught four times.
   - Default if unanswered: the plan assumes A.
+  - Owner answer (Owner, 27 December): A — the build stops once in Group 1 and the owner runs both desktop checks.
 - **Assumption (settled Q4 — which compaction recommendations carry the message):** Only the Antigravity recommendation gets the line to send after a manual compaction (option A). Success criterion 3 and the workstream title name only the Antigravity App fallback, and on OpenCode the hook already delivers the message itself, so the line would arrive twice there. Step: 3. Evidence: `docs/plans/202612/1305-compaction-re-read-design.md:474`. An owner answer overrides it. → **If** wrong (the owner wants it on every recommendation), Task 15 drops the `platform === "antigravity"` condition, OpenCode chats get the message twice after a manual compaction, and Task 15's tests assert the line on OpenCode too.
 - **Assumption (settled Q5 by the managed-run manager — whether the agent also sees the line meant for after a compaction):** The line to send after `/compact` goes in the tracker comment when that comment posts, and the agent's progress line then stays as it is today. When the comment is not posted (tracker `none`, which is the default, or a failed post), the progress line carries the line instead, because otherwise the owner would never see it. The tracker comment gets the recommendation at `.bkit/core/engine/commands/workflow/steps.ts:2392-2393`, but the progress line gets it only on the advised path (`:2481-2486`), and `commentPosted` (`:2420`) tells the two cases apart (Task 15). Step: 1 (keeps Success criterion 3's fallback reaching the owner on every consumer), then 6. Goal: **Fewer tokens** (in the normal posted case the agent reads none of the extra text). Evidence: `.bkit/core/engine/commands/workflow/steps.ts:2392-2393`, `:2420`, `:2481-2486`; `.bkit/core/.bkit/trackers.md:14` (`none` is the default). An owner answer overrides it. → **If** wrong (the owner wants it in both places every time), Task 15 appends the follow-up to `progressLine` whether or not the comment posts, and its posted-recommendation test asserts the line in both places.
 - **Assumption [check this first]:** On the Antigravity App, the read guard's `PreToolUse` payload carries `transcriptPath` as it does on `agy` 1.6.4 (design-spike C15). → **If** wrong, the stand-in sees no transcript on the App, sends nothing there, and the App relies on the fallback line only; Task 4 records which, and `providers.md` says so.
@@ -289,11 +291,11 @@ My chat running `/bkit-build` on any of the five hosts gets compacted. Before it
 - **Assumption:** The shell-part tests (design D24 names "a Bats test") extend `.bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts`, which already spawns both rendered drivers, and run them under `/bin/bash` (bash 3.2 on macOS) instead of adding a new `.bats` file. → **If** wrong, the same cases move to a new `tests/shell/bkit-preflight-rules-compact.bats`; the behaviour tested is the same.
 - **Assumption:** The comment headers above `// bkit:start` in the OpenCode and Antigravity read-guard templates stay as they are, because that text is consumer-owned after install and bkit's own mirror would need a hand sync; their sentence that the log is never cleared on a summary is corrected in `providers.md` § ReadGuard, the one home for host facts. → **If** wrong, a reader of an installed driver's header sees one stale sentence; no behaviour changes.
 - **Assumption:** The Antigravity stand-in runs whatever `BKIT_READGUARD` says, because it delivers the rules message, not a repeat-read note; only `BKIT_COMPACT_REREAD=off` turns it off (Success criterion 6). → **If** wrong, `BKIT_READGUARD=off` would also have to silence it, and `providers.md` would list that.
-- **Assumption:** Every grill answer Q1-Q7 and the design's settled questions 3, 5, 6 and 7 stand as the manager answered them (design § Risks & Open Questions); the owner has confirmed none of them. → **If** the owner overrides one at plan review, the tasks that build on it change before Group 2 starts.
+- **Assumption:** Every grill answer Q1-Q7 and the design's settled questions 3, 5, 6 and 7 stand as the manager answered them (design § Risks & Open Questions); the owner accepted them on 27 December 2026. → **If** the owner overrides one at plan review, the tasks that build on it change before Group 2 starts.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 

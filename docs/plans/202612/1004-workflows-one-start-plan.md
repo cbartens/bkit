@@ -128,7 +128,7 @@ On `dev` at `138a8e9e1` that costs these many `**If**` / `**Else if**` / `**Else
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -166,7 +166,7 @@ New additive CLI verb, flags, output schema, and held-values contract introduced
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -180,14 +180,14 @@ New additive CLI verb, flags, output schema, and held-values contract introduced
   - A) Keep switching folders and opening the ship run log as a separate zero-condition sub-step — keeps run-log opening identical across all five workflows, deduplicates the start comment per session rather than against an unopened log file, and respects that a child command cannot change the caller's working directory
   - B) Open the ship run log inside the start command — removes one zero-condition command block from ship, but makes the start command open a run log for ship alone while the other four workflows open theirs in the worktree setup step
   - Recommended: A) Keep switching folders and opening the ship run log as a separate zero-condition sub-step — a child process cannot change its parent shell's directory anyway, session-level comment deduplication avoids reading a prior run's log, and keeping run-log opening separate leaves a uniform seam for the upcoming Step 2 preparation work
-  - Default if unanswered: the plan assumes A
+  - Owner answer (Owner, 27 December): A — switching folders and opening the ship run log stays a separate sub-step.
 - **Assumption:** Existing standalone `bkit repo info`, `bkit fids parse|resolve|design`, `bkit branches parse`, `bkit issues fetch|blocked-by|labels|comment`, `bkit locks acquire|release`, `bkit prs probe`, and `bkit status route` verbs stay intact and share internal helpers with `bkit workflows begin` → if any existing verb were removed or changed incompatibly, `/bkit-auto`, `.bkit/router.md`, `bkit-cloud.yml`, and manual CLI callers would break.
 - **Assumption:** `bkit workflows begin` calls `fids.ts`'s `freeFid` / `resolve` logic directly and emits `noIssueWarning` verbatim when a wired tracker runs issue-less → if it minted FIDs separately or omitted `noIssueWarning`, [#981 — Design: a stop between close and land loses the finished run](https://github.com/cbartens/bkit/issues/981)'s unlanded-close continuation and Close Workflow `--warning` display would regress.
-- **Assumption:** Updating `workflows.ceiling` in `scripts/gate/bkit-text-ceiling.json` directly alongside shrinking `.bkit/core/workflows/*.md` is expected → if `workflows.ceiling` stayed at `56706`, `pnpm bkit:text:ceiling check` (`agent-text-ceiling.test.ts`) would fail on net word shrinkage.
+- **Assumption:** `pnpm bkit:text:ceiling lower` shrinks `workflows.ceiling` in `scripts/gate/bkit-text-ceiling.json` once the shorter `.bkit/core/workflows/*.md` files are staged; nobody edits the record by hand (confirmed by the owner on 2026-12-27) → if `workflows.ceiling` stayed at its old value (`58587` on 2026-12-27), `pnpm bkit:text:ceiling check` (`agent-text-ceiling.test.ts`) would fail on net word shrinkage.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -456,7 +456,7 @@ Code-only — `git revert` sufficient. (Reverting the merge commit restores `wor
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: replace Step 1 sub-steps with bare `repo info` + `workflows begin --workflow=build --post` + shared `Route:` and MCP fallback (including `blocked-by` exit-`80` writing `{SESSION_DIR}/issue-blockers.json` as `Array<{ id, state, open }>`), holding `BEHIND_DEV`, `DIVERGED_AGO`, and `` `tasks.*` `` caps
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: replace Step 1 sub-steps with bare `repo info` + `workflows begin --workflow=debug --post` + shared `Route:` and MCP fallback (holding `FID`, `YYYYMM`, and `LOCK_TOKEN` on `prs-probe` exit `80` before `--open-pr`), holding `NAMED_BRANCH`, `PUSH_MODE`, `PR_NUMBER`, `DEBUG_ATTEMPT`, `DEBUG_MODE`, `REPRO`, and `GATES`
   - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: replace Step 1 sub-steps 1–7 and 9–11 with bare `repo info` + `workflows begin --workflow=ship --post` (holding `OUTBOX`, `WORKTREE_PATH`, `BRANCH`, and `SHIP_BRANCH`) + shared `Route:` and MCP fallback while retaining the zero-condition worktree `cd "{WORKTREE_PATH}"` + `status path` + `workflows start` sub-step (`Q1` = A)
-  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: set `workflows.ceiling` to the exact post-edit `.bkit/core/workflows/*.md` on-disk word count with reason `"1004: Step 1 consolidated into bkit workflows begin"`
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: stage the edited `.bkit/core/workflows/*.md` files, then run `pnpm bkit:text:ceiling lower`, which sets `workflows.ceiling` to the new word count; do not edit the record by hand
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: update Step 1 and whole-file assertions (`:394-464`, `:1867-1878`, `:2323-2341` `boardFences >= 1` + Step 1 `workflows begin --post`, `:2343-2360`, `:2362-2379`, `:2425-2449`, `:2460-2466`, `:2599-2607`, `:2628-2635`) and add tests for bare `repo info` + `workflows begin`, condition-line counts strictly below `138a8e9e1` (`debug < 29`, `ship < 22`, `plan < 20`, `build < 20`, `design < 17`), shared `workflow-begin-*` clauses, `ship` Step 1 worktree-open ordering, and `none`-tracker wired-block stripping
   - **UPDATE:** `.bkit/core/engine/audits/workflows/question-option-format.test.ts`: update Step 1 question-shape tests (`:739-747`, `:759-766`, `:783-796`, `:889-952`) to verify `workflows begin` formats `**Q1 — Issue:**`, `**Q1 — Branch:**`, `**Action needed — Branch name:**`, and `**Action needed — Issue reference:**` in the shared layout and Step 1 passes `--answer-file="{SESSION_DIR}/owner-answer.md"`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/catalog-parity.test.ts`: include `workflows begin --post` alongside `issues comment --post` in `reportingCommands` and rendered call checks (`:251-265`, asserting `calls.length > 0` per wired phase workflow) so `--session-dir="{SESSION_DIR}"` is enforced across all 5 workflows, 3 wired trackers, and 5 hosts

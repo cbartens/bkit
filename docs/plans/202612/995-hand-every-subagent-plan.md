@@ -22,7 +22,7 @@ State read on this worktree at `bf1e88f61` (the issue's own counts of 41 blocks 
 <!-- prettier-ignore -->
 | Surface | Today | Where |
 | --- | --- | --- |
-| `**Subagent:** Invoke` dispatch blocks | 44: build 16, debug 6, design 10, plan 7, ship 5, auto 0 | `.bkit/core/workflows/bkit-*.md` |
+| `**Subagent:** Invoke` dispatch blocks | 46, counted again on 2026-12-27: build 16, debug 6, design 11, plan 8, ship 5, auto 0 | `.bkit/core/workflows/bkit-*.md` |
 | Dispatches whose Context names an invocation id | 7, in 4 different wordings (`Invocation id:`, `Invocation:`, `Your invocation id:`, `Its ledger appends run under invocation`) | `bkit-plan.md` (plan-generate, plan-update x2), `bkit-build.md` and `bkit-debug.md` (failure-remediate), `bkit-ship.md` (deferred-sweep) |
 | Dispatches that issue their id with `--agent=` | 6 | `bkit-plan.md:275`, `:409`, `:541`; `bkit-build.md:1282`; `bkit-debug.md:661`; `bkit-ship.md:538` |
 | Context leads off the shared clause `workflow-subagent-context` | 7: `Context: Build phase.` (x4), `Context: Debug phase.`, `Context: Ship phase.`, `Context: Your working directory is` (plan reviewers x3) | `bkit-build.md:368`, `:763`, `:944`, `:1053`; `bkit-debug.md:193`; `bkit-ship.md:867`; `bkit-plan.md:371`, `:375`, `:379` |
@@ -36,7 +36,7 @@ State read on this worktree at `bf1e88f61` (the issue's own counts of 41 blocks 
 | Failure Path and owner-Stop handovers (`@bkit-debug-abort-handover`) | 6, none issuing an id; the Failure Path runs `workflows fail` before the handover, so an id issued after it binds to the next run number (`ledgers/status.ts:926-928`) | `bkit-build.md:159`, `:367`; `bkit-debug.md:125`, `:192`; `bkit-ship.md:112`, `:866` |
 | Completeness contract | Every `"{BKIT}" status invocation` call in a step section is a required call, matched only against `engine-call` rows, and `status invocation` writes none; `bkit completeness check` on `docs/plans/202612/logs/1156-update-step-engine/status.jsonl` reports `evidence hole: plan-generate lacks status invocation` and the same for `plan-apply-review` | `.bkit/core/engine/checks/status-holes.ts:233-246`, `:583-584`, `:810-814`; `.bkit/core/engine/commands/lib.ts:1005-1008` |
 | Render baselines | The none render of each of the five workflows is pinned byte for byte | `.bkit/core/engine/render/trackers.test.ts:407-423`, `.bkit/core/engine/render/__snapshots__/bkit-{design,plan,build,debug,ship}.none.txt` |
-| Word ceilings | prompts 84952, workflows 56541; `agent-text-ceiling.test.ts` fails when a total differs from the record, and only the owner can raise it | `scripts/gate/bkit-text-ceiling.json`, `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts:1021-1030`, `docs/testing.md:727` |
+| Word ceilings | prompts 86744, workflows 58587 on 2026-12-27; `agent-text-ceiling.test.ts` fails when a total differs from the record, and only the owner can raise it | `scripts/gate/bkit-text-ceiling.json`, `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts:1021-1030`, `docs/testing.md:727` |
 
 Owner decisions that bind this plan: `995-workflow-hands-run-id-to-subagents` (the workflow hands the id over in the Context, through one shared clause) and `860-explicit-invocation-context` (the id stays explicit; the engine never infers the run).
 
@@ -143,7 +143,7 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -156,17 +156,17 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
 - **CLI output:** `bkit review open` gains a `base` field when `--artifact` is passed and a diff was written. Additive; no existing field changes.
 - **Completeness report:** `bkit completeness check` counts a run's `type: "invocation"` row as the evidence of that step's `status invocation` call, so a step that issued its id is no longer reported as an evidence hole. The rule also applies to run logs written before the change, whose six existing call sites stop showing that hole.
 - **Engine message:** the `writerProblem` missing-model refusal text changes. Only `telemetry.test.ts` asserts on it (`toContain("missing by.model")`, which still matches).
-- **Workflow wording:** every subagent `Context:` line changes shape (44 dispatches). Tests that read Context lines (`untrusted-fence.test.ts`, `ship-invariants.test.ts:255`, `local-gate-audit.test.ts`, `sensitive-files.test.ts:212`, `workflow-shape.test.ts:1834`, `hosts.test.ts`, `ship-verdict.integration.test.ts:820`) keep their matched text, because per-step extras stay on the line.
+- **Workflow wording:** every subagent `Context:` line changes shape (46 dispatches). Tests that read Context lines (`untrusted-fence.test.ts`, `ship-invariants.test.ts:255`, `local-gate-audit.test.ts`, `sensitive-files.test.ts:212`, `workflow-shape.test.ts:1834`, `hosts.test.ts`, `ship-verdict.integration.test.ts:820`) keep their matched text, because per-step extras stay on the line.
 - **Render baselines:** the five none render baselines `.bkit/core/engine/render/__snapshots__/bkit-{design,plan,build,debug,ship}.none.txt` that `trackers.test.ts` pins byte for byte are regenerated in Tasks 3, 4 and 5, after the snapshot diff is read.
 - **Word ceilings:** the workflow and prompt word totals grow past `scripts/gate/bkit-text-ceiling.json`; the owner raises the record at the build's Decision Pauses (`Agent Execution Runbook` § Owner ceiling raise). No task edits the record.
 - **New names:** clauses `workflow-subagent-run-context` and `workflow-reask-invocation`; held values `<X>_INVOCATION` per dispatch, `REASK_INVOCATION`, `DIFF_BASE`, `FAILED_STEP`; `review open` output field `base`; the fixed forms `` `none` (reads no diff) ``, `` `none` (diff not written) `` and `` `none` (invocation not issued) ``.
 - **Removed wordings:** `Invocation: \`{INVOCATION}\``, `Your invocation id: \`{INVOCATION}\``, `Its ledger appends run under invocation \`{INVOCATION}\``, the `Context: Build phase.`/`Debug phase.`/`Ship phase.`leads, and the plan reviewers'`Context: Your working directory is` lead.
 
-**Sensitive-file changes:** None. The plan edits workflows, prompts, the `.bkit/instructions.md` register, bkit docs, three engine modules (`review.ts`, `telemetry.ts`, the advisory completeness check `status-holes.ts`), tests, render baselines and `dist/`. It does not edit `scripts/gate/bkit-text-ceiling.json` (the owner raises it at his terminal, see `Agent Execution Runbook` § Owner ceiling raise), `.github/workflows/*`, hooks, guards or settings.
+**Sensitive-file changes:** None. The plan edits workflows, prompts, the `.bkit/instructions.md` register, bkit docs, three engine modules (`review.ts`, `telemetry.ts`, the advisory completeness check `status-holes.ts`), tests, render baselines and `dist/`. It does not edit `scripts/gate/bkit-text-ceiling.json` in a task (the orchestrator raises it after the owner's yes in chat, see `Agent Execution Runbook` § Owner ceiling raise), `.github/workflows/*`, hooks, guards or settings.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -198,13 +198,13 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
   - Owner answer (Owner, 17 December): A — the Context sentence is a shared clause. Decision `995-run-context-shared-clause`.
 - **Assumption [check this first]:** At a Failure Path or owner-Stop handover, `bkit status resume --workflow=<w> --file="{STATUS}"`, run while the run is still `IN_PROGRESS` (before `workflows fail`), prints as `step` the registered slug of the step the run stopped in; the workflow holds it as `FAILED_STEP` for the handover's `status invocation`. → If it prints `null` (a step that writes no row) or another step, the handover runs with `Invocation id: `none` (invocation not issued)`, so no row is lost but that handover's run record is; the Task 3 handover test then needs a second engine source.
 - **Assumption [check this first]:** A re-asked subagent gets a fresh id (Edge Case 2), and a row it appends again under that id with a new `--operation` is a deliberate later update of the same `key`. → If re-asked agents re-append the same rows, the ledgers gain duplicate same-key revisions; the re-ask texts already say "edit only those lines", which keeps this rare.
-- **Owner-confirmed (Owner, 17 December):** The change grows the workflow and prompt word counts past the ceilings in `scripts/gate/bkit-text-ceiling.json` (prompts 84952, workflows 56541; `pnpm bkit:text:ceiling check` passed before this plan). The owner has agreed that this new feature may raise the word limit: he runs `pnpm bkit:text:ceiling update` himself at the two stops `Agent Execution Runbook` § Owner ceiling raise names (it needs a terminal and a typed `UPDATE`). No task cuts wording elsewhere to fit, and no task edits the ceiling file.
+- **Owner-confirmed (Owner, 17 December):** The change grows the workflow and prompt word counts past the ceilings in `scripts/gate/bkit-text-ceiling.json` (prompts 86744, workflows 58587 on 2026-12-27). The owner has agreed that this new feature may raise the word limit. He approves the exact new counts with a yes in chat at the two stops `Agent Execution Runbook` § Owner ceiling raise names (confirmed by the owner on 2026-12-27). No task cuts wording elsewhere to fit, and no task edits the ceiling file.
 - **Assumption:** The FID goes into every Context, as success criterion 3 lists it. → If the owner wants it only where the agent writes under the FID's folders, the clause slot set changes and the Context test loosens.
 - **Assumption:** The Antigravity renderer's rewrite of the working-directory sentence (`.bkit/core/engine/render/hosts.ts:630`) matches it anywhere in the line, so a run-context sentence placed before it does not stop the rewrite. → If it is end-anchored after the change, `hosts.test.ts` goes red and the order of the two sentences must change.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-27)_
 
 ---
 
@@ -218,7 +218,7 @@ A workflow starts each subagent with a `Context:` line. What that line hands ove
 6. **The workflow reads the round-1 step row to find the round-2 diff base (rejected).** Agent work for a value with one right answer that `review open` already computes. `Decision order` step 5, decision `995-review-open-prints-diff-base`.
 7. **New registered Failure Path steps for the handover (rejected).** Would change resume and hole detection in `step-table.ts`; the handover runs inside the step that failed, so it takes that step's slug. `Decision order` step 5, decision `995-every-dispatch-issues-its-own-invocation`.
 8. **Future phase:** pass `--host` and `--configured-model` (or let the engine read them) so the `invocation` row records host and pin; today every row reads `host: null`. Needs a design decision; see Out of Scope.
-9. **Word-neutral edits instead of an owner ceiling raise (rejected).** Each task would trim as many words elsewhere as it adds, as knowledge row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` suggests. The plan adds a call and a sentence to 44 dispatches, so the trims would cut unrelated instructions, against `Scope discipline`. `Decision order` step 1; the owner raise stays the route, at the two stops in § Owner ceiling raise, and the owner confirmed it on 17 December.
+9. **Word-neutral edits instead of an owner ceiling raise (rejected).** Each task would trim as many words elsewhere as it adds, as knowledge row `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` suggests. The plan adds a call and a sentence to 46 dispatches, so the trims would cut unrelated instructions, against `Scope discipline`. `Decision order` step 1; the owner raise stays the route, at the two stops in § Owner ceiling raise, and the owner confirmed it on 17 December.
 10. **Leave `status invocation` out of the completeness contract instead of counting its row (rejected).** The check would stop asking for the call at all, so a step that skipped issuing its id would pass. Counting the `invocation` row keeps the check able to see a missing call. `Decision order` step 5, decision `995-invocation-row-is-status-invocation-evidence`.
 
 ## Out of Scope
@@ -270,7 +270,7 @@ None of the rows apply: the change adds no input source, route, secret or stored
 - [ ] **Existing-Solution Search (reuse over duplicate):** the in-repo, dependency and ecosystem searches are recorded in `Reuse Inventory`.
 - [ ] **User Context:** read and write access to `.bkit/core/workflows/`, `.bkit/core/prompts/`, `.bkit/core/.bkit/`, `.bkit/instructions.md` and `.bkit/core/engine/` is confirmed in this worktree; the owner choices are listed in `Open Questions & Assumptions`.
 - [ ] **Project Context:** read decisions `995-workflow-hands-run-id-to-subagents`, `860-explicit-invocation-context`, `826-progress-invocation-lifecycle` (superseded); failures `audit-deterministic-bookkeeping-manual-ledger-attribution`, `audit-deterministic-bookkeeping-repeated-run-context-flags`, `jsonl-doc-subagent-by-model-conflicts-with-invocation`, `bkit-build-owner-accept-decision-row-unwritable`; knowledge `instructions-store-clause-text-and-local-entries-need-hand-edits` (a clause's own text never syncs by itself), `renumbering-a-workflow-leaves-instructions-md-local-entries-stale`, `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps` (an unstaged workflow or prompt edit fails the ceiling test, and only the owner can raise the record), `tracker-true-block-between-group-and-false-block-breaks-none-render` (after editing workflow sources, run the none render baselines in `trackers.test.ts` and read the snapshot diff) and `wording-retired-prefix-of-new-text-and-loose-list-items` (a retired text that is a prefix of new clause text must stay out of the retired block); decision `885-necessity-simplicity-across-task-5-text-ceiling-raise-accepted` (a ceiling raise made during a build is accepted through the owner's Decision Pause answer).
-- [ ] **Owner ceiling raise:** the owner is ready to run `pnpm bkit:text:ceiling update --reason "<why>"` at his terminal in `.worktrees/995-hand-every-subagent` at the two stops `Agent Execution Runbook` § Owner ceiling raise names.
+- [ ] **Owner ceiling raise:** the owner is ready to approve the new word counts with a yes in chat at the two stops `Agent Execution Runbook` § Owner ceiling raise names.
 - [ ] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md` are assessed in `Documentation Consultation`; the plan's test tiers follow `docs/testing.md` § tiers and § A guard asserts the rule, not the sentence that explains it.
 - [ ] **Prerequisite Plans:** None.
 
@@ -399,7 +399,7 @@ None.
 
 #### [MODIFY] `.bkit/core/workflows/bkit-design.md`, `bkit-plan.md`, `bkit-build.md`, `bkit-debug.md`, `bkit-ship.md`
 
-- **Existence Check:** all five exist; 44 dispatches in total.
+- **Existence Check:** all five exist; 46 dispatches in total.
 - Every dispatch issues its own id, earlier in the same `##` section as the dispatch (parallel siblings one each; group-scoped build steps pass `--group` and the held attempt). Design and plan close rounds issue from `{REPO_ROOT}`.
 - A `status invocation` that exits non-zero before an ordinary dispatch routes to **Failure Path**, and the dispatch does not run.
 - Failure Path and owner-Stop handovers (six `@bkit-debug-abort-handover` dispatches) work this way:
@@ -466,7 +466,7 @@ None.
 | Re-asks reusing `{INVOCATION}` / `{UPDATE_INVOCATION}` at `bkit-plan.md:282`, `:291`, `:425`, `:554` | `{REASK_INVOCATION}` from clause `workflow-reask-invocation` | DELETE | A retry gets a new id (Edge Case 2). |
 | `.bkit/core/.bkit/jsonl.md` § Who Wrote It "Subagent: set these on every row you append" list and the Write Idiom no-shell bullet's "with `by.subagent` and `by.model` already set" | The engine-fills-`by` paragraph already in § Who Wrote It | DELETE | Success criterion 2; closes the conflict in failure row `jsonl-doc-subagent-by-model-conflicts-with-invocation`. |
 | `.bkit/core/prompts/bkit-plan-update.md:101` local "and `--invocation` from your Context" wording | Clauses `ledger-invocation-named` + `ledger-append-invocation` | DELETE | One shared wording per the 2026-11-17 decision. |
-| UPDATE: `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` describe "an invocation id handed to a subagent names that subagent" | Case "every dispatch is preceded by a `status invocation` whose `--agent=` names the dispatched agent" | DELETE | Same rule over all 44 dispatches instead of the 6 it found. |
+| UPDATE: `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` describe "an invocation id handed to a subagent names that subagent" | Case "every dispatch is preceded by a `status invocation` whose `--agent=` names the dispatched agent" | DELETE | Same rule over all 46 dispatches instead of the 6 it found. |
 | UPDATE: `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` case "every dispatch of a decision-writing subagent hands it an Invocation id" | Case "every dispatch block names an invocation id in its Context" | DELETE | Its three agents are a subset of every dispatch. The Step 14 guard case in the same describe stays, because it tests a different rule (the call sits outside the resume-only guard). |
 
 ## Documentation Updates
@@ -512,9 +512,10 @@ Tasks 3-6 grow the workflow and prompt word totals, and `agent-text-ceiling.test
   - Group 1, after Task 5: the workflow total grows.
   - Group 2, after Task 6: the prompt total grows, and the workflow total if Task 6 touched a workflow.
 - **How the stop arises:** group verification finds the task's ceiling `DONE WHEN` unmet with the record unchanged, which `bkit-build-plan-verify.md:109` keeps as a gap no agent can fix, so the build pauses for the owner.
-- **What the owner does:** stage the group's workflow and prompt edits with `git add`, run `pnpm bkit:text:ceiling update --reason "#995: run context on every subagent dispatch"` at his terminal in `.worktrees/995-hand-every-subagent`, type `UPDATE`, and answer the pause. The raise's `reason` change is what verification reads as the owner's raise.
-- **What agents do:** no agent trims words elsewhere to fit the ceiling, and no agent edits the record. A later fix round that changes workflow or prompt text again needs another raise at the next pause.
-- **Expected change:** each pause's `pnpm bkit:text:ceiling check` output names the new totals against prompts 84952 and workflows 56541.
+- **What the orchestrator does:** stage the group's workflow and prompt edits with `git add`, run `pnpm bkit:text:ceiling update --reason "#995: run context on every subagent dispatch"` in `.worktrees/995-hand-every-subagent`, and show the owner the counts it prints. That first run writes nothing. After the owner's yes in chat, run the command it printed, which adds `--approved` with those counts. The raise's `reason` change is what verification reads as the owner's raise.
+- **What the owner does:** approve the exact counts with a yes in chat.
+- **What agents do:** no agent trims words elsewhere to fit the ceiling, and no agent edits the record by hand. A later fix round that changes workflow or prompt text again needs another raise at the next pause.
+- **Expected change:** each pause's `pnpm bkit:text:ceiling check` output names the new totals against the current record (prompts 86744 and workflows 58587 on 2026-12-27).
 
 <!-- bkit:group 1 start -->
 
@@ -577,7 +578,7 @@ Tasks 3-6 grow the workflow and prompt word totals, and `agent-text-ceiling.test
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt`: the same
   - **DONE WHEN:** a finished run's `status.jsonl` holds one `type: "invocation"` row per subagent dispatch; `pnpm build && git add dist/` has run; in the codebase, each `**Subagent:** Invoke` line has, earlier in the same `##` section, a `status invocation` whose `--agent=` names its agent; `telemetry-workflow-writers.test.ts`, `status-holes.test.ts` and `trackers.test.ts` pass, and `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` exits 0.
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` `every dispatch block names an invocation id in its Context` fails today for 37 of 44 blocks, which name no `{…INVOCATION}` placeholder
+    - `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` `every dispatch block names an invocation id in its Context` fails today for most of the 46 blocks, which name no `{…INVOCATION}` placeholder
     - `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` `every dispatch is preceded by a status invocation naming its agent` fails on 38 dispatches with no `status invocation … --agent=<agent>` earlier in their `##` section
     - `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` `parallel dispatches each name their own invocation` fails on sibling dispatches (brainstorm, design review, plan review, challenge) sharing one placeholder or naming none
     - `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` `every group-scoped dispatch passes its group and held attempt` fails on the group-scoped build dispatches issuing no id with `--group` and, where the step holds an attempt, `--attempt`
