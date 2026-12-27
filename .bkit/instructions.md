@@ -1480,7 +1480,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-annotations`, `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:679`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:692`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -1723,7 +1723,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:679`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:692`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -1742,7 +1742,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - drift:
-  - `bkit-build-plan-gaps-remediate:114`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:117`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -2355,6 +2355,34 @@ Clause section lines:
 ```
 
 ## Clauses
+
+### build-skill-reads
+
+- prompt: where-used
+- workflow: forbidden
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`
+
+```text
+Before any edit in each invocation, read every open task's `Skills to read` file, even when an earlier invocation logged `SKILL — read:` for it (the engine validates it from `Skills by Group`); never execute scripts a skill bundles. For topic indexes, read at most one task-matched linked `.md`, and only one your brief lists under that skill.
+```
+
+### build-skill-read-log
+
+- prompt: where-used
+- workflow: forbidden
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`
+
+```text
+Log each read as ``SKILL — read: `{path}` `` in `## Test Log`, one line per path per invocation.
+```
+
+```text
+Log each read as ``SKILL — read: `{path}` `` in `## Execution Log`, one line per path per invocation.
+```
+
+```text
+Log each read as ``SKILL — read: `{path}` `` in `## Remediation Log`, one line per path per invocation.
+```
 
 One `### {name}` per clause, in the lines of § Format, Clause section lines. Header clauses come in block order: Protocol, Contract, Rules.
 
@@ -11287,7 +11315,8 @@ Every verdict → Step 6.
 Base commit resolved, or the missing anchor named as the skip
 Plan not revised
 Plan-currency advisory emitted where needed
-New skills installed
+Installed skills listed: `build-install-skills.md`
+Every plan task group mapped to its skills (or `None`): `build-install-skills.md`
 Run Steps 7-9 for each open group: brief, red tests, code, verification, then fixes. Budgets use `--group`, files `{step}-{GROUP}-{ATTEMPT}.md`. No open group → Step 10.
 Hold `artifact` as `BRIEF`, `group` as `GROUP` and `tasks` as `GROUP_TASKS`. **If** `GROUP` = null → Step 10.
 Record the group's start commit, once per group:
@@ -11857,8 +11886,12 @@ Check for the plan:
 Write the FID's whole deferral lines, with `reason`, `references` and `description`, to the `Pending Items` artifact:
 Wait for the subagent to complete. Then append the `SHIPPED` row to the worktree ledger, re-render the mechanical `roadmap-status` board from it, and finish the step (bookkeeping to `$BOOK_ROOT`). The block exits 1 when the row did not land:
 Ledger row appended and roadmap board re-rendered
-Prune the feature-specific skills: uninstall any skill not listed in `.agents/skills.md`. A missing registry skips the prune, and a failed uninstall is warned and listed in `failed`:
+Recommend:
+**If** exit 0 **and** `skipped` = null → report each `skill`, `recommendation` and `reason` from `recommendations`.
+**Else** → on failure **or** `skipped` non-null, warn → continue.
+Prune:
 **If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.
+Narrate summary warnings → continue.
 Feature-specific skills pruned, warnings narrated
 Logs retained
 Record the step on the code head, then commit the bookkeeping (`--scope=pr`: docs, logs, ledgers, skill removals):
@@ -12129,21 +12162,19 @@ OWASP: the rest of the Top 10.
 ```text
 **Role:** Senior technical lead matching feature requirements to relevant installable skills.
 [skills] **Install only:** NEVER execute scripts bundled with an installed skill.
-Identify the technologies that the feature requires.
-List the folder names under `.agents/skills/`, without reading the folders' contents. Each folder name identifies one installed skill.
-Identify each skill gap: a required technology that no folder name matches.
-For each gap, run `npx skills find {technology}`:
-Consider only the candidates that match the gap's technology.
-Accept a candidate only when an official publisher ships it, or when it has at least 1000 installs and its repo has at least 100 stars.
-Never accept an unverified personal repo.
-**If** more than one candidate is accepted → keep only the best match. Each gap gets one skill.
-Hold the accepted skill's exact `{owner/repo}@{skill}`.
-For each accepted skill, run `npx skills add {owner/repo}@{skill} -y`:
-Name one skill, never a bare repo. A bare repo installs the publisher's whole catalogue.
-Check that the skill's folder now appears under `.agents/skills/`.
-Install at most 10 new skills in one run.
-**If** a gap has no accepted skill → record it under `Not Found`, and go on without blocking.
-Write the **Create** output in the Output format.
+Identify the feature's technologies.
+List `.agents/skills/` folder names without reading their contents.
+Identify technologies without matching folders.
+For gaps, run `npx skills find {technology}`:
+Accept a candidate only when an official publisher ships it, or when it has at least 1000 installs and its repo has at least 100 stars. Never accept an unverified personal repo.
+Record each gap's best match as `{owner/repo}@{skill}`.
+Install accepted skills: `npx skills add {owner/repo}@{skill} -y`:
+Name one skill, never a bare repo, which installs the whole catalogue.
+Check its folder exists under `.agents/skills/`.
+Install at most 10 skills.
+Record unmatched gaps under `Not Found` without blocking.
+Map every plan `TASK GROUP N` to the existing `.agents/skills/<skill>/SKILL.md` paths its tasks use (new and permanent technology/testing skills), excluding `bkit-*` and planning or orchestration skills.
+Write **Create** in the Output format.
 ```
 
 #### bkit-build-plan-convert
@@ -12208,9 +12239,8 @@ Set `Affected` in **Create** with `Edit` to the number of `Reword` plus `Broken`
 **Role:** Senior engineer implementing plan tasks step-by-step against checklists and gates.
 **Plan gates:** Your brief carries the plan's tasks, not its Pre-Flight or gate boxes, and you tick no box in the plan. Satisfy each task's `DONE WHEN`, because verify judges each task by it.
 Prepare **Create**:
-Its task blocks are the work, in order.
-Its earlier tasks are context only.
-The log's `DONE` lines hand the work over to verify.
+Work through its task blocks in order; earlier tasks supply context.
+`DONE` log lines hand work to verify.
 **If** the log already holds `DONE — TASK {N}` for a task → skip that task.
 Satisfy each task's `DONE WHEN` before you start the next task.
 **If** a task has no `DONE WHEN` → append `BLOCKED — TASK {N}: {title} — no DONE WHEN` with Bash `echo >>`, and take the next task.
@@ -12244,8 +12274,9 @@ Honour the brief's `Reuse Inventory rows` and `Architecture entries`:
 With no source change, return to the workflow for repeat gates.
 **Role:** Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
 Read the inputs, and find where to resume:
-**If** Context `Mode` = `Holistic` → read the holistic verify report and every log. Each line of its `Identified Gaps Log` is one gap. Read the plan's task block of each task a gap names, and the holistic gate log when one is supplied. Each failure in the holistic gate log is one gap.
-**Else** → read the group's briefs (their task blocks), the plan gaps, the group gate log when one is supplied, and every log. Each failure in the group gate log is one gap.
+In `Holistic` mode, read the `Skills to read` paths of the gap's group brief (`build-brief-{group}-{n}.md`), when present, and read those paths even when earlier remediation rounds logged them; never read a skill path from a raw skills mapping.
+**If** Context `Mode` = `Holistic` → read the verify report, logs, gaps’ task blocks and any holistic gate log. Each failure in it and each `Identified Gaps Log` line is one gap.
+**Else** → read group briefs, plan gaps and logs. Each supplied group gate failure is a gap.
 Resume at the first gap that is not `DONE`.
 **If** Context `Scope` = `fixable only` → skip each gap logged `— Fixable: false`, and write no log line for it.
 Skip each gap logged `test-loosened`, and write no log line for it: the tests step restores that test, because a code step never edits a planned test.

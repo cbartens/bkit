@@ -1722,6 +1722,35 @@ describe("placeholderLines", () => {
 describe("bkit steps finish", () => {
   const FINISH = ["steps", "finish", "--file=logs/status.jsonl", "--workflow=build"];
 
+  it("build-install-skills finish keeps the pinned Newly Installed bullets an earlier run committed", async () => {
+    const cwd = repo();
+    const artifact = "logs/build-install-skills.md";
+    const bullet = "- `.agents/skills/keep-me/` — `owner/repo@keep-me`";
+    write(
+      cwd,
+      artifact,
+      `## Already Installed\n\nNone.\n\n## Newly Installed\n\n${bullet}\n\n## Skills by Group\n\n- Group 1: None.\n`,
+    );
+    git(cwd, "add", artifact);
+    git(cwd, "commit", "-q", "-m", "first install run");
+    // The second run finds the skill on disk and rewrites the file without the record.
+    write(
+      cwd,
+      artifact,
+      "## Already Installed\n\n- `.agents/skills/keep-me/`\n\n## Newly Installed\n\nNone.\n\n## Skills by Group\n\n- Group 1: None.\n",
+    );
+    const r = await run(cwd, [
+      ...FINISH,
+      "--step=build-install-skills",
+      "--attempt=1",
+      `--artifact=${artifact}`,
+      "--message=chore(1-x): install-skills",
+    ]);
+    expect(r.code).toBe(0);
+    expect(fs.readFileSync(path.join(cwd, artifact), "utf-8")).toContain(bullet);
+    expect(git(cwd, "show", `HEAD:${artifact}`)).toContain(bullet);
+  });
+
   it("preserves challenge findings in the event when a later round overwrites the report", async () => {
     const cwd = repo();
     write(

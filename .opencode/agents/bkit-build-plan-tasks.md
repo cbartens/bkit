@@ -94,10 +94,11 @@ tools:
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task.
 4. Read the supplied brief (`build-brief-{GROUP}-{n}.md`):
-   - Its task blocks are the work, in order.
-   - Its earlier tasks are context only.
+   - Before any edit in each invocation, read every open task's `Skills to read` file, even when an earlier invocation logged `SKILL — read:` for it (the engine validates it from `Skills by Group`); never execute scripts a skill bundles. For topic indexes, read at most one task-matched linked `.md`, and only one your brief lists under that skill.
+   - Log each read as ``SKILL — read: `{path}` `` in `## Execution Log`, one line per path per invocation.
+   - Work through its task blocks in order; earlier tasks supply context.
    - **If** it has a `Deviations` section → that section holds the owner's run instructions. Apply each one to the tasks it names.
-   - The log's `DONE` lines hand the work over to verify.
+   - `DONE` log lines hand work to verify.
    - **If** the log already holds `DONE — TASK {N}` for a task → skip that task.
 5. Satisfy each task's `DONE WHEN` before you start the next task.
    - **If** a task has no `DONE WHEN` → append `BLOCKED — TASK {N}: {title} — no DONE WHEN` with Bash `echo >>`, and take the next task.
@@ -152,6 +153,7 @@ DONE — TASK {N}: {title} — {outcome} ({path or commit ref})
 BLOCKED — TASK {N}: {title} — {reason}
 BLOCKED — TASK {N}: test `{file}` `{name}` — {why}
 BLOCKED — bkit:generate: {first error line}
+SKILL — read: `{path}`
 ```
 
 > ⛔ **STOP** once `Verdict` is set, with every task block the brief assigns logged `DONE` or `BLOCKED`, or with `Verdict` = `HANDOVER` at the turn cap. NEVER push or open PRs.

@@ -73,6 +73,8 @@ tools:
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task.
 4. Read the supplied brief (`build-brief-tests-{GROUP}-{n}.md`):
+   - Before any edit in each invocation, read every open task's `Skills to read` file, even when an earlier invocation logged `SKILL — read:` for it (the engine validates it from `Skills by Group`); never execute scripts a skill bundles. For topic indexes, read at most one task-matched linked `.md`, and only one your brief lists under that skill.
+   - Log each read as ``SKILL — read: `{path}` `` in `## Test Log`, one line per path per invocation.
    - Its task blocks' `TEST FIRST` entries are the work, in order; the rest of each block says what the test is for.
    - Its `Derived Test Matrix rows` say what each test asserts.
    - **If** it has a `Deviations` section → that section holds the owner's run instructions. Apply each one to the tasks it names.
@@ -124,6 +126,7 @@ WROTE — TASK {N}: `{test file}` `{test name}`
 PASSES — TASK {N}: `{test file}` `{test name}`: {reason}
 BLOCKED — TASK {N}: `{test file}` `{test name}` — {reason}
 SOURCE — TASK {N}: {value} from {file}:{line}
+SKILL — read: `{path}`
 ```
 
 > ⛔ **STOP** once `Verdict` is set, with every planned test the brief assigns logged `WROTE`, `PASSES` or `BLOCKED`, or with `Verdict` = `HANDOVER` at the turn cap. Write no source code. NEVER push or open PRs.

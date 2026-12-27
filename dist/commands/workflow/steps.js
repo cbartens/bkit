@@ -35,6 +35,7 @@ import { readHolder, resolveMonth, workflowLockPath } from "./locks.js";
 import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, extraField, nonNegativeInt, positiveInt, readRuns, readStatusEvents, readStatusRows, readRunsAt, statusFile, str, } from "./status.js";
 import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, commentFileOf, postForVerb, } from "./tracker.js";
 import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
+import { keepPinnedInstalls } from "./skills.js";
 import { PLAN_TASKS_STEP, isGitObjectSha, managedActiveWorkflowRows, planCaps, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
 import { addTakeoverTasks, PlanTickTasksError, preparePlanTick, } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
@@ -1293,6 +1294,18 @@ async function finish(ctx) {
     if (bad.length > 0) {
         ctx.log(bad.join("; "));
         return EXIT_ARTIFACT;
+    }
+    if (workflow === "build" && step === "build-install-skills") {
+        for (const a of artifacts.filter((x) => !isUrl(x))) {
+            const abs = path.resolve(ctx.cwd, a);
+            const committed = git(ctx.cwd, ["show", `HEAD:./${path.relative(ctx.cwd, abs)}`]);
+            if (committed === null)
+                continue;
+            const current = fs.readFileSync(abs, "utf-8");
+            const kept = keepPinnedInstalls(current, committed);
+            if (kept !== current)
+                fs.writeFileSync(abs, kept);
+        }
     }
     // Verdict: the agents' headers (worst wins, Failures summed), or given.
     if (agents.length > 0 && (f.verdict !== undefined || f.failures !== undefined))

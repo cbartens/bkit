@@ -6,6 +6,7 @@ import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionHeader, decisionItems, decisionRows, gateRerunAtCounts, hasOwnerPlanReview, isPlanReviewHeader, settledPause, suppressedPlanReviewFiles, unwrittenPause, } from "./open-decision.js";
 import { parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
+import { SKILL_GROUP_LINE, isGivableSkillPath } from "./context.js";
 import { SETTLE_POINTS } from "../../shared/settings.js";
 import { managerUnstickEpisodes } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
@@ -951,6 +952,63 @@ export function buildSummary(input) {
         });
     }
     out.push("", "## Risks and Action Items", "", ...(items.length > 0 ? items : ["None"]));
+    if (workflow === "build") {
+        const groups = new Map();
+        const evidence = (group) => {
+            const entry = groups.get(group) ?? { given: new Set(), read: new Set() };
+            groups.set(group, entry);
+            return entry;
+        };
+        const seen = new Set();
+        for (const row of input.rows) {
+            for (const artifact of artifactsOf(row)) {
+                if (seen.has(artifact))
+                    continue;
+                const install = artifact.endsWith("/build-install-skills.md");
+                const logGroup = /build-plan-(?:tests|tasks)-(\d+)-log\.md$/.exec(artifact)?.[1];
+                const remediation = row.step === "build-plan-gaps-remediate" ||
+                    row.step === "build-plan-gaps-remediate-holistic";
+                if (!install && logGroup === undefined && !remediation)
+                    continue;
+                seen.add(artifact);
+                const text = input.read(artifact);
+                if (text === null)
+                    continue;
+                if (install) {
+                    const section = text.split(/^## Skills by Group\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+                    for (const line of section.split("\n")) {
+                        const mapping = SKILL_GROUP_LINE.exec(line);
+                        if (!mapping)
+                            continue;
+                        const entry = evidence(mapping[1]);
+                        for (const skill of mapping[2].split(/[\s,`]+/))
+                            if (isGivableSkillPath(skill))
+                                entry.given.add(skill);
+                    }
+                }
+                else {
+                    for (const skill of text.matchAll(/^SKILL — read: `(\.agents\/skills\/[^`/]+\/SKILL\.md)`/gm))
+                        evidence(logGroup ?? String(taskGroupOf(row) ?? "Holistic")).read.add(skill[1]);
+                }
+            }
+        }
+        if (groups.size > 0) {
+            out.push("", "## Skills", "", "| Group | Given | Read |", "| --- | --- | --- |");
+            const list = (paths) => [...paths].map((p) => `\`${p}\``).join(", ") || "None.";
+            for (const [group, entry] of groups)
+                out.push(`| ${group} | ${list(entry.given)} | ${list(entry.read)} |`);
+        }
+    }
+    if (workflow === "ship") {
+        const artifact = input.rows
+            .flatMap(artifactsOf)
+            .find((a) => a.endsWith("/ship-prune-skills.md"));
+        const report = artifact === undefined ? null : input.read(artifact);
+        if (report !== null) {
+            const body = report.trim();
+            out.push("", body.startsWith("## Pruned Skills") ? body : `## Pruned Skills\n\n${body}`);
+        }
+    }
     out.push("", "## Recommended Next Step", "", "```text", nextStep, "```");
     if (step.or !== undefined && !notReproduced)
         out.push("", `Or, to address the reasons first: \`${withRef(step.or)}\``);

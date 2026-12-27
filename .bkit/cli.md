@@ -355,12 +355,13 @@ One-off repository setup an operator runs.
 
 ### `skills`
 
-Prune feature-specific skills before ship merges.
+Recommend permanent skills and prune feature-specific skills before ship merges.
 
 <!-- prettier-ignore -->
 | Verb | Use | Flags | What it does |
 | --- | --- | --- | --- |
-| `prune` | workflow | — | Uninstall every non-bkit skill .agents/skills.md does not list (ship Step 7). |
+| `recommend` | workflow | **`--fid`** **`--month`** `--artifact` | Record promotion recommendations for unlisted skills before pruning. |
+| `prune` | workflow | `--artifact` | Uninstall every non-bkit skill .agents/skills.md does not list (ship Step 7). |
 
 ### `status`
 

@@ -109,6 +109,7 @@ import {
   type TrackerOutcome,
 } from "./tracker.js";
 import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
+import { keepPinnedInstalls } from "./skills.js";
 import {
   PLAN_TASKS_STEP,
   isGitObjectSha,
@@ -1602,6 +1603,16 @@ async function finish(ctx: RunContext): Promise<number> {
   if (bad.length > 0) {
     ctx.log(bad.join("; "));
     return EXIT_ARTIFACT;
+  }
+  if (workflow === "build" && step === "build-install-skills") {
+    for (const a of artifacts.filter((x) => !isUrl(x))) {
+      const abs = path.resolve(ctx.cwd, a);
+      const committed = git(ctx.cwd, ["show", `HEAD:./${path.relative(ctx.cwd, abs)}`]);
+      if (committed === null) continue;
+      const current = fs.readFileSync(abs, "utf-8");
+      const kept = keepPinnedInstalls(current, committed);
+      if (kept !== current) fs.writeFileSync(abs, kept);
+    }
   }
 
   // Verdict: the agents' headers (worst wins, Failures summed), or given.

@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   applyAntigravityPrompt,
+  applyEffortRemap,
   applyCodexAgent,
   clampOpencodeVariant,
   escapeTomlMultiline,
@@ -31,6 +32,91 @@ import { stampManagedVersion } from "../install/version-file";
 import { getBkitDocsRoot } from "../shared/package-roots";
 
 const effortMap = parseEffortMap(path.join(getBkitDocsRoot(), "prompts.md"));
+
+it("renders column-zero skill read examples and scoped read instructions for every build writer", () => {
+  const writers = [
+    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+  ];
+  const models = new Map(writers.map((name) => [name, "gpt-6-astra"]));
+  for (const name of writers) {
+    const source = fs.readFileSync(path.resolve(__dirname, "../../prompts", `${name}.md`), "utf-8");
+    const rendered = [
+      applyEffortRemap(substituteWorkflow(source, "github").output, effortMap, "claude"),
+      applyT3(source, models, effortMap),
+      applyCodexAgent(source, models, effortMap),
+      applyOpencodeAgent(source, models, effortMap),
+      applyAntigravityPrompt(source, models, effortMap),
+    ];
+    for (const text of rendered) {
+      const unescaped = text.replace(/\\"/g, '"');
+      // The output example shows the literal line at column zero with a backticked path.
+      expect(unescaped, `${name} column-zero example`).toMatch(/^SKILL — read: `[^`\n]+`/m);
+      // Read scope: only open tasks' skills, read before edits, never run scripts, one linked file.
+      expect(unescaped, `${name} open tasks`).toMatch(/open task/i);
+      expect(unescaped, `${name} before edits`).toMatch(/before (?:any )?(?:edit|coding|writing)/i);
+      expect(unescaped, `${name} no scripts`).toMatch(
+        /(?:never|not) (?:execute|run)[^\n]*script|scripts?[^\n]*(?:never|not) (?:executed|run)/i,
+      );
+      expect(unescaped, `${name} one linked file`).toMatch(/at most one[^\n]*linked/i);
+      // A fresh invocation re-reads every briefed skill, even one an earlier invocation logged.
+      expect(unescaped, `${name} re-read in each invocation`).toMatch(
+        /before any edit in each invocation, read every open task's `Skills to read` file, even when an earlier invocation logged/i,
+      );
+      expect(unescaped, `${name} one log line per path per invocation`).toMatch(
+        /one line per path per invocation/i,
+      );
+      expect(unescaped, `${name} no skip-if-logged`).not.toMatch(
+        /skip[^\n]*(?:already|earlier)[^\n]*(?:logged|read)/i,
+      );
+    }
+  }
+  const remediation = fs.readFileSync(
+    path.resolve(__dirname, "../../prompts", "bkit-build-plan-gaps-remediate.md"),
+    "utf-8",
+  );
+  const rendered = [
+    applyEffortRemap(substituteWorkflow(remediation, "github").output, effortMap, "claude"),
+    applyT3(remediation, models, effortMap),
+    applyCodexAgent(remediation, models, effortMap),
+    applyOpencodeAgent(remediation, models, effortMap),
+    applyAntigravityPrompt(remediation, models, effortMap),
+  ];
+  for (const text of rendered) {
+    expect(text).toMatch(/gap's group|group of the gap|the gap's `?group/i);
+    expect(text).toMatch(/earlier remediation rounds?/i);
+    expect(text).toMatch(/read those paths even when earlier remediation rounds logged them/i);
+  }
+});
+
+it("renders build skill-mapping and SKILL — read instructions across all five hosts", () => {
+  const names = [
+    "bkit-build-install-skills",
+    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+  ];
+  const models = new Map(names.map((name) => [name, "gpt-6-astra"]));
+  for (const name of names) {
+    const source = fs.readFileSync(path.resolve(__dirname, "../../prompts", `${name}.md`), "utf-8");
+    const rendered = [
+      applyEffortRemap(substituteWorkflow(source, "github").output, effortMap, "claude"),
+      applyT3(source, models, effortMap),
+      applyCodexAgent(source, models, effortMap),
+      applyOpencodeAgent(source, models, effortMap),
+      applyAntigravityPrompt(source, models, effortMap),
+    ];
+    const required = new Map([
+      ["bkit-build-install-skills", ["## Skills by Group"]],
+      ...names
+        .slice(1)
+        .map((key): [string, string[]] => [key, ["Skills to read", "SKILL — read:"]]),
+    ]);
+    for (const text of rendered)
+      for (const instruction of required.get(name)!) expect(text).toContain(instruction);
+  }
+});
 const lookup = new Map([["a", "gpt-6.3-astra"]]);
 const md = (fm: string, body = "Body.") => `---\n${fm}\n---\n${body}\n`;
 

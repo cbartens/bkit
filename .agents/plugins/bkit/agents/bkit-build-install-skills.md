@@ -42,21 +42,19 @@ tools:
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
 2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task.
-3. Identify the technologies that the feature requires.
-4. List the folder names under `.agents/skills/`, without reading the folders' contents. Each folder name identifies one installed skill.
-5. Identify each skill gap: a required technology that no folder name matches.
-6. For each gap, run `npx skills find {technology}`:
-   - Consider only the candidates that match the gap's technology.
-   - Accept a candidate only when an official publisher ships it, or when it has at least 1000 installs and its repo has at least 100 stars.
-   - Never accept an unverified personal repo.
-   - **If** more than one candidate is accepted → keep only the best match. Each gap gets one skill.
-   - Hold the accepted skill's exact `{owner/repo}@{skill}`.
-7. For each accepted skill, run `npx skills add {owner/repo}@{skill} -y`:
-   - Name one skill, never a bare repo. A bare repo installs the publisher's whole catalogue.
-   - Check that the skill's folder now appears under `.agents/skills/`.
-   - Install at most 10 new skills in one run.
-8. **If** a gap has no accepted skill → record it under `Not Found`, and go on without blocking.
-9. Write the **Create** output in the Output format.
+3. Identify the feature's technologies.
+4. List `.agents/skills/` folder names without reading their contents.
+5. Identify technologies without matching folders.
+6. For gaps, run `npx skills find {technology}`:
+   - Accept a candidate only when an official publisher ships it, or when it has at least 1000 installs and its repo has at least 100 stars. Never accept an unverified personal repo.
+   - Record each gap's best match as `{owner/repo}@{skill}`.
+7. Install accepted skills: `npx skills add {owner/repo}@{skill} -y`:
+   - Name one skill, never a bare repo, which installs the whole catalogue.
+   - Check its folder exists under `.agents/skills/`.
+   - Install at most 10 skills.
+8. Record unmatched gaps under `Not Found` without blocking.
+9. Map every plan `TASK GROUP N` to the existing `.agents/skills/<skill>/SKILL.md` paths its tasks use (new and permanent technology/testing skills), excluding `bkit-*` and planning or orchestration skills.
+10. Write **Create** in the Output format.
 
 **Output format:**
 
@@ -65,19 +63,23 @@ tools:
 
 ## Technologies Identified
 
-[The name of each technology derived from the input.]
+[Required technologies.]
 
 ## Already Installed
 
-[Each skill folder already present in `.agents/skills/`. **If** none → `None`.]
+[Existing folders, or `None`.]
 
 ## Newly Installed
 
-[For each skill added: its folder, its `<owner/repo>@<skill>` and a link to its source. **If** none → `None`.]
+[Each new addition: ``- `.agents/skills/{skill}/` — `{owner/repo}@{skill}` `` and a source link, or `None`.]
+
+## Skills by Group
+
+[Every group: ``- Group 1: `.agents/skills/vitest/SKILL.md` `` or `- Group 2: None.`]
 
 ## Not Found
 
-[Each technology with no matching skill, or whose candidates all failed the quality bar, naming each skipped candidate and why it was skipped. **If** every technology matched → `None`.]
+[Unmatched technologies, skipped candidates and reasons, or `None`.]
 ```
 
 > ⛔ **STOP** once the accepted skills are installed and the output is written. Do not code or expand scope.

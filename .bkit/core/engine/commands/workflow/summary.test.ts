@@ -62,6 +62,134 @@ describe("buildSummary", () => {
     ...over,
   });
 
+  it("renders build Skills section with per-group given and deduplicated read SKILL.md paths", () => {
+    const dir = "docs/plans/202612/logs/682-summary-verb";
+    const skill = ".agents/skills/vitest/SKILL.md";
+    const other = ".agents/skills/typescript-advanced-types/SKILL.md";
+    const files = {
+      [`${dir}/build-install-skills.md`]: `## Skills by Group\n\n- Group 1: \`${skill}\`\n- Group 2: \`${other}\`\n`,
+      [`${dir}/build-plan-tests-1-log.md`]: `SKILL — read: \`${skill}\`\nSKILL — read: \`${skill}\`\n`,
+      [`${dir}/build-plan-tasks-1-log.md`]: `SKILL — read: \`${skill}\`\n`,
+      [`${dir}/holistic.md`]: `SKILL — read: \`${other}\`\n`,
+    };
+    const rows = [
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-install-skills",
+        artifacts: [`${dir}/build-install-skills.md`],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tests",
+        group: 1,
+        artifacts: [`${dir}/build-plan-tests-1-log.md`],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        group: 1,
+        artifacts: [`${dir}/build-plan-tasks-1-log.md`],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-gaps-remediate-holistic",
+        artifacts: [`${dir}/holistic.md`],
+      },
+    ];
+    const md = buildSummary(input({ rows, read: reader(files) })).markdown;
+    expect(md).toContain("## Skills\n");
+    const section = md.split("## Skills\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("1");
+    expect(section).toContain("2");
+    expect(section).toContain(skill);
+    expect(section).toContain(other);
+    expect(section).toMatch(/given/i);
+    expect(section).toMatch(/read/i);
+    expect(section.match(new RegExp(skill.replaceAll(".", "\\."), "g"))).toHaveLength(2);
+    expect(buildSummary(input({})).markdown).not.toContain("## Skills\n");
+    for (const workflow of ["design", "plan", "debug"] as const) {
+      expect(buildSummary(input({ workflow, rows, read: reader(files) })).markdown).toBe(
+        buildSummary(input({ workflow, rows, read: reader({}) })).markdown,
+      );
+    }
+  });
+
+  it("omits build Skills when ordinary build logs contain no skill evidence", () => {
+    const dir = "docs/plans/202612/logs/682-summary-verb";
+    const artifacts = ["tests", "tasks", "gaps-remediate"].map(
+      (step) => `${dir}/build-plan-${step}-1-log.md`,
+    );
+    const rows = artifacts.map((artifact) => ({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-gaps-remediate",
+      group: 1,
+      artifacts: [artifact],
+    }));
+    const files = Object.fromEntries(
+      artifacts.map((artifact) => [artifact, "DONE — TASK 1: Complete.\n"]),
+    );
+    expect(buildSummary(input({ rows, read: reader(files) })).markdown).not.toContain(
+      "## Skills\n",
+    );
+  });
+
+  it("renders ship Pruned Skills section from ship-prune-skills.md", () => {
+    const artifact = "docs/plans/202612/logs/682-summary-verb/ship-prune-skills.md";
+    const rows = [
+      { type: "step-done", workflow: "ship", step: "ship-prune-skills", artifacts: [artifact] },
+    ];
+    const report =
+      "## Pruned Skills\n\n| Skill | Status | Recommendation | Reason |\n| --- | --- | --- | --- |\n| vitest | pruned | recommend permanent | Read by this build |\n| unused | failed (still installed) | don't promote | Never read |\n";
+    const md = buildSummary(
+      input({ workflow: "ship", rows, read: reader({ [artifact]: report }) }),
+    ).markdown;
+    expect(md).toContain("## Pruned Skills\n");
+    for (const text of [
+      "vitest",
+      "pruned",
+      "recommend permanent",
+      "Read by this build",
+      "unused",
+      "failed (still installed)",
+      "don't promote",
+      "Never read",
+    ])
+      expect(md).toContain(text);
+    expect(buildSummary(input({ workflow: "ship" })).markdown).not.toContain("## Pruned Skills\n");
+    const empty = buildSummary(
+      input({
+        workflow: "ship",
+        rows,
+        read: reader({ [artifact]: "## Pruned Skills\n\nNone.\n" }),
+      }),
+    ).markdown;
+    expect(empty).toMatch(/## Pruned Skills\s+None\./);
+  });
+
+  it("puts a headingless skipped prune report under the Pruned Skills heading", () => {
+    const artifact = "docs/plans/202612/logs/682-summary-verb/ship-prune-skills.md";
+    const rows = [
+      { type: "step-done", workflow: "ship", step: "ship-prune-skills", artifacts: [artifact] },
+    ];
+    const md = buildSummary(
+      input({
+        workflow: "ship",
+        rows,
+        read: reader({
+          [artifact]: "Skipped: .agents/skills.md missing — skill prune skipped.\n",
+        }),
+      }),
+    ).markdown;
+    expect(md).toContain(
+      "## Pruned Skills\n\nSkipped: .agents/skills.md missing — skill prune skipped.",
+    );
+  });
+
   it("writes the header every reader expects, and the next step with the ref", () => {
     const s = buildSummary(input({}));
     expect(s.markdown.split("\n").slice(0, 3)).toEqual([

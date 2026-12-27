@@ -548,15 +548,28 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
 
 ## 🤖 Step 7 — Prune Skills
 
-1. Prune the feature-specific skills: uninstall any skill not listed in `.agents/skills.md`. A missing registry skips the prune, and a failed uninstall is warned and listed in `failed`:
+1. Recommend:
    ```bash
-   "{BKIT}" skills prune
+   "{BKIT}" skills recommend --fid="{FID}" --month="{YYYYMM}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"
+   ```
+   Route:
+   - **If** exit 0 **and** `skipped` = null → report each `skill`, `recommendation` and `reason` from `recommendations`.
+   - **Else** → on failure **or** `skipped` non-null, warn → continue.
+2. Prune:
+   ```bash
+   "{BKIT}" skills prune --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"
    ```
    **If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.
-2. Finish (bookkeeping to `$BOOK_ROOT`):
+3. Finish (bookkeeping to `$BOOK_ROOT`):
    ```bash
-   "{BKIT}" steps finish --workflow=ship --step=ship-prune-skills --file="{STATUS}" --commit=none --number=7 --post --title="Prune Skills"
+   set --
+   if [ -s "docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md" ]; then
+     set -- --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"
+   fi
+   "{BKIT}" steps finish --workflow=ship --step=ship-prune-skills --file="{STATUS}" --commit=none --number=7 --post --title="Prune Skills" "$@" || exit 1
+   "{BKIT}" workflows summary --workflow=ship --file="{STATUS}" --pr={PR_NUMBER} || echo "WARNING: summary refresh failed"
    ```
+   Narrate summary warnings → continue.
 
 ### 🔒 Gate 7 — Prune Skills
 

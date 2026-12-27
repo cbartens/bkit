@@ -1826,6 +1826,233 @@ describe("bkit context brief", () => {
     return { dir, plan, logs };
   }
 
+  it("parses Skills by Group from build-install-skills.md into code and tests briefs and emits skills", async () => {
+    const { dir, plan, logs } = setupWithTests("skill-handoff");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(skill)), { recursive: true });
+    fs.writeFileSync(path.join(dir, skill), "# Vitest\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: \`${skill}\`\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const args = ["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra];
+      const withSkills = await run(args, dir);
+      expect(withSkills.code).toBe(0);
+      expect(withSkills.json.skills).toEqual([skill]);
+      const body = read(withSkills.json.artifact);
+      expect(body).toContain("### Skills to read");
+      expect(body.slice(0, body.indexOf("## The work"))).toContain(skill);
+      fs.renameSync(path.join(logs, "build-install-skills.md"), path.join(logs, "saved-skills.md"));
+      const withoutSkills = await run(args, dir);
+      expect(withoutSkills.code).toBe(0);
+      expect(withSkills.json.workBytes).toBe(withoutSkills.json.workBytes);
+      expect(read(withoutSkills.json.artifact)).not.toContain("### Skills to read");
+      fs.renameSync(path.join(logs, "saved-skills.md"), path.join(logs, "build-install-skills.md"));
+    }
+  });
+
+  it("drops missing files, traversal paths, non-skill paths and bkit-* skills from Skills by Group", async () => {
+    const { dir, plan, logs } = setupWithTests("invalid-skills");
+    const good = ".agents/skills/vitest/SKILL.md";
+    for (const rel of [good, ".agents/skills/bkit-build/SKILL.md", "docs/SKILL.md"]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    const paths = [
+      good,
+      good,
+      ".agents/skills/missing/SKILL.md",
+      ".agents/skills/../skills/vitest/SKILL.md",
+      "docs/SKILL.md",
+      ".agents/skills/bkit-build/SKILL.md",
+    ];
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${paths.map((p) => `\`${p}\``).join(", ")}\n`,
+    );
+    const r = await testsOnly(plan, logs, dir);
+    expect(r.code).toBe(0);
+    expect(r.json.skills).toEqual([good]);
+    const section = read(r.json.artifact).split("### Skills to read")[1]!.split("\n## ")[0]!;
+    expect(section).toContain(good);
+    for (const invalid of paths.slice(2)) expect(section).not.toContain(invalid);
+  });
+
+  it("accepts mixed bare and quoted dotted group paths while rejecting traversal", async () => {
+    const { dir, plan, logs } = setupWithTests("mixed-skill-paths");
+    const expected = [
+      ".agents/skills/bare.name/SKILL.md",
+      ".agents/skills/quoted.name/SKILL.md",
+      ".agents/skills/plain-skill/SKILL.md",
+    ];
+    const excluded = [
+      ".agents/skills/../skills/bare.name/SKILL.md",
+      ".agents/skills/../../outside/SKILL.md",
+      ".agents/skills/missing.name/SKILL.md",
+      ".agents/skills/bkit-build/SKILL.md",
+      "docs/SKILL.md",
+    ];
+    for (const rel of [...expected, excluded[3]!, excluded[4]!]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    const mapping = `${expected[0]} \`${expected[1]}\`, ${[expected[2], expected[0], ...excluded].join(" ")}`;
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${mapping}\n- Group 1: None.\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const result = await run(
+        ["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra],
+        dir,
+      );
+      expect(result.code).toBe(0);
+      expect(result.json.skills).toEqual(expected);
+      const section = read(result.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      expect(section.match(/^- `[^`]+`$/gm)).toEqual(expected.map((p) => `- \`${p}\``));
+      for (const invalid of excluded) expect(section).not.toContain(invalid);
+    }
+  });
+
+  it("keeps skill paths from a titled group line and warns when Skills by Group has no parseable line", async () => {
+    const { dir, plan, logs } = setupWithTests("titled-skill-group");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(skill)), { recursive: true });
+    fs.writeFileSync(path.join(dir, skill), "# Vitest\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2 (Engine): \`${skill}\`\n`,
+    );
+    const titled = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(titled.code).toBe(0);
+    expect(titled.json.skills).toEqual([skill]);
+    expect(titled.err).not.toContain("build-install-skills.md");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      "## Skills by Group\n\n- Engine stuff without a group number\n",
+    );
+    const unparsed = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(unparsed.code).toBe(0);
+    expect(unparsed.json.skills).toEqual([]);
+    expect(unparsed.err).toContain("build-install-skills.md");
+    fs.writeFileSync(path.join(logs, "build-install-skills.md"), "## Newly Installed\n\nNone.\n");
+    const missing = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(missing.err).toContain("build-install-skills.md");
+  });
+
+  it("warns when a group line maps entries that are not valid skill paths", async () => {
+    const { dir, plan, logs } = setupWithTests("invalid-skill-entries");
+    const good = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(good)), { recursive: true });
+    fs.writeFileSync(path.join(dir, good), "# Vitest\n");
+    const cases = [
+      "- Group 2: `vitest`\n- Group 1: None.",
+      "- Group 2: `.agents/skills/vitest/`\n- Group 1: None.",
+      "- Group 2:\n- Group 1: None.",
+      "- Group 2:\n  - `vitest`\n- Group 1: None.",
+      `- **Group 2:** \`${good}\`\n- Group 1: None.`,
+    ];
+    for (const mapping of cases) {
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+      expect(r.code, mapping).toBe(0);
+      expect(r.json.skills, mapping).toEqual([]);
+      expect(r.err, mapping).toContain("build-install-skills.md");
+      expect(r.err, mapping).toMatch(/group 2/i);
+    }
+    // A valid path and an explicit None. stay quiet.
+    for (const mapping of [`- Group 2: \`${good}\``, "- Group 2: None."]) {
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const quiet = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+      expect(quiet.code, mapping).toBe(0);
+      expect(quiet.err, mapping).not.toContain("build-install-skills.md");
+    }
+  });
+
+  it("brief lists the linked skill files each skill path allows", async () => {
+    const { dir, plan, logs } = setupWithTests("linked-skill-files");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    const inside = ".agents/skills/vitest/reference/mocking.md";
+    const outside = "docs/elsewhere-topic.md";
+    for (const rel of [skill, inside, outside]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(dir, skill),
+      "# Vitest\n\n- [Mocking](reference/mocking.md)\n- [Elsewhere](../../../docs/elsewhere-topic.md)\n",
+    );
+    fs.writeFileSync(path.join(dir, inside), "# Mocking\n");
+    fs.writeFileSync(path.join(dir, outside), "# Elsewhere\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: \`${skill}\`\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra], dir);
+      expect(r.code).toBe(0);
+      const section = read(r.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      expect(section).toContain(skill);
+      expect(section).toContain(inside);
+      expect(section).not.toContain("elsewhere-topic.md");
+    }
+  });
+
+  it("drops planning and orchestration skills from Skills by Group", async () => {
+    const { dir, plan, logs } = setupWithTests("orchestration-skills");
+    const good = ".agents/skills/vitest/SKILL.md";
+    const dropped = [
+      ".agents/skills/find-skills/SKILL.md",
+      ".agents/skills/finishing-a-development-branch/SKILL.md",
+    ];
+    for (const rel of [good, ...dropped]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${[good, ...dropped].map((p) => `\`${p}\``).join(", ")}\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra], dir);
+      expect(r.code).toBe(0);
+      expect(r.json.skills).toEqual([good]);
+      const section = read(r.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      for (const rel of dropped) expect(section).not.toContain(rel);
+    }
+  });
+
+  it("writes None. under Skills to read when a group maps to None or is unmapped, and omits the section without build-install-skills.md", async () => {
+    for (const mapping of ["- Group 2: None.", "- Group 1: None."]) {
+      const { dir, plan, logs } = setupWithTests(`empty-skills-${mapping.includes("2")}`);
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const r = await testsOnly(plan, logs, dir);
+      expect(r.code).toBe(0);
+      expect(r.json.skills).toEqual([]);
+      expect(read(r.json.artifact)).toMatch(/### Skills to read\s+None\./);
+      fs.unlinkSync(path.join(logs, "build-install-skills.md"));
+      const absent = await testsOnly(plan, logs, dir);
+      expect(absent.code).toBe(0);
+      expect(absent.json.skills).toEqual([]);
+      expect(read(absent.json.artifact)).not.toContain("### Skills to read");
+    }
+  });
+
   it("brief --next picks the first group with an open task", async () => {
     const { dir, plan, logs } = setup("next");
     const r = await run(["brief", `--plan=${plan}`, "--next", `--dir=${logs}`], dir);
@@ -1879,6 +2106,7 @@ describe("bkit context brief", () => {
       artifact: null,
       bytes: 0,
       group: null,
+      skills: [],
       tasks: [],
       tests: 0,
       workBytes: 0,
@@ -1929,6 +2157,7 @@ describe("bkit context brief", () => {
       "artifact",
       "bytes",
       "group",
+      "skills",
       "tasks",
       "tests",
       "workBytes",
@@ -2357,6 +2586,7 @@ describe("bkit context brief", () => {
       artifact: null,
       bytes: 0,
       group: 2,
+      skills: [],
       tasks: [],
       tests: 0,
       workBytes: 0,

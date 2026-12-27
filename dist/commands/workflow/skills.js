@@ -44,14 +44,185 @@ function parseLock(raw, log) {
     log("skills-lock.json is not valid JSON — pruning by .agents/skills/ folders only");
     return {};
 }
+const PINNED_INSTALL = /^- `\.agents\/skills\/((?!\.{1,2}\/)[A-Za-z0-9._-]+)\/` — `[^`\s]+@[^`]+`/;
+/** The pinned `- `.agents/skills/<name>/` — `owner/repo@skill`` bullets under `## Newly Installed`. */
+export function pinnedInstallBullets(text) {
+    const section = text.split(/^## Newly Installed\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+    return section.split("\n").filter((line) => PINNED_INSTALL.test(line));
+}
+/** `current` with every pinned bullet of `committed` that it lacks, kept under `## Newly Installed`. */
+export function keepPinnedInstalls(current, committed) {
+    const have = new Set(pinnedInstallBullets(current));
+    const missing = pinnedInstallBullets(committed).filter((b) => !have.has(b));
+    if (missing.length === 0 || !/^## Newly Installed\s*$/m.test(current))
+        return current;
+    return current.replace(/^## Newly Installed\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m, (_all, body) => {
+        const kept = body.split("\n").filter((l) => l.trim() !== "" && !/^none\.?$/i.test(l.trim()));
+        return `## Newly Installed\n\n${[...kept, ...missing].join("\n")}\n\n`;
+    });
+}
+/** Skill slugs explicitly recorded by an earlier install step. */
+export function priorBuildInstalls(text) {
+    const names = new Set();
+    for (const line of pinnedInstallBullets(text))
+        names.add(PINNED_INSTALL.exec(line)[1]);
+    return names;
+}
+export function readSkillsInBuild(text) {
+    return new Set([
+        ...text.matchAll(/^SKILL — read: `\.agents\/skills\/((?!\.{1,2}\/)[A-Za-z0-9._-]+)\/(?![^`]*\.{2}(?:\/|`))(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.md`/gm),
+    ].map((m) => m[1]));
+}
+export function evaluateUnlistedSkills(skills, prior, read) {
+    return skills.map((skill) => {
+        const priorBuilds = [...(prior.get(skill) ?? [])].sort();
+        const readLogs = [...(read.get(skill) ?? [])].sort();
+        const reasons = [];
+        if (priorBuilds.length)
+            reasons.push(`installed in earlier build(s) ${priorBuilds.join(", ")}`);
+        if (readLogs.length)
+            reasons.push(`read in this build (${readLogs.join(", ")})`);
+        return {
+            skill,
+            status: "installed",
+            priorBuilds,
+            readLogs,
+            recommendation: reasons.length ? "recommend permanent" : "don't promote",
+            reason: reasons.join(" and ") || "No prior installation or current build read",
+        };
+    });
+}
+function reportRows(file) {
+    if (!fs.existsSync(file))
+        return [];
+    return fs
+        .readFileSync(file, "utf-8")
+        .split("\n")
+        .flatMap((line) => {
+        const m = /^\| *`?([A-Za-z0-9._-]+)`? *\| *(installed|pruned|failed \(still installed\)) *\| *([^|]+?) *\| *([^|]+?) *\|$/.exec(line);
+        return m
+            ? [
+                {
+                    skill: m[1],
+                    status: m[2],
+                    recommendation: m[3].trim(),
+                    reason: m[4].trim(),
+                    priorBuilds: /installed in earlier build\(s\) (.*?)(?: and read|$)/
+                        .exec(m[4].trim())?.[1]
+                        ?.split(", ") ?? [],
+                    readLogs: /read in this build \(([^)]+)\)/.exec(m[4])?.[1]?.split(", ") ?? [],
+                },
+            ]
+            : [];
+    });
+}
+function writeReport(file, rows) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, [
+        "## Pruned Skills",
+        "",
+        "<!-- prettier-ignore -->",
+        "| Skill | Status | Recommendation | Reason |",
+        "| --- | --- | --- | --- |",
+        ...rows.map((r) => `| ${r.skill} | ${r.status} | ${r.recommendation} | ${r.reason} |`),
+        ...(rows.length ? [] : ["", "None."]),
+        "",
+    ].join("\n"));
+}
+const ARTIFACT_FLAG = {
+    name: "artifact",
+    type: "string",
+    help: "recommendation and prune outcome report",
+};
 export const skillsCommand = {
     noun: "skills",
-    summary: "Prune feature-specific skills before ship merges.",
+    summary: "Recommend permanent skills and prune feature-specific skills before ship merges.",
     verbs: {
+        recommend: {
+            summary: "Record promotion recommendations for unlisted skills before pruning.",
+            use: "workflow",
+            flags: [
+                { name: "fid", type: "string", required: true, help: "feature identifier" },
+                { name: "month", type: "string", required: true, help: "plan month" },
+                ARTIFACT_FLAG,
+            ],
+            output: {
+                recommendations: "skill recommendations with priorBuilds, readLogs and reason",
+                skipped: "no-registry when the registry is missing; null otherwise",
+            },
+            run: (ctx) => {
+                const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+                const fid = String(ctx.flags.fid);
+                const month = String(ctx.flags.month);
+                const artifact = typeof ctx.flags.artifact === "string"
+                    ? path.resolve(ctx.cwd, ctx.flags.artifact)
+                    : undefined;
+                if (!/^[A-Za-z0-9_-]+$/.test(fid) || !/^\d{6}$/.test(month)) {
+                    ctx.log("Invalid feature identifier or plan month");
+                    return EXIT.USAGE;
+                }
+                const registryFile = path.join(top, REGISTRY);
+                if (!fs.existsSync(registryFile)) {
+                    ctx.log(`WARNING ${REGISTRY} missing — skill prune skipped, nothing uninstalled`);
+                    if (artifact !== undefined) {
+                        fs.mkdirSync(path.dirname(artifact), { recursive: true });
+                        fs.writeFileSync(artifact, "Skipped: .agents/skills.md missing — skill prune skipped.\n");
+                    }
+                    ctx.emit({ recommendations: [], skipped: "no-registry" });
+                    return EXIT.OK;
+                }
+                const priorBuilds = new Map();
+                const readLogs = new Map();
+                const record = (map, skill, source) => {
+                    const sources = map.get(skill) ?? new Set();
+                    sources.add(source);
+                    map.set(skill, sources);
+                };
+                const plans = path.join(top, "docs/plans");
+                if (fs.existsSync(plans))
+                    for (const m of fs.readdirSync(plans, { withFileTypes: true })) {
+                        if (!m.isDirectory())
+                            continue;
+                        const logs = path.join(plans, m.name, "logs");
+                        if (!fs.existsSync(logs))
+                            continue;
+                        for (const f of fs.readdirSync(logs, { withFileTypes: true })) {
+                            if (!f.isDirectory())
+                                continue;
+                            const dir = path.join(logs, f.name);
+                            if (f.name !== fid) {
+                                const install = path.join(dir, "build-install-skills.md");
+                                if (fs.existsSync(install))
+                                    for (const s of priorBuildInstalls(fs.readFileSync(install, "utf-8"))) {
+                                        record(priorBuilds, s, f.name);
+                                    }
+                            }
+                            else if (m.name === month) {
+                                for (const file of fs.readdirSync(dir))
+                                    if (/^build-plan-.*-log\.md$/.test(file))
+                                        for (const s of readSkillsInBuild(fs.readFileSync(path.join(dir, file), "utf-8"))) {
+                                            record(readLogs, s, file);
+                                        }
+                            }
+                        }
+                    }
+                const registry = fs.readFileSync(registryFile, "utf-8");
+                const rows = new Map((artifact === undefined ? [] : reportRows(artifact)).map((r) => [r.skill, r]));
+                const recommendations = evaluateUnlistedSkills(installedSkills(top, ctx.log).filter((s) => !s.startsWith("bkit-") && !listedIn(registry, s)), priorBuilds, readLogs);
+                for (const r of recommendations) {
+                    const old = rows.get(r.skill);
+                    rows.set(r.skill, old?.status === "pruned" ? old : r);
+                }
+                if (artifact !== undefined)
+                    writeReport(artifact, [...rows.values()]);
+                ctx.emit({ recommendations, skipped: null });
+                return EXIT.OK;
+            },
+        },
         prune: {
             summary: "Uninstall every non-bkit skill .agents/skills.md does not list (ship Step 7).",
             use: "workflow",
-            flags: [],
+            flags: [ARTIFACT_FLAG],
             output: {
                 removed: "skills uninstalled",
                 kept: "skills left installed: listed in .agents/skills.md, or bkit's own",
@@ -96,6 +267,25 @@ export const skillsCommand = {
                     if (COULD_NOT_RUN_EXIT_CODES.has(status))
                         couldNotRun = true;
                     failed.push(skill);
+                }
+                if (typeof ctx.flags.artifact === "string") {
+                    const artifact = path.resolve(ctx.cwd, ctx.flags.artifact);
+                    const rows = new Map(reportRows(artifact).map((r) => [r.skill, r]));
+                    for (const skill of [...removed, ...failed]) {
+                        const row = rows.get(skill) ?? {
+                            skill,
+                            status: "installed",
+                            recommendation: "not evaluated",
+                            reason: "no recommendation was recorded; run skills recommend before prune",
+                            priorBuilds: [],
+                            readLogs: [],
+                        };
+                        rows.set(skill, {
+                            ...row,
+                            status: removed.includes(skill) ? "pruned" : "failed (still installed)",
+                        });
+                    }
+                    writeReport(artifact, [...rows.values()]);
                 }
                 ctx.emit({ removed, kept, failed, skipped: null });
                 if (couldNotRun) {

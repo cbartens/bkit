@@ -23,6 +23,186 @@ const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const PHASES = ["design", "plan", "build", "debug", "ship"] as const;
 const ALL = ["auto", ...PHASES] as const;
 
+it("bkit-build-install-skills maps Skills by Group and build code-writing prompts read Skills to read and log SKILL — read:", () => {
+  const prompt = (name: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/prompts", `${name}.md`), "utf-8");
+  const installer = prompt("bkit-build-install-skills");
+  expect(installer).toContain("## Skills by Group");
+  expect(installer).toMatch(/Newly Installed[\s\S]*\.agents\/skills\/\{skill\}\//);
+  for (const name of [
+    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+  ]) {
+    const text = prompt(name);
+    expect(text).toContain("Skills to read");
+    expect(text).toContain("SKILL — read:");
+    expect(text).not.toMatch(/not yet logged|already logged/);
+    expect(text).toMatch(/each invocation|every invocation/i);
+    expect(text).toMatch(/even when[^\n]*logged/i);
+    expect(text).toMatch(/linked[\s\S]*\.md|\.md[\s\S]*linked/);
+    expect(text).toContain("**External skills:");
+    expect(text).not.toMatch(/^\s*- \*\*Skills:\*\*/m);
+  }
+  const remediation = prompt("bkit-build-plan-gaps-remediate");
+  expect(remediation).toContain("Holistic");
+  expect(remediation).toContain("Skills by Group");
+});
+
+it("build writers re-read briefed skills in each fresh invocation", () => {
+  const writers = [
+    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+  ];
+  const files = [
+    ...writers.map((name) => `.bkit/core/prompts/${name}.md`),
+    ...writers.flatMap((name) => [
+      `.claude/agents/${name}.md`,
+      `.cursor/agents/${name}.md`,
+      `.opencode/agents/${name}.md`,
+      `.codex/agents/${name}.toml`,
+      `.agents/plugins/bkit/agents/${name}.md`,
+    ]),
+  ];
+  const clause = fs
+    .readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8")
+    .split("### build-skill-reads")[1]!
+    .split("\n### ")[0]!;
+  const texts = [
+    ...files.map((file) => [file, fs.readFileSync(path.join(REPO_ROOT, file), "utf-8")] as const),
+    [".bkit/instructions.md build-skill-reads", clause] as const,
+  ];
+  for (const [file, scope] of texts) {
+    // A skill path an earlier invocation logged is read again; no skip-if-logged wording.
+    expect(scope, `${file} skips logged paths`).not.toMatch(/not yet logged|already logged/);
+    expect(scope, `${file} each invocation`).toMatch(/each invocation|every invocation/i);
+    expect(scope, `${file} even when logged`).toMatch(/even when[^\n]*logged/i);
+    expect(scope, `${file} read before edit`).toContain("Skills to read");
+  }
+});
+
+it("bkit-build Gate 6 checks group skill mapping and Step 10 Holistic remediate reads build-install-skills.md", () => {
+  const source = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/workflows/bkit-build.md"),
+    "utf-8",
+  );
+  const gate = source.split(/### .*Gate 6 —/)[1]!.split(/^## /m)[0]!;
+  expect(gate).toMatch(/group/i);
+  expect(gate).toContain("build-install-skills.md");
+  const holistic = source.slice(
+    source.indexOf("@bkit-build-plan-gaps-remediate", source.indexOf("Step 10 —")),
+  );
+  const readLine = holistic
+    .split("\n")
+    .find((line) => /Read:[^\n]*build-plan-verify-holistic/.test(line))!;
+  expect(readLine).toBeDefined();
+  expect(readLine).not.toContain("build-install-skills.md");
+  expect(readLine).not.toContain("build-brief-*.md");
+  expect(readLine).toContain("docs/plans/{YYYYMM}/logs/{FID}/build-brief-{group}-{n}.md");
+});
+
+const holisticReadLine = () => {
+  const source = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/workflows/bkit-build.md"),
+    "utf-8",
+  );
+  const holistic = source.slice(
+    source.indexOf("@bkit-build-plan-gaps-remediate", source.indexOf("Step 10 —")),
+  );
+  return holistic.split("\n").find((line) => /Read:[^\n]*build-plan-verify-holistic/.test(line))!;
+};
+
+it("holistic remediation reads only the newest brief of each gap group", () => {
+  const readLine = holisticReadLine();
+  expect(readLine).toBeDefined();
+  expect(readLine).not.toMatch(/build-brief-\*/);
+  expect(readLine).toMatch(
+    /`docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/build-brief-\{group\}-\{n\}\.md`/,
+  );
+  expect(readLine).toMatch(/highest[^\n]*`?\{n\}`?/i);
+  expect(readLine).toMatch(/(?:each|every) group[^\n]*gap|gap[^\n]*(?:each|every) group/i);
+});
+
+it("build writers open only the linked skill files their brief lists", () => {
+  const clause = fs
+    .readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8")
+    .split("### build-skill-reads")[1]!
+    .split("\n### ")[0]!;
+  const prompts = [
+    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+  ].map(
+    (name) =>
+      [
+        name,
+        fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/prompts", `${name}.md`), "utf-8"),
+      ] as const,
+  );
+  for (const [name, text] of [["build-skill-reads", clause] as const, ...prompts]) {
+    const line = text.split("\n").find((l) => /linked `\.md`/.test(l))!;
+    expect(line, name).toBeDefined();
+    expect(line, name).toMatch(/at most one/);
+    expect(line, name).toMatch(/brief lists/);
+    expect(line, name).not.toMatch(/in that skill folder/);
+  }
+});
+
+it("checks installation and group mapping separately at Gate 6", () => {
+  const source = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/workflows/bkit-build.md"),
+    "utf-8",
+  );
+  const gate = source.split(/### .*Gate 6 —/)[1]!.split(/^## /m)[0]!;
+  const items = gate.split("\n").filter((line) => /^- \[ \]/.test(line));
+  // No single item carries both the installation check and the group mapping check.
+  for (const item of items)
+    expect(item).not.toMatch(
+      /(?:installed|installation)[\s\S]*group|group[\s\S]*(?:installed|installation)/i,
+    );
+  const installation = items.filter((item) => /installed|installation/i.test(item));
+  const mapping = items.filter((item) => /group/i.test(item));
+  expect(installation).toHaveLength(1);
+  expect(mapping).toHaveLength(1);
+  expect(mapping[0]).toContain("build-install-skills.md");
+  expect(items.length).toBeGreaterThanOrEqual(4);
+});
+
+it("bkit-build-install-skills keeps the full third-party skill quality bar", () => {
+  const installer = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-build-install-skills.md"),
+    "utf-8",
+  );
+  const step = installer.split(/^\d+\. /m).find((item) => item.includes("npx skills find"))!;
+  expect(step).toBeDefined();
+  expect(step).toMatch(/only when/i);
+  expect(step).toMatch(/official publisher/i);
+  expect(step).toMatch(/at least 1000 installs/);
+  expect(step).toMatch(/at least 100 stars/);
+  expect(step).toContain("Never accept an unverified personal repo");
+  // The old either-or wording accepted any "verified repo" regardless of installs.
+  expect(step).not.toMatch(/or verified repos with at least/);
+});
+
+it("holistic remediation reads only engine-validated skill paths", () => {
+  const remediation = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-build-plan-gaps-remediate.md"),
+    "utf-8",
+  );
+  const holistic = remediation
+    .split("\n")
+    .filter((line) => /^(?=.*Holistic)(?=.*[Ss]kill)/.test(line));
+  expect(holistic.length).toBeGreaterThan(0);
+  for (const line of holistic) {
+    // No raw mapping read: the paths come from the group brief the engine validated.
+    expect(line).not.toMatch(/build-install-skills\.md/);
+    expect(line).not.toContain("Skills by Group");
+    expect(line).toContain("Skills to read");
+  }
+  expect(remediation).not.toMatch(/use `build-install-skills\.md`/);
+});
+
 const workflow = (name: string) =>
   fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "workflows", `bkit-${name}.md`), "utf-8");
 
@@ -2420,7 +2600,7 @@ describe("summary step", () => {
     const text = workflow(name);
     expect(text).not.toMatch(/@bkit-(plan|design|build|debug|ship)-summary/);
     const runs = commandLines(text, "workflows summary");
-    expect(runs, name).toHaveLength(1);
+    expect(runs, name).toHaveLength({ design: 1, plan: 1, build: 1, debug: 1, ship: 2 }[name]);
     expect(runs[0]).toContain(`--workflow=${name}`);
     const finish = commandLines(text, "steps finish").filter((l) =>
       l.includes(`--step=${name}-summary`),

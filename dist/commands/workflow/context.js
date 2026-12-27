@@ -988,6 +988,81 @@ function nextBriefPath(dir, group, prefix = "build-brief") {
 }
 /** The TEST FIRST tests of `tasks`, in plan order. */
 export const plannedTests = (tasks) => tasks.flatMap((t) => (t.testFirst?.tests ?? []).map((x) => ({ task: t.task, ...x })));
+/** A `## Skills by Group` mapping line: `- Group 2: ...`, `- Group 2 (Engine): ...` or `- TASK GROUP 2: ...`. */
+export const SKILL_GROUP_LINE = /^- (?:TASK )?GROUP (\d+)\b[^:]*:\s*(.*)$/i;
+/** Skills the workflow itself drives: planning, isolation, delegation and skill discovery (`.agents/skills.md` § Activation Rules). */
+const WORKFLOW_SKILLS = new Set([
+    "brainstorming",
+    "writing-plans",
+    "executing-plans",
+    "using-git-worktrees",
+    "finishing-a-development-branch",
+    "dispatching-parallel-agents",
+    "subagent-driven-development",
+    "using-superpowers",
+    "find-skills",
+]);
+/** Whether `rel` is a `.agents/skills/<name>/SKILL.md` path a code-writing agent may be given. */
+export function isGivableSkillPath(rel) {
+    const m = /^\.agents\/skills\/(?!bkit-)(?!\.{1,2}\/)([A-Za-z0-9._-]+)\/SKILL\.md$/.exec(rel);
+    return m !== null && !WORKFLOW_SKILLS.has(m[1]);
+}
+/** Existing non-workflow skill files explicitly mapped to each task group; `warnings` collects mapping entries that yield nothing. */
+export function parseGroupSkills(installLogText, top, warnings = []) {
+    const groups = new Map();
+    const section = installLogText.split(/^## Skills by Group\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+    for (const line of section.split("\n")) {
+        const group = SKILL_GROUP_LINE.exec(line);
+        if (!group) {
+            const named = /^- .*\bgroup\s*(\d+)/i.exec(line);
+            if (named)
+                warnings.push(`group ${named[1]}: line is not in the "- Group N: ..." shape`);
+            continue;
+        }
+        const skills = groups.get(Number(group[1])) ?? [];
+        const before = skills.length;
+        const remainder = group[2].trim();
+        for (const rel of remainder.split(/[\s,`]+/)) {
+            if (!isGivableSkillPath(rel))
+                continue;
+            const file = path.join(top, rel);
+            if (fs.existsSync(file) && fs.statSync(file).isFile() && !skills.includes(rel))
+                skills.push(rel);
+        }
+        if (skills.length === before && !/^none\.?$/i.test(remainder))
+            warnings.push(`group ${group[1]}: no valid SKILL.md path in "${remainder}"`);
+        groups.set(Number(group[1]), skills);
+    }
+    return groups;
+}
+/** The linked `.md` files of `skill`'s SKILL.md whose real path stays inside that skill's folder. */
+export function linkedSkillFiles(skill, top) {
+    const folder = path.dirname(skill);
+    const file = path.join(top, skill);
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile())
+        return [];
+    const root = fs.realpathSync(path.join(top, folder));
+    const text = fs.readFileSync(file, "utf-8");
+    const found = [];
+    for (const m of text.matchAll(/\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)/g)) {
+        const target = m[1];
+        if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("/"))
+            continue;
+        let real;
+        try {
+            real = fs.realpathSync(path.join(top, folder, target));
+        }
+        catch {
+            continue;
+        }
+        if (!real.startsWith(root + path.sep) || !fs.statSync(real).isFile())
+            continue;
+        const rel = path.posix.join(folder, path.relative(root, real).split(path.sep).join("/"));
+        if (rel !== skill && !found.includes(rel))
+            found.push(rel);
+    }
+    return found;
+}
 /**
  * The planned tests of `open` that already exist in the tree under `top`: the tests step
  * updates each one in place (adding expectations, never removing or loosening one) rather
@@ -1062,6 +1137,13 @@ export function briefText(o) {
             out.push(`  - TASK ${t.task}: ${t.title} — ${taskState(t)}`);
     }
     out.push("");
+    if (o.skillsRecorded)
+        out.push("### Skills to read", "", ...(o.skills?.length
+            ? o.skills.flatMap((s) => [
+                `- \`${s}\``,
+                ...(o.skillLinks?.[s] ?? []).map((l) => `  - \`${l}\``),
+            ])
+            : ["None."]), "");
     const open = o.group.tasks.filter((t) => !o.isDone(t) && !isSkipped(t));
     const work = ["## The work", ""];
     for (const t of open)
@@ -1410,6 +1492,7 @@ export const contextCommand = {
             ],
             output: {
                 artifact: "the brief's path (null when --next finds no open group)",
+                skills: "existing SKILL.md paths mapped to this group by build-install-skills.md",
                 bytes: "the brief's size in bytes",
                 group: "the group briefed (null when --next finds no open group)",
                 tasks: "the open task numbers the brief carries",
@@ -1434,6 +1517,15 @@ export const contextCommand = {
                     throw new CommandError(EXIT_ARTIFACT, `${String(ctx.flags.plan)}:${e.line}: ${e.message} — run \`bkit tests plan-check\``);
                 }
                 const dir = path.resolve(ctx.cwd, String(ctx.flags.dir));
+                const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+                const installFile = path.join(dir, "build-install-skills.md");
+                const skillsRecorded = fs.existsSync(installFile);
+                const mappingWarnings = [];
+                const groupSkills = parseGroupSkills(skillsRecorded ? fs.readFileSync(installFile, "utf-8") : "", top, mappingWarnings);
+                for (const w of mappingWarnings)
+                    ctx.log(`WARNING ${installFile}: ${w}`);
+                if (skillsRecorded && groupSkills.size === 0)
+                    ctx.log(`WARNING ${installFile}: no parseable "- Group N: ..." line under ## Skills by Group — briefs give no skills to read`);
                 const done = loggedDone(dir);
                 const isDone = (t) => t.done || done.has(t.task);
                 const group = groupFlag === undefined
@@ -1446,6 +1538,7 @@ export const contextCommand = {
                         artifact: null,
                         bytes: 0,
                         group: null,
+                        skills: [],
                         tasks: [],
                         tests: 0,
                         workBytes: 0,
@@ -1472,6 +1565,7 @@ export const contextCommand = {
                         artifact: null,
                         bytes: 0,
                         group: group.group,
+                        skills: groupSkills.get(group.group) ?? [],
                         tasks: open.map((t) => t.task),
                         tests,
                         workBytes: 0,
@@ -1483,7 +1577,6 @@ export const contextCommand = {
                 const noteFile = noteFlag === undefined ? undefined : path.resolve(ctx.cwd, noteFlag);
                 if (noteFile !== undefined && !fs.existsSync(noteFile))
                     throw new CommandError(EXIT_ARTIFACT, `${noteFlag} does not exist`);
-                const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
                 const runStart = statusArg === undefined
                     ? undefined
                     : activeRunStart(path.resolve(ctx.cwd, statusArg), "build")?.parentSha;
@@ -1497,6 +1590,9 @@ export const contextCommand = {
                     groups: blocks.groups,
                     isDone,
                     testsOnly,
+                    skills: groupSkills.get(group.group) ?? [],
+                    skillLinks: Object.fromEntries((groupSkills.get(group.group) ?? []).map((k) => [k, linkedSkillFiles(k, top)])),
+                    skillsRecorded,
                     skipped,
                     existing: split?.existing,
                     takenOver: split?.takenOver,
@@ -1513,6 +1609,7 @@ export const contextCommand = {
                     artifact,
                     bytes: Buffer.byteLength(text),
                     group: group.group,
+                    skills: groupSkills.get(group.group) ?? [],
                     tasks: open.map((t) => t.task),
                     tests,
                     workBytes,

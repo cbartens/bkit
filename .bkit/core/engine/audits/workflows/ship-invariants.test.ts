@@ -21,6 +21,67 @@ function readShip(): string {
   return fs.readFileSync(SHIP_MD, "utf-8");
 }
 
+it("Step 7 runs skills recommend before skills prune --artifact, records ship-prune-skills.md and refreshes ship-summary.md", () => {
+  const source = readShip();
+  const step = source.split(/## .*Step 7 —/)[1]!.split(/^## /m)[0]!;
+  const recommend = step.indexOf("skills recommend");
+  const prune = step.indexOf("skills prune");
+  const finish = step.indexOf("steps finish");
+  const summary = step.indexOf("workflows summary --workflow=ship");
+  expect(recommend).toBeGreaterThanOrEqual(0);
+  expect(prune).toBeGreaterThan(recommend);
+  expect(finish).toBeGreaterThan(prune);
+  expect(summary).toBeGreaterThan(finish);
+  expect(step.slice(recommend, prune)).toContain('--fid="{FID}"');
+  expect(step.slice(recommend, prune)).toContain('--month="{YYYYMM}"');
+  expect(step.slice(prune, finish)).toContain(
+    '--artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"',
+  );
+  expect(step).toMatch(
+    /if \[ -s [^\n]*ship-prune-skills\.md|\*\*If\*\*[^\n]*(?:non-empty|nonempty)/,
+  );
+  expect(step).toContain("--step=ship-prune-skills");
+  expect(step.slice(recommend, prune)).toMatch(/warn|warning/i);
+  expect(step.slice(summary)).toMatch(/warn|warning/i);
+  expect(step).toContain(
+    "**If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.",
+  );
+  const keys = writtenStepKeys(fences(source).flatMap((fence) => fence.split("\n")));
+  expect([...new Set(keys)].sort()).toEqual([...CANONICAL_SHIP_STEP_KEYS].sort());
+});
+
+it("reports current recommendations and reasons only on successful evaluation", () => {
+  const step = readShip()
+    .split(/## .*Step 7 —/)[1]!
+    .split(/^## /m)[0]!;
+  const recommend = step.slice(0, step.indexOf("skills prune"));
+  const command = fences(recommend).join("\n");
+  expect(command).toContain("skills recommend");
+  const narration = recommend
+    .split(/\n\s*\n/)
+    .filter((paragraph) => /\breasons?\b/i.test(paragraph));
+  expect(narration.length).toBeGreaterThan(0);
+  for (const paragraph of narration) {
+    expect(paragraph).toMatch(/\*\*If\*\*[^\n]*(?:exit[ =`]*0\b|success|succeed)/i);
+    expect(paragraph).toMatch(/skipped[^\n]*\bnull\b/i);
+    expect(paragraph).toMatch(/recommendations?/i);
+    expect(paragraph).toMatch(/\bskill\b/i);
+    expect(paragraph).toMatch(/\breason\b/i);
+  }
+  expect(recommend).toMatch(
+    /skipped[^\n]*(?:non-null|not null|no-registry)[^\n]*(?:warn|warning)[^\n]*continue/i,
+  );
+  expect(recommend).toMatch(
+    /skills recommend[^\n]*\|\|[^\n]*(?:warn|WARNING)|(?:non-zero|nonzero|fail(?:s|ure)?)[^\n]*(?:warn|warning)[^\n]*continue/i,
+  );
+  expect(recommend.replace(/```bash[\s\S]*?```/g, "")).not.toMatch(
+    /^\s*(?:Narrate|Report|Show)\b[^\n]*recommendations?[^\n]*reasons?/im,
+  );
+  const finish = step.slice(step.indexOf("steps finish"));
+  expect(finish).toMatch(/steps finish[^\n]*\|\| exit 1/);
+  expect(finish).toMatch(/workflows summary[^\n]*\|\|[^\n]*(?:warn|WARNING)/i);
+});
+
 describe("deferred sweep — disabled-test evidence", () => {
   const sweep = fs.readFileSync(
     path.join(REPO_ROOT, ".bkit/core/prompts/bkit-ship-deferred-sweep.md"),
