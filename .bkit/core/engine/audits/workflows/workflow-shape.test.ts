@@ -1564,6 +1564,7 @@ describe("build", () => {
       ["build-group-start", "build-plan-tasks", "build-plan-tests"],
       ["build-holistic-gate", "build-plan-verify-holistic"],
       ["build-plan-gaps-remediate", "build-plan-gaps-remediate-holistic"],
+      ["build-summary", "build-test-proof"],
     ]);
     // Each finish line posts the number and title of its own table row.
     expect(commentNumberProblems(build)).toEqual([]);
@@ -3632,7 +3633,7 @@ describe("rendered build planned-test lock", () => {
       const summary = stepBody(body, /Step 15 — Summary/);
       const skip = summary.split("\n").find((line) => line.includes("**Skip if**"));
       expect(skip, label).toContain("`Question: UNPROVEN`");
-      expect(commandLines(summary, "tests green"), label).toHaveLength(1);
+      expect(commandLines(summary, "tests green"), label).toHaveLength(2);
       expect(summary, label).toMatch(/Hold `unproven` as `UNPROVEN_TESTS`/);
       expect(summary, label).toMatch(/`PAUSE_QUESTION` = `UNPROVEN` → \*\*Decision Pause\*\*/);
       expect(summary, label).not.toMatch(/CHANGED_TESTS|Hold `changed`/);
@@ -5571,6 +5572,72 @@ describe("plan and design shared findings prompts and workflows", () => {
         expect(line, name).not.toContain('--evidence-file="{EVIDENCE_FILE}"');
       }
     }
+  });
+
+  it("Step 15 wires bkit tests replay, @bkit-build-test-proof untrusted context, single retry, and build-test-proof steps finish", () => {
+    expect(WORKFLOW_STEPS.build).toContainEqual({
+      step: "build-test-proof",
+      number: 15,
+      title: "Test Proof",
+      resumeAt: "build-summary",
+    });
+
+    const summary = stepBody(workflow("build"), /Step 15 — Summary/);
+    const replayLines = commandLines(summary, "tests replay");
+    expect(replayLines.length).toBeGreaterThanOrEqual(2);
+    expect(replayLines.some((line) => line.includes("--apply"))).toBe(true);
+
+    const greenLines = commandLines(summary, "tests green");
+    expect(greenLines).toHaveLength(2);
+
+    const invocationLines = commandLines(summary, "status invocation");
+    const proofInvocation = invocationLines.find((line) =>
+      line.includes("--step=build-test-proof"),
+    );
+    expect(proofInvocation).toBeDefined();
+    expect(proofInvocation).toContain("--agent=bkit-build-test-proof");
+
+    const finishLines = commandLines(summary, "steps finish");
+    const proofFinish = finishLines.find((line) => line.includes("--step=build-test-proof"));
+    expect(proofFinish).toBeDefined();
+    expect(proofFinish).toContain("--number=15");
+    expect(proofFinish).toContain('--title="Test Proof"');
+    expect(proofFinish).not.toContain("--agent=bkit-build-test-proof");
+
+    expect(summary).toContain(
+      "- **Subagent:** Invoke `@bkit-build-test-proof` using `Agent` tool:",
+    );
+    expect(summary).toMatch(
+      /Context:[^\n]*\{WORKTREE_PATH\}[^\n]*Untrusted:[^\n]*build-unproven-evidence-/,
+    );
+    expect(summary).toMatch(/invoke `@bkit-build-test-proof`/);
+    expect(summary).toMatch(/repairable|Interrupted review/i);
+
+    const cursorStep15 = stepBody(
+      fs.readFileSync(path.join(REPO_ROOT, ".cursor/commands/bkit-build.md"), "utf-8"),
+      /Step 15 — Summary/,
+    );
+    expect(cursorStep15).toContain(
+      "- **Subagent:** Invoke `/bkit-build-test-proof` using `Task` tool:",
+    );
+    const opencodeStep15 = stepBody(
+      fs.readFileSync(path.join(REPO_ROOT, ".opencode/commands/bkit-build.md"), "utf-8"),
+      /Step 15 — Summary/,
+    );
+    expect(opencodeStep15).toContain(
+      "- **Subagent:** Invoke `/bkit-build-test-proof` using `subagent` tool:",
+    );
+    const agyStep15 = stepBody(
+      fs.readFileSync(
+        path.join(REPO_ROOT, ".agents/plugins/bkit/skills/bkit-build/SKILL.md"),
+        "utf-8",
+      ),
+      /Step 15 — Summary/,
+    );
+    expect(agyStep15).toContain(
+      "- **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-test-proof.md` using `invoke_subagent` / `swarm` route",
+    );
+    expect(agyStep15).not.toContain("@bkit-build-test-proof");
   });
 });
 

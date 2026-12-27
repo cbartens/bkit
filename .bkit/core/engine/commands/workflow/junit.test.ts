@@ -1039,4 +1039,75 @@ describe("runTestFile", () => {
     });
     expect(fs.readFileSync(log, "utf-8")).toContain("waited 0 s");
   });
+
+  it("terminates timed-out runTestFile process group and maps timeout and load-high waitMs cleanly", () => {
+    const dir = tmp();
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    const childPidFile = path.join(dir, "child.pid");
+    const runner = path.join(bin, "pnpm");
+    fs.writeFileSync(
+      runner,
+      [
+        "#!/bin/sh",
+        `node -e 'setTimeout(() => {}, 3000)' &`,
+        `echo $! > "${childPidFile}"`,
+        "wait",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore: 0 } } }),
+    );
+    const log = path.join(dir, "logs", "timeout.log");
+    const base: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${String(process.env.PATH)}`,
+      BKIT_RUNTIME: "LOCAL",
+    };
+    delete base.CI;
+    delete base[BKIT_LOAD_CHECKED];
+
+    const timed = runTestFile(dir, "tests/slow.test.ts", log, {
+      base,
+      budgetS: 0,
+      timeoutMs: 300,
+    });
+    expect(timed.timedOut).toBe(true);
+    expect(timed.exitCode).toBe(124);
+    const childPid = Number(fs.readFileSync(childPidFile, "utf-8").trim());
+    expect(Number.isFinite(childPid)).toBe(true);
+    expect(() => process.kill(childPid, 0)).toThrow();
+
+    // High-load wait populates waitMs on lockStatus and lockWaitMs on the return value.
+    const loadDir = tmp();
+    fs.writeFileSync(
+      path.join(loadDir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { testing: { maxLoadPerCore: 0.000001 } } }),
+    );
+    const loadLog = path.join(loadDir, "logs", "load.log");
+    const loadBase: NodeJS.ProcessEnv = {
+      ...process.env,
+      BKIT_RUNTIME: "LOCAL",
+      BKIT_LOCK_WAIT_S: "1",
+    };
+    delete loadBase.CI;
+    delete loadBase[BKIT_LOAD_CHECKED];
+    delete loadBase.LOCAL_STACK_LOCK_WAIT_S;
+
+    const loaded = runTestFile(loadDir, "tests/a.test.ts", loadLog, {
+      base: loadBase,
+      budgetS: 1,
+    });
+    expect(loaded.exitCode).toBe(75);
+    expect(loaded.waitedS).toBeGreaterThanOrEqual(1);
+    const expectedWaitMs = Math.round(loaded.waitedS * 1000);
+    expect(loaded.lockStatus).toMatchObject({
+      lock: "tests",
+      outcome: "load-high",
+      waitMs: expectedWaitMs,
+    });
+    expect(loaded.lockWaitMs).toBe(expectedWaitMs);
+  });
 });

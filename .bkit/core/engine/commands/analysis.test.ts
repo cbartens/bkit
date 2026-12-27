@@ -2098,4 +2098,111 @@ describe("computeUnstickStats", () => {
       ],
     });
   });
+
+  it("aggregates and surfaces outcome.build.testProof counters in bkit stats output", () => {
+    const statsPath = path.join(tmpDir, "test-proof-stats.jsonl");
+    const run1 = {
+      ...outcomeRow(1_700_000_080_000, 120, 3),
+      build: {
+        testProof: {
+          unprovenInput: 2,
+          replayAttempted: 2,
+          replayRed: 1,
+          replayRejectedFloor: 1,
+          replaySkippedByReason: {},
+          verdictReplayProven: 1,
+          verdictHistoryEquivalent: 1,
+          verdictOwnerRequired: 0,
+          reviewerErrors: 0,
+          hashDriftRefusals: 0,
+          managerVerifiedClosures: 0,
+          ownerWaivers: 0,
+        },
+      },
+    };
+    const run2 = {
+      ...outcomeRow(1_700_000_090_000, 80, 2),
+      build: {
+        testProof: {
+          unprovenInput: 1,
+          replayAttempted: 0,
+          replayRed: 0,
+          replayRejectedFloor: 0,
+          replaySkippedByReason: { "shared-stack": 1 },
+          verdictReplayProven: 0,
+          verdictHistoryEquivalent: 0,
+          verdictOwnerRequired: 1,
+          reviewerErrors: 0,
+          hashDriftRefusals: 0,
+          managerVerifiedClosures: 0,
+          ownerWaivers: 1,
+        },
+      },
+    };
+    fs.writeFileSync(
+      statsPath,
+      [run1, run2].map((r) => JSON.stringify(r)).join("\n") + "\n",
+      "utf-8",
+    );
+
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow).toMatchObject({
+      testProof: {
+        runs: 2,
+        unprovenInput: 3,
+        replayAttempted: 2,
+        replayRed: 1,
+        replayRejectedFloor: 1,
+        replaySkippedByReason: { "shared-stack": 1 },
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 1,
+        verdictOwnerRequired: 1,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 1,
+      },
+    });
+    expect(report.reportLines.join("\n")).toMatch(/test[- ]?proof/i);
+  });
+
+  it("prints all 12 outcome.build.testProof counters in runFigureLines", () => {
+    const statsPath = path.join(tmpDir, "test-proof-all-12.jsonl");
+    const run = {
+      ...outcomeRow(1_700_000_100_000, 90, 2),
+      build: {
+        testProof: {
+          unprovenInput: 5,
+          replayAttempted: 4,
+          replayRed: 3,
+          replayRejectedFloor: 1,
+          replaySkippedByReason: { "no-script": 1 },
+          verdictReplayProven: 2,
+          verdictHistoryEquivalent: 1,
+          verdictOwnerRequired: 1,
+          reviewerErrors: 2,
+          hashDriftRefusals: 3,
+          managerVerifiedClosures: 1,
+          ownerWaivers: 1,
+        },
+      },
+    };
+    fs.writeFileSync(statsPath, JSON.stringify(run) + "\n", "utf-8");
+
+    const report = runAnalysis([statsPath]);
+    const line = report.reportLines.find((l) => l.includes("Test proof:"));
+    expect(line).toBeDefined();
+    expect(line).toContain("unproven=5");
+    expect(line).toContain("attempted=4");
+    expect(line).toContain("red=3");
+    expect(line).toContain("rejectedFloor=1");
+    expect(line).toContain("replayProven=2");
+    expect(line).toContain("historyEquivalent=1");
+    expect(line).toContain("ownerRequired=1");
+    expect(line).toContain("reviewerErrors=2");
+    expect(line).toContain("hashDriftRefusals=3");
+    expect(line).toContain("managerVerifiedClosures=1");
+    expect(line).toContain("ownerWaivers=1");
+    expect(line).toContain("skipped(no-script=1)");
+  });
 });

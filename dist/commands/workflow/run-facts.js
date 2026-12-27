@@ -15,7 +15,7 @@ import { chatFingerprint, listChatsSync, PLATFORMS, readChatSync, unreadFiles, u
 import { git, readAncestry } from "../lib.js";
 import { appendLedgerRows } from "./ledgers.js";
 import { compactionStateFor } from "./compaction-advice.js";
-import { resolveAcceptedFindings } from "./open-decision.js";
+import { decisionHeader, resolveAcceptedFindings } from "./open-decision.js";
 import { readStatusEvents } from "./status.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
 import { activeRunRows, deriveFindingStatuses, reviewVerdict, snapshotFindings, } from "./review-findings.js";
@@ -92,7 +92,7 @@ export function testsLockBlock(rows) {
             : 0;
         waitMs += lockWaitMs;
         const outcome = typeof r.outcome === "string" ? r.outcome : null;
-        if (outcome === "gave-up" || outcome === "lock-wait") {
+        if (outcome === "gave-up" || outcome === "lock-wait" || outcome === "load-high") {
             giveUps++;
             continue;
         }
@@ -483,6 +483,135 @@ export function buildBlock(rows, plans, deferrals, decisionDir, cwd, planReviewe
             }
         }
     }
+    const activeBuildRows = activeRunRows(rows, "build");
+    const receiptRows = activeBuildRows.filter((r) => r.type === "test-replay-receipt");
+    const proofRows = activeBuildRows.filter((r) => r.type === "test-proof");
+    const applyRows = activeBuildRows.filter((r) => r.type === "test-proof-apply");
+    let testProof;
+    if (receiptRows.length > 0 || proofRows.length > 0 || applyRows.length > 0) {
+        const latestReceipts = new Map();
+        for (const r of receiptRows) {
+            const k = `${String(r.task ?? "")}\0${String(r.test ?? "")}\0${String(r.testName ?? "")}`;
+            latestReceipts.set(k, r);
+        }
+        const latestProofs = new Map();
+        for (const r of proofRows) {
+            const hasTestKey = r.task !== undefined || typeof r.test === "string" || typeof r.testName === "string";
+            const k = hasTestKey
+                ? `${String(r.task ?? "")}\0${String(r.test ?? "")}\0${String(r.testName ?? "")}`
+                : typeof r.proofId === "string"
+                    ? r.proofId
+                    : "";
+            latestProofs.set(k, r);
+        }
+        const replaySkippedByReason = {};
+        let replayAttempted = 0;
+        let replayRed = 0;
+        let replayRejectedFloor = 0;
+        for (const r of latestReceipts.values()) {
+            const replay = r.replay && typeof r.replay === "object"
+                ? r.replay
+                : undefined;
+            const status = typeof replay?.status === "string" ? replay.status : undefined;
+            if (status === "red") {
+                replayAttempted++;
+                replayRed++;
+            }
+            else if (status === "rejected-floor") {
+                replayAttempted++;
+                replayRejectedFloor++;
+            }
+            else if (status === "skipped" && typeof replay?.skipReason === "string") {
+                replaySkippedByReason[replay.skipReason] =
+                    (replaySkippedByReason[replay.skipReason] ?? 0) + 1;
+            }
+        }
+        let verdictReplayProven = 0;
+        let verdictHistoryEquivalent = 0;
+        let verdictOwnerRequired = 0;
+        for (const r of latestProofs.values()) {
+            const outcome = typeof r.outcome === "string" ? r.outcome : undefined;
+            const reviewer = r.reviewer && typeof r.reviewer === "object"
+                ? r.reviewer
+                : undefined;
+            const verdict = typeof reviewer?.verdict === "string" ? reviewer.verdict : undefined;
+            if (outcome === "red-replayed" || verdict === "REPLAY_PROVEN")
+                verdictReplayProven++;
+            else if (outcome === "history-equivalent" || verdict === "HISTORY_EQUIVALENT")
+                verdictHistoryEquivalent++;
+            else if (verdict === "OWNER_REQUIRED")
+                verdictOwnerRequired++;
+        }
+        let reviewerErrors = 0;
+        let hashDriftRefusals = 0;
+        let applyOwnerRequired = 0;
+        for (const r of applyRows) {
+            if (typeof r.reviewerErrors === "number")
+                reviewerErrors += r.reviewerErrors;
+            if (typeof r.hashDriftRefusals === "number")
+                hashDriftRefusals += r.hashDriftRefusals;
+            if (r.malformed !== true && typeof r.ownerRequired === "number") {
+                applyOwnerRequired = r.ownerRequired;
+            }
+        }
+        verdictOwnerRequired += applyOwnerRequired;
+        const unprovenFileCache = new Map();
+        const isUnprovenFile = (file) => {
+            if (decisionDir === undefined || typeof file !== "string" || !file.trim())
+                return false;
+            const base = path.basename(file);
+            const cached = unprovenFileCache.get(base);
+            if (cached !== undefined)
+                return cached;
+            const full = path.join(decisionDir, base);
+            let matched = false;
+            if (fs.existsSync(full)) {
+                const header = decisionHeader(fs.readFileSync(full, "utf-8"));
+                matched = (header.Question ?? "").trim() === "UNPROVEN";
+            }
+            unprovenFileCache.set(base, matched);
+            return matched;
+        };
+        const foldedDecisionAnswers = new Map();
+        let unkeyedIdx = 0;
+        for (const r of activeBuildRows) {
+            if (r.type !== "decision-answer")
+                continue;
+            if (typeof r.file === "string" && (typeof r.q === "number" || typeof r.q === "string")) {
+                foldedDecisionAnswers.set(`${path.basename(r.file)}\0${String(r.q)}`, r);
+            }
+            else {
+                foldedDecisionAnswers.set(`__idx\0${unkeyedIdx++}`, r);
+            }
+        }
+        let managerVerifiedClosures = 0;
+        let ownerWaivers = 0;
+        for (const r of foldedDecisionAnswers.values()) {
+            const answer = typeof r.answer === "string" ? r.answer : "";
+            if (r.question === "UNPROVEN" ||
+                r.point === "workflow:build.test-proof-equivalent" ||
+                isUnprovenFile(r.file)) {
+                if (r.by === "manager" && r.verified === true)
+                    managerVerifiedClosures++;
+                else if (r.by === "owner" && answer.startsWith("Accept"))
+                    ownerWaivers++;
+            }
+        }
+        testProof = {
+            unprovenInput: latestReceipts.size,
+            replayAttempted,
+            replayRed,
+            replayRejectedFloor,
+            replaySkippedByReason,
+            verdictReplayProven,
+            verdictHistoryEquivalent,
+            verdictOwnerRequired,
+            reviewerErrors,
+            hashDriftRefusals,
+            managerVerifiedClosures,
+            ownerWaivers,
+        };
+    }
     return {
         verify,
         gapsRemediate,
@@ -505,6 +634,7 @@ export function buildBlock(rows, plans, deferrals, decisionDir, cwd, planReviewe
             : null,
         redTests: steps.filter((r) => r.step === "build-tests-red").length,
         ...(planReviewed === undefined ? {} : { planReviewed }),
+        ...(testProof === undefined ? {} : { testProof }),
     };
 }
 /**

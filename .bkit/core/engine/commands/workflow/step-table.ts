@@ -133,6 +133,7 @@ export const WORKFLOW_STEPS: Readonly<Record<ResumableWorkflow, readonly Workflo
       title: "Failure Remediate",
       resumeAt: "build-run-tests",
     },
+    { step: "build-test-proof", number: 15, title: "Test Proof", resumeAt: "build-summary" },
     { step: "build-summary", number: 15, title: "Summary" },
     { step: "build-create-pr", number: 16, title: "Close Workflow & Create PR" },
     { step: "build-close-workflow", number: 16, title: "Close Workflow & Create PR" },

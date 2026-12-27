@@ -78,4 +78,21 @@ describe("§ Models table parity with prompt frontmatter", () => {
     const rows = [...parseModelLookupForColumn(PROMPTS_MD, "Anthropic").keys()].sort();
     expect(rows).toEqual(files);
   });
+
+  it("registers bkit-build-test-proof in § Models with xhigh effort and 100 maxTurns", () => {
+    const promptPath = path.join(PROMPTS_DIR, "bkit-build-test-proof.md");
+    expect(fs.existsSync(promptPath)).toBe(true);
+    expect(frontmatterField("model").get("bkit-build-test-proof")).toBe("claude-opus-5-6");
+    expect(frontmatterField("effort").get("bkit-build-test-proof")).toBe("xhigh");
+    expect(frontmatterField("maxTurns").get("bkit-build-test-proof")).toBe("100");
+    expect(parseModelLookupForColumn(PROMPTS_MD, "Anthropic").get("bkit-build-test-proof")).toBe(
+      "claude-opus-5-6",
+    );
+    expect(parseModelLookupForColumn(PROMPTS_MD, "Effort").get("bkit-build-test-proof")).toBe(
+      "xhigh",
+    );
+    expect(parseModelLookupForColumn(PROMPTS_MD, "Max Turns").get("bkit-build-test-proof")).toBe(
+      "100",
+    );
+  });
 });

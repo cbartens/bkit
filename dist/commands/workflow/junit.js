@@ -122,14 +122,112 @@ export function logEnv(base, env) {
     return merged;
 }
 /**
+ * Inline Node watchdog that runs a command in its own process group (`detached: true` on POSIX)
+ * and terminates the entire group (`SIGTERM` then `SIGKILL`) when `timeoutMs` elapses, writing
+ * `timeoutMarker` (when non-empty) and exiting 124.
+ */
+const PROCESS_GROUP_WATCHDOG = [
+    'const { spawn } = require("node:child_process");',
+    'const fs = require("node:fs");',
+    'const os = require("node:os");',
+    "const ms = Number(process.argv[1]);",
+    "const marker = process.argv[2];",
+    "const [cmd, ...args] = JSON.parse(process.argv[3]);",
+    'const detached = process.platform !== "win32";',
+    'const child = spawn(cmd, args, { detached, stdio: ["ignore", 1, 2] });',
+    "let timedOut = false;",
+    "let timer = null;",
+    "let exiting = false;",
+    "const killGroup = (sig) => {",
+    "  if (child.pid === undefined) return;",
+    "  try {",
+    "    if (detached) process.kill(-child.pid, sig);",
+    "    else child.kill(sig);",
+    "  } catch {}",
+    "};",
+    "const groupAlive = () => {",
+    "  if (!detached || child.pid === undefined) return false;",
+    "  try {",
+    "    process.kill(-child.pid, 0);",
+    "    return true;",
+    "  } catch {",
+    "    return false;",
+    "  }",
+    "};",
+    "const finishTimeout = () => {",
+    "  if (exiting) return;",
+    "  exiting = true;",
+    '  killGroup("SIGKILL");',
+    "  const deadline = Date.now() + 1000;",
+    "  const wait = () => {",
+    "    if (!groupAlive() || Date.now() >= deadline) process.exit(124);",
+    '    killGroup("SIGKILL");',
+    "    setTimeout(wait, 10);",
+    "  };",
+    "  wait();",
+    "};",
+    "if (Number.isFinite(ms) && ms > 0) {",
+    "  timer = setTimeout(() => {",
+    "    timedOut = true;",
+    '    if (marker) { try { fs.writeFileSync(marker, "1"); } catch {} }',
+    '    killGroup("SIGTERM");',
+    "    setTimeout(finishTimeout, 100).unref();",
+    "  }, ms);",
+    "}",
+    'child.on("error", (err) => {',
+    "  if (timer) clearTimeout(timer);",
+    "  fs.writeSync(2, `${cmd}: not found on PATH (${err.message})\\n`);",
+    "  process.exit(127);",
+    "});",
+    'child.on("exit", (code, signal) => {',
+    "  if (timer) clearTimeout(timer);",
+    "  if (timedOut) {",
+    "    finishTimeout();",
+    "    return;",
+    "  }",
+    "  if (code !== null) process.exit(code);",
+    "  process.exit(128 + ((signal ? os.constants.signals[signal] : undefined) ?? 1));",
+    "});",
+].join("\n");
+/**
  * Run argv with stdout and stderr interleaved into `log` (like `> log 2>&1`): a file path, or
  * an open file descriptor such as 2 to pass the output straight on. `base` is the environment
- * `env` is added to. Exit 127 when the binary is missing; 128 + n when killed by signal n.
+ * `env` is added to. Exit 127 when the binary is missing; 128 + n when killed by signal n;
+ * 124 when `opts.timeoutMs` elapses (after terminating the child's process group).
  */
-export function runToLog(argv, cwd, log, env, base = process.env) {
+export function runToLog(argv, cwd, log, env, base = process.env, opts = {}) {
     if (typeof log === "string")
         fs.mkdirSync(path.dirname(log), { recursive: true });
     const fd = typeof log === "string" ? fs.openSync(log, "w") : log;
+    const timeoutMs = opts.timeoutMs;
+    if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        const markerDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-timeout-"));
+        const marker = path.join(markerDir, "timed-out");
+        const res = spawnSync(process.execPath, ["-e", PROCESS_GROUP_WATCHDOG, String(timeoutMs), marker, JSON.stringify(argv)], {
+            cwd,
+            stdio: ["ignore", fd, fd],
+            env: logEnv(base, env),
+        });
+        if (typeof log === "string")
+            fs.closeSync(fd);
+        const didTimeout = fs.existsSync(marker);
+        fs.rmSync(markerDir, { recursive: true, force: true });
+        if (didTimeout) {
+            opts.onTimeout?.();
+            return 124;
+        }
+        if (res.error) {
+            const line = `${argv[0]}: not found on PATH (${res.error.message})\n`;
+            if (typeof log === "string")
+                fs.appendFileSync(log, line);
+            else
+                fs.writeSync(log, line);
+            return 127;
+        }
+        if (res.status !== null)
+            return res.status;
+        return 128 + ((res.signal ? os.constants.signals[res.signal] : undefined) ?? 1);
+    }
     const protectedArgv = testCommand(argv);
     const res = spawnSync(protectedArgv[0], protectedArgv.slice(1), {
         cwd,
@@ -553,6 +651,7 @@ export function runTestFile(top, test, log, opts = {}) {
         note: opts.note,
     });
     let exitCode;
+    let timedOut = false;
     if (!room.ok) {
         const line = `${room.message} — not started\n`;
         fs.mkdirSync(path.dirname(log), { recursive: true });
@@ -561,6 +660,7 @@ export function runTestFile(top, test, log, opts = {}) {
             lock: "tests",
             outcome: "load-high",
             holder: room.message,
+            waitMs: Math.round(room.waitedS * 1000),
         });
         exitCode = 75;
     }
@@ -573,7 +673,12 @@ export function runTestFile(top, test, log, opts = {}) {
         if (opts.budgetS !== undefined || room.waitedS > 0) {
             nextEnv.LOCAL_STACK_LOCK_WAIT_S = String(Math.max(0, budgetS - room.waitedS));
         }
-        exitCode = runToLog(command, top, log, nextEnv, opts.base);
+        exitCode = runToLog(command, top, log, nextEnv, opts.base, {
+            timeoutMs: opts.timeoutMs,
+            onTimeout: () => {
+                timedOut = true;
+            },
+        });
     }
     const endMs = Date.now();
     const endedAt = new Date(endMs).toISOString();
@@ -592,5 +697,6 @@ export function runTestFile(top, test, log, opts = {}) {
         lockWaitMs: testsStatus?.waitMs ?? 0,
         slots: testsStatus?.slots ?? null,
         waitedS: room.waitedS,
+        timedOut,
     };
 }

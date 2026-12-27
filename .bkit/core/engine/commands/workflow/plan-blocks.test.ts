@@ -10,6 +10,7 @@ import {
   parsePlanBlocks,
   reuseInventory,
   spansOf,
+  testTier,
 } from "./plan-blocks";
 
 const task = (n: number, body: string[] = [], tick = " ") => [
@@ -553,4 +554,28 @@ it("derivedTestMatrix returns a null column index when the header has no Task co
   expect(matrix?.taskColumn).toBeNull();
   expect(matrix?.line).toBe(5);
   expect(matrix?.rows.map((r) => r.cells)).toEqual([["case a", "Unit", "`t.test.ts`"]]);
+});
+
+it("parses matrix Type column and classifies e2e in testTier", () => {
+  expect(testTier("src/auth.test.ts")).toBe("Unit");
+  expect(testTier("src/auth.integration.test.ts")).toBe("Integration");
+  expect(testTier("src/auth.live.test.ts")).toBe("@live (golden)");
+  expect(testTier("src/auth.e2e.test.ts")).toBe("E2E");
+  expect(testTier("tests/e2e/checkout.spec.ts")).toBe("E2E");
+
+  const text = [
+    "# Plan",
+    "",
+    "## Derived Test Matrix",
+    "",
+    "| Test description | Type | Target file | Task |",
+    "| --- | --- | --- | --- |",
+    "| unit case | Unit | `src/auth.test.ts` | 1 |",
+    "| integration case | Integration | `src/auth.integration.test.ts` | 2 |",
+    "| e2e case | E2E | `src/auth.e2e.test.ts` | 3 |",
+  ].join("\n");
+  const matrix = derivedTestMatrix(text);
+  expect(matrix).not.toBeNull();
+  expect(matrix!.typeColumn).toBe(1);
+  expect(matrix!.rows.map((r) => r.tier)).toEqual(["Unit", "Integration", "E2E"]);
 });

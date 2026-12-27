@@ -1447,7 +1447,7 @@ describe("autoCompactWindow — Claude-only per-agent compaction window", () => 
   const files = fs.readdirSync(src).filter((f) => f.startsWith("bkit-") && f.endsWith(".md"));
 
   it("no shipped bkit prompt source contains autoCompactWindow", () => {
-    expect(files).toHaveLength(40);
+    expect(files).toHaveLength(41);
     const withKey = files.filter((f) =>
       /\bautoCompactWindow\b/.test(fs.readFileSync(path.join(src, f), "utf-8")),
     );

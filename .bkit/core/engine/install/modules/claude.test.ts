@@ -197,7 +197,7 @@ describe("renderClaudeAgentsCommands & applyClaudeAutoCompactWindow", () => {
 
     const agentDir = path.join(dir, ".claude", "agents");
     const agentFiles = listBkitMd(agentDir);
-    expect(agentFiles).toHaveLength(40);
+    expect(agentFiles).toHaveLength(41);
     for (const f of agentFiles) {
       const content = fs.readFileSync(path.join(agentDir, f), "utf-8");
       const fmMatch = content.match(/^---\n([\s\S]*?)\n---\n/);

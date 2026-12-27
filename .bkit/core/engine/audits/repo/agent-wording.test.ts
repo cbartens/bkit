@@ -156,6 +156,11 @@ const UNTRUSTED_FENCE_EXEMPT: Exemption[] = [
     why: "untrusted-content fence text, about injected input",
   },
   {
+    rel: `${CORE}/engine/commands/workflow/scrub-secrets.ts`,
+    line: /forged|smuggl/i,
+    why: "untrusted-content fence text, about injected input",
+  },
+  {
     rel: `${CORE}/engine/commands/workflow/summary.ts`,
     line: /forged|smuggl/i,
     why: "untrusted-content fence text, about injected input",

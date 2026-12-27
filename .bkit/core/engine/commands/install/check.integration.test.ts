@@ -976,14 +976,14 @@ describe("bkit.providers.autoCompactWindow — check drift summary and upgrade s
       expect(afterCheck.status, combinedOutput(afterCheck)).toBe(0);
 
       const claudeAgents = listBkitMd(path.join(tmpDir, ".claude", "agents"));
-      expect(claudeAgents).toHaveLength(40);
+      expect(claudeAgents).toHaveLength(41);
       for (const f of claudeAgents) {
         const text = fs.readFileSync(path.join(tmpDir, ".claude", "agents", f), "utf-8");
         expect(text, f).toContain("autoCompactWindow: 250000\n---");
       }
 
       const agyAgents = listBkitMd(path.join(tmpDir, ".agents", "plugins", "bkit", "agents"));
-      expect(agyAgents).toHaveLength(40);
+      expect(agyAgents).toHaveLength(41);
       for (const f of agyAgents) {
         const text = fs.readFileSync(
           path.join(tmpDir, ".agents", "plugins", "bkit", "agents", f),

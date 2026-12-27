@@ -1,4 +1,5 @@
 import childProcessModule, { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fsModule, * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
@@ -4874,6 +4875,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
       {
         task: 1,
@@ -4882,6 +4885,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
       {
         task: 2,
@@ -4890,6 +4895,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
     ]);
     const stepRows = rows().filter((entry) => entry.type === "step-done");
@@ -7573,5 +7580,648 @@ describe("touchedTests across build runs", () => {
     const touched = touchedTests(cwd, STATUS, "build");
     expect(touched.map((t) => t.name)).toEqual([UNNAMED]);
     expect(touched[0]).toMatchObject({ wholeFile: true, text: runStartBlob, runStart: true });
+  });
+});
+
+describe("Step 7 red-failure capture and red-replayed folding", () => {
+  const STATUS = "logs/status.jsonl";
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { cwd, encoding: "utf-8" }).stdout.trim();
+  const sha256 = (text: string) => createHash("sha256").update(text, "utf-8").digest("hex");
+  const isRedRow = (row: Record<string, unknown>) =>
+    row.type === "step-done" && row.step === "build-tests-red";
+
+  it("captures scrubbed bounded failureMessage and failureDetail on tests red", async () => {
+    spawnSync("git", ["-C", cwd, "commit", "-q", "--allow-empty", "-m", "base"], {
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@t",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@t",
+      },
+    });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/token.test.ts";
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      'it("rejects bad token", () => {\n  expect(false).toBe(true);\n});\n',
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`rejects bad token\` fails on invalid token`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-12-01T00:00:10Z",
+          group: 1,
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+
+    const longMsg = `sk-secret1234567890 ${"m".repeat(700)}`;
+    const longDetail = `Authorization: Bearer supersecret99999 ${"d".repeat(2500)}`;
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      `<testsuite><testcase name="rejects bad token"><failure message="${longMsg}">${longDetail}</failure></testcase></testsuite>`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+
+    const r = await run(
+      [`--file=${STATUS}`, "--workflow=build", "--group=1", "--plan=plan.md", "--log=logs/red.md"],
+      cwd,
+      "red",
+    );
+    expect(r.code).toBe(0);
+
+    const rows = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const redRow = rows.find(isRedRow);
+    const entry = (redRow?.tests as Array<Record<string, unknown>> | undefined)?.[0];
+    expect(typeof entry?.failureMessage).toBe("string");
+    expect(typeof entry?.failureDetail).toBe("string");
+    expect((entry?.failureMessage as string).length).toBeLessThanOrEqual(500);
+    expect((entry?.failureDetail as string).length).toBeLessThanOrEqual(2000);
+    expect(entry?.failureMessage as string).not.toContain("sk-secret1234567890");
+    expect(entry?.failureMessage as string).toContain("<redacted>");
+    expect(entry?.failureDetail as string).not.toContain("supersecret99999");
+    expect(entry?.failureDetail as string).toContain("<redacted>");
+  });
+
+  it("folds live-matching red-replayed test-proof rows and updates newestBlob without rewriting build-tests-red", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/fold.test.ts";
+    const oldBody = [
+      'it("named proof", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      'it("history only", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "// unnamed parameterized placeholder",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), oldBody);
+    const oldBlob = git("hash-object", "-w", TEST);
+
+    const newBody = [
+      'it("named proof", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+      'it("history only", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+      "// updated unnamed parameterized placeholder",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), newBody);
+    const newBlob = git("hash-object", "-w", TEST);
+    const newSha256 = sha256(newBody);
+    const namedBlock = blockHash(newBody, "named proof");
+    const histBlock = blockHash(newBody, "history only");
+
+    const redRow = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      group: 1,
+      at: "2026-12-01T00:01:00Z",
+      tests: [
+        {
+          task: 1,
+          test: TEST,
+          testName: "named proof",
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "named proof"),
+        },
+        {
+          task: 1,
+          test: TEST,
+          testName: "unnamed proof",
+          state: "vacuous",
+          blob: oldBlob,
+          block: null,
+        },
+        {
+          task: 1,
+          test: TEST,
+          testName: "history only",
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "history only"),
+        },
+      ],
+    };
+    const proofNamed = {
+      type: "test-proof",
+      workflow: "build",
+      run: 1,
+      at: "2026-12-01T00:05:00Z",
+      proofId: "proof-named",
+      evidenceHash: "e".repeat(64),
+      task: 1,
+      test: TEST,
+      testName: "named proof",
+      candidateBlob: newBlob,
+      candidateFileSha256: newSha256,
+      candidateBlock: namedBlock,
+      outcome: "red-replayed",
+      originalRed: { state: "vacuous", blob: oldBlob, block: blockHash(oldBody, "named proof") },
+      testDiff: "+  expect(2).toBe(2);",
+      preFixSha: "a".repeat(40),
+      replayFailure: { message: "expected 2" },
+      candidatePassed: true,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "REPLAY_PROVEN",
+        assertion: "expect(2).toBe(2)",
+        rationale: "fails on pre-fix",
+      },
+    };
+    const proofUnnamed = {
+      ...proofNamed,
+      proofId: "proof-unnamed",
+      evidenceHash: "f".repeat(64),
+      testName: "unnamed proof",
+      candidateBlock: null,
+      originalRed: { state: "vacuous", blob: oldBlob, block: null },
+    };
+    const proofHistory = {
+      ...proofNamed,
+      proofId: "proof-history",
+      evidenceHash: "c".repeat(64),
+      testName: "history only",
+      candidateBlock: histBlock,
+      outcome: "history-equivalent",
+      preFixSha: null,
+      replayFailure: null,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "HISTORY_EQUIVALENT",
+        assertion: "expect(2).toBe(2)",
+        rationale: "equivalent to original",
+      },
+    };
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      redRow,
+      proofNamed,
+      proofUnnamed,
+      proofHistory,
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`named proof\` fails on old`,
+        `    - \`${TEST}\` \`unnamed proof\` fails on old`,
+        `    - \`${TEST}\` \`history only\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    const baselines = lockBaselines(statusRows, null);
+    expect(baselines.get(redKey(1, TEST, "named proof"))?.state).toBe("red-replayed");
+    const unnamedBase = baselines.get(redKey(1, TEST, "unnamed proof"));
+    expect(unnamedBase?.state).toBe("red-replayed");
+    expect(unnamedBase?.blob).toBe(newBlob);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="named proof"/><testcase name="unnamed proof"/><testcase name="history only"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["history only"]);
+
+    // Original build-tests-red row remains untouched.
+    const persistedRed = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find(isRedRow);
+    expect(persistedRed).toEqual(redRow);
+  });
+
+  it("invalidates red-replayed proof when proven test edits while preserving sibling block-hashed proofs", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/siblings.test.ts";
+    const initialBody = [
+      'it("first check", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "",
+      'it("second check", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), initialBody);
+    const blob = git("hash-object", "-w", TEST);
+    const fileSha = sha256(initialBody);
+    const firstBlock = blockHash(initialBody, "first check");
+    const secondBlock = blockHash(initialBody, "second check");
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        group: 1,
+        at: "2026-12-01T00:01:00Z",
+        tests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: "first check",
+            state: "vacuous",
+            blob,
+            block: firstBlock,
+          },
+          {
+            task: 1,
+            test: TEST,
+            testName: "second check",
+            state: "vacuous",
+            blob,
+            block: secondBlock,
+          },
+        ],
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-first",
+        evidenceHash: "1".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "first check",
+        candidateBlob: blob,
+        candidateFileSha256: fileSha,
+        candidateBlock: firstBlock,
+        outcome: "red-replayed",
+        originalRed: { state: "vacuous", blob, block: firstBlock },
+        testDiff: "",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "failed on pre-fix" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(1).toBe(1)",
+          rationale: "proven",
+        },
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-second",
+        evidenceHash: "2".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "second check",
+        candidateBlob: blob,
+        candidateFileSha256: fileSha,
+        candidateBlock: secondBlock,
+        outcome: "red-replayed",
+        originalRed: { state: "vacuous", blob, block: secondBlock },
+        testDiff: "",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "failed on pre-fix" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(2).toBe(2)",
+          rationale: "proven",
+        },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`first check\` fails on old`,
+        `    - \`${TEST}\` \`second check\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    // Edit ONLY first check; second check stays untouched.
+    const editedBody = initialBody.replace("expect(1).toBe(1);", "expect(10).toBe(10);");
+    fs.writeFileSync(path.join(cwd, TEST), editedBody);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="first check"/><testcase name="second check"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["first check"]);
+  });
+
+  it("keeps unproved block-null test drifted and unproven when a sibling test in the same file clears as red-replayed", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/block-null-sibling.test.ts";
+    const oldBody = [
+      'it("sibling proved", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "",
+      'const label = "unproved dynamic";',
+      "it(label, () => {",
+      "  expect(2).toBe(2);",
+      "});",
+    ].join("\n");
+    const newBody = oldBody
+      .replace("expect(1).toBe(1);", "expect(10).toBe(10);")
+      .replace("expect(2).toBe(2);", "expect(20).toBe(20);");
+    fs.writeFileSync(path.join(cwd, TEST), oldBody);
+    const oldBlob = git("hash-object", "-w", TEST);
+    fs.writeFileSync(path.join(cwd, TEST), newBody);
+    const newBlob = git("hash-object", "-w", TEST);
+    const newSha256 = sha256(newBody);
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        group: 1,
+        at: "2026-12-01T00:01:00Z",
+        tests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: "sibling proved",
+            state: "vacuous",
+            blob: oldBlob,
+            block: blockHash(oldBody, "sibling proved"),
+          },
+          {
+            task: 2,
+            test: TEST,
+            testName: "unproved dynamic",
+            state: "red",
+            blob: oldBlob,
+            block: null,
+          },
+        ],
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-sibling",
+        evidenceHash: "d".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "sibling proved",
+        candidateBlob: newBlob,
+        candidateFileSha256: newSha256,
+        candidateBlock: blockHash(newBody, "sibling proved"),
+        outcome: "red-replayed",
+        originalRed: {
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "sibling proved"),
+        },
+        testDiff: "+  expect(10).toBe(10);",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "expected 10" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(10).toBe(10)",
+          rationale: "fails on pre-fix",
+        },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T1.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`sibling proved\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** T2.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`unproved dynamic\` fails on old`,
+        "<!-- bkit:task 2 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    const baselines = lockBaselines(statusRows, null);
+    expect(baselines.get(redKey(1, TEST, "sibling proved"))?.state).toBe("red-replayed");
+    expect(baselines.get(redKey(1, TEST, "sibling proved"))?.blob).toBe(newBlob);
+    expect(baselines.get(redKey(2, TEST, "unproved dynamic"))?.blob).toBe(oldBlob);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="sibling proved"/><testcase name="unproved dynamic"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["unproved dynamic"]);
+  });
+
+  it("refuses uncontained symlink paths on block-null live-hash checks in touchedTests and standing", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    git("add", "package.json");
+    git("commit", "-qm", "init");
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-out-hash-")));
+    const outsideFile = path.join(outsideDir, "outside.test.ts");
+    fs.writeFileSync(outsideFile, "OUTSIDE_CONTENT\n");
+    try {
+      const outsideBlob = spawnSync("git", ["hash-object", "-w", "--", outsideFile], {
+        cwd,
+        encoding: "utf-8",
+      }).stdout.trim();
+      fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+      const symPath = "tests/escape-link.test.ts";
+      fs.symlinkSync(outsideFile, path.join(cwd, symPath));
+
+      const plan = [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T1.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${symPath}\` \`dynamic case\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n");
+      fs.writeFileSync(path.join(cwd, "plan.md"), plan);
+      const statusRows = [
+        { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          group: 1,
+          at: "2026-12-01T00:01:00Z",
+          tests: [
+            {
+              task: 1,
+              test: symPath,
+              testName: "dynamic case",
+              state: "red",
+              blob: outsideBlob,
+              block: null,
+            },
+          ],
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          group: 1,
+          at: "2026-12-01T00:02:00Z",
+        },
+      ];
+      fs.writeFileSync(
+        path.join(cwd, STATUS),
+        `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+      );
+
+      // touchedTests must NOT treat the symlink escaping the repo as matching outsideBlob.
+      const drifted = touchedTests(cwd, STATUS, "build", plan);
+      expect(drifted).toHaveLength(1);
+      expect(drifted[0]?.test).toBe(symPath);
+
+      // standing in `bkit tests red` must NOT skip the escaping symlink as still standing.
+      const redRes = await run(
+        [
+          `--file=${STATUS}`,
+          "--workflow=build",
+          "--group=1",
+          "--plan=plan.md",
+          "--log=logs/red.md",
+        ],
+        cwd,
+        "red",
+      );
+      expect(redRes.json, redRes.err).toBeDefined();
+      expect(redRes.json.skipped).toBe(0);
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });

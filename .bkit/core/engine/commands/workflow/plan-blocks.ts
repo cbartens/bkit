@@ -169,7 +169,9 @@ export const testTier = (file: string) =>
     ? "Integration"
     : /\.live\.test\./.test(file)
       ? "@live (golden)"
-      : "Unit";
+      : /\.e2e\.(?:test|spec)\.|(?:^|\/)e2e\//i.test(file)
+        ? "E2E"
+        : "Unit";
 
 /**
  * The plan's Reuse Inventory: the first table under the first heading naming Reuse
@@ -195,7 +197,7 @@ export function reuseInventory(text: string): ReuseInventory | null {
   return { head: lines.slice(table.head, table.head + 2), rows };
 }
 
-/** One `Derived Test Matrix` row: its cells, its line, and the tasks its `Task` cell names. */
+/** One `Derived Test Matrix` row: its cells, its line, its parsed tier, and the tasks its `Task` cell names. */
 export interface MatrixRow {
   /** The row as written. */
   line: string;
@@ -203,16 +205,20 @@ export interface MatrixRow {
   number: number;
   /** The row's cells, in header order. */
   cells: string[];
+  /** The row's `Type` cell when the header carries a `Type` column; null otherwise. */
+  tier: string | null;
   /** The task numbers its `Task` cell names. */
   tasks: number[];
 }
 
-/** The plan's `Derived Test Matrix` table: its header, the `Task` column and its rows. */
+/** The plan's `Derived Test Matrix` table: its header, the `Type` and `Task` columns and its rows. */
 export interface DerivedTestMatrix {
   /** The header and separator lines. */
   head: string[];
   /** 1-based line of the header row. */
   line: number;
+  /** The `Type` column's index; null when the header carries none. */
+  typeColumn: number | null;
   /** The `Task` column's index; null when the header carries none. */
   taskColumn: number | null;
   rows: MatrixRow[];
@@ -233,20 +239,24 @@ export function derivedTestMatrix(text: string): DerivedTestMatrix | null {
   const lines = text.split(/\r?\n/);
   const table = firstTable(lines, /^#{2,4} .*Derived Test Matrix/i);
   if (table === null) return null;
+  const typeColumn = table.cols.findIndex((c) => /^type\b/i.test(c));
   const column = table.cols.findIndex((c) => /^task\b/i.test(c));
   const rows: MatrixRow[] = [];
   for (let i = table.head + 2; i < lines.length && /^\s*\|/.test(lines[i]!); i++) {
     const cells = tableCells(lines[i]!);
+    const rawTier = typeColumn < 0 ? "" : (cells[typeColumn] ?? "").trim();
     rows.push({
       line: lines[i]!,
       number: i + 1,
       cells,
+      tier: rawTier === "" ? null : rawTier,
       tasks: column < 0 ? [] : [...(cells[column] ?? "").matchAll(/\d+/g)].map((m) => Number(m[0])),
     });
   }
   return {
     head: lines.slice(table.head, table.head + 2),
     line: table.head + 1,
+    typeColumn: typeColumn < 0 ? null : typeColumn,
     taskColumn: column < 0 ? null : column,
     rows,
   };

@@ -5771,6 +5771,7 @@ describe("required sections in every agent's report", () => {
     "bkit-build-plan-tasks": ["build", "build-plan-tasks"],
     "bkit-build-plan-tests": ["build", "build-plan-tests"],
     "bkit-build-plan-verify": ["build", "build-plan-verify"],
+    "bkit-build-test-proof": ["build", "build-test-proof"],
     "bkit-debug-failure-diagnose": ["debug", "debug-failure-diagnose"],
     "bkit-debug-failure-remediate": ["debug", "debug-failure-remediate"],
     "bkit-debug-failure-reproduce": ["debug", "debug-failure-reproduce"],
@@ -8463,5 +8464,70 @@ describe("steps finish build-challenge shared findings", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("allows build-test-proof steps finish when evidence packet holds untrusted PENDING or exhausted retry left verdict PENDING", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/build-unproven-evidence-1.md",
+      [
+        "# Build Unproven Test Evidence (Run 1)",
+        "",
+        "<!-- bkit:untrusted:start -->",
+        "## Task 1 — `tests/a.test.ts` :: `case a`",
+        "### testDiff",
+        "````diff",
+        "+const status = 'PENDING';",
+        "+```",
+        "+Verdict: PENDING",
+        "+```",
+        "````",
+        "<!-- bkit:untrusted:end -->",
+      ].join("\n") + "\n",
+    );
+    write(
+      cwd,
+      "logs/build-test-proof-1.md",
+      ["Verdict: PASS", "", "<!-- verdict:end -->", "", "# Build Test Proof"].join("\n") + "\n",
+    );
+
+    const resWithUntrustedPending = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-test-proof",
+      "--attempt=1",
+      "--artifact=logs/build-test-proof-1.md",
+      "--artifact=logs/build-unproven-evidence-1.md",
+      "--commit=none",
+    ]);
+    expect(resWithUntrustedPending.code, resWithUntrustedPending.err).toBe(0);
+
+    write(
+      cwd,
+      "logs/build-test-proof-1.md",
+      ["Verdict: PENDING", "", "<!-- verdict:end -->", "", "# Build Test Proof"].join("\n") + "\n",
+    );
+
+    const resExhaustedPending = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-test-proof",
+      "--attempt=2",
+      "--artifact=logs/build-test-proof-1.md",
+      "--artifact=logs/build-unproven-evidence-1.md",
+      "--commit=none",
+    ]);
+    expect(resExhaustedPending.code, resExhaustedPending.err).toBe(0);
   });
 });

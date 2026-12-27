@@ -9,7 +9,13 @@ import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { runCommand } from "../lib";
 import type { JunitCase } from "./junit";
 import { testsCommand } from "./tests";
-import { baseVerdict, caseFile } from "./tests-base";
+import {
+  baseVerdict,
+  caseFile,
+  proveAtParent,
+  replayTempPrefix,
+  sweepStaleReplayWorktrees,
+} from "./tests-base";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -1144,5 +1150,395 @@ describe("tests base — load limit", () => {
       verdict: "unknown",
       reason: expect.stringMatching(/^not run: 1-minute load .*, waited 0 s$/),
     });
+  });
+});
+
+describe("proveAtParent shared detached-worktree runner", () => {
+  const mkRepo = (pkgObj: Record<string, unknown>, runnerScript: string) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-replay-runner-")));
+    tempDirs.push(root);
+    const bin = path.join(root, ".fake-bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, PACKAGE_RUNNER), runnerScript, { mode: 0o755 });
+    const git = (...args: string[]) =>
+      spawnSync("git", args, { cwd: root, encoding: "utf-8" }).stdout.trim();
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    git("config", "commit.gpgsign", "false");
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(pkgObj));
+    return { root, bin, git };
+  };
+
+  it("runs isolated pre-fix replay with safeRelative candidate overlay and dropLandTree cleanup", async () => {
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      "  val=$(cat src/val.txt)",
+      '  want=$(cat "$2")',
+      '  if [ "$val" = "$want" ]; then',
+      '    printf "<testsuite><testcase name=\\"checks value\\"/></testsuite>" > "$BKIT_TEST_REPORT"',
+      "    exit 0",
+      "  else",
+      '    printf "<testsuite><testcase name=\\"checks value\\"><failure message=\\"expected $want got $val\\">mismatch</failure></testcase></testsuite>" > "$BKIT_TEST_REPORT"',
+      "    exit 1",
+      "  fi",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/val.txt"), "old");
+    fs.writeFileSync(path.join(root, "tests/val.test.ts"), "old");
+    git("add", "package.json", "src/val.txt", "tests/val.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Candidate updates both implementation and test; test also has uncommitted local change.
+    fs.writeFileSync(path.join(root, "src/val.txt"), "new");
+    fs.writeFileSync(path.join(root, "tests/val.test.ts"), "new");
+    git("add", "src/val.txt", "tests/val.test.ts");
+    git("commit", "-qm", "post-fix");
+
+    const logDir = path.join(root, ".logs");
+    const baseEnv = { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` };
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/val.test.ts"],
+      overlayFrom: root,
+      logDir,
+      baseEnv,
+    });
+    expect(result.ok).toBe(true);
+    const fileRes = result.files.get("tests/val.test.ts");
+    expect(fileRes?.exitCode).toBe(1);
+    expect(fileRes?.cases?.[0]).toMatchObject({
+      name: "checks value",
+      state: "failure",
+      message: "expected new got old",
+    });
+
+    // Active checkout is untouched and detached worktree is cleaned up.
+    expect(fs.readFileSync(path.join(root, "src/val.txt"), "utf-8")).toBe("new");
+    expect(fs.readFileSync(path.join(root, "tests/val.test.ts"), "utf-8")).toBe("new");
+    const worktrees = git("worktree", "list", "--porcelain")
+      .split("\n")
+      .filter((l) => l.startsWith("worktree "));
+    expect(worktrees).toHaveLength(1);
+  });
+
+  it("filters build-output directories from worktreeCopy and logs replay copy filtered", async () => {
+    const markerFile = path.join(
+      fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-replay-copy-"))),
+      "seen.txt",
+    );
+    tempDirs.push(path.dirname(markerFile));
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      `  ls -a . > "${markerFile}"`,
+      '  printf "<testsuite><testcase name=\\"copy check\\"><failure message=\\"boom\\"/></testcase></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 1",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: {
+          testing: { maxLoadPerCore: 0 },
+          workflows: {
+            worktrees: { copy: [".env.local", "dist", "build", ".next", "out"] },
+          },
+        },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/a.test.ts"), "test");
+    git("add", "package.json", "tests/a.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Populate untracked env file and build-output directories in the main checkout.
+    fs.writeFileSync(path.join(root, ".env.local"), "PORT=3000\n");
+    for (const dir of ["dist", "build", ".next", "out"]) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, "bundle.js"), "compiled");
+    }
+
+    const notes: string[] = [];
+    const baseEnv = { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` };
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/a.test.ts"],
+      overlayFrom: root,
+      filterBuildOutputs: true,
+      logDir: path.join(root, ".logs"),
+      note: (line) => notes.push(line),
+      baseEnv,
+    });
+    expect(result.ok).toBe(true);
+    const seen = fs.readFileSync(markerFile, "utf-8").split("\n");
+    expect(seen).toContain(".env.local");
+    for (const dir of ["dist", "build", ".next", "out"]) {
+      expect(seen).not.toContain(dir);
+    }
+    expect(notes.some((n) => n.includes("[bkit-tests] replay copy filtered"))).toBe(true);
+  });
+
+  it("sweeps dead-PID bkit-replay temp directories scoped to this repo before checkout", () => {
+    const repoA = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-repo-a-")));
+    const repoB = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-repo-b-")));
+    const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-sweep-tmp-")));
+    tempDirs.push(repoA, repoB, tmpRoot);
+
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    const deadPid = exited.pid!;
+
+    const deadForA = path.join(tmpRoot, `${replayTempPrefix(repoA)}${deadPid}-stale`);
+    const liveForA = path.join(tmpRoot, `${replayTempPrefix(repoA)}${process.pid}-active`);
+    const deadForB = path.join(tmpRoot, `${replayTempPrefix(repoB)}${deadPid}-other`);
+    fs.mkdirSync(deadForA, { recursive: true });
+    fs.mkdirSync(liveForA, { recursive: true });
+    fs.mkdirSync(deadForB, { recursive: true });
+
+    sweepStaleReplayWorktrees(repoA, tmpRoot);
+
+    expect(fs.existsSync(deadForA)).toBe(false);
+    expect(fs.existsSync(liveForA)).toBe(true);
+    expect(fs.existsSync(deadForB)).toBe(true);
+  });
+
+  it("refuses pid <= 0 and symlink entries in sweepStaleReplayWorktrees", () => {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-repo-guard-")));
+    const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-sweep-guard-")));
+    const outsideTarget = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-target-")),
+    );
+    tempDirs.push(repo, tmpRoot, outsideTarget);
+
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    const deadPid = exited.pid!;
+
+    const zeroPidDir = path.join(tmpRoot, `${replayTempPrefix(repo)}0-zero`);
+    const symlinkEntry = path.join(tmpRoot, `${replayTempPrefix(repo)}${deadPid}-link`);
+    fs.mkdirSync(zeroPidDir, { recursive: true });
+    fs.symlinkSync(outsideTarget, symlinkEntry);
+
+    sweepStaleReplayWorktrees(repo, tmpRoot);
+
+    expect(fs.existsSync(zeroPidDir)).toBe(true);
+    expect(fs.lstatSync(symlinkEntry).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(outsideTarget)).toBe(true);
+  });
+
+  it("records tests-replay test-span including load-high contention waitMs", async () => {
+    const runner = "#!/bin/sh\nexit 0\n";
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/a.test.ts"), "test");
+    git("add", "package.json", "tests/a.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    const statusPath = path.join(root, "logs", "status.jsonl");
+    fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+    fs.writeFileSync(
+      statusPath,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 })}\n`,
+    );
+
+    const baseEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${String(process.env.PATH)}`,
+      BKIT_RUNTIME: "LOCAL",
+      BKIT_LOCK_WAIT_S: "1",
+    };
+    delete baseEnv.CI;
+    delete baseEnv.BKIT_LOAD_CHECKED;
+    delete baseEnv.LOCAL_STACK_LOCK_WAIT_S;
+
+    await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/a.test.ts"],
+      overlayFrom: root,
+      budgetS: 1,
+      statusPath,
+      workflow: "build",
+      spanStep: "tests-replay",
+      logDir: path.join(root, ".logs"),
+      baseEnv,
+    });
+
+    const rows = fs
+      .readFileSync(statusPath, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const span = rows.find((r) => r.type === "test-span");
+    expect(span).toMatchObject({
+      type: "test-span",
+      step: "tests-replay",
+      outcome: "load-high",
+    });
+    expect(Number(span?.lockWaitMs)).toBeGreaterThan(0);
+  });
+
+  it("refuses symlinked candidate overlay source escaping the checkout in proveAtParent", async () => {
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-")));
+    tempDirs.push(outsideDir);
+    const outsideFile = path.join(outsideDir, "secret-outside.txt");
+    fs.writeFileSync(outsideFile, "OUT_OF_REPO_OVERLAY_CANARY\n");
+
+    const runnerMarker = path.join(outsideDir, "runner-invoked.marker");
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      `  printf "ran" > "${runnerMarker}"`,
+      '  printf "<testsuite><testcase name=\\"escape\\"/></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 0",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/escape.test.ts"), 'it("escape", () => {});\n');
+    git("add", "package.json", "tests/escape.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Replace candidate file with a symlink pointing outside the checkout.
+    fs.unlinkSync(path.join(root, "tests/escape.test.ts"));
+    fs.symlinkSync(outsideFile, path.join(root, "tests/escape.test.ts"));
+
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/escape.test.ts"],
+      overlayFrom: root,
+      logDir: path.join(root, ".logs"),
+      baseEnv: { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` },
+    });
+    expect(result.ok).toBe(false);
+    expect(fs.existsSync(runnerMarker)).toBe(false);
+  });
+
+  it("refuses dangling symlink overlay destination escaping the worktree in proveAtParent", async () => {
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-")));
+    tempDirs.push(outsideDir);
+    const outsideTarget = path.join(outsideDir, "dangling-write-target.test.ts");
+
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      '  printf "<testsuite><testcase name=\\"dangling\\"/></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 0",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    // Commit a dangling symlink at preFixSha pointing outside the checkout.
+    fs.symlinkSync(outsideTarget, path.join(root, "tests/dangling.test.ts"));
+    git("add", "package.json", "tests/dangling.test.ts");
+    git("commit", "-qm", "pre-fix-dangling");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Replace with a normal file in the candidate checkout.
+    fs.unlinkSync(path.join(root, "tests/dangling.test.ts"));
+    fs.writeFileSync(path.join(root, "tests/dangling.test.ts"), 'it("dangling", () => {});\n');
+
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/dangling.test.ts"],
+      overlayFrom: root,
+      logDir: path.join(root, ".logs"),
+      baseEnv: { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` },
+    });
+    expect(result.ok).toBe(false);
+    expect(fs.existsSync(outsideTarget)).toBe(false);
+  });
+
+  it("preserves sibling file replay results when another file in the same preFixSha batch times out", async () => {
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      '  if [ "$2" = "tests/slow.test.ts" ]; then',
+      "    sleep 5",
+      "    exit 0",
+      "  fi",
+      '  printf "<testsuite><testcase name=\\"fast case\\"><failure message=\\"pre-fix boom\\"/></testcase></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 1",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/slow.test.ts"), 'it("slow case", () => {});\n');
+    fs.writeFileSync(path.join(root, "tests/fast.test.ts"), 'it("fast case", () => {});\n');
+    git("add", "package.json", "tests/slow.test.ts", "tests/fast.test.ts");
+    git("commit", "-qm", "pre-fix-batch");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/slow.test.ts", "tests/fast.test.ts"],
+      overlayFrom: root,
+      logDir: path.join(root, ".logs"),
+      testTimeoutMs: 250,
+      baseEnv: { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.files.get("tests/slow.test.ts")?.timedOut).toBe(true);
+    const fast = result.files.get("tests/fast.test.ts");
+    expect(fast).toBeDefined();
+    expect(fast?.timedOut).toBe(false);
+    expect(fast?.exitCode).toBe(1);
+    expect(fast?.cases).toEqual([
+      expect.objectContaining({ name: "fast case", state: "failure", message: "pre-fix boom" }),
+    ]);
   });
 });

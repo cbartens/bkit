@@ -4170,5 +4170,276 @@ await test("runCheck and renderReport keep failed outcome rows with time null se
   assert.match(md, /\| null-time#952 \| 952-null-time \| build \| 0 \| - \| - \| - \| 20 \| - \| 7 \|/);
 });
 
+await test("validates outcome.build.testProof telemetry rows and rejects unknown replaySkippedByReason keys in harvest", () => {
+  const fp = repoFp("acme/test-proof-val");
+  const validTestProof = {
+    unprovenInput: 3,
+    replayAttempted: 2,
+    replayRed: 1,
+    replayRejectedFloor: 1,
+    replaySkippedByReason: { "shared-stack": 1 },
+    verdictReplayProven: 1,
+    verdictHistoryEquivalent: 1,
+    verdictOwnerRequired: 0,
+    reviewerErrors: 0,
+    hashDriftRefusals: 0,
+    managerVerifiedClosures: 0,
+    ownerWaivers: 0,
+  };
+  const makeOutcome = (testProof) => ({
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Closed build run with testProof.",
+    run: { parentSha: "e".repeat(40) },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    build: { testProof },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  });
+
+  assert.equal(validateTotals(makeOutcome(validTestProof)).ok, true);
+  assert.equal(
+    validateTotals(
+      makeOutcome({
+        ...validTestProof,
+        replaySkippedByReason: { "not-a-valid-skip-reason": 1 },
+      }),
+    ).ok,
+    false,
+  );
+  assert.equal(
+    validateTotals(
+      makeOutcome({
+        ...validTestProof,
+        replayRed: -1,
+      }),
+    ).ok,
+    false,
+  );
+});
+
+await test("surfaces outcome.build.testProof counters in harvest stats report", () => {
+  const fp = repoFp("acme/widget-alpha");
+  const outcome1 = {
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Build run 1 with testProof.",
+    run: { parentSha: "f".repeat(40) },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    build: {
+      testProof: {
+        unprovenInput: 2,
+        replayAttempted: 2,
+        replayRed: 1,
+        replayRejectedFloor: 1,
+        replaySkippedByReason: {},
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 1,
+        verdictOwnerRequired: 0,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 0,
+      },
+    },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const outcome2 = {
+    schema: SCHEMA,
+    ts: ms(55),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Build run 2 with testProof.",
+    run: { parentSha: "a".repeat(40) },
+    time: { start: ms(30), end: ms(50), totalMinutes: 20 },
+    ending: "done",
+    build: {
+      testProof: {
+        unprovenInput: 1,
+        replayAttempted: 0,
+        replayRed: 0,
+        replayRejectedFloor: 0,
+        replaySkippedByReason: { "shared-stack": 1 },
+        verdictReplayProven: 0,
+        verdictHistoryEquivalent: 0,
+        verdictOwnerRequired: 1,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 1,
+      },
+    },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+
+  const chat = {
+    schema: SCHEMA,
+    ts: ms(20),
+    kind: "chat",
+    key: "claude-code:test-proof-chat",
+    repo: fp,
+    session: { platform: "claude-code", version: "1.0.0", id: "test-proof-chat" },
+    bkit: { version: "6.3.0", via: ["command"], workflows: ["build"], cli: { total: 0, byVerb: {} } },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20, activeMinutes: 20, spans: [[ms(0), ms(20)]] },
+    usage: {
+      total: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      main: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      byModel: {},
+    },
+    agents: { total: { n: 0, errors: 0 }, byAgent: {} },
+    tools: { total: { calls: 0, errors: 0 }, byTool: {} },
+    issue: { id: null, all: [], mentioned: [] },
+    summary: "Build chat.",
+  };
+
+  const names = new Map([[fp, "widget-alpha"]]);
+  const md = renderReport([chat, outcome1, outcome2], names, T0 + DAY);
+  assert.match(md, /test[- ]?proof/i);
+  assert.match(md, /shared-stack/);
+});
+
+await test("folds duplicate CI-dispatched outcome rows without double-counting testProof totals in harvest stats report", () => {
+  const fp = repoFp("acme/widget-fold");
+  const parentSha = "e".repeat(40);
+  const testProof = {
+    unprovenInput: 2,
+    replayAttempted: 2,
+    replayRed: 1,
+    replayRejectedFloor: 1,
+    replaySkippedByReason: { "shared-stack": 1 },
+    verdictReplayProven: 1,
+    verdictHistoryEquivalent: 0,
+    verdictOwnerRequired: 1,
+    reviewerErrors: 0,
+    hashDriftRefusals: 0,
+    managerVerifiedClosures: 0,
+    ownerWaivers: 1,
+  };
+  const closeOutcome = {
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Build close outcome.",
+    run: { parentSha },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    build: { testProof },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const ciReappendOutcome = {
+    ...closeOutcome,
+    ts: ms(40),
+    summary: "CI-dispatched outcome re-append.",
+  };
+  const utilityOutcome = {
+    schema: SCHEMA,
+    ts: ms(50),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "utility", step: "utility" },
+    summary: "Utility outcome should not mix into workflow testProof totals.",
+    run: { parentSha: "d".repeat(40) },
+    time: { start: ms(45), end: ms(49), totalMinutes: 4 },
+    ending: "done",
+    build: {
+      testProof: {
+        ...testProof,
+        unprovenInput: 5,
+        replaySkippedByReason: { "file-missing": 5 },
+      },
+    },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const runRow = {
+    schema: SCHEMA,
+    ts: ms(60),
+    kind: "run",
+    key: "k:run-testproof-1",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    run: { fid: null, issue: null, n: 1, parentSha: "c".repeat(40) },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20, activeMinutes: null, activeFrom: null },
+    ending: "done",
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    closeCi: [],
+    settled: true,
+    build: {
+      testProof: {
+        ...testProof,
+        unprovenInput: 7,
+        replaySkippedByReason: { "lock-refused": 7 },
+      },
+    },
+  };
+  const chat = {
+    schema: SCHEMA,
+    ts: ms(20),
+    kind: "chat",
+    key: "claude-code:test-proof-fold-chat",
+    repo: fp,
+    session: { platform: "claude-code", version: "1.0.0", id: "test-proof-fold-chat" },
+    bkit: { version: "6.3.0", via: ["command"], workflows: ["build"], cli: { total: 0, byVerb: {} } },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20, activeMinutes: 20, spans: [[ms(0), ms(20)]] },
+    usage: {
+      total: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      main: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      byModel: {},
+    },
+    agents: { total: { n: 0, errors: 0 }, byAgent: {} },
+    tools: { total: { calls: 0, errors: 0 }, byTool: {} },
+    issue: { id: null, all: [], mentioned: [] },
+    summary: "Build chat.",
+  };
+
+  const names = new Map([[fp, "widget-fold"]]);
+  const md = renderReport(
+    [chat, closeOutcome, ciReappendOutcome, utilityOutcome, runRow],
+    names,
+    T0 + DAY,
+  );
+  const section = md.split("### Test proof\n")[1]?.split("\n### ")[0] ?? "";
+  const dataLines = section
+    .split("\n")
+    .filter((line) => line.startsWith("| ") && !line.startsWith("| Runs |") && !line.startsWith("| ---"));
+  assert.deepEqual(dataLines, ["| 1 | 2 | 2 | 1 | 1 | 1 | 0 | 1 | 0 | 0 | 0 | 1 | shared-stack=1 |"]);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
+await new Promise((resolve) => setTimeout(resolve, 100));
 endRoot();

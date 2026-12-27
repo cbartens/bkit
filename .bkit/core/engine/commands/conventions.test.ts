@@ -176,6 +176,10 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "audit-report.ts"),
   // Where a named test sits in its file and what it runs, read by `tests` and `branches`.
   path.join("commands", "workflow", "test-blocks.ts"),
+  // Cycle-free leaf for test-block identity, hashing, line diffing, and pure red/green classifiers.
+  path.join("commands", "workflow", "test-identity.ts"),
+  // The `tests replay` verb, registered on `bkit tests` in tests.ts.
+  path.join("commands", "workflow", "test-proof.ts"),
   // The commit a feature's work starts after and its diff range, read by `context diff`, `challenge`, `branches` and `status`.
   path.join("commands", "workflow", "feature-base.ts"),
   // The build fix loops and each one's test step, read by `decisions`, `status` and `counters`.

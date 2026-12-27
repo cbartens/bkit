@@ -4612,4 +4612,98 @@ describe("buildSummary", () => {
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
   });
+
+  it("renders side-by-side Test Proofs table when test-proof rows exist and omits it on clean builds", () => {
+    const rows = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:05:00Z",
+        run: 1,
+        proofId: "proof-1",
+        evidenceHash: "ev-1",
+        task: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "cand-blob-1",
+        candidateFileSha256: "cand-sha-1",
+        candidateBlock: "cand-blk-1",
+        outcome: "red-replayed",
+        originalRed: {
+          state: "red",
+          blob: "orig-blob-1",
+          block: "orig-blk-1",
+          failureMessage: "expected 1 to be 2",
+        },
+        testDiff: "+expect(result).toBe(2)",
+        preFixSha: "abcdef1234567890",
+        replayFailure: {
+          message: "AssertionError: expected 1 to be 2",
+        },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/682-summary-verb/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(result).toBe(2)",
+          rationale: "Replay reproduced the pre-fix failure",
+        },
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:05:01Z",
+        run: 1,
+        proofId: "proof-2",
+        evidenceHash: "ev-2",
+        task: 2,
+        test: "b.test.ts",
+        testName: "t2",
+        candidateBlob: "cand-blob-2",
+        candidateFileSha256: "cand-sha-2",
+        candidateBlock: "cand-blk-2",
+        outcome: "history-equivalent",
+        originalRed: {
+          state: "red",
+          blob: "orig-blob-2",
+          block: "orig-blk-2",
+          failureMessage: "timeout error",
+        },
+        testDiff: "-old()\n+new()",
+        preFixSha: null,
+        replayFailure: null,
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/682-summary-verb/build-test-proof-1.md",
+          verdict: "HISTORY_EQUIVALENT",
+          assertion: "expect(err).toMatch(/timeout/)",
+          rationale: "Refactor preserved original red assertion",
+        },
+      },
+    ];
+
+    const md = buildSummary(input({ rows })).markdown;
+    expect(md).toContain("## Test Proofs\n");
+    const section = md.split("## Test Proofs\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("a.test.ts");
+    expect(section).toContain("t1");
+    expect(section).toContain("red-replayed");
+    expect(section).toContain("abcdef1");
+    expect(section).toContain("expected 1 to be 2");
+    expect(section).toContain("expect(result).toBe(2)");
+    expect(section).toContain("REPLAY_PROVEN");
+    expect(section).toContain("b.test.ts");
+    expect(section).toContain("t2");
+    expect(section).toContain("history-equivalent");
+    expect(section).toContain("timeout error");
+    expect(section).toContain("HISTORY_EQUIVALENT");
+
+    // Clean build with zero test-proof rows omits the section.
+    const cleanMd = buildSummary(
+      input({
+        rows: [{ type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" }],
+      }),
+    ).markdown;
+    expect(cleanMd).not.toContain("## Test Proofs");
+  });
 });

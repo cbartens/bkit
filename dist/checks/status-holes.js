@@ -158,18 +158,20 @@ function branchLines(lines) {
     const branch = lines.map(() => false);
     const targets = new Set();
     const blocks = new Set();
-    let ifIndent = null;
+    const ifStack = [];
     lines.forEach((l, i) => {
         if (l.trim() === "") {
-            branch[i] = ifIndent !== null;
+            branch[i] = ifStack.length > 0;
             return;
         }
         const indent = l.length - l.trimStart().length;
-        if (ifIndent !== null && indent <= ifIndent)
-            ifIndent = null;
-        if (/^\s*(?:- |\d+\. )\*\*(If|Else)\*\*/.test(l))
-            ifIndent = indent;
-        branch[i] = ifIndent !== null;
+        while (ifStack.length > 0 && indent <= ifStack[ifStack.length - 1]) {
+            ifStack.pop();
+        }
+        if (/^\s*(?:- |\d+\. )\*\*(If|Else)\*\*/.test(l)) {
+            ifStack.push(indent);
+        }
+        branch[i] = ifStack.length > 0;
         if (/\*\*(If|Else)\*\*/.test(l)) {
             for (const m of l.matchAll(/sub-step (\d+)/g))
                 targets.add(Number(m[1]));
@@ -233,16 +235,50 @@ function sectionCalls(body) {
     // An optional finish below the step's own (a route arm's row) does not move the line.
     const finishes = perLine.flatMap((calls, i) => (calls.some(isFinish) ? [i] : []));
     const plain = finishes.filter((i) => !logical[i].branch);
+    const branchFinishes = finishes.filter((i) => logical[i].branch);
+    const firstBranchFinish = branchFinishes[0] ?? -1;
     const lastFinish = (plain.length > 0 ? plain : finishes).at(-1) ?? -1;
     return perLine.flatMap((calls, i) => {
         const inline = inlineArms(logical[i].text);
+        const afterBranchFinish = firstBranchFinish !== -1 && plain.length > 0 && i > firstBranchFinish;
+        const isBranchPost = logical[i].branch &&
+            branchFinishes.some((f) => f < i) &&
+            (lastFinish === -1 || i < lastFinish);
         return calls.map((c, j) => ({
             ...c,
-            position: i > lastFinish && lastFinish !== -1 ? "post" : "pre",
+            position: (i > lastFinish && lastFinish !== -1) || isBranchPost
+                ? "post"
+                : "pre",
             branch: logical[i].branch || inline[j],
+            ...(afterBranchFinish ? { afterBranchFinish: true } : {}),
             line: i,
         }));
     });
+}
+/** Row keys written only inside branch `steps finish` / `steps done` lines of a section. */
+function branchOnlyStepWrites(body) {
+    const lines = body.split("\n");
+    const branch = branchLines(lines);
+    const plainWrites = new Set();
+    const branchWrites = new Set();
+    for (let i = 0; i < lines.length; i++) {
+        let text = lines[i];
+        const start = i;
+        while (text.endsWith("\\") && i + 1 < lines.length) {
+            i += 1;
+            text = `${text.slice(0, -1)} ${lines[i].trimStart()}`;
+        }
+        const keys = stepWrites(text);
+        if (keys.length === 0)
+            continue;
+        for (const k of keys) {
+            if (branch[start])
+                branchWrites.add(k);
+            else
+                plainWrites.add(k);
+        }
+    }
+    return [...branchWrites].filter((k) => !plainWrites.has(k));
 }
 /** Row keys a section writes (not merely names in a `steps gate --step=` read). */
 function stepWrites(text) {
@@ -305,6 +341,7 @@ export function deriveContract(sourceMd, workflow, tracker) {
             title: s.title,
             keys: stepKeys(s.body).filter((k) => !VERB_ROW_KEYS.has(k) && (k !== pause || writes.includes(k))),
             writes,
+            branchOnlyKeys: branchOnlyStepWrites(s.body),
             calls: inside,
             conditional: isConditionalSection(s.body),
         };
@@ -373,7 +410,8 @@ export function contractUnits(contract) {
                 .flatMap((f) => f.calls.map((c) => ({ ...c, position: "post" }))),
         ];
         const shared = s.writes.filter((k) => owner.has(k) && owner.get(k) !== s);
-        return { number: s.number, keys, shared, calls, conditional: s.conditional };
+        const branchOnlyKeys = (s.branchOnlyKeys ?? []).filter((k) => keys.includes(k));
+        return { number: s.number, keys, shared, branchOnlyKeys, calls, conditional: s.conditional };
     });
 }
 /**
@@ -609,8 +647,15 @@ export function check(rows, contract, options = {}) {
         const done = rowsOf.some((r) => r.status === undefined || r.status === "DONE");
         if (preJournal || !done)
             continue;
+        const branchOnly = new Set(v.unit.branchOnlyKeys);
+        const branchOnlyVisit = branchOnly.size > 0 &&
+            v.unit.keys.some((k) => !branchOnly.has(k)) &&
+            rowsOf.length > 0 &&
+            rowsOf.every((r) => typeof r.step === "string" && branchOnly.has(r.step));
         const missing = new Map();
         for (const c of v.unit.calls) {
+            if (branchOnlyVisit && c.afterBranchFinish)
+                continue;
             if (!c.branch && !got.has(callKey(c)) && !missing.has(callKey(c))) {
                 missing.set(callKey(c), { noun: c.noun, verb: c.verb, flags: c.flags });
             }

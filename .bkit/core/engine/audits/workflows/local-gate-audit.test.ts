@@ -28,7 +28,7 @@ const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const PROMPTS_DIR = getPromptsRoot();
 const WORKFLOWS_DIR = getWorkflowsRoot();
 
-it("bkit-build.md states the exit 81 end-turn re-run rule once in Commands and repeats it in none of its nine test or push exit lists", () => {
+it("bkit-build.md states the exit 81 end-turn re-run rule once in Commands and repeats it in none of its ten test or push exit lists", () => {
   const text = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf8");
   expect(text.match(/exit 81[^\n]*end turn[^\n]*re-run/g)).toHaveLength(1);
   const start = text.search(/^## .*Step 1 —/m);
@@ -39,7 +39,7 @@ it("bkit-build.md states the exit 81 end-turn re-run rule once in Commands and r
   expect(greenRoutes).toHaveLength(2);
   for (const route of greenRoutes) expect(route[1]).not.toMatch(/exit >= 2/);
   const sites = commandRoutes(text, /tests (?:run|red|green)\b|branches push\b/);
-  expect(sites).toHaveLength(9);
+  expect(sites).toHaveLength(10);
   for (const site of sites) {
     expect(site.route).not.toMatch(/exit 81[^\n]*end turn[^\n]*re-run/);
     expect(site.route).not.toMatch(/exit >= 2/);
@@ -61,7 +61,7 @@ it("bkit-build.md exit 81 re-run outranks every step route Else", () => {
   expect(rule).toMatch(/Else/);
   const sites = commandRoutes(text, /tests (?:run|red|green)\b|branches push\b/);
   const withElse = sites.filter(({ route }) => /\*\*Else\*\* → \*\*Failure Path\*\*/.test(route));
-  expect(withElse).toHaveLength(9);
+  expect(withElse).toHaveLength(10);
   for (const { route } of withElse) {
     expect(route).not.toMatch(/exit 81[^\n]*end turn[^\n]*re-run/);
   }
@@ -541,7 +541,7 @@ describe("bkit-local-gate-audit (#437)", () => {
     const sites = all.flatMap(({ rel, body }) =>
       commandRoutes(body, /\btests (?:red|green)\b/).map((r) => ({ rel, body, ...r })),
     );
-    expect(sites).toHaveLength(4);
+    expect(sites).toHaveLength(5);
     for (const { rel, body, block, route } of sites) {
       const cmd = block
         .trim()

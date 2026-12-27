@@ -155,8 +155,10 @@ describe("workflow progress", () => {
     const totals = { design: 12, plan: 8, build: 16, debug: 11, ship: 12 };
     for (const workflow of Object.keys(totals) as ResumableWorkflow[]) {
       for (const position of WORKFLOW_STEPS[workflow]) {
-        const result = runProgress({ workflow, number: position.number });
-        expect(result.percent).toBe(Math.round((100 * position.number) / totals[workflow]));
+        const result = runProgress({ workflow, step: position.step, number: position.number });
+        const progressStep =
+          position.step === "build-plan-gaps-remediate-holistic" ? 10 : position.number;
+        expect(result.percent).toBe(Math.round((100 * progressStep) / totals[workflow]));
         expect(result.progressLine).toContain(
           `Step ${position.number}/${totals[workflow]} ${position.title}`,
         );
@@ -165,9 +167,15 @@ describe("workflow progress", () => {
     expect(runProgress({ workflow: "ship", number: 3 }).progressLine).toBe(
       "Progress: ███░░░░░░░ 25% · Step 3/12 Base Check",
     );
+    expect(
+      runProgress({ workflow: "ship", step: "ship-regression-guard", number: 3 }).progressLine,
+    ).toBe("Progress: ███░░░░░░░ 25% · Step 3/12 Base Check");
     expect(runProgress({ workflow: "ship", number: 9 }).progressLine).toBe(
       "Progress: ████████░░ 75% · Step 9/12 Re-validate",
     );
+    expect(
+      runProgress({ workflow: "ship", step: "ship-bookkeeping-push", number: 9 }).progressLine,
+    ).toBe("Progress: ████████░░ 75% · Step 9/12 Re-validate");
     expect(runProgress({ workflow: "build", step: "build-plan-tests" }).percent).toBe(
       runProgress({ workflow: "build", step: "build-plan-tasks" }).percent,
     );

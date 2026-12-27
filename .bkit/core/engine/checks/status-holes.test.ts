@@ -2211,4 +2211,105 @@ describe("check — verdict metadata", () => {
     expect(verdict.evidenceHoles.map((h) => h.step)).toEqual(["build-a"]);
     expect(verdict.holey).toBe(true);
   });
+
+  it("recognizes conditional build-test-proof step including post-replay Decision Pause before build-summary", () => {
+    const buildContract = deriveContract(flowMd("build"), "build");
+    expect(buildContract.universe).toContain("build-test-proof");
+
+    const step15Md = [
+      "## 🧠 Step 15 — Summary",
+      "1. Audit planned tests:",
+      "```bash",
+      '"{BKIT}" tests green --file="{STATUS}" --workflow=build --plan="p.md" --log="g.md"',
+      "```",
+      "- **If** `UNPROVEN_TESTS` is not empty:",
+      "  ```bash",
+      '  "{BKIT}" tests replay --file="{STATUS}" --plan="p.md" --out="e.md"',
+      '  "{BKIT}" status invocation --workflow=build --step=build-test-proof --file="{STATUS}" --agent=bkit-build-test-proof',
+      '  "{BKIT}" tests replay --apply --file="{STATUS}" --plan="p.md" --proof="p.md"',
+      '  "{BKIT}" steps finish --workflow=build --step=build-test-proof --file="{STATUS}" --attempt=next --number=15 --title="Test Proof"',
+      '  "{BKIT}" tests green --file="{STATUS}" --workflow=build --plan="p.md" --log="g.md"',
+      "  ```",
+      "2. Write summary:",
+      "```bash",
+      '"{BKIT}" workflows summary --workflow=build --file="{STATUS}" --publish=true',
+      "```",
+      "3. Finish:",
+      "```bash",
+      '"{BKIT}" steps finish --workflow=build --step=build-summary --file="{STATUS}" --attempt=1 --number=15 --title=Summary',
+      "```",
+      "```bash",
+      '"{BKIT}" prs probe --base=dev',
+      "```",
+    ].join("\n");
+
+    const syntheticContract = deriveContract(step15Md, "build");
+    const call = (noun: string, verb: string): StatusRow => ({
+      type: "engine-call",
+      workflow: "build",
+      at: AT,
+      noun,
+      verb,
+    });
+
+    // Replay ran build-test-proof, re-ran tests green, then paused at build-decision before build-summary.
+    const pausedVerdict = check(
+      [
+        call("tests", "green"),
+        call("tests", "replay"),
+        call("status", "invocation"),
+        call("tests", "replay"),
+        call("steps", "finish"),
+        stepRow("build-test-proof"),
+        call("tests", "green"),
+        stepRow("build-decision"),
+      ],
+      syntheticContract,
+    );
+    expect(pausedVerdict.holey).toBe(false);
+    expect(pausedVerdict.evidenceHoles).toEqual([]);
+    expect(pausedVerdict.unattributable).toEqual([]);
+
+    // Clean build skipped build-test-proof and completed build-summary + prs probe.
+    const cleanVerdict = check(
+      [
+        call("tests", "green"),
+        call("workflows", "summary"),
+        call("steps", "finish"),
+        stepRow("build-summary"),
+        call("prs", "probe"),
+      ],
+      syntheticContract,
+    );
+    expect(cleanVerdict.holey).toBe(false);
+    expect(cleanVerdict.evidenceHoles).toEqual([]);
+    expect(cleanVerdict.unattributable).toEqual([]);
+  });
+
+  it("handles nested If blocks in real bkit-build.md Step 15 without false holes on build-decision pause", () => {
+    const buildContract = deriveContract(flowMd("build"), "build");
+    const call = (noun: string, verb: string): StatusRow => ({
+      type: "engine-call",
+      workflow: "build",
+      at: AT,
+      noun,
+      verb,
+    });
+    const verdict = check(
+      [
+        call("tests", "green"),
+        call("tests", "replay"),
+        call("status", "invocation"),
+        call("tests", "replay"),
+        call("steps", "finish"),
+        stepRow("build-test-proof"),
+        call("tests", "green"),
+        stepRow("build-decision"),
+      ],
+      buildContract,
+    );
+    expect(verdict.holey).toBe(false);
+    expect(verdict.evidenceHoles).toEqual([]);
+    expect(verdict.unattributable).toEqual([]);
+  });
 });

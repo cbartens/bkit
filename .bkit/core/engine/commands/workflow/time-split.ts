@@ -73,6 +73,9 @@ export const MARK_ROWS: ReadonlySet<string> = new Set([
   "decision-answer",
   "compaction-advice",
   "finding-check",
+  "test-replay-receipt",
+  "test-proof",
+  "test-proof-apply",
 ]);
 
 function msOf(iso: unknown): number {
@@ -266,7 +269,7 @@ export function testAndLockSpans(rows: Array<Record<string, unknown>>): {
     if (endMs <= startMs) continue;
 
     const outcome = typeof r.outcome === "string" ? r.outcome : null;
-    const isWaitOnly = outcome === "lock-wait" || outcome === "gave-up";
+    const isWaitOnly = outcome === "lock-wait" || outcome === "gave-up" || outcome === "load-high";
 
     if (isWaitOnly) {
       const waitEnd = lockWaitMs > 0 ? Math.min(endMs, startMs + lockWaitMs) : endMs;

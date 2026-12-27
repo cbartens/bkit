@@ -9,8 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type StatusEvent, type StatusRow, appendLine, recordAction } from "../../ledgers/status";
 import { foldFrom, SCHEMA, totalsProblem, validate } from "../../ledgers/telemetry";
+import { runCommand, type CommandSpec } from "../lib";
 import { appendLedgerRows } from "./ledgers";
-import { readStatusEvents } from "./status";
+import { readStatusEvents, readStatusRows } from "./status";
+import { blockHash } from "./test-identity";
+import { testsReplayVerb } from "./test-proof";
 import {
   agentContextBlock,
   antigravityTranscripts,
@@ -5772,4 +5775,613 @@ describe("five-way time split helpers in run-facts", () => {
     });
     expect(emptyTime.activeSpans).toEqual([]);
   });
+
+  it("computes outcome.build.testProof counters from test-replay-receipt and test-proof rows", () => {
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:00Z",
+        run: 1,
+        evidenceHash: "ev-1",
+        task: 1,
+        originTask: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "b1",
+        candidateFileSha256: "s1",
+        candidateBlock: "k1",
+        originalRed: { state: "red", blob: "ob1", block: "ok1" },
+        testDiff: "",
+        preFixSha: "abc1234",
+        replay: { status: "red", redState: "red", failureMessage: "expected 1 to be 2" },
+        candidatePassed: true,
+      },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:01Z",
+        run: 1,
+        evidenceHash: "ev-2",
+        task: 2,
+        originTask: 2,
+        test: "b.test.ts",
+        testName: "t2",
+        candidateBlob: "b2",
+        candidateFileSha256: "s2",
+        candidateBlock: "k2",
+        originalRed: { state: "red", blob: "ob2", block: "ok2" },
+        testDiff: "",
+        preFixSha: "def5678",
+        replay: { status: "rejected-floor", redState: "passed" },
+        candidatePassed: true,
+      },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:02Z",
+        run: 1,
+        evidenceHash: "ev-3",
+        task: 3,
+        originTask: 3,
+        test: "c.test.ts",
+        testName: "t3",
+        candidateBlob: "b3",
+        candidateFileSha256: "s3",
+        candidateBlock: "k3",
+        originalRed: { state: "missing", blob: null, block: null },
+        testDiff: "",
+        preFixSha: null,
+        replay: { status: "skipped", skipReason: "shared-stack" },
+        candidatePassed: true,
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:06:00Z",
+        run: 1,
+        proofId: "p-1",
+        evidenceHash: "ev-1",
+        task: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "b1",
+        candidateFileSha256: "s1",
+        candidateBlock: "k1",
+        outcome: "red-replayed",
+        originalRed: { state: "red", blob: "ob1", block: "ok1" },
+        testDiff: "",
+        preFixSha: "abc1234",
+        replayFailure: { message: "expected 1 to be 2" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(1).toBe(2)",
+          rationale: "reproduced failure",
+        },
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        at: "2026-12-27T00:06:01Z",
+        run: 1,
+        proofId: "p-2",
+        evidenceHash: "ev-2",
+        task: 2,
+        test: "b.test.ts",
+        testName: "t2",
+        candidateBlob: "b2",
+        candidateFileSha256: "s2",
+        candidateBlock: "k2",
+        outcome: "history-equivalent",
+        originalRed: { state: "red", blob: "ob2", block: "ok2" },
+        testDiff: "",
+        preFixSha: null,
+        replayFailure: null,
+        candidatePassed: true,
+        reviewer: {
+          artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+          verdict: "HISTORY_EQUIVALENT",
+          assertion: "expect(ok).toBe(true)",
+          rationale: "refactor preserved assertion",
+        },
+      },
+    ];
+
+    const block = buildBlock(rows, [], []);
+    expect(block).toMatchObject({
+      testProof: {
+        unprovenInput: 3,
+        replayAttempted: 2,
+        replayRed: 1,
+        replayRejectedFloor: 1,
+        replaySkippedByReason: { "shared-stack": 1 },
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 1,
+        verdictOwnerRequired: 0,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 0,
+      },
+    });
+
+    const cleanRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+    ];
+    const clean = buildBlock(cleanRows, [], []);
+    expect("testProof" in clean).toBe(false);
+  });
+
+  it("counts verdictOwnerRequired, reviewerErrors, and hashDriftRefusals from test-proof-apply rows", () => {
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-proof-apply",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-27T00:05:00Z",
+        artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+        ownerRequired: 1,
+        reviewerErrors: 2,
+        hashDriftRefusals: 1,
+      },
+      {
+        type: "test-proof-apply",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-27T00:06:00Z",
+        artifact: "docs/plans/202612/logs/fid/build-test-proof-1.md",
+        ownerRequired: 2,
+        reviewerErrors: 0,
+        hashDriftRefusals: 1,
+      },
+    ];
+    const block = buildBlock(rows, [], []);
+    expect(block.testProof).toMatchObject({
+      verdictOwnerRequired: 2,
+      reviewerErrors: 2,
+      hashDriftRefusals: 2,
+    });
+  });
+
+  it("counts load-high tests-replay test-span waitMinutes and giveUps in outcome.testsLock", () => {
+    const rows: StatusRow[] = [
+      {
+        type: "test-span",
+        workflow: "build",
+        kind: "tests-replay",
+        at: "2026-12-27T00:05:00Z",
+        slots: 2,
+        lockWaitMs: 90_000,
+        testMs: 0,
+        outcome: "load-high",
+      },
+      {
+        type: "test-span",
+        workflow: "build",
+        kind: "tests-replay",
+        at: "2026-12-27T00:07:00Z",
+        slots: 2,
+        lockWaitMs: 30_000,
+        testMs: 60_000,
+        outcome: "pass",
+      },
+    ];
+
+    expect(testsLockBlock(rows)).toEqual({
+      slots: 2,
+      heldMinutes: 1,
+      waitMinutes: 2,
+      giveUps: 1,
+    });
+  });
+
+  it("counts ownerWaivers from real decision-answer rows referencing Question UNPROVEN decision files", () => {
+    const decisionDir = tmp();
+    write(
+      decisionDir,
+      "build-decision-1-1.md",
+      [
+        "Question: UNPROVEN",
+        "From: tests",
+        "Run: 2026-12-27T00:00:00Z",
+        "Attempt: 1",
+        "",
+        "**Q1 — Task 1 (`a.test.ts` `t1`):** Test could not prove red.",
+        "A) Accept — record an owner TEST EXCEPTION",
+        "B) Fix now — rewrite the test",
+        "Recommended: A) Accept — step 5",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      decisionDir,
+      "build-decision-1-2.md",
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        "**Q1 — Task 2:** Verify gap.",
+        "A) Accept — accept gap",
+        "B) Fix now — fix gap",
+        "Recommended: A) Accept — step 5",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+      {
+        type: "test-replay-receipt",
+        workflow: "build",
+        at: "2026-12-27T00:05:00Z",
+        run: 1,
+        evidenceHash: "ev-1",
+        task: 1,
+        originTask: 1,
+        test: "a.test.ts",
+        testName: "t1",
+        candidateBlob: "b1",
+        candidateFileSha256: "s1",
+        candidateBlock: "k1",
+        originalRed: { state: "missing", blob: null, block: null },
+        testDiff: "",
+        preFixSha: null,
+        replay: { status: "skipped", skipReason: "shared-stack" },
+        candidatePassed: true,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-27T00:06:00Z",
+        file: "build-decision-1-1.md",
+        q: 1,
+        answer: "Accept — the owner's choice (owner, 2026-12-27)",
+        by: "owner",
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-27T00:06:30Z",
+        file: "build-decision-1-1.md",
+        q: 1,
+        answer: "Accept — updated owner choice (owner, 2026-12-27)",
+        by: "owner",
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-27T00:07:00Z",
+        file: "build-decision-1-2.md",
+        q: 1,
+        answer: "Accept — the owner's choice (owner, 2026-12-27)",
+        by: "owner",
+      },
+    ];
+
+    const block = buildBlock(rows, [], [], decisionDir);
+    expect(block.testProof).toMatchObject({
+      ownerWaivers: 1,
+    });
+  });
+
+  it(
+    "resets stale ownerRequired after clean retry, preserves it across malformed retries, and folds superseded test-proof rows by test key",
+    TIMEOUT,
+    async () => {
+      const replayGroup: CommandSpec = {
+        noun: "tests",
+        summary: "test-proof retry harness",
+        verbs: { replay: testsReplayVerb },
+      };
+      const runApply = async (cwd: string, statusPath: string, verdictPath: string) =>
+        runCommand(
+          [
+            "tests",
+            "replay",
+            "--apply",
+            `--file=${statusPath}`,
+            "--workflow=build",
+            `--verdict=${verdictPath}`,
+            "--json",
+          ],
+          [replayGroup],
+          { classicVerbs: new Set(), cwd, io: { stdout: () => {}, stderr: () => {} } },
+        );
+
+      const { cwd } = repo();
+      const testBody = ['it("t1", () => {', "  expect(1).toBe(1);", "});", ""].join("\n");
+      write(cwd, "tests/a.test.ts", testBody);
+      const blob = git(cwd, "hash-object", "-w", "tests/a.test.ts");
+      const fileSha = createHash("sha256").update(testBody, "utf-8").digest("hex");
+      const block = blockHash(testBody, "t1");
+      const evidenceHash = "e".repeat(64);
+      const statusPath = path.join(cwd, "logs", "status.jsonl");
+      const verdictPath = path.join(cwd, "logs", "build-test-proof-1.md");
+
+      const seedStatus = (targetStatus: string) => {
+        write(
+          cwd,
+          path.relative(cwd, targetStatus),
+          [
+            { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+            {
+              type: "test-replay-receipt",
+              workflow: "build",
+              run: 1,
+              at: "2026-12-27T00:01:00Z",
+              evidenceHash,
+              task: 1,
+              originTask: 1,
+              test: "tests/a.test.ts",
+              testName: "t1",
+              candidateBlob: blob,
+              candidateFileSha256: fileSha,
+              candidateBlock: block,
+              originalRed: { state: "red", blob, block },
+              testDiff: "",
+              preFixSha: "1".repeat(40),
+              replay: { status: "red", redState: "red", failureMessage: "expected 1" },
+              candidatePassed: true,
+            },
+          ]
+            .map((r) => JSON.stringify(r))
+            .join("\n") + "\n",
+        );
+      };
+
+      const ownerVerdict = [
+        "Verdict: CONCERNS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "### Task 1 — `tests/a.test.ts` :: `t1`",
+        "- **Proof:** OWNER_REQUIRED",
+        `- **evidenceHash:** \`${evidenceHash}\``,
+        "- **failingAssertion:** `none`",
+        "- **rationale:** needs owner review",
+        "",
+      ].join("\n");
+
+      const cleanVerdict = [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "### Task 1 — `tests/a.test.ts` :: `t1`",
+        "- **Proof:** REPLAY_PROVEN",
+        `- **evidenceHash:** \`${evidenceHash}\``,
+        "- **failingAssertion:** `expect(1).toBe(1)`",
+        "- **rationale:** clean retry proved replay",
+        "",
+      ].join("\n");
+
+      // Scenario 1: OWNER_REQUIRED followed by a malformed retry preserves verdictOwnerRequired: 1,
+      // then a clean retry resets verdictOwnerRequired back to 0.
+      seedStatus(statusPath);
+      fs.writeFileSync(verdictPath, ownerVerdict);
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      fs.writeFileSync(verdictPath, "Verdict: PASS\nmissing verdict end marker\n");
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+        reviewerErrors: 1,
+      });
+
+      fs.writeFileSync(verdictPath, cleanVerdict);
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictReplayProven: 1,
+        verdictOwnerRequired: 0,
+      });
+
+      // Scenario 2: Superseded test-proof rows for the same (task, test, testName) with different proofIds
+      // must fold by test key instead of double-counting both history-equivalent and red-replayed.
+      const supersededRows: StatusRow[] = [
+        { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+        {
+          type: "test-proof",
+          workflow: "build",
+          run: 1,
+          at: "2026-12-27T00:05:00Z",
+          proofId: "proof-old",
+          evidenceHash: "ev-1",
+          task: 1,
+          test: "tests/a.test.ts",
+          testName: "t1",
+          candidateBlob: blob,
+          candidateFileSha256: fileSha,
+          candidateBlock: block,
+          outcome: "history-equivalent",
+          originalRed: { state: "red", blob, block },
+          testDiff: "",
+          preFixSha: null,
+          replayFailure: null,
+          candidatePassed: true,
+          reviewer: {
+            artifact: "logs/build-test-proof-1.md",
+            verdict: "HISTORY_EQUIVALENT",
+            assertion: "expect(1).toBe(1)",
+            rationale: "initial history classification",
+          },
+        },
+        {
+          type: "test-proof",
+          workflow: "build",
+          run: 1,
+          at: "2026-12-27T00:06:00Z",
+          proofId: "proof-new",
+          evidenceHash: "ev-2",
+          task: 1,
+          test: "tests/a.test.ts",
+          testName: "t1",
+          candidateBlob: blob,
+          candidateFileSha256: fileSha,
+          candidateBlock: block,
+          outcome: "red-replayed",
+          originalRed: { state: "red", blob, block },
+          testDiff: "",
+          preFixSha: "1".repeat(40),
+          replayFailure: { message: "expected 1" },
+          candidatePassed: true,
+          reviewer: {
+            artifact: "logs/build-test-proof-1.md",
+            verdict: "REPLAY_PROVEN",
+            assertion: "expect(1).toBe(1)",
+            rationale: "superseded by replay proof",
+          },
+        },
+      ];
+      expect(buildBlock(supersededRows, [], []).testProof).toMatchObject({
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 0,
+      });
+    },
+  );
+
+  it(
+    "preserves verdictOwnerRequired across empty-body and unparsed-heading malformed retries",
+    TIMEOUT,
+    async () => {
+      const replayGroup: CommandSpec = {
+        noun: "tests",
+        summary: "test-proof malformed body retry harness",
+        verbs: { replay: testsReplayVerb },
+      };
+      const runApply = async (cwd: string, statusPath: string, verdictPath: string) =>
+        runCommand(
+          [
+            "tests",
+            "replay",
+            "--apply",
+            `--file=${statusPath}`,
+            "--workflow=build",
+            `--verdict=${verdictPath}`,
+            "--json",
+          ],
+          [replayGroup],
+          { classicVerbs: new Set(), cwd, io: { stdout: () => {}, stderr: () => {} } },
+        );
+
+      const { cwd } = repo();
+      const testBody = ['it("t1", () => {', "  expect(1).toBe(1);", "});", ""].join("\n");
+      write(cwd, "tests/a.test.ts", testBody);
+      const blob = git(cwd, "hash-object", "-w", "tests/a.test.ts");
+      const fileSha = createHash("sha256").update(testBody, "utf-8").digest("hex");
+      const block = blockHash(testBody, "t1");
+      const evidenceHash = "e".repeat(64);
+      const statusPath = path.join(cwd, "logs", "status.jsonl");
+      const verdictPath = path.join(cwd, "logs", "build-test-proof-1.md");
+
+      write(
+        cwd,
+        path.relative(cwd, statusPath),
+        [
+          { type: "workflow-started", workflow: "build", run: 1, at: "2026-12-27T00:00:00Z" },
+          {
+            type: "test-replay-receipt",
+            workflow: "build",
+            run: 1,
+            at: "2026-12-27T00:01:00Z",
+            evidenceHash,
+            task: 1,
+            originTask: 1,
+            test: "tests/a.test.ts",
+            testName: "t1",
+            candidateBlob: blob,
+            candidateFileSha256: fileSha,
+            candidateBlock: block,
+            originalRed: { state: "red", blob, block },
+            testDiff: "",
+            preFixSha: "1".repeat(40),
+            replay: { status: "red", redState: "red", failureMessage: "expected 1" },
+            candidatePassed: true,
+          },
+        ]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n",
+      );
+
+      // Pass 1: valid OWNER_REQUIRED verdict sets verdictOwnerRequired: 1.
+      fs.writeFileSync(
+        verdictPath,
+        [
+          "Verdict: CONCERNS",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "### Task 1 — `tests/a.test.ts` :: `t1`",
+          "- **Proof:** OWNER_REQUIRED",
+          `- **evidenceHash:** \`${evidenceHash}\``,
+          "- **failingAssertion:** `none`",
+          "- **rationale:** needs owner review",
+          "",
+        ].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      // Retry 1: valid header + empty body must preserve verdictOwnerRequired: 1.
+      fs.writeFileSync(
+        verdictPath,
+        ["Verdict: CONCERNS", "", "<!-- verdict:end -->", "", "# Build Test Proof", ""].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      // Retry 2: valid header + wholly unparsed `### Task 1` heading must preserve verdictOwnerRequired: 1.
+      fs.writeFileSync(
+        verdictPath,
+        [
+          "Verdict: CONCERNS",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "### Task 1",
+          "- **Proof:** OWNER_REQUIRED",
+          "",
+        ].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictOwnerRequired: 1,
+      });
+
+      // Retry 3: clean parsed retry resets verdictOwnerRequired back to 0.
+      fs.writeFileSync(
+        verdictPath,
+        [
+          "Verdict: PASS",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "### Task 1 — `tests/a.test.ts` :: `t1`",
+          "- **Proof:** REPLAY_PROVEN",
+          `- **evidenceHash:** \`${evidenceHash}\``,
+          "- **failingAssertion:** `expect(1).toBe(1)`",
+          "- **rationale:** clean retry proved replay",
+          "",
+        ].join("\n"),
+      );
+      expect(await runApply(cwd, statusPath, verdictPath)).toBe(0);
+      expect(buildBlock(readStatusRows(statusPath), [], []).testProof).toMatchObject({
+        verdictReplayProven: 1,
+        verdictOwnerRequired: 0,
+      });
+    },
+  );
 });

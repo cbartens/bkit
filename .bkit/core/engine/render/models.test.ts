@@ -72,7 +72,7 @@ const HAIKU_PROMPTS = (() => {
 // ---------------------------------------------------------------------------
 
 describe("parseModelLookup", () => {
-  it("pairs all 27 Opus roles with Astra and all 13 Sonnet roles with Sol", () => {
+  it("pairs all 28 Opus roles with Astra and all 13 Sonnet roles with Sol", () => {
     const file = path.join(getBkitDocsRoot(), "prompts.md");
     const claude = parseModelLookupForColumn(file, "Anthropic");
     const codex = parseModelLookupForColumn(file, "OpenAI");
@@ -86,7 +86,7 @@ describe("parseModelLookup", () => {
       expect(codex.get(name), name).toBe(tiers.get(model));
     }
     const pins = [...codex.values()];
-    expect(pins.filter((pin) => pin === "gpt-6.3-astra")).toHaveLength(27);
+    expect(pins.filter((pin) => pin === "gpt-6.3-astra")).toHaveLength(28);
     expect(pins.filter((pin) => pin === "gpt-6.2-sol")).toHaveLength(13);
   });
 

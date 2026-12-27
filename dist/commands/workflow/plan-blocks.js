@@ -66,7 +66,9 @@ export const testTier = (file) => /\.integration\.test\./.test(file)
     ? "Integration"
     : /\.live\.test\./.test(file)
         ? "@live (golden)"
-        : "Unit";
+        : /\.e2e\.(?:test|spec)\.|(?:^|\/)e2e\//i.test(file)
+            ? "E2E"
+            : "Unit";
 /**
  * The plan's Reuse Inventory: the first table under the first heading naming Reuse
  * Inventory, before the next heading of the same or a higher level. Each row's `File`
@@ -98,20 +100,24 @@ export function derivedTestMatrix(text) {
     const table = firstTable(lines, /^#{2,4} .*Derived Test Matrix/i);
     if (table === null)
         return null;
+    const typeColumn = table.cols.findIndex((c) => /^type\b/i.test(c));
     const column = table.cols.findIndex((c) => /^task\b/i.test(c));
     const rows = [];
     for (let i = table.head + 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) {
         const cells = tableCells(lines[i]);
+        const rawTier = typeColumn < 0 ? "" : (cells[typeColumn] ?? "").trim();
         rows.push({
             line: lines[i],
             number: i + 1,
             cells,
+            tier: rawTier === "" ? null : rawTier,
             tasks: column < 0 ? [] : [...(cells[column] ?? "").matchAll(/\d+/g)].map((m) => Number(m[0])),
         });
     }
     return {
         head: lines.slice(table.head, table.head + 2),
         line: table.head + 1,
+        typeColumn: typeColumn < 0 ? null : typeColumn,
         taskColumn: column < 0 ? null : column,
         rows,
     };

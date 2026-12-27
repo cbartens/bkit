@@ -1306,10 +1306,43 @@ function allowDirenv(root, wt, log) {
     }
     return true;
 }
-/** Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run". */
+/** Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run" and timeout as 124. */
 export function install(wt, log, opts = {}) {
     const [cmd, ...args] = installCommand({ frozen: true, preferOffline: opts.preferOffline });
-    const res = spawnSync(cmd, args, { cwd: wt, encoding: "utf-8", maxBuffer: 1 << 26 });
+    if (opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0) {
+        const watchdog = [
+            'const { spawn } = require("node:child_process");',
+            "const ms = Number(process.argv[1]);",
+            "const [bin, ...binArgs] = JSON.parse(process.argv[2]);",
+            'const detached = process.platform !== "win32";',
+            'const child = spawn(bin, binArgs, { detached, stdio: ["ignore", 1, 2] });',
+            "let timedOut = false;",
+            "const killGroup = (sig) => { if (child.pid === undefined) return; try { if (detached) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };",
+            'const timer = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); setTimeout(() => { killGroup("SIGKILL"); process.exit(124); }, 100).unref(); }, ms);',
+            'child.on("error", () => { clearTimeout(timer); process.exit(127); });',
+            'child.on("exit", (code) => { clearTimeout(timer); if (timedOut) { killGroup("SIGKILL"); process.exit(124); } process.exit(code ?? 1); });',
+        ].join("\n");
+        const res = spawnSync(process.execPath, ["-e", watchdog, String(opts.timeoutMs), JSON.stringify([cmd, ...args])], {
+            cwd: wt,
+            encoding: "utf-8",
+            maxBuffer: 1 << 26,
+            env: opts.env ?? process.env,
+        });
+        const status = res.error ? 127 : (res.status ?? 1);
+        if (status !== 0) {
+            const tail = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n").slice(-20);
+            for (const line of tail)
+                if (line)
+                    log(line);
+        }
+        return status;
+    }
+    const res = spawnSync(cmd, args, {
+        cwd: wt,
+        encoding: "utf-8",
+        maxBuffer: 1 << 26,
+        env: opts.env ?? process.env,
+    });
     const status = res.error ? 127 : (res.status ?? 1);
     if (status !== 0) {
         const tail = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n").slice(-20);

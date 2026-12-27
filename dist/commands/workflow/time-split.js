@@ -28,6 +28,9 @@ export const MARK_ROWS = new Set([
     "decision-answer",
     "compaction-advice",
     "finding-check",
+    "test-replay-receipt",
+    "test-proof",
+    "test-proof-apply",
 ]);
 function msOf(iso) {
     return typeof iso === "string" ? Date.parse(iso) : NaN;
@@ -218,7 +221,7 @@ export function testAndLockSpans(rows) {
         if (endMs <= startMs)
             continue;
         const outcome = typeof r.outcome === "string" ? r.outcome : null;
-        const isWaitOnly = outcome === "lock-wait" || outcome === "gave-up";
+        const isWaitOnly = outcome === "lock-wait" || outcome === "gave-up" || outcome === "load-high";
         if (isWaitOnly) {
             const waitEnd = lockWaitMs > 0 ? Math.min(endMs, startMs + lockWaitMs) : endMs;
             if (waitEnd > startMs)

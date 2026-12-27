@@ -573,6 +573,7 @@ export const ROW_FIELDS = {
     "build/build-run-tests": ["attempt", "scope"],
     "build/build-failure-diagnose": ["attempt"],
     "build/build-failure-remediate": ["attempt"],
+    "build/build-test-proof": ["attempt"],
     "build/build-summary": ["attempt"],
     "debug/debug-run-tests": ["attempt", "scope"],
     "debug/context-fetch": ["attempt"],
@@ -897,12 +898,13 @@ function gateChecks(cwd, o) {
     else if (o.issue !== undefined) {
         throw new CommandError(EXIT.USAGE, "--issue needs --fid");
     }
+    const allowPendingPlaceholders = o.step === "build-test-proof";
     for (const [i, a] of [...o.artifacts, ...(o.derivedArtifacts ?? [])].entries()) {
         if (isUrl(a))
             continue;
         const problem = artifactProblem(cwd, a);
         add(`artifact ${a}`, problem, "present and non-empty");
-        if (problem || i >= o.artifacts.length)
+        if (problem || i >= o.artifacts.length || allowPendingPlaceholders)
             continue;
         const left = placeholderLines(path.resolve(cwd, a));
         add(`placeholders ${a}`, left.length ? `PENDING left on line(s) ${left.join(", ")}` : undefined, "none left");

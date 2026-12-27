@@ -4,11 +4,11 @@
     "reason": "Restore manager and worker rules lost in the 18 Dec prompt restructure (1304)"
   },
   "prompts": {
-    "ceiling": 86911,
-    "reason": "Merge #1236 prompt and workflow updates onto dev (d953e79b6 after #1197)"
+    "ceiling": 88012,
+    "reason": "Merge #1369 (Step 15 automatic pre-fix test replay and test-proof review) onto dev (d05ddd543 after #1197 and #1236)"
   },
   "workflows": {
-    "ceiling": 57720,
-    "reason": "Merge #1236 prompt and workflow updates onto dev (d953e79b6 after #1197)"
+    "ceiling": 57967,
+    "reason": "Merge #1369 (Step 15 automatic pre-fix test replay and test-proof review) onto dev (d05ddd543 after #1197 and #1236)"
   }
 }

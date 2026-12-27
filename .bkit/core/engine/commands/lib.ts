@@ -235,8 +235,11 @@ export function readLockStatus(file: string): LockStatus | null {
 export function writeLockStatus(file: string, status: LockStatus): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
-  const body = `lock=${status.lock}\noutcome=${status.outcome}\nholder=${status.holder}\n`;
-  fs.writeFileSync(tmp, body, "utf-8");
+  const lines = [`lock=${status.lock}`, `outcome=${status.outcome}`, `holder=${status.holder}`];
+  if (status.waitMs !== undefined) lines.push(`wait_ms=${Math.max(0, Math.round(status.waitMs))}`);
+  if (status.heldMs !== undefined) lines.push(`held_ms=${Math.max(0, Math.round(status.heldMs))}`);
+  if (status.slots !== undefined) lines.push(`slots=${Math.max(1, Math.round(status.slots))}`);
+  fs.writeFileSync(tmp, `${lines.join("\n")}\n`, "utf-8");
   fs.renameSync(tmp, file);
 }
 

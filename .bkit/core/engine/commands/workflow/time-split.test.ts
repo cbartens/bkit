@@ -262,4 +262,24 @@ describe("time-split", () => {
     expect(step2FromChatSpans.idle).toBe(0);
     expect(step2FromChatSpans.agentWork).toBe(5);
   });
+
+  it("skips test-replay-receipt and test-proof mark rows and treats load-high test-span rows as wait-only in step timing", () => {
+    expect(MARK_ROWS.has("test-replay-receipt")).toBe(true);
+    expect(MARK_ROWS.has("test-proof")).toBe(true);
+
+    const { testSpans, lockWaitSpans } = testAndLockSpans([
+      {
+        type: "test-span",
+        workflow: "build",
+        step: "tests-replay",
+        startedAt: isoAt(2),
+        endedAt: isoAt(5),
+        lockWaitMs: 3 * MIN,
+        testMs: 0,
+        outcome: "load-high",
+      },
+    ]);
+    expect(lockWaitSpans).toEqual([[T0 + 2 * MIN, T0 + 5 * MIN]]);
+    expect(testSpans).toEqual([]);
+  });
 });

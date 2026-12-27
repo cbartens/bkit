@@ -177,5 +177,21 @@ describe("untrusted-fence", () => {
         expect(unannounced).toEqual([]);
       });
     }
+
+    it("bkit-build.md names build-unproven-evidence untrusted input on the Context: line above Read:", () => {
+      const rel = ".bkit/core/workflows/bkit-build.md";
+      const lines = read(rel).split("\n");
+      const readLines = lines
+        .map((line, i) => ({ line, i }))
+        .filter(({ line }) => /^\s*Read:.*build-unproven-evidence-/.test(line));
+      expect(
+        readLines.length,
+        `no build-unproven-evidence- Read: line found in ${rel}`,
+      ).toBeGreaterThan(0);
+      for (const { i } of readLines) {
+        expect(namesUntrustedInput(lines[i - 1]), `${rel}:${i + 1}`).toBe(true);
+        expect(lines[i - 1], `${rel}:${i + 1}`).toContain("build-unproven-evidence-");
+      }
+    });
   });
 });

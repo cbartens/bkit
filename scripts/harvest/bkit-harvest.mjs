@@ -2352,6 +2352,57 @@ export function validateTotals(row) {
     );
   const f = b?.challenge?.findings;
   if (f) same("build.challenge.findings.total", f.total, f.CRITICAL + f.HIGH + f.MEDIUM + f.LOW);
+  const tp = b?.testProof;
+  if (tp !== undefined) {
+    const REPLAY_SKIP_REASONS = new Set([
+      "file-missing",
+      "script-undeclared",
+      "no-safe-base",
+      "worktree-install-off",
+      "adopt-mode",
+      "shared-stack",
+      "install-failed",
+      "replay-budget-exceeded",
+      "replay-timeout",
+      "lock-refused",
+      "wait-budget-exceeded",
+    ]);
+    if (!tp || typeof tp !== "object" || Array.isArray(tp)) {
+      problems.push("build.testProof must be an object");
+    } else {
+      for (const k of [
+        "unprovenInput",
+        "replayAttempted",
+        "replayRed",
+        "replayRejectedFloor",
+        "verdictReplayProven",
+        "verdictHistoryEquivalent",
+        "verdictOwnerRequired",
+        "reviewerErrors",
+        "hashDriftRefusals",
+        "managerVerifiedClosures",
+        "ownerWaivers",
+      ]) {
+        const v = tp[k];
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+          problems.push(`build.testProof.${k} must be a non-negative integer`);
+        }
+      }
+      const skipped = tp.replaySkippedByReason;
+      if (!skipped || typeof skipped !== "object" || Array.isArray(skipped)) {
+        problems.push("build.testProof.replaySkippedByReason must be an object");
+      } else {
+        for (const [reason, count] of Object.entries(skipped)) {
+          if (!REPLAY_SKIP_REASONS.has(reason)) {
+            problems.push(`build.testProof.replaySkippedByReason has unknown key: ${reason}`);
+          }
+          if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+            problems.push(`build.testProof.replaySkippedByReason.${reason} must be a non-negative integer`);
+          }
+        }
+      }
+    }
+  }
 
   return problems.length ? { ok: false, reason: problems[0] } : { ok: true };
 }
@@ -3658,6 +3709,84 @@ export function renderReport(ledgerRows, names, now = Date.now(), logDirs = new 
         }),
     ),
   );
+
+  const testProofRows = outcomes.filter((r) => r.build?.testProof);
+  if (testProofRows.length > 0) {
+    const totals = {
+      runs: testProofRows.length,
+      unprovenInput: 0,
+      replayAttempted: 0,
+      replayRed: 0,
+      replayRejectedFloor: 0,
+      verdictReplayProven: 0,
+      verdictHistoryEquivalent: 0,
+      verdictOwnerRequired: 0,
+      reviewerErrors: 0,
+      hashDriftRefusals: 0,
+      managerVerifiedClosures: 0,
+      ownerWaivers: 0,
+      skipped: {},
+    };
+    for (const r of testProofRows) {
+      const tp = r.build.testProof;
+      totals.unprovenInput += tp.unprovenInput ?? 0;
+      totals.replayAttempted += tp.replayAttempted ?? 0;
+      totals.replayRed += tp.replayRed ?? 0;
+      totals.replayRejectedFloor += tp.replayRejectedFloor ?? 0;
+      totals.verdictReplayProven += tp.verdictReplayProven ?? 0;
+      totals.verdictHistoryEquivalent += tp.verdictHistoryEquivalent ?? 0;
+      totals.verdictOwnerRequired += tp.verdictOwnerRequired ?? 0;
+      totals.reviewerErrors += tp.reviewerErrors ?? 0;
+      totals.hashDriftRefusals += tp.hashDriftRefusals ?? 0;
+      totals.managerVerifiedClosures += tp.managerVerifiedClosures ?? 0;
+      totals.ownerWaivers += tp.ownerWaivers ?? 0;
+      for (const [reason, count] of Object.entries(tp.replaySkippedByReason ?? {})) {
+        totals.skipped[reason] = (totals.skipped[reason] ?? 0) + count;
+      }
+    }
+    const skipSummary =
+      Object.entries(totals.skipped)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${v}`)
+        .join(", ") || "-";
+    out.push("### Test proof\n");
+    out.push(
+      table(
+        [
+          "Runs",
+          "Unproven",
+          "Attempted",
+          "Red",
+          "Rejected floor",
+          "Replay proven",
+          "History equivalent",
+          "Owner required",
+          "Reviewer errors",
+          "Hash drift refusals",
+          "Manager closures",
+          "Owner waivers",
+          "Skipped by reason",
+        ],
+        [
+          [
+            totals.runs,
+            totals.unprovenInput,
+            totals.replayAttempted,
+            totals.replayRed,
+            totals.replayRejectedFloor,
+            totals.verdictReplayProven,
+            totals.verdictHistoryEquivalent,
+            totals.verdictOwnerRequired,
+            totals.reviewerErrors,
+            totals.hashDriftRefusals,
+            totals.managerVerifiedClosures,
+            totals.ownerWaivers,
+            skipSummary,
+          ],
+        ],
+      ),
+    );
+  }
 
   out.push(
     "### Plan shape\n\n" +

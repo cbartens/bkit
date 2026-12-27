@@ -2205,6 +2205,24 @@ describe("bkit status row", () => {
     expect(fs.readFileSync(file, "utf-8")).toBe(before);
   });
 
+  it("refuses hand-written test-replay-receipt and test-proof rows with tests replay owner hints", async () => {
+    const file = log([started("build", "2026-10-01T00:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    for (const type of ["test-replay-receipt", "test-proof"] as const) {
+      const r = await run([
+        "status",
+        "row",
+        `--file=${file}`,
+        "--workflow=build",
+        `--type=${type}`,
+        "--field=task=1",
+      ]);
+      expect(r.code).toBe(2);
+      expect(`${JSON.stringify(r.json)}${r.err}`).toContain("tests replay");
+      expect(fs.readFileSync(file, "utf-8")).toBe(before);
+    }
+  });
+
   it("refuses --type=auto-decision and names bkit decisions record", async () => {
     const file = log([started("design", "2026-10-01T00:00:00Z")]);
     const before = fs.readFileSync(file, "utf-8");

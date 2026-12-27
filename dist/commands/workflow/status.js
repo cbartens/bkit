@@ -1110,6 +1110,9 @@ export const statusCommand = {
                         "decision-answer": "`decisions apply` or `decisions record`",
                         "compaction-advice": "`steps finish`",
                         "finding-check": "`review check`",
+                        "test-replay-receipt": "`tests replay`",
+                        "test-proof": "`tests replay`",
+                        "test-proof-apply": "`tests replay`",
                     };
                     throw new CommandError(EXIT.USAGE, `--type ${type} is written by the engine; use ${owners[type] ?? "its owning verb"}`);
                 }

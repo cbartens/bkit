@@ -433,6 +433,19 @@ pnpm harvest --rescan    # after a change to how the scan counts: re-read every 
 - Growth: ~2 KB a `chat` row; ~450 chats + ~30 runs a month, plus a row per scan for each changing open row and one on settling → `MAX_ROWS_BEFORE_ROLLUP` (5000) in 6 to 9 months.
 - Tests: `pnpm test:harvest` (script), vitest `scripts/harvest/*.test.ts` (ledger step).
 
+## Step 15 test-proof replay observability
+
+- **Canonical `[bkit-tests]` stderr log signatures:**
+  - `[bkit-tests] replay skipped <test> (<testName>): <skipReason>` — emitted when `bkit tests replay` safe-skips a test under a closed `ReplaySkipReason`.
+  - `[bkit-tests] replay copy filtered: <dirs>` — emitted when `tests-base.ts` filters compiled build-output directories (`dist`, `build`, `.next`, `out`) from `worktreeCopy`.
+  - `[bkit-tests] replay floor rejected <test> (<testName>): <redState>` — emitted when pre-fix replay fails the mechanical floor (`judgeRed !== "red"`).
+  - `[bkit-tests] replay legacy red-log unreadable (<path>): <reason>` — emitted when a legacy `build-tests-red` row lacks structured failure fields and its fallback log is missing or unreadable.
+  - `[bkit-tests] replay reviewer output invalid (<artifact>): <reason>` — emitted when `bkit tests replay --apply` rejects malformed or unfinished reviewer output.
+  - `[bkit-tests] replay apply rejected <test> (<testName>): <reason> (expected=<expected>, actual=<actual>)` — emitted when `--apply` rejects a verdict fail-closed on hash mismatch, failed floor, or live hash drift.
+- **Friction hooks:** malformed or incomplete `@bkit-build-test-proof` output appends a best-effort `tool-failure` row to `.bkit/friction.jsonl` (`step: "build-test-proof"`) without aborting Step 15.
+- **`tests-replay` `test-span` rows:** isolated pre-fix replay and live candidate checks record `test-span` rows with `step: "tests-replay"`, including `outcome: "load-high"` with `waitMs` populated from `room.waitedS * 1000`. `testsLockBlock()` counts `load-high` spans in both `waitMinutes` and `giveUps`.
+- **`outcome.build.testProof` counters:** computed from active-run `test-replay-receipt`, `test-proof`, and `decision-answer` rows at close and aggregated by `bkit stats` and `harvest/stats.md`: `unprovenInput`, `replayAttempted`, `replayRed`, `replayRejectedFloor`, `replaySkippedByReason`, `verdictReplayProven`, `verdictHistoryEquivalent`, `verdictOwnerRequired`, `reviewerErrors`, `hashDriftRefusals`, `managerVerifiedClosures`, and `ownerWaivers`.
+
 ## Open questions
 
 None recorded.

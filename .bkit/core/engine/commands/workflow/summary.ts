@@ -34,6 +34,9 @@ import {
   type UnsettledSummaryItem,
 } from "./summary-findings.js";
 import { RED_STEP, redTestsOf, TAKEOVER_STEP } from "./tests.js";
+import { scrubSecrets } from "./scrub-secrets.js";
+
+const MAX_TEST_PROOF_ASSERTION_CHARS = 500;
 
 /** What a taken-over test's red state proves, in the summary's words. */
 const handedWords = (state: string) => {
@@ -1153,6 +1156,72 @@ export function buildSummary(input: SummaryInput): Summary {
       out.push(
         `- TASK ${String(r.task)} added by the build: takes over \`${oneLine(String(r.name))}\` in \`${oneLine(String(r.test))}\` from TASK ${String(r.from)} — ${oneLine(String(r.reason ?? ""))}`,
       );
+
+    // Side-by-side proof table for active-run `test-proof` rows; omitted on clean builds.
+    const proofRows = input.rows.filter(
+      (r) =>
+        r.type === "test-proof" &&
+        (r.workflow === undefined || r.workflow === "build") &&
+        typeof r.test === "string" &&
+        typeof r.testName === "string",
+    );
+    if (proofRows.length > 0) {
+      const esc = (s: string) => oneLine(s).replaceAll("|", "\\|");
+      out.push(
+        "",
+        "## Test Proofs",
+        "",
+        "| Task | Test | Original Red | Proof Path | Pre-Fix SHA | Failing Assertion | Verdict |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+      );
+      for (const r of proofRows) {
+        const taskLabel = typeof r.task === "number" ? `TASK ${r.task}` : "—";
+        const testCell = `\`${esc(String(r.test))}\` :: \`${esc(String(r.testName))}\``;
+        const orig =
+          r.originalRed && typeof r.originalRed === "object"
+            ? (r.originalRed as Record<string, unknown>)
+            : undefined;
+        const origState = typeof orig?.state === "string" ? orig.state : "missing";
+        const origMsg =
+          typeof orig?.failureMessage === "string" && orig.failureMessage.trim()
+            ? ` — ${esc(orig.failureMessage)}`
+            : "";
+        const origCell = `\`${esc(origState)}\`${origMsg}`;
+        const outcomeCell = typeof r.outcome === "string" ? `\`${esc(r.outcome)}\`` : "—";
+        const shaCell =
+          typeof r.preFixSha === "string" && r.preFixSha.length > 0
+            ? `\`${esc(r.preFixSha.slice(0, 7))}\``
+            : "—";
+        const reviewer =
+          r.reviewer && typeof r.reviewer === "object"
+            ? (r.reviewer as Record<string, unknown>)
+            : undefined;
+        const replayFailure =
+          r.replayFailure && typeof r.replayFailure === "object"
+            ? (r.replayFailure as Record<string, unknown>)
+            : undefined;
+        const assertionRaw =
+          (typeof reviewer?.assertion === "string" && reviewer.assertion.trim()
+            ? reviewer.assertion
+            : undefined) ??
+          (typeof replayFailure?.message === "string" && replayFailure.message.trim()
+            ? replayFailure.message
+            : undefined);
+        const assertionCell = assertionRaw
+          ? esc(
+              scrubSecrets(assertionRaw, input.root ?? process.cwd()).slice(
+                0,
+                MAX_TEST_PROOF_ASSERTION_CHARS,
+              ),
+            )
+          : "—";
+        const verdictCell =
+          typeof reviewer?.verdict === "string" ? `\`${esc(reviewer.verdict)}\`` : "—";
+        out.push(
+          `| ${taskLabel} | ${testCell} | ${origCell} | ${outcomeCell} | ${shaCell} | ${assertionCell} | ${verdictCell} |`,
+        );
+      }
+    }
   }
 
   if (workflow === "plan") {

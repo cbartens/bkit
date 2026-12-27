@@ -307,6 +307,20 @@ export function mintTs(after) {
         ts = after + 1;
     return ts % 1000 === 0 ? ts + 1 : ts;
 }
+/** Closed enum of deterministic safe-skip reasons for Step 15 pre-fix replay. */
+export const REPLAY_SKIP_REASONS = new Set([
+    "file-missing",
+    "script-undeclared",
+    "no-safe-base",
+    "worktree-install-off",
+    "adopt-mode",
+    "shared-stack",
+    "install-failed",
+    "replay-budget-exceeded",
+    "replay-timeout",
+    "lock-refused",
+    "wait-budget-exceeded",
+]);
 /**
  * The context one subagent may fill before it hands over (the plan template's "about 160k
  * tokens" per build group). Rows store peaks only; readers judge them against this.
@@ -715,7 +729,15 @@ function oldRun(r) {
     ]));
     const parts = steps.map(([, st]) => st);
     const isBuild = r["workflow"] === "build" ||
-        ["verify", "gapsRemediate", "holistic", "challenge", "redTests", "planReviewed"].some((k) => k in r);
+        [
+            "verify",
+            "gapsRemediate",
+            "holistic",
+            "challenge",
+            "redTests",
+            "planReviewed",
+            "testProof",
+        ].some((k) => k in r);
     const ch = isObj(r["challenge"]) ? r["challenge"] : undefined;
     const f = isObj(ch?.["findings"]) ? ch["findings"] : undefined;
     const lines = objOf(r["lines"]);
@@ -788,6 +810,7 @@ function oldRun(r) {
                     : undefined,
                 redTests: numOr(r["redTests"]),
                 planReviewed: typeof r["planReviewed"] === "boolean" ? r["planReviewed"] : undefined,
+                testProof: isObj(r["testProof"]) ? r["testProof"] : undefined,
             })
             : undefined,
         scan: defined({ rows: r["sourceRows"], afterEnd: r["afterEnd"], settled: r["settled"] }),
@@ -1360,6 +1383,55 @@ export function validate(event) {
                     ok: false,
                     reason: `outcome build.planReviewed must be a boolean when present (got: ${String(buildObj["planReviewed"])})`,
                 };
+            }
+            const tp = buildObj["testProof"];
+            if (tp !== undefined) {
+                if (!isObj(tp)) {
+                    return { ok: false, reason: "outcome build.testProof must be an object when present" };
+                }
+                const numericKeys = [
+                    "unprovenInput",
+                    "replayAttempted",
+                    "replayRed",
+                    "replayRejectedFloor",
+                    "verdictReplayProven",
+                    "verdictHistoryEquivalent",
+                    "verdictOwnerRequired",
+                    "reviewerErrors",
+                    "hashDriftRefusals",
+                    "managerVerifiedClosures",
+                    "ownerWaivers",
+                ];
+                for (const k of numericKeys) {
+                    const v = tp[k];
+                    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+                        return {
+                            ok: false,
+                            reason: `outcome build.testProof.${k} must be a non-negative integer (got: ${String(v)})`,
+                        };
+                    }
+                }
+                const skipped = tp["replaySkippedByReason"];
+                if (!isObj(skipped)) {
+                    return {
+                        ok: false,
+                        reason: "outcome build.testProof.replaySkippedByReason must be an object",
+                    };
+                }
+                for (const [reason, count] of Object.entries(skipped)) {
+                    if (!REPLAY_SKIP_REASONS.has(reason)) {
+                        return {
+                            ok: false,
+                            reason: `outcome build.testProof.replaySkippedByReason has unknown key: ${reason}`,
+                        };
+                    }
+                    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+                        return {
+                            ok: false,
+                            reason: `outcome build.testProof.replaySkippedByReason.${reason} must be a non-negative integer`,
+                        };
+                    }
+                }
             }
         }
         const context = e["context"];

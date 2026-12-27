@@ -4264,4 +4264,47 @@ describe("outcome.unsticks", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("validates outcome.build.testProof counters and rejects unknown replaySkippedByReason keys", () => {
+    const validTestProof = {
+      unprovenInput: 3,
+      replayAttempted: 2,
+      replayRed: 1,
+      replayRejectedFloor: 1,
+      replaySkippedByReason: { "shared-stack": 1 },
+      verdictReplayProven: 1,
+      verdictHistoryEquivalent: 1,
+      verdictOwnerRequired: 0,
+      reviewerErrors: 0,
+      hashDriftRefusals: 0,
+      managerVerifiedClosures: 0,
+      ownerWaivers: 0,
+    };
+
+    expect(validate(outcomeEvent({ build: { testProof: validTestProof } })).ok).toBe(true);
+
+    const badSkipKey = validate(
+      outcomeEvent({
+        build: {
+          testProof: {
+            ...validTestProof,
+            replaySkippedByReason: { "unknown-skip-reason": 1 },
+          },
+        },
+      }),
+    );
+    expect(badSkipKey.ok).toBe(false);
+
+    const badNegative = validate(
+      outcomeEvent({
+        build: {
+          testProof: {
+            ...validTestProof,
+            replayRed: -1,
+          },
+        },
+      }),
+    );
+    expect(badNegative.ok).toBe(false);
+  });
 });

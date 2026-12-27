@@ -134,6 +134,39 @@ When a build finishes with a planned test that was rewritten or could not be pro
 | `analysis.ts` aggregates and surfaces `outcome.build.testProof` counters in `bkit stats` output | Unit | `.bkit/core/engine/commands/analysis.test.ts` | 9 |
 | `scripts/harvest/bkit-harvest.mjs` validates `outcome.build.testProof` telemetry rows and rejects unknown `replaySkippedByReason` keys during harvest | Unit | `scripts/harvest/bkit-harvest.test.mjs` | 10 |
 | `scripts/harvest/bkit-harvest.mjs` surfaces `outcome.build.testProof` counters in `harvest/stats.md` | Unit | `scripts/harvest/bkit-harvest.test.mjs` | 10 |
+| `captures scrubbed bounded failureMessage and failureDetail on tests red` | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 11 |
+| `clears red-replayed tests in bkit tests green with zero decisions pending and leaves history-equivalent unproven` | Integration | `.bkit/core/engine/commands/workflow/test-proof.integration.test.ts` | 12 |
+| `aggregates and surfaces outcome.build.testProof counters in bkit stats output` | Unit | `.bkit/core/engine/commands/analysis.test.ts` | 13 |
+| keeps unproved block-null test drifted and unproven when a sibling test in the same file clears as red-replayed | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 14 |
+| rejects omitted tests and empty verdict bodies as repairable reviewer errors with diagnostics and friction | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 15 |
+| seals evidence packet with collision-safe fences when diffs contain triple backticks and PENDING | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 16 |
+| allows build-test-proof steps finish when evidence packet holds untrusted PENDING or exhausted retry left verdict PENDING | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 16 |
+| safe-skips no-safe-base when takeover origin task lacks an active build-tests-red row instead of using the takeover group start | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 17 |
+| rejects path traversal and symlink-escaping test paths without reading or exfiltrating out-of-repo files | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 18 |
+| refuses symlinked candidate overlay source escaping the checkout in proveAtParent | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 18 |
+| refuses all test-proof promotions fail-closed when reviewer artifact sets top-level Verdict FAIL | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 19 |
+| scrubs secrets and bounds reviewer failingAssertion and rationale before writing test-proof rows | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 20 |
+| does not consume distinct-checkout replay budget for tests skipped as shared-stack or file-missing | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 21 |
+| preserves sibling file replay results when another file in the same preFixSha batch times out | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 22 |
+| counts ownerWaivers from real decision-answer rows referencing Question UNPROVEN decision files | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 23 |
+| folds duplicate CI-dispatched outcome rows without double-counting testProof totals in harvest stats report | Unit | `scripts/harvest/bkit-harvest.test.mjs` | 24 |
+| sanitizes fence markers in test names and prevents code-fence or newline breakout in sealEvidencePacket | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 25 |
+| rejects duplicate conflicting verdict blocks for the same test fail-closed in replay --apply | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 26 |
+| `seals evidence packet with collision-safe fences when diffs contain triple backticks and PENDING` | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 27 |
+| `preserves sibling file replay results when another file in the same preFixSha batch times out` | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 28 |
+| does not steal Proof REPLAY_PROVEN from a following unparsed heading when an earlier task block omits Proof | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 29 |
+| round-trips verdicts through sealEvidencePacket and replay --apply when test names contain pipes or backticks | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 30 |
+| does not flag an already-proved red-replayed receipt as omitted when applying verdicts for remaining unproven tests | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 31 |
+| rejects existing directory paths in resolveContainedPath with and without allowMissing | Unit | `.bkit/core/engine/commands/workflow/test-identity.test.ts` | 32 |
+| safe-skips directory test paths as file-missing instead of crashing with EISDIR | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 32 |
+| resets stale ownerRequired after clean retry, preserves it across malformed retries, and folds superseded test-proof rows by test key | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 33 |
+| rejects duplicate Verdict headers, duplicate Proof lines, and valid-plus-malformed duplicate task blocks fail-closed in replay --apply | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 34 |
+| sanitizes newline-split fence markers in single-line fields and table cells in sealEvidencePacket | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 35 |
+| replays vacuous originating task taken over as taken-over without misclassifying proven origins | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 38 |
+| does not flag stale receipts as omitted when a test reverted to a live red-replayed proof or drifted before a later apply pass | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 39 |
+| re-runs replay when file-level helper or candidate pass state changes and enforces the 4-checkout budget across reused EXIT.AGENT_WAIT receipts | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 40 |
+| rejects OWNER_REQUIRED verdicts with mismatched evidenceHash or missing receipt as repairable without inflating ownerRequired | Unit | `.bkit/core/engine/commands/workflow/test-proof.test.ts` | 41 |
+| preserves verdictOwnerRequired across empty-body and unparsed-heading malformed retries | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 42 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -157,9 +190,7 @@ When a build finishes with a planned test that was rewritten or could not be pro
 - **Artifacts:** `docs/plans/{YYYYMM}/logs/{FID}/build-unproven-evidence-{RUN}.md` (sealed untrusted-fenced evidence packet) and `docs/plans/{YYYYMM}/logs/{FID}/build-test-proof-{RUN}.md` (reviewer verdict artifact).
 - **Telemetry & summary surfaces:** `outcome.build.testProof` in `.bkit/stats.jsonl`, `tests-replay` `test-span` step name, `## Test Proofs` section in `build-summary.md`, and canonical `[bkit-tests]` stderr log signatures.
 
-**Sensitive-file changes:**
-
-- `scripts/gate/bkit-text-ceiling.json`: raise the `prompts` and `workflows` word ceilings via the orchestrator-run two-step exact-count `pnpm bkit:text:ceiling update` flow after Group 2 stages/commits Tasks 6 and 7 and the owner confirms the exact post-edit word counts in chat (per `docs/security.md` § Word ceiling update, ADR `word-ceiling-raise-needs-the-owners-yes-in-chat`, and Q1 A) to accommodate the new `.bkit/core/prompts/bkit-build-test-proof.md` reviewer prompt and `.bkit/core/workflows/bkit-build.md` Step 15 additions. An unstaged subagent never edits this file. (No `.github/workflows/*`, hook, or permission files are modified in `P-1`.)
+**Sensitive-file changes:** None
 
 ### 👤 ✅ Human Confirmation
 
@@ -451,7 +482,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Extract cycle-free `test-identity.ts` leaf (including pure red/green classifiers) and extend `plan-blocks.ts` test-tier parsing
+- [x] **TASK 1:** Extract cycle-free `test-identity.ts` leaf (including pure red/green classifiers) and extend `plan-blocks.ts` test-tier parsing
   - **CREATE:** `.bkit/core/engine/commands/workflow/test-identity.ts`: cycle-free leaf exporting `testBlock`, `testSpan`, `blockHash`, `lineDiff`, `baselineDiff`, `redKey`, `sameTestName`, `isGitObjectSha`, `RedState`, `RedTest`, `RED_STEP`, `RED_PROVEN`, `judgeRed`, and `judgeGreen` without importing `tests.ts`
   - **CREATE:** `.bkit/core/engine/commands/workflow/test-identity.test.ts`: unit tests verifying block extraction, hashing, diffing, pure red/green classification, and zero import dependency on `tests.ts`
   - **READ:** `docs/architecture.md`: file placement and package boundaries
@@ -478,7 +509,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Register engine-only proof status rows (`ENGINE_ROW_TYPES`, `owners`, `MARK_ROWS`), handle `load-high` spans in `time-split.ts`, capture Step 7 red failures, and fold `red-replayed` in `tests.ts`
+- [x] **TASK 2:** Register engine-only proof status rows (`ENGINE_ROW_TYPES`, `owners`, `MARK_ROWS`), handle `load-high` spans in `time-split.ts`, capture Step 7 red failures, and fold `red-replayed` in `tests.ts` — gaps carried by TASK 11
   - **READ:** `docs/data-schema.md`: active `status.jsonl` record schemas
   - **READ:** `scrubSecrets` in `.bkit/core/engine/commands/workflow/scrub-secrets.ts`: credential and path scrubbing contract
   - **UPDATE:** `ENGINE_ROW_TYPES` in `.bkit/core/engine/ledgers/status.ts`: register `"test-replay-receipt"` and `"test-proof"` so `bkit status row` refuses hand-written rows
@@ -505,7 +536,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Extend `junit.ts`, `worktrees.ts`, and `tests-base.ts` with shared bounded-timeout detached-worktree runner
+- [x] **TASK 3:** Extend `junit.ts`, `worktrees.ts`, and `tests-base.ts` with shared bounded-timeout detached-worktree runner
   - **READ:** `docs/security.md`: subprocess argv safety and path containment rules
   - **READ:** `dropLandTree` in `.bkit/core/engine/commands/land.ts`: worktree unlock, force-remove, prune, and directory removal lifecycle
   - **UPDATE:** `runToLog` in `.bkit/core/engine/commands/workflow/junit.ts`: support optional `timeoutMs` with process-group termination on timeout
@@ -526,7 +557,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Create cycle-free `test-proof.ts` replay preparation, safe-skip classifier, takeover origin resolution, canonical fence reuse, and CLI doc sync (`bkit tests replay`)
+- [x] **TASK 4:** Create cycle-free `test-proof.ts` replay preparation, safe-skip classifier, takeover origin resolution, canonical fence reuse, and CLI doc sync (`bkit tests replay`)
   - **CREATE:** `.bkit/core/engine/commands/workflow/test-proof.ts`: cycle-free leaf (zero static imports from `tests.ts` or `context.ts`, matching `tests-base.ts`) owning `bkit tests replay` preparation — resume short-circuit (`needsReview: false`), `RedTest.from` takeover-chain resolution to `originTask`'s pre-renumbering `build-group-start` ancestor SHA via `resolveGroupStartSha` + `git merge-base --is-ancestor`, legacy `build-tests-red-{G}-{A}.md` fallback with `[bkit-tests]` warning, closed `ReplaySkipReason` classifier (including shared-stack detection for non-unit tiers via `plan-blocks.ts` with zero opt-out flag), direct live candidate verification (`runTestFile` + `judgeGreen` from `./test-identity.js` bound to `candidateBlob`, `candidateFileSha256`, `candidateBlock`), batched `preFixSha` replay via `tests-base.ts`, mechanical floor (`judgeRed === "red"` from `./test-identity.js`), `scrubSecrets` + 500/2,000/4,000 bounds, incremental `test-replay-receipt` persistence with `EXIT.AGENT_WAIT` retry cap 3 (`wait-budget-exceeded`), exit `124`/timeout (`replay-timeout`), exit `73` (`lock-refused`), distinct-checkout cap 4 (`replay-budget-exceeded`), untrusted-fenced `build-unproven-evidence-{RUN}.md` sealing via canonical `FENCE_INSTRUCTION_LINES`/`FENCE_OPEN`/`FENCE_CLOSE`/`fenced` from `./scrub-secrets.js`, canonical `[bkit-tests]` stderr diagnostics, and best-effort `.bkit/friction.jsonl` `tool-failure` rows
   - **CREATE:** `.bkit/core/engine/commands/workflow/test-proof.test.ts`: unit tests for origin resolution, safe-skips, mechanical floor, packet sealing, short-circuit, and incremental `EXIT.AGENT_WAIT` resume (run directly without cycle errors)
   - **CREATE:** `.bkit/core/engine/commands/workflow/test-proof.integration.test.ts`: lightweight offline integration test (no live package installs, using `localLimit(...)` timeout budgets) executing batched pre-fix replay and live candidate verification against a real temporary git repo
@@ -554,7 +585,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Implement `bkit tests replay --apply` verdict verification, live-hash commitment, and fail-closed exit contract
+- [x] **TASK 5:** Implement `bkit tests replay --apply` verdict verification, live-hash commitment, and fail-closed exit contract — gaps carried by TASK 12
   - **READ:** `docs/security.md`: cross-host engine trust boundary and live hash verification rules
   - **READ:** `docs/observability.md`: `[bkit-tests]` stderr diagnostics and `.bkit/friction.jsonl` `tool-failure` rows
   - **UPDATE:** `.bkit/core/engine/commands/workflow/test-proof.ts`: parse `build-test-proof-{RUN}.md` (top-level `Verdict: PASS | CONCERNS | FAIL` above `<!-- verdict:end -->`, rejecting `PENDING`, plus per-test `Proof: REPLAY_PROVEN | HISTORY_EQUIVALENT | OWNER_REQUIRED`, `evidenceHash`, `failingAssertion`, and `rationale`), validate schema, `evidenceHash`, matching `test-replay-receipt`, mechanical floor (`replay.status === "red"` and `candidatePassed === true` for `REPLAY_PROVEN`; original red and `candidatePassed === true` for `HISTORY_EQUIVALENT`), live on-disk hashes (`candidateBlock` when non-null, else `candidateBlob` + `candidateFileSha256`), append idempotent `test-proof` rows (`proofId` from `evidenceHash`), enforce strict exit-code contract (exit `0` with `{ applied, rejected, repairable }` JSON on clean runs or per-test fail-closed rejections; non-zero only on `EXIT.USAGE` / `EXIT_NO_STATUS`), emit `[bkit-tests]` stderr diagnostics and best-effort `.bkit/friction.jsonl` `tool-failure` rows on schema/interruption errors
@@ -575,11 +606,39 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:group 2 start -->
 
-### TASK GROUP 2: Independent Reviewer Prompt, Step 15 Integration, Summary, Telemetry, Harvest & Mirrors (WS-3 & WS-4)
+### TASK GROUP 2: Group 1 Planned-Test Fixture Takeovers
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Take over Task 2 planned test fixture in `tests.test.ts` to seed an unconsumed `DONE` `build-plan-tests` `step-done` row for group 1
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.test.ts`: update `captures scrubbed bounded failureMessage and failureDetail on tests red` fixture to include an unconsumed `DONE` `build-plan-tests` `step-done` row for group 1 so `requireOpenPlanTestsStep` allows `bkit tests red` to execute and assert scrubbed bounded `failureMessage` and `failureDetail`
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** `captures scrubbed bounded failureMessage and failureDetail on tests red` in `.bkit/core/engine/commands/workflow/tests.test.ts` passes with all assertions intact
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `captures scrubbed bounded failureMessage and failureDetail on tests red` fails on missing `build-plan-tests` `step-done` fixture row or missing scrubbed bounded `failureMessage`/`failureDetail` fields
+
+<!-- bkit:task 11 end -->
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Take over Task 5 planned integration test fixture in `test-proof.integration.test.ts` to test `history-equivalent` staying `unproven` and `bkit decisions pending --fid --month`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/test-proof.integration.test.ts`: update `clears red-replayed tests in bkit tests green with zero decisions pending and leaves history-equivalent unproven` (and its `setupReplayRepo()` setup for `history only`) so `history only` starts genuinely `unproven` (edited/drifted block hash rather than unedited `state: "red"` `block: null`) and `bkit decisions pending` is invoked with `--fid` and `--month` asserting `items` / `count` equals 0
+  - **DEPENDS ON:** 5
+  - **DONE WHEN:** `clears red-replayed tests in bkit tests green with zero decisions pending and leaves history-equivalent unproven` in `.bkit/core/engine/commands/workflow/test-proof.integration.test.ts` passes with all assertions intact
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.integration.test.ts` `clears red-replayed tests in bkit tests green with zero decisions pending and leaves history-equivalent unproven` fails on `bkit tests green` keeping `red-replayed` in `unproven`, surfacing pending ship decisions, or clearing `history-equivalent` prematurely
+
+<!-- bkit:task 12 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Independent Reviewer Prompt, Step 15 Integration, Summary, Telemetry, Harvest & Mirrors (WS-3 & WS-4)
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Create `@bkit-build-test-proof` reviewer prompt (41st role) and update catalog, pipeline docs, and 40-to-41 parity/install tests
+- [x] **TASK 6:** Create `@bkit-build-test-proof` reviewer prompt (41st role) and update catalog, pipeline docs, and 40-to-41 parity/install tests
   - **CREATE:** `.bkit/core/prompts/bkit-build-test-proof.md`: dedicated single-pass `Stub-replace reviewer` (`effort: xhigh`, `model: claude-opus-5-6`, `tools: [Read, Grep, Glob, mcp__serena__*, Write, Edit]`, `permissionMode: acceptEdits`, `maxTurns: 100`) with `PENDING`-stub `Edit` checkpointing, `VOCABULARY`-compliant top-level `Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]` above `<!-- verdict:end -->` (passing `prompt-notation.test.ts` and `verdict-vocabulary.test.ts`), and per-test `Proof: REPLAY_PROVEN | HISTORY_EQUIVALENT | OWNER_REQUIRED` machine-parseable records (no bare `^Verdict:` lines inside the fenced body; wording compliant with `agent-wording.test.ts`)
   - **READ:** `.bkit/core/prompts/bkit-plan-review-1.md`: `Stub-replace reviewer` frontmatter and `PENDING`-stub structure
   - **READ:** `docs/security.md`: untrusted-content header contract for specialist prompts
@@ -600,7 +659,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Wire Step 15 automatic replay, single-pass `@bkit-build-test-proof` review, retry cap, `build-test-proof` step registration, and `status-holes.ts` / `untrusted-fence.test.ts` support
+- [x] **TASK 7:** Wire Step 15 automatic replay, single-pass `@bkit-build-test-proof` review, retry cap, `build-test-proof` step registration, and `status-holes.ts` / `untrusted-fence.test.ts` support
   - **READ:** `docs/security.md`: naming fenced untrusted artifacts on subagent `Context:` lines
   - **READ:** `contractUnits` in `.bkit/core/engine/checks/status-holes.ts`: Step 15 unit grouping and `prs probe` post-call attribution
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: extend Step 15 with zero-cost clean path when `UNPROVEN_TESTS` is empty, `bkit tests replay` (3-retry `EXIT.AGENT_WAIT` cap), resume short-circuit (`needsReview: false` or existing `build-test-proof-{RUN}.md`), `bkit status invocation --workflow=build --step=build-test-proof --file="{STATUS}" --agent=bkit-build-test-proof`, `PENDING`-stub seed, single `@bkit-build-test-proof` spawn with `build-unproven-evidence-{RUN}.md` named untrusted on `Context:`, `bkit tests replay --apply`, at most 1 continuation/repair retry on `Interrupted review` or `repairable: true`, `bkit steps finish --workflow=build --step=build-test-proof --file="{STATUS}" --attempt=next --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-test-proof-{RUN}.md" --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-unproven-evidence-{RUN}.md" --number=15 --title="Test Proof" --message="chore({FID}): test-proof"` (explicitly omitting `--agent=bkit-build-test-proof` so dual artifacts commit cleanly while `bkit tests replay --apply` validates the full per-test schema), and re-running `bkit tests green` so cleared `red-replayed` tests skip Decision Pause
@@ -622,7 +681,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Render side-by-side `## Test Proofs` table in `summary.ts`
+- [x] **TASK 8:** Render side-by-side `## Test Proofs` table in `summary.ts`
   - **READ:** `docs/data-schema.md`: `test-proof` row fields rendered in summary
   - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.ts`: read active-run `test-proof` rows and render compact `## Test Proofs` side-by-side table in `build-summary.md` (test, original red state/failure, proof path `red-replayed` or `history-equivalent`, pre-fix SHA, failing assertion, reviewer verdict); omit section when no proof rows exist
   - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.test.ts`: test `## Test Proofs` side-by-side table rendering for `red-replayed`/`history-equivalent` rows and omission on clean builds with zero `test-proof` rows
@@ -635,7 +694,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Add `outcome.build.testProof` telemetry, `load-high` `testsLock` attribution, validation, `bkit stats` reporting, and observability documentation
+- [x] **TASK 9:** Add `outcome.build.testProof` telemetry, `load-high` `testsLock` attribution, validation, `bkit stats` reporting, and observability documentation
   - **READ:** `docs/observability.md`: `[bkit-tests]` log format, `test-span`, and `bkit stats` reporting conventions
   - **READ:** `docs/data-schema.md`: `.bkit/stats.jsonl` `outcome.build` schema
   - **UPDATE:** `BuildBlock` in `.bkit/core/engine/ledgers/telemetry.ts`: add optional `testProof` counter block (`unprovenInput`, `replayAttempted`, `replayRed`, `replayRejectedFloor`, `replaySkippedByReason`, `verdictReplayProven`, `verdictHistoryEquivalent`, `verdictOwnerRequired`, `reviewerErrors`, `hashDriftRefusals`, `managerVerifiedClosures`, `ownerWaivers`) with normalization and closed `ReplaySkipReason` validation
@@ -660,7 +719,7 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Update `bkit-harvest.mjs` for `outcome.build.testProof`, hand-register and sync `.bkit/instructions.md`, rebuild `dist/`, re-render all five host mirrors, refresh working-tree capability graph, and verify packed tarball
+- [x] **TASK 10:** Update `bkit-harvest.mjs` for `outcome.build.testProof`, hand-register and sync `.bkit/instructions.md`, rebuild `dist/`, re-render all five host mirrors, refresh working-tree capability graph, and verify packed tarball
   - **READ:** `docs/technology.md`: build, mirror, prose, and packed-package verification rules
   - **READ:** `docs/security.md`: § Word ceiling update two-step owner-approval flow (orchestrator-only after staging/commit; unstaged subagents never edit `scripts/gate/bkit-text-ceiling.json`)
   - **READ:** `docs/capabilities.md`: working-tree graphify build/register sequence
@@ -677,7 +736,350 @@ Code-only — `git revert` sufficient. Downgrading `@cbartens/bkit` to a version
 
 <!-- bkit:task 10 end -->
 
-<!-- bkit:group 2 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Holistic Lint Takeover for `analysis.test.ts`
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Take over Task 9 planned test in `analysis.test.ts` to remove `?? ""` conditional on line 2193 (`vitest(no-conditional-in-test)`)
+  - **UPDATE:** `.bkit/core/engine/commands/analysis.test.ts`: update `aggregates and surfaces outcome.build.testProof counters in bkit stats output` line 2193 to remove `?? ""` (e.g. `const line = report.reportLines.find((l) => l.includes("Test proof:")); expect(line).toBeDefined();` or `report.reportLines.join("\n")`), keeping every original assertion intact and passing `oxlint` with 0 errors
+  - **DEPENDS ON:** 9
+  - **DONE WHEN:** `aggregates and surfaces outcome.build.testProof counters in bkit stats output` in `.bkit/core/engine/commands/analysis.test.ts` passes `pnpm bkit:lint:file` (0 warnings/errors) and `pnpm bkit:test:file` with all assertions intact
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/analysis.test.ts` `aggregates and surfaces outcome.build.testProof counters in bkit stats output` fails on `oxlint` `vitest(no-conditional-in-test)` or `bkit stats` omitting `testProof` counts when build outcomes carry them
+
+<!-- bkit:task 13 end -->
+
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** Sibling `red-replayed` proof advances `newestBlob` in `lockBaselines`, silently clearing unproved or `OWNER_REQUIRED` `block === null` tests in the same file
+      **Severity:** CRITICAL · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:855` · **Round:** 1
+  - **DONE WHEN:** `lockBaselines()` in `tests.ts` and the matching `newestBlob` fold in `test-proof.ts` preserve a `block === null` `red-replayed` entry's own `candidateBlob` without updating `newestBlob` for other tasks in the same file, so an edited `block === null` test that failed replay or was rejected `OWNER_REQUIRED` stays drifted and `unproven` in `bkit tests green` even after a sibling test in the same file clears as `red-replayed`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `keeps unproved block-null test drifted and unproven when a sibling test in the same file clears as red-replayed` fails on `lockBaselines` overwriting an unproved `block: null` task's `blob` with a sibling test's `red-replayed` `candidateBlob` so `bkit tests green` silently omits it from `unproven`
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** `bkit tests replay --apply` silently accepts empty verdict bodies, unparsed headings, and omitted tests with `repairable: false` and zero diagnostics or retry
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:747` · **Round:** 1
+  - **DONE WHEN:** `runApplyMode()` validates that every active-run receipt in the batch has a unique parsed verdict block (rejecting empty bodies, unparsed/omitted tests, and duplicate conflicting entries for the same `(task, test, testName)`), returning `repairable: true` and populated `rejected` entries, logging `[bkit-tests] replay reviewer output invalid`, appending best-effort `.bkit/friction.jsonl` `tool-failure`, and recording `reviewerErrors` on `test-proof-apply`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `rejects omitted tests and empty verdict bodies as repairable reviewer errors with diagnostics and friction` fails on `bkit tests replay --apply` returning empty `rejected` and `repairable: false` without `[bkit-tests]` logging or friction when `build-test-proof-1.md` omits an active receipt or has zero parsed task blocks
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** `steps finish --step=build-test-proof` exits `EXIT.NO` (`PENDING left`) when an exhausted reviewer retry leaves `PENDING` or when untrusted evidence in `build-unproven-evidence-{RUN}.md` contains `PENDING` or triple backticks — gaps carried by TASK 27
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:1352` · **Round:** 1
+  - **DONE WHEN:** `sealEvidencePacket()` uses a collision-safe code fence longer than any backtick run in embedded snapshots/diffs, and `steps.ts` / `bkit-build.md` allow `build-test-proof` to complete fail-closed without `placeholderLines()` rejecting untrusted `build-unproven-evidence-{RUN}.md` content or an exhausted-retry `PENDING` verdict artifact, routing remaining unproven tests cleanly to Decision Pause
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `seals evidence packet with collision-safe fences when diffs contain triple backticks and PENDING` fails on `sealEvidencePacket` emitting 3-backtick fences that break out when a diff contains triple backticks and `PENDING`
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `allows build-test-proof steps finish when evidence packet holds untrusted PENDING or exhausted retry left verdict PENDING` fails on `bkit steps finish --step=build-test-proof` exiting non-zero with `PENDING left on line(s)`
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** `resolveOriginGroupStart` falls back to the takeover group's own `build-group-start` SHA instead of safe-skipping `no-safe-base` when the originating task lacks an active-run `build-tests-red` row
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:224` · **Round:** 1
+  - **DONE WHEN:** `resolveOriginGroupStart()` returns `{ originTask, preFixSha: null, skipReason: "no-safe-base" }` whenever walking a `RedTest.from` takeover chain encounters a missing `build-tests-red` record for `nextTask` or a cycle in `from`, never falling back to the takeover task's own `group`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `safe-skips no-safe-base when takeover origin task lacks an active build-tests-red row instead of using the takeover group start` fails on `resolveOriginGroupStart` returning the takeover group's `parentSha` instead of `{ preFixSha: null, skipReason: "no-safe-base" }`
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** Unvalidated `test` paths in `test-proof.ts`, `test-identity.ts`, `tests.ts`, and `tests-base.ts` allow path traversal and symlink escape to read arbitrary out-of-repo files, exfiltrate file contents into committed `status.jsonl` and `build-unproven-evidence-{RUN}.md`, and pass out-of-repo paths to `bkit:test:file`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:1252` · **Round:** 1
+  - **DONE WHEN:** A shared repo-containment helper (validating `safeRelative`, rejecting `..`, absolute paths, drive prefixes, and symlinks whose resolved `realpath` escapes the checkout root) guards every test-path read, diff, live-hash check, `verifyCandidate` execution, and `proveAtParent` overlay (`src` and `dest`) across `test-proof.ts`, `test-identity.ts`, `tests.ts`, and `tests-base.ts`, refusing escaping paths fail-closed without reading out-of-repo files, writing `testDiff`, or invoking `runTestFile`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `rejects path traversal and symlink-escaping test paths without reading or exfiltrating out-of-repo files` fails on `bkit tests replay` reading an out-of-repo file via a parent-traversal or symlink test path and writing its lines into `test-replay-receipt` `testDiff` and `build-unproven-evidence-1.md`
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `refuses symlinked candidate overlay source escaping the checkout in proveAtParent` fails on `proveAtParent` copying a symlinked file whose target lies outside `overlayFrom` into the detached replay worktree instead of returning `ok: false`
+
+<!-- bkit:task 18 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Group 5 Planned-Test Takeover for Task 16
+
+<!-- bkit:task 27 start -->
+
+- [x] **TASK 27:** Take over Task 16 planned test in `test-proof.test.ts` to anchor the negative fence regex to `### replayFailureDetail\n`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/test-proof.test.ts`: update `seals evidence packet with collision-safe fences when diffs contain triple backticks and PENDING` so the negative assertion checks the outer fence line immediately following `### replayFailureDetail\n` (e.g., `expect(packet).not.toMatch(/### replayFailureDetail\n`{3,4}text$/m)`) instead of matching the fixture's own literal 4-backtick line inside `detailWithFourTicks`, keeping all collision-safe fence assertions intact
+  - **DEPENDS ON:** 16
+  - **DONE WHEN:** `seals evidence packet with collision-safe fences when diffs contain triple backticks and PENDING` in `.bkit/core/engine/commands/workflow/test-proof.test.ts` passes with all collision-safe fence assertions intact
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `seals evidence packet with collision-safe fences when diffs contain triple backticks and PENDING` fails on `sealEvidencePacket` emitting 3-backtick or 4-backtick outer fences instead of a collision-safe 5-backtick outer fence when a diff contains 4-backtick runs and `PENDING`
+
+<!-- bkit:task 27 end -->
+
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 1 findings
+
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** `bkit tests replay --apply` ignores top-level `Verdict: FAIL` and still commits `red-replayed` and `history-equivalent` proofs from a review aborted for unreadable or prompt-injected evidence
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:721` · **Round:** 1
+  - **DONE WHEN:** When `build-test-proof-{RUN}.md` carries top-level `Verdict: FAIL`, `runApplyMode` refuses to commit any `test-proof` row from that artifact, logs `[bkit-tests] replay reviewer output invalid (...)`, appends a best-effort `.bkit/friction.jsonl` `tool-failure` row and a `test-proof-apply` row with `reviewerErrors >= 1`, and exits `0` with `applied: []`, a `rejected` entry naming `Verdict: FAIL`, and `repairable: false`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `refuses all test-proof promotions fail-closed when reviewer artifact sets top-level Verdict FAIL` fails on `bkit tests replay --apply` committing a `red-replayed` `test-proof` row when the artifact header is `Verdict: FAIL`
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** `bkit tests replay --apply` persists unscrubbed, unbounded reviewer `failingAssertion` and `rationale` text into committed `status.jsonl` and `build-summary.md`, allowing leaked credentials or local paths to enter public git history
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:881` · **Round:** 1
+  - **DONE WHEN:** `runApplyMode` passes `item.failingAssertion` and `item.rationale` through `scrubSecrets(..., top)` and enforces a character cap (500 chars each, matching `failureMessage` and `finding-check`) before appending `test-proof` rows to `status.jsonl`, and `summary.ts` bounds and scrubs rendered `assertion` cells so credentials, URL passwords, and local paths cannot leak into `status.jsonl` or `build-summary.md`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `scrubs secrets and bounds reviewer failingAssertion and rationale before writing test-proof rows` fails on `bkit tests replay --apply` writing raw token strings, local paths, and unbounded text from `failingAssertion` and `rationale` verbatim into `status.jsonl`
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** `distinctShas` budget in `testsReplayVerb` counts skipped tests (`shared-stack`, `file-missing`) before `classifyReplaySkip`, falsely skipping eligible unit checkouts as `replay-budget-exceeded`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:1317` · **Round:** 1
+  - **DONE WHEN:** `testsReplayVerb` inserts a `preFixSha` into `distinctShas` only when `classifyReplaySkip()` returns `null` and the test is actually scheduled for a detached worktree checkout, so earlier skipped tests never exhaust the 4-checkout replay budget
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `does not consume distinct-checkout replay budget for tests skipped as shared-stack or file-missing` fails on a 5th eligible unit test being skipped as `replay-budget-exceeded` when the first 4 distinct SHAs were skipped with `shared-stack`
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** `proveAtParent` aborts the entire `preFixSha` batch on the first file timeout or lock refusal, and `testsReplayVerb` discards completed red replay results for sibling files in that batch — gaps carried by TASK 28
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:1419` · **Round:** 1
+  - **DONE WHEN:** `proveAtParent()` records per-file `replay-timeout` and `lock-refused` outcomes on `ProveAtParentFileResult` while continuing to run sibling files in the same detached worktree, and `testsReplayVerb` skips only the timed-out or lock-refused file while preserving `judgeRed` evaluation for sibling files in the batch
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `preserves sibling file replay results when another file in the same preFixSha batch times out` fails on `proveAtParent` aborting with `ok: false` and skipping remaining files after one file hits `testTimeoutMs`
+
+<!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** `run-facts.ts` `ownerWaivers` checks `r.question === "UNPROVEN"`, which `bkit decisions apply --by=owner` never writes on `decision-answer` rows, so real owner waivers always count as `0`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:659` · **Round:** 1
+  - **DONE WHEN:** `buildBlock()` identifies `Question: UNPROVEN` decision files via `decisionDir` (matching `r.file` against decision headers alongside `r.question === "UNPROVEN"`) and folds per `(file, q)`, so real `bkit decisions apply --by=owner` `Accept` rows on `Question: UNPROVEN` pauses increment `outcome.build.testProof.ownerWaivers`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `counts ownerWaivers from real decision-answer rows referencing Question UNPROVEN decision files` fails on `buildBlock` returning `ownerWaivers: 0` when a `by: "owner"` `decision-answer` row names a `Question: UNPROVEN` decision file without a synthetic `question` field
+
+<!-- bkit:task 23 end -->
+<!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Group 7 Planned-Test Takeover for Task 22
+
+<!-- bkit:task 28 start -->
+
+- [x] **TASK 28:** Take over Task 22 planned test in `tests-base.test.ts` to assert `state: "failure"` on `JunitCase` instead of nonexistent `passed: false`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.test.ts`: update `preserves sibling file replay results when another file in the same preFixSha batch times out` line 1518 to assert `state: "failure"` (matching `JunitCase` in `junit.ts`) instead of nonexistent `passed: false`, keeping all sibling-batch timeout preservation assertions intact
+  - **DEPENDS ON:** 22
+  - **DONE WHEN:** `preserves sibling file replay results when another file in the same preFixSha batch times out` in `.bkit/core/engine/commands/workflow/tests-base.test.ts` passes with all assertions intact
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `preserves sibling file replay results when another file in the same preFixSha batch times out` fails on `proveAtParent` aborting sibling replay results or omitting the sibling `state: "failure"` case when another file in the same `preFixSha` batch times out
+
+<!-- bkit:task 28 end -->
+
+<!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Challenge round 1 findings
+
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** `scripts/harvest/bkit-harvest.mjs` `renderReport` aggregates `testProof` over raw unfolded `ledgerRows` and mixes `outcome`, `run`, and `utility` rows, double-counting CI-dispatched build runs
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `scripts/harvest/bkit-harvest.mjs:3713` · **Round:** 1
+  - **DONE WHEN:** `renderReport()` computes `### Test proof` from folded workflow outcomes (`latestOutcomes(ledgerRows).workflow`), so re-appended CI-dispatched `outcome` rows, `run` rows, and `utility` rows never double-count or mix into `harvest/stats.md` `testProof` totals
+  - **TEST FIRST:**
+    - `scripts/harvest/bkit-harvest.test.mjs` `folds duplicate CI-dispatched outcome rows without double-counting testProof totals in harvest stats report` fails on `renderReport` reporting `Runs: 2` and doubled `testProof` counters when `ledgerRows` holds both a close `outcome` row and its CI-dispatch re-append for the same `(repo, workflow, parentSha)`
+
+<!-- bkit:task 24 end -->
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** `sealEvidencePacket` interpolates unsanitized `test`/`testName` above the untrusted fence and omits fence-marker and code-block breakout protection inside the untrusted payload, enabling prompt-injection and metadata spoofing against `@bkit-build-test-proof`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:395` · **Round:** 1
+  - **DONE WHEN:** `sealEvidencePacket` scrubs, sanitizes `FENCE_OPEN`/`FENCE_CLOSE`, and escapes newlines/table delimiters on `it.test` and `it.testName` (both in the summary header and inside the untrusted payload), strips `\r`/`\n` from single-line fields (`planFailsOn`, `originalFailureMessage`, `replayFailureMessage`), and wraps multiline failure/diff blocks with a backtick fence strictly longer than any backtick run in the content so `===== END UNTRUSTED =====` appears exactly once at EOF and payload text cannot close code fences or forge metadata lines
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `sanitizes fence markers in test names and prevents code-fence or newline breakout in sealEvidencePacket` fails on `sealEvidencePacket` emitting extra `===== END UNTRUSTED =====` markers from `testName` and letting triple backticks or newlines in failure details break out of fenced blocks
+
+<!-- bkit:task 25 end -->
+<!-- bkit:task 26 start -->
+
+- [x] **TASK 26:** Duplicate or conflicting per-test verdict blocks in `build-test-proof-{RUN}.md` allow `REPLAY_PROVEN` to override `OWNER_REQUIRED` in `bkit tests replay --apply`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:769` · **Round:** 1
+  - **DONE WHEN:** `runApplyMode` scans `parsed.items` for duplicate `(task, test, testName)` keys before writing any `test-proof` row, rejects every duplicate key fail-closed (`duplicate-verdict`) without writing `test-proof`, sets `repairable: true`, logs `[bkit-tests] replay apply rejected ...`, and counts the error in `test-proof-apply` `reviewerErrors`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `rejects duplicate conflicting verdict blocks for the same test fail-closed in replay --apply` fails on `bkit tests replay --apply` promoting a `REPLAY_PROVEN` block when an `OWNER_REQUIRED` block for the same `(task, test, testName)` also appears in the artifact
+
+<!-- bkit:task 26 end -->
+<!-- bkit:group 9 end -->
+
+<!-- bkit:group 10 start -->
+
+### TASK GROUP 10: Challenge round 2 findings
+
+<!-- bkit:task 29 start -->
+
+- [x] **TASK 29:** `parseVerdictArtifact` slices task chunks to the next valid `headingRe` match instead of the next heading, letting an incomplete block steal `Proof: REPLAY_PROVEN` from a following unparsed `###` heading and commit an unauthorized `red-replayed` proof
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:668` · **Round:** 2
+  - **DONE WHEN:** `parseVerdictArtifact()` bounds each parsed task block's `chunk` at the earliest following markdown heading (`/^#{1,6}\s+/m`, including unparsed `###` headings) rather than `matches[i + 1].index`, so an incomplete or colon-missing task block can never borrow `- **Proof:**`, `- **evidenceHash:**`, `- **failingAssertion:**`, or `- **rationale:**` from a subsequent unparsed section and commit an unauthorized `test-proof` row
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `does not steal Proof REPLAY_PROVEN from a following unparsed heading when an earlier task block omits Proof` fails on `bkit tests replay --apply` committing a `red-replayed` `test-proof` row for Task 1 when Task 1 has `- **evidenceHash:**` with no valid `- **Proof:**` line and is followed by an unparsed `### Task 2` heading carrying `- **Proof:** REPLAY_PROVEN`
+
+<!-- bkit:task 29 end -->
+<!-- bkit:task 30 start -->
+
+- [x] **TASK 30:** `sealEvidencePacket` rewrites `testName` and `test` via `sanitizeTableCell` (`|` to `\|`, backticks to `'`, `scrubSecrets`) in section headings while `runApplyMode` keys receipts on raw `rec.testName`, causing valid verdicts for tests with `|`, backticks, or secret-shaped tokens in their names to fail permanently as `missing-receipt` and `omitted active receipt`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:421` · **Round:** 2
+  - **DONE WHEN:** `sealEvidencePacket()` and `runApplyMode()` agree on a round-trip-safe lookup key (e.g., matching receipts by sanitized `(task, safeTest, safeTestName)` fallback or `(task, evidenceHash)` without escaping `|` in non-table headings) so valid verdicts copied from `build-unproven-evidence-{RUN}.md` for tests whose names contain `|`, backticks, or `scrubSecrets`-matched substrings match their active receipts and apply cleanly without breaking fence/table safety
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `round-trips verdicts through sealEvidencePacket and replay --apply when test names contain pipes or backticks` fails on `bkit tests replay --apply` rejecting a verdict copied from `sealEvidencePacket` for a test named "accepts PASS | FAIL verdicts" with `missing-receipt` and `omitted active receipt`
+
+<!-- bkit:task 30 end -->
+<!-- bkit:task 31 start -->
+
+- [x] **TASK 31:** `runApplyMode` checks every active-run `test-replay-receipt` without excluding receipts already settled by a live `test-proof` row, falsely flagging previously cleared `red-replayed` tests as `omitted active receipt` on resumed or second Step 15 passes
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:1036` · **Round:** 2
+  - **DONE WHEN:** `runApplyMode()` skips omitted-receipt errors for any active-run `test-replay-receipt` whose `evidenceHash` is already covered by a live-matching `red-replayed` `test-proof` row (matching `testsReplayVerb`'s exclusion of already-proved tests from `build-unproven-evidence-{RUN}.md`), so resumed or subsequent Step 15 `--apply` passes return `repairable: false` with zero spurious `reviewerErrors` or `.bkit/friction.jsonl` rows
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `does not flag an already-proved red-replayed receipt as omitted when applying verdicts for remaining unproven tests` fails on `bkit tests replay --apply` returning `repairable: true`, `omitted active receipt`, and `reviewerErrors: 1` for Task 1 even though Task 1 already has a live-matching `red-replayed` `test-proof` row for its receipt
+
+<!-- bkit:task 31 end -->
+<!-- bkit:task 32 start -->
+
+- [x] **TASK 32:** `resolveContainedPath` accepts existing directories inside the repository, causing unhandled `EISDIR` crashes across `testsReplayVerb`, `runApplyMode`, `tests green`, `tests red`, and `proveAtParent` when a planned test path names a directory
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-identity.ts:388` · **Round:** 2
+  - **DONE WHEN:** `resolveContainedPath()` verifies `fs.statSync(targetReal).isFile()` when `allowMissing` is false and rejects existing non-file leaves (directories, FIFOs, sockets) when `allowMissing` is true, so directory paths fail closed (`null` → `file-missing` / `missing`) instead of throwing unhandled `EISDIR` errors in `fs.readFileSync` or `fs.copyFileSync`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-identity.test.ts` `rejects existing directory paths in resolveContainedPath with and without allowMissing` fails on `resolveContainedPath` returning a non-null directory path for an in-repo directory
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `safe-skips directory test paths as file-missing instead of crashing with EISDIR` fails on `bkit tests replay` throwing an unhandled `EISDIR` error when a plan task's `TEST FIRST` line names an existing directory
+
+<!-- bkit:task 32 end -->
+<!-- bkit:task 33 start -->
+
+- [x] **TASK 33:** `buildBlock` and `runApplyMode` corrupt `outcome.build.testProof.verdictOwnerRequired` on reviewer retries (keeping stale `ownerRequired` after a clean retry or wiping it to `0` after a malformed retry) and double-count superseded `test-proof` rows keyed by `proofId`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:648` · **Round:** 2
+  - **DONE WHEN:** `runApplyMode()` always emits `test-proof-apply` after a parsed review (or records a `malformed` / `parsed` flag so clean retries reset stale `ownerRequired` to `0` while `failMalformed` does not overwrite a prior valid `ownerRequired` count), and `buildBlock()` folds `latestProofs` by `(task, test, testName)` so superseded proof rows for the same test never double-count in `outcome.build.testProof`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `resets stale ownerRequired after clean retry, preserves it across malformed retries, and folds superseded test-proof rows by test key` fails on `buildBlock` retaining stale `verdictOwnerRequired: 1` after a clean retry skips `test-proof-apply` and double-counting a test that moved from `history-equivalent` to `red-replayed`
+
+<!-- bkit:task 33 end -->
+<!-- bkit:group 10 end -->
+
+<!-- bkit:group 11 start -->
+
+### TASK GROUP 11: Challenge round 2 findings
+
+<!-- bkit:task 34 start -->
+
+- [x] **TASK 34:** `parseVerdictArtifact` and `runApplyMode` still commit `red-replayed` proofs when `build-test-proof-{RUN}.md` carries duplicate `Verdict:` headers, duplicate `- **Proof:**` lines, or a valid block paired with a malformed duplicate block for the same test
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:634` · **Round:** 2
+  - **DONE WHEN:** `parseVerdictArtifact` rejects artifacts with more than one `Verdict:` line above `<!-- verdict:end -->` and rejects any task block with duplicate `- **Proof:**` or `- **evidenceHash:**` lines, and `runApplyMode` records every `(task, test, testName)` key seen in malformed task headings alongside `parsed.items` so any key with both a valid block and a malformed/duplicate block is rejected fail-closed without appending a `test-proof` row to `status.jsonl`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `rejects duplicate Verdict headers, duplicate Proof lines, and valid-plus-malformed duplicate task blocks fail-closed in replay --apply` fails on `bkit tests replay --apply` committing a `red-replayed` `test-proof` row into `status.jsonl` when `build-test-proof-1.md` has `Verdict: PASS` plus `Verdict: FAIL`, both `- **Proof:** REPLAY_PROVEN` and `- **Proof:** OWNER_REQUIRED` in one block, or a valid `REPLAY_PROVEN` block paired with a duplicate malformed `Proof: INVALID` block for the same task
+
+<!-- bkit:task 34 end -->
+<!-- bkit:task 35 start -->
+
+- [x] **TASK 35:** `scrubSingleLine` in `sealEvidencePacket` runs `sanitizeFenceToken` before collapsing newlines to spaces, allowing newline-split fence markers in failure messages or test names to synthesize literal `===== END UNTRUSTED =====` and `===== BEGIN UNTRUSTED =====` tokens inside and above the untrusted fence
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:382` · **Round:** 2
+  - **DONE WHEN:** `scrubSingleLine` collapses `[\r\n]+` to a single space before calling `sanitizeFenceToken` (and before slicing to `maxChars`), so neither `scrubSingleLine` nor `sanitizeTableCell` can emit literal `FENCE_OPEN` or `FENCE_CLOSE` tokens anywhere above or inside the untrusted payload and `===== END UNTRUSTED =====` appears exactly once at EOF
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `sanitizes newline-split fence markers in single-line fields and table cells in sealEvidencePacket` fails on `sealEvidencePacket` emitting literal `===== END UNTRUSTED =====` and `===== BEGIN UNTRUSTED =====` markers inside the untrusted payload and in the header table above the fence when `testName` or `replayFailureMessage` splits a fence marker across a newline
+
+<!-- bkit:task 35 end -->
+<!-- bkit:group 11 end -->
+
+<!-- bkit:group 12 start -->
+
+### TASK GROUP 12: Holistic Verification Doc & Capability Graph Sync
+
+<!-- bkit:task 36 start -->
+
+- [x] **TASK 36:** Refresh `docs/capabilities.md` and `DETAILS.md` capability graph after Group 11 edits
+  - **UPDATE:** `docs/capabilities.md`: run `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm prettier --write docs/capabilities.md DETAILS.md` so `pnpm bkit:graph:check` passes at HEAD
+  - **UPDATE:** `DETAILS.md`: refreshed alongside `docs/capabilities.md` by `bkit-graphify.sh register`
+  - **DEPENDS ON:** 10, 35
+  - **DONE WHEN:** `pnpm bkit:graph:check` exits 0 at HEAD and `bkit ci prose --glob=docs/capabilities.md --glob=DETAILS.md` exits 0 with 0 errors
+  - **TEST FIRST:** n/a (generated capability graph documentation verified by `pnpm bkit:graph:check`)
+
+<!-- bkit:task 36 end -->
+
+<!-- bkit:task 37 start -->
+
+- [x] **TASK 37:** Document `test-proof-apply` `malformed` boolean field and always-emitted semantics in schema docs and mirror
+  - **UPDATE:** `docs/data-schema.md`: update `test-proof-apply` row description (line 58) to reflect Task 33's always-emitted review counters and `malformed` boolean field
+  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: update `test-proof-apply` row description (line 508) to match `docs/data-schema.md` and re-render `.bkit/jsonl.md` via `node dist/cli.js upgrade`
+  - **DEPENDS ON:** 9, 33
+  - **DONE WHEN:** `docs/data-schema.md`, `.bkit/core/.bkit/jsonl.md`, and `.bkit/jsonl.md` document `test-proof-apply` with its `malformed` boolean field and always-emitted semantics, `node dist/cli.js check` exits 0 (`0 write(s)`), `pnpm bkit:text:ceiling check` exits 0, and `pnpm bkit:lint:prose` exits 0
+  - **TEST FIRST:** n/a (schema documentation verified by `node dist/cli.js check` and `pnpm bkit:lint:prose`)
+
+<!-- bkit:task 37 end -->
+
+<!-- bkit:group 12 end -->
+
+<!-- bkit:group 13 start -->
+
+### TASK GROUP 13: Challenge round 3 findings
+
+<!-- bkit:task 38 start -->
+
+- [x] **TASK 38:** `testsReplayVerb` propagates takeover state onto earlier tasks in `redByKey`, diverging from `tests green` and skipping unproven takeover origins or falsely replaying already-proven tasks
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:1296` · **Round:** 3
+  - **DONE WHEN:** `testsReplayVerb` tracks each task's own `build-tests-red` state separately from its takeover-propagated lock baseline (`blob`/`block`), matching `tests.ts` `redEntries()` and `lockBaselines()`, so `bkit tests replay` evaluates the exact same unproven task set as `bkit tests green` on takeover chains
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `replays vacuous originating task taken over as taken-over without misclassifying proven origins` fails on `bkit tests replay` returning `needsReview: false` and `unprovenCount: 0` when Task 1 recorded `vacuous` and takeover Task 2 recorded `taken-over` on the same test, and falsely marking a `state: "red"` Task 1 unproven when takeover Task 2 recorded `vacuous`
+
+<!-- bkit:task 38 end -->
+<!-- bkit:task 39 start -->
+
+- [x] **TASK 39:** `runApplyMode` still flags stale active-run receipts as `omitted active receipt` (`repairable: true`) when an earlier unproven test is resolved outside the latest receipt's `evidenceHash`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:837` · **Round:** 3
+  - **DONE WHEN:** `runApplyMode` excludes any `(task, test, testName)` already covered by a live-matching `red-replayed` `test-proof` row regardless of intermediate stale receipts, and scopes omitted-receipt errors to receipts whose candidate hashes are still live and sealed into the current active packet (or still unproven at apply time), so tests resolved via revert, fix-group `build-tests-red`, or `TEST EXCEPTION` before a later Step 15 pass never trigger spurious `omitted active receipt` failures or retries
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `does not flag stale receipts as omitted when a test reverted to a live red-replayed proof or drifted before a later apply pass` fails on `bkit tests replay --apply` returning `repairable: true` and `omitted active receipt` for Task 1 when an intermediate stale receipt exists after Task 1's live `red-replayed` proof or when Task 1's pass-1 receipt hashes no longer match disk while applying Task 2's verdict
+
+<!-- bkit:task 39 end -->
+<!-- bkit:task 40 start -->
+
+- [x] **TASK 40:** `testsReplayVerb` reuses stale `existingReceipts` across file/implementation edits and `candidatePassed: false` failures, and skips `distinctShas` budget accounting for reused checkouts across `EXIT.AGENT_WAIT` retries
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:1410` · **Round:** 3
+  - **DONE WHEN:** `testsReplayVerb` keys `existingReceipts` by whole-file `candidateBlob` and `candidateFileSha256` alongside `candidateBlock`, only reuses a receipt when the whole test file still matches disk and `candidatePassed === true` (re-verifying when `candidatePassed === false` or a transient skip occurred), and records every reused detached-checkout `preFixSha` in `distinctShas` so `EXIT.AGENT_WAIT` retries enforce the 4-checkout replay budget cap
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `re-runs replay when file-level helper or candidate pass state changes and enforces the 4-checkout budget across reused EXIT.AGENT_WAIT receipts` fails on `bkit tests replay` reusing a stale `candidatePassed: false` receipt after editing a top-of-file helper or implementation without changing `testBlock`, and scheduling a 5th distinct `preFixSha` checkout when 4 prior checkouts already have persisted receipts
+
+<!-- bkit:task 40 end -->
+<!-- bkit:task 41 start -->
+
+- [x] **TASK 41:** `runApplyMode` skips receipt existence and `evidenceHash` verification on `OWNER_REQUIRED` verdicts, silently accepting stale hashes and hallucinated tasks with `repairable: false` and inflated `verdictOwnerRequired`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:1016` · **Round:** 3
+  - **DONE WHEN:** `runApplyMode` verifies `receipt !== undefined` (`missing-receipt`) and `receipt.evidenceHash.toLowerCase() === item.evidenceHash` (`evidence-hash-mismatch`) before accepting `OWNER_REQUIRED` into `ownerRequiredKeys`, so mismatched or hallucinated `OWNER_REQUIRED` blocks fail closed as `repairable: true` without inflating `outcome.build.testProof.verdictOwnerRequired`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/test-proof.test.ts` `rejects OWNER_REQUIRED verdicts with mismatched evidenceHash or missing receipt as repairable without inflating ownerRequired` fails on `bkit tests replay --apply` returning `rejected: []`, `repairable: false`, and `ownerRequired: 2` when an `OWNER_REQUIRED` block carries a wrong `evidenceHash` or names a nonexistent Task 99
+
+<!-- bkit:task 41 end -->
+<!-- bkit:task 42 start -->
+
+- [x] **TASK 42:** `runApplyMode` emits `malformed: false` on body-level reviewer errors (empty body or unparsed headings), causing `buildBlock` to wipe prior `verdictOwnerRequired` to `0` on malformed-body retries
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/test-proof.ts:1183` · **Round:** 3
+  - **DONE WHEN:** `runApplyMode` sets `malformed: true` on `test-proof-apply` whenever `reviewerErrors > 0 && parsed.items.length === 0` so `buildBlock()` preserves prior valid `verdictOwnerRequired` counts across empty-body or wholly unparsed-heading retries while still resetting stale counts to `0` on clean parsed retries
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `preserves verdictOwnerRequired across empty-body and unparsed-heading malformed retries` fails on `buildBlock` returning `verdictOwnerRequired: 0` when a valid `OWNER_REQUIRED` pass is followed by a retry carrying `Verdict: CONCERNS`, `<!-- verdict:end -->`, and an empty body or unparsed `### Task 1` heading
+
+<!-- bkit:task 42 end -->
+<!-- bkit:group 13 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
