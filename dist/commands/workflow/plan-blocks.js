@@ -134,6 +134,17 @@ export function supersessionInventory(text) {
     }
     return rows;
 }
+/** The plan's `Documentation Updates` header lines and rows over `tableCells`; null when the plan has no such table. */
+export function documentationUpdates(text) {
+    const lines = text.split(/\r?\n/);
+    const table = firstTable(lines, /^#{2,4} .*Documentation Updates/i);
+    if (table === null)
+        return null;
+    const rows = [];
+    for (let i = table.head + 2; i < lines.length && /^\s*\|/.test(lines[i]); i++)
+        rows.push({ line: lines[i], cells: tableCells(lines[i]) });
+    return { head: lines.slice(table.head, table.head + 2), rows };
+}
 /** The plan's `Out of Scope` rows over `tableCells`; null when the plan has no such table. */
 export function outOfScope(text) {
     const lines = text.split(/\r?\n/);

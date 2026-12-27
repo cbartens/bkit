@@ -5,7 +5,8 @@
  * (`.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`, `.bkit/core/.agents/rules.md`),
  * kept in a committed record.
  *   check   exit 1 when a total is above or below its ceiling, 0 when equal
- *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling
+ *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling;
+ *           --worktree counts the *.md files on disk instead of the index, so unstaged edits need no git add
  *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down.
  *           The first try writes nothing: it prints each old ceiling, change and new ceiling to
  *           show the owner, and the command to run after the owner's yes in chat, which adds
@@ -110,14 +111,19 @@ const names = (out) => out.split("\0").filter(Boolean);
  * `uncommitted` (staged changes not in HEAD; every staged file before the first commit).
  * Refuses while a counted file is unmerged, before any count. Outside a work tree, null.
  */
-function stagedLister(root, command) {
-  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return null;
+function requireNoUnmergedText(root, command) {
+  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return;
   const text = unmergedText(root);
   if (text.length > 0) {
     throw new CeilingError(
       `${command} refused: ${text.join(", ")} still unmerged; resolve the text conflicts first, because conflict markers would be counted as words. The record is unchanged.`,
     );
   }
+}
+
+function stagedLister(root, command) {
+  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return null;
+  requireNoUnmergedText(root, command);
   const read = (args) => {
     const out = git(root, args);
     if (out === null) {
@@ -340,8 +346,9 @@ function writeRecord(recordPath, rec) {
  * `staged` names the command (lower, update) that counts the index inside a git work tree and the
  * files on disk outside one; without it, the files on disk.
  */
-function load(root, recordPath, { allowConflict = false, staged } = {}) {
+function load(root, recordPath, { allowConflict = false, staged, rejectUnmerged } = {}) {
   const record = loadRecord(root, recordPath, allowConflict);
+  if (rejectUnmerged) requireNoUnmergedText(root, rejectUnmerged);
   const lister = staged ? stagedLister(root, staged) : null;
   const state = {};
   const empty = [];
@@ -576,7 +583,12 @@ function main(argv) {
         .join(", ")}`,
     );
   } else if (command === "lower") {
-    const ctx = load(root, recordPath, { allowConflict: true, staged: "lower" });
+    const worktree = argv.includes("--worktree");
+    const ctx = load(root, recordPath, {
+      allowConflict: true,
+      staged: worktree ? undefined : "lower",
+      rejectUnmerged: worktree ? "lower" : undefined,
+    });
     noteStaged(ctx);
     requireFolders(ctx);
     if (ctx.record === CONFLICT) {
@@ -610,7 +622,7 @@ function main(argv) {
     console.log(`[bkit:text:ceiling] ceilings updated to the current totals\n${shown}`);
   } else {
     console.error(
-      "Usage: bkit-text-ceiling.mjs check|lower|update [--reason <why>] [--approved <counts>] [--root <dir>] [--record <file>]",
+      "Usage: bkit-text-ceiling.mjs check|lower|update [--worktree] [--reason <why>] [--approved <counts>] [--root <dir>] [--record <file>]",
     );
     process.exit(1);
   }

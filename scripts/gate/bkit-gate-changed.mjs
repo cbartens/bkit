@@ -15,6 +15,11 @@
  *   format       → prettier --check on every changed file it knows, symlinks excluded (writes JUnit XML)
  *   prose        → bkit ci prose on changed .md files matching package.json bkit:lint:prose globs, symlinks excluded
  *   types        → pnpm typecheck when a .ts file changed (writes JUnit XML with scope-entry labels)
+ *   slop         → pnpm bkit:slop:delta when a code file changed
+ *   instructions → the instructions dry-run (tools/instructions.ts, no --write) when an agent source, template or hook changed
+ *   mirror       → bkit check when an agent source, template, hook or host mirror changed
+ *   graph        → pnpm bkit:graph:check when an engine .ts file changed; skipped with a notice when Graphify is not installed
+ *   tables       → the markdown table check on each changed tracked .md outside the plan and audit records
  * Exit: 0 when every stage passed or no file was named; 1 when any stage failed.
  */
 
@@ -30,6 +35,8 @@ const bin = (name) => path.join(ROOT, "node_modules", ".bin", name);
 
 const TEST_GLOBS = ["*.test.ts", "*.test.mjs", "*.bats"];
 const GENERIC_NAMES = new Set(["index.ts", "index.mjs", "package.json", "README.md"]);
+const INSTRUCTIONS_TOOL = ".bkit/core/engine/tools/instructions.ts";
+const TABLE_TOOL = "scripts/prettier/bkit-insert-ignore.mjs";
 const CEILING_TEST = ".bkit/core/engine/audits/repo/agent-text-ceiling.test.ts";
 
 /** Config, setup and manifest files whose edit affects every Vitest test rather than one import subtree. */
@@ -73,6 +80,136 @@ function hasDeletedCeilingPath(root) {
   return res.status === 0 && res.stdout.trim() !== "";
 }
 
+const CODE_FILE = /\.[cm]?[jt]sx?$/;
+const AGENT_SOURCE_PREFIXES = [
+  ".bkit/core/workflows/",
+  ".bkit/core/prompts/",
+  ".bkit/core/.agents/",
+  ".bkit/core/.bkit/",
+  ".bkit/core/docs/",
+  ".bkit/core/hooks/",
+  ".bkit/core/.claude/",
+  ".bkit/core/.codex/",
+  ".bkit/core/.cursor/",
+  ".bkit/core/.opencode/",
+  ".bkit/shared/",
+  ".bkit/templates/",
+];
+const AGENT_SOURCE_FILES = new Set([
+  ".bkit/instructions.md",
+  ".bkit/authoring.md",
+  ".bkit/core/AGENTS.md",
+]);
+const MIRROR_PREFIXES = [
+  ".claude/",
+  ".cursor/",
+  ".opencode/",
+  ".codex/",
+  ".agents/",
+  "docs/templates/",
+];
+const ROOT_MIRROR_FILES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
+const INSTALLED_AUDIT_TEMPLATE = /^docs\/templates\/bkit-audit-[^/]+\.md$/;
+const isInstalledBkitMirror = (f) =>
+  f.startsWith(".bkit/") &&
+  !f.slice(".bkit/".length).includes("/") &&
+  !f.endsWith(".jsonl") &&
+  f !== ".bkit/stats.md";
+const isMirrorFile = (f) =>
+  MIRROR_PREFIXES.some((p) => f.startsWith(p)) ||
+  ROOT_MIRROR_FILES.has(f) ||
+  isInstalledBkitMirror(f);
+const isInstructionsFile = (f) =>
+  isAgentSource(f) || f === ".agents/rules.md" || INSTALLED_AUDIT_TEMPLATE.test(f);
+const HARVEST_SOURCE = /^scripts\/harvest\/[^/]+\.(?:mjs|js|ts)$/;
+const GRAPHIFY_RULES = /^scripts\/graphify\/bkit-graph-[^/]+-rules\.json$/;
+const GRAPH_OUTPUT_DOCS = new Set(["docs/capabilities.md", "DETAILS.md"]);
+const isGraphInput = (f) =>
+  (f.startsWith(".bkit/core/engine/") && f.endsWith(".ts")) ||
+  HARVEST_SOURCE.test(f) ||
+  GRAPHIFY_RULES.test(f) ||
+  GRAPH_OUTPUT_DOCS.has(f);
+const RECORD_TREES = ["docs/plans/", "docs/audits/"];
+/** Extensions and dotfile names prettier formats; any other changed file would only be skipped by --ignore-unknown. */
+const PRETTIER_EXTENSIONS = new Set([
+  "md",
+  "mdx",
+  "ts",
+  "tsx",
+  "mts",
+  "cts",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "json",
+  "jsonc",
+  "json5",
+  "yml",
+  "yaml",
+  "css",
+  "scss",
+  "less",
+  "html",
+  "vue",
+  "graphql",
+  "gql",
+  "hbs",
+]);
+const PRETTIER_DOTFILES = new Set([
+  ".prettierrc",
+  ".babelrc",
+  ".swcrc",
+  ".eslintrc",
+  ".stylelintrc",
+  ".lintstagedrc",
+]);
+
+const isPrettierFile = (f) =>
+  PRETTIER_EXTENSIONS.has(path.extname(f).slice(1).toLowerCase()) ||
+  PRETTIER_DOTFILES.has(path.basename(f));
+
+const isAgentSource = (f) =>
+  AGENT_SOURCE_FILES.has(f) || AGENT_SOURCE_PREFIXES.some((prefix) => f.startsWith(prefix));
+
+/** The files of `files` that git tracks under `root`. */
+function trackedFiles(files, root) {
+  if (files.length === 0) return new Set();
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  const res = spawnSync("git", ["-C", root, "ls-files", "-z", "--", ...files], {
+    encoding: "utf-8",
+    env,
+  });
+  if (res.status !== 0) return new Set();
+  return new Set(res.stdout.split("\0").filter(Boolean));
+}
+
+/** True when `script` is declared in the package.json under `root`. */
+function declaresScript(root, script) {
+  const pkgPath = path.join(root, "package.json");
+  if (!fs.existsSync(pkgPath)) return false;
+  const body = JSON.parse(fs.readFileSync(pkgPath, "utf-8"))?.scripts?.[script];
+  return typeof body === "string" && body.trim() !== "";
+}
+
+/** True when an executable `name` is on PATH. */
+function onPath(name) {
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (dir === "") continue;
+    try {
+      const file = path.join(dir, name);
+      fs.accessSync(file, fs.constants.X_OK);
+      if (fs.statSync(file).isFile()) return true;
+    } catch {
+      // not in this directory
+    }
+  }
+  return false;
+}
+
 /** A `/`-separated glob (`*`, `**`, `?`) as an anchored regex over `/`-separated paths. */
 function globToRegExp(glob) {
   let re = "";
@@ -104,6 +241,27 @@ function readProseGlobs(root) {
   return globs;
 }
 
+/** Parse target paths from `scripts["format:tables:check"]` in `package.json` under `root`; null when absent. */
+function readTableRoots(root) {
+  const pkgPath = path.join(root, "package.json");
+  if (!fs.existsSync(pkgPath)) return null;
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+  const script = pkg?.scripts?.["format:tables:check"];
+  if (typeof script !== "string") return null;
+  const tokens = [];
+  for (const match of script.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)) {
+    const value = match[1] ?? match[2] ?? match[3] ?? "";
+    if (value) tokens.push(value);
+  }
+  const scriptIndex = tokens.findIndex((t) => /bkit-insert-ignore\.(?:m?js|cjs)$/.test(t));
+  const rest = scriptIndex >= 0 ? tokens.slice(scriptIndex + 1) : tokens.slice(1);
+  const targets = rest
+    .filter((t) => !t.startsWith("-"))
+    .map((t) => t.replace(/^\.\//, "").replace(/\/+$/, ""))
+    .filter(Boolean);
+  return targets.length > 0 ? targets : [".agents", "docs", "README.md"];
+}
+
 /**
  * Stage plan for a list of repo-relative changed paths under `root`.
  * Reads `git -C <root> diff --name-only --diff-filter=D HEAD` for deleted workflow, prompt,
@@ -120,7 +278,28 @@ export function planChanged(files, root = ROOT) {
       ),
     ),
   ].sort();
+  const normalised = files.map((f) => f.replace(/^\.\//, ""));
+  const tracked = trackedFiles(
+    normalised.filter((f) => f.endsWith(".md")),
+    root,
+  );
+  const tableRoots = readTableRoots(root);
+  const agentChanged = normalised.some(isAgentSource);
   return {
+    slopDelta: normalised.some((f) => CODE_FILE.test(f)),
+    instructions: normalised.some(isInstructionsFile),
+    bkitCheck: agentChanged || normalised.some(isMirrorFile),
+    graphCheck: normalised.some(isGraphInput),
+    tableFiles:
+      tableRoots === null
+        ? []
+        : normalised.filter(
+            (f) =>
+              tracked.has(f) &&
+              tableRoots.some((target) => f === target || f.startsWith(`${target}/`)) &&
+              !RECORD_TREES.some((tree) => f.startsWith(tree)) &&
+              !f.split("/").includes("skills"),
+          ),
     fullVitestUnit: files.some((f) => VITEST_CONFIG_FILES.has(f)),
     touchesCeiling: ceilingTouched,
     ceilingMissing: ceilingTouched && !fs.existsSync(path.join(root, CEILING_TEST)),
@@ -594,7 +773,9 @@ function runCli() {
     );
 
   // prettier refuses an explicitly named symlink, so pass only real files.
-  const formattable = files.filter((f) => !fs.lstatSync(path.join(ROOT, f)).isSymbolicLink());
+  const formattable = files.filter(
+    (f) => isPrettierFile(f) && !fs.lstatSync(path.join(ROOT, f)).isSymbolicLink(),
+  );
   if (formattable.length > 0)
     stage(
       "format",
@@ -624,6 +805,23 @@ function runCli() {
         parseOutput: (stdout, stderr) => parseTscOutput(`${stdout}\n${stderr}`, ROOT),
       }),
     );
+
+  if (plan.slopDelta && declaresScript(ROOT, "bkit:slop:delta"))
+    stage("slop", run("slop", "pnpm", ["bkit:slop:delta"]));
+
+  if (plan.instructions)
+    stage("instructions", run("instructions", bin("tsx"), [INSTRUCTIONS_TOOL]));
+
+  if (plan.bkitCheck && fs.existsSync(bin("bkit")))
+    stage("mirror", run("mirror", bin("bkit"), ["check"]));
+
+  if (plan.graphCheck && declaresScript(ROOT, "bkit:graph:check")) {
+    if (onPath("graphify")) stage("graph", run("graph", "pnpm", ["bkit:graph:check"]));
+    else console.log("\n[bkit:gate:changed] graph: skipped — graphify is not installed");
+  }
+
+  if (plan.tableFiles.length > 0 && fs.existsSync(path.join(ROOT, TABLE_TOOL)))
+    stage("tables", run("tables", process.execPath, [TABLE_TOOL, "--check", ...plan.tableFiles]));
 
   if (failed.length > 0) {
     console.error(`\n[bkit:gate:changed] failed: ${[...new Set(failed)].join(", ")}`);

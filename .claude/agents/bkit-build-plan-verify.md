@@ -105,6 +105,7 @@ autoCompactWindow: 400000
    - `BLOCKED` log lines, `docs/deferrals.jsonl` rows and out-of-scope notes never satisfy it.
    - A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`.
    - **If** it shows `assumed: true` → add `assumed, not the owner's acceptance` to that note.
+   - An adversarial-only spelling that needs deliberate guard bypass goes to `Notes`, not a gap, unless `DONE WHEN` or `TEST FIRST` explicitly names it; an explicitly named requirement left unmet is a gap.
    - Check `bkit-text-ceiling.json` changes:
      - A `reason` change is the owner's raise: no gap. Name it in `Notes`.
      - A lowered ceiling is no gap.

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { delimiter, join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -37,6 +39,218 @@ import { caseLabel, parseJunit, reportFailures } from "../../dist/commands/workf
 const script = fileURLToPath(new URL("./bkit-gate-changed.mjs", import.meta.url));
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
+function mechanicalGateFixture(t, { graphify = true } = {}) {
+  const repo = gitRepo(t, {
+    "package.json": JSON.stringify({
+      type: "module",
+      scripts: {
+        "bkit:slop:delta": "bkit ci slop",
+        "bkit:graph:check": "bash scripts/graphify/bkit-graphify.sh check",
+        "instructions:sync": "tsx .bkit/core/engine/tools/instructions.ts --write",
+        "format:tables:check":
+          "node scripts/prettier/bkit-insert-ignore.mjs --check docs .bkit/core/.agents",
+      },
+    }),
+    ".bkit/core/engine/example.ts": "export const example = 1;\n",
+    ".bkit/core/.agents/docs.md": "# Agent sources\n",
+    "docs/changed.md": "# Changed\n",
+    "notes.txt": "unrelated\n",
+  });
+  for (const file of [
+    "scripts/gate/bkit-gate-changed.mjs",
+    "scripts/ci/bkit-test-file.mjs",
+    "scripts/ci/bkit-test-limits.mjs",
+    "vitest.timeout-budget.ts",
+    "scripts/prettier/bkit-insert-ignore.mjs",
+  ]) {
+    mkdirSync(join(repo, file, ".."), { recursive: true });
+    copyFileSync(join(root, file), join(repo, file));
+  }
+  const bin = join(repo, "node_modules/.bin");
+  mkdirSync(bin, { recursive: true });
+  const dispatcher = join(root, "tests/fixtures/gh/bin/gh");
+  for (const name of ["pnpm", "vitest", "oxlint", "prettier", "bkit", "tsx"])
+    symlinkSync(dispatcher, join(bin, name));
+  symlinkSync(process.execPath, join(bin, "node"));
+  if (graphify) symlinkSync("/usr/bin/true", join(bin, "graphify"));
+  const body = join(repo, "tool.sh");
+  const logDir = mkdtempSync(join(tmpdir(), "bkit-mechanical-calls-"));
+  t.after(() => rmSync(logDir, { recursive: true, force: true }));
+  const log = join(logDir, "calls.log");
+  writeFileSync(
+    body,
+    [
+      'printf "%s | lock=%s\\n" "$*" "$LOCAL_STACK_LOCK_WAIT_S" >> "$MECHANICAL_CALLS"',
+      'if [ -n "$MECHANICAL_FAIL" ]; then',
+      '  case "$*" in *"$MECHANICAL_FAIL"*) echo "mechanical fixture failure: $*" >&2; exit 3 ;; esac',
+      "fi",
+      "exit 0",
+      "",
+    ].join("\n"),
+  );
+  return {
+    repo,
+    calls: () => (existsSync(log) ? readFileSync(log, "utf-8") : ""),
+    run: (files, fail = "") => {
+      rmSync(log, { force: true });
+      return spawnSync(
+        process.execPath,
+        [join(repo, "scripts/gate/bkit-gate-changed.mjs"), ...files],
+        {
+          cwd: repo,
+          encoding: "utf-8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:/usr/bin:/bin`,
+            BKIT_FAKE_TOOL_SCRIPT: body,
+            MECHANICAL_CALLS: log,
+            MECHANICAL_FAIL: fail,
+            LOCAL_STACK_LOCK_WAIT_S: "23",
+          },
+        },
+      );
+    },
+  };
+}
+
+function selectsCheck(plan, name) {
+  return Object.entries(plan).some(
+    ([key, value]) =>
+      (name.test(key) && (value === true || (Array.isArray(value) && value.length > 0))) ||
+      (Array.isArray(value) &&
+        value.some((entry) => typeof entry === "string" && name.test(entry))),
+  );
+}
+
+test("planChanged schedules instructions, mirror check, graph check, slop delta and table format stages for matching changed files", (t) => {
+  const fx = mechanicalGateFixture(t);
+  for (const [input, expected] of [
+    [".bkit/core/.agents/docs.md", [/instruction/i, /mirror|bkit.?check/i, /table/i]],
+    [".bkit/core/engine/example.ts", [/graph/i, /slop/i]],
+    ["docs/changed.md", [/table/i]],
+  ]) {
+    const plan = planChanged([input], fx.repo);
+    for (const check of expected)
+      assert.ok(selectsCheck(plan, check), `${input}: missing ${check} in ${JSON.stringify(plan)}`);
+  }
+});
+
+test("changed gate executes selected checks and propagates failures", (t) => {
+  const fx = mechanicalGateFixture(t);
+  const inputs = [".bkit/core/.agents/docs.md", ".bkit/core/engine/example.ts", "docs/changed.md"];
+  const clean = fx.run(inputs);
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  for (const command of [/instructions/, /\bcheck\b/, /bkit:graph:check/, /bkit:slop:delta/])
+    assert.match(fx.calls(), command);
+  assert.match(clean.stdout + clean.stderr, /table/i);
+  assert.doesNotMatch(fx.calls(), /lock=(?!23)/);
+  for (const command of ["instructions", "check", "bkit:graph:check", "bkit:slop:delta"]) {
+    const failed = fx.run(inputs, command);
+    assert.notEqual(failed.status, 0, `${command}: ${failed.stdout}${failed.stderr}`);
+    assert.match(failed.stdout + failed.stderr, /mechanical fixture failure/);
+  }
+  writeFileSync(join(fx.repo, "docs/changed.md"), "| A | B |\n| --- | --- |\n| a | b |\n");
+  const table = fx.run(["docs/changed.md"]);
+  assert.notEqual(table.status, 0, table.stdout + table.stderr);
+  assert.match(table.stdout + table.stderr, /table|prettier-ignore/i);
+});
+
+test("changed gate skips missing Graphify and avoids unrelated stages", (t) => {
+  const fx = mechanicalGateFixture(t, { graphify: false });
+  const code = fx.run([".bkit/core/engine/example.ts"]);
+  assert.equal(code.status, 0, code.stdout + code.stderr);
+  assert.match(
+    code.stdout + code.stderr,
+    /graphify.*(missing|unavailable|not installed|not found).*skip|skip.*graphify/i,
+  );
+  assert.doesNotMatch(fx.calls(), /bkit:graph:check/);
+  const unrelated = fx.run(["notes.txt"]);
+  assert.equal(unrelated.status, 0, unrelated.stdout + unrelated.stderr);
+  assert.doesNotMatch(fx.calls(), /instructions|bkit:graph:check|bkit:slop:delta|\bcheck\b.*lock/);
+  assert.doesNotMatch(
+    unrelated.stdout + unrelated.stderr,
+    /\[bkit:gate:changed\] (instructions|mirror|graph|slop|tables?):/,
+  );
+});
+
+test("planChanged limits tableFiles to format:tables:check roots and omits host mirrors and templates outside it", (t) => {
+  const plan = planChanged(
+    [
+      ".claude/commands/manage.md",
+      ".bkit/templates/tracker/bkit-tracker-guide.md",
+      ".github/SECURITY.md",
+      "docs/testing.md",
+      "docs/plans/202612/plan.md",
+    ],
+    root,
+  );
+  assert.deepEqual(plan.tableFiles, ["docs/testing.md"]);
+
+  const noTablesRepo = gitRepo(t, {
+    "package.json": JSON.stringify({ scripts: {} }),
+    "docs/testing.md": "# Testing\n",
+  });
+  assert.deepEqual(planChanged(["docs/testing.md"], noTablesRepo).tableFiles, []);
+});
+
+test("planChanged schedules instructions and bkitCheck for host hook drivers and .bkit/core/AGENTS.md", () => {
+  for (const input of [
+    ".bkit/core/.claude/hooks/bkit-guardrails.cjs",
+    ".bkit/core/.codex/hooks/bkit-guardrails.cjs",
+    ".bkit/core/.cursor/hooks/bkit-guardrails.cjs",
+    ".bkit/core/.opencode/plugin/bkit-guardrails.js",
+    ".bkit/core/AGENTS.md",
+  ]) {
+    const plan = planChanged([input], root);
+    assert.equal(plan.instructions, true, `${input}: expected instructions=true`);
+    assert.equal(plan.bkitCheck, true, `${input}: expected bkitCheck=true`);
+  }
+});
+
+test("planChanged schedules bkitCheck for .bkit, docs/templates and root mirrors and schedules instructions for docs/templates audits and .agents/rules.md", () => {
+  for (const input of [
+    ".bkit/workflows.md",
+    ".bkit/version",
+    "docs/templates/bkit-plan.md",
+    "docs/templates/bkit-audit-security.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+  ]) {
+    const plan = planChanged([input], root);
+    assert.equal(plan.bkitCheck, true, `${input}: expected bkitCheck=true`);
+  }
+
+  for (const input of ["docs/templates/bkit-audit-security.md", ".agents/rules.md"]) {
+    const plan = planChanged([input], root);
+    assert.equal(plan.instructions, true, `${input}: expected instructions=true`);
+  }
+
+  for (const input of [".bkit/issues.jsonl", ".bkit/stats.md", "README.md"]) {
+    const plan = planChanged([input], root);
+    assert.equal(plan.bkitCheck, false, `${input}: expected bkitCheck=false`);
+    assert.equal(plan.instructions, false, `${input}: expected instructions=false`);
+  }
+});
+
+test("planChanged schedules graphCheck for scripts/harvest sources, graphify rule configs, and graph output docs", () => {
+  for (const input of [
+    "scripts/harvest/bkit-harvest.mjs",
+    "scripts/graphify/bkit-graph-drift-rules.json",
+    "scripts/graphify/bkit-graph-eager-rules.json",
+    "docs/capabilities.md",
+    "DETAILS.md",
+  ]) {
+    const plan = planChanged([input], root);
+    assert.equal(plan.graphCheck, true, `${input}: expected graphCheck=true`);
+  }
+
+  for (const input of ["README.md", "docs/testing.md", "scripts/gate/bkit-gate-changed.mjs"]) {
+    const plan = planChanged([input], root);
+    assert.equal(plan.graphCheck, false, `${input}: expected graphCheck=false`);
+  }
+});
+
 /**
  * A scratch dir next to this test, removed when the test ends. Not under tmp/: prettier skips
  * .gitignore'd paths, so a probe there would never reach the format check.
@@ -47,9 +261,35 @@ function scratch(t) {
   return dir;
 }
 
+/**
+ * A `pnpm` ahead of the real one on PATH that answers the slop-delta and graph checks with success
+ * and passes every other script through, so a probe file under the real checkout does not run a
+ * repository-wide scan.
+ */
+const heavyChecksShim = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "bkit-gate-shim-"));
+  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  const real = spawnSync("sh", ["-c", "command -v pnpm"], { encoding: "utf-8" }).stdout.trim();
+  writeFileSync(
+    join(dir, "pnpm"),
+    [
+      "#!/bin/sh",
+      'case "$1" in bkit:slop:delta|bkit:graph:check) exit 0 ;; esac',
+      `exec '${real}' "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return dir;
+})();
+
 const gate = (files, env = {}) => {
   const { BKIT_TEST_REPORT_DIR: _outerReportDir, ...inherited } = process.env;
-  const mergedEnv = { ...inherited, ...env };
+  const mergedEnv = {
+    ...inherited,
+    PATH: `${heavyChecksShim}${delimiter}${process.env.PATH}`,
+    ...env,
+  };
   for (const [k, v] of Object.entries(mergedEnv)) {
     if (v === undefined) delete mergedEnv[k];
   }

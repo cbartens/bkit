@@ -53,6 +53,42 @@ teardown() {
   rm -rf "$WORK"
 }
 
+@test "refresh --worktree reflects unstaged code edits instead of reverting to HEAD" {
+  echo staged > src.txt
+  git add src.txt
+  echo unstaged > src.txt
+  run bash "$GRAPHIFY" refresh --worktree
+  [ "$status" -eq 0 ]
+  grep -qx unstaged docs/capabilities.md
+  [ "$(details_diagram)" = "unstaged" ]
+  [ "$(git show :src.txt)" = "staged" ]
+  [ "$(cat src.txt)" = "unstaged" ]
+}
+
+@test "worktree refresh preserves staged defaults and writes only graph documents" {
+  echo staged > src.txt
+  git add src.txt
+  echo unstaged > src.txt
+  echo untouched > local-note.txt
+  run bash "$GRAPHIFY" refresh
+  [ "$status" -eq 0 ]
+  grep -qx staged docs/capabilities.md
+  [ "$(details_diagram)" = "staged" ]
+  before_index="$(git write-tree)"
+  before_files="$(git status --porcelain --untracked-files=all)"
+  run bash "$GRAPHIFY" refresh --worktree
+  [ "$status" -eq 0 ]
+  grep -qx unstaged docs/capabilities.md
+  [ "$(details_diagram)" = "unstaged" ]
+  [ "$(head -1 DETAILS.md)" = "# Details" ]
+  [ "$(tail -1 DETAILS.md)" = "Tail" ]
+  [ "$(cat local-note.txt)" = "untouched" ]
+  [ "$(cat src.txt)" = "unstaged" ]
+  [ "$(git write-tree)" = "$before_index" ]
+  [ "$(git status --porcelain --untracked-files=all)" = "$before_files" ]
+  [ "$(git diff --name-only -- src.txt local-note.txt scripts)" = "src.txt" ]
+}
+
 @test "refresh builds the register from the staged files, not HEAD or unstaged edits" {
   echo staged > src.txt
   git add src.txt
@@ -103,4 +139,43 @@ STANDIN
   run grep -qx 'old region' docs/capabilities.md
   [ "$status" -ne 0 ]
   [ "$(details_diagram)" = "staged" ]
+}
+
+@test "refresh --worktree cleans up its scratch index and prints its error when snapshotting fails" {
+  local snap_tmp="$WORK/snap-tmp"
+  mkdir -p "$snap_tmp"
+  echo unreadable > unreadable.txt
+  chmod 000 unreadable.txt
+  local rc=0
+  TMPDIR="$snap_tmp" bash "$GRAPHIFY" refresh --worktree >"$WORK/stdout.txt" 2>"$WORK/stderr.txt" || rc=$?
+  chmod 644 unreadable.txt
+  [ "$rc" -ne 0 ]
+  grep -q 'could not snapshot the working tree' "$WORK/stderr.txt"
+  local remaining
+  remaining=$(find "$snap_tmp" -maxdepth 1 -name 'graph-index-*')
+  [ -z "$remaining" ]
+}
+
+@test "refresh --worktree refuses when the index has unmerged paths and leaves graph documents untouched" {
+  git checkout -q -b side
+  echo side-change > src.txt
+  git add src.txt
+  git commit -q -m side
+  git checkout -q -
+  echo main-change > src.txt
+  git add src.txt
+  git commit -q -m main
+  run git merge side
+  [ "$status" -ne 0 ]
+  [ -n "$(git ls-files -u)" ]
+  local before_caps before_details rc=0
+  before_caps="$(cat docs/capabilities.md)"
+  before_details="$(cat DETAILS.md)"
+  bash "$GRAPHIFY" refresh --worktree >"$WORK/stdout.txt" 2>"$WORK/stderr.txt" || rc=$?
+  [ "$rc" -eq 1 ]
+  grep -q 'the index has unmerged paths — resolve them first' "$WORK/stderr.txt"
+  [ "$(cat docs/capabilities.md)" = "$before_caps" ]
+  [ "$(cat DETAILS.md)" = "$before_details" ]
+  run grep -q '<<<<<<<' docs/capabilities.md DETAILS.md
+  [ "$status" -ne 0 ]
 }

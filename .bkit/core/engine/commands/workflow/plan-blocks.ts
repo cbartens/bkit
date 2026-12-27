@@ -270,6 +270,25 @@ export function supersessionInventory(text: string): SupersessionRow[] | null {
   return rows;
 }
 
+/** One `Documentation Updates` row: the line as written and its cells. */
+export interface DocumentationRow {
+  line: string;
+  cells: string[];
+}
+
+/** The plan's `Documentation Updates` header lines and rows over `tableCells`; null when the plan has no such table. */
+export function documentationUpdates(
+  text: string,
+): { head: string[]; rows: DocumentationRow[] } | null {
+  const lines = text.split(/\r?\n/);
+  const table = firstTable(lines, /^#{2,4} .*Documentation Updates/i);
+  if (table === null) return null;
+  const rows: DocumentationRow[] = [];
+  for (let i = table.head + 2; i < lines.length && /^\s*\|/.test(lines[i]!); i++)
+    rows.push({ line: lines[i]!, cells: tableCells(lines[i]!) });
+  return { head: lines.slice(table.head, table.head + 2), rows };
+}
+
 /** One `Out of Scope` row: the line as written, its 1-based line, and its cells. */
 export interface OutOfScopeRow {
   /** The row as written. */

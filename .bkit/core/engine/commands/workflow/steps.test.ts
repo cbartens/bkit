@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -28,6 +29,10 @@ import {
 } from "./steps";
 import { blockHash, runPlanPath } from "./tests";
 import { preparePlanTick } from "./tasks";
+
+vi.mock("node:child_process", { spy: true });
+const originalChildProcess =
+  await vi.importActual<typeof import("node:child_process")>("node:child_process");
 
 /** A scratch root the engine's package-root lookup answers with, or null for the real one. */
 const pkgRootOverride = vi.hoisted(() => ({ dir: null as string | null }));
@@ -3453,6 +3458,241 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     return cwd;
   }
   const blobOf = (cwd: string, file: string) => git(cwd, "hash-object", file);
+
+  function graphFinishFixture(
+    options: { graphify?: boolean; declared?: boolean; extra?: string; fail?: boolean } = {},
+  ) {
+    const cwd = planned();
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-graph-bin-"));
+    dirs.push(bin);
+    fs.mkdirSync(path.join(cwd, "docs"));
+    write(cwd, "docs/capabilities.md", "old capabilities\n");
+    write(cwd, "DETAILS.md", "old details\n");
+    const marker = path.join(bin, "refresh-count");
+    write(
+      cwd,
+      "refresh.sh",
+      [
+        `printf 'refresh\\n' >> '${marker}'`,
+        "printf 'new capabilities\\n' > docs/capabilities.md",
+        "printf 'new details\\n' > DETAILS.md",
+        options.extra ? `printf 'unexpected\\n' > '${options.extra}'` : "",
+        options.fail ? "exit 3" : "",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        scripts: options.declared === false ? {} : { "bkit:graph:refresh": "/bin/sh refresh.sh" },
+      }) + "\n",
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "graph fixture");
+    write(cwd, TEST.file, "it('adds a row', () => expect(addRow()).toBe(2));\n");
+    fs.symlinkSync(path.join(REPO_ROOT, "tests/fixtures/gh/bin/gh"), path.join(bin, "pnpm"));
+    if (options.graphify !== false) fs.symlinkSync("/usr/bin/true", path.join(bin, "graphify"));
+    const body = path.join(bin, "tool.sh");
+    const runner = path.join(bin, "runner.cjs");
+    fs.writeFileSync(body, `exec '${process.execPath}' '${runner}' "$@"\n`);
+    fs.writeFileSync(
+      runner,
+      [
+        'const fs = require("node:fs");',
+        'const { spawnSync } = require("node:child_process");',
+        'const script = JSON.parse(fs.readFileSync("package.json", "utf8")).scripts[process.argv[2]];',
+        `if (!script) { fs.writeFileSync(${JSON.stringify(path.join(bin, "undeclared-attempt"))}, "attempted"); process.exit(97); }`,
+        'const result = spawnSync("/bin/sh", ["-c", script], { stdio: "inherit" });',
+        "process.exit(result.status ?? 1);",
+        "",
+      ].join("\n"),
+    );
+    return {
+      cwd,
+      bin,
+      head: git(cwd, "rev-parse", "HEAD"),
+      calls: () =>
+        fs.existsSync(marker) ? fs.readFileSync(marker, "utf-8").trim().split("\n") : [],
+      finish: async (args = TESTS) => {
+        vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
+        vi.stubEnv("BKIT_FAKE_TOOL_SCRIPT", body);
+        try {
+          return await run(cwd, args);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    };
+  }
+
+  function graphTakeoverFixture() {
+    const fx = graphFinishFixture();
+    const plan =
+      PLAN.replace("- [ ] **TASK 1:**", "- [x] **TASK 1:**") +
+      [
+        "<!-- bkit:group 2 start -->",
+        "### TASK GROUP 2: Takeover",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** Take over `adds a row` from TASK 1",
+        "  - **UPDATE:** `src/a.test.ts`: new row behavior",
+        "  - **DEPENDS ON:** 1",
+        "  - **DONE WHEN:** row starts at two",
+        "  - **TEST FIRST:**",
+        "    - `src/a.test.ts` `adds a row` fails on old row",
+        "<!-- bkit:task 2 end -->",
+        "<!-- bkit:group 2 end -->",
+        "",
+      ].join("\n");
+    write(fx.cwd, "plan.md", plan);
+    git(fx.cwd, "add", "plan.md");
+    git(fx.cwd, "commit", "-qm", "takeover plan");
+    redRow(fx.cwd);
+    write(
+      fx.cwd,
+      "logs/build-plan-tests-2-log.md",
+      "# Tests\n\n## Test Log\n\nWROTE — TASK 2: src/a.test.ts adds a row\n",
+    );
+    const args = TESTS.map((arg) =>
+      arg === "--group=1" ? "--group=2" : arg.replace("plan-tests-1-log", "plan-tests-2-log"),
+    );
+    return { ...fx, finish: () => fx.finish(args) };
+  }
+
+  it("affected normal and takeover tests refresh exactly two graph outputs after existing locks", async () => {
+    for (const fx of [graphFinishFixture(), graphTakeoverFixture()]) {
+      const result = await fx.finish();
+      expect(result.code, result.err).toBe(0);
+      expect(fx.calls()).toEqual(["refresh"]);
+      expect(git(fx.cwd, "show", "HEAD:src/a.test.ts")).toContain("toBe(2)");
+      expect(git(fx.cwd, "show", "HEAD:docs/capabilities.md")).toBe("new capabilities");
+      expect(git(fx.cwd, "show", "HEAD:DETAILS.md")).toBe("new details");
+      expect(git(fx.cwd, "status", "--porcelain")).toBe("");
+    }
+    const unaffected = graphFinishFixture();
+    git(unaffected.cwd, "checkout", "--", TEST.file);
+    expect((await unaffected.finish()).code).toBe(0);
+    expect(unaffected.calls()).toEqual([]);
+    const locked = graphFinishFixture();
+    write(locked.cwd, "src/b.ts", "export const b = 2;\n");
+    expect((await locked.finish()).code).toBe(EXIT_SOURCE_TOUCHED);
+    expect(locked.calls()).toEqual([]);
+    expect(git(locked.cwd, "rev-parse", "HEAD")).toBe(locked.head);
+  });
+
+  it("steps finish refuses a third output from a successful graph refresh", async () => {
+    const fx = graphFinishFixture({ extra: "unexpected.txt" });
+    const result = await fx.finish();
+    expect(fx.calls()).toEqual(["refresh"]);
+    expect(fs.readFileSync(path.join(fx.cwd, "docs/capabilities.md"), "utf-8")).toBe(
+      "old capabilities\n",
+    );
+    expect(fs.readFileSync(path.join(fx.cwd, "DETAILS.md"), "utf-8")).toBe("old details\n");
+    expect(fs.readFileSync(path.join(fx.cwd, "unexpected.txt"), "utf-8")).toBe("unexpected\n");
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain("unexpected.txt");
+    expect(git(fx.cwd, "rev-parse", "HEAD")).toBe(fx.head);
+  });
+
+  it("steps finish skips an undeclared graph refresh script with Graphify available", async () => {
+    for (const { declared, calls, capabilities, details } of [
+      {
+        declared: true,
+        calls: ["refresh"],
+        capabilities: "new capabilities",
+        details: "new details",
+      },
+      { declared: false, calls: [], capabilities: "old capabilities", details: "old details" },
+    ]) {
+      const fx = graphFinishFixture({ declared });
+      const result = await fx.finish();
+      expect(result.code, result.err).toBe(0);
+      expect(git(fx.cwd, "rev-parse", "HEAD")).not.toBe(fx.head);
+      expect(git(fx.cwd, "show", "HEAD:src/a.test.ts")).toContain("toBe(2)");
+      expect(fx.calls()).toEqual(calls);
+      expect(fs.existsSync(path.join(fx.bin, "undeclared-attempt"))).toBe(false);
+      expect(git(fx.cwd, "show", "HEAD:docs/capabilities.md")).toBe(capabilities);
+      expect(git(fx.cwd, "show", "HEAD:DETAILS.md")).toBe(details);
+    }
+  });
+
+  it("test graph refresh skips missing Graphify and refuses failed refresh", async () => {
+    const absent = graphFinishFixture({ graphify: false });
+    const skipped = await absent.finish();
+    expect(skipped.code, skipped.err).toBe(0);
+    expect(absent.calls()).toEqual([]);
+    expect(git(absent.cwd, "show", "HEAD:src/a.test.ts")).toContain("toBe(2)");
+    expect(git(absent.cwd, "show", "HEAD:docs/capabilities.md")).toBe("old capabilities");
+    expect(git(absent.cwd, "show", "HEAD:DETAILS.md")).toBe("old details");
+    const failed = graphFinishFixture({ fail: true });
+    const result = await failed.finish();
+    expect(failed.calls()).toEqual(["refresh"]);
+    expect(result.code).not.toBe(0);
+    expect(result.err).toMatch(/graph|refresh/i);
+    expect(git(failed.cwd, "rev-parse", "HEAD")).toBe(failed.head);
+  });
+
+  it("steps finish build-plan-tests restores graph outputs on refusal or commit failure so retrying finish succeeds instead of exiting 15", async () => {
+    const stray = graphFinishFixture();
+    const strayGate = path.join(stray.bin, "stray-once");
+    fs.writeFileSync(strayGate, "1");
+    write(
+      stray.cwd,
+      "refresh.sh",
+      [
+        "printf 'new capabilities\\n' > docs/capabilities.md",
+        "printf 'new details\\n' > DETAILS.md",
+        `if [ -f '${strayGate}' ]; then printf 'unexpected\\n' > unexpected.txt; fi`,
+        "",
+      ].join("\n"),
+    );
+    git(stray.cwd, "add", "refresh.sh");
+    git(stray.cwd, "commit", "-qm", "stray once");
+    const strayFirst = await stray.finish();
+    expect(strayFirst.code).not.toBe(0);
+    expect(strayFirst.err).toContain("unexpected.txt");
+    expect(fs.readFileSync(path.join(stray.cwd, "docs/capabilities.md"), "utf-8")).toBe(
+      "old capabilities\n",
+    );
+    expect(fs.readFileSync(path.join(stray.cwd, "DETAILS.md"), "utf-8")).toBe("old details\n");
+    fs.rmSync(path.join(stray.cwd, "unexpected.txt"), { force: true });
+    fs.rmSync(strayGate, { force: true });
+    const strayRetry = await stray.finish();
+    expect(strayRetry.code, strayRetry.err).toBe(0);
+    expect(git(stray.cwd, "show", "HEAD:docs/capabilities.md")).toBe("new capabilities");
+    expect(git(stray.cwd, "show", "HEAD:DETAILS.md")).toBe("new details");
+
+    const hooked = graphFinishFixture();
+    const hookGate = path.join(hooked.bin, "fail-hook-once");
+    fs.writeFileSync(hookGate, "1");
+    write(
+      hooked.cwd,
+      ".git/hooks/pre-commit",
+      [
+        "#!/bin/sh",
+        `if [ -f '${hookGate}' ]; then rm -f '${hookGate}'; echo 'hook failed once' >&2; exit 1; fi`,
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    fs.chmodSync(path.join(hooked.cwd, ".git/hooks/pre-commit"), 0o755);
+    const hookFirst = await hooked.finish();
+    expect(hookFirst.code).toBe(8);
+    expect(fs.readFileSync(path.join(hooked.cwd, "docs/capabilities.md"), "utf-8")).toBe(
+      "old capabilities\n",
+    );
+    expect(fs.readFileSync(path.join(hooked.cwd, "DETAILS.md"), "utf-8")).toBe("old details\n");
+    const hookRetry = await hooked.finish();
+    expect(hookRetry.code, hookRetry.err).toBe(0);
+    expect(git(hooked.cwd, "show", "HEAD:docs/capabilities.md")).toBe("new capabilities");
+    expect(git(hooked.cwd, "show", "HEAD:DETAILS.md")).toBe("new details");
+
+    const handEdited = graphFinishFixture();
+    write(handEdited.cwd, "docs/capabilities.md", "hand edit\n");
+    const refused = await handEdited.finish();
+    expect(refused.code).toBe(EXIT_SOURCE_TOUCHED);
+    expect(handEdited.calls()).toEqual([]);
+  });
   /** The group's build-tests-red row, naming the planned test at its committed blob. */
   const redRow = (cwd: string, extra: Record<string, unknown> = {}) =>
     fs.appendFileSync(
@@ -3736,6 +3976,96 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     const r = await run(created, TESTS);
     expect(r.code).toBe(15);
     expect(r.json.source).toEqual(["src/a.ts"]);
+  });
+
+  it("steps finish build-plan-tests allows planned tests/fixtures files named on group CREATE or UPDATE while rejecting unlisted edits", async () => {
+    const FIXTURE_PLAN = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### GROUP 1: Rows",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Add a row",
+      "  - **CREATE:** `src/a.ts`: the row",
+      "  - **CREATE:** `tests/fixtures/new.json`: the new fixture",
+      "  - **UPDATE:** `tests/fixtures/existing.json`: the existing fixture",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST.file}\` \`${TEST.name}\` fails on the stub`,
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:task 2 start -->",
+      "- [x] **TASK 2:** Closed work",
+      "  - **CREATE:** `tests/fixtures/closed.json`: a closed task's fixture",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:** n/a — fixtures only",
+      "<!-- bkit:task 2 end -->",
+      "<!-- bkit:group 1 end -->",
+      "<!-- bkit:group 2 start -->",
+      "### GROUP 2: Others",
+      "<!-- bkit:task 3 start -->",
+      "- [ ] **TASK 3:** Add other",
+      "  - **CREATE:** `tests/fixtures/later.json`: another group's fixture",
+      "  - **UPDATE:** `tests/fixtures/other-existing.json`: another group's fixture",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      "    - `src/c.test.ts` `does other` fails on the stub",
+      "<!-- bkit:task 3 end -->",
+      "<!-- bkit:group 2 end -->",
+      "",
+    ].join("\n");
+    const fixtureRepo = () => {
+      const cwd = planned();
+      fs.mkdirSync(path.join(cwd, "tests/fixtures"), { recursive: true });
+      write(cwd, "plan.md", FIXTURE_PLAN);
+      for (const f of ["existing", "stale", "other-existing"])
+        write(cwd, `tests/fixtures/${f}.json`, "{}\n");
+      git(cwd, "add", "-A");
+      git(cwd, "commit", "-q", "-m", "fixtures");
+      write(cwd, TEST.file, "it('adds a row', () => expect(addRow()).toBe(2));\n");
+      return cwd;
+    };
+
+    // The group's open task names one created and one updated fixture: both are accepted.
+    const ok = fixtureRepo();
+    write(ok, "tests/fixtures/new.json", '{"rows":1}\n');
+    write(ok, "tests/fixtures/existing.json", '{"rows":2}\n');
+    const accepted = await run(ok, TESTS);
+    expect(accepted.code, accepted.err).toBe(0);
+    const committedFiles = git(ok, "show", "--name-only", "--format=", "HEAD");
+    expect(committedFiles).toContain("tests/fixtures/new.json");
+    expect(committedFiles).toContain("tests/fixtures/existing.json");
+
+    // An existing fixture no open task of the group names is still refused.
+    const stale = fixtureRepo();
+    write(stale, "tests/fixtures/stale.json", '{"edited":true}\n');
+    const staleRun = await run(stale, TESTS);
+    expect(staleRun.code).toBe(15);
+    expect(staleRun.json.source).toEqual(["tests/fixtures/stale.json"]);
+
+    // A fixture only a closed task, or only another group's task, names is refused.
+    const closed = fixtureRepo();
+    write(closed, "tests/fixtures/closed.json", "{}\n");
+    const closedRun = await run(closed, TESTS);
+    expect(closedRun.code).toBe(15);
+    expect(closedRun.json.source).toEqual(["tests/fixtures/closed.json"]);
+
+    const other = fixtureRepo();
+    write(other, "tests/fixtures/later.json", "{}\n");
+    write(other, "tests/fixtures/other-existing.json", '{"edited":true}\n');
+    const otherRun = await run(other, TESTS);
+    expect(otherRun.code).toBe(15);
+    expect(otherRun.json.source).toEqual([
+      "tests/fixtures/later.json",
+      "tests/fixtures/other-existing.json",
+    ]);
+
+    // A planned fixture does not open the door to source files.
+    const source = fixtureRepo();
+    write(source, "tests/fixtures/new.json", "{}\n");
+    write(source, "src/a.ts", "export const addRow = () => 1;\n");
+    const sourceRun = await run(source, TESTS);
+    expect(sourceRun.code).toBe(15);
+    expect(sourceRun.json.source).toEqual(["src/a.ts"]);
   });
 
   /** The plan with group 1's task ticked (as Step 8's `tasks tick` leaves it) and a group 2 task after it. */
@@ -5663,6 +5993,179 @@ describe("bkit steps finish — a build code step makes the generated output cur
   }
   const COPY = "cp source.txt built.txt && echo ran >> generate-ran.txt";
 
+  it("steps finish refuses failing bkit:generate instead of silently landing stale outputs", async () => {
+    const cwd = stale("echo generation-failed >&2; exit 1", "#!/bin/sh\nexit 0\n");
+    const head = git(cwd, "rev-parse", "HEAD");
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(cwd, EXECUTE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain("generation-failed");
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    expect(fs.readFileSync(path.join(cwd, "built.txt"), "utf-8")).toBe("v1\n");
+    expect(frictionRows(cwd)).toEqual([
+      expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+    ]);
+  });
+
+  function malformedGenerationFixture(bkit: Record<string, unknown>) {
+    const cwd = stale("printf '{broken' > package.json", "#!/bin/sh\nexit 0\n");
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+    Object.assign(pkg, bkit);
+    write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+    git(cwd, "add", "package.json");
+    git(cwd, "commit", "-qm", "package shape");
+    return cwd;
+  }
+
+  it("steps finish rejects malformed post-generation package for both HEAD workflow shapes", async () => {
+    for (const cwd of [
+      malformedGenerationFixture({}),
+      malformedGenerationFixture({ bkit: { workflows: { plan: { tasks: 5 } } } }),
+    ]) {
+      const head = git(cwd, "rev-parse", "HEAD");
+      const result = await run(cwd, EXECUTE);
+      expect(result.code).not.toBe(0);
+      expect(result.err).toMatch(
+        /package\.json.*(parse|invalid|malformed|JSON)|(parse|invalid|malformed).*package\.json/i,
+      );
+      expect(result.err).not.toContain("changed bkit.workflows");
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    }
+  });
+
+  it("steps finish rejects non-object JSON or deleted package.json left by bkit:generate for both HEAD workflow shapes", async () => {
+    const cases: Array<[string, string]> = [
+      ["null", "printf 'null\\n' > package.json"],
+      ["array", "printf '[]\\n' > package.json"],
+      ["string", "printf '\"text\"\\n' > package.json"],
+      ["deleted", "rm -f package.json"],
+    ];
+    const shapes: Array<[string, Record<string, unknown>]> = [
+      ["no-workflows", {}],
+      ["with-workflows", { bkit: { workflows: { plan: { tasks: 5 } } } }],
+    ];
+    for (const [kind, cmd] of cases) {
+      for (const [shapeName, bkit] of shapes) {
+        const label = `${kind}/${shapeName}`;
+        const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
+        const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+        Object.assign(pkg, bkit);
+        write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+        git(cwd, "add", "package.json");
+        git(cwd, "commit", "-qm", "package shape");
+        const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
+        const head = git(cwd, "rev-parse", "HEAD");
+        vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+        let result: Awaited<ReturnType<typeof run>>;
+        try {
+          result = await run(cwd, EXECUTE);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+        expect(result.code, `${label}: ${result.err}`).toBe(1);
+        expect(result.err, label).not.toContain("changed bkit.workflows");
+        expect(result.err, label).toMatch(
+          /package\.json.*(malformed|missing|object|deleted|invalid|JSON)|(malformed|missing|deleted).*package\.json/i,
+        );
+        expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
+        expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
+        expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
+        expect(frictionRows(cwd), label).toEqual([
+          expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+        ]);
+      }
+    }
+  });
+
+  it("steps finish rejects deleted or non-object post-generation package.json for both HEAD workflow shapes", async () => {
+    const cases: Array<[string, string]> = [
+      ["deleted", "rm -f package.json"],
+      ["null", "printf 'null\\n' > package.json"],
+      ["array", "printf '[]\\n' > package.json"],
+      ["string", "printf '\"text\"\\n' > package.json"],
+      ["number", "printf '42\\n' > package.json"],
+    ];
+    const shapes: Array<[string, Record<string, unknown>]> = [
+      ["no-workflows", {}],
+      ["with-workflows", { bkit: { workflows: { plan: { tasks: 5 } } } }],
+    ];
+    for (const [kind, cmd] of cases) {
+      for (const [shapeName, bkit] of shapes) {
+        const label = `${kind}/${shapeName}`;
+        const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
+        const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+        Object.assign(pkg, bkit);
+        write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+        git(cwd, "add", "package.json");
+        git(cwd, "commit", "-qm", "package shape");
+        const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
+        const head = git(cwd, "rev-parse", "HEAD");
+        vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+        let result: Awaited<ReturnType<typeof run>>;
+        try {
+          result = await run(cwd, EXECUTE);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+        expect(result.code, `${label}: ${result.err}`).toBe(1);
+        expect(result.err, label).not.toContain("changed bkit.workflows");
+        expect(result.err, label).toMatch(
+          /package\.json.*(malformed|deleted|object|invalid|JSON)|(malformed|deleted).*package\.json/i,
+        );
+        expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
+        expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
+        expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
+        expect(frictionRows(cwd), label).toEqual([
+          expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+        ]);
+      }
+    }
+  });
+
+  function shortGenerationTimeout() {
+    const realSpawn = originalChildProcess.spawnSync;
+    const bounds: Array<number | undefined> = [];
+    const spy = vi.spyOn(childProcess, "spawnSync").mockImplementation((command, args, options) => {
+      if (Array.isArray(args) && args.includes("bkit:generate")) {
+        bounds.push(options?.timeout);
+        return realSpawn(command, args, { ...options, timeout: 1000, killSignal: "SIGKILL" });
+      }
+      return realSpawn(command, args, options);
+    });
+    return { spy, bounds };
+  }
+
+  it("steps finish bounds generation and records timeout without committing", async () => {
+    const cwd = stale("exec sleep 10", "#!/bin/sh\nexit 0\n");
+    const head = git(cwd, "rev-parse", "HEAD");
+    const { spy, bounds } = shortGenerationTimeout();
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(cwd, EXECUTE);
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(bounds).toHaveLength(1);
+    expect(bounds[0]).toBeGreaterThan(0);
+    expect(Number.isFinite(bounds[0])).toBe(true);
+    expect(result.code).not.toBe(0);
+    expect(result.err).toMatch(/timed?\s*out|ETIMEDOUT/i);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    expect(frictionRows(cwd)).toEqual([
+      expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+    ]);
+  });
+
   it("a code step finish builds the declared bkit:generate output first, so a stale-output hook lets the commit through", async () => {
     const cwd = stale(COPY);
     const r = await run(cwd, EXECUTE);
@@ -5728,45 +6231,62 @@ describe("bkit steps finish — a build code step makes the generated output cur
           .map((l) => JSON.parse(l) as Record<string, unknown>)
       : [];
   };
-  async function landsDespiteFailedGenerate(verdict: string) {
+  /** Finish refuses the failed generation, then lands once the fixture's generation is repaired. */
+  async function refusesFailedGenerate(verdict: string) {
     const cwd = stale(BOOM, "#!/bin/sh\nexit 0\n");
     failedLog(cwd, verdict);
     const head = git(cwd, "rev-parse", "HEAD");
     vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
-    const r = await run(cwd, EXECUTE);
-    vi.unstubAllEnvs();
-    expect(r.code).toBe(0);
+    let r: Awaited<ReturnType<typeof run>>;
+    try {
+      r = await run(cwd, EXECUTE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(r.code).toBe(1);
     expect(r.err).toContain("generate-boom");
     expect(r.json.generate).toBe("failed");
-    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(head);
-    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).not.toBe(SEED);
+    expect(r.json.verdict).toBe(verdict);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    expect(fs.readFileSync(path.join(cwd, "source.txt"), "utf-8")).toBe("v2\n");
     expect(frictionRows(cwd)).toHaveLength(1);
+    write(
+      cwd,
+      "package.json",
+      `${JSON.stringify({ name: "x", scripts: { "bkit:generate": COPY } }, null, 2)}\n`,
+    );
+    const again = await run(cwd, EXECUTE);
+    expect(again.code, again.err).toBe(0);
+    expect(again.json.generate).toBe("ran");
+    expect(again.json.verdict).toBe(verdict);
+    expect(git(cwd, "rev-list", "--count", `${head}..HEAD`)).toBe("1");
+    expect(git(cwd, "show", "HEAD:built.txt")).toBe("v2");
+    expect(stepRows(cwd)).toHaveLength(1);
     return { cwd, r };
   }
 
-  it("a FAIL code step whose bkit:generate fails still lands its row so the remediate loop runs", async () => {
-    const { r } = await landsDespiteFailedGenerate("FAIL");
+  it("a FAIL code step whose bkit:generate fails is refused, then lands its row with the FAIL verdict once generation is repaired", async () => {
+    const { r } = await refusesFailedGenerate("FAIL");
     expect(r.json.verdict).toBe("FAIL");
   });
 
-  it("a HANDOVER code step whose bkit:generate fails still lands its row so the handover re-run happens", async () => {
-    const { r } = await landsDespiteFailedGenerate("HANDOVER");
+  it("a HANDOVER code step whose bkit:generate fails is refused, then lands its row with the HANDOVER verdict once generation is repaired", async () => {
+    const { r } = await refusesFailedGenerate("HANDOVER");
     expect(r.json.verdict).toBe("HANDOVER");
   });
 
-  it("a PASS code step whose bkit:generate fails lands with generate failed, a friction row and the commit", async () => {
-    const { cwd, r } = await landsDespiteFailedGenerate("PASS");
-    expect(r.json.verdict).toBe("PASS");
+  it("a PASS code step whose bkit:generate fails is refused with a friction row and no commit, then lands once generation is repaired", async () => {
+    const { cwd } = await refusesFailedGenerate("PASS");
     expect(frictionRows(cwd)[0]).toEqual(
       expect.objectContaining({
         kind: "friction",
         by: { workflow: "build", step: "build-plan-tasks" },
       }),
     );
-    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toContain("build-plan-tasks");
   });
 
-  it("a bkit:generate killed by a signal lands the step with generate failed, a friction row and a log line that names the signal", async () => {
+  it("a bkit:generate killed by a signal is refused with a friction row, no commit and a log line that names the signal", async () => {
     const cwd = stale("true", "#!/bin/sh\nexit 0\n");
     const head = git(cwd, "rev-parse", "HEAD");
     // A pnpm stand-in that kills itself, so the generate call's own child ends by a signal.
@@ -5782,25 +6302,30 @@ describe("bkit steps finish — a build code step makes the generated output cur
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(1);
     expect(r.json.generate).toBe("failed");
-    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(head);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
     expect(frictionRows(cwd)).toHaveLength(1);
     expect(r.err).toContain("SIGKILL");
     expect(r.err).not.toContain("undefined");
   });
 
-  it("a failing bkit:generate exits 0, not 16, and lands the step row, the commit and one friction row", async () => {
+  it("a failing bkit:generate exits 1, not 16, and writes no step row or commit and one friction row", async () => {
     const cwd = stale(BOOM, "#!/bin/sh\nexit 0\n");
     const head = git(cwd, "rev-parse", "HEAD");
     vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
-    const r = await run(cwd, EXECUTE);
-    vi.unstubAllEnvs();
-    expect(r.code).toBe(0);
+    let r: Awaited<ReturnType<typeof run>>;
+    try {
+      r = await run(cwd, EXECUTE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(r.code).toBe(1);
     expect(r.code).not.toBe(16);
     expect(r.err).toContain("generate-boom");
-    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(head);
-    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).not.toBe(SEED);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
     expect(frictionRows(cwd)).toHaveLength(1);
   });
 
@@ -6037,7 +6562,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     expect(r.err).toContain("structured write");
   });
 
-  it("a failed bkit:generate friction row is not folded into an earlier test-lock row of the same step", async () => {
+  it("a refused bkit:generate failure row is not folded into an earlier test-lock row of the same step", async () => {
     const cwd = stale(BOOM, OK_HOOK);
     vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
     const seed = frictionRow({
@@ -6055,7 +6580,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     expect(appendFrictionRow(cwd, seed).ok).toBe(true);
     const r = await run(cwd, EXECUTE);
     vi.unstubAllEnvs();
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(1);
     const rows = frictionRows(cwd);
     expect(rows.length).toBeGreaterThanOrEqual(2);
     expect(rows[rows.length - 1]?.["summary"]).toBe("bkit:generate failed at a code step's finish");

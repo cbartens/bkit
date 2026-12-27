@@ -4609,6 +4609,40 @@ describe("verify and challenge Fixable rules", () => {
     expect(step7).toMatch(/log-entry `Fixable: false` rule|choice nobody has made/i);
   });
 
+  it("bkit-build-plan-verify notes adversarial-only bypass spellings outside DONE WHEN instead of blocking", () => {
+    const text = readPrompt("bkit-build-plan-verify");
+    const rule = text.split("\n").find((l) => /adversarial/i.test(l));
+    expect(rule, "a line naming adversarial-only spellings").toBeDefined();
+    // Unnamed adversarial-only spellings that need deliberate guard circumvention go to Notes.
+    expect(rule).toMatch(/circumvent|bypass/i);
+    expect(rule).toMatch(/`Notes`/);
+    // The limit: only a DONE WHEN or TEST FIRST that names the spelling makes it a requirement.
+    expect(rule).toMatch(/`DONE WHEN`/);
+    expect(rule).toMatch(/`TEST FIRST`/);
+    expect(rule).toMatch(/explicit/i);
+    // Explicitly named requirements stay blocking when unmet.
+    expect(text).toMatch(/explicitly named[^\n]*(gap|block|unmet)/i);
+  });
+
+  it("plan-verify and plan-tests prompts keep the Fixable entry line and the wording restored after Task 6", () => {
+    const verify = readPrompt("bkit-build-plan-verify");
+    expect(verify).toContain("Each entry ends `— Fixable: true` or `— Fixable: false`.");
+    expect(verify).toContain(
+      "because the workflow routes that gate. The holistic gate and the final run cover it after the last group.",
+    );
+    // Task 6's Notes line stays.
+    expect(verify).toMatch(/adversarial[^\n]*`Notes`/i);
+
+    const tests = readPrompt("bkit-build-plan-tests");
+    expect(tests).toContain(
+      "A test that imports a module not on disk yet is the normal shape of your work; the code step writes that module after you, and the engine proves each test red before it starts.",
+    );
+    expect(tests).toContain("the rest of each block says what the test is for");
+    expect(tests).toContain("as the state says");
+    // Task 5's fixture allowance stays.
+    expect(tests).toContain("tests/fixtures/");
+  });
+
   it.each(["bkit-build-challenge-1", "bkit-build-challenge-2"])(
     "%s marks takeover-fixable tests and decision-settled findings fixable: true and reserves fixable: false for unmade choices",
     (name) => {

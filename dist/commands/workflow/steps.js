@@ -76,6 +76,8 @@ function recordTestLockFriction(top, step, named) {
 }
 /** The output buffer of the `bkit:generate` call at a code step's finish: 64 MiB. */
 const GENERATE_MAX_BUFFER = 1 << 26;
+/** The longest a `bkit:generate` or `bkit:graph:refresh` call may run at a finish: 30 minutes. */
+const GENERATE_TIMEOUT_MS = 30 * 60 * 1000;
 /**
  * What went wrong with a `bkit:generate` run, as the text after "pnpm bkit:generate", or null
  * when it ran: a spawn error (an output past the buffer limit is cut off, even with exit status
@@ -86,6 +88,8 @@ export function generateFailure(res) {
         const code = res.error.code;
         if (code === "ENOBUFS")
             return `wrote output past the ${GENERATE_MAX_BUFFER / (1 << 20)} MiB buffer limit, which was cut off`;
+        if (code === "ETIMEDOUT")
+            return `timed out (${res.error.message})`;
         return `failed: ${res.error.message}`;
     }
     if (res.signal !== undefined && res.signal !== null)
@@ -98,7 +102,7 @@ export function generateFailure(res) {
 }
 /**
  * An `agent-rework` friction row for a failed `bkit:generate` at a code step's finish: the
- * step still lands, so `bkit stats` counts it. Best effort.
+ * finish is refused, so `bkit stats` counts it. Best effort.
  */
 function recordGenerateFriction(top, step, status) {
     if (!journalEnabled())
@@ -117,7 +121,7 @@ function recordGenerateFriction(top, step, status) {
     row["severity"] = "LOW";
     row["summary"] = "bkit:generate failed at a code step's finish";
     row["description"] =
-        `\`bkit steps finish\` ran the repo's \`bkit:generate\` for ${step} and it ${status}; the step landed and the generated output may be stale.`;
+        `\`bkit steps finish\` ran the repo's \`bkit:generate\` for ${step} and it ${status}; finish refused the step and committed nothing.`;
     appendFrictionRow(top, row);
 }
 const VERDICT_END = "<!-- verdict:end -->";
@@ -921,7 +925,8 @@ export function doneDescription(file) {
 const DOCS_ONLY = /^docs\/plans\/|^docs\/(deferrals|decisions|failures)\.jsonl$|^\.bkit\/(friction|stats)\.jsonl$/;
 /**
  * Staged paths the tests step's commit may not carry: a modified or deleted file that is
- * not a TEST FIRST file of the group's open tasks, one of `allowed` (the step's artifacts
+ * not a TEST FIRST file of the group's open tasks, a `tests/fixtures/` file on a CREATE or
+ * UPDATE line of those tasks, one of `allowed` (the step's artifacts
  * and the run's logs folder, as given) or a docs ledger; or an added file a CREATE line of
  * the plan names. Stages everything first, as the commit would.
  */
@@ -937,9 +942,13 @@ function sourceTouched(cwd, o) {
             for (const t of s.tests)
                 tests.add(t.test);
     const created = new Set(parsed.tasks.flatMap((t) => t.create.map((c) => c.file)));
+    const fixtures = new Set(parsed.tasks
+        .filter((t) => t.group === o.group && !t.done)
+        .flatMap((t) => [...t.create, ...t.update].map((r) => path.posix.normalize(r.file)))
+        .filter((f) => f.startsWith("tests/fixtures/")));
     const allowed = o.allowed.map(rel);
     const under = (p) => allowed.some((a) => p === a || p.startsWith(`${a}/`));
-    const own = (p) => tests.has(p) || under(p) || DOCS_ONLY.test(p);
+    const own = (p) => tests.has(p) || fixtures.has(p) || under(p) || DOCS_ONLY.test(p);
     addAllButCopied(cwd);
     const out = runGit(cwd, ["diff", "--cached", "--name-status", "-z"]).stdout.split("\0");
     const source = [];
@@ -956,7 +965,7 @@ function sourceTouched(cwd, o) {
             if (!own(p))
                 source.push(p);
         for (const p of added)
-            if (created.has(p) && !tests.has(p))
+            if (created.has(p) && !tests.has(p) && !fixtures.has(p))
                 source.push(p);
     }
     return [...new Set(source)].sort();
@@ -1025,6 +1034,55 @@ function readPackage(top, side) {
 function rawWorkflows(top, side) {
     const pkg = readPackage(top, side);
     return isRecord(pkg) && isRecord(pkg.bkit) ? pkg.bkit.workflows : undefined;
+}
+/** The two files a graph refresh may write. */
+const GRAPH_OUTPUTS = new Set(["docs/capabilities.md", "DETAILS.md"]);
+/** A changed file that feeds the capability graph: source code, not documents or ledgers. */
+const GRAPH_INPUT = /\.(?:[cm]?[jt]sx?|py|sh|go|rs|java|rb|php|cs|kt|swift|c|h|cpp)$/;
+/** True when an executable `name` is on PATH. */
+function onPath(name) {
+    for (const dir of (process.env["PATH"] ?? "").split(path.delimiter)) {
+        if (dir === "")
+            continue;
+        try {
+            const file = path.join(dir, name);
+            fs.accessSync(file, fs.constants.X_OK);
+            if (fs.statSync(file).isFile())
+                return true;
+        }
+        catch {
+            // not in this directory
+        }
+    }
+    return false;
+}
+/** Every path that differs from HEAD or is untracked (ignored files excluded), with a hash of its bytes on disk. */
+function treeSnapshot(top) {
+    const changed = runGit(top, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]).stdout;
+    const untracked = runGit(top, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout;
+    const out = new Map();
+    for (const rel of [...changed.split("\0"), ...untracked.split("\0")]) {
+        if (rel === "")
+            continue;
+        const abs = path.join(top, rel);
+        const hash = fs.existsSync(abs) && fs.statSync(abs).isFile()
+            ? runGit(top, ["hash-object", "--", rel]).stdout.trim()
+            : "absent";
+        out.set(rel, hash);
+    }
+    return out;
+}
+/** Why a package.json cannot be used after generation; null when it is a valid JSON object (or was absent before and remains absent). */
+function packageParseProblem(file, existedBefore) {
+    if (!fs.existsSync(file))
+        return existedBefore ? "deleted" : null;
+    const read = readTextFile(file);
+    if (!read.ok)
+        return "unreadable";
+    const parsed = parseJson(read.text);
+    if (!parsed.ok)
+        return "not valid JSON";
+    return isRecord(parsed.value) ? null : "not a JSON object";
 }
 /** The `bkit.workflows` object of HEAD's or the working tree's package.json; `{}` when unreadable. */
 function readWorkflows(top, side) {
@@ -1216,7 +1274,91 @@ function requirePlanFile(opts) {
         throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) must be a file`);
     }
 }
+function snapshotGraphOutputs(top) {
+    return [...GRAPH_OUTPUTS].map((rel) => {
+        const abs = path.join(top, rel);
+        return { abs, bytes: fs.existsSync(abs) ? fs.readFileSync(abs) : null };
+    });
+}
+function restoreGraphOutputs(snapshot) {
+    for (const { abs, bytes } of snapshot) {
+        if (bytes === null) {
+            fs.rmSync(abs, { force: true });
+        }
+        else {
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            fs.writeFileSync(abs, bytes);
+        }
+    }
+}
+/**
+ * A tests step whose edits change graph inputs refreshes the capability graph before its commit:
+ * the consumer's declared `bkit:graph:refresh --worktree`, only with Graphify installed. The
+ * refresh may change `docs/capabilities.md` and `DETAILS.md` only. Restores `GRAPH_OUTPUTS` on
+ * failure or stray output, and returns the snapshot so the caller restores them if commit fails.
+ */
+function refreshGraph(ctx, top, step) {
+    if (resolveGate(top, ["bkit:graph:refresh"]) === null)
+        return { refused: null, snapshot: null };
+    const before = treeSnapshot(top);
+    if (![...before.keys()].some((rel) => GRAPH_INPUT.test(rel)))
+        return { refused: null, snapshot: null };
+    if (!onPath("graphify")) {
+        ctx.log("graph refresh skipped: graphify is not installed");
+        return { refused: null, snapshot: null };
+    }
+    const graphBefore = snapshotGraphOutputs(top);
+    const argv = [...scriptCommand("bkit:graph:refresh"), "--worktree"];
+    const res = spawnSync(argv[0], argv.slice(1), {
+        cwd: top,
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: GENERATE_MAX_BUFFER,
+        timeout: GENERATE_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+    });
+    const failure = generateFailure(res);
+    if (failure !== null) {
+        restoreGraphOutputs(graphBefore);
+        ctx.log(`${argv.join(" ")} ${failure}: graph refresh failed for ${step} (nothing written)`);
+        const out = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
+        const tail = out === "" ? [] : out.split("\n").slice(-20);
+        for (const line of tail)
+            ctx.log(`  ${line}`);
+        ctx.emit({ pass: false, graphRefresh: "failed", failure, output: tail });
+        return { refused: EXIT.NO, snapshot: null };
+    }
+    const after = treeSnapshot(top);
+    const stray = [...after.keys()]
+        .filter((rel) => before.get(rel) !== after.get(rel) && !GRAPH_OUTPUTS.has(rel))
+        .sort();
+    for (const rel of before.keys())
+        if (!after.has(rel) && !GRAPH_OUTPUTS.has(rel))
+            stray.push(rel);
+    if (stray.length > 0) {
+        restoreGraphOutputs(graphBefore);
+        ctx.log(`graph refresh changed ${stray.join(", ")}: it may change only ${[...GRAPH_OUTPUTS].join(" and ")}; put the rest back, then finish again (nothing written)`);
+        ctx.emit({ pass: false, graphRefresh: "stray", changed: stray });
+        return { refused: EXIT.NO, snapshot: null };
+    }
+    return { refused: null, snapshot: graphBefore };
+}
 async function finish(ctx) {
+    let graphSnapshot = null;
+    let graphCommitted = false;
+    try {
+        return await finishBody(ctx, (snapshot) => {
+            graphSnapshot = snapshot;
+        }, () => {
+            graphCommitted = true;
+        });
+    }
+    finally {
+        if (graphSnapshot !== null && !graphCommitted)
+            restoreGraphOutputs(graphSnapshot);
+    }
+}
+async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
     const f = ctx.flags;
     const file = statusFile(ctx);
     const workflow = String(f.workflow);
@@ -1684,19 +1826,31 @@ async function finish(ctx) {
                     ctx.log(`could not set aside the step's bkit.workflows reading: ${set.error}`);
                 }
             }
+            const packageFile = path.join(top, "package.json");
+            let bytesBefore;
+            try {
+                bytesBefore = fs.readFileSync(packageFile, "utf-8");
+            }
+            catch {
+                // no readable package.json before generation: nothing to put back
+            }
             const res = spawnSync(argv[0], argv.slice(1), {
                 cwd: top,
                 encoding: "utf-8",
                 stdio: ["ignore", "pipe", "pipe"],
                 maxBuffer: GENERATE_MAX_BUFFER,
+                timeout: GENERATE_TIMEOUT_MS,
+                killSignal: "SIGKILL",
             });
-            const status = generateFailure(res);
+            const exitText = generateFailure(res);
+            const malformed = packageParseProblem(packageFile, bytesBefore !== undefined);
+            const status = exitText ?? (malformed === null ? null : `left package.json malformed (${malformed})`);
             if (status !== null) {
-                ctx.log(`${argv.join(" ")} ${status}: the step lands anyway`);
+                ctx.log(`${argv.join(" ")} ${status}: finish refused the step (nothing written)`);
                 const out = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
-                if (out !== "")
-                    for (const line of out.split("\n").slice(-20))
-                        ctx.log(`  ${line}`);
+                const tail = out === "" ? [] : out.split("\n").slice(-20);
+                for (const line of tail)
+                    ctx.log(`  ${line}`);
                 recordGenerateFriction(top, step, status);
                 ctx.log("generate: failed");
                 generate = "failed";
@@ -1705,6 +1859,27 @@ async function finish(ctx) {
                     if (back.kind !== "structured")
                         return refuseWriteBack(back);
                     ownWorkflowKeys = changedKeys(readWorkflows(top, "head"), readWorkflows(top, "work"));
+                }
+                else {
+                    if (malformed !== null && bytesBefore !== undefined) {
+                        try {
+                            fs.writeFileSync(packageFile, bytesBefore);
+                        }
+                        catch (err) {
+                            ctx.log(`the step's package.json was not restored (${errorText(err)})`);
+                        }
+                    }
+                    ctx.emit({
+                        pass: false,
+                        generate,
+                        verdict: verdict ?? null,
+                        failure: status,
+                        exit: res.status,
+                        signal: res.signal ?? null,
+                        error: res.error?.message ?? null,
+                        output: tail,
+                    });
+                    return EXIT.NO;
                 }
             }
             else {
@@ -1774,6 +1949,11 @@ async function finish(ctx) {
                 });
                 return EXIT_TESTS_TOUCHED;
             }
+            const refreshed = refreshGraph(ctx, top, step);
+            if (refreshed.refused !== null)
+                return refreshed.refused;
+            if (refreshed.snapshot !== null)
+                onGraphSnapshot(refreshed.snapshot);
         }
     }
     // The attempt finished is the latest one this run saved artifacts for.
@@ -2089,6 +2269,8 @@ async function finish(ctx) {
             fs.writeFileSync(planTick.planFile, planTick.originalText);
         throw err;
     }
+    if (written.code === EXIT.OK && written.commit !== null)
+        onGraphCommitted();
     if (written.code !== EXIT.OK && written.code !== EXIT.NEEDS_HUMAN)
         rollbackAdviceRow();
     if (written.code !== EXIT.OK && planTick !== undefined && planTick.ticked.length > 0)
@@ -2103,7 +2285,7 @@ async function finish(ctx) {
             ? `${written.progressLine} · ${advice.sentence}`
             : written.progressLine;
     const checks = gateChecks(ctx.cwd, {
-        file,
+        file: written.code === EXIT.OK || fs.existsSync(file) ? file : undefined,
         workflow,
         step,
         group,
@@ -2285,7 +2467,7 @@ export const stepsCommand = {
             },
         },
         finish: {
-            summary: "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment; a build code step first runs a declared bkit:generate. Exit 2 on build-plan-tests when the group's planned tests are already proven red in the active run with no subsequent build-plan-verify Loosened restore. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a recorded planned test; for each refused test, whether its owner task is ticked or open, a code step reuses an open later pure takeover task or adds a takeover task and its build-takeover row, and prints them under contradicts.",
+            summary: "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment; a build code step first runs a declared bkit:generate, which must exit 0 within 30 minutes and leave package.json valid, and a build-plan-tests step whose edits change code refreshes the graph with a declared bkit:graph:refresh --worktree, which may change docs/capabilities.md and DETAILS.md only; a failure of either exits 1 before the commit. Exit 2 on build-plan-tests when the group's planned tests are already proven red in the active run with no subsequent build-plan-verify Loosened restore. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a recorded planned test; for each refused test, whether its owner task is ticked or open, a code step reuses an open later pure takeover task or adds a takeover task and its build-takeover row, and prints them under contradicts.",
             use: "workflow",
             flags: [
                 { ...FILE_FLAG, help: "path to status.jsonl (created if absent)" },
@@ -2426,7 +2608,7 @@ export const stepsCommand = {
                 row: "the appended step-done row",
                 parentSha: "the row's parentSha: HEAD before the step's commit",
                 commit: "the new commit's sha, or null with --commit=none",
-                generate: "a build code step's `bkit:generate`: ran, undeclared, failed (the step still lands; its last 20 lines are logged and a friction row is appended), or null (not a code step, or --commit=none)",
+                generate: "a build code step's `bkit:generate`: ran, undeclared, failed (finish exits 1 before committing; its last 20 lines are logged and a friction row is appended), or null (not a code step, or --commit=none)",
                 pass: "every gate check passed",
                 unmarkedConfidence: "count of plan-review or design-review findings that omitted Confidence",
                 progressLine: "the exact chat progress line after a successful numbered completion",

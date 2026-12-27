@@ -444,6 +444,39 @@ describe("bkit-text-ceiling lower and update", () => {
 describe("bkit-text-ceiling lower on the staged text", () => {
   const P = ".bkit/core/prompts";
 
+  it("lower --worktree updates ceilings from unstaged prompt edits without git add", () => {
+    const { fx, git } = repoFixture();
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(2));
+    const index = git("write-tree").out;
+    const result = run(["lower", "--worktree"], fx);
+    expect(result.status, result.out).toBe(0);
+    expect(readRecord(fx).prompts).toEqual({ ceiling: 7, reason: "prompts reason" });
+    expect(readRecord(fx).workflows.ceiling).toBe(10);
+    expect(readRecord(fx).rules.ceiling).toBe(RULES_WORDS);
+    expect(git("write-tree").out).toBe(index);
+    expect(git("show", `:${P}/p1.md`).out).toBe(words(5));
+  });
+
+  it("worktree lower preserves staged defaults and refuses increases", () => {
+    const { fx, git } = repoFixture();
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(3));
+    stagePrompt(fx, "p1.md");
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(1));
+    expect(run(["lower"], fx).status).toBe(0);
+    expect(readRecord(fx).prompts.ceiling).toBe(8);
+    const index = git("write-tree").out;
+    const lower = run(["lower", "--worktree"], fx);
+    expect(lower.status, lower.out).toBe(0);
+    expect(readRecord(fx).prompts.ceiling).toBe(6);
+    const before = fs.readFileSync(fx.record, "utf-8");
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(4));
+    const growth = run(["lower", "--worktree"], fx);
+    expect(growth.status).toBe(1);
+    expect(growth.out).toMatch(/above|increase|exceed/i);
+    expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+    expect(git("write-tree").out).toBe(index);
+  });
+
   it("lower with an unstaged edit in another prompt file never leaves a record the committed tree fails", () => {
     const { fx, git } = repoFixture();
     fs.writeFileSync(promptFile(fx, "p1.md"), words(1));
@@ -608,6 +641,57 @@ describe("bkit-text-ceiling lower on the staged text", () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain("still unmerged");
     expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
+  });
+
+  it("lower --worktree refuses before counting while a prompt file is unmerged", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p1.md": 30 });
+    const git = gitIn(fx);
+    expect(git("init", "-q", "-b", "main").status).toBe(0);
+    expect(git("add", "-A").status).toBe(0);
+    expect(git("commit", "-q", "-m", "baseline").status).toBe(0);
+    expect(git("branch", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx, "p1.md"), "alpha beta\n");
+    expect(git("commit", "-q", "-am", "main side").status).toBe(0);
+    expect(git("checkout", "-q", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx, "p1.md"), "gamma delta\n");
+    expect(git("commit", "-q", "-am", "b side").status).toBe(0);
+    expect(git("checkout", "-q", "main").status).toBe(0);
+    expect(git("merge", "-q", "--no-edit", "b").status).not.toBe(0);
+    const unmerged = git("diff", "--name-only", "--diff-filter=U").out.trim().split("\n");
+    expect(unmerged).toEqual([`${P}/p1.md`]);
+    const before = fs.readFileSync(fx.record);
+    const r = run(["lower", "--worktree"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("still unmerged");
+    expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
+
+    // Also refuse when both a prompt file and the ceiling record are in conflict.
+    const fx2 = makeFixture({ "a.md": 10 }, { "p1.md": 30 });
+    const git2 = gitIn(fx2);
+    expect(git2("init", "-q", "-b", "main").status).toBe(0);
+    expect(git2("add", "-A").status).toBe(0);
+    expect(git2("commit", "-q", "-m", "baseline").status).toBe(0);
+    expect(git2("branch", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx2, "p1.md"), "alpha beta\n");
+    fs.writeFileSync(
+      fx2.record,
+      `${JSON.stringify({ workflows: { ceiling: 10, reason: "main" }, prompts: { ceiling: 30, reason: "main" } }, null, 2)}\n`,
+    );
+    expect(git2("commit", "-q", "-am", "main side").status).toBe(0);
+    expect(git2("checkout", "-q", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx2, "p1.md"), "gamma delta\n");
+    fs.writeFileSync(
+      fx2.record,
+      `${JSON.stringify({ workflows: { ceiling: 10, reason: "b" }, prompts: { ceiling: 30, reason: "b" } }, null, 2)}\n`,
+    );
+    expect(git2("commit", "-q", "-am", "b side").status).toBe(0);
+    expect(git2("checkout", "-q", "main").status).toBe(0);
+    expect(git2("merge", "-q", "--no-edit", "b").status).not.toBe(0);
+    const before2 = fs.readFileSync(fx2.record);
+    const r2 = run(["lower", "--worktree"], fx2);
+    expect(r2.status).toBe(1);
+    expect(r2.out).toContain("still unmerged");
+    expect(fs.readFileSync(fx2.record).equals(before2)).toBe(true);
   });
 });
 

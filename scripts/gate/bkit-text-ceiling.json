@@ -4,8 +4,8 @@
     "reason": "Restore manager and worker rules lost in the 18 Dec prompt restructure (1304)"
   },
   "prompts": {
-    "ceiling": 86744,
-    "reason": "1127: Q170 B.2 newest gap-group brief; Q171 B.1 writers open only brief-listed linked files; merged dev design-update spike FAIL (+13)"
+    "ceiling": 86799,
+    "reason": "Merge #1197 prompt updates onto dev (86744)"
   },
   "workflows": {
     "ceiling": 57629,

@@ -2248,6 +2248,148 @@ describe("bkit context brief", () => {
     expect(r.err).toBe("");
   });
 
+  /** The setup plan with a Documentation Updates table of `rows` before the runbook. */
+  function setupWithDocs(name: string, rows: string[]) {
+    const s = setup(name);
+    const section = [
+      "## Documentation Updates",
+      "",
+      "<!-- prettier-ignore -->",
+      "| Doc | Change required |",
+      "| --- | --- |",
+      ...rows,
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(s.plan, PLAN.replace("## Agent Execution Runbook", section));
+    return s;
+  }
+
+  it("briefText includes matching Documentation Updates rows for the group's open tasks", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-match", [
+      "| `docs/api.md` | Task 3: describe the status setter. |",
+      "| `docs/log.md` | Task 5: describe the change log. |",
+      "| `src/t5.ts` | Keep the log wording aligned. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("| Doc | Change required |");
+    expect(docs).toContain("| `docs/api.md` | Task 3: describe the status setter. |");
+    expect(docs).toContain("| `docs/log.md` | Task 5: describe the change log. |");
+    // A row whose Doc is a file an open task names is a referenced doc.
+    expect(docs).toContain("| `src/t5.ts` | Keep the log wording aligned. |");
+    expect(r.err).toBe("");
+  });
+
+  it("briefText omits missing or unmatched Documentation Updates", async () => {
+    const none = setup("docs-none");
+    const a = await run(
+      ["brief", `--plan=${none.plan}`, "--group=2", `--dir=${none.logs}`],
+      none.dir,
+    );
+    expect(a.code).toBe(0);
+    expect(read(a.json.artifact)).not.toContain("Documentation Updates");
+
+    const unmatched = setupWithDocs("docs-unmatched", [
+      "| `docs/other.md` | Task 9: nothing in this plan. |",
+    ]);
+    const b = await run(
+      ["brief", `--plan=${unmatched.plan}`, "--group=2", `--dir=${unmatched.logs}`],
+      unmatched.dir,
+    );
+    expect(b.code).toBe(0);
+    const body = read(b.json.artifact);
+    expect(body).not.toContain("### Documentation Updates");
+    expect(body).not.toContain("docs/other.md");
+  });
+
+  it("briefText excludes documentation belonging only to closed tasks or other groups", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-scope", [
+      "| `docs/api.md` | Task 3: describe the status setter. |",
+      "| `docs/closed.md` | Task 4: validation already done. |",
+      "| `docs/schema.md` | Task 1: the column. |",
+      "| `docs/ui.md` | Task 6: the badge. |",
+      "| `src/t6.ts` | Show the badge. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/api.md");
+    expect(docs).not.toContain("docs/closed.md");
+    expect(docs).not.toContain("docs/schema.md");
+    expect(docs).not.toContain("docs/ui.md");
+    expect(docs).not.toContain("src/t6.ts");
+  });
+
+  it("briefText reads task ranges and keeps task-numbered rows off the file match", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-range", [
+      "| `docs/range.md` | Tasks 1–6: a range covering open tasks. |",
+      "| `docs/dash.md` | Tasks 3-4: an ASCII range. |",
+      "| `docs/later.md` | Tasks 7–8: a range past every open task. |",
+      "| `src/t5.ts` | Task 4: a closed-task row whose Doc an open task lists. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/range.md");
+    expect(docs).toContain("docs/dash.md");
+    expect(docs).not.toContain("docs/later.md");
+    expect(docs).not.toContain("src/t5.ts");
+  });
+
+  it("briefText budgets Documentation Updates within BRIEF_WORK_WARN_BYTES without starving Reuse Inventory", async () => {
+    const { dir, plan, logs } = setupWithSections("docs-budget", smallArch);
+    const oversizedRows = Array.from(
+      { length: 20 },
+      (_, i) => `| \`docs/doc-${i}.md\` | Task 3: ${"d".repeat(500)} |`,
+    );
+    const docsSection = [
+      "## Documentation Updates",
+      "",
+      "<!-- prettier-ignore -->",
+      "| Doc | Change required |",
+      "| --- | --- |",
+      ...oversizedRows,
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      plan,
+      fs.readFileSync(plan, "utf-8").replace("## Agent Execution Runbook", docsSection),
+    );
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    expect(r.json.workBytes).toBeLessThanOrEqual(8192);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    expect(work).toContain("| set status | `src/t3.ts` |");
+    expect(work).toContain("| log change | `./src/t5.ts` |");
+    expect(work).not.toContain("docs/doc-19.md");
+    expect(work).toContain("§ Documentation Updates");
+    expect(work).toContain(plan);
+    expect(r.err).toBe("");
+  });
+
+  it("briefText matches trailing tasks in Oxford-comma Documentation Updates lists", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-oxford", [
+      "| `docs/oxford-and.md` | Tasks 1, 2, and 3: trailing open task after Oxford comma. |",
+      "| `docs/oxford-amp.md` | Tasks 1, 2, & 3: trailing open task after comma ampersand. |",
+      "| `docs/oxford-range.md` | Tasks 1–2, and 5: trailing open task after range and Oxford comma. |",
+      "| `docs/oxford-closed.md` | Tasks 1, 2, and 4: only closed or earlier-group tasks. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/oxford-and.md");
+    expect(docs).toContain("docs/oxford-amp.md");
+    expect(docs).toContain("docs/oxford-range.md");
+    expect(docs).not.toContain("docs/oxford-closed.md");
+  });
+
   /** The sections plan with TEST FIRST tests on tasks 3 and 5 and a Derived Test Matrix. */
   function setupWithTests(name: string) {
     const s = setupWithSections(name, smallArch);

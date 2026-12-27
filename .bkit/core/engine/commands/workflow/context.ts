@@ -60,6 +60,7 @@ import { buildComment } from "./issues.js";
 import {
   codeSpan,
   derivedTestMatrix,
+  documentationUpdates,
   parsePlanBlocks,
   rawSpans,
   reuseInventory,
@@ -1105,6 +1106,7 @@ function loggedDone(dir: string): Set<number> {
 /** The plan sections whose entries a brief copies for the group's files. */
 const INVENTORY_SECTION = "Reuse Inventory";
 const ARCHITECTURE_SECTION = "Architecture & Component Changes";
+const DOCUMENTATION_SECTION = "Documentation Updates";
 const BREAKING_SECTION = "Breaking Changes & Naming Review";
 const SENSITIVE_LABEL = /^(?:[-*]\s+)?\*\*Sensitive-file changes:\*\*(.*)$/;
 
@@ -1436,7 +1438,9 @@ export function briefText(o: BriefInput): { text: string; workBytes: number } {
         );
       work.push("");
     }
-  } else work.push(...planEntries(lines, open, work, o.planFile));
+  } else {
+    work.push(...planEntries(o.plan, lines, open, work, o.planFile));
+  }
   out.push(...work);
 
   if (o.note !== undefined) out.push("## Deviations", "", o.note.trim(), "");
@@ -1460,12 +1464,51 @@ function matrixRows(plan: string, open: PlanTaskBlock[]): string[] {
 }
 
 /**
- * The Reuse Inventory rows, then the Architecture entries, for the files on the open
- * tasks' CREATE / UPDATE / DELETE lines, each in plan order while the work section stays
- * within BRIEF_WORK_WARN_BYTES; the rest are counted in a closing line naming where to
- * read them.
+ * The Documentation Updates rows that name an open task (`Task 3`, `Tasks 3, 5`, `Tasks 1–6`),
+ * or, for rows naming no task, whose cells name a file an open task lists, under the table's
+ * header. No table or no match → none.
+ */
+function documentationRows(
+  plan: string,
+  open: PlanTaskBlock[],
+): { head: string[]; rows: string[] } {
+  const table = documentationUpdates(plan);
+  if (table === null) return { head: [], rows: [] };
+  const numbers = new Set(open.map((t) => t.task));
+  const files = new Set(
+    open.flatMap((t) =>
+      [...t.create, ...t.read, ...t.update, ...t.delete].map((r) => path.posix.normalize(r.file)),
+    ),
+  );
+  const names = (line: string) =>
+    [...line.matchAll(/\bTasks?\s+(\d+(?:\s*(?:,\s*(?:and|&)|,|and|&|[–-])\s*\d+)*)/gi)].flatMap(
+      (m) =>
+        [...m[1]!.matchAll(/(\d+)(?:\s*[–-]\s*(\d+))?/g)].flatMap((n) => {
+          const from = Number(n[1]);
+          const to = n[2] === undefined ? from : Number(n[2]);
+          return Array.from(
+            { length: Math.max(0, Math.min(to - from, 99)) + 1 },
+            (_, i) => from + i,
+          );
+        }),
+    );
+  const rows = table.rows
+    .filter((r) => {
+      const named = names(r.line);
+      if (named.length > 0) return named.some((n) => numbers.has(n));
+      return r.cells.some((c) => rawSpans(c).some((f) => files.has(path.posix.normalize(f))));
+    })
+    .map((r) => r.line);
+  return { head: table.head, rows };
+}
+
+/**
+ * The Reuse Inventory rows, Architecture entries, and Documentation Updates rows for the
+ * open tasks, each in plan order while the work section stays within BRIEF_WORK_WARN_BYTES;
+ * the rest are counted in a closing line naming where to read them.
  */
 function planEntries(
+  plan: string,
   lines: string[],
   open: PlanTaskBlock[],
   work: string[],
@@ -1476,39 +1519,55 @@ function planEntries(
       [...t.create, ...t.update, ...t.delete].map((r) => path.posix.normalize(r.file)),
     ),
   );
+  const docs = documentationRows(plan, open);
   const inventory = inventoryRows(lines, files);
   const arch = architectureEntries(lines, files);
+  const keptDocs: string[] = [];
   const keptRows: string[] = [];
   const keptArch: string[] = [];
-  const render = (rowsLeft: number, archLeft: number) => {
+  const render = (rowsLeft: number, archLeft: number, docsLeft: number) => {
     const part: string[] = [];
+    if (keptDocs.length > 0)
+      part.push("### Documentation Updates", "", ...docs.head, ...keptDocs, "");
     if (keptRows.length > 0)
       part.push("### Reuse Inventory rows", "", ...inventory.head, ...keptRows, "");
     if (keptArch.length > 0)
       part.push("### Architecture entries", "", ...keptArch.flatMap((e) => [e, ""]));
-    if (rowsLeft + archLeft > 0)
+    if (docsLeft > 0)
+      part.push(
+        `Reuse Inventory rows left out: ${rowsLeft}; Architecture entries left out: ${archLeft}; Documentation Updates rows left out: ${docsLeft} — read them in ${planFile} § ${INVENTORY_SECTION}, § ${ARCHITECTURE_SECTION} and § ${DOCUMENTATION_SECTION}.`,
+        "",
+      );
+    else if (rowsLeft + archLeft > 0)
       part.push(
         `Reuse Inventory rows left out: ${rowsLeft}; Architecture entries left out: ${archLeft} — read them in ${planFile} § ${INVENTORY_SECTION} and § ${ARCHITECTURE_SECTION}.`,
         "",
       );
     return part;
   };
-  const fits = (rowsLeft: number, archLeft: number) =>
-    Buffer.byteLength([...work, ...render(rowsLeft, archLeft)].join("\n")) <= BRIEF_WORK_WARN_BYTES;
+  const fits = (rowsLeft: number, archLeft: number, docsLeft: number) =>
+    Buffer.byteLength([...work, ...render(rowsLeft, archLeft, docsLeft)].join("\n")) <=
+    BRIEF_WORK_WARN_BYTES;
   // The counts passed to `fits` are those not yet kept, an upper bound on the final ones.
   let rowsLeft = inventory.rows.length;
   let archLeft = arch.length;
+  let docsLeft = docs.rows.length;
   for (const row of inventory.rows) {
     keptRows.push(row);
-    if (fits(rowsLeft - 1, archLeft)) rowsLeft--;
+    if (fits(rowsLeft - 1, archLeft, docsLeft)) rowsLeft--;
     else keptRows.pop();
   }
   for (const entry of arch) {
     keptArch.push(entry);
-    if (fits(rowsLeft, archLeft - 1)) archLeft--;
+    if (fits(rowsLeft, archLeft - 1, docsLeft)) archLeft--;
     else keptArch.pop();
   }
-  return render(rowsLeft, archLeft);
+  for (const row of docs.rows) {
+    keptDocs.push(row);
+    if (fits(rowsLeft, archLeft, docsLeft - 1)) docsLeft--;
+    else keptDocs.pop();
+  }
+  return render(rowsLeft, archLeft, docsLeft);
 }
 
 // ---------------------------------------------------------------------------

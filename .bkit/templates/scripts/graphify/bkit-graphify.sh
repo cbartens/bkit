@@ -108,6 +108,8 @@ Usage: pnpm bkit:graph[:clean|:update|:rollup|:refresh|:check|:graphml|:tree|:sc
                   the graphify marker lines) into docs/capabilities.md, and
                   rewrite the GRAPH_EMBED_DOCS copies. Stage your change
                   first. Fixes a red gate; commit it.
+                  `refresh --worktree` builds from the files on disk instead,
+                  so unstaged edits need no `git add`.
   check-at <rev>  `check` in a throwaway checkout of <rev>. Pre-push runs it
                   for every push to dev; CI runs it for every push and pull request.
   spec            Print the pinned graphify release (pip spec).
@@ -455,11 +457,30 @@ case "${1:-build}" in
     # before that commit rebuilds the new state; unstaged edits stay out of the build, as
     # `bkit:graph:update && bkit:graph:rollup` would not, and an unstaged edit outside the
     # region stays in the file. Fixes a `check` / `check-at` red. Commit the result.
-    staged=$(git write-tree) || { echo "[graph] the index has unmerged paths — resolve them first" >&2; exit 1; }
+    # `--worktree` builds from the files on disk instead (tracked edits, deletions and new
+    # unignored files), through a scratch index, so the real index never changes.
+    case "${2:-}" in
+      "") mode=staged ;;
+      --worktree) mode=worktree ;;
+      *) echo "[graph] unknown refresh option: $2" >&2; usage >&2; exit 1 ;;
+    esac
+    if [ "$mode" = worktree ]; then
+      if [ -n "$(git ls-files -u)" ]; then
+        echo "[graph] the index has unmerged paths — resolve them first" >&2
+        exit 1
+      fi
+      scratch_index=$(mktemp -u "${TMPDIR:-/tmp}/graph-index-XXXXXX")
+      rc=0
+      staged=$(GIT_INDEX_FILE="$scratch_index" bash -c 'git read-tree HEAD && git add -A && git write-tree') || rc=$?
+      rm -f "$scratch_index"
+      [ "$rc" -eq 0 ] && [ -n "$staged" ] || { echo "[graph] could not snapshot the working tree" >&2; exit 1; }
+    else
+      staged=$(git write-tree) || { echo "[graph] the index has unmerged paths — resolve them first" >&2; exit 1; }
+    fi
     at_commit HEAD --tree="$staged" build register
     adopt_region "$AT_DIR/$CAPABILITIES_DOC" "$CAPABILITIES_DOC"
     embed
-    echo "[graph] $CAPABILITIES_DOC rebuilt from the staged files on $(git rev-parse --short HEAD) — commit it"
+    echo "[graph] $CAPABILITIES_DOC rebuilt from the $mode files on $(git rev-parse --short HEAD) — commit it"
     ;;
   scoped)
     target="${2:-apps/web/src}"
