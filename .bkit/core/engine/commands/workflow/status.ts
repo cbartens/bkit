@@ -8,7 +8,15 @@ import { BKIT_DEBUG_GATES } from "../../install/manifest.js";
 import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledgers/journal.js";
 import { resolveGitSha } from "../../ledgers/telemetry.js";
 import { getPromptsRoot } from "../../shared/package-roots.js";
-import { readBkitConfig, type AskPoint, type AskSetting } from "../../shared/settings.js";
+import {
+  isPlanAskPoint,
+  readBkitConfig,
+  type AskPoint,
+  type AskSetting,
+  type LoopAskPoint,
+  type PlanAskPoint,
+  type PlanAskSetting,
+} from "../../shared/settings.js";
 import {
   activeCheckRows,
   checkoutRoot,
@@ -226,8 +234,23 @@ export function activeRunStart(
 export function frozenAskSetting(
   file: string,
   workflow: string,
+  point: PlanAskPoint,
+): PlanAskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: LoopAskPoint,
+): AskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
   point: AskPoint,
-): AskSetting | undefined {
+): PlanAskSetting | AskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: AskPoint,
+): PlanAskSetting | AskSetting | undefined {
   const limits = activeRunStart(file, workflow)?.limits;
   const frozen =
     limits !== null && typeof limits === "object"
@@ -235,6 +258,7 @@ export function frozenAskSetting(
       : undefined;
   if (frozen === null || typeof frozen !== "object") return undefined;
   const { ask, max } = frozen as Record<string, unknown>;
+  if (isPlanAskPoint(point)) return typeof ask === "boolean" ? { ask } : undefined;
   return typeof ask === "boolean" && Number.isInteger(max) && (max as number) >= 0
     ? { ask, max: max as number }
     : undefined;

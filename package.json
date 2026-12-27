@@ -199,7 +199,7 @@
         }
       },
       "build": {
-        "comments": "plan: confirm a plan nobody reviewed. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
+        "comments": "plan: ask: true = ask you once whether to review the plan, false = go ahead and record it unreviewed; it has no round limit. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "plan": {
           "ask": true,
           "maxAttempts": 3

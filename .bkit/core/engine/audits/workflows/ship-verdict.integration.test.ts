@@ -655,6 +655,165 @@ process.exit(1);
     expect(md).not.toContain("## Ship Completed with Assumed Items");
   });
 
+  const PLAN_REVIEW_MD = [
+    "Question: PLAN_REVIEW",
+    "From: plan",
+    "",
+    "**Q1 — Plan review:** Accept the plan and build from it?",
+    "A) Accept — build from this plan",
+    "B) Stop — pause so you can edit the plan first",
+    "Recommended: A) Accept — step 5: the plan is ready to build",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+  ].join("\n");
+
+  /** The ship step that lists and defers assumed items: its text and every bash line in order. */
+  function assumedItemsStep(): { text: string; lines: string[] } {
+    const content = fs.readFileSync(wfFile("bkit-ship.md"), "utf-8");
+    const start = content.search(/^## .*Assumed Items/m);
+    expect(start, "bkit-ship.md has no assumed-items step").toBeGreaterThan(-1);
+    const end = content.indexOf("\n---", start);
+    const text = content.slice(start, end === -1 ? undefined : end);
+    const lines = [...text.matchAll(/```bash\n([\s\S]*?)```/g)].flatMap((m) =>
+      m[1]!
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l !== "" && !l.startsWith("#") && !l.includes(" runtime assert ")),
+    );
+    return { text, lines };
+  }
+
+  /** Build pauses with one assumed accept, then a ship run in a session (a person can be asked). */
+  function buildThenSessionShip(decisionMd: string, point: string) {
+    startRun("build");
+    write(`${LOG_REL}/build-decision-1-1.md`, decisionMd);
+    runLine(`"{BKIT}" decisions counts --decision=${LOG_REL}/build-decision-1-1.md`);
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=worker'), {
+      PAUSE_POINT: point,
+    });
+    // Rows carry second-precision times and ship rolls up only rows older than its own start.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    env = { ...env, BKIT_RUNTIME: "LOCAL" };
+    startRun("ship");
+  }
+
+  const jsonlRows = (file: string): Record<string, unknown>[] => {
+    if (!fs.existsSync(file)) return [];
+    return fs
+      .readFileSync(file, "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  };
+  const statusRowsOf = () => jsonlRows(path.join(repo, STATUS_REL));
+  const deferralRowsOf = () => jsonlRows(path.join(repo, "docs", "deferrals.jsonl"));
+  const needsDecision = () => deferralRowsOf().filter((r) => r.reason === "needs-decision");
+  const assumedPauses = () =>
+    statusRowsOf().filter((r) => r.type === "owner-pause" && r.reason === "assumed");
+
+  it("session ship lists and defers an unreviewed plan without owner pause", () => {
+    buildThenSessionShip(PLAN_REVIEW_MD, "build.plan");
+    const step = assumedItemsStep();
+    expect(step.text).not.toMatch(/owner-pause|owner-answer|decisions apply --by=owner/);
+    for (const line of step.lines) runLine(line);
+
+    expect(assumedPauses()).toEqual([]);
+    expect(statusRowsOf().filter((r) => r.type === "owner-answer")).toEqual([]);
+    const deferred = needsDecision();
+    expect(deferred).toHaveLength(1);
+    expect(JSON.stringify(deferred[0]!.references)).toContain("build-decision-1-1.md");
+    expect(String(deferred[0]!.summary)).toContain("Plan review");
+    // The plan is still listed by the shipped listing command afterwards.
+    const listing = lineStarting(wfFile("bkit-ship.md"), '"{BKIT}" decisions pending --fid=');
+    expect(listing).not.toContain("--defer");
+  });
+
+  it("non-plan assumed items defer without owner acceptance and replay with stable keys", () => {
+    buildThenSessionShip(DECISION_MD, "build.challenge");
+    const step = assumedItemsStep();
+    expect(step.text).not.toMatch(/owner-pause|decisions apply --by=owner|--confirm|--reject/);
+    for (const line of step.lines) runLine(line);
+    const first = needsDecision();
+    expect(first).toHaveLength(1);
+    expect(String(first[0]!.key)).toMatch(/^412-export-csv-assumed-/);
+    expect(JSON.stringify(first[0])).not.toMatch(/TEST EXCEPTION/i);
+
+    // Listing again reuses the key and writes no second row.
+    for (const line of step.lines) runLine(line);
+    expect(needsDecision().map((r) => r.key)).toEqual(first.map((r) => r.key));
+    expect(assumedPauses()).toEqual([]);
+    expect(statusRowsOf().filter((r) => r.by === "owner")).toEqual([]);
+  });
+
+  it("empty pending items skip writes and deferral errors retain the failure route", () => {
+    env = { ...env, BKIT_RUNTIME: "LOCAL" };
+    startRun("ship");
+    const step = assumedItemsStep();
+    for (const line of step.lines) runLine(line);
+    expect(deferralRowsOf()).toEqual([]);
+    expect(assumedPauses()).toEqual([]);
+
+    // A deferral the ledger cannot take stops the step instead of reading as success.
+    expect(step.text).toMatch(/non-zero[\s\S]*Failure Path/);
+    fs.mkdirSync(path.join(repo, "docs", "deferrals.jsonl"), { recursive: true });
+    write(`${LOG_REL}/build-decision-1-1.md`, DECISION_MD);
+    runLine(`"{BKIT}" decisions counts --decision=${LOG_REL}/build-decision-1-1.md`);
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=worker'));
+    const defer = step.lines.find((l) => l.endsWith("--defer"));
+    expect(defer, "no --defer line in the assumed-items step").toBeDefined();
+    const failed = sh(fillLine(defer!));
+    expect(failed.status, `${failed.stdout}\n${failed.stderr}`).not.toBe(0);
+  });
+
+  it("a failed deferral keeps every item listed for the retry", () => {
+    buildThenSessionShip(DECISION_MD, "build.challenge");
+    const step = assumedItemsStep();
+    const defer = step.lines.find((l) => l.endsWith("--defer"));
+    expect(defer, "no --defer line in the assumed-items step").toBeDefined();
+    const listing = `${defer!.replace(/\s+--defer$/, "")} --json`;
+    const countOf = (out: string) => (JSON.parse(out) as { count: number }).count;
+
+    // The ledger cannot take the deferral, so the first --defer fails.
+    const ledger = path.join(repo, "docs", "deferrals.jsonl");
+    fs.mkdirSync(ledger, { recursive: true });
+    const failed = sh(fillLine(defer!));
+    expect(failed.status, `${failed.stdout}\n${failed.stderr}`).not.toBe(0);
+    expect(statusRowsOf().filter((r) => "deferred" in r)).toEqual([]);
+
+    // The ledger is writable again: the retry still lists the item and defers it.
+    fs.rmSync(ledger, { recursive: true, force: true });
+    expect(countOf(runLine(listing))).toBe(1);
+    runLine(defer!);
+    expect(needsDecision()).toHaveLength(1);
+    expect(String(needsDecision()[0]!.key)).toMatch(/^412-export-csv-assumed-/);
+  });
+
+  it("the local landing deferral command runs as documented", () => {
+    buildThenSessionShip(DECISION_MD, "build.challenge");
+    const doc = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", ".bkit", "workflows.md"),
+      "utf-8",
+    );
+    const sentence = doc.split("\n").find((l) => l.startsWith("Local landing follows"));
+    expect(sentence, "workflows.md has no local-landing line").toBeDefined();
+    const span = [...sentence!.matchAll(/`([^`]+)`/g)]
+      .map((m) => m[1]!)
+      .find((s) => s.startsWith("bkit decisions pending --defer"));
+    expect(span, "the local-landing line names no deferral command").toBeDefined();
+
+    const command = span!
+      .replace(/^bkit /, `"${bkitBin}" `)
+      .replaceAll("<worktree>", repo)
+      .replaceAll("<FID>", WF_FID)
+      .replaceAll("<YYYYMM>", WF_MONTH);
+    expect(command).not.toMatch(/<[A-Za-z]+>/);
+    const res = sh(command);
+    expect(res.status, `${command}\n${res.stdout}\n${res.stderr}`).toBe(0);
+    const deferred = needsDecision();
+    expect(deferred).toHaveLength(1);
+    expect(String(deferred[0]!.key)).toMatch(/^412-export-csv-assumed-/);
+  });
+
   it("CLI decision provenance survives persistence and resume", () => {
     const rel = (name: string) => `${LOG_REL}/${name}`;
     const statusRows = () =>

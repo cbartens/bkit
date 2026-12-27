@@ -2384,6 +2384,7 @@ export const decisionsCommand: CommandSpec = {
         );
         const items: Record<string, unknown>[] = [];
         const rows: Record<string, unknown>[] = [];
+        const answers: { abs: string; it: ReturnType<typeof decisionItems>[number] }[] = [];
         for (const abs of files) {
           const rel = path.relative(top, abs);
           const merged = decisionItems(readIf, abs);
@@ -2399,16 +2400,19 @@ export const decisionsCommand: CommandSpec = {
             });
             if (ctx.flags.defer === true) {
               rows.push(deferralRow(rel, it));
-              answerRow(abs, ctx.cwd, it.n, it.decision ?? "Accept (assumed)", "ship", {
-                workflow: "ship",
-                assumed: true,
-                rejected: it.rejected,
-                deferred: "needs-decision",
-              });
+              answers.push({ abs, it });
             }
           }
         }
         const deferred = rows.length > 0 ? appendLedgerRows(top, "deferrals", rows).keys : [];
+        for (const { abs, it } of answers) {
+          answerRow(abs, ctx.cwd, it.n, it.decision ?? "Accept (assumed)", "ship", {
+            workflow: "ship",
+            assumed: true,
+            rejected: it.rejected,
+            deferred: "needs-decision",
+          });
+        }
         ctx.emit({ items, count: items.length, deferred });
         return EXIT.OK;
       },

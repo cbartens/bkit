@@ -1481,7 +1481,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-annotations`, `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:696`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:664`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -1724,7 +1724,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:696`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:664`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -2181,10 +2181,11 @@ Clause section lines:
   - `.bkit/workflows.md` § Managed-run ask-point authority
 
 ```text
-**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=worker` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record an assumption with `bkit decisions apply --by=manager --step=N [--goal=G]` (the deciding step, goal) instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
+**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=worker` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed, never an acceptance. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record an assumption with `bkit decisions apply --by=manager --step=N [--goal=G]` (the deciding step, goal) instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
 ```
 
 ```retired
+**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=worker` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record an assumption with `bkit decisions apply --by=manager --step=N [--goal=G]` (the deciding step, goal) instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
 **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=worker` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record an assumption with `bkit decisions apply --by=manager --step=N [--goal=G]` (deciding step, goal) instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
 **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the human confirms it. In an active managed run (`<git-common>/bkit-outbox/manage/*/active`), for a session bound to a registered child FID, the manager answers Group 2 points in `.bkit/workflows.md` § Managed-run ask-point authority by `Decision order`. Record `by: manager` with the deciding `step` and any deciding `goal` as an assumption instead of `by: owner`, and use `via: manager` on directed status rows when relaying the owner's words. Group 4 points stay owner-only. A manager that runs workflows is an orchestrator.
 **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
@@ -2336,6 +2337,10 @@ Clause section lines:
 - rule: Manager Rules › Agent Management
 
 ```text
+**Owner-only questions:** A choice another rule reserves (protected-file approval, test exception, word-limit raise), a harmful check, a higher escalation cap, an item with no recommended option or left open by `Decision order`, an owner-decision departure or scope change, an unclassifiable question, or accepting a verify gap or a `HIGH`, `CRITICAL` or unfixable finding. Ask the owner, and hold only the affected work. NEVER answer one yourself.
+```
+
+```retired
 **Owner-only questions:** These are owner-only: a choice another rule reserves for the human, a check that could cause harm, a higher escalation cap, a plan review whose `ask` is `true`, an item with no recommended option, a question you cannot classify, and accepting a verify gap or a `HIGH`, `CRITICAL` or unfixable finding. Ask the owner, and hold only the affected work. NEVER answer one yourself.
 ```
 
@@ -7915,7 +7920,7 @@ State what the owner must decide and what each option does, in plain English, be
 ### workflow-plain-text-questions
 
 - workflow: repeatable
-- carriers: workflow `bkit-build`, `bkit-design`, `bkit-ship`
+- carriers: workflow `bkit-build`, `bkit-design`
 
 ```text
 Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text.
@@ -10758,7 +10763,7 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 <!-- prettier-ignore -->
 | Invariant | Rule |
 | --- | --- |
-| **Re-runs follow answers** | build, debug, ship: after an owner answer or an automatic one (`ask: false`, headless), a check or test runs again only when the answer changes code (`Fix now`), asks for another round (`Try again`), or a red gate is still unsettled. Otherwise the workflow goes on. Build routes a verify or holistic pause through `bkit decisions route`, which sends it to `continue` only when the answers settle the check, and resumes a pause that only asks to try a red gate again by re-running that gate (`status resume` `gateRerun` / `rerunFrom`); debug's Loop Question and ship's Merge Question and Confirm Assumed Items offer no answer that re-runs a check without a change. `workflow-shape.test.ts` guards the debug and ship options. |
+| **Re-runs follow answers** | build, debug, ship: after an owner answer or an automatic one (`ask: false`, headless), a check or test runs again only when the answer changes code (`Fix now`), asks for another round (`Try again`), or a red gate is still unsettled. Otherwise the workflow goes on. Build routes a verify or holistic pause through `bkit decisions route`, which sends it to `continue` only when the answers settle the check, and resumes a pause that only asks to try a red gate again by re-running that gate (`status resume` `gateRerun` / `rerunFrom`); debug's Loop Question and ship's Merge Question offer no answer that re-runs a check without a change. `workflow-shape.test.ts` guards the debug and ship options. |
 | **Diff per reader** | build, debug, ship: Every agent that reads the run's diff gets `tmp/bkit-diff-{FID}.md`, written by `bkit context diff --reset-log` in the same sub-step, just before it: build Steps 10, 11 and the Failure Path; debug Step 10 and the Failure Path; ship Step 5 and the Failure Path. Build's group verify (Step 8) reads `build-diff-{GROUP}-{VERIFY_ATTEMPT}.md` instead: `bkit context diff --base=` the group's start commit (`status route --step=build-group-start --group=N` `parentSha`), so a group's review reads only that group's commits. Past 10000 lines the file is a per-file budget: line 1 says `partial diff coverage`, line 2 lists the files not shown whole, and the whole diff stays in `{OUTBOX}` (§ Context artifact clamping). Debug passes `{BASE_FLAG}` (`--base={startSha}` when the run has a start commit, else empty). Ship Step 5 and the ship Failure Path pass `--base=origin/dev`, so the sweep reads the PR's full merge diff. |
 | **Locks** | Step 1 takes the per-feature `.lock` with `bkit locks acquire --kind=workflow` once `FID` is resolved; hold `token` as `{LOCK_TOKEN}`. The lock path is absolute (`$REPO_ROOT/docs/plans/{YYYYMM}/logs/{FID}/.lock`, ship included, because the lock file is gitignored and never rides a commit), so acquire / release resolve to the same inode whatever the cwd. Lock line `{at} {workflow} {fid} {token}`. A taken lock prints `route` `go`; an error exit (a feature split across month buckets, exit 7) prints no `route` → **Failure Path**. Existing lock → its owning workflow's folded status.jsonl decides: `IN_PROGRESS` + last step <30min → refused with exit 8 (`workflow already running for {FID}`), `heldBy` (`workflow`, `since`, `lastStepAt`, `idleSeconds`), `route` `stop` and a `message` naming the holder → the run tells the owner `message` and stops, with no Failure Path, label, comment or status row, because the other run is healthy and keeps its lock; any other holder (`DONE` / `FAILED`, idle `IN_PROGRESS`, no run in the log) is reclaimed as soon as it is idle; the lock file's own age is not checked. Released in Close Workflow (`bkit locks release --token=`) and Failure Path (`bkit workflows fail --token=`, skipped when `{LOCK_TOKEN}` is empty — the run never took the lock). Release removes only the caller's own lock (another owner's stays, exit 4); a lock file that survives removal exits 5 → `Lock removal failed`. |
 | **Pre-merge CI** | Ship re-resolves CI against the PR head it is about to merge (`bkit runs gate` at Step 10), not the read taken at Step 2: on Path B the Step 4 merge of `origin/dev` moves the head before `gh pr merge`, so the earlier read describes a SHA that is no longer being merged. A failed query is not a pass — an API error (403 on PAT scope, for one) is gate code 20, never green. Anything short of a `completed` run whose capstone concluded `success` refuses the merge. |
@@ -11118,7 +11123,7 @@ Give the field one sub-bullet per test, in `TEST FIRST` form, each ending `— {
 **If** the task has no `TEST FIRST` → the field holds `{human's reason} (owner, {YYYY-MM-DD})` alone.
 The field replaces the task's existing `TEST EXCEPTION` field; NEVER add a second one.
 **If** the item is a challenge task → also tick it `[x]` in the plan and end its title with ` — accepted by owner`.
-**Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship asks the owner to confirm it later.
+**Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship reports and defers it later.
 **If** the item is a challenge task → tick it `[x]` and end its title with ` — accepted (assumed)`.
 **Fix now**:
 Write no test or fix code at this pause: Step 7 writes the new task's `TEST FIRST` tests with `@bkit-build-plan-tests`, records them failing with `tests red`, then writes the fix with `@bkit-build-plan-tasks`. NEVER undo code to force a red.
@@ -11386,7 +11391,7 @@ Hold the remediation fields per § Loop output without routing this resume-only 
 Holistic remediation routed to shared Step 9
 **If** the check risks harm → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
 **If** `MERGE_ROUTE` = `pause` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
-**If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
+**If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship reports and defers them.
 **If** `UNSETTLED_HIGH` is not empty **and** no open `Question: UNSETTLED` pause or one after the latest `build-challenge` row exists → clear `PAUSE_LOOP` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
 ```
 
@@ -11739,26 +11744,17 @@ Read the PR's head SHA:
 **If** any check is cancelled, action required or stale → **Failure Path**.
 **Else** → next sub-step, only when every check passed (success, neutral or skipped).
 Finish (bookkeeping to `$BOOK_ROOT`, no branch commit):
-Run **Confirm Assumed Items** → Step 3.
+Run **List and Defer Assumed Items** → Step 3.
 Mechanical checks passed (`steps gate`, `steps finish`)
 PR found or opened
 Entry head read, PR CI checked
-List the build's unreviewed plans and other assumed Accepts nobody has confirmed, and read the runtime:
+List the build's unreviewed plans and other assumed Accepts nobody has confirmed:
 **If** `ASSUMED_COUNT` = 0 → return to Step 2.
-**If** `RUNTIME_HEADLESS` = true → step 4, since there is no one to ask.
-For each entry of `ASSUMED_ITEMS`, in order, numbered from 1: `**Q{n} — {title}:** accepted without you during build ({reason}). Confirm it?`, then the option lines, each on its own line:
-**Owner only:** `Recommended: none — only you can accept it`, then `Default if unanswered: written as a needs-decision deferral`.
-End with `Reply with a letter per question. Ship merges either way; anything you do not confirm is written as a needs-decision deferral.`
-Then record the wait → end turn → wait for answers:
-Record each reply, then write answers (`{FILE}`, `{Q}` from entry; "yes" answers nothing):
-**If** the answer is `Reject` → same command, exit check and echo with `--reject` instead of `--confirm`.
-**Else** → ask again once the other entries are written and echoed → record the wait (step 2) → end turn.
-Write a `needs-decision` deferral for each unconfirmed item:
-**If** `count` > 0 → narrate `Ship continues with {count} assumed item(s) not confirmed; each is a needs-decision deferral.`
+Report every entry of `ASSUMED_ITEMS` in the session, in order, in plain English: its title and the reason it was accepted without you. Ask nothing and wait for nothing: an unreviewed plan and every other assumed item is reported and ship carries on.
+Write a `needs-decision` deferral for every listed item:
 Assumed items listed (`decisions pending`)
-Asked in the session, never headless
-Confirmations and rejections written (`decisions apply --by=owner`)
-Each unconfirmed item deferred (`decisions pending --defer`)
+Every item reported, nobody asked
+Each item deferred (`decisions pending --defer`)
 **If** `BASE_PATH` = A → Step 5 (skip integration — dev has not moved; no `bkit:generate`, because CI fails on a stale generated file and Step 10 regenerates when that is the only failure).
 **If** `BASE_PATH` = B → Step 4 (integration required; its merge runs `bkit:generate`).
 Ancestor verdict determined
@@ -11858,7 +11854,6 @@ Hold the same route, reason, verdict, failures and state as the gh-backed result
 Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (or opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only clean, landed worktrees and local or remote branches at their inspected tip, preserves dirty or unlanded work, and reports retained paths and refs without blocking close or lock release:
 Guarded cleanup and retained paths/refs reported, back in the repo root
 **If** `state` = MERGED → record the resume marker → Step 11:
-**If** the answer is `Confirm`:
 **If** `state` = MERGED → Step 11.
 **Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each merge attempt has one `ship-merge-pr` row and each refused gate has one `ship-gate-refusal` row; add no extra refusal row.
 **If** the answer is `Try again` → grant one more full merge allowance, clear `LIMIT_NEXT` and `NEXT_STEP`, and go to the step `LIMIT_NEXT` named:

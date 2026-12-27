@@ -19,6 +19,7 @@ import {
   invalidBuildPublish,
   invalidEscalateSettings,
   invalidTaskCaps,
+  isPlanAskPoint,
   limitKey,
   readBkitConfig,
   type TaskCaps,
@@ -251,7 +252,10 @@ export function detectInvalidAskSettings(cwd: string): PreflightFinding | null {
   const defaults = bad.map((k) => {
     const point = ASK_POINTS.find((p) => k === p || k.startsWith(`${p}.`))!;
     const d = CONFIG_DEFAULTS.asks[point];
-    return `\`bkit.workflows.${point}\` (default \`{ "ask": ${d.ask}, "${limitKey(point)}": ${d.max} }\`)`;
+    const fields = isPlanAskPoint(point)
+      ? `"ask": ${d.ask}`
+      : `"ask": ${d.ask}, "${limitKey(point)}": ${CONFIG_DEFAULTS.asks[point].max}`;
+    return `\`bkit.workflows.${point}\` (default \`{ ${fields} }\`)`;
   });
   return {
     id: "bkit-ask-settings-invalid",

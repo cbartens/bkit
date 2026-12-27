@@ -1288,7 +1288,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         },
         design: { grill: { ask: true, maxTurns: 6 } },
         build: {
-          plan: { ask: true, maxAttempts: 1 },
+          plan: { ask: true },
           verify: { ask: false, maxAttempts: 2 },
           challenge: { ask: false, maxAttempts: 2 },
           tests: { ask: false, maxAttempts: 2 },
@@ -1492,7 +1492,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     run();
     expect(JSON.parse(read()).bkit.workflows.build).toEqual({
       comments: expect.any(String),
-      plan: { ask: true, maxAttempts: 1 },
+      plan: { ask: true },
       verify: { ask: false, maxAttempts: 2 },
       challenge: { ask: false, maxAttempts: 2 },
       tests: { ask: false, maxAttempts: 2 },
@@ -1500,6 +1500,20 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       escalate: { ask: true, maxEscalate: 2 },
       publish: { remote: true, local: true },
     });
+  });
+
+  it("fresh install seeds plan ask without maxAttempts", () => {
+    seed({});
+    run();
+    const plan = JSON.parse(read()).bkit.workflows.build.plan;
+    expect(plan).toEqual({ ask: true });
+    expect(plan).not.toHaveProperty("maxAttempts");
+    expect(read()).not.toMatch(/"plan":\s*\{[^}]*maxAttempts/);
+
+    // An older consumer keeps its own ask and its old key is left alone, not re-seeded.
+    seed({ bkit: { workflows: { build: { plan: { ask: false, maxAttempts: 3 } } } } });
+    run();
+    expect(JSON.parse(read()).bkit.workflows.build.plan).toEqual({ ask: false, maxAttempts: 3 });
   });
 
   it("seeds ask false on the seven non-grill points and keeps design.grill ask true", () => {

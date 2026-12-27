@@ -813,21 +813,22 @@ describe("question option format: the debug questions in the shared shape", () =
 });
 
 describe("question option format: the ship questions in the shared shape", () => {
-  const assumed = () => section(workflow("bkit-ship"), /Confirm Assumed Items/);
+  const assumed = () => section(workflow("bkit-ship"), /Assumed Items/);
   const merge = () => section(workflow("bkit-ship"), /Merge Question/);
 
-  it("bkit-ship: the assumed-item question gives each option its effect", () => {
+  it("ship reports and defers assumed items without confirm reject or reply instructions", () => {
     const text = assumed();
-    expect(text).toMatch(/A\) Confirm — \S/);
-    expect(text).toMatch(/B\) Reject — \S/);
-  });
-
-  it("bkit-ship: only the owner can accept an assumed item", () => {
-    expect(assumed()).toMatch(/^\s+- \*\*Owner only:\*\* /m);
-  });
-
-  it("bkit-ship: the owner confirms assumed items in their own section", () => {
-    expect(workflow("bkit-ship").split("\n")).toContain("## 🤖 Confirm Assumed Items");
+    expect(text, "bkit-ship.md has no assumed-items section").not.toBe("");
+    expect(text).toContain("decisions pending");
+    expect(text).toMatch(/decisions pending [^\n]*--defer/);
+    expect(text).toMatch(/non-zero[\s\S]*Failure Path/);
+    expect(text).not.toMatch(/A\) Confirm/);
+    expect(text).not.toMatch(/B\) Reject/);
+    expect(text).not.toMatch(/Reply with a letter/);
+    expect(text).not.toMatch(/\*\*Owner only:\*\*/);
+    expect(text).not.toMatch(/owner-pause|owner-answer|end turn|wait for answers/);
+    expect(text).not.toMatch(/decisions apply --by=owner|--confirm|--reject/);
+    expect(text).not.toMatch(/Confirm it\?|Ask the owner/);
   });
 
   it("bkit-ship: the merge question gives each option its effect", () => {
@@ -1011,10 +1012,6 @@ describe("question option format: tool-first presentation, fallback and overflow
       { label: "bkit-plan Step 8 one-by-one", text: section(workflow("bkit-plan"), /Step 8/) },
       { label: "bkit-ship Step 1 ambiguous issue", text: section(workflow("bkit-ship"), /Step 1/) },
       {
-        label: "bkit-ship Confirm Assumed Items",
-        text: numberedStep(section(workflow("bkit-ship"), /Confirm Assumed Items/), 2),
-      },
-      {
         label: "bkit-ship Merge Question",
         text: numberedStep(section(workflow("bkit-ship"), /Merge Question/), 2),
       },
@@ -1066,10 +1063,6 @@ describe("question option format: tool-first presentation, fallback and overflow
         numberedStep(section(workflow("bkit-build"), /Decision Pause/), 4),
       ],
       ["bkit-design Step 3 Grill", section(workflow("bkit-design"), /Step 3 — Grill/)],
-      [
-        "bkit-ship Confirm Assumed Items",
-        numberedStep(section(workflow("bkit-ship"), /Confirm Assumed Items/), 2),
-      ],
     ] as const) {
       expect(text, `${label}: drops round splitting`).toMatch(ROUND_SPLIT);
       expect(text, `${label}: drops oversized intact plain-text rule`).toMatch(OVERSIZED_INTACT);

@@ -355,10 +355,10 @@ function decidedBy(row) {
 function stateAtBuild(row, read, planReview) {
     const file = str(row.file) ?? str(row.artifact) ?? "";
     if (file === "" || read(file) === null)
-        return "Needs your confirmation: ship asks.";
+        return "Not confirmed: ship reports it and defers it.";
     const item = decisionItems(read, file).find((i) => i.n === row.q);
     if (item === undefined)
-        return "Needs your confirmation: ship asks.";
+        return "Not confirmed: ship reports it and defers it.";
     if (isOwnerAccepted(item))
         return "Confirmed by you.";
     if (row.point === "build.plan" && row.q === 1 && planReview.ownerConfirmed)
@@ -367,7 +367,7 @@ function stateAtBuild(row, read, planReview) {
         return "Rejected by you.";
     if (!item.assumed && item.by === "owner" && item.decision !== null)
         return `Answered by you (${item.decision}); not confirmed.`;
-    return "Needs your confirmation: ship asks.";
+    return "Not confirmed: ship reports it and defers it.";
 }
 /** One line of `## Decisions Taken Without You` for a choice row. */
 function choiceLine(row, workflow, read, planReview) {
@@ -395,7 +395,7 @@ function choiceLine(row, workflow, read, planReview) {
         ? stateAtShip(row, read, planReview)
         : workflow === "build"
             ? stateAtBuild(row, read, planReview)
-            : "Needs your confirmation: ship asks.";
+            : "Not confirmed: ship reports it and defers it.";
     return `${base} ${state}${tail}`;
 }
 export function buildSummary(input) {
@@ -642,14 +642,18 @@ export function buildSummary(input) {
             decision: i.decision ?? "",
         }));
     });
-    // `Accept (assumed)`: taken without the owner (`ask: false` or headless); ship asks to confirm.
+    // `Accept (assumed)`: taken without the owner (`ask: false` or headless); ship reports it and defers it.
     const assumedItems = acceptItems.filter((a) => a.assumed);
     const assumed = assumedItems.map((a) => a.line);
     const accepted = acceptItems.filter((a) => !a.assumed).map((a) => a.line);
     if (accepted.length > 0)
         concerns.push(`${accepted.length} item(s) accepted at the Decision Pause`);
     if (assumed.length > 0)
-        concerns.push(`${assumed.length} item(s) accepted without the owner (assumed; ship asks to confirm)`);
+        concerns.push(`${assumed.length} item(s) accepted without the owner (assumed)`);
+    // A manager's answer is never the owner's: every verdict built on one reads CONCERNS.
+    for (const rel of decided)
+        for (const i of decisionItems(read, rel, "build").filter((d) => d.by === "manager"))
+            concerns.push(`Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}`);
     // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
     const suppressedPlan = workflow === "ship" || workflow === "build"
         ? suppressedPlanReviewFiles(read, "", input.decisionFiles)
@@ -739,7 +743,7 @@ export function buildSummary(input) {
     const legacy = [
         ...assumedItems
             .filter((a) => !covered.has(`${a.rel}\0${a.n}`))
-            .map((a) => `- build Q${a.n} ${a.title}: taken as ${a.decision}. Needs your confirmation: ship asks. (\`${a.rel}\`)`),
+            .map((a) => `- build Q${a.n} ${a.title}: taken as ${a.decision}. Not confirmed: ship reports it and defers it. (\`${a.rel}\`)`),
         ...unconfirmedItems
             .filter((u) => !covered.has(`${u.rel}\0${u.item.n}`))
             .map((u) => `- build Q${u.item.n} ${u.item.title}: ${u.item.decision ?? "assumed"}. ${u.item.rejected ? "Rejected by you at ship" : "Not confirmed at ship"}; each is a needs-decision deferral. (\`${u.rel}\`)`),

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { runCommand } from "../lib";
+import { detectInvalidAskSettings } from "../../checks/before/repo";
 import { COMMANDS } from "../registry";
 
 const CLI = path.resolve(__dirname, "../../cli.ts");
@@ -1266,5 +1267,264 @@ describe("workflows start", () => {
 
     expect(brief.code, brief.stderr).toBe(0);
     expect(brief.json).toMatchObject({ group: 1, tasks: [1, 2] });
+  });
+});
+
+describe("plan ask settings real-CLI integration", () => {
+  const fid = "1335-plan-ask";
+  const month = "202612";
+  const logDir = `docs/plans/${month}/logs/${fid}`;
+  const statusPath = `${logDir}/status.jsonl`;
+  const attended = { BKIT_RUNTIME: "LOCAL" };
+
+  const cli = (
+    cwd: string,
+    home: string,
+    args: string[],
+    env: Record<string, string> = attended,
+  ) => {
+    const res = spawnSync(requireTsx(), [CLI, ...args, "--json"], {
+      cwd,
+      env: { ...cliEnv(home), ...env },
+      encoding: "utf-8",
+    });
+    const out = (res.stdout ?? "").trim();
+    return {
+      code: res.status ?? -1,
+      stdout: res.stdout ?? "",
+      stderr: res.stderr ?? "",
+      json: out.startsWith("{") ? (JSON.parse(out) as Record<string, any>) : null,
+    };
+  };
+
+  const setPackage = (
+    cwd: string,
+    build: Record<string, unknown>,
+    ship?: Record<string, unknown>,
+  ) =>
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        name: "plan-ask-fixture",
+        private: true,
+        bkit: {
+          tracker: { default: "none" },
+          workflows: { build, ...(ship === undefined ? {} : { ship }) },
+        },
+      }),
+    );
+
+  const startedRow = (workflow: string, limits: Record<string, unknown>, day = "01") => ({
+    type: "workflow-started",
+    workflow,
+    at: `2026-12-${day}T00:00:00Z`,
+    limits,
+  });
+
+  const maxOf = (cwd: string, home: string, extra: string[] = [], env?: Record<string, string>) =>
+    cli(
+      cwd,
+      home,
+      [
+        "counters",
+        "max",
+        "--point=build.plan",
+        `--file=${statusPath}`,
+        "--workflow=build",
+        ...extra,
+      ],
+      env,
+    );
+
+  it("plan max preserves legacy and ask-only frozen booleans", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-frozen-");
+    // The saved boolean wins in each shape even though the package says the opposite.
+    for (const [limits, packageAsk, expected] of [
+      [{ "build.plan": { ask: false, max: 1 } }, true, false],
+      [{ "build.plan": { ask: true, max: 1 } }, false, true],
+      [{ "build.plan": { ask: false } }, true, false],
+      [{ "build.plan": { ask: true } }, false, true],
+    ] as const) {
+      setPackage(cwd, { plan: { ask: packageAsk, maxAttempts: 7 } });
+      write(cwd, statusPath, jsonl([startedRow("build", limits)]));
+      const res = maxOf(cwd, home);
+      expect(res.code, res.stderr).toBe(0);
+      expect(res.json).toMatchObject({ ask: expected, limitsFrom: "run" });
+      for (const key of ["value", "max", "allowance", "grants"])
+        expect(res.json, key).not.toHaveProperty(key);
+    }
+  });
+
+  it("all-points max emits ask-only plan alongside numeric loop allowances", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-all-");
+    setPackage(
+      cwd,
+      { plan: { ask: true, maxAttempts: 9 }, verify: { ask: false, maxAttempts: 3 } },
+      { merge: { ask: false, maxAttempts: 4 } },
+    );
+    const all = cli(cwd, home, ["counters", "max"]);
+    expect(all.code, all.stderr).toBe(0);
+    const points = all.json?.points as Record<string, Record<string, unknown>>;
+    expect(points["build.plan"]).toEqual({ ask: true });
+    expect(points["build.verify"]).toEqual({ ask: false, max: 3 });
+    expect(points["design.grill"]).toEqual({ ask: true, max: 6 });
+    expect(points["ship.merge"]).toEqual({ ask: false, max: 4 });
+
+    // ship.merge as the ship run froze it: allowance, grants and ask come from the status file.
+    write(
+      cwd,
+      statusPath,
+      jsonl([
+        startedRow("ship", { "ship.merge": { ask: true, max: 3 } }),
+        {
+          type: "allowance-granted",
+          workflow: "ship",
+          point: "ship.merge",
+          at: "2026-12-01T00:10:00Z",
+        },
+      ]),
+    );
+    const merge = cli(cwd, home, [
+      "counters",
+      "max",
+      "--point=ship.merge",
+      `--file=${statusPath}`,
+      "--workflow=ship",
+    ]);
+    expect(merge.code, merge.stderr).toBe(0);
+    expect(merge.json).toMatchObject({
+      value: 6,
+      ask: true,
+      limitsFrom: "run",
+      grants: 1,
+      allowance: 3,
+    });
+  });
+
+  it("numeric route and grant reject ask-only plan without allowance writes", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-reject-");
+    setPackage(cwd, { plan: { ask: true } });
+    write(cwd, statusPath, jsonl([startedRow("build", { "build.plan": { ask: true } })]));
+    const before = fs.readFileSync(path.join(cwd, statusPath));
+    const common = ["--name=PLAN_ATTEMPT", "--value=1", "--point=build.plan"];
+    const inRun = [`--file=${statusPath}`, "--workflow=build"];
+    for (const args of [
+      ["counters", "route", ...common, ...inRun, "--continue=next", "--exceeded=stop"],
+      ["counters", "route", ...common, "--continue=next", "--exceeded=stop"],
+      ["counters", "grant", ...common, ...inRun],
+    ]) {
+      const res = cli(cwd, home, args);
+      expect(res.code, args.join(" ")).toBe(2);
+      expect(res.stdout).not.toMatch(/"(exceeded|granted|next)"/);
+      expect(fs.readFileSync(path.join(cwd, statusPath)).equals(before)).toBe(true);
+    }
+    expect(read(cwd, statusPath)).not.toContain("allowance-granted");
+  });
+
+  it("malformed plan ask advisory prints ask-only default and ignores retired limit", () => {
+    const { cwd } = gitRepo("bkit-plan-ask-advisory-");
+    setPackage(cwd, { plan: { ask: "yes", maxAttempts: "many" } });
+    const finding = detectInvalidAskSettings(cwd);
+    expect(finding?.id).toBe("bkit-ask-settings-invalid");
+    expect(finding?.detect).toContain("bkit.workflows.build.plan.ask");
+    expect(finding?.detect).not.toContain("maxAttempts");
+    expect(finding?.action).toContain('`bkit.workflows.build.plan` (default `{ "ask": true }`)');
+    expect(`${finding?.detect} ${finding?.action}`).not.toMatch(/maxAttempts|undefined/);
+  });
+
+  it("valid plan ask with invalid retired limit emits no finding", () => {
+    const { cwd } = gitRepo("bkit-plan-ask-retired-");
+    setPackage(cwd, { plan: { ask: false, maxAttempts: "many" } });
+    expect(detectInvalidAskSettings(cwd)).toBeNull();
+    setPackage(cwd, { plan: { ask: true, maxAttempts: 0 } });
+    expect(detectInvalidAskSettings(cwd)).toBeNull();
+  });
+
+  it("plan counters read new old-run and old-package ask values", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-read-");
+    // Old package key, no run: the ask is read and no retry allowance is printed.
+    for (const ask of [true, false]) {
+      setPackage(cwd, { plan: { ask, maxAttempts: 5 } });
+      const res = cli(cwd, home, ["counters", "max", "--point=build.plan"]);
+      expect(res.code, res.stderr).toBe(0);
+      expect(res.json).toMatchObject({ ask, limitsFrom: "package.json" });
+      expect(res.json).not.toHaveProperty("value");
+      expect(res.json).not.toHaveProperty("allowance");
+    }
+    // A run started now keeps its ask after the package changes.
+    setPackage(cwd, { plan: { ask: false } });
+    write(cwd, statusPath, "");
+    const start = cli(cwd, home, [
+      "workflows",
+      "start",
+      "--workflow=build",
+      `--fid=${fid}`,
+      `--month=${month}`,
+    ]);
+    expect(start.code, start.stderr).toBe(0);
+    fs.rmSync(String((start.json?.lock as { path?: string } | undefined)?.path), { force: true });
+    setPackage(cwd, { plan: { ask: true } });
+    const frozen = maxOf(cwd, home);
+    expect(frozen.json).toMatchObject({ ask: false, limitsFrom: "run" });
+    expect(frozen.json).not.toHaveProperty("value");
+    // A legacy row that saved max 1 still gives its ask.
+    write(cwd, statusPath, jsonl([startedRow("build", { "build.plan": { ask: false, max: 1 } })]));
+    const legacy = maxOf(cwd, home);
+    expect(legacy.json).toMatchObject({ ask: false, limitsFrom: "run" });
+    expect(legacy.json).not.toHaveProperty("value");
+  });
+
+  it("new and resumed plan runs freeze ask independently of package edits and headless override", () => {
+    const { cwd, home } = gitRepo("bkit-plan-ask-resume-");
+    const start = () => {
+      const res = cli(cwd, home, [
+        "workflows",
+        "start",
+        "--workflow=build",
+        `--fid=${fid}`,
+        `--month=${month}`,
+      ]);
+      fs.rmSync(String((res.json?.lock as { path?: string } | undefined)?.path), { force: true });
+      return res;
+    };
+    const rows = () =>
+      read(cwd, statusPath)
+        .split("\n")
+        .filter((l) => l !== "")
+        .map((l) => JSON.parse(l) as Record<string, any>);
+
+    // New run: the row holds ask only, even with a retired limit in the package.
+    setPackage(cwd, { plan: { ask: false, maxAttempts: 5 } });
+    write(cwd, statusPath, "");
+    const first = start();
+    expect(first.code, first.stderr).toBe(0);
+    expect(first.json).toMatchObject({ resumed: false });
+    const begun = rows().find((r) => r.type === "workflow-started");
+    expect(begun?.limits?.["build.plan"]).toEqual({ ask: false });
+
+    // Resume after the package flips: no new row, the saved ask stays.
+    setPackage(cwd, { plan: { ask: true } });
+    const savedStart = rows().filter((r) => r.type === "workflow-started");
+    expect(savedStart).toHaveLength(1);
+    const second = start();
+    expect(second.json).toMatchObject({ resumed: true });
+    // A resume may append a session row; the saved workflow-started row stays as it was.
+    expect(rows().filter((r) => r.type === "workflow-started")).toEqual(savedStart);
+    expect(savedStart[0]?.limits?.["build.plan"]).toEqual({ ask: false });
+    expect(maxOf(cwd, home).json).toMatchObject({ ask: false, limitsFrom: "run" });
+
+    // A resumed legacy row keeps its saved ask against the package too.
+    write(cwd, statusPath, jsonl([startedRow("build", { "build.plan": { ask: true, max: 1 } })]));
+    setPackage(cwd, { plan: { ask: false } });
+    const legacyStart = rows().filter((r) => r.type === "workflow-started");
+    expect(legacyStart).toHaveLength(1);
+    expect(start().json).toMatchObject({ resumed: true });
+    expect(rows().filter((r) => r.type === "workflow-started")).toEqual(legacyStart);
+    expect(maxOf(cwd, home).json).toMatchObject({ ask: true });
+
+    // Headless never asks, whatever the run saved.
+    const headless = maxOf(cwd, home, [], { BKIT_RUNTIME: "GITHUB_ACTION" });
+    expect(headless.json).toMatchObject({ ask: false });
   });
 });

@@ -31,13 +31,13 @@ export const ASK_POINTS = [
  * in the managed-run authority table (Group 2). A bare string holds for every `From`.
  */
 export const MANAGER_ANSWER_POINTS = {
+    PLAN_REVIEW: "build.plan",
     VERIFY_GAPS: { verify: "build.verify", holistic: "build.holistic" },
     TESTS_LOOP: "build.tests",
     CHALLENGE: "build.challenge",
 };
 /** The build pause questions only the owner may answer, with the authority table row (Group 4) each sits under. */
 export const OWNER_ONLY_QUESTIONS = {
-    PLAN_REVIEW: "ask:build.plan",
     CHECK_HARM: "workflow:build.check-harm",
     UNSETTLED: "workflow:build.unsettled",
     UNPROVEN: "workflow:build.test-exception",
@@ -55,7 +55,9 @@ export const SEEDED_ESCALATE_DEFAULTS = {
     debug: { ask: true, maxEscalate: 2 },
     ship: { ask: true, maxEscalate: 2 },
 };
-/** The limit key a point's block holds. */
+/** Whether `point` is the ask-only plan-review point. */
+export const isPlanAskPoint = (point) => point === "build.plan";
+/** The limit key a loop point's block holds. */
 export const limitKey = (point) => point === "design.grill" ? "maxTurns" : "maxAttempts";
 /** Minimum accepted `bkit.providers.autoCompactWindow` token count. */
 export const AUTO_COMPACT_WINDOW_MIN = 100_000;
@@ -99,7 +101,7 @@ export const CONFIG_DEFAULTS = {
     // `.bkit/workflows.md` § Ask points.
     asks: {
         "design.grill": { ask: true, max: 6 },
-        "build.plan": { ask: true, max: 1 },
+        "build.plan": { ask: true },
         "build.verify": { ask: false, max: 2 },
         "build.holistic": { ask: false, max: 2 },
         "build.challenge": { ask: false, max: 2 },
@@ -218,6 +220,8 @@ export function invalidAskSettings(workflows) {
         const block = raw;
         if (block.ask !== undefined && typeof block.ask !== "boolean")
             bad.push(`${point}.ask`);
+        if (isPlanAskPoint(point))
+            continue;
         const key = limitKey(point);
         if (block[key] !== undefined && !validCap(block[key]))
             bad.push(`${point}.${key}`);
@@ -282,14 +286,16 @@ export function readEscalateSetting(root, workflow) {
 }
 /** Every ask point read from `bkit.workflows`; a missing or invalid key takes its default. */
 function askSettings(workflows) {
-    const out = {};
+    const out = { ...CONFIG_DEFAULTS.asks };
     for (const point of ASK_POINTS) {
         const block = record(askBlock(workflows, point));
+        const ask = typeof block.ask === "boolean" ? block.ask : CONFIG_DEFAULTS.asks[point].ask;
+        if (isPlanAskPoint(point)) {
+            out[point] = { ask };
+            continue;
+        }
         const limit = block[limitKey(point)];
-        out[point] = {
-            ask: typeof block.ask === "boolean" ? block.ask : CONFIG_DEFAULTS.asks[point].ask,
-            max: validCap(limit) ? limit : CONFIG_DEFAULTS.asks[point].max,
-        };
+        out[point] = { ask, max: validCap(limit) ? limit : CONFIG_DEFAULTS.asks[point].max };
     }
     return out;
 }

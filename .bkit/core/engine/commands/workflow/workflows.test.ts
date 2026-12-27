@@ -157,7 +157,7 @@ describe("bkit workflows start", () => {
           "build.holistic": { ask: false, max: 2 },
           "build.challenge": { ask: false, max: 2 },
           "build.tests": { ask: false, max: 2 },
-          "build.plan": { ask: true, max: 1 },
+          "build.plan": { ask: true },
         },
       },
     ]);
@@ -169,7 +169,7 @@ describe("bkit workflows start", () => {
       "build.holistic": { ask: false, max: 2 },
       "build.challenge": { ask: false, max: 2 },
       "build.tests": { ask: false, max: 2 },
-      "build.plan": { ask: true, max: 1 },
+      "build.plan": { ask: true },
     });
     expect((await run(repo(), wf("start", "debug"))).json.row.limits).toEqual({
       "debug.fix": { ask: false, max: 2 },
@@ -3152,9 +3152,7 @@ describe("bkit workflows summary", () => {
     write(buildTree, decisionRel, orchestrator);
     const b = await summarize(buildTree);
     expect(b.code).toBe(0);
-    expect(b.json.reasons).toContain(
-      "1 item(s) accepted without the owner (assumed; ship asks to confirm)",
-    );
+    expect(b.json.reasons).toContain("1 item(s) accepted without the owner (assumed)");
     expect(b.json.reasons).not.toContain("1 item(s) accepted at the Decision Pause");
   });
 

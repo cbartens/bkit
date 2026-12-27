@@ -67,7 +67,7 @@ description: "Ship Feature — Autonomous merge and archive (Codex)"
 - **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 sub-step 4 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 
-- **Limits:** `bkit.workflows.ship.merge` holds `ask` and `maxAttempts`, read via `bkit counters route --point=`. One count covers every failed arrival at the merge step — a merge-gate refusal (`ship-gate-refusal` rows, the regenerate round's red CI run included) or a failed merge (`ship-merge-pr` rows). Merge attempts used up with `ask` = true and not headless → the **Merge Question**, where `Try again` gives the merge step one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Merge Question** halts. Within the limit, ship never asks. Assumed items from build are asked once, at **Confirm Assumed Items**, whatever `ship.merge.ask` says.
+- **Limits:** `bkit.workflows.ship.merge` holds `ask` and `maxAttempts`, read via `bkit counters route --point=`. One count covers every failed arrival at the merge step — a merge-gate refusal (`ship-gate-refusal` rows, the regenerate round's red CI run included) or a failed merge (`ship-merge-pr` rows). Merge attempts used up with `ask` = true and not headless → the **Merge Question**, where `Try again` gives the merge step one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Merge Question** halts. Within the limit, ship never asks. Assumed items from build are reported and deferred, never asked, at **List and Defer Assumed Items**, whatever `ship.merge.ask` says.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
@@ -328,7 +328,7 @@ description: "Ship Feature — Autonomous merge and archive (Codex)"
    "{BKIT}" steps done --workflow=ship --step=ship-worktree-setup --file="{STATUS}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md" --commit=none >/dev/null || exit 1
    "{BKIT}" steps finish --workflow=ship --step=ship-regression-guard --file="{STATUS}" --verdict=PASS --commit=none --number=2 --post --title="Verify PR (Worktree Setup + Regression Guard)" --tree="{BRANCH}"
    ```
-7. Run **Confirm Assumed Items** → Step 3.
+7. Run **List and Defer Assumed Items** → Step 3.
 
 ### 🔒 Gate 2 — Verify PR
 
@@ -342,61 +342,29 @@ description: "Ship Feature — Autonomous merge and archive (Codex)"
 
 ---
 
-## 🤖 Confirm Assumed Items
+## 🤖 List and Defer Assumed Items
 
-1. List the build's unreviewed plans and other assumed Accepts nobody has confirmed, and read the runtime:
+1. List the build's unreviewed plans and other assumed Accepts nobody has confirmed:
    ```bash
    "{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --root="{WORKTREE_PATH}"
-   "{BKIT}" runtime assert --file="{STATUS}" --workflow=ship
    ```
-   Hold `items` as `ASSUMED_ITEMS`, `count` as `ASSUMED_COUNT` and `runtimeHeadless` as `RUNTIME_HEADLESS`.
-   Route — first match wins:
-   - **If** `ASSUMED_COUNT` = 0 → return to Step 2.
-   - **If** `RUNTIME_HEADLESS` = true → step 4, since there is no one to ask.
-   - **Else** → step 2.
-2. Ask the owner in this session. Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text. NEVER hand the questions to subagents. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. Show:
-   - For each entry of `ASSUMED_ITEMS`, in order, numbered from 1: `**Q{n} — {title}:** accepted without you during build ({reason}). Confirm it?`, then the option lines, each on its own line:
-     A) Confirm — the accept is recorded as yours, as a decision row
-     B) Reject — the item is written as a needs-decision deferral
-   - **Owner only:** `Recommended: none — only you can accept it`, then `Default if unanswered: written as a needs-decision deferral`.
-   - End with `Reply with a letter per question. Ship merges either way; anything you do not confirm is written as a needs-decision deferral.`
-
-   Then record the wait → end turn → wait for answers:
-
-   ```bash
-   "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-pause --field=reason=assumed >/dev/null || exit 1
-   ```
-
-3. Record each reply, then write answers (`{FILE}`, `{Q}` from entry; "yes" answers nothing):
-
-   ```bash
-   "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-answer >/dev/null || exit 1
-   ```
-
-   A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels. Save each `Confirm` or `Reject` reply to `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-owner-reason-{RUN}-{ENTRY}.md` (`{ENTRY}` = index):
-   - **If** the answer is `Confirm`:
-     ```bash
-     "{BKIT}" decisions apply --by=owner --file="{WORKTREE_PATH}/{FILE}" --q={Q} --confirm --reason-file="{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-owner-reason-{RUN}-{ENTRY}.md" --root="{WORKTREE_PATH}"
-     ```
-     **If** exit non-zero → **Failure Path**.
-     Run `decisions answers --file="{WORKTREE_PATH}/{FILE}"` and show the owner's words beside each outcome.
-   - **If** the answer is `Reject` → same command, exit check and echo with `--reject` instead of `--confirm`.
-   - **Else** → ask again once the other entries are written and echoed → record the wait (step 2) → end turn.
-
-4. Write a `needs-decision` deferral for each unconfirmed item:
+   **If** `decisions pending` exits non-zero → **Failure Path**.
+   Hold `items` as `ASSUMED_ITEMS` and `count` as `ASSUMED_COUNT`.
+   **If** `ASSUMED_COUNT` = 0 → return to Step 2.
+2. Report every entry of `ASSUMED_ITEMS` in the session, in order, in plain English: its title and the reason it was accepted without you. Ask nothing and wait for nothing: an unreviewed plan and every other assumed item is reported and ship carries on.
+3. Write a `needs-decision` deferral for every listed item:
    ```bash
    "{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --root="{WORKTREE_PATH}" --defer
    ```
    **If** `decisions pending` exits non-zero → **Failure Path**.
-   **If** `count` > 0 → narrate `Ship continues with {count} assumed item(s) not confirmed; each is a needs-decision deferral.`
+   Narrate `Ship continues with {count} assumed item(s) not confirmed; each is a needs-decision deferral.`
    Return to Step 2.
 
-### 🔒 Gate — Confirm Assumed Items
+### 🔒 Gate — List and Defer Assumed Items
 
 - [ ] Assumed items listed (`decisions pending`)
-- [ ] Asked in the session, never headless
-- [ ] Confirmations and rejections written (`decisions apply --by=owner`)
-- [ ] Each unconfirmed item deferred (`decisions pending --defer`)
+- [ ] Every item reported, nobody asked
+- [ ] Each item deferred (`decisions pending --defer`)
 
 ---
 
@@ -811,7 +779,7 @@ Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NE
    ```bash
    "{BKIT}" decisions record --file="{STATUS}" --workflow=ship --point=ship.merge --question="Q1 — Merge" --chose="A) Stop" --step=3 --reason="the merge attempts are used up" >/dev/null || exit 1
    ```
-2. Ask the owner in this session. Use the available host question tool when permitted, or ask intact in plain text. Show:
+2. Ask the owner in this session. Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. Show:
    - `ship merge: attempt {MERGE_ROUNDS} of {MERGE_MAX}`, then `**Q1 — Merge:** The merge attempts are used up ({the last refusal or failure in one line}). Stop here instead of trying one more set of attempts?`
    - The merge options:
      ```text

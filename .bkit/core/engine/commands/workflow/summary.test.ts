@@ -3035,7 +3035,7 @@ describe("buildSummary", () => {
 
   it("marks a build row that needs confirmation", () => {
     const section = sectionOf(buildSummary(input({ rows: [buildRow(1)] })).markdown);
-    expect(section).toContain("Needs your confirmation: ship asks.");
+    expect(section).toContain("Not confirmed: ship reports it and defers it.");
     const fix = buildRow(2, {
       answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
       assumed: false,
@@ -3265,6 +3265,35 @@ describe("buildSummary", () => {
     expect(section).toContain("Other gap");
     expect(section).toContain(DEC);
     expect(section).not.toContain("Gap: ");
+  });
+
+  it("unreviewed and legacy assumed summaries retain concerns without promising ship questions", () => {
+    const promise = /ship asks|asks to confirm|ship will ask/i;
+    // A row-based assumed accept with an unreviewed plan.
+    const rowBased = buildSummary(input({ planReviewed: false, rows: [buildRow(1)] }));
+    expect(rowBased.markdown).not.toMatch(promise);
+    expect(rowBased.verdict).toBe("CONCERNS");
+    expect(rowBased.reasons.join("\n")).toContain("Built from a plan you haven't reviewed");
+    expect(sectionOf(rowBased.markdown)).toContain("the caller already caps it");
+    expect(sectionOf(rowBased.markdown)).toContain(
+      "Plan review: Built from a plan you haven't reviewed",
+    );
+
+    // A legacy decision file with an assumed accept and no row covering it.
+    const legacy = buildSummary(
+      input({
+        planReviewed: false,
+        rows: [decisionStep],
+        decisionFiles: [DEC],
+        read: reader({ [DEC]: legacyFile }),
+      }),
+    );
+    expect(legacy.markdown).not.toMatch(promise);
+    expect(legacy.verdict).toBe("CONCERNS");
+    expect(legacy.reasons.join("\n")).toContain("Built from a plan you haven't reviewed");
+    expect(legacy.reasons.join("\n")).toContain("1 item(s) accepted without the owner (assumed)");
+    expect(sectionOf(legacy.markdown)).toContain("Other gap");
+    expect(sectionOf(legacy.markdown)).toContain(DEC);
   });
 
   it("lists a union-merged duplicate row once", () => {
@@ -3544,6 +3573,28 @@ describe("buildSummary", () => {
       expect(s.verdict).toBe("PASS");
       expect(s.reasons).toEqual([]);
       expect(s.markdown).not.toContain("item(s) accepted at the Decision Pause");
+    });
+
+    it("a manager-answered item keeps the verdict at CONCERNS", () => {
+      const run = (by: string) =>
+        buildSummary(
+          input({
+            planReviewed: true,
+            rows: [decisionStepRow],
+            decisionFiles: [PLAN_DEC],
+            read: planStatusReader({ by, assumed: false }),
+          }),
+        );
+      const manager = run("manager");
+      expect(manager.verdict).toBe("CONCERNS");
+      const listed = `${manager.reasons.join("\n")}\n${manager.markdown}`;
+      expect(listed).toContain(PLAN_DEC);
+      expect(listed).toMatch(/Q1\b/);
+      expect(listed).toMatch(/manager/i);
+      // The same answer given by the owner keeps PASS.
+      const owner = run("owner");
+      expect(owner.verdict).toBe("PASS");
+      expect(owner.reasons).toEqual([]);
     });
 
     it("lists unreviewed plan under Decisions Taken Without You even when boxes in the plan are ticked", () => {

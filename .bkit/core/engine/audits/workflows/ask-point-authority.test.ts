@@ -40,9 +40,9 @@ const EXPECTED_HEADERS = [
 const VALID_GROUPS = new Set(["1", "2", "3", "4"]);
 
 /** Canonical Group 4 completeness invariants enforced on shipped authority tables. */
-const EXPECTED_GROUP4_COUNT = 30;
+const EXPECTED_GROUP4_COUNT = 28;
 const ASK_POINT_EXPECTED_GROUP: Readonly<Record<string, string>> = Object.fromEntries(
-  ASK_POINTS.map((point) => [point, point === "build.plan" ? "4" : "2"]),
+  ASK_POINTS.map((point) => [point, "2"]),
 );
 const REQUIRED_GROUP4_POINTS = [
   "rule:decision-order",
@@ -59,9 +59,7 @@ const REQUIRED_GROUP4_POINTS = [
   "rule:owner-only-questions",
   "rule:owners-answers",
   "rule:project-rules-confirm",
-  "ask:build.plan",
   "workflow:failure.escalate",
-  "workflow:ship.confirm-assumed",
   "workflow:build.test-exception",
   "workflow:build.hard-blocker-accept",
   "workflow:build.sensitive-file",
@@ -1154,7 +1152,7 @@ describe("managed-run ask-point authority", () => {
     };
 
     expect(byGroup["1"]).toHaveLength(8);
-    expect(byGroup["2"]).toHaveLength(18);
+    expect(byGroup["2"]).toHaveLength(19);
     expect(byGroup["3"]).toHaveLength(1);
     expect(byGroup["4"]).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -1215,9 +1213,9 @@ describe("managed-run ask-point authority", () => {
     expect(byPoint.get("workflow:startup.pre-status")?.group).toBe("2");
 
     // Required Group 4 workflow waits and stops.
-    expect(byPoint.get("ask:build.plan")?.group).toBe("4");
+    expect(byPoint.get("ask:build.plan")?.group).toBe("2");
     expect(byPoint.get("workflow:failure.escalate")?.group).toBe("4");
-    expect(byPoint.get("workflow:ship.confirm-assumed")?.group).toBe("4");
+    expect(byPoint.has("workflow:ship.confirm-assumed")).toBe(false);
     expect(byPoint.get("workflow:build.test-exception")?.group).toBe("4");
     expect(byPoint.get("workflow:build.hard-blocker-accept")?.group).toBe("4");
     expect(byPoint.get("workflow:post-summary.open-questions")?.group).toBe("4");
@@ -1321,6 +1319,79 @@ describe("managed-run ask-point authority", () => {
         guard.test(bullet!),
         `allowlisted non-ask rule "${ruleId}" (${reason}) gained ask/confirm wording: ${bullet}`,
       ).toBe(false);
+    }
+  });
+
+  it("plan review is owner-only only when saved ask is enabled", () => {
+    const core = parseAuthorityTable(readRepo(CORE_WORKFLOWS_DOC), CORE_WORKFLOWS_DOC);
+    const rendered = parseAuthorityTable(readRepo(RENDERED_WORKFLOWS_DOC), RENDERED_WORKFLOWS_DOC);
+    for (const { rows } of [core, rendered]) {
+      const row = rows.find((r) => r.point === "ask:build.plan");
+      expect(row, "missing ask:build.plan row").toBeDefined();
+      // An enabled plan review is answered by the manager, not held for the owner.
+      expect(row!.group).toBe("2");
+      expect(stripBackticks(row!.attribution)).toBe("manager");
+      const prose = `${row!.trigger} ${row!.why}`;
+      expect(prose).toMatch(/saved `?ask`?[^.|]*(true|enabled)|`?ask`? (is )?(true|enabled)/i);
+      expect(prose).toMatch(/headless/i);
+      expect(prose).toMatch(/disabled|false|off|unreviewed/i);
+      expect(prose).toMatch(/Decision order/);
+      expect(prose).toMatch(/by: manager/);
+      // The owner is asked only in the escalation cases.
+      expect(prose).toMatch(/owner/i);
+      expect(prose).toMatch(/unsure|escalat|no recommended option|cannot classify/i);
+      expect(prose).not.toMatch(/only the owner answers/i);
+      // Safety rows stay owner-only.
+      for (const point of [
+        "workflow:build.sensitive-file",
+        "workflow:build.test-exception",
+        "workflow:build.hard-blocker-accept",
+      ]) {
+        const safety = rows.find((r) => r.point === point);
+        expect(safety, `missing ${point} row`).toBeDefined();
+        expect(safety!.group, `${point} left Group 4`).toBe("4");
+        expect(stripBackticks(safety!.attribution)).toBe("owner");
+      }
+    }
+    expect(rendered.rows.find((r) => r.point === "ask:build.plan")?.cells).toEqual(
+      core.rows.find((r) => r.point === "ask:build.plan")?.cells,
+    );
+    // The Owner-only questions clause no longer lists the plan review.
+    const ownerOnly = readRepo(".agents/rules.md")
+      .split("\n")
+      .filter((line) => line.includes("Owner-only questions"))
+      .join("\n");
+    expect(ownerOnly).not.toMatch(/a plan review whose `?ask`? is `?true`?/);
+  });
+
+  it("ship and local landing report assumptions without another question", () => {
+    const core = readRepo(CORE_WORKFLOWS_DOC);
+    const { rows } = parseAuthorityTable(core, CORE_WORKFLOWS_DOC);
+    expect(rows.map((r) => r.point)).not.toContain("workflow:ship.confirm-assumed");
+    expect(rows.filter((r) => r.group === "4")).toHaveLength(EXPECTED_GROUP4_COUNT);
+    expect(core).not.toMatch(/Confirm assumed accepts before shipping/);
+    expect(core).not.toMatch(/`reason=assumed`/);
+    // Local landing follows ship's list-and-defer route, in one sentence.
+    expect(core).toMatch(/local landing[^\n.]*(lists?|reports?)[^\n.]*defer/i);
+    expect(core).toMatch(/local landing[^\n]*(without|never)[^\n]*(ask|question)/i);
+    const ship = readRepo(".bkit/core/workflows/bkit-ship.md");
+    expect(ship).not.toMatch(/reason=assumed/);
+    expect(ship).not.toMatch(/Confirm Assumed Items/);
+  });
+
+  it("local landing claims a deferral only where a command writes it", () => {
+    const command = "decisions pending --defer --root=<worktree>";
+    for (const doc of [CORE_WORKFLOWS_DOC, "docs/observability.md"]) {
+      const claims = readRepo(doc)
+        .split("\n")
+        .filter((line) => /local landing.*defer/i.test(line));
+      expect(claims.length, `${doc}: no line says local landing defers`).toBeGreaterThan(0);
+      for (const line of claims) {
+        expect(
+          line,
+          `${doc}: local landing claims a deferral without naming \`${command}\``,
+        ).toContain(command);
+      }
     }
   });
 
@@ -2179,7 +2250,7 @@ describe("managed-run ask-point authority", () => {
 
       const parsed = parseAuthorityTable(swappedMd, CORE_WORKFLOWS_DOC);
       expect(parsed.rows.filter((r) => r.group === "1")).toHaveLength(8);
-      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(18);
+      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(19);
       expect(parsed.rows.filter((r) => r.group === "3")).toHaveLength(1);
       expect(parsed.rows.filter((r) => r.group === "4")).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -2540,8 +2611,11 @@ describe("who-may-answer points", () => {
     for (const point of ownerPoints) {
       expect(byPoint.get(point)?.group, `${point} must be a Group 4 row`).toBe("4");
     }
+    expect(Object.keys(MANAGER_ANSWER_POINTS).sort()).toEqual(
+      ["CHALLENGE", "PLAN_REVIEW", "TESTS_LOOP", "VERIFY_GAPS"].sort(),
+    );
     expect(Object.keys(OWNER_ONLY_QUESTIONS).sort()).toEqual(
-      ["CHANGED_TESTS", "CHECK_HARM", "PLAN_REVIEW", "UNPROVEN", "UNSETTLED"].sort(),
+      ["CHANGED_TESTS", "CHECK_HARM", "UNPROVEN", "UNSETTLED"].sort(),
     );
   });
 });

@@ -44,6 +44,7 @@ import {
   SEEDED_ESCALATE_DEFAULTS,
   type EscalateWorkflow,
   ciWorkflowPath,
+  isPlanAskPoint,
   limitKey,
 } from "../../shared/settings.js";
 import { CI_SCRIPT_UNITS } from "../../checks/after/ci-yml.js";
@@ -629,8 +630,12 @@ function askBlocks(workflow: EscalateWorkflow): Record<string, Record<string, un
   for (const point of ASK_POINTS) {
     const [owner, name] = point.split(".") as [string, string];
     if (owner !== workflow) continue;
-    const d = CONFIG_DEFAULTS.asks[point];
-    out[name] = { ask: d.ask, [limitKey(point)]: d.max };
+    out[name] = isPlanAskPoint(point)
+      ? { ask: CONFIG_DEFAULTS.asks[point].ask }
+      : {
+          ask: CONFIG_DEFAULTS.asks[point].ask,
+          [limitKey(point)]: CONFIG_DEFAULTS.asks[point].max,
+        };
   }
   return out;
 }
@@ -699,7 +704,7 @@ export const SEEDED_BKIT_DEFAULTS: Readonly<Record<string, unknown>> = {
       ...escalateBlock("plan"),
     },
     build: {
-      comments: `plan: confirm a plan nobody reviewed. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. ${ESCALATE_COMMENT}`,
+      comments: `plan: ask: true = ask you once whether to review the plan, false = go ahead and record it unreviewed; it has no round limit. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. ${ESCALATE_COMMENT}`,
       ...askBlocks("build"),
       publish: { remote: true, local: true },
       ...escalateBlock("build"),

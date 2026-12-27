@@ -4986,13 +4986,26 @@ describe("Plan review workflow wiring", () => {
     expect(WORKFLOW_STEPS.build.some((s) => s.step === "build-plan-current")).toBe(true);
   });
 
-  it("bkit-ship Confirm Assumed Items covers unreviewed plans alongside other assumed items", () => {
-    const confirm = section(workflow("ship"), /Confirm Assumed Items/);
-    expect(confirm).toContain("decisions pending");
-    expect(confirm).toContain("decisions apply --by=owner");
-    expect(confirm).toMatch(/decisions pending[^\n]*--defer/);
-    expect(confirm).toMatch(/merges either way/i);
-    expect(confirm).toMatch(/unreviewed plans?|plan reviews?/i);
+  it("ship lists and defers assumed items before unchanged merge safeguards", () => {
+    const ship = workflow("ship");
+    const step = section(ship, /Assumed Items/);
+    expect(step, "bkit-ship.md has no assumed-items step").not.toBe("");
+    expect(step).toContain("decisions pending");
+    expect(step).toMatch(/decisions pending[^\n]*--defer/);
+    expect(step).toMatch(/unreviewed plans?|plan reviews?/i);
+    // Checked defer: a non-zero exit stops at the Failure Path.
+    expect(step).toMatch(/`decisions pending` exits non-zero[^\n]*\*\*Failure Path\*\*/);
+    // No owner apply and no merges-either-way wording.
+    expect(step).not.toContain("decisions apply --by=owner");
+    expect(step).not.toMatch(/merges either way/i);
+    expect(step).not.toMatch(/owner-pause|owner-answer/);
+    expect(ship).not.toContain("reason=assumed");
+    // The merge safeguards stay: CI check, base check and the merge question are still there.
+    expect(ship).toMatch(/Merge Question/);
+    expect(ship).toMatch(/Base Check/);
+    expect(ship).toContain("MERGE_ATTEMPT");
+    // The listing sits before the merge steps.
+    expect(ship.indexOf(step)).toBeLessThan(ship.search(/^## .*Merge Question/m));
   });
 });
 
@@ -5641,7 +5654,7 @@ describe("plan and design shared findings prompts and workflows", () => {
   });
 });
 
-it("build and ship show the owner's words beside each recorded answer", () => {
+it("build Decision Pause shows the owner's words beside each recorded answer", () => {
   const buildPause = stepBody(workflow("build"), /Decision Pause/);
   const buildApply = buildPause.indexOf("decisions apply --by=owner");
   expect(buildApply, "build Decision Pause missing decisions apply --by=owner").toBeGreaterThan(-1);
@@ -5657,57 +5670,6 @@ it("build and ship show the owner's words beside each recorded answer", () => {
     buildAfterApply,
     "build Decision Pause must show words beside the recorded option",
   ).toMatch(/beside/i);
-
-  const shipConfirm = stepBody(workflow("ship"), /Confirm Assumed Items/);
-  const shipApply = shipConfirm.indexOf("decisions apply --by=owner");
-  expect(
-    shipApply,
-    "ship Confirm Assumed Items missing decisions apply --by=owner",
-  ).toBeGreaterThan(-1);
-  const shipAfterApply = shipConfirm.slice(shipApply);
-  expect(
-    shipAfterApply,
-    "ship Confirm Assumed Items must read decisions answers after apply",
-  ).toMatch(/decisions answers/);
-  expect(
-    shipAfterApply,
-    "ship Confirm Assumed Items must show the owner's words beside what was saved",
-  ).toMatch(/owner['’]s words/i);
-  expect(
-    shipAfterApply,
-    "ship Confirm Assumed Items must show words beside the recorded outcome",
-  ).toMatch(/beside/i);
-});
-
-it("ship Confirm Assumed Items runs decisions answers against WORKTREE_PATH/FILE for each updated file", () => {
-  const shipConfirm = stepBody(workflow("ship"), /Confirm Assumed Items/);
-  const step3 = /\n3\. Record each reply[\s\S]*?\n4\. /.exec(shipConfirm)?.[0];
-  expect(step3, "ship Confirm Assumed Items missing step 3").toBeDefined();
-  expect(
-    step3,
-    'ship Confirm Assumed Items must pass --file="{WORKTREE_PATH}/{FILE}" to decisions answers',
-  ).toMatch(/decisions answers[^\n]*--file="\{WORKTREE_PATH\}\/\{FILE\}"/);
-  expect(
-    step3,
-    "ship Confirm Assumed Items must not pass bare {FILE} to decisions answers",
-  ).not.toMatch(/decisions answers[^\n]*(?:--file="\{FILE\}"|on `\{FILE\}`)/);
-
-  const elseIdx = step3!.indexOf("- **Else**");
-  expect(elseIdx, "ship Confirm Assumed Items step 3 missing Else branch").toBeGreaterThan(-1);
-  const answersIdx = step3!.indexOf("decisions answers");
-  expect(answersIdx, "ship Confirm Assumed Items step 3 missing decisions answers").toBeGreaterThan(
-    -1,
-  );
-  const scopedInBranches = answersIdx < elseIdx;
-  const afterElseToAnswers = step3!.slice(elseIdx).split("\n").slice(1).join("\n");
-  const scopedPerUpdatedFile =
-    /\beach\b[^\n]*(?:updated|confirmed|rejected|confirm|reject|applied|written)|(?:updated|confirmed|rejected|confirm|reject|applied|written)[^\n]*\beach\b/i.test(
-      afterElseToAnswers,
-    );
-  expect(
-    [scopedInBranches, scopedPerUpdatedFile].some(Boolean),
-    "ship Confirm Assumed Items must scope decisions answers to each confirmed or rejected decision file",
-  ).toBe(true);
 });
 
 it("build Decision Pause guards the Owner quote and decisions answers echo on an owner answer", () => {
@@ -5749,34 +5711,4 @@ it("manage prompts do not reference an undefined BKIT placeholder in Owner answe
       `${rel}: references undefined {BKIT} placeholder in Owner answers`,
     ).toBe(true);
   }
-});
-
-it("ship Confirm Assumed Items echoes updated files before ending turn on partial Else replies", () => {
-  const shipConfirm = stepBody(workflow("ship"), /Confirm Assumed Items/);
-  const step3 = /\n3\. Record each reply[\s\S]*?\n4\. /.exec(shipConfirm)?.[0];
-  expect(step3, "ship Confirm Assumed Items missing step 3").toBeDefined();
-
-  const answersIdx = step3!.indexOf("decisions answers");
-  expect(answersIdx, "ship Confirm Assumed Items step 3 missing decisions answers").toBeGreaterThan(
-    -1,
-  );
-  const firstEndTurnIdx = step3!.indexOf("end turn");
-  expect(firstEndTurnIdx, "ship Confirm Assumed Items step 3 missing end turn").toBeGreaterThan(-1);
-
-  const elseIdx = step3!.indexOf("- **Else**");
-  expect(elseIdx, "ship Confirm Assumed Items step 3 missing Else branch").toBeGreaterThan(-1);
-  const elseBlock = step3!.slice(elseIdx).split(/\n\s*\n/)[0]!;
-  const elseEndTurnIdx = elseBlock.indexOf("end turn");
-  const elseEchoesBeforeEndTurn = [
-    elseEndTurnIdx > -1,
-    /\b(?:echo(?:ed|ing)?|show(?:n|ing)?|decisions answers|read back|owner['’]s words)\b/i.test(
-      elseBlock.slice(0, Math.max(0, elseEndTurnIdx)),
-    ),
-  ].every(Boolean);
-
-  const answersBeforeEndTurn = answersIdx < firstEndTurnIdx;
-  expect(
-    [answersBeforeEndTurn, elseEchoesBeforeEndTurn].some(Boolean),
-    "ship Confirm Assumed Items must echo updated files via decisions answers before Else ends the turn on partial replies",
-  ).toBe(true);
 });

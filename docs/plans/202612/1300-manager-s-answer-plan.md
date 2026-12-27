@@ -15,7 +15,7 @@ Verdict: PASS
 
 ## Context
 
-In a managed run, the manager may answer some build decision pauses itself, but no `bkit` command can record that answer. `bkit decisions apply` takes only `--by=headless`, `--by=owner` and `--by=rerun`, so the #1288 and #1046 builds recorded the manager's plan-review answer as the workflow agent's own `headless` answer with a false `why: ask:false`, on a point (`build.plan`) only the owner may answer.
+In a managed run, the manager may answer some build decision pauses itself, but no `bkit` command can record that answer. `bkit decisions apply` takes only `--by=headless`, `--by=owner` and `--by=rerun`, so the #1288 and #1046 builds recorded the manager's plan-review answer as the workflow agent's own `headless` answer with a false `why: ask:false`, rather than as a `by: manager` answer on `build.plan`.
 
 This plan:
 
@@ -63,7 +63,7 @@ In a managed run, the manager answers a worker's decision pause with one command
 ### Success Criteria
 
 1. `bkit decisions apply --by=manager` records the manager's chosen option as a `decision-answer` row with `by: manager`, the deciding `step`, and `goal` when step 6 decided.
-2. `--by=manager` refuses an owner-only point or option, including `build.plan` and any unclassified point, writes nothing and names the point.
+2. `--by=manager` refuses an owner-only point or option, including any unclassified point, writes nothing and names the point; the manager answers `build.plan` (plan review) as a Group 2 point.
 3. Every `decision-answer` row's `by` is `owner`, `manager` or `worker`, and no `ask: true` point gets `why: ask:false`.
 4. Owner-only readers (ship's confirmation lines, `UNSETTLED`, `CHECK_HARM`) still ignore manager rows, while a manager `Try again` continues a loop.
 5. `bkit decisions answers` honours a `by: manager` row only inside an active managed run bound to the FID.
@@ -74,7 +74,7 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 
 - **WHEN** a bound managed-run build pauses **→ THEN** the pause's `show` lines name who may answer each option, the manager command and the owner command in the form for the host the run's `host` file names, or both owner forms, each labelled with its host, when the run has no `host` file.
 - **WHEN** the manager answers a manager-answerable option with `--by=manager` **→ THEN** a `decision-answer` row records `by: manager`, `why: managed-run`, the deciding `step` and the point, and the build routes on it as it would on the owner's answer.
-- **IF** the chosen option is owner-only (plan review, a hard blocker, a sensitive file, accepting a gap or a `HIGH` / `CRITICAL` / unfixable finding, or an unclassified pause) **→ THEN** the command exits 7, names the point and writes nothing.
+- **IF** the chosen option is owner-only (a hard blocker, a sensitive file, accepting a gap or a `HIGH` / `CRITICAL` / unfixable finding, or an unclassified pause) **→ THEN** the command exits 7, names the point and writes nothing. Plan review (`build.plan`) is answered by the manager as a Group 2 point.
 - **IF** no active managed run lists the decision file's FID **→ THEN** `--by=manager` is refused, and `decisions answers` prints any manager answer as `null` with a `flag`.
 - **WHEN** a worker takes recommendations with `--by=worker` **→ THEN** the row says `by: worker` and an honest `why`; **IF** the point has `ask: true` in an attended run **→ THEN** the command is refused.
 - **WHEN** `bkit upgrade` runs over status logs written before the rename **→ THEN** it rewrites each `by: headless` row to `by: worker` and each `by: rerun` row to `by: owner` with `why: rerun`, once, in the checkout it runs in only, and leaves every other worktree's status logs byte for byte unchanged, so a build still running the old engine keeps reading the values it matches; that worktree's own upgrade rewrites its logs after it merges the new engine (the owner's answer to Q128).
@@ -88,10 +88,10 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 1. The worker runs `bkit decisions counts` for `build-decision-1-2.md` → the `show` lines end with a `Who may answer` block: Q1 lists A, B and C for the manager; Q2 lists B (`Fix now`) for the manager and A (`Accept`) as owner only; then the manager command and the one owner command form for Claude Code (`"<BKIT>" decisions apply --by=owner …`), each with the decision file's absolute path.
 2. The manager runs `"<BKIT>" decisions apply --by=manager --file=<abs>/build-decision-1-2.md --answer=Q1=A --step=5 --reason="the gate failures fell after the last fix"` → exit 0; `status.jsonl` gains a `decision-answer` row with `by: manager`, `why: managed-run`, `step: 5`, `point: build.verify`.
 3. The worker runs `bkit decisions route` → it prints `granted: true`, so one more fix round runs.
-4. The manager runs `--by=manager --file=<abs>/build-decision-1-1.md --answer=Q1=A --step=3` → exit 7, `Q1 A (Accept) is owner only: ask:build.plan`; no row is written, and the manager asks the owner.
-5. The build closes → `## Decisions Taken Without You` lists `build.verify Q1 … (manager, managed-run, LOCAL). Decided by step 5.`
+4. The manager runs `--by=manager --file=<abs>/build-decision-1-1.md --answer=Q1=A --step=5 --reason="the plan is ready"` → exit 0; `status.jsonl` gains a `decision-answer` row with `by: manager`, `why: managed-run`, `step: 5`, `point: build.plan`, `assumed: true`, `Accept (assumed)`.
+5. The build closes → `## Decisions Taken Without You` lists `build.plan Q1 … (manager, managed-run, LOCAL). Decided by step 5.` and `build.verify Q1 … (manager, managed-run, LOCAL). Decided by step 5.`
 
-**Outcome:** The status log shows the manager decided the verify loop and the owner was asked about the plan review. No row claims `headless` or `ask:false` for either pause.
+**Outcome:** The status log shows the manager decided both the plan review and the verify loop as `by: manager` assumptions. No row claims `headless` or `ask:false` for either pause.
 
 ### Edge Cases
 
@@ -100,7 +100,8 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 | --- | --- |
 | `--by=manager` with no `<git-common>/bkit-outbox/manage/*/active` marker | Exit 2, `no active managed run lists {FID}`; nothing written. |
 | An active marker lists other FIDs only | Exit 2 with the same message; nothing written. |
-| `Question: PLAN_REVIEW`, `CHECK_HARM`, `UNSETTLED`, `UNPROVEN` or `CHANGED_TESTS` | Exit 7 naming `ask:build.plan`, `workflow:build.check-harm`, `workflow:build.unsettled` or `workflow:build.test-exception`; nothing written. |
+| `Question: PLAN_REVIEW` | Answered by the manager (`by: manager`, `point: build.plan`, `assumed: true` on `Accept`) as a Group 2 point. |
+| `Question: CHECK_HARM`, `UNSETTLED`, `UNPROVEN` or `CHANGED_TESTS` | Exit 7 naming `workflow:build.check-harm`, `workflow:build.unsettled` or `workflow:build.test-exception`; nothing written. |
 | A `Question:` header the engine does not classify | Exit 7 naming `unclassified`; nothing written. |
 | A challenge `Accept` on a `HIGH` or `CRITICAL` task, or a task whose `**Severity:**` cannot be read | Exit 7 naming `workflow:build.hard-blocker-accept`; `Fix now` on the same item is accepted. |
 | An item with `Recommended: none`, or a title ending `Sensitive files` | Every option is owner only; exit 7. |
@@ -159,7 +160,7 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 | a challenge finding with no readable severity is the owner's to accept | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 5 |
 | an item with no recommended option is the owner's for every option | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 5 |
 | a Sensitive files item is the owner's for every option | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 5 |
-| a plan review is the owner's and names ask:build.plan | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 5 |
+| a plan review's Accept is the manager's and names ask:build.plan | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 5 |
 | an unknown pause question is the owner's and reads unclassified | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 5 |
 | each owner-only pause question names its table point | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 5 |
 | the engine's who-may-answer points match the authority table groups | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 5 |
@@ -168,7 +169,7 @@ Source: the #1300 issue body, `### Narrative` and `### Success Criteria`, word f
 | apply --by=manager needs --step and --goal at step 6 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 6 |
 | apply --by=manager records Accept as Accept (assumed) | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 6 |
 | a manager Try again at a used-up verify loop grants one more fix round | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 6 |
-| apply --by=manager refuses a plan review and names ask:build.plan | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 7 |
+| apply --by=manager records a plan review's Accept and names ask:build.plan | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 7 |
 | apply --by=manager takes Fix now and refuses Accept on a HIGH challenge finding | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 7 |
 | apply --by=manager writes no row when one answer in the call is owner only | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 7 |
 | apply --by=manager refuses an owner-only pause and route still waits for the owner (one `it.each` over `UNSETTLED` and `CHECK_HARM`) | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 7 |
@@ -265,7 +266,7 @@ The plan touches no CI workflow, hook, guard, install permission, secret or rele
 ## Alternative Approaches & Recommendations
 
 1. **Smallest approach — the issue's `Smallest fix` (source: issue body § Smallest fix, plus the owner's naming decision).** Add `--by=manager` with `--answer`, `--step` and `--goal`; refuse Group 4 and unknown points; rename `headless` to `worker` and fold `rerun` into `owner` with `why: rerun`; update every exact-value reader and doc; fix `why: ask:false` on `ask: true` points. It leaves out the `answers` binding check (in the issue's "What should happen"), the printed who-may-answer lines (2026-12-24 comment), any handling of old rows, `by` on `record` rows and the summary line. It gives up correct routing for runs paused across the upgrade, and a manager that learns the rules from the printed lines. **The plan takes it**, plus the `answers` check (in the issue text), the printed who-may-answer lines (in the issue thread, settled as Assumption 7), the upgrade rewrite of old rows (the owner's answer to Q2) and `by` on `record` rows with the summary line (the owner's answer to Q6).
-2. **Trust a `--point` flag for `--by=manager`, as `--by=worker` does.** Rejected, Decision order step 1: an honest wrong flag would let the manager answer a plan review. The decision file's own header decides (decision `1300-manager-answers-checked-per-option`).
+2. **Trust a `--point` flag for `--by=manager`, as `--by=worker` does.** Rejected, Decision order step 1: an honest wrong flag would let the manager answer an owner-only pause (`UNSETTLED`, `CHECK_HARM`, `UNPROVEN` or `CHANGED_TESTS`). The decision file's own header decides (decision `1300-manager-answers-checked-per-option`).
 3. **Classify per point, not per chosen option.** Rejected, Decision order step 3: `.agents/rules.md` § Manager Rules **Owner-only questions** reserves accepting a verify gap or a `HIGH`, `CRITICAL` or unfixable finding to the owner, inside points the table gives the manager.
 4. **Keep `--by=rerun` as a CLI mode that writes `by: owner`.** Rejected, Decision order step 2: decision `489-no-code-without-a-production-caller`; `decisions route --rerun` is the only caller (decision `1300-rerun-answers-only-through-route`).
 5. **Write `--by=worker` rows at an `ask: true` point with a new `why`.** Rejected, Decision order step 3: **Decide or ask** says such a point is asked (decision `1300-worker-answers-follow-the-ask-setting`).
@@ -402,7 +403,7 @@ bkit has no database. The change is to the `decision-answer` row of each run's `
 - **MODIFY:** `decision-answer.by` (string): values `owner | manager | worker`, plus `ship` from `decisions pending --defer`, unchanged and not rewritten; `headless` and `rerun` are no longer written, and `bkit upgrade` rewrites them once to `worker` and `owner` + `why: rerun` (Task 1).
 - **MODIFY:** `decision-answer.why` (string): values `headless | ask:false | settled | rerun | managed-run`; readers recognise a re-run row by `why: rerun` whatever its `by`; a re-run row says `by: manager` when an active managed run lists the FID, else `by: owner`.
 - **MODIFY:** `decisions record` rows (`DecisionRecordRow`): add `by: worker`.
-- **ADD:** on `--by=manager` rows: `by: manager`, `why: managed-run`, `point` (`build.verify`, `build.holistic`, `build.tests` or `build.challenge`), `question`, `chose`, `reason`, `step`, `goal?`, `runtime`, `assumed` (true only for `Accept`).
+- **ADD:** on `--by=manager` rows: `by: manager`, `why: managed-run`, `point` (`build.plan`, `build.verify`, `build.holistic`, `build.tests` or `build.challenge`), `question`, `chose`, `reason`, `step`, `goal?`, `runtime`, `assumed` (true only for `Accept`).
 
 ## Reuse Inventory
 
@@ -470,7 +471,7 @@ None. bkit has no database. The upgrade rewrite of old status rows (Task 1) is r
 
 - **Existence Check:** exists; `isAutomaticStop` at line 285, `decisionFileHeader`, `decisionItems`, `isPlanReviewHeader`.
 - `isAutomaticStop` matches `by === "worker"`.
-- New export `whoMayAnswer(read, rel, item, option)` → `{ by: "manager" | "owner", point }`: loop question and `Fix now` / `Stop` / `Try again` / `Decide` on `VERIFY_GAPS` / `TESTS_LOOP` / `CHALLENGE` pauses → manager; `Accept` on a verify or holistic gap → owner; `Accept` on a challenge item → manager only for a `MEDIUM` / `LOW` task whose plan block reads `**Fixable:** true`; a hard blocker or a `Sensitive files` item → owner for every option; `OWNER_ONLY_QUESTIONS` → owner; anything else → owner, point `unclassified`. Owner-only options name their table row: `workflow:build.hard-blocker-accept` (gap or finding accepts, hard blockers), `workflow:build.sensitive-file`, or the `OWNER_ONLY_QUESTIONS` point.
+- New export `whoMayAnswer(read, rel, item, option)` → `{ by: "manager" | "owner", point }`: a `PLAN_REVIEW` pause (`Accept` and `Stop`), the loop question and `Fix now` / `Stop` / `Try again` / `Decide` on `VERIFY_GAPS` / `TESTS_LOOP` / `CHALLENGE` pauses → manager; `Accept` on a verify or holistic gap → owner; `Accept` on a challenge item → manager only for a `MEDIUM` / `LOW` task whose plan block reads `**Fixable:** true`; a hard blocker or a `Sensitive files` item → owner for every option; `OWNER_ONLY_QUESTIONS` → owner; anything else → owner, point `unclassified`. Owner-only options name their table row: `workflow:build.hard-blocker-accept` (gap or finding accepts, hard blockers), `workflow:build.sensitive-file`, or the `OWNER_ONLY_QUESTIONS` point.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/summary.ts`
 
@@ -519,7 +520,7 @@ None. bkit has no database. The upgrade rewrite of old status rows (Task 1) is r
 #### [MODIFY] `.bkit/core/engine/shared/settings.ts`
 
 - **Existence Check:** exists; `ASK_POINTS` at line 88.
-- New exports `MANAGER_ANSWER_POINTS` (`VERIFY_GAPS` from `verify` → `build.verify`, from `holistic` → `build.holistic`, `TESTS_LOOP` → `build.tests`, `CHALLENGE` → `build.challenge`) and `OWNER_ONLY_QUESTIONS` (`PLAN_REVIEW` → `ask:build.plan`, `CHECK_HARM` → `workflow:build.check-harm`, `UNSETTLED` → `workflow:build.unsettled`, `UNPROVEN` and `CHANGED_TESTS` → `workflow:build.test-exception`).
+- New exports `MANAGER_ANSWER_POINTS` (`PLAN_REVIEW` → `build.plan`, `VERIFY_GAPS` from `verify` → `build.verify`, from `holistic` → `build.holistic`, `TESTS_LOOP` → `build.tests`, `CHALLENGE` → `build.challenge`) and `OWNER_ONLY_QUESTIONS` (`CHECK_HARM` → `workflow:build.check-harm`, `UNSETTLED` → `workflow:build.unsettled`, `UNPROVEN` and `CHANGED_TESTS` → `workflow:build.test-exception`).
 
 ### Catalogs and rules
 
@@ -560,7 +561,7 @@ None.
 | `docs/deferrals.jsonl` | Four `1300-oos-*` rows written with this plan, one per `Out of Scope` row (Ledger rows line). |
 | `docs/architecture.md` | None: no new component or boundary. |
 | `docs/technology.md` | None. |
-| `docs/data-schema.md` | § Checkout records: `decision-answer` `by` values (`owner`, `manager`, `worker`, and `ship` unchanged) and `why` values (`rerun`, `managed-run` added); the `point: "build.plan"` row reads "owner or worker answers". |
+| `docs/data-schema.md` | § Checkout records: `decision-answer` `by` values (`owner`, `manager`, `worker`, and `ship` unchanged) and `why` values (`rerun`, `managed-run` added); the `point: "build.plan"` row reads "owner, worker or manager answers". |
 | `docs/design.md` | None: no UI. |
 | `docs/testing.md` | § Key test files: only the rows whose description this change makes wrong are updated, and no row copies a test name (the owner's test-trim answer). |
 | `docs/observability.md` | § Bookkeeping effects and receipts: `## Decisions Taken Without You` lines name who decided. |
@@ -735,7 +736,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
 <!-- bkit:task 5 start -->
 
 - [x] **TASK 5:** Decide in the engine who may answer each option of a build pause
-  - **UPDATE:** `.bkit/core/engine/shared/settings.ts`: new exports `MANAGER_ANSWER_POINTS` (`VERIFY_GAPS` from `verify` → `build.verify`, from `holistic` → `build.holistic`, `TESTS_LOOP` → `build.tests`, `CHALLENGE` → `build.challenge`) and `OWNER_ONLY_QUESTIONS` (`PLAN_REVIEW` → `ask:build.plan`, `CHECK_HARM` → `workflow:build.check-harm`, `UNSETTLED` → `workflow:build.unsettled`, `UNPROVEN` and `CHANGED_TESTS` → `workflow:build.test-exception`), beside `ASK_POINTS`
+  - **UPDATE:** `.bkit/core/engine/shared/settings.ts`: new exports `MANAGER_ANSWER_POINTS` (`PLAN_REVIEW` → `build.plan`, `VERIFY_GAPS` from `verify` → `build.verify`, from `holistic` → `build.holistic`, `TESTS_LOOP` → `build.tests`, `CHALLENGE` → `build.challenge`) and `OWNER_ONLY_QUESTIONS` (`CHECK_HARM` → `workflow:build.check-harm`, `UNSETTLED` → `workflow:build.unsettled`, `UNPROVEN` and `CHANGED_TESTS` → `workflow:build.test-exception`), beside `ASK_POINTS`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/open-decision.ts`: new export `whoMayAnswer(read, rel, item, option)` returning `{ by: "manager" | "owner", point }` per the rules in `Architecture & Component Changes`; a challenge `Accept` reads the task's `**Severity:**` and `**Fixable:**` from the `Plan:` file through `parsePlanBlocks`, and an unreadable task is owner only
   - **UPDATE:** `.bkit/core/engine/commands/workflow/plan-blocks.ts`: exports `SEVERITY`, moved from `summary.ts`, for `whoMayAnswer`
   - **DELETE:** `SEVERITY` in `.bkit/core/engine/commands/workflow/summary.ts`: the module-private declaration; `summary.ts` imports it from `plan-blocks.ts`, which avoids `open-decision.ts` and `summary.ts` importing each other
@@ -753,7 +754,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
     - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a challenge finding with no readable severity is the owner's to accept` fails on `whoMayAnswer` not existing
     - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `an item with no recommended option is the owner's for every option` fails on `whoMayAnswer` not existing
     - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a Sensitive files item is the owner's for every option` fails on `whoMayAnswer` not existing
-    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a plan review is the owner's and names ask:build.plan` fails on `whoMayAnswer` not existing
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a plan review's Accept is the manager's and names ask:build.plan` fails on `whoMayAnswer` not existing
     - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `an unknown pause question is the owner's and reads unclassified` fails on `whoMayAnswer` not existing
     - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `each owner-only pause question names its table point` fails on `whoMayAnswer` not existing, so `CHECK_HARM`, `UNSETTLED`, `UNPROVEN` and `CHANGED_TESTS` name no point
     - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `the engine's who-may-answer points match the authority table groups` fails on `MANAGER_ANSWER_POINTS` not being exported from `shared/settings.ts`
@@ -794,7 +795,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
   - **DEPENDS ON:** 5, 6
   - **DONE WHEN:** the four tests below pass; `pnpm cli:sync` and `pnpm build` leave `bkit check` passing; `decisions apply --help` lists exit code `7`. An unclassified pause is proven owner only by Task 5's `an unknown pause question is the owner's and reads unclassified`, which this task's refusal reads (the owner's test-trim answer).
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a plan review and names ask:build.plan` fails on exit 2 with no "ask:build.plan" in the message
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager records a plan review's Accept and names ask:build.plan` fails on exit 7 instead of recording the manager's plan-review `Accept (assumed)` with `point: build.plan`
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager takes Fix now and refuses Accept on a HIGH challenge finding` fails on no manager row for `Fix now`
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager writes no row when one answer in the call is owner only` fails on exit 2 with no "workflow:build.hard-blocker-accept" in the message
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses an owner-only pause and route still waits for the owner` (one `it.each` over `UNSETTLED` and `CHECK_HARM`, its title without `%s`, so both rows report this name) fails on exit 2 with no "workflow:build.unsettled" or "workflow:build.check-harm" in the message; each row then seeds a `by: manager` answer (`Try again` for `UNSETTLED`, `Run check` for `CHECK_HARM`) and asserts `decisions route` does not continue the pause
@@ -853,7 +854,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
   - **READ:** `.bkit/core/engine/commands/workflow/open-decision.ts`: Task 5's `whoMayAnswer` per-option answer
   - **READ:** `.bkit/core/.bkit/providers.md`: § Guardrails, the `Owner answers` row, for the two standard owner forms
   - **DEPENDS ON:** 4, 5, 6
-  - **DONE WHEN:** the five tests below pass, and `counts show is unchanged outside a managed run` in `.bkit/core/engine/commands/workflow/decisions.test.ts` passes; `pnpm build` leaves `dist/` matching the source. A plan review takes the same early-return path as the unclassified pause below, and Task 5's `a plan review is the owner's and names ask:build.plan` proves its point (the owner's test-trim answer).
+  - **DONE WHEN:** the five tests below pass, and `counts show is unchanged outside a managed run` in `.bkit/core/engine/commands/workflow/decisions.test.ts` passes; `pnpm build` leaves `dist/` matching the source. A plan review is classified through `MANAGER_ANSWER_POINTS` (with `ask:build.plan` and `by: manager`), and Task 5's `a plan review's Accept is the manager's and names ask:build.plan` proves its point (the owner's test-trim answer).
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows who may answer each option in a bound managed run` fails on `show` holding no "Who may answer" block
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `counts shows an unclassified pause as owner only` fails on `show` holding no "owner only (unclassified)" line
@@ -873,7 +874,7 @@ Build order: the upgrade migration first, so this checkout's old rows already ho
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Guardrails `Owner answers` row (line 323): `--by=manager` and `--by=worker` get no ask and no refusal on any host
   - **UPDATE:** `.bkit/core/.agents/rules.md`: **Decide or ask** names `bkit decisions apply --by=worker` and records the manager's answer with `bkit decisions apply --by=manager`, word-neutral
   - **UPDATE:** `.bkit/instructions.md`: synced by `pnpm instructions:sync` after the dry run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`
-  - **UPDATE:** `docs/data-schema.md`: § Checkout records `decision-answer` rows (`by`, `why` values; `build.plan` row "owner or worker answers")
+  - **UPDATE:** `docs/data-schema.md`: § Checkout records `decision-answer` rows (`by`, `why` values; `build.plan` row "owner, worker or manager answers")
   - **UPDATE:** `docs/testing.md`: § Key test files: only the rows whose description this change makes wrong (for example `owner-wait-rows.test.ts`, line 806, which names `--by=headless`); add no row that copies a test name (the owner's test-trim answer)
   - **UPDATE:** `docs/observability.md`: § Bookkeeping effects and receipts: `## Decisions Taken Without You` lines name who decided
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerated by `pnpm cli:sync`

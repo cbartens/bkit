@@ -1,0 +1,68 @@
+--- manager-prompt-source-index.md	2026-12-25 19:01:40
++++ manager-prompt-next-index.md	2026-12-25 22:02:43
+@@ -1,42 +1,38 @@
+-## Full manager prompt · 24 December 2026 · one paste per host
++## Full manager prompt · 25 December 2026 · one paste per host
+ 
+ Open your host, follow its start steps and paste its one block. Each block is complete, so there is no separate host block any more.
+ 
+ <!-- prettier-ignore -->
+ | Host | Prompt | State |
+ | --- | --- | --- |
+-| Claude | [Claude prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8025518744) | This exact text has not run yet |
+-| Codex | [Codex prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8025518251) | This exact text has not run yet |
+-| Antigravity | [Antigravity prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8025519608) | This exact text has not run yet. Type `/swarm` by hand first |
+-| OpenCode | [OpenCode prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8025518927) | No full managed run tested on this host |
+-| Cursor (Grok Build) | [Cursor prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8025520503) | No managed run proven on this host |
++| Claude | [Claude prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8065447191) | This exact text has not run yet. Phone access flag not yet run from a phone |
++| Codex | [Codex prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8065448044) | This exact text has not run yet. Phone access step not yet run from a phone |
++| Antigravity | [Antigravity prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8065448747) | This exact text has not run yet. Type `/swarm` by hand first. Phone access flag not yet run from a phone |
++| OpenCode | [OpenCode prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8065449398) | No full managed run tested on this host. Phone access step not yet run from a phone |
++| Cursor (Grok Build) | [Cursor prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8065450116) | No managed run proven on this host. Phone access step not yet run from a phone |
+ 
+-**Needs § Manager Rules:** The prompt points to `.agents/rules.md` § Manager Rules instead of repeating it. That section is on local `dev` from `abf000cb2` and in no release yet. In a repo without it the manager stops at once, so use the [previous prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8016474784) there.
++**Needs § Manager Rules:** The prompt points to `.agents/rules.md` § Manager Rules instead of repeating it. That section is on local `dev` from `abf000cb2` and in no release yet. In a repo without it the manager stops at once, so use the [older prompt](https://github.com/cbartens/bkit/issues/260#issuecomment-8016474784) there.
+ 
+ ### What changed since the previous prompt
+ 
+-- **One block per host:** Host facts sit in § Host tools of each prompt. The shared text is identical in all five.
+-- **Owner alerts:** When the whole run is stuck on you, the manager alerts at once and then every hour ([request](https://github.com/cbartens/bkit/issues/260#issuecomment-8016657771)). The 15-minute timer still checks workers.
+-- **Existing plans:** The opening round checks each plan against `Decision order`, your decisions, the project goals and the threat model. A mismatch holds that build until it is settled ([request](https://github.com/cbartens/bkit/issues/260#issuecomment-8022792367)).
+-- **Issue comments:** The opening round reads every comment on each issue it checks, and the newest text wins.
+-- **Manager rules:** What only you can decide, and what counts as your answer, now come from § Manager Rules. After a compaction or restart the manager re-reads `.agents/rules.md` before anything else ([request](https://github.com/cbartens/bkit/issues/260#issuecomment-8022971386)).
+-- **Antigravity:** `/swarm` is the first start step, and the manager stops if it did not register. The watchdog message reminds the manager to re-read the rules.
+-- **Your answers:** Your host now asks you to approve each recorded answer in the manager chat on Claude, Codex, Antigravity, OpenCode and Grok Build, following [#1234 — Let the owner answer from any chat through the host's Allow prompt](https://github.com/cbartens/bkit/issues/1234). Cursor desktop still needs a terminal.
+-- **Codex:** The approvals reviewer must be `user` in the manager chat, because bkit refuses your answers under any other. The grant that used to be a second paste is now inside the prompt.
++- **Plan review:** The build holds for the owner only when the run's saved plan `ask` is true; otherwise the plan is recorded as unreviewed and the build continues. Under `Publish: remote`, landing goes through `/bkit-ship`, which reports every open assumed acceptance and never asks. Under `Publish: local`, the manager reports them and never asks ([#1335 — Plan review ignores its ask setting in managed runs and at ship](https://github.com/cbartens/bkit/issues/1335)).
++- **Phone access:** Claude and Antigravity start with `--remote-control`; Cursor and OpenCode have a new start step. Codex: phone access only through the desktop app ([request](https://github.com/cbartens/bkit/issues/260#issuecomment-8033043630)).
++- **After compaction:** The manager re-reads this prompt from `{RUN_DIR}/prompt.md` ([request](https://github.com/cbartens/bkit/issues/260#issuecomment-8048771627)).
++- **Claude CLI quota:** The manager reads its own usage ([request](https://github.com/cbartens/bkit/issues/260#issuecomment-8050015882)).
+ 
+ ### What was removed
+ 
+-- Wording that `.agents/rules.md` already states: untrusted content, external skills, how to hand you a command, and what counts as approval.
+-- The owner-answer command text workaround, from every prompt except Claude's.
+-- The releases row for [#1304 — Keep manager rules through compaction and trim its prompt](https://github.com/cbartens/bkit/issues/1304), which is done.
++- The two § Decisions and worker pauses, step 4 lines for a `build.plan` point with `ask: false` and for a `/bkit-ship` worker asking to confirm assumed items.
++- The `v6.4` releases row for [#1335 — Plan review ignores its ask setting in managed runs and at ship](https://github.com/cbartens/bkit/issues/1335).
+ 
+-Each prompt is about as long as before (8,400 to 8,750 words), because the additions took up what the cuts saved.
++Each prompt is 8,709 to 9,125 words long.
+ 
+ ### Not tested yet
+ 
+ - Every action marked `(probe)`, including how the manager recognises that `/swarm` is active.
+ - The Antigravity watchdog reminder, and the owner prompt in the Antigravity desktop app.
+ - Whether a pasted Codex prompt becomes an attachment. Its start steps cover that case.
++- Phone access has not been run from a phone on any host.
+ 
+ ### What to change in this prompt as releases ship
+ 
+@@ -47,7 +43,6 @@
+ | `v6.4` | Cursor prompt, § Host tools (`Owner answers`) | Let the desktop app use the owner's prompt, if its live check passes. | [#1289 — Cursor ignores all bkit hooks: hooks.json uses unknown sessionStop](https://github.com/cbartens/bkit/issues/1289) |
+ | `v6.4` | § Workarounds (early effort raise), § Unsticking a worker | Remove the early raise, and align manager raises with the engine's automatic ones. | [#1192 — Fix loops raise model or effort when a round does not help](https://github.com/cbartens/bkit/issues/1192) |
+ | `v6.4` | § Opening round, § Decisions and worker pauses | Drop failure recovery for unanswered questions once unattended runs wait cleanly. | [#1211 — Unattended runs wait on open questions instead of failing](https://github.com/cbartens/bkit/issues/1211) |
+-| `v6.4` | § Decisions and worker pauses (step 4) | Remove the `build.plan` and ship assumed-items lines. | [#1335 — Plan review ignores its ask setting in managed runs and at ship](https://github.com/cbartens/bkit/issues/1335) |
+ | `v6.4` | § Findings, convergence and unsticking | Simplify fix-loop routing once one engine command decides each round. | [#1000 — Build: one engine command decides each fix-loop round](https://github.com/cbartens/bkit/issues/1000), [#1013 — Tests in workflows: engine reads the verdict and routes the round](https://github.com/cbartens/bkit/issues/1013) |
+ | `v6.4` | § Workarounds | Remove each of these whose engine fix lands: migration-branch lock wrapper, workspace prebuild, `decisions check` exit 6, all-ignored lint gate, takeover missing verifier reason. | Engine fixes filed from this thread |
+ | `v6.5` | § Review and land (steps 6-10), § Push | Land code through `/bkit-ship` in local or remote mode, and remove the hand-run squash steps. | [#924 — Feature: Let every workflow land on local dev without pushing](https://github.com/cbartens/bkit/issues/924), [#938 — Ship and debug in local mode](https://github.com/cbartens/bkit/issues/938), [#939 — Batch push support](https://github.com/cbartens/bkit/issues/939) |

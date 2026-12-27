@@ -322,8 +322,8 @@ describe("readBkitConfig", () => {
     expect(Object.keys(asks)).toEqual([...ASK_POINTS]);
     expect(CONFIG_DEFAULTS.asks["design.grill"]).toEqual({ ask: true, max: 6 });
     expect(asks["design.grill"]).toEqual({ ask: true, max: 6 });
-    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true, max: 1 });
-    expect(asks["build.plan"]).toEqual({ ask: true, max: 1 });
+    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true });
+    expect(asks["build.plan"]).toEqual({ ask: true });
     for (const p of ASK_POINTS.slice(2)) {
       expect(CONFIG_DEFAULTS.asks[p]).toEqual({ ask: false, max: 2 });
       expect(asks[p]).toEqual({ ask: false, max: 2 });
@@ -339,12 +339,34 @@ describe("readBkitConfig", () => {
   it("includes build.plan in ASK_POINTS with ask true by default", () => {
     const askPoints: readonly string[] = ASK_POINTS;
     expect(askPoints).toContain("build.plan");
-    const defaultAsks: Readonly<Partial<Record<string, { ask: boolean; max: number }>>> =
+    const defaultAsks: Readonly<Partial<Record<string, { ask: boolean; max?: number }>>> =
       CONFIG_DEFAULTS.asks;
-    const readAsks: Readonly<Partial<Record<string, { ask: boolean; max: number }>>> =
+    const readAsks: Readonly<Partial<Record<string, { ask: boolean; max?: number }>>> =
       readBkitConfig(root()).asks;
-    expect(defaultAsks["build.plan"]).toEqual({ ask: true, max: 1 });
-    expect(readAsks["build.plan"]).toEqual({ ask: true, max: 1 });
+    expect(defaultAsks["build.plan"]).toEqual({ ask: true });
+    expect(readAsks["build.plan"]).toEqual({ ask: true });
+  });
+
+  it("plan settings contain ask only and ignore retired maxAttempts", () => {
+    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true });
+    expect(readBkitConfig(root()).asks["build.plan"]).toEqual({ ask: true });
+    const retired = (plan: unknown) =>
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { build: { plan } } } }))).asks[
+        "build.plan"
+      ];
+    expect(retired({ ask: false, maxAttempts: 5 })).toEqual({ ask: false });
+    expect(retired({ maxAttempts: 4 })).toEqual({ ask: true });
+    expect(retired({ maxAttempts: "many" })).toEqual({ ask: true });
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: 3 } } })).toEqual([]);
+  });
+
+  it("plan validation ignores a malformed retired limit while rejecting malformed ask", () => {
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: "x" } } })).toEqual([]);
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: 0 } } })).toEqual([]);
+    expect(invalidAskSettings({ build: { plan: { ask: "yes", maxAttempts: "x" } } })).toEqual([
+      "build.plan.ask",
+    ]);
+    expect(invalidAskSettings({ build: { plan: 3 } })).toEqual(["build.plan"]);
   });
 
   it("preserves explicit ask true on a non-grill point over the false default", () => {
@@ -353,7 +375,7 @@ describe("readBkitConfig", () => {
     ).asks;
     expect(asks).toEqual({
       ...Object.fromEntries(ASK_POINTS.map((p) => [p, { ask: false, max: 2 }])),
-      "build.plan": { ask: true, max: 1 },
+      "build.plan": { ask: true },
       "build.verify": { ask: true, max: 2 },
       "design.grill": { ask: true, max: 6 },
     });

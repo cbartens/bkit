@@ -6,7 +6,7 @@ import { BKIT_DEBUG_GATES } from "../../install/manifest.js";
 import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledgers/journal.js";
 import { resolveGitSha } from "../../ledgers/telemetry.js";
 import { getPromptsRoot } from "../../shared/package-roots.js";
-import { readBkitConfig } from "../../shared/settings.js";
+import { isPlanAskPoint, readBkitConfig, } from "../../shared/settings.js";
 import { activeCheckRows, checkoutRoot, deriveFindingStatuses, evaluateStaleRejectedChecks, reviewVerdict, snapshotFindings, } from "./review-findings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, tsCompare, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
@@ -147,7 +147,6 @@ export function activeRunStart(file, workflow) {
         .sort((a, b) => tsCompare(a.at, b.at))
         .at(-1);
 }
-/** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
 export function frozenAskSetting(file, workflow, point) {
     const limits = activeRunStart(file, workflow)?.limits;
     const frozen = limits !== null && typeof limits === "object"
@@ -156,6 +155,8 @@ export function frozenAskSetting(file, workflow, point) {
     if (frozen === null || typeof frozen !== "object")
         return undefined;
     const { ask, max } = frozen;
+    if (isPlanAskPoint(point))
+        return typeof ask === "boolean" ? { ask } : undefined;
     return typeof ask === "boolean" && Number.isInteger(max) && max >= 0
         ? { ask, max: max }
         : undefined;

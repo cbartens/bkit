@@ -1520,7 +1520,7 @@ describe("whoMayAnswer", () => {
     }
   });
 
-  it("a plan review is the owner's and names ask:build.plan", () => {
+  it("a plan review's Accept is the manager's and names ask:build.plan", () => {
     const d = whoPause({
       question: "PLAN_REVIEW",
       from: "plan",
@@ -1530,7 +1530,7 @@ describe("whoMayAnswer", () => {
     });
     for (const option of ["Accept", "Stop"]) {
       expect(whoMayAnswer(d.read, d.rel, d.item(1), option)).toEqual({
-        by: "owner",
+        by: "manager",
         point: "ask:build.plan",
       });
     }

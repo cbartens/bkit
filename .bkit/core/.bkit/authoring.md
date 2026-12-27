@@ -641,12 +641,11 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
 - **Gate items:** End each step with `### 🔒 Gate {n} — {step name}` and `- [ ]` items that each remind, in general words, of one thing the step did, never restating a detail.
   - Why: The details are still in the orchestrator's context, and `bkit steps finish` and `bkit steps gate` already checked the mechanical ones. A restated detail makes the orchestrator check it a second time and goes stale when the step changes (`.bkit/workflows.md` § Gates).
   - A step with no number, such as **Loop Question**, ends with `### 🔒 Gate — {step name}`.
-  - Example (`bkit-ship.md` § Gate — Confirm Assumed Items): each item names what the step did, with the command that did it. Which items count as assumed, and how to ask, stay in the step.
+  - Example (`bkit-ship.md` § Gate — List and Defer Assumed Items): each item names what the step did, with the command that did it. Which items count as assumed, and how to report and defer them, stay in the step.
     ```markdown
     - [ ] Assumed items listed (`decisions pending`)
-    - [ ] Asked in the session, never headless
-    - [ ] Confirmations and rejections written (`decisions apply --by=owner`)
-    - [ ] Each unconfirmed item deferred (`decisions pending --defer`)
+    - [ ] Every item reported, nobody asked
+    - [ ] Each item deferred (`decisions pending --defer`)
     ```
 
 - **Human questions:** Only the orchestrator asks the owner, in the session, never through a subagent, using the host's question tool when available and permitted in the current session, with plain text in chat as the fallback.

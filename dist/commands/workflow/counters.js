@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { activeDoneSteps, activeDoneStepsSinceClean, activeRunStatusRows, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, managerUnstickEpisodes, runNumber, statusTimestamp, } from "../../ledgers/status.js";
-import { ASK_POINTS, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
+import { ASK_POINTS, isPlanAskPoint, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
 import { LOOPS } from "./loop-defs.js";
 import { checkoutOf, decisionHeader, parseDecisionItems, runPlanPath, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
@@ -41,9 +41,14 @@ export function nextDecisionNumber(statusPath, tree, count) {
     const superseded = supersededDecisionNumber(path.dirname(statusPath), tree, "build", runNumber(runs, "build"));
     return Math.max(count, used, superseded) + 1;
 }
-/** `bkit.workflows.<point>` for the checkout `cwd` sits in. */
 export function askSetting(cwd, point) {
     return readBkitConfig(checkoutRoot(cwd)).asks[point];
+}
+/** A point that counts a loop; the ask-only plan point has no numeric limit, so it is a usage error. */
+function loopPoint(point) {
+    if (isPlanAskPoint(point))
+        throw new CommandError(EXIT.USAGE, `${point} only asks and has no numeric limit; read it with counters max`);
+    return point;
 }
 /** Exit code: `--position=current` found no row — the step's own row is missing. */
 export const EXIT_NO_OWN_ROW = 4;
@@ -61,8 +66,8 @@ function grantPoint(name) {
     if (isEscalatePoint(name))
         return name;
     if (ASK_POINTS.includes(name))
-        return name;
-    throw new CommandError(EXIT.USAGE, `unknown point ${name}; known: ${[...ASK_POINTS, ...ESCALATE_POINTS].join(", ")}`);
+        return loopPoint(name);
+    throw new CommandError(EXIT.USAGE, `unknown point ${name}; known: ${[...ASK_POINTS.filter((p) => !isPlanAskPoint(p)), ...ESCALATE_POINTS].join(", ")}`);
 }
 const nonNegativeInt = (v, flag) => {
     const s = String(v ?? "");
@@ -432,6 +437,8 @@ export function continuedByOwner(file, workflow, point, pauseFile) {
 }
 /** A loop's frozen allowance, including the owner's saved grants; absent for legacy runs. */
 export function savedPointLimit(file, workflow, point, group, allRuns = false) {
+    if (isPlanAskPoint(point))
+        return undefined;
     const setting = frozenAskSetting(file, workflow, point);
     return setting === undefined
         ? undefined
@@ -679,7 +686,7 @@ function pointLimit(ctx) {
     const inRun = ctx.flags.file !== undefined && ctx.flags.workflow !== undefined;
     return limitOf({
         cwd: ctx.cwd,
-        point: askPoint(String(ctx.flags.point)),
+        point: loopPoint(askPoint(String(ctx.flags.point))),
         run: inRun ? { file: statusFile(ctx), workflow: String(ctx.flags.workflow) } : undefined,
         group: inRun ? positiveInt(ctx.flags.group, "group") : undefined,
         allRuns: ctx.flags.allRuns === true,
@@ -698,6 +705,18 @@ export function limitOf(o) {
             limitsFrom: frozen ? "run" : "package.json",
             ...(run ? { grants, allowance: setting.max } : {}),
         },
+    };
+}
+/** The ask-only plan point's ask and where it came from: the run's frozen setting, else package.json. */
+function planAskOf(ctx) {
+    const inRun = ctx.flags.file !== undefined && ctx.flags.workflow !== undefined;
+    const frozen = inRun
+        ? frozenAskSetting(statusFile(ctx), String(ctx.flags.workflow), "build.plan")
+        : undefined;
+    const setting = frozen ?? askSetting(ctx.cwd, "build.plan");
+    return {
+        ask: setting.ask && !headlessRun(ctx.cwd),
+        limitsFrom: frozen ? "run" : "package.json",
     };
 }
 /**
@@ -873,7 +892,7 @@ export const countersCommand = {
                 {
                     name: "point",
                     type: "string",
-                    help: `ask point whose limit is the max: ${ASK_POINTS.join(" | ")}; with --file and --workflow, as the active run's workflow-started row froze it, else live from package.json`,
+                    help: `ask point whose limit is the max: ${ASK_POINTS.filter((p) => !isPlanAskPoint(p)).join(" | ")}; with --file and --workflow, as the active run's workflow-started row froze it, else live from package.json`,
                 },
                 { name: "continue", type: "string", help: "step to go to when value <= max" },
                 { name: "exceeded", type: "string", help: "step to go to when value > max" },
@@ -923,7 +942,7 @@ export const countersCommand = {
                     name: "point",
                     type: "string",
                     required: true,
-                    help: `the loop's ask point or escalate point: ${[...ASK_POINTS, ...ESCALATE_POINTS].join(" | ")}`,
+                    help: `the loop's ask point or escalate point: ${[...ASK_POINTS.filter((p) => !isPlanAskPoint(p)), ...ESCALATE_POINTS].join(" | ")}`,
                 },
             ],
             output: {
@@ -1071,17 +1090,21 @@ export const countersCommand = {
                 GROUP_FLAG,
             ],
             output: {
-                value: "the point's limit (with --point)",
+                value: "the point's limit (with --point; absent for build.plan, which only asks)",
                 ask: "the point's ask setting, false when headless (with --point)",
                 limitsFrom: "run (the active run's workflow-started row froze the limit) | package.json (with --point)",
                 grants: "with --point, --file and --workflow: allowance-granted rows for the point; value = allowance x (1 + grants)",
                 allowance: "with --point, --file and --workflow: one full allowance, the point's maxAttempts",
-                points: "every point's {ask, max} as set (without --point)",
+                points: "every point's {ask, max} as set; build.plan has {ask} only (without --point)",
             },
             run: (ctx) => {
                 const name = str(ctx.flags.point);
                 if (name === undefined) {
                     ctx.emit({ points: readBkitConfig(checkoutRoot(ctx.cwd)).asks });
+                    return EXIT.OK;
+                }
+                if (isPlanAskPoint(askPoint(name))) {
+                    ctx.emit({ ...planAskOf(ctx) });
                     return EXIT.OK;
                 }
                 const limit = pointLimit(ctx);

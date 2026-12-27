@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parsePlanBlocks } from "../../commands/workflow/plan-blocks.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
-import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, ESCALATE_WORKFLOWS, SEEDED_ESCALATE_DEFAULTS, invalidAskSettings, invalidAutoCompactWindow, invalidBuildPublish, invalidEscalateSettings, invalidTaskCaps, limitKey, readBkitConfig, } from "../../shared/settings.js";
+import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, ESCALATE_WORKFLOWS, SEEDED_ESCALATE_DEFAULTS, invalidAskSettings, invalidAutoCompactWindow, invalidBuildPublish, invalidEscalateSettings, invalidTaskCaps, isPlanAskPoint, limitKey, readBkitConfig, } from "../../shared/settings.js";
 import { isCloudOrCi } from "./env.js";
 // ---------------------------------------------------------------------------
 // Blocker detectors
@@ -220,7 +220,10 @@ export function detectInvalidAskSettings(cwd) {
     const defaults = bad.map((k) => {
         const point = ASK_POINTS.find((p) => k === p || k.startsWith(`${p}.`));
         const d = CONFIG_DEFAULTS.asks[point];
-        return `\`bkit.workflows.${point}\` (default \`{ "ask": ${d.ask}, "${limitKey(point)}": ${d.max} }\`)`;
+        const fields = isPlanAskPoint(point)
+            ? `"ask": ${d.ask}`
+            : `"ask": ${d.ask}, "${limitKey(point)}": ${CONFIG_DEFAULTS.asks[point].max}`;
+        return `\`bkit.workflows.${point}\` (default \`{ ${fields} }\`)`;
     });
     return {
         id: "bkit-ask-settings-invalid",

@@ -17,7 +17,7 @@ import { parseJson, readJsonFile } from "../../shared/json.js";
 import { compareSemver } from "../../shared/bkit-latest.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { detectDepUpdater } from "../../shared/dep-updater.js";
-import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, SEEDED_ESCALATE_DEFAULTS, ciWorkflowPath, limitKey, } from "../../shared/settings.js";
+import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, SEEDED_ESCALATE_DEFAULTS, ciWorkflowPath, isPlanAskPoint, limitKey, } from "../../shared/settings.js";
 import { CI_SCRIPT_UNITS } from "../../checks/after/ci-yml.js";
 import { getCoreRoot, getSharedRoot, getBkitDocsRoot, getTemplatesRoot, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
 import { getInstallManifest, BKIT_GATE_SCRIPTS, BKIT_OPTIONAL_GATES, BKIT_PUSH_GATES, BKIT_GATE_CHANGED_SCRIPT, BKIT_LINT_FILE_SCRIPT, BKIT_TEST_FILE_SCRIPT, } from "../manifest.js";
@@ -510,8 +510,12 @@ function askBlocks(workflow) {
         const [owner, name] = point.split(".");
         if (owner !== workflow)
             continue;
-        const d = CONFIG_DEFAULTS.asks[point];
-        out[name] = { ask: d.ask, [limitKey(point)]: d.max };
+        out[name] = isPlanAskPoint(point)
+            ? { ask: CONFIG_DEFAULTS.asks[point].ask }
+            : {
+                ask: CONFIG_DEFAULTS.asks[point].ask,
+                [limitKey(point)]: CONFIG_DEFAULTS.asks[point].max,
+            };
     }
     return out;
 }
@@ -575,7 +579,7 @@ export const SEEDED_BKIT_DEFAULTS = {
             ...escalateBlock("plan"),
         },
         build: {
-            comments: `plan: confirm a plan nobody reviewed. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. ${ESCALATE_COMMENT}`,
+            comments: `plan: ask: true = ask you once whether to review the plan, false = go ahead and record it unreviewed; it has no round limit. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. ${ESCALATE_COMMENT}`,
             ...askBlocks("build"),
             publish: { remote: true, local: true },
             ...escalateBlock("build"),

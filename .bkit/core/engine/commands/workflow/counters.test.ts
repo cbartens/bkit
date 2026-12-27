@@ -718,7 +718,6 @@ describe("bkit counters route --point", () => {
 
   const DEFAULT_MAX: Record<string, number> = {
     "design.grill": 6,
-    "build.plan": 1,
     "build.verify": 2,
     "build.holistic": 2,
     "build.challenge": 2,
@@ -731,8 +730,12 @@ describe("bkit counters route --point", () => {
 
   it("route and max return ask false by default for non-grill points and true for design.grill", async () => {
     const cwd = pkgDir({});
-    expect(Object.keys(DEFAULT_MAX)).toEqual([...ASK_POINTS]);
-    for (const point of ASK_POINTS) {
+    expect(Object.keys(DEFAULT_MAX)).toEqual(ASK_POINTS.filter((p) => p !== "build.plan"));
+    expect((await run(["counters", "max", "--point=build.plan"], cwd)).json).toEqual({
+      ask: true,
+      limitsFrom: "package.json",
+    });
+    for (const point of Object.keys(DEFAULT_MAX)) {
       const max = DEFAULT_MAX[point]!;
       const ask = DEFAULT_ASK.has(point);
       expect((await route(String(max), point, cwd)).json).toEqual({

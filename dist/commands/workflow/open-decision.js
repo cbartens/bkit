@@ -1057,10 +1057,11 @@ export const BARE_COUNT_QUESTIONS = [
 ];
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
 /**
- * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: the
- * loop question and every fix, stop or retry on a verify, holistic, tests or challenge pause go to
- * the manager; accepting a gap, a hard blocker, a `Sensitive files` item, an owner-only pause
- * question, an unknown question and a challenge finding the manager may not accept go to the owner.
+ * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: a plan
+ * review, the loop question and every fix, stop or retry on a verify, holistic, tests or challenge
+ * pause go to the manager; accepting a gap, a hard blocker, a `Sensitive files` item, an
+ * owner-only pause question, an unknown question and a challenge finding the manager may not
+ * accept go to the owner.
  */
 export function whoMayAnswer(read, rel, item, option) {
     const folded = foldDecision(read, rel);
@@ -1082,6 +1083,8 @@ export function whoMayAnswer(read, rel, item, option) {
     if (loopItemOf(folded.items, folded.hasLoop)?.n === item.n)
         return manager;
     if (bareName(option.trim()) !== "Accept")
+        return manager;
+    if (question === "PLAN_REVIEW")
         return manager;
     if (question !== "CHALLENGE")
         return owner;

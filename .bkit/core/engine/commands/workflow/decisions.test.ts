@@ -7960,7 +7960,7 @@ describe("bkit decisions apply --by=manager", () => {
     expect(String(rows[0]!.answer)).toMatch(/^Accept \(assumed\)/);
   });
 
-  it("apply --by=manager refuses a plan review and names ask:build.plan", async () => {
+  it("apply --by=manager records a plan review's Accept and names ask:build.plan", async () => {
     const { root, logs } = checkout();
     bind(root);
     const file = pauseFile(
@@ -7976,10 +7976,17 @@ describe("bkit decisions apply --by=manager", () => {
       ],
     );
     const r = await manager(root, file, "--answer=Q1=A", "--step=5", "--reason=ready");
-    expect(r.code).toBe(7);
-    expect(said(r)).toContain("ask:build.plan");
-    expect(said(r)).toContain("Q1");
-    expect(answerRows(file)).toEqual([]);
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(file);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      why: "managed-run",
+      point: "build.plan",
+      assumed: true,
+    });
+    expect(String(rows[0]!.answer)).toMatch(/^Accept \(assumed\)/);
   });
 
   it("apply --by=manager takes a MEDIUM challenge Accept when a fenced example shows the same task as HIGH", async () => {

@@ -1320,7 +1320,9 @@ describe("ship merge limit follows the Decision order when ask is false", () => 
     // Regression: the unasked route never confirms an assumed item or touches a test exception.
     expect(unattended).not.toMatch(/--confirm|--reject|TEST EXCEPTION|test exception/i);
     const ship = readShip();
-    expect(ship).toContain("Recommended: none — only you can accept it");
-    expect(ship).toContain("Default if unanswered: written as a needs-decision deferral");
+    expect(ship, "assumed items are deferred, never asked").toContain(
+      "Ask nothing and wait for nothing",
+    );
+    expect(ship).toMatch(/decisions pending[^\n]*--defer/);
   });
 });
