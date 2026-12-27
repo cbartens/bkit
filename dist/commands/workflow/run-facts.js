@@ -1317,7 +1317,16 @@ export function modelsBlock(o) {
         // store is read without copying a database.
         for (const platform of namedHosts.length > 0 ? namedHosts : COPYLESS_HOSTS) {
             try {
-                entries.push(...listChatsSync(o.home, { platforms: [platform], run }));
+                entries.push(...listChatsSync(o.home, {
+                    platforms: [platform],
+                    ...(platform === "antigravity" && o.antigravityDir !== undefined
+                        ? { antigravityDir: o.antigravityDir }
+                        : {}),
+                    ...(platform === "opencode" && o.opencodeDb !== undefined
+                        ? { opencodeDb: o.opencodeDb }
+                        : {}),
+                    run,
+                }));
             }
             catch (err) {
                 o.log?.(`[bkit-telemetry] ${platform} chats not listed: ${err.message}`);

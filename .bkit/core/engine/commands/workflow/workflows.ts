@@ -2020,6 +2020,8 @@ export function closeWorkflow(
           chat: closingChat,
           root: where.tree,
           home,
+          ...(ctxSource.appDataDir !== undefined ? { antigravityDir: ctxSource.appDataDir } : {}),
+          ...(ctxSource.opencodeDb !== undefined ? { opencodeDb: ctxSource.opencodeDb } : {}),
           repo: resolveRepoSlug(where.root),
           issue: issue === null ? null : Number(issue),
           workflow,

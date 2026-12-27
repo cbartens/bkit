@@ -3274,6 +3274,119 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
     });
   });
 
+  it("vitest.setup.ts isolates HOME and XDG_DATA_HOME so Antigravity, OpenCode, and Cursor chat stores stay empty under real process ancestry", () => {
+    const root = process.cwd();
+    const dir = tmp();
+    const hostHome = tmp();
+    const observedFile = path.join(dir, "observed-home-chats.json");
+    const agyId = "a7a7a7a7-1111-2222-3333-444455556666";
+    const agyDb = path.join(hostHome, ".gemini", "antigravity", "conversations", `${agyId}.db`);
+    fs.mkdirSync(path.dirname(agyDb), { recursive: true });
+    const agyConn = new DatabaseSync(agyDb);
+    agyConn.exec("create table steps (idx integer, step_type integer, step_payload blob)");
+    agyConn.close();
+    const cursorId = "c7c7c7c7-1111-2222-3333-444455556666";
+    const cursorFile = path.join(
+      hostHome,
+      ".cursor",
+      "projects",
+      "Users-me-repo",
+      "agent-transcripts",
+      cursorId,
+      `${cursorId}.jsonl`,
+    );
+    fs.mkdirSync(path.dirname(cursorFile), { recursive: true });
+    fs.writeFileSync(
+      cursorFile,
+      `${JSON.stringify({ role: "user", message: { content: [{ type: "text", text: "go" }] } })}\n` +
+        `${JSON.stringify({ role: "assistant", message: { content: [{ type: "text", text: "ok" }] } })}\n`,
+    );
+    const opencodeDb = path.join(hostHome, ".local", "share", "opencode", "opencode.db");
+    fs.mkdirSync(path.dirname(opencodeDb), { recursive: true });
+    const db = new DatabaseSync(opencodeDb);
+    db.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+      version text, agent text, time_created integer, time_updated integer, time_idle integer, idle_outcome text);
+      create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
+      time_updated integer, data text)`);
+    db.prepare(
+      "insert into session_v2 values ('ses_iso_1', 'p', null, '/tmp/repo', 't', '2.1.2', 'build', ?, ?, ?, 'succeeded')",
+    ).run(T0, T0 + 10_000, T0 + 10_000);
+    db.prepare(
+      "insert into session_message values ('msg_iso_1', 'ses_iso_1', 'assistant', 1, ?, ?, ?)",
+    ).run(
+      T0 + 1000,
+      T0 + 1000,
+      JSON.stringify({
+        id: "msg_iso_1",
+        agent: "build",
+        model: { id: "anthropic/claude-opus-5.5", providerID: "openrouter", variant: "high" },
+        tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+        content: [],
+      }),
+    );
+    db.close();
+
+    fs.writeFileSync(
+      path.join(dir, "vitest.config.mjs"),
+      `export default { test: { globals: true, maxWorkers: 1, include: ["probe.test.mjs"], setupFiles: [${JSON.stringify(path.join(root, "vitest.setup.ts"))}] } };\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, "probe.test.mjs"),
+      [
+        'import fs from "node:fs";',
+        'import os from "node:os";',
+        "import { listChatsSync } from " +
+          JSON.stringify(path.join(root, ".bkit/core/engine/shared/chats.ts")) +
+          ";",
+        'it("keeps Antigravity, OpenCode, and Cursor chat stores empty", () => {',
+        "  const chats = listChatsSync(os.homedir(), {",
+        '    platforms: ["antigravity", "opencode", "cursor"],',
+        "  });",
+        `  const hostChats = listChatsSync(${JSON.stringify(hostHome)}, {`,
+        '    platforms: ["antigravity", "opencode", "cursor"],',
+        "  });",
+        `  fs.writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify({`,
+        "    HOME: process.env.HOME ?? null,",
+        "    osHomedir: os.homedir(),",
+        "    XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,",
+        "    ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
+        "    chats: chats.map((c) => c.platform),",
+        "    hostChats: hostChats.map((c) => c.platform).sort(),",
+        "  }));",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      CI: "1",
+      HOME: hostHome,
+      USERPROFILE: hostHome,
+      XDG_DATA_HOME: path.join(hostHome, ".local", "share"),
+      ANTIGRAVITY_APP_DATA_DIR: path.join(hostHome, ".gemini", "antigravity"),
+    };
+    delete childEnv.NODE_V8_COVERAGE;
+    delete childEnv.BKIT_TEST_REPORT;
+    delete childEnv.BKIT_TEST_REPORT_DIR;
+    const run = spawnSync(
+      path.join(root, "node_modules", ".bin", "vitest"),
+      ["run", "--root", dir, "--config", path.join(dir, "vitest.config.mjs")],
+      { cwd: root, encoding: "utf-8", timeout: localLimit(25_000), env: childEnv },
+    );
+    const output = `${run.stdout}${run.stderr}`;
+    expect(run.error, output).toBeUndefined();
+    expect(run.status, output).toBe(0);
+    const observed = JSON.parse(fs.readFileSync(observedFile, "utf-8"));
+    expect(observed).toEqual({
+      HOME: expect.stringMatching(/bkit-test-xdg-[^/\\]+$/),
+      osHomedir: expect.stringMatching(/bkit-test-xdg-[^/\\]+$/),
+      XDG_DATA_HOME: expect.stringMatching(/bkit-test-xdg-[^/\\]+[/\\]data$/),
+      ANTIGRAVITY_APP_DATA_DIR: null,
+      chats: [],
+      hostChats: ["antigravity", "cursor", "opencode"],
+    });
+  });
+
   it("vitest.setup.ts strips BKIT_COMPACTION_ADVICE alongside host session vars", () => {
     const root = process.cwd();
     const dir = tmp();
@@ -4126,6 +4239,111 @@ describe("modelsBlock", TIMEOUT, () => {
       home,
     });
     expect(models).toEqual([entry("main", "antigravity", "gemini-3.5-pro", "high", null, "read")]);
+  });
+
+  it("modelsBlock forwards antigravityDir into listChatsSync and skips home/.gemini/antigravity/conversations", () => {
+    const home = tmp();
+    const agyOverrideParent = tmp();
+    const MAIN = "a8a8a8a8-1111-2222-3333-444455556666";
+    agyConversation(home, MAIN, {
+      model: "gemini-3.5-flash",
+      packedCalls: [{ model: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Low)", min: 5 }],
+    });
+    agyConversation(agyOverrideParent, MAIN, {
+      model: "gemini-3.5-pro",
+      packedCalls: [{ model: "gemini-3.5-pro", label: "Gemini 3.5 Pro (High)", min: 5 }],
+    });
+    const isolatedAgy = path.join(agyOverrideParent, ".gemini", "antigravity");
+    const hostDb = path.join(home, ".gemini", "antigravity", "conversations", `${MAIN}.db`);
+    const privateTmp = tmp();
+    vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    const logs: string[] = [];
+    let copiedSources: string[] = [];
+    let models: ReturnType<typeof modelsBlock>;
+    try {
+      models = modelsBlock({
+        rows: runRows(["antigravity", MAIN]),
+        startMs: mMs(0),
+        endMs: mMs(60),
+        root: tmp(),
+        home,
+        antigravityDir: isolatedAgy,
+        log: (m) => logs.push(m),
+      });
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
+    } finally {
+      copySpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(logs).toEqual([]);
+    expect(copiedSources).not.toContain(hostDb);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
+    expect(models).toEqual([entry("main", "antigravity", "gemini-3.5-pro", "high", null, "read")]);
+  });
+
+  it("modelsBlock forwards opencodeDb into listChatsSync and skips home/.local/share/opencode/opencode.db", () => {
+    const home = tmp();
+    const SES = "ses_forward_1";
+    const seedOpencode = (dbFile: string, modelId: string, variant: string) => {
+      fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+      const db = new DatabaseSync(dbFile);
+      db.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+        version text, agent text, time_created integer, time_updated integer, time_idle integer, idle_outcome text);
+        create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
+        time_updated integer, data text)`);
+      db.prepare(
+        "insert into session_v2 values (?, 'p', null, '/tmp/repo', 't', '2.1.2', 'build', ?, ?, ?, 'succeeded')",
+      ).run(SES, mMs(0), mMs(10), mMs(10));
+      db.prepare("insert into session_message values ('msg_1', ?, 'assistant', 1, ?, ?, ?)").run(
+        SES,
+        mMs(5),
+        mMs(5),
+        JSON.stringify({
+          id: "msg_1",
+          agent: "build",
+          model: { id: modelId, providerID: "openrouter", variant },
+          tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+          content: [],
+        }),
+      );
+      db.close();
+    };
+    const hostOpencodeDb = path.join(home, ".local", "share", "opencode", "opencode.db");
+    const overrideDb = path.join(tmp(), "override-opencode.db");
+    seedOpencode(hostOpencodeDb, "anthropic/claude-sonnet-4", "low");
+    seedOpencode(overrideDb, "anthropic/claude-opus-5.5", "high");
+    const privateTmp = tmp();
+    vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    const logs: string[] = [];
+    let copiedSources: string[] = [];
+    let models: ReturnType<typeof modelsBlock>;
+    try {
+      models = modelsBlock({
+        rows: runRows(["opencode", SES]),
+        startMs: mMs(0),
+        endMs: mMs(60),
+        root: tmp(),
+        home,
+        opencodeDb: overrideDb,
+        log: (m) => logs.push(m),
+      });
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
+    } finally {
+      copySpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(logs).toEqual([]);
+    expect(copiedSources).not.toContain(hostOpencodeDb);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
+    expect(models).toEqual([
+      entry("main", "opencode", "anthropic/claude-opus-5.5", "high", null, "read"),
+    ]);
   });
 
   it("an empty Cursor CLI store.db does not blank the Claude Code chat's model and effort", () => {

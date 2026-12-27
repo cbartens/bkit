@@ -1399,6 +1399,10 @@ export interface ModelsInput {
   root: string;
   /** Where `shared/chats.ts` lists chats. */
   home: string;
+  /** Override for Antigravity's app-data folder (`contextSource().appDataDir`). */
+  antigravityDir?: string;
+  /** Override for OpenCode's database file (`contextSource().opencodeDb`). */
+  opencodeDb?: string;
   /** What a chat must name to be linked by time (`matched`): the run's repo and issue. */
   repo?: string;
   issue?: number | null;
@@ -1545,7 +1549,18 @@ export function modelsBlock(o: ModelsInput): ModelEntry[] {
     // store is read without copying a database.
     for (const platform of namedHosts.length > 0 ? namedHosts : COPYLESS_HOSTS) {
       try {
-        entries.push(...listChatsSync(o.home, { platforms: [platform], run }));
+        entries.push(
+          ...listChatsSync(o.home, {
+            platforms: [platform],
+            ...(platform === "antigravity" && o.antigravityDir !== undefined
+              ? { antigravityDir: o.antigravityDir }
+              : {}),
+            ...(platform === "opencode" && o.opencodeDb !== undefined
+              ? { opencodeDb: o.opencodeDb }
+              : {}),
+            run,
+          }),
+        );
       } catch (err) {
         o.log?.(`[bkit-telemetry] ${platform} chats not listed: ${(err as Error).message}`);
       }

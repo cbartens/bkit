@@ -269,7 +269,7 @@ describe("ship feature reconciliation wiring", () => {
     const status = path.join(log, "status.jsonl");
     fs.writeFileSync(
       status,
-      JSON.stringify({ type: "workflow-started", workflow: "ship", at: "2020-01-01T00:00:00Z" }) +
+      JSON.stringify({ type: "workflow-started", workflow: "ship", at: new Date().toISOString() }) +
         "\n",
     );
     const bin = path.join(f.repo, "race-bin");

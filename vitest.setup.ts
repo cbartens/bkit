@@ -77,8 +77,8 @@ process.env.BKIT_NO_UPDATE_CHECK = "1";
 // from each host's chat-id variable (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
 // `OPENCODE_SESSION_ID`, `CURSOR_CONVERSATION_ID`, `ANTIGRAVITY_CONVERSATION_ID`) and read it under
 // `CLAUDE_CONFIG_DIR` or `ANTIGRAVITY_APP_DATA_DIR` (`commands/workflow/run-facts.ts`). `close` also
-// lists the run's chats under `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, which fall back to `~/.claude`
-// and `~/.codex` when unset, so both point at an empty folder below.
+// lists the run's chats under `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HOME` and `XDG_DATA_HOME`
+// (Antigravity, OpenCode and Cursor stores), so all four point at an empty scratch folder below.
 // A test of that read sets its own variables.
 delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.CODEX_THREAD_ID;
@@ -127,16 +127,22 @@ const USER_CONFIG_ENV = [
   "BKIT_ANTIGRAVITY_USER_CONFIG",
 ] as const;
 const priorXdg: Record<string, string | undefined> = {
+  HOME: process.env.HOME,
+  ...(process.platform === "win32" ? { USERPROFILE: process.env.USERPROFILE } : {}),
   XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
   XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME,
   CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
   CODEX_HOME: process.env.CODEX_HOME,
   BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG: process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG,
   ...Object.fromEntries(USER_CONFIG_ENV.map((key) => [key, process.env[key]])),
 };
 const xdg = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-xdg-"));
+process.env.HOME = xdg;
+if (process.platform === "win32") process.env.USERPROFILE = xdg;
 process.env.XDG_CONFIG_HOME = path.join(xdg, "config");
 process.env.XDG_CACHE_HOME = path.join(xdg, "cache");
+process.env.XDG_DATA_HOME = path.join(xdg, "data");
 process.env.CLAUDE_CONFIG_DIR = path.join(xdg, "claude");
 process.env.CODEX_HOME = path.join(xdg, "codex");
 process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG = path.join(xdg, "gemini-mcp_config.json");
