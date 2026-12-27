@@ -92,6 +92,10 @@ const setUp = (workflow: ResumableWorkflow) => [
   ...WORKFLOW_STEPS[workflow].filter((s) => s.setup).map((s) => done(workflow, s.step!)),
 ];
 
+function expectedProgressStep(position: { step?: string; number: number }): number {
+  return position.step === "build-plan-gaps-remediate-holistic" ? 10 : position.number;
+}
+
 describe("workflow progress", () => {
   it("workflow progress runProgress flat workflow", () => {
     expect(runProgress({ workflow: "ship", step: "ship-merge-pr" })).toMatchObject({
@@ -156,8 +160,7 @@ describe("workflow progress", () => {
     for (const workflow of Object.keys(totals) as ResumableWorkflow[]) {
       for (const position of WORKFLOW_STEPS[workflow]) {
         const result = runProgress({ workflow, step: position.step, number: position.number });
-        const progressStep =
-          position.step === "build-plan-gaps-remediate-holistic" ? 10 : position.number;
+        const progressStep = expectedProgressStep(position);
         expect(result.percent).toBe(Math.round((100 * progressStep) / totals[workflow]));
         expect(result.progressLine).toContain(
           `Step ${position.number}/${totals[workflow]} ${position.title}`,
