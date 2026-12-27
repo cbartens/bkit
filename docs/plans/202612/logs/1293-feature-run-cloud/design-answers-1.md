@@ -1,6 +1,6 @@
 ## Owner answers
 
-Given by the owner in chat on 2026-12-26 and 2026-12-27. Q-H (may the pre-push hook also block a push of a fenced branch on a cloud machine?) is still open and keeps its default.
+Given by the owner in chat on 2026-12-26 and 2026-12-27.
 
 ### Q-A. Should the local cap be renamed now that there are two caps?
 
@@ -37,6 +37,12 @@ Given by the owner in chat on 2026-12-26 and 2026-12-27. Q-H (may the pre-push h
   - **[#1365 — Set up a bkit cloud environment for Claude, Codex and Cursor](https://github.com/cbartens/bkit/issues/1365) comes first and blocks this feature.** It creates and proves the environments, pins `write-good`, records the environment IDs in `bkit.cloud.environments`, and documents the setup per host. That work leaves this design's workstreams.
   - **The worker's first-step setup check stays**, so a broken environment sends the build to a local worker.
   - Antigravity and OpenCode stay unsupported: no route is known to message an Antigravity remote session from a script, and OpenCode has no cloud service of its own.
+
+### Q-H. May the pre-push hook also block a push of a fenced branch on a cloud machine?
+
+- Answer: "Block it"
+- Decision: `1293-pre-push-hook-blocks-a-replaced-cloud-worker`
+- What it changes: option A applies, so D10 is no longer pending. On a cloud machine, `bkit ci wip-push` returns the fenced code and the hook refuses the push with the fence reason. The exact hook change still goes to the owner under the plan's `Sensitive-file changes`. No open question is left in the design.
 
 ### Also settled by the live tests
 
