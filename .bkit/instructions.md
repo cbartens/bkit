@@ -1270,7 +1270,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:517`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:526`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:219`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -2763,8 +2763,8 @@ Continue from the interrupted sub-step only after the retry is verified.
 - carriers: workflow all
 
 ```text
-**Commands:** Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info`, until then `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"`. Stdout is `key: value` lines, nested keys indented under their parent (`a.b` = `b` under `a:`), lists of rows as tables: hold named keys under bare `UPPER_SNAKE` names, a `"quoted"` value without its quotes, and write a held name as `{VAR}` where it goes into a command or a `Context:` / `Read:` / `Create:` line. Exit non-zero with no `Route:` or recovery under **Failures** → **Failure Path**; exit 80 → mapped MCP tool (**gh MCP fallback**); exit 81 → end turn, re-run block. A flag still holding a literal `{PLACEHOLDER}` exits 2.
-**Commands:** Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info`, until then `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"`. Stdout is `key: value` lines, nested keys indented under their parent (`a.b` = `b` under `a:`), lists of rows as tables: hold named keys under bare `UPPER_SNAKE` names, a `"quoted"` value without its quotes, and write a held name as `{VAR}` where it goes into a command or a `Context:` / `Read:` / `Create:` line. Exit non-zero with no `Route:` or recovery under **Failures** → **Failure Path**; exit 81 → end turn, re-run block. A flag still holding a literal `{PLACEHOLDER}` exits 2.
+**Commands:** Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info`, until then `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"`. Stdout is `key: value` lines, nested keys indented under their parent (`a.b` = `b` under `a:`), lists of rows as tables: hold named keys under bare `UPPER_SNAKE` names, a `"quoted"` value without its quotes, and write a held name as `{VAR}` where it goes into a command or a `Context:` / `Read:` / `Create:` line. Exit non-zero with no `Route:` or recovery under **Failures** → **Failure Path**; exit 80 → mapped MCP tool (**gh MCP fallback**); exit 81 → end turn, re-run block before any step **Route** is matched, its **Else** included, unless the block's **Route** names its own exit 81 route. A flag still holding a literal `{PLACEHOLDER}` exits 2.
+**Commands:** Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info`, until then `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"`. Stdout is `key: value` lines, nested keys indented under their parent (`a.b` = `b` under `a:`), lists of rows as tables: hold named keys under bare `UPPER_SNAKE` names, a `"quoted"` value without its quotes, and write a held name as `{VAR}` where it goes into a command or a `Context:` / `Read:` / `Create:` line. Exit non-zero with no `Route:` or recovery under **Failures** → **Failure Path**; exit 81 → end turn, re-run block before any step **Route** is matched, its **Else** included, unless the block's **Route** names its own exit 81 route. A flag still holding a literal `{PLACEHOLDER}` exits 2.
 ```
 
 ```retired
@@ -6131,7 +6131,8 @@ Body over 32,767 characters → post as consecutive comments split at line break
 
 - workflow: where-used
 - anchored: yes
-- carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
+- except: bkit-build
+- carriers: workflow `bkit-debug`, `bkit-ship`
 
 ```text
 **Limits:** {{caps}} `ask` and `maxAttempts`, read via `bkit counters route --point=`.
@@ -6188,7 +6189,7 @@ Write the error message / tool response with the file tool to `{LOG_DIR}/{workfl
 ### workflow-max-exceeded
 
 - workflow: where-used
-- carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
+- carriers: workflow `bkit-debug`, `bkit-ship`
 
 ```text
 `--max-exceeded` only when a `counters route` exit 1 (a `MAX_*` limit) sent the run here
@@ -6481,19 +6482,6 @@ Release the lock. NEVER run `workflows fail`:
 **If** `related-decisions.md` is unreadable or incomplete → say so in the reader's Context.
 ```
 
-### workflow-question-no-reset
-
-- workflow: where-used
-- carriers: workflow `bkit-build`, `bkit-debug`
-
-```text
-a question never resets a count.
-```
-
-```retired
-a question NEVER resets a count.
-```
-
 ### workflow-no-workflows-fail
 
 - workflow: where-used
@@ -6603,7 +6591,7 @@ Write the session prompt verbatim to `{SESSION_DIR}/prompt.md` → read the issu
 ### workflow-tests-lock-wait
 
 - workflow: repeatable
-- carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
+- carriers: workflow `bkit-debug`, `bkit-ship`
 
 ```text
 **If** exit 81 → end turn, re-run this block.
@@ -7813,25 +7801,6 @@ Read the strategy the diagnosis was written for:
 `nextStrategy` as `{STRATEGY}`.
 ```
 
-### workflow-repeat-tests-held
-
-- workflow: repeatable
-- carriers: workflow `bkit-build`, `bkit-debug`
-
-```text
-Read status.jsonl for repeated failing tests:
-Hold `repeatTests` as `REPEAT_TESTS`.
-```
-
-### workflow-repeat-tests-context
-
-- workflow: repeatable
-- carriers: workflow `bkit-build`, `bkit-debug`
-
-```text
-**If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`.
-```
-
 ### workflow-strategy-row-held
 
 - retired: yes
@@ -8306,15 +8275,6 @@ Worktree removed and feature branch deleted
 
 ```text
 `{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null (count unknown):
-```
-
-### workflow-test-verdict-pass
-
-- workflow: repeatable
-- carriers: workflow `bkit-build`, `bkit-debug`
-
-```text
-**If** `TEST_VERDICT` = PASS → Step {{step}}.
 ```
 
 ### workflow-label-flags-as-in
@@ -10768,7 +10728,7 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 | **Narrate** | Protocol | all 6 | User-visible lines at step start, subagent return, pivot and blocker; after each numbered completion, show the engine's `progressLine` word for word as plain text outside code blocks. Delayed bookkeeping and repeated validation gates add no duplicate. Auto forwards its delegated workflow's lines; headless runs show them without acknowledgement. |
 | **Failures** | Protocol | all 6 | Apply explicit recovery routes first, including sandbox and read-only helper recovery; unresolved failures → **Failure Path**. |
 | **Placeholders** | Protocol | all 6 | Assert required `{PLACEHOLDERS}` non-empty before tool calls → else **Failure Path**. auto and plan name their own placeholders; auto derives `{OWNER}` / `{REPO}` from `{OWNER_REPO}` at Step 1. |
-| **Commands** | Protocol | all 6 | Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info` (before it, the lookup expression); stdout is `key: value` text (see `.bkit/cli.md`); exit non-zero with no `Route:` → **Failure Path**; exit 80 → mapped MCP tool (auto: **Failure Path**); exit 81 → end turn, re-run block; a flag still holding a literal `{PLACEHOLDER}` exits 2. |
+| **Commands** | Protocol | all 6 | Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info` (before it, the lookup expression); stdout is `key: value` text (see `.bkit/cli.md`); exit non-zero with no `Route:` → **Failure Path**; exit 80 → mapped MCP tool (auto: **Failure Path**); a flag still holding a literal `{PLACEHOLDER}` exits 2. |
 | **CI wait turn-loop** | Protocol | build, debug | CI-wait block exits 81 (or 80) → resolve the poll in the agent turn loop, then re-run the block with the result. |
 | **Friction** | Contract | all 6 | Manual installs, rework, repeated tool failures, destructive backouts → append `.bkit/friction.jsonl` rows → continue or escalate; never replaces **Failure Path**. Owner pauses are not the agent's to log: `status row --type=owner-pause` writes their `human-confirm` row. |
 | **Finish** | Contract | design, plan, build, debug, ship | `bkit steps finish` pairs each `--agent` with its `--artifact`, derives the attempt, validates, records, commits and prints `comment`. It folds the worst verdict, summed `Failures`, any true boolean and the first supplied other field. Exit 5 or 6 → repair `reask.agent`'s report and retry once; success continues, failure takes **Failure Path**. **Interrupted review** overrides review fan-in repair. Exit 8 changes nothing: fix the hook and retry the unchanged attempt. Exit 82 retains the row after a commit failure → **Failure Path**. |
@@ -11089,7 +11049,6 @@ At final verdict, end the wait and remove its snapshot.
 Hold `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DONE`.
 **If** `group` non-null → hold it as `GROUP`.
 **If** Step 2's `workflows start --session-dir="{SESSION_DIR}"` printed `openDecision` != null → the **Open decision** steps below.
-**If** `step` = `build-plan-gaps-remediate-holistic` → Step 10 sub-step 8.
 **If** `after` = `build-challenge` → Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then sub-steps 2 and 5.
 **Open decision:** Resume the pause `openDecision` returned:
 **If** `from` = `challenge` → restore the tasks:
@@ -11099,20 +11058,8 @@ NEVER go on to Step 11 sub-step 6: the pause routes.
 **If** `gateRerun` = true → the **Gate rerun** steps below.
 **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
 **Else** → set `PAUSE_SHOW` and `PAUSE_HANDOVER_SHOW` empty → **Decision Pause** step 3.
-**If** `gateRerun` = true **and** `rerunFrom` = `verify` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then `VERIFY_VERDICT` = PASS, the held `{VERIFY_ATTEMPT}` unchanged → Step 8 sub-step 7.
-**If** `gateRerun` = true **and** `rerunFrom` = `holistic` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then `HOLISTIC_VERDICT` = PASS → Step 10 sub-step 4.
-**If** `VERIFY_LOOSENED` != `none` → restore the loosened tests with the sub-steps below; no fixer runs this round. The tests step removed or loosened an expectation of an existing test (each `test-loosened` gap of the verify report, `Fixable: true`). The tests step restores it, because no code step may rewrite a planned test:
 Record the restore. The command reads the group's `TEST FIRST` files from the plan and commits the diff:
 Record the group's red again:
-**If** exit 1 **or** `VERIFY_FIXED` = 0:
-Set `PAUSE_STEP` = 9, `PAUSE_POINT` = `build.verify` and `PAUSE_QUESTION` = `VERIFY_GAPS`.
-**If** `GATE_VERDICT` = FAIL → set `PAUSE_LOOP` = `verify`.
-Go to **Decision Pause**.
-**Else** → re-run Step 8.
-**If** exit 1 **or** `HOLISTIC_FIXED` = 0:
-Set `PAUSE_STEP` = 10, `PAUSE_POINT` = `build.holistic` and `PAUSE_QUESTION` = `VERIFY_GAPS`.
-**If** `GATE_VERDICT` = FAIL → set `PAUSE_LOOP` = `holistic`.
-Go to **Decision Pause**.
 **Plan:** `docs/plans/{YYYYMM}/{FID}-plan.md`, in task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests per group (`bkit.workflows.plan.tasks`). One group runs per Steps 7-9 pass. Only verify steps and **Decision Pause** tick tasks `[x]` (including accepted challenge tasks, owner or assumed).
 [secrets; workflow-pushes] List stray files first: `bkit workflows handover --list-stray` (`--workflow` / `--fid` / `--month` / `--worktree` as below) → on a feature branch remove only the `modified` / `untracked` files this run created by mistake, NEVER other agents' changes; on `dev` / `main` (`shared` = true) remove nothing (only the run's own record lands, through a throwaway checkout).
 **If** `PUBLISH` = false **or** `PUBLISH` is not held yet → keep the record in the worktree, linked by branch, and NEVER pass `--push`, because a held run pushes nothing and neither does a failure before `status route` resolves `publish`:
@@ -11130,11 +11077,6 @@ A group-gate failure is never an item: the loop question carries it.
 **If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per listed location.
 **If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per `CHALLENGE_TASKS` task, naming `CHALLENGE_IN_GOAL_COUNTS`, with `Recommended: B) Fix now — step 1: {reason}` for each `CRITICAL` or `HIGH` task. `Fix now` with no direction keeps the task as written.
 **If** exit 0 **and** `loop` = `Stop` (`TESTS_LOOP` included) → step 7.
-**If** either exit 1 **or** `VERIFY_ROUNDS` = `PAUSE_MAX` → `PAUSE_LOOP` = `verify`, so the pause also asks whether to try another round.
-**If** exit 1 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.verify.maxAttempts` is used up.
-**If** exit 1 → `PAUSE_LOOP` = `holistic`, so the pause also asks whether to try another round.
-**If** exit 1 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.holistic.maxAttempts` is used up.
-**If** either exit 1 **or** `TEST_ROUNDS` = `PAUSE_MAX` → `PAUSE_STEP` = 12, `PAUSE_POINT` = `build.tests`, `PAUSE_QUESTION` = `TESTS_LOOP` → **Decision Pause** — `build.tests.maxAttempts` is used up.
 **Else** → write one item per task of `CHALLENGE_TASKS` whose plan block says `**Fixable:** false`.
 Title each task item `Task {N} {id} [{loc}]` and each overflow item `{id} [{loc}]`.
 **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
@@ -11157,10 +11099,6 @@ Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.m
 **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
 Discuss the follow-ups with the owner; ask what a directionless `Fix now` should do.
 Route — first match wins:
-**If** `GATE_VERDICT` = FAIL → sub-step 7, for a round that fixes the gate.
-**If** exit 0 **and** `VERIFY_VERDICT` = FAIL **and** either `VERIFY_FIXABLE` = false **or** `VERIFY_ROUNDS` = `PAUSE_MAX` → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause**.
-**If** exit 0 **and** `VERIFY_VERDICT` = FAIL → Step 9, for a round that fixes only the fixable gaps.
-**If** exit 0 **and** `VERIFY_ROUNDS` < `PAUSE_MAX` → Step 9. Fixable gaps and group-gate failures are always fixed, never asked.
 **If** `From: holistic`, `From: tests` **or** `From: challenge` → put it in a new last group, keeping each new group within the caps.
 Route — first match wins:
 Route on `status resume`:
@@ -11202,24 +11140,11 @@ Check the plan:
 **If** exit non-zero → **Failure Path** naming each problem in the report.
 [commits] **If** a `TEST EXCEPTION` was written → commit the plan alone first:
 Derive the attempt the holistic report is named for:
-**If** `HOLISTIC_VERDICT` = CONCERNS **and** `HOLISTIC_FAILURES` = 0 **and** `GATE_VERDICT` != FAIL → Step 11. No gap is open: the report's concern is a group count, which the summary lists.
-**If** `HOLISTIC_VERDICT` = CONCERNS **or** `HOLISTIC_VERDICT` = FAIL → sub-step 7.
-**If** `HOLISTIC_VERDICT` = PASS **and** `GATE_VERDICT` != FAIL → Step 11.
-Route on the holistic fix rounds of this run:
-**If** exit 0 **and** `GATE_VERDICT` != FAIL **and** `HOLISTIC_FIXABLE` = false → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause**.
-**If** `TEST_ATTEMPT` is not held (resumed into this step) → read the test round back:
-**If** `HOLISTIC_ATTEMPT` is not held (resumed into this sub-step) → read the last holistic round's attempt back with sub-step 4's `counters derive` block.
-**If** `GATE_VERDICT` is not held (resumed into this sub-step) → read the holistic gate's verdict back:
-**If** `docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md` does not exist → `GATE_VERDICT` = SKIPPED.
-**Else** → read the holistic gate's verdict:
 Step 11 reached only with no red holistic gate
 Holistic gate run and recorded on every round
 Holistic gaps and gate failures routed: fixed in a holistic round, or asked at the **Decision Pause**
-Holistic fix invoked (`@bkit-build-plan-gaps-remediate`, holistic, no inline work), or no round run
-No-progress holistic round routed
 **If** `CHALLENGE_ROUND` = `CHALLENGE_MAX` already → `CHALLENGE_DONE` = true.
 **Else** → `CHALLENGE_ROUND` = `CHALLENGE_ROUND` + 1.
-**If** exit >= 2 → **Failure Path**.
 [workflow-pushes] **If** `PUBLISH` = false → keep the record in the kept worktree, linked by branch, and NEVER pass `--push`:
 [workflow-pushes] **Else** → push the record, but NEVER onto a branch with an open PR:
 Red gate checked against the base commit (`tests base`); counts written (`decisions counts`); decision file checked (`decisions check`)
@@ -11268,8 +11193,6 @@ Record the reds, before any task code exists:
 **If** exit 1 **and** `WRITE_RETRIED` is not held for `GROUP` → a planned test passes, is absent from its report, fails lint or is missing: `WRITE_RETRIED` = `GROUP`, `RED_REPORT` = `docs/plans/{YYYYMM}/logs/{FID}/build-tests-red-{GROUP}-{RED_ATTEMPT}.md` → step 3.
 **If** exit 1 → the gaps stand and the run goes on; `tests green` lists each as `unproven`, and the owner answers them once, at Step 15 → step 7.
 **If** exit 11 → invoke `@bkit-build-plan-tests` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
-**Else** → continue.
-**Else** → continue.
 **If** exit 11 → invoke `@bkit-build-plan-tasks` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
@@ -11291,28 +11214,18 @@ Finish and tick satisfied tasks (keeping test-first gaps open):
 **If** `VERIFY_VERDICT` = PASS → list the plan's groups:
 **If** `CONVERT_RETRY` is not held **and** exit 1 with `matrix` or `supersession` problems → `CONVERT_RETRY` = the printed `problems` → Step 4 sub-step 2.
 **If** the printed `groups` hold a group numbered above `GROUP` → sub-step 7.
-**Else** → `GATE_VERDICT` = SKIPPED → sub-step 9.
 Test group files changed since the latest passing gate or fix run, falling back to `GROUP_BASE`. **If** `GROUP_BASE` is not held → derive it:
 Hold `parentSha` as `GROUP_BASE`. **If** the derivation returned null → **Failure Path**. Run the gate:
 **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT`, `scope` as `TEST_SCOPE` and `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 8.
-**If** `VERIFY_VERDICT` = PASS **and** `GATE_VERDICT` != FAIL → Step 7 without asking, which briefs the next group or goes to Step 10 when none is open.
-**If** `VERIFY_VERDICT` = CONCERNS **or** `VERIFY_VERDICT` = FAIL **or** `GATE_VERDICT` = FAIL → route on the group's verify rounds:
-**If** `GROUP_BASE` is not held (a Decision Pause re-run or a resume) → re-derive it first:
 Test-first reds audited (`tests green`)
 Group diff cut from its start commit (`context diff`)
 Group gate verdict decided
 Unfixable gaps routed
 Exhausted fix loop sent to the Decision Pause
-**If** `VERIFY_VERDICT` is not held (resumed into this step) → read group `{GROUP}`'s last verify round back, one block at a time:
-**If** `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` does not exist → `GATE_VERDICT` = SKIPPED.
-**Else** → read the group gate's verdict:
 **If** exit 0, 1 or 3 → re-run Step 8: the next verify round judges the restored diff, and a test the restore left unproven waits for Step 15 like any other.
-Check that the attempt changed source files or the plan:
-Check that the attempt changed source files or the plan:
 Verify round read back on resume
 No-progress attempt routed
 Finish and tick satisfied tasks:
-Test files changed since the latest passing holistic gate or fix run, falling back to the feature base. **If** `HOLISTIC_ATTEMPT` is not held → read the current attempt:
 **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT`, `scope` as `TEST_SCOPE` and `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 5.
 Subagent invoked (`@bkit-build-plan-verify`, holistic, no inline work)
 Set the challenge round — first match wins:
@@ -11335,14 +11248,12 @@ Clear `CHALLENGE_REFORMAT`.
 **If** `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` → **Failure Path**.
 **If** `CHALLENGE_ATTEMPT` is not held → derive it and hold `value` as `CHALLENGE_ATTEMPT`:
 For each `CHALLENGE_VALIDATE` item, writing no files:
-**If** the check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
 **If** `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
 **Else** → run `bkit:test:file` or a timed read-only command.
 **If** the check is locked, times out or is refused → record `unsettled` with `--basis=read`.
 Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
 Set `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` and loop to sub-step 5.
 **If** `MERGE_ROUTE` = `none` → Step 12.
-**If** `MERGE_ROUTE` = `pause` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
 **If** `MERGE_ROUTE` = `fix`:
 Then Step 7; its brief takes the first new group.
 Round limit read (`counters max`)
@@ -11352,16 +11263,13 @@ Findings merged into the plan (`challenge merge`)
 Merge route followed
 Derive the attempt the test log is named for:
 Run this block exactly as written:
-**If** `TEST_VERDICT` = FAIL → route on the test rounds:
-**If** `TEST_TREND` = `stuck` **or** `worse` → `PAUSE_STEP` = 12, `PAUSE_POINT` = `build.tests`, `PAUSE_QUESTION` = `TESTS_LOOP` → **Decision Pause**.
+Route the recorded round:
 Tests executed
 Exhausted test loop sent to the Decision Pause
 Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
 Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any owner-answered `Fix now` `Sensitive files` entries in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
 Finish, then re-run Step 12:
-**If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
 **Else** → check unsettled `HIGH` / `CRITICAL` challenge findings:
-**If** `UNSETTLED_HIGH` is not empty **and** no open `Question: UNSETTLED` pause or one after the latest `build-challenge` row exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
 **Else** → sub-step 2.
 **If** `PUBLISH` = false → sub-step 5.
 **If** one is found → **Failure Path**.
@@ -11408,10 +11316,9 @@ Hold `GROUP` as `TAKEOVER_RETURN`, then set `GROUP` = `pending.group`.
 Set `GROUP` = `TAKEOVER_RETURN`.
 Re-run from step 1.
 **If** `verificationRecovery` != null → go to Step `number` at sub-step 1: the full group or whole-build verification runs again for the commit that is missing, and Step 7 runs first while a takeover task is unticked. Leave the old pause unanswered and unfinished; the newly recorded verification result routes the run.
-Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT` and `testAttempt` as `TEST_ATTEMPT`.
 Set `PAUSE_POINT`: `UNSETTLED` → `build.challenge`, `UNPROVEN` → `build.verify`, else `build.{from}`.
 **Gate rerun:** Skip **Decision Pause** step 3 and re-run the gate:
-Run **Decision Pause** step 6's `decisions route` block with `--rerun` added. The engine answers the loop question `Try again` and grants no allowance. An interruption before step 6's `steps finish` leaves the pause `OPEN`, so the next resume re-runs the gate.
+Run **Decision Pause** step 6's `decisions route` block with `--rerun` added. The engine answers `Try again` without an allowance. After an interruption before `steps finish`, `status resume` restores the gate rerun from pre-answer counts when only the rerun answer exists and no `build-decision` row names the pause.
 Run step 6's `steps finish --step=build-decision` block, then its jump.
 Hold the latest `decisions counts` (ordinary) or `decisions check` (resume) output `show` as `PAUSE_SHOW` and its `handoverShow` as `PAUSE_HANDOVER_SHOW`, each empty when null.
 **If** the owner says stop, **or** answers `Stop` → step 7.
@@ -11428,7 +11335,7 @@ Plan already in task-block form: finish without an agent or artifact, naming the
 Every outcome → sub-step 5.
 Build and post the plan summary:
 **If** `tracker.done` = false → post its printed payload via the tracker MCP.
-**If** `PLAN_REVIEWED` = false → `PAUSE_STEP` = 4, `PAUSE_POINT` = `build.plan`, `PAUSE_QUESTION` = `PLAN_REVIEW` → **Decision Pause**.
+**If** `PLAN_REVIEWED` = false → clear `PAUSE_LOOP` → `PAUSE_STEP` = 4, `PAUSE_POINT` = `build.plan`, `PAUSE_QUESTION` = `PLAN_REVIEW` → **Decision Pause**.
 The plan has no anchor: finish without an agent or artifact, naming the skip:
 Run Step 7 sub-steps 3-6 for that group, returning here where they route to step 7.
 Return to the caller.
@@ -11439,6 +11346,39 @@ Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (tests already prov
 Run the CI-Dispatch Gate and hold `invocation` as `INVOCATION`:
 **If** `PUBLISH` = false → tick only the local close-commit, lock, final-return, issue-update and artifact-link items.
 Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
+Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT`, `holisticAttempt` as `HOLISTIC_ATTEMPT` and `testAttempt` as `TEST_ATTEMPT`.
+**If** `pauseLoop` = null **or** `LOOP_NEXT` = continue → clear `PAUSE_LOOP`.
+**If** `gateRerun` = true **and** `rerunFrom` = `verify` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then Step 8 sub-step 7.
+**If** `gateRerun` = true **and** `rerunFrom` = `holistic` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then Step 10 sub-step 4.
+**Else** → sub-step 9.
+**If** `LOOP_NEXT` = continue → Step 7 without asking.
+**If** `LOOP_NEXT` = fix → set `LOOP` = verify → Step 9.
+**If** `LOOP_NEXT` = pause → **Decision Pause**.
+**If** `LOOP` = verify **and** `VERIFY_LOOSENED` != `none` → restore the loosened tests with the sub-steps below; no fixer runs this round. The tests step removed or loosened an expectation of an existing test (each `test-loosened` gap of the verify report, `Fixable: true`). The tests step restores it, because no code step may rewrite a planned test:
+Finish for verify:
+Route the completed fix:
+**If** `LOOP_NEXT` = continue → Step 8 for verify, Step 7 for holistic.
+Test files changed since the latest passing holistic gate or fix run, falling back to the feature base:
+**If** `LOOP_NEXT` = continue → Step 11.
+**If** `LOOP_NEXT` = fix → set `LOOP` = holistic → Step 9.
+**If** `LOOP_NEXT` = continue → Step 15.
+**If** `LOOP_NEXT` = fix → Step 13.
+Restore the test round:
+**Limits:** `bkit loops next` reads `build.verify`, `build.holistic` and `build.tests` allowances. `bkit counters max` reads the challenge allowance. Verify counts rounds per group, holistic counts fix rounds over the run, and tests counts test rounds. Exhausted fix-loop allowances enter **Decision Pause**. With `ask` = false or headless, `bkit decisions apply --by=worker` takes recommendations there. `bkit decisions route` grants each extra allowance.
+For routing checks, fixes and remediation resume reads, hold `gateVerdict` as `GATE_VERDICT`, `loosened` as `VERIFY_LOOSENED`, `scope` as `SCOPE`, `repeatLine` as `REPEAT_LINE` and `gateCommand` as `GATE_COMMAND`.
+For routing checks and fixes, also hold `next` as `LOOP_NEXT`. Resume-only reads do not route.
+**If** exit 0 **or** 1 → continue.
+Restore the remediation inputs:
+Keep `LOOP` unless a `step` printed: then holistic for `build-plan-gaps-remediate-holistic`, else verify.
+For verify, `{GROUP_FLAG}` = `--group={GROUP}`. For holistic, it is empty.
+For verify, hold `attempt` as `VERIFY_ATTEMPT`.
+For holistic, hold `attempt` as `HOLISTIC_ATTEMPT`.
+Hold the remediation fields per § Loop output without routing this resume-only read.
+Holistic remediation routed to shared Step 9
+**If** the check risks harm → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
+**If** `MERGE_ROUTE` = `pause` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
+**If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
+**If** `UNSETTLED_HIGH` is not empty **and** no open `Question: UNSETTLED` pause or one after the latest `build-challenge` row exists → clear `PAUSE_LOOP` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
 ```
 
 #### bkit-debug
@@ -11446,6 +11386,9 @@ Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run
 - source: `.bkit/core/workflows/bkit-debug.md`
 
 ```text
+**Limits:** `bkit.workflows.debug.fix` / `.soak` each hold `ask` and `maxAttempts`, read via `bkit counters route --point=`. `{FIX_ATTEMPT}` (Remediate rows) and `{SOAK_ATTEMPT}` (Soak rows) count within the active run; each new run starts fresh, with no limit on runs. `{DEBUG_ATTEMPT}` is the run number, `{NORMAL_ATTEMPT}` the run's test round. A limit used up → fix → SOAK. Soak attempts used up with `ask` = true and not headless → the **Loop Question**, where `Try again` gives soak one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Loop Question** stops. `ask` = true and not headless → the **Loop Question** before each further attempt; a question never resets a count.
+Read status.jsonl for repeated failing tests:
+**If** `TEST_VERDICT` = PASS → Step 5.
 Steps 1-2 resolve and persist the evidence selection before the run resumes.
 Explicit references and `[local]` override saved evidence.
 Hold `testVerdict` as `TEST_VERDICT`, `testSource` as `TEST_SOURCE` and `normalAttempt` as `NORMAL_ATTEMPT`, because Steps 4-11 route on Step 3's verdict and source and name their artifacts by its round.

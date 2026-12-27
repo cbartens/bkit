@@ -543,6 +543,7 @@ describe("bkit workflows start — resume facts", () => {
       pauseStep: 7,
       group: 2,
       verifyAttempt: 3,
+      holisticAttempt: null,
       testAttempt: null,
       gate: null,
       sourceChanged: null,

@@ -482,6 +482,7 @@ describe("choices taken without the owner reach the summary (headless, built CLI
     "Question: CHALLENGE",
     "From: verify",
     "Group: 1",
+    "Verify attempt: 1",
     "",
     "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
     "A) Accept — the item is recorded as accepted",
@@ -673,6 +674,7 @@ process.exit(1);
         "Question: CHALLENGE",
         "From: verify",
         "Group: 1",
+        "Verify attempt: 1",
         "",
         ...steps.flatMap((rec, i) => [
           `**Q${i + 1} — Task ${i + 3} [src/${"ab"[i]}.ts:10]:** MEDIUM: the retry has no cap. Accept it?`,

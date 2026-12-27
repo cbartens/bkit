@@ -205,7 +205,7 @@ const isOldLayout = (read, rel, header, rows) => "Status" in header &&
 /** The last row of a type, in file order. */
 const lastOf = (rows, type) => rows.filter((r) => r.type === type).at(-1) ?? null;
 /** A loop question's automatic `Stop` row: Q1 answered `Stop` by a worker apply. */
-const isAutomaticStop = (r) => r.type === "decision-answer" &&
+export const isAutomaticStop = (r) => r.type === "decision-answer" &&
     Number(r.q) === 1 &&
     r.by === "worker" &&
     /^Stop — recommended; applied without asking/.test(String(r.answer));
@@ -479,6 +479,14 @@ export function checkProblem(read, rel) {
     const counts = lastOf(decisionRows(read, rel), "decision-counts");
     if (counts === null)
         return `no \`decision-counts\` row names ${path.basename(rel)}; run Decision Pause step 2's \`decisions counts\` block for it, then check again`;
+    const header = decisionHeader(read(rel) ?? "");
+    const attemptLine = header.From === "verify"
+        ? "Verify attempt"
+        : header.From === "holistic"
+            ? "Holistic attempt"
+            : null;
+    if (attemptLine !== null && !/^[0-9]+$/.test(header[attemptLine] ?? ""))
+        return `a \`From: ${header.From}\` pause has no \`${attemptLine}:\` line; add \`${attemptLine}: {n}\` to its header, then check again`;
     return itemProblem(read(rel) ?? "", counts.loop ?? null, counts.provenance === PROVENANCE_VERSION);
 }
 /**
@@ -1182,8 +1190,9 @@ function supersededPause(read, rel, abs, header) {
     if (!Number.isFinite(madeMs))
         return false;
     const made = Math.floor(madeMs / 1000) * 1000;
-    const pausedAttempt = /^[0-9]+$/.test(header["Verify attempt"] ?? "")
-        ? Number(header["Verify attempt"])
+    const attemptHeader = from === "verify" ? "Verify attempt" : "Holistic attempt";
+    const pausedAttempt = /^[0-9]+$/.test(header[attemptHeader] ?? "")
+        ? Number(header[attemptHeader])
         : null;
     const step = from === "verify" ? "build-plan-verify" : "build-plan-verify-holistic";
     return statusRowsBeside(read, rel).some((r) => r.type === "step-done" &&
@@ -1191,8 +1200,9 @@ function supersededPause(read, rel, abs, header) {
         r.step === step &&
         r.status === "DONE" &&
         (from === "holistic" || String(r.group) === header.Group) &&
-        Date.parse(String(r.at)) >= made &&
-        (pausedAttempt === null || Number(r.attempt) > pausedAttempt));
+        (pausedAttempt === null
+            ? Date.parse(String(r.at)) > made
+            : Date.parse(String(r.at)) >= made && Number(r.attempt) > pausedAttempt));
 }
 /**
  * The highest decision number among the run's pause files a later verification replaced
@@ -1264,6 +1274,7 @@ export function openDecision(logDir, tree, workflow, run, finished = []) {
             pauseStep: num("Pause step"),
             group: num("Group"),
             verifyAttempt: num("Verify attempt"),
+            holisticAttempt: num("Holistic attempt"),
             testAttempt: num("Test attempt"),
             plan: header.Plan ?? null,
             gate: header.Gate ?? null,

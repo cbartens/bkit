@@ -179,7 +179,7 @@ const HELPER_SOURCES = new Set([
   // The commit a feature's work starts after and its diff range, read by `context diff`, `challenge`, `branches` and `status`.
   path.join("commands", "workflow", "feature-base.ts"),
   // The build fix loops and each one's test step, read by `decisions`, `status` and `counters`.
-  path.join("commands", "workflow", "loops.ts"),
+  path.join("commands", "workflow", "loop-defs.ts"),
   // The decision-file readers and the skip and gate re-run rules, read by `decisions`, `status`, `steps` and `tasks`.
   path.join("commands", "workflow", "open-decision.ts"),
   // The `tests changed` verb, registered on `bkit tests` in tests.ts.
@@ -201,6 +201,20 @@ const HELPER_SOURCES = new Set([
   // Committed-tree gate receipts used by `ci push-gate`.
   path.join("commands", "ci", "push-gate.ts"),
 ]);
+
+it("registered commands include bkit loops next with workflow conventions", async () => {
+  const command = COMMANDS.find((candidate) => candidate.noun === "loops")!;
+  expect(command).toBeDefined();
+  expect(command.verbs.next).toBeDefined();
+  expect(conventionProblems(command, await ownCodesReturned("commands/workflow/loops.ts"))).toEqual(
+    [],
+  );
+  expect(HELPER_SOURCES.has(path.join("commands", "workflow", "loops.ts"))).toBe(false);
+  expect(HELPER_SOURCES.has(path.join("commands", "workflow", "loop-defs.ts"))).toBe(true);
+  expect(command.verbs.next!.flags.map((flag) => flag.name)).toEqual(
+    expect.arrayContaining(["file", "workflow", "loop", "group", "outbox", "bkit"]),
+  );
+});
 
 /** Every way a command source breaks "exports a command, and each is in COMMANDS"; empty = conforms. */
 async function exportProblems(rel: string): Promise<string[]> {

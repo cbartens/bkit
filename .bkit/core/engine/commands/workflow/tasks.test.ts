@@ -391,6 +391,7 @@ describe("bkit tasks tick", () => {
         "Question: VERIFY_GAPS",
         "From: verify",
         "Group: 1",
+        "Verify attempt: 1",
         "",
         ...question(1),
         ...question(2),

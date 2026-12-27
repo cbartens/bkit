@@ -27,6 +27,52 @@ import {
 } from "./open-decision.js";
 
 const tmpDirs: string[] = [];
+function countedTestPause(text: string) {
+  const f = pauseDir(text.replace("Status: OPEN", "Question: CHALLENGE"));
+  fs.writeFileSync(
+    path.join(f.logDir, "status.jsonl"),
+    `${JSON.stringify({ type: "decision-counts", workflow: "build", file: f.rel, at: "2026-11-01T00:00:00Z" })}\n`,
+  );
+  return f;
+}
+it("openDecision parses Holistic attempt from a holistic pause header for gateRerun resume", () => {
+  const f = countedTestPause(
+    `Status: OPEN\nFrom: holistic\nHolistic attempt: 3\n\n**Q1 — Gap:** accept?\nA) Accept — accept\nB) Fix now — repair\nRecommended: A) Accept — minor\n`,
+  );
+  expect(openDecision(f.logDir, f.tree, "build", 1)).toMatchObject({
+    from: "holistic",
+    holisticAttempt: 3,
+  });
+});
+
+it("openDecision preserves same-attempt holistic pauses and same-second headerless pauses", () => {
+  for (const attempt of [1, 2]) {
+    const f = countedTestPause(
+      `Status: OPEN\nFrom: holistic\nHolistic attempt: 2\n\n**Q1 — Gap:** accept?\nA) Accept — accept\nB) Fix now — repair\nRecommended: A) Accept — minor\n`,
+    );
+    fs.appendFileSync(
+      path.join(f.logDir, "status.jsonl"),
+      `${JSON.stringify({ type: "step-done", workflow: "build", step: "build-plan-verify-holistic", status: "DONE", at: "2026-11-01T00:01:00Z", parentSha: "a".repeat(40), artifacts: [], attempt })}\n`,
+    );
+    expect(openDecision(f.logDir, f.tree, "build", 1)).not.toBeNull();
+    fs.appendFileSync(
+      path.join(f.logDir, "status.jsonl"),
+      `${JSON.stringify({ type: "step-done", workflow: "build", step: "build-plan-verify-holistic", status: "DONE", at: "2026-11-01T00:02:00Z", parentSha: "a".repeat(40), artifacts: [], attempt: 3 })}\n`,
+    );
+    expect(openDecision(f.logDir, f.tree, "build", 1)).toBeNull();
+  }
+  const f = countedTestPause(
+    `Status: OPEN\nFrom: verify\nGroup: 1\n\n**Q1 — Gap:** accept?\nA) Accept — accept\nB) Fix now — repair\nRecommended: A) Accept — minor\n`,
+  );
+  const second = Math.floor(
+    fs.statSync(path.join(f.logDir, "build-decision-1-1.md")).mtimeMs / 1000,
+  );
+  fs.writeFileSync(
+    path.join(f.logDir, "status.jsonl"),
+    `${JSON.stringify({ type: "decision-counts", workflow: "build", file: f.rel, at: new Date(second * 1000).toISOString() })}\n${JSON.stringify({ type: "step-done", workflow: "build", step: "build-plan-verify", status: "DONE", at: new Date(second * 1000).toISOString(), parentSha: "a".repeat(40), artifacts: [], group: 1 })}\n`,
+  );
+  expect(openDecision(f.logDir, f.tree, "build", 1)).not.toBeNull();
+});
 afterEach(() => {
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -37,6 +83,7 @@ const orchestratorFile = (o: { answer?: string | null; from?: string } = {}) =>
     "Question: CHALLENGE",
     `From: ${o.from ?? "verify"}`,
     "Group: 1",
+    `${o.from === "holistic" ? "Holistic" : "Verify"} attempt: 1`,
     "",
     "**Q2 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
     "A) Accept — the item is recorded as accepted",
@@ -275,7 +322,13 @@ describe("decision file readers", () => {
 
 describe("gateRerun", () => {
   it("re-runs a red-gate pause laid out in two files", () => {
-    const orchestrator = ["Question: VERIFY_GAPS", "From: verify", "Group: 1", ""].join("\n");
+    const orchestrator = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+    ].join("\n");
     // `decisions counts` offers `Stop` in place of `Decide` when the file holds no item.
     const loop = { ...LOOP_QUESTION, options: ["Try again", "Stop"], recommended: "Stop" };
     const { tree, logDir, read, rel } = rowDir(orchestrator, [countsRow({ loop })]);
@@ -285,7 +338,10 @@ describe("gateRerun", () => {
   });
 
   const red = { gate: "FAIL", status: "OPEN", from: "holistic" };
-  const loopOnly = pause({ headers: ["Status: OPEN", "From: holistic"], loop: null });
+  const loopOnly = pause({
+    headers: ["Status: OPEN", "From: holistic", "Holistic attempt: 1"],
+    loop: null,
+  });
 
   it("is true for an open red-gate pause whose only undecided question is the loop question", () => {
     expect(gateRerun(red, loopOnly)).toEqual({ gateRerun: true, rerunFrom: "holistic" });
@@ -349,10 +405,13 @@ describe("skipProblem", () => {
     ["Q2 is undecided, not Accept", { headers: SETTLED, answer: null }],
     ['the loop question Q1 is "Try again", not Decide', { headers: SETTLED, loop: "A" }],
     ["Gate: FAIL header: the gate is red", { headers: [...SETTLED, "Gate: FAIL"] }],
-    ["no Source changed header", { headers: ["Status: DECIDED", "From: holistic"] }],
+    [
+      "no Source changed header",
+      { headers: ["Status: DECIDED", "From: holistic", "Holistic attempt: 1"] },
+    ],
     [
       'Source changed is "true", not false',
-      { headers: ["From: holistic", "Source changed: true"] },
+      { headers: ["From: holistic", "Holistic attempt: 1", "Source changed: true"] },
     ],
   ])("names the first failing fact: %s", (problem, o) => {
     expect(skipProblem(pause(o))).toBe(problem);
@@ -366,6 +425,7 @@ const oldFile = (o: { q1?: string | null; q2?: string | null } = {}) =>
     "Status: DECIDED",
     "From: verify",
     "Group: 1",
+    "Verify attempt: 1",
     "Source changed: false",
     "",
     "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
@@ -527,7 +587,14 @@ describe("decision rows", () => {
 
   /** A 6.2.0 red-gate pause in flight: the loop question in the file, Q2 answered in the file. */
   const inFlight = pause({
-    headers: ["Question: VERIFY_GAPS", "Status: OPEN", "From: verify", "Group: 1", "Gate: FAIL"],
+    headers: [
+      "Question: VERIFY_GAPS",
+      "Status: OPEN",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "Gate: FAIL",
+    ],
     loop: null,
     answer: "Fix now — the owner's choice",
   });
@@ -604,6 +671,7 @@ describe("decision rows", () => {
     "Question: VERIFY_GAPS",
     "From: verify",
     "Group: 1",
+    "Verify attempt: 1",
     "Source changed: false",
     "",
     "**Q1 — Task 3 [src/a.ts:10]:** no test-first evidence. Accept it?",
@@ -701,9 +769,14 @@ describe("decision rows", () => {
   });
 
   it("an old VERIFY_GAPS file with no readable question is not the open decision", () => {
-    const text = ["Question: VERIFY_GAPS", "Status: OPEN", "From: verify", "Group: 1", ""].join(
-      "\n",
-    );
+    const text = [
+      "Question: VERIFY_GAPS",
+      "Status: OPEN",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+    ].join("\n");
     const { tree, logDir } = rowDir(text, [startRow(false)]);
     expect(openDecision(logDir, tree, "build", 1)).toBeNull();
   });
@@ -721,7 +794,9 @@ describe("decision rows", () => {
 
   it("a decision file with no readable question reads OPEN with questions 0", () => {
     expect(statusOf([])).toBe("OPEN");
-    const empty = ["Question: CHALLENGE", "From: verify", "Group: 1", ""].join("\n");
+    const empty = ["Question: CHALLENGE", "From: verify", "Group: 1", "Verify attempt: 1", ""].join(
+      "\n",
+    );
     const { tree, logDir } = rowDir(empty, []);
     expect(openDecision(logDir, tree, "build", 1)).toMatchObject({
       status: "OPEN",
@@ -783,6 +858,7 @@ describe("pause settlement and live source change", () => {
       "Question: CHALLENGE",
       "From: verify",
       "Group: 1",
+      "Verify attempt: 1",
       "",
       'Reply with a letter per question, or "yes" to take every recommendation.',
       "",

@@ -284,7 +284,15 @@ describe("the Sensitive files rule after challenge round 1, group 5", () => {
       ...invokeReadLines(build, "bkit-build-plan-tasks"),
       ...invokeReadLines(build, "bkit-build-plan-gaps-remediate"),
     ];
-    expect(reads.length, "plan-tasks and both gaps-remediate passes").toBeGreaterThanOrEqual(3);
+    // One gaps-remediate pass serves both the verify and the holistic repair branch.
+    expect(reads.length, "plan-tasks and the shared gaps-remediate pass").toBeGreaterThanOrEqual(2);
+    const step9 = build.slice(
+      build.indexOf("### 🧠 Step 9 — Plan Gaps Remediate"),
+      build.indexOf("### 🔒 Gate 9"),
+    );
+    expect(step9).toContain("Step 8 sub-step 9 or Step 10 sub-step 6");
+    expect(step9).toContain("For verify:");
+    expect(step9).toContain("For holistic:");
 
     const recordedPaths = sensitiveApprovalPaths(section(build, /Decision Pause/));
     for (const line of reads) {

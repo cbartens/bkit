@@ -13,7 +13,7 @@ import * as path from "node:path";
 import { activeDoneSteps, activeDoneStepsSinceClean, activeRunStatusRows, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, managerUnstickEpisodes, runNumber, statusTimestamp, } from "../../ledgers/status.js";
 import { ASK_POINTS, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
-import { LOOPS } from "./loops.js";
+import { LOOPS } from "./loop-defs.js";
 import { checkoutOf, decisionHeader, parseDecisionItems, runPlanPath, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
@@ -685,7 +685,7 @@ function pointLimit(ctx) {
         allRuns: ctx.flags.allRuns === true,
     });
 }
-function limitOf(o) {
+export function limitOf(o) {
     const { point, run } = o;
     const frozen = run ? frozenAskSetting(run.file, run.workflow, point) : undefined;
     const setting = frozen ?? askSetting(o.cwd, point);

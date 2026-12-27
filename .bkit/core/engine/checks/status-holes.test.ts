@@ -1548,25 +1548,26 @@ describe("check — hole classes", () => {
 
   it("reports an untaken route arm as unexercised", () => {
     const build = deriveContract(flowMd("build"), "build");
-    const step12 = build.steps.find((s) => s.number === 12)!;
-    const routes = step12.calls.filter((c) => `${c.noun} ${c.verb}` === "counters route");
+    // Step 8's gate run is an arm: it runs only after a PASS verify with more groups to go.
+    const step8 = build.steps.find((s) => s.number === 8)!;
+    const routes = step8.calls.filter((c) => `${c.noun} ${c.verb}` === "tests run");
     expect(routes.map((c) => c.branch)).toEqual([true]);
     const step5 = build.steps.find((s) => s.number === 5)!;
     const finishes = step5.calls.filter((c) => `${c.noun} ${c.verb}` === "steps finish");
     expect(finishes.map((c) => c.branch).sort()).toEqual([false, true]);
     const verdict = check(replay("build", false), build);
     expect(verdict.holey).toBe(false);
-    const unit12 = contractUnits(build).find((u) => u.number === 12)!;
+    const unit8 = contractUnits(build).find((u) => u.number === 8)!;
     expect(verdict.unexercised).toContainEqual({
-      step: unit12.keys[0],
-      call: { noun: "counters", verb: "route" },
+      step: unit8.keys[0],
+      call: { noun: "tests", verb: "run" },
     });
     // Taking the arm as well leaves nothing unexercised for it.
     const taken = check(replay("build", true), build);
     expect(taken.holey).toBe(false);
     expect(taken.unexercised).not.toContainEqual({
-      step: unit12.keys[0],
-      call: { noun: "counters", verb: "route" },
+      step: unit8.keys[0],
+      call: { noun: "tests", verb: "run" },
     });
     // With every arm taken, nothing is unexercised: not Step 16's arms, not `branches push`.
     expect(taken.unexercised).toEqual([]);
@@ -1659,11 +1660,14 @@ describe("check — hole classes", () => {
   it("never reports the rows build writes outside its numbered steps as unexpected", () => {
     const md = flowMd("build");
     const build = deriveContract(md, "build");
-    const after: Array<[string, StatusRow[]]> = [
+    // `postCalls`: how many of the step's own post calls come before the rows, as a Decision
+    // Pause follows the routing call that sends the run to it.
+    const after: Array<[string, StatusRow[], number]> = [
       // Step 7's `tests red` writes its own row between the group's start and finish rows.
       [
         "build-group-start",
         [callRow("build", "tests", "red"), stepRow("build", RED_STEP)] as StatusRow[],
+        0,
       ],
       // A Decision Pause after Run Tests writes `build-decision` with no step number.
       [
@@ -1672,11 +1676,17 @@ describe("check — hole classes", () => {
           callRow("build", "steps", "finish"),
           stepRow("build", "build-decision", { route: "tests" }),
         ] as StatusRow[],
+        1,
       ],
     ];
-    const rows = replay("build", false).flatMap((r): StatusRow[] => [
+    const replayed = replay("build", false);
+    const insertAfter = after.map(
+      ([key, extra, postCalls]) =>
+        [replayed.findIndex((r) => r.step === key) + postCalls, extra] as const,
+    );
+    const rows = replayed.flatMap((r, i): StatusRow[] => [
       r,
-      ...after.filter(([key]) => r.step === key).flatMap(([, x]) => x),
+      ...insertAfter.filter(([at]) => at === i).flatMap(([, extra]) => extra),
     ]);
     const verdict = check(rows, build);
     expect(verdict.unexpected).toEqual([]);
@@ -1689,6 +1699,48 @@ describe("check — hole classes", () => {
     // A step key the contract does not name is still unexpected.
     const invented = check([...rows, stepRow("build", "build-invented") as StatusRow], build);
     expect(invented.unexpected).toEqual([{ step: "build-invented" }]);
+  });
+
+  it("holistic Step 9 replay accounts for both remediation branches", () => {
+    const build = deriveContract(flowMd("build"), "build");
+    const unit9 = contractUnits(build).find((u) => u.number === 9)!;
+    expect(unit9, "Step 9 contract unit").toBeDefined();
+    const verifyKey = "build-plan-gaps-remediate";
+    const holisticKey = "build-plan-gaps-remediate-holistic";
+    expect(unit9.keys).toEqual(expect.arrayContaining([verifyKey, holisticKey]));
+    const finishes = unit9.calls.filter((c) => `${c.noun} ${c.verb}` === "steps finish");
+    expect(finishes.length, "one finish call per remediation branch").toBeGreaterThanOrEqual(2);
+    const loops = unit9.calls.filter((c) => `${c.noun} ${c.verb}` === "loops next");
+    expect(loops.length, "the resume read and the route call").toBeGreaterThanOrEqual(2);
+
+    const full = replay("build", true);
+    const without = (key: string) => full.filter((r) => r.step !== key);
+    // Each branch on its own: the other branch's row never ran, and nothing is missing or invented.
+    for (const [branch, other] of [
+      [verifyKey, holisticKey],
+      [holisticKey, verifyKey],
+    ] as const) {
+      const verdict = check(without(other), build);
+      const label = `${branch} branch`;
+      expect(verdict.unexpected, label).toEqual([]);
+      expect(verdict.unattributable, label).toEqual([]);
+      expect(verdict.evidenceHoles, label).toEqual([]);
+      expect(
+        verdict.unexercised.filter((u) => u.step === branch),
+        label,
+      ).toEqual([]);
+    }
+    // Both branches replayed leave no Step 9 call unexercised.
+    const both = check(full, build);
+    expect(both.unexpected).toEqual([]);
+    expect(both.evidenceHoles).toEqual([]);
+    expect(both.unexercised.filter((u) => unit9.keys.includes(u.step))).toEqual([]);
+    // A remediation key outside the contract is still unexpected.
+    const invented = check(
+      [...full, stepRow("build", "build-plan-gaps-remediate-other") as StatusRow],
+      build,
+    );
+    expect(invented.unexpected).toEqual([{ step: "build-plan-gaps-remediate-other" }]);
   });
 
   it("gives each group-loop repeat its own gaps", () => {

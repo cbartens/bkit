@@ -53,11 +53,13 @@ import {
   type FlagValue,
   type RunContext,
 } from "../lib.js";
-import { fixTestStep, gatedCheckStep } from "./loops.js";
+import { fixTestStep, gatedCheckStep } from "./loop-defs.js";
 import {
   gateRerun,
+  gateRerunAtCounts,
   groupHandoverClosed,
   hasOpenTakeover,
+  isAutomaticStop,
   type OpenDecision,
   openDecision,
   readRunPlan,
@@ -1147,7 +1149,7 @@ export const statusCommand: CommandSpec = {
                   .filter((s) => s.step === `${workflow}-decision`)
                   .flatMap((s) => s.artifacts),
               );
-        const rerun = gateRerun(
+        let rerun = gateRerun(
           open,
           open === null
             ? ""
@@ -1166,6 +1168,43 @@ export const statusCommand: CommandSpec = {
           workflow === "build" && resumed.active
             ? verificationRecovery(runs, resumed, open, file, root)
             : null;
+        if (recovery !== null) rerun = { gateRerun: false, rerunFrom: null };
+        else if (workflow === "build" && resumed.active && open !== null && !rerun.gateRerun) {
+          const rows = readStatusRows(file);
+          const start = rows
+            .map((r) => r.type === "workflow-started" && r.workflow === "build")
+            .lastIndexOf(true);
+          const active = rows.slice(start + 1);
+          const openBase = path.basename(open.file);
+          const openPath = path.resolve(root, open.file);
+          const sameFile = (r: StatusRow) =>
+            typeof r.file === "string" &&
+            (path.resolve(root, r.file) === openPath || path.basename(r.file) === openBase);
+          const counts = active.filter((r) => r.type === "decision-counts" && sameFile(r)).at(-1);
+          if (counts !== undefined) {
+            const answers = active
+              .slice(active.indexOf(counts) + 1)
+              .filter((r) => r.type === "decision-answer" && sameFile(r) && !isAutomaticStop(r));
+            const [only] = answers;
+            const named = active.some(
+              (r) =>
+                r.type === "step-done" &&
+                r.step === "build-decision" &&
+                Array.isArray(r.artifacts) &&
+                r.artifacts.some((a) => typeof a === "string" && path.basename(a) === openBase),
+            );
+            if (
+              !named &&
+              answers.length === 1 &&
+              (only?.by === "rerun" || only?.why === "rerun") &&
+              only.q === 1
+            )
+              rerun = gateRerunAtCounts((rel) => {
+                const abs = path.resolve(root, rel);
+                return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
+              }, open.file);
+          }
+        }
         let point = resumed;
         if (recovery !== null)
           point = at(openTakeover ? "build-plan-tasks" : recovery.target, {

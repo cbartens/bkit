@@ -8,7 +8,7 @@
     "reason": "1127: Q170 B.2 newest gap-group brief; Q171 B.1 writers open only brief-listed linked files; merged dev design-update spike FAIL (+13)"
   },
   "workflows": {
-    "ceiling": 58587,
+    "ceiling": 57629,
     "reason": "1127: Q170 B.2 newest gap-group brief; Q171 B.1 writers open only brief-listed linked files"
   }
 }

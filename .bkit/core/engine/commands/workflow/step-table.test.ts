@@ -17,6 +17,32 @@ import {
 } from "./step-table";
 
 const dirs: string[] = [];
+it("resumePoint places holistic retry decisions at Step 9 Plan Gaps Remediate and runProgress keeps holistic fixes ungrouped after all groups", async () => {
+  const file = log([
+    ...setUp("build"),
+    done("build", "build-plan-verify-holistic", { verdict: "FAIL" }),
+    done("build", "build-decision", { route: "retry" }),
+  ]);
+  expect((await resume("build", file)).json).toMatchObject({
+    step: "build-plan-gaps-remediate-holistic",
+    number: 9,
+    title: "Plan Gaps Remediate",
+    group: null,
+  });
+  const progress = runProgress({
+    workflow: "build",
+    step: "build-plan-gaps-remediate-holistic",
+    number: 9,
+    groups: [1, 2, 3],
+    group: 1,
+  });
+  expect(progress.progressLine).toContain("Step 9/16 Plan Gaps Remediate");
+  expect(progress.progressLine).not.toContain("Group 1 of");
+  expect(progress.percent).toBeGreaterThan(
+    runProgress({ workflow: "build", step: "build-plan-verify", groups: [1, 2, 3], group: 3 })
+      .percent,
+  );
+});
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -455,21 +481,39 @@ describe("bkit status resume", () => {
   });
 
   it.each([
-    ["build-plan-verify-holistic", "retry", "build-plan-gaps-remediate-holistic"],
-    ["build-plan-gaps-remediate-holistic", "retry", "build-plan-gaps-remediate-holistic"],
-    ["build-plan-verify-holistic", "holistic", "build-plan-verify-holistic"],
-  ])("a decision after %s with route %s resumes at %s", async (prior, route, step) => {
-    const file = log([
-      ...setUp("build"),
-      done("build", prior, { verdict: "FAIL" }),
-      done("build", "build-decision", { route }),
-    ]);
-    expect((await resume("build", file)).json).toMatchObject({
-      step,
+    {
+      prior: "build-plan-verify-holistic",
+      route: "retry",
+      step: "build-plan-gaps-remediate-holistic",
+      number: 9,
+    },
+    {
+      prior: "build-plan-gaps-remediate-holistic",
+      route: "retry",
+      step: "build-plan-gaps-remediate-holistic",
+      number: 9,
+    },
+    {
+      prior: "build-plan-verify-holistic",
+      route: "holistic",
+      step: "build-plan-verify-holistic",
       number: 10,
-      after: "build-decision",
-    });
-  });
+    },
+  ])(
+    "a decision after $prior with route $route resumes at $step",
+    async ({ prior, route, step, number }) => {
+      const file = log([
+        ...setUp("build"),
+        done("build", prior, { verdict: "FAIL" }),
+        done("build", "build-decision", { route }),
+      ]);
+      expect((await resume("build", file)).json).toMatchObject({
+        step,
+        number,
+        after: "build-decision",
+      });
+    },
+  );
 
   it("a continue decision after a holistic round resumes at Build Challenge", async () => {
     for (const prior of ["build-plan-verify-holistic", "build-plan-gaps-remediate-holistic"]) {
@@ -511,7 +555,7 @@ describe("bkit status resume", () => {
     ]);
     expect((await resume("build", file)).json).toMatchObject({
       step: "build-plan-gaps-remediate-holistic",
-      number: 10,
+      number: 9,
       after: "build-decision",
     });
   });

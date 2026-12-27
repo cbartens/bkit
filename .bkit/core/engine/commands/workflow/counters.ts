@@ -37,7 +37,7 @@ import {
   type EscalateWorkflow,
 } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
-import { LOOPS } from "./loops.js";
+import { LOOPS } from "./loop-defs.js";
 import {
   checkoutOf,
   decisionHeader,
@@ -926,7 +926,7 @@ function pointLimit(
   });
 }
 
-function limitOf(o: {
+export function limitOf(o: {
   cwd: string;
   point: AskPoint;
   run: { file: string; workflow: string } | undefined;

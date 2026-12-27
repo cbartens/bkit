@@ -1143,6 +1143,7 @@ describe("missing verification evidence recovery over the real CLI", () => {
       "Status: OPEN",
       `From: ${from}`,
       "Group: 1",
+      from === "holistic" ? "Holistic attempt: 1" : "Verify attempt: 1",
       "Source changed: false",
       "",
       "**Q1 — Task 1 gap:** accept it?",

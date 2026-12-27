@@ -61,7 +61,7 @@ import {
   loopProgress,
 } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
-import { type FixLoop, LOOPS, loopGateStep } from "./loops.js";
+import { type FixLoop, LOOPS, loopGateStep } from "./loop-defs.js";
 import {
   checkProblem,
   checkoutOf,
@@ -72,6 +72,7 @@ import {
   EXIT_NO_STATUS,
   gateRerun,
   gateRerunAtCounts,
+  isAutomaticStop,
   hasOpenTakeover,
   letterAt,
   loopAutoStopped,
@@ -499,6 +500,44 @@ const answerRow = (
   by: string,
   extra: Record<string, unknown> = {},
 ) => appendRow(file, cwd, { type: "decision-answer", q, answer, by, ...extra });
+
+/**
+ * The gate re-run an earlier `route --rerun` answer already started: the pause's only answer since
+ * its last `decision-counts` row is the engine's `rerun` Q1 and no `build-decision` row names the
+ * file.
+ */
+function interruptedGateRerun(file: string): ReturnType<typeof gateRerunAtCounts> | null {
+  const statusFile = path.join(path.dirname(file), "status.jsonl");
+  const text = readIf(statusFile);
+  if (text === null) return null;
+  const parsed = parseStatusLines(text, statusFile);
+  if ("line" in parsed) return null;
+  const start = parsed.rows
+    .map((r) => r.type === "workflow-started" && r.workflow === "build")
+    .lastIndexOf(true);
+  const active = parsed.rows.slice(start + 1);
+  const sameFile = (r: Record<string, unknown>) =>
+    typeof r.file === "string" &&
+    path.resolve(path.dirname(statusFile), path.basename(r.file)) === path.resolve(file);
+  const counts = active.filter((r) => r.type === "decision-counts" && sameFile(r)).at(-1);
+  if (counts === undefined) return null;
+  const answers = active
+    .slice(active.indexOf(counts) + 1)
+    .filter((r) => r.type === "decision-answer" && sameFile(r) && !isAutomaticStop(r));
+  const [only] = answers;
+  if (answers.length !== 1 || (only.by !== "rerun" && only.why !== "rerun") || only.q !== 1)
+    return null;
+  const named = active.some(
+    (r) =>
+      r.type === "step-done" &&
+      r.step === "build-decision" &&
+      Array.isArray(r.artifacts) &&
+      r.artifacts.some((a) => typeof a === "string" && path.basename(a) === path.basename(file)),
+  );
+  if (named) return null;
+  const at = gateRerunAtCounts(readIf, file);
+  return at.gateRerun && at.rerunFrom !== null ? at : null;
+}
 
 /** The ask point a decision file's header names, else null: `Question` picks it, `From` picks a gap pause's. */
 function headerAskPoint(file: string): AskPoint | null {
@@ -1004,13 +1043,14 @@ export const decisionsCommand: CommandSpec = {
   verbs: {
     check: {
       summary:
-        "Check the orchestrator's decision file: a decision-counts row names it, lettered options with effects, a Recommended and a Default if unanswered line per question, no repeated number, no Q1 beside the engine's loop question. Print show and handoverShow, the handover's copy without the command lines.",
+        "Check the orchestrator's decision file: a decision-counts row names it, lettered options with effects, a Recommended and a Default if unanswered line per question, a Verify attempt or Holistic attempt line in a verify or holistic pause, no repeated number, no Q1 beside the engine's loop question. Print show and handoverShow, the handover's copy without the command lines.",
       use: "workflow",
       flags: [{ name: "file", type: "string", required: true, help: "the decision file" }],
       output: {
         file: "the decision file checked",
         questions: "number of questions in it",
-        problem: "null, or the first rule it breaks, naming the question",
+        problem:
+          "null, or the first rule it breaks, naming the question or the missing attempt line",
         gateRerun: "whether the checked pause qualifies for a red gate re-run",
         rerunFrom: "verify | holistic | tests when gateRerun is true, else null",
         show: "the recorded loop display lines with the current retry effect; empty without a loop",
@@ -1020,7 +1060,7 @@ export const decisionsCommand: CommandSpec = {
       exitCodes: {
         [EXIT_NO_STATUS]: "the status.jsonl beside the decision file has a malformed line",
         [EXIT_BAD_DECISION]:
-          "no decision-counts row names the file, or it breaks an item rule: fix it as `problem` says, then check again",
+          "no decision-counts row names the file, a verify or holistic pause has no attempt line, or it breaks an item rule: fix it as `problem` says, then check again",
       },
       run: (ctx) => {
         const file = path.resolve(ctx.cwd, String(ctx.flags.file));
@@ -2045,30 +2085,32 @@ export const decisionsCommand: CommandSpec = {
             readIf,
             file,
           );
-          if (!g.gateRerun || g.rerunFrom === null)
+          const interrupted = g.gateRerun ? null : interruptedGateRerun(file);
+          if ((!g.gateRerun || g.rerunFrom === null) && interrupted === null)
             throw new CommandError(
               EXIT.USAGE,
               `${path.basename(file)} is not an open pause that only asks to retry a red gate`,
             );
           if (onVerifyOrHolistic && live === null) return recover();
-          answerRerun(file, ctx.cwd);
-          const target = resolveDecisionTarget("build", g.rerunFrom, undefined, { openTakeover })!;
+          if (interrupted === null) answerRerun(file, ctx.cwd);
+          const rerunFrom = (interrupted ?? g).rerunFrom!;
+          const target = resolveDecisionTarget("build", rerunFrom, undefined, { openTakeover })!;
           ctx.emit({
             ...base,
-            route: g.rerunFrom,
-            record: g.rerunFrom,
+            route: rerunFrom,
+            record: rerunFrom,
             step: target,
             number: stepAt(target).number,
             subStep:
               target === "build-plan-tasks"
                 ? 1
-                : g.rerunFrom === "verify"
+                : rerunFrom === "verify"
                   ? 7
-                  : g.rerunFrom === "holistic"
+                  : rerunFrom === "holistic"
                     ? 4
                     : 1,
             gateRerun: true,
-            rerunFrom: g.rerunFrom,
+            rerunFrom: rerunFrom,
             recovery: false,
           });
           return EXIT.OK;
@@ -2243,7 +2285,7 @@ export const decisionsCommand: CommandSpec = {
           target = resolveDecisionTarget("build", rerun.rerunFrom, undefined, { openTakeover });
           if (target !== "build-plan-tasks")
             subStep = rerun.rerunFrom === "verify" ? 7 : rerun.rerunFrom === "holistic" ? 4 : 1;
-        } else if (target === "build-plan-gaps-remediate-holistic") subStep = 8;
+        }
         if (target === undefined)
           return refuse(`no step follows route ${route} from a ${from || "headerless"} pause`);
 

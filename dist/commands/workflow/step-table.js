@@ -98,8 +98,8 @@ export const WORKFLOW_STEPS = {
         // Step 10 when no group is open.
         {
             step: "build-plan-gaps-remediate-holistic",
-            number: 10,
-            title: "Plan Verify Holistic",
+            number: 9,
+            title: "Plan Gaps Remediate",
             resumeAt: "build-plan-tasks",
         },
         // The reports are written: Step 11 continues at `bkit challenge merge`.
@@ -273,19 +273,22 @@ export const isResumable = (w) => w in WORKFLOW_STEPS;
 /** A completed numbered position, with build groups expanded in plan order. */
 export function runProgress(input) {
     const table = WORKFLOW_STEPS[input.workflow];
-    const entry = table.find((s) => input.number === undefined ? s.step === input.step : s.number === input.number);
+    const entry = table.find((s) => s.number === input.number && s.step === input.step) ??
+        table.find((s) => s.number === input.number) ??
+        table.find((s) => input.step !== undefined && s.step === input.step);
     if (entry === undefined)
         throw new Error("unknown workflow progress position");
     const steps = new Set(table.map((s) => s.number)).size;
     const groups = input.groups?.length ? input.groups : [1];
     const ordinal = Math.max(1, groups.indexOf(input.group ?? groups[0]) + 1);
-    const grouped = input.workflow === "build" && entry.number >= 7 && entry.number <= 9;
+    const holisticFix = entry.step === "build-plan-gaps-remediate-holistic";
+    const grouped = input.workflow === "build" && entry.number >= 7 && entry.number <= 9 && !holisticFix;
     const total = input.workflow === "build" ? 13 + 3 * groups.length : steps;
     const position = input.workflow !== "build" || entry.number < 7
         ? entry.number
         : grouped
             ? 6 + 3 * (ordinal - 1) + entry.number - 6
-            : 6 + 3 * groups.length + entry.number - 9;
+            : 6 + 3 * groups.length + (holisticFix ? 10 : entry.number) - 9;
     const percent = entry.number === steps ? 100 : Math.min(99, Math.round((100 * position) / total));
     const filled = Math.min(10, Math.max(0, Math.round(percent / 10)));
     let progressLine = `Progress: ${"█".repeat(filled)}${"░".repeat(10 - filled)} ${percent}% · Step ${entry.number}/${steps} ${entry.title}`;

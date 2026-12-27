@@ -10,8 +10,8 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { activeCheckRows, checkoutRoot, deriveFindingStatuses, evaluateStaleRejectedChecks, reviewVerdict, snapshotFindings, } from "./review-findings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, tsCompare, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
-import { fixTestStep, gatedCheckStep } from "./loops.js";
-import { gateRerun, groupHandoverClosed, hasOpenTakeover, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
+import { fixTestStep, gatedCheckStep } from "./loop-defs.js";
+import { gateRerun, gateRerunAtCounts, groupHandoverClosed, hasOpenTakeover, isAutomaticStop, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
 import { WORKFLOW_STEPS, isResumable, recoveryTarget, resumePoint, } from "./step-table.js";
 // ---------------------------------------------------------------------------
 // Shared with counters / steps
@@ -910,7 +910,7 @@ export const statusCommand = {
                     : openDecision(path.dirname(file), root, workflow, runNumber(runs, workflow), current.steps
                         .filter((s) => s.step === `${workflow}-decision`)
                         .flatMap((s) => s.artifacts));
-                const rerun = gateRerun(open, open === null
+                let rerun = gateRerun(open, open === null
                     ? ""
                     : (rel) => {
                         const abs = path.resolve(root, rel);
@@ -924,6 +924,38 @@ export const statusCommand = {
                 const recovery = workflow === "build" && resumed.active
                     ? verificationRecovery(runs, resumed, open, file, root)
                     : null;
+                if (recovery !== null)
+                    rerun = { gateRerun: false, rerunFrom: null };
+                else if (workflow === "build" && resumed.active && open !== null && !rerun.gateRerun) {
+                    const rows = readStatusRows(file);
+                    const start = rows
+                        .map((r) => r.type === "workflow-started" && r.workflow === "build")
+                        .lastIndexOf(true);
+                    const active = rows.slice(start + 1);
+                    const openBase = path.basename(open.file);
+                    const openPath = path.resolve(root, open.file);
+                    const sameFile = (r) => typeof r.file === "string" &&
+                        (path.resolve(root, r.file) === openPath || path.basename(r.file) === openBase);
+                    const counts = active.filter((r) => r.type === "decision-counts" && sameFile(r)).at(-1);
+                    if (counts !== undefined) {
+                        const answers = active
+                            .slice(active.indexOf(counts) + 1)
+                            .filter((r) => r.type === "decision-answer" && sameFile(r) && !isAutomaticStop(r));
+                        const [only] = answers;
+                        const named = active.some((r) => r.type === "step-done" &&
+                            r.step === "build-decision" &&
+                            Array.isArray(r.artifacts) &&
+                            r.artifacts.some((a) => typeof a === "string" && path.basename(a) === openBase));
+                        if (!named &&
+                            answers.length === 1 &&
+                            (only?.by === "rerun" || only?.why === "rerun") &&
+                            only.q === 1)
+                            rerun = gateRerunAtCounts((rel) => {
+                                const abs = path.resolve(root, rel);
+                                return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
+                            }, open.file);
+                    }
+                }
                 let point = resumed;
                 if (recovery !== null)
                     point = at(openTakeover ? "build-plan-tasks" : recovery.target, {

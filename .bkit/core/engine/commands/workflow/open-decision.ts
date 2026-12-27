@@ -296,7 +296,7 @@ const lastOf = <T>(rows: StatusRow[], type: string): T | null =>
   (rows.filter((r) => r.type === type).at(-1) as T | undefined) ?? null;
 
 /** A loop question's automatic `Stop` row: Q1 answered `Stop` by a worker apply. */
-const isAutomaticStop = (r: StatusRow): boolean =>
+export const isAutomaticStop = (r: StatusRow): boolean =>
   r.type === "decision-answer" &&
   Number(r.q) === 1 &&
   r.by === "worker" &&
@@ -589,6 +589,15 @@ export function checkProblem(read: ReadText, rel: string): string | null {
   const counts = lastOf<DecisionCountsRow>(decisionRows(read, rel), "decision-counts");
   if (counts === null)
     return `no \`decision-counts\` row names ${path.basename(rel)}; run Decision Pause step 2's \`decisions counts\` block for it, then check again`;
+  const header = decisionHeader(read(rel) ?? "");
+  const attemptLine =
+    header.From === "verify"
+      ? "Verify attempt"
+      : header.From === "holistic"
+        ? "Holistic attempt"
+        : null;
+  if (attemptLine !== null && !/^[0-9]+$/.test(header[attemptLine] ?? ""))
+    return `a \`From: ${header.From}\` pause has no \`${attemptLine}:\` line; add \`${attemptLine}: {n}\` to its header, then check again`;
   return itemProblem(
     read(rel) ?? "",
     counts.loop ?? null,
@@ -1182,6 +1191,7 @@ export interface OpenDecision {
   pauseStep: number | null;
   group: number | null;
   verifyAttempt: number | null;
+  holisticAttempt: number | null;
   testAttempt: number | null;
   plan: string | null;
   gate: string | null;
@@ -1364,8 +1374,9 @@ function supersededPause(
   const madeMs = counts === undefined ? fs.statSync(abs).mtimeMs : Date.parse(String(counts.at));
   if (!Number.isFinite(madeMs)) return false;
   const made = Math.floor(madeMs / 1000) * 1000;
-  const pausedAttempt = /^[0-9]+$/.test(header["Verify attempt"] ?? "")
-    ? Number(header["Verify attempt"])
+  const attemptHeader = from === "verify" ? "Verify attempt" : "Holistic attempt";
+  const pausedAttempt = /^[0-9]+$/.test(header[attemptHeader] ?? "")
+    ? Number(header[attemptHeader])
     : null;
   const step = from === "verify" ? "build-plan-verify" : "build-plan-verify-holistic";
   return statusRowsBeside(read, rel).some(
@@ -1375,8 +1386,9 @@ function supersededPause(
       r.step === step &&
       r.status === "DONE" &&
       (from === "holistic" || String(r.group) === header.Group) &&
-      Date.parse(String(r.at)) >= made &&
-      (pausedAttempt === null || Number(r.attempt) > pausedAttempt),
+      (pausedAttempt === null
+        ? Date.parse(String(r.at)) > made
+        : Date.parse(String(r.at)) >= made && Number(r.attempt) > pausedAttempt),
   );
 }
 
@@ -1457,6 +1469,7 @@ export function openDecision(
       pauseStep: num("Pause step"),
       group: num("Group"),
       verifyAttempt: num("Verify attempt"),
+      holisticAttempt: num("Holistic attempt"),
       testAttempt: num("Test attempt"),
       plan: header.Plan ?? null,
       gate: header.Gate ?? null,
