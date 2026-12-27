@@ -4,6 +4,8 @@ All notable changes to `@cbartens/bkit` are documented here.
 
 Format: `## [version] — YYYY-MM-DD`
 
+Any release can hold a breaking change, marked `BREAKING` in its entry. What the version numbers mean: `.bkit/install.md` § What the version number means.
+
 ---
 
 ## [Unreleased]

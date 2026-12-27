@@ -1210,10 +1210,11 @@ Clause section lines:
     - kept: no bkit verb lists issues, reads these fields or writes them outside a workflow step; the same MCP read returns title, labels, state, body and blocker ids, so a `bkit issues fetch` or `bkit issues blocked-by` per issue would repeat it (`command-output`)
 
 ```text
-**Tracker MCPs:** Where a step names a `bkit issues` verb, use it. **If** the verb prints `tracker.done: false` or exits 80 → repeat the operation through the configured tracker MCP. For every other tracker read or write, use the tracker MCP.
+**Tracker MCPs:** Where a step names a `bkit issues` verb, use it. **If** it prints `tracker.done: false` or exits 80 → repeat the operation through the configured tracker MCP. Use the tracker MCP for everything else: searching, listing, creating, editing, commenting.
 ```
 
 ```retired
+**Tracker MCPs:** Where a step names a `bkit issues` verb, use it. **If** the verb prints `tracker.done: false` or exits 80 → repeat the operation through the configured tracker MCP. For every other tracker read or write, use the tracker MCP.
 **Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP only when a verb prints `tracker.done: false` or exits 80.
 **Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP ONLY when a verb prints `tracker.done: false` or exits 80.
 **Tracker MCPs:** Tracker reads / writes via `bkit` verbs; configured tracker MCP ONLY when a verb prints `tracker.done: false` or exits 80.

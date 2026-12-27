@@ -56,6 +56,21 @@ Upgrade `@cbartens/bkit` to the latest version in this repo and finish the resyn
 6. Print the summary only in the current chat or terminal. Include the resolved version, which advisories you applied or skipped (with reasons for skips), which templates you adopted or skipped (with reasons), and which skills you reconciled or could not reconcile (with errors). Keep the summary out of `docs/` and its index, `.agents/docs.md`.
 ````
 
+### What the version number means
+
+A version number shows how big a release is, not whether it is safe to take:
+
+<!-- prettier-ignore -->
+| Part that goes up | The release holds | Example |
+| --- | --- | --- |
+| MAJOR | A major feature | `6.3.0` → `7.0.0` |
+| MINOR | Improvements | `6.3.0` → `6.4.0` |
+| PATCH | Bug fixes | `6.3.0` → `6.3.1` |
+
+- Any release can hold a breaking change, a patch included. The [changelog](https://github.com/cbartens/bkit/blob/main/CHANGELOG.md) marks each one `BREAKING`.
+- Before you upgrade, look for `BREAKING` in the changelog entry of every version after the one in `.bkit/version`, and read what each one asks you to change.
+- A published version keeps its number.
+
 ## Install
 
 bkit is published publicly on npmjs (`https://registry.npmjs.org`). Add it to a consumer repo:

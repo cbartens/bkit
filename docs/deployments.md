@@ -763,11 +763,11 @@ Code pushes to `dev` run the full local gate. An eligible bookkeeping push runs 
 <!-- prettier-ignore -->
 | Pin form | Behaviour | Use when |
 | --- | --- | --- |
-| `@v1` (sliding) | Auto-receives non-breaking `v1.x.y` patches | Default — every consumer should use this |
+| `@v1` (sliding) | Receives every `v1.x.y` release automatically, including one with a change marked `BREAKING` | Default — every consumer should use this |
 | `@v1.0.2` (immutable) | Frozen on a specific patch | Reproducibility-critical pipelines, or temporary unblock if `v1` is broken |
 | `@<sha>` | Frozen on a specific commit | High-security supply-chain contexts only |
 
-Breaking changes ship as `v2.0.0` and the workflow auto-creates a separate `v2` sliding tag — `v1` consumers stay on `v1.x.y` until they explicitly opt in.
+A new MAJOR version such as `v2.0.0` gets its own sliding tag, `v2`, so `v1` consumers stay on `v1.x.y` until they opt in. A breaking change can ship in any release, so read the changelog for `BREAKING`. What the version numbers mean: `.bkit/install.md` § What the version number means.
 
 **Mechanics:**
 
