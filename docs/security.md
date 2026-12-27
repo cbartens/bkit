@@ -62,6 +62,7 @@ GitHub tracker calls run through `gh` with `GH_TOKEN` set from `BKIT_GH_TOKEN` w
 | Input | Checked in | How |
 | --- | --- | --- |
 | CLI invocation and ledger rows | CLI flag parsing and `.bkit/core/engine/ledgers/telemetry.ts` | The command validates the flags and ledger row kind, writer and required fields before append. |
+| Task and verification plan, green and decision paths | `.bkit/core/engine/commands/workflow/tasks.ts` and `steps.ts` | Reject paths outside the checkout, including symbolic link escapes, with exit 2 before input reads or effects. Absolute paths inside the checkout are accepted. |
 | Paths and identities for a comment update | `.bkit/core/engine/commands/workflow/tracker.ts` | Resolve the owning session or run and check provider evidence against private progress state (§ Workflow comment ownership). |
 | Cloud event and feature identifier | `.github/workflows/bkit-cloud.yml` | Check event provenance, parse the identifier with the engine and validate it before constructing a path. |
 | Shell input and Actions expressions | Project commands and host guardrails | Pass variable arguments as argv. Route untrusted Actions values through the step environment. See § Shell Injection and § Shell-Edit Inspection (GateGuard hooks). |

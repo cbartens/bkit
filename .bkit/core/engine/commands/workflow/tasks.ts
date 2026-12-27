@@ -64,9 +64,53 @@ interface Plan {
   tasks: PlanTaskBlock[];
 }
 
+/** Resolve a plan-related input without allowing lexical or symbolic link escapes. */
+export function containedPlanInput(cwd: string, arg: string): string {
+  const file = path.resolve(cwd, arg);
+  const outside = (base: string, target: string) => {
+    const rel = path.relative(base, target);
+    return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  };
+  const refuse = () => {
+    throw new CommandError(EXIT.USAGE, `${arg} must name a file inside the checkout`);
+  };
+  if (!path.isAbsolute(arg) && outside(path.resolve(cwd), file)) refuse();
+  const realpath = fs.realpathSync.native ?? fs.realpathSync;
+  try {
+    let existing = file;
+    while (!fs.lstatSync(existing, { throwIfNoEntry: false })) {
+      const parent = path.dirname(existing);
+      if (parent === existing) refuse();
+      existing = parent;
+    }
+    const realRoot = realpath(cwd);
+    const realExisting = realpath(existing);
+    if (outside(realRoot, realExisting)) refuse();
+    const realTarget =
+      existing === file ? realExisting : path.join(realExisting, path.relative(existing, file));
+    const rel = path.relative(realRoot, realTarget);
+    if (rel !== "") {
+      let cur = realRoot;
+      for (const seg of rel.split(path.sep)) {
+        if (seg.toLowerCase() === ".git") refuse();
+        cur = path.join(cur, seg);
+        if (
+          fs.statSync(cur, { throwIfNoEntry: false })?.isDirectory() === true &&
+          fs.lstatSync(path.join(cur, ".git"), { throwIfNoEntry: false }) !== undefined
+        )
+          refuse();
+      }
+    }
+  } catch (error) {
+    if (error instanceof CommandError) throw error;
+    refuse();
+  }
+  return file;
+}
+
 /** The plan at `arg`, its blocks parsed: exit 2 for no such file or a block that does not parse, 1 for no task blocks. */
 function readPlan(cwd: string, arg: string): Plan {
-  const file = path.resolve(cwd, arg);
+  const file = containedPlanInput(cwd, arg);
   if (fs.statSync(file, { throwIfNoEntry: false })?.isFile() !== true)
     throw new CommandError(EXIT.USAGE, `${arg} does not exist`);
   const text = fs.readFileSync(file, "utf-8");
@@ -615,6 +659,8 @@ export function preparePlanTick(opts: {
     decisionArg,
     allowCrossGroup,
   } = opts;
+  for (const arg of [planArg, greenArg, decisionArg])
+    if (arg !== undefined) containedPlanInput(cwd, arg);
   if (greenArg === "") throw new CommandError(EXIT.USAGE, "--green must be non-empty");
   if (decisionArg === "") throw new CommandError(EXIT.USAGE, "--decision must be non-empty");
   if (tasksFlag === undefined && greenArg === undefined && decisionArg === undefined)

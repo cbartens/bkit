@@ -125,6 +125,7 @@ import {
 } from "./tests.js";
 import {
   addTakeoverTasks,
+  containedPlanInput,
   PlanTickTasksError,
   preparePlanTick,
   type PlanTickPreparation,
@@ -1530,6 +1531,11 @@ async function finish(ctx: RunContext): Promise<number> {
   const group = positiveInt(f.group, "group");
   const agents = list(f.agent);
 
+  if (workflow === "build" && ["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
+    for (const arg of [str(f.plan), str(f.green)])
+      if (arg !== undefined) containedPlanInput(ctx.cwd, arg);
+  }
+
   // Attempt: given, next from the log, or another step's counter.
   if ([f.attempt, f.attemptOf].filter((v) => v !== undefined).length > 1)
     throw new CommandError(EXIT.USAGE, "give --attempt or --attempt-of, not both");
@@ -1543,6 +1549,10 @@ async function finish(ctx: RunContext): Promise<number> {
     derived = true;
   } else {
     attempt = nonNegativeInt(f.attempt, "attempt");
+  }
+  if (workflow === "build" && ["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
+    const green = str(f.green);
+    if (green !== undefined) containedPlanInput(ctx.cwd, fill(green, attempt));
   }
   const extras: Record<string, unknown> = fieldExtras(list(f.field));
   for (const spec of list(f.countField)) {

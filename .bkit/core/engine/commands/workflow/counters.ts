@@ -42,6 +42,7 @@ import {
   checkoutOf,
   decisionHeader,
   parseDecisionItems,
+  runPlanPath,
   SOURCE_PATHS,
   supersededDecisionNumber,
 } from "./open-decision.js";
@@ -793,10 +794,47 @@ export function loopProgress(
     return diff.stderr === "" ? true : null;
   };
   let codeChanged: boolean | null = null;
+  const changed = (from: Step, to: Step): boolean | null => {
+    const source = sourceChanged(from.parentSha, to.parentSha);
+    if (
+      source !== false ||
+      workflow !== "build" ||
+      !["build-plan-verify", "build-plan-verify-holistic"].includes(check) ||
+      from.failures === undefined ||
+      to.failures === undefined ||
+      to.failures >= from.failures
+    )
+      return source;
+    const top = checkoutOf(file, cwd);
+    const gitTop = git(top, ["rev-parse", "--show-toplevel"]);
+    if (gitTop === null) return false;
+    const realpath = fs.realpathSync.native ?? fs.realpathSync;
+    const canonical = (p: string) => {
+      try {
+        return realpath(p);
+      } catch {
+        return path.resolve(p);
+      }
+    };
+    const root = canonical(gitTop);
+    const planAbs = path.resolve(
+      canonical(top),
+      path.relative(path.resolve(top), runPlanPath(path.resolve(cwd, file))),
+    );
+    const rel = path.relative(root, planAbs);
+    if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+      return false;
+    const plan = rel.split(path.sep).join("/");
+    const before = runGit(root, ["show", `${from.parentSha}:${plan}`]);
+    const after = runGit(root, ["show", `${to.parentSha}:${plan}`]);
+    if (!before.ok || !after.ok) return false;
+    const normalize = (text: string) => text.replace(/^(\s*- )\[[ xX]\]/gm, "$1[ ]");
+    return normalize(before.stdout) !== normalize(after.stdout);
+  };
   let latestUnchanged = false;
   if (first && last && first !== last) {
-    codeChanged = sourceChanged(first.parentSha, last.parentSha);
-    if (codeChanged !== false && prev && sourceChanged(prev.parentSha, last.parentSha) === false) {
+    codeChanged = changed(first, last);
+    if (codeChanged !== false && prev && changed(prev, last) === false) {
       codeChanged = false;
       latestUnchanged = true;
     }

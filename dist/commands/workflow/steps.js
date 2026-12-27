@@ -37,7 +37,7 @@ import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, commentFileOf, postForV
 import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
 import { keepPinnedInstalls } from "./skills.js";
 import { PLAN_TASKS_STEP, isGitObjectSha, managedActiveWorkflowRows, planCaps, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
-import { addTakeoverTasks, PlanTickTasksError, preparePlanTick, } from "./tasks.js";
+import { addTakeoverTasks, containedPlanInput, PlanTickTasksError, preparePlanTick, } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
 /** The baseline file blob an agent can inspect while restoring one locked test. */
 function recordedTestBaseline(test) {
@@ -1223,6 +1223,11 @@ async function finish(ctx) {
     const step = String(f.step);
     const group = positiveInt(f.group, "group");
     const agents = list(f.agent);
+    if (workflow === "build" && ["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
+        for (const arg of [str(f.plan), str(f.green)])
+            if (arg !== undefined)
+                containedPlanInput(ctx.cwd, arg);
+    }
     // Attempt: given, next from the log, or another step's counter.
     if ([f.attempt, f.attemptOf].filter((v) => v !== undefined).length > 1)
         throw new CommandError(EXIT.USAGE, "give --attempt or --attempt-of, not both");
@@ -1238,6 +1243,11 @@ async function finish(ctx) {
     }
     else {
         attempt = nonNegativeInt(f.attempt, "attempt");
+    }
+    if (workflow === "build" && ["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
+        const green = str(f.green);
+        if (green !== undefined)
+            containedPlanInput(ctx.cwd, fill(green, attempt));
     }
     const extras = fieldExtras(list(f.field));
     for (const spec of list(f.countField)) {

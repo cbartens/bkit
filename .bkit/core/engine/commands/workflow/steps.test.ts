@@ -27,6 +27,7 @@ import {
   stepsCommand,
 } from "./steps";
 import { blockHash, runPlanPath } from "./tests";
+import { preparePlanTick } from "./tasks";
 
 /** A scratch root the engine's package-root lookup answers with, or null for the real one. */
 const pkgRootOverride = vi.hoisted(() => ({ dir: null as string | null }));
@@ -61,6 +62,219 @@ vi.mock("node:url", async (importOriginal) => {
 });
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
+
+function assertDecisionPreparationRefused(
+  cwd: string,
+  escaped: string,
+  target: string,
+  error: string,
+) {
+  expect(error).toContain("unknown flag --decision");
+  expect(() =>
+    preparePlanTick({ cwd, planArg: "plan.md", group: 1, decisionArg: escaped }),
+  ).toThrowError(expect.objectContaining({ code: 2 }));
+  const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+  expect(reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target)).toEqual(
+    [],
+  );
+}
+
+async function finishContainmentMatrix() {
+  for (const step of ["build-plan-verify", "build-plan-verify-holistic"]) {
+    const cwd = repo();
+    const outside = repo();
+    const body =
+      "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+    const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+    const decision = `Status: DECIDED\nQuestion: VERIFY_GAPS\nFrom: ${step.endsWith("holistic") ? "holistic" : "verify"}\nGroup: 1\n`;
+    write(
+      cwd,
+      "logs/verify-1.md",
+      `Verdict: PASS\nFailures: 0\nFixable: false\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\n${step.endsWith("holistic") ? "Holistic" : "Group 1"}\n\n## Groups Verified\nGroup 1\n\n## Integration Gaps\nNone\n\n## Previously Attempted\nNone\n\n## Notes\nSatisfied.\n\n## Identified Gaps Log\nNone\n`,
+    );
+    for (const root of [cwd, outside]) {
+      write(root, "plan.md", body);
+      write(root, "green.md", green);
+      write(root, "decision.md", decision);
+    }
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          "bkit:generate": "node -e \"require('fs').writeFileSync('generated-marker','ran')\"",
+        },
+      }),
+    );
+    fs.symlinkSync(outside, path.join(cwd, "parent"));
+    for (const flag of ["plan", "green", "decision"])
+      fs.symlinkSync(path.join(outside, `${flag}.md`), path.join(cwd, `link-${flag}.md`));
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "fixture");
+    const args = [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      `--step=${step}`,
+      "--group=1",
+      `--attempt-of=${step}:next`,
+      "--agent=bkit-build-plan-verify",
+      "--artifact=logs/verify-1.md",
+      "--message=chore(1-x): verify",
+    ];
+    for (const flag of ["plan", "green", "decision"]) {
+      const target = path.join(outside, `${flag}.md`);
+      for (const escaped of [
+        path.relative(cwd, target),
+        target,
+        `link-${flag}.md`,
+        `parent/${flag}.md`,
+      ]) {
+        const head = git(cwd, "rev-parse", "HEAD");
+        const status = git(cwd, "status", "--porcelain");
+        const index = git(cwd, "write-tree");
+        vi.mocked(fs.readFileSync).mockClear();
+        const result = await run(cwd, [
+          ...args,
+          `--plan=${flag === "plan" ? escaped : "plan.md"}`,
+          ...(flag === "plan" ? [] : [`--${flag}=${escaped}`]),
+        ]);
+        const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+        expect(result.code, `${step} ${flag} ${escaped}: ${result.err}`).toBe(2);
+        if (flag === "decision") {
+          assertDecisionPreparationRefused(cwd, escaped, target, result.err);
+        }
+        expect(
+          reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target),
+        ).toEqual([]);
+        expect(fs.readFileSync(target, "utf8")).toBe(
+          flag === "plan" ? body : flag === "green" ? green : decision,
+        );
+        expect(fs.readFileSync(path.join(cwd, "plan.md"), "utf8")).toBe(body);
+        expect(fs.existsSync(path.join(cwd, "generated-marker"))).toBe(false);
+        expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+        expect(git(cwd, "status", "--porcelain")).toBe(status);
+        expect(git(cwd, "write-tree")).toBe(index);
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+      }
+    }
+    const positive = await run(cwd, [
+      ...args,
+      `--plan=${path.join(cwd, "plan.md")}`,
+      `--green=${path.join(cwd, "green.md")}`,
+    ]);
+    expect(positive.code, positive.err).toBe(0);
+  }
+}
+it("steps finish build-plan-verify refuses --plan and --green paths traversing or symlinked outside cwd", async () => {
+  await expect(finishContainmentMatrix()).resolves.toBeUndefined();
+});
+
+const readsMatchingTarget = (reads: string[], target: string) =>
+  reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target);
+
+it("steps finish build-plan-verify refuses nested worktree plan and green paths from main checkout", async () => {
+  const cwd = repo();
+  const body =
+    "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  write(
+    cwd,
+    "logs/verify-1.md",
+    "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\nGroup 1\n\n## Groups Verified\nGroup 1\n\n## Integration Gaps\nNone\n\n## Previously Attempted\nNone\n\n## Notes\nSatisfied.\n\n## Identified Gaps Log\nNone\n",
+  );
+  write(cwd, "plan.md", body);
+  write(cwd, "green.md", green);
+  write(
+    cwd,
+    "package.json",
+    JSON.stringify({
+      scripts: {
+        "bkit:generate": "node -e \"require('fs').writeFileSync('generated-marker','ran')\"",
+      },
+    }),
+  );
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-qm", "fixture");
+
+  const nested = path.join(cwd, ".worktrees/child");
+  git(cwd, "worktree", "add", "-q", "-b", "feat/child", nested);
+  const nestedPlan = path.join(nested, "plan.md");
+  const nestedGreen = path.join(nested, "green.md");
+  const baseArgs = [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    "--workflow=build",
+    "--step=build-plan-verify",
+    "--group=1",
+    "--attempt-of=build-plan-verify:next",
+    "--agent=bkit-build-plan-verify",
+    "--artifact=logs/verify-1.md",
+    "--message=chore(1-x): verify",
+  ];
+
+  for (const [extra, target] of [
+    [["--plan=.worktrees/child/plan.md", "--green=green.md"], nestedPlan],
+    [["--plan=plan.md", "--green=.worktrees/child/green.md"], nestedGreen],
+    [["--plan=.git/HEAD", "--green=green.md"], path.join(cwd, ".git/HEAD")],
+  ] as const) {
+    const head = git(cwd, "rev-parse", "HEAD");
+    const status = git(cwd, "status", "--porcelain");
+    const index = git(cwd, "write-tree");
+    vi.mocked(fs.readFileSync).mockClear();
+    const result = await run(cwd, [...baseArgs, ...extra]);
+    const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+    expect(result.code, `${extra.join(" ")}: ${result.err}`).toBe(2);
+    expect(readsMatchingTarget(reads, target)).toEqual([]);
+    expect(fs.readFileSync(nestedPlan, "utf8")).toBe(body);
+    expect(fs.readFileSync(path.join(cwd, "plan.md"), "utf8")).toBe(body);
+    expect(fs.existsSync(path.join(cwd, "generated-marker"))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(git(cwd, "status", "--porcelain")).toBe(status);
+    expect(git(cwd, "write-tree")).toBe(index);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  }
+});
+
+it("steps finish build-plan-verify accepts absolute plan and green paths through a symlinked checkout root", async () => {
+  const realRoot = repo();
+  const body =
+    "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  write(
+    realRoot,
+    "logs/verify-1.md",
+    "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\nGroup 1\n\n## Groups Verified\nGroup 1\n\n## Integration Gaps\nNone\n\n## Previously Attempted\nNone\n\n## Notes\nSatisfied.\n\n## Identified Gaps Log\nNone\n",
+  );
+  write(realRoot, "plan.md", body);
+  write(realRoot, "green.md", green);
+  git(realRoot, "add", "-A");
+  git(realRoot, "commit", "-qm", "fixture");
+
+  const linkParent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-steps-link-")));
+  dirs.push(linkParent);
+  const symlinkRoot = path.join(linkParent, "checkout-link");
+  fs.symlinkSync(realRoot, symlinkRoot);
+
+  const result = await run(realRoot, [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    "--workflow=build",
+    "--step=build-plan-verify",
+    "--group=1",
+    "--attempt-of=build-plan-verify:next",
+    "--agent=bkit-build-plan-verify",
+    "--artifact=logs/verify-1.md",
+    "--message=chore(1-x): verify",
+    `--plan=${path.join(symlinkRoot, "plan.md")}`,
+    `--green=${path.join(symlinkRoot, "green.md")}`,
+  ]);
+  expect(result.code, result.err).toBe(0);
+  expect(fs.readFileSync(path.join(realRoot, "plan.md"), "utf8")).toContain("- [x] **TASK 1:**");
+});
 
 const dirs: string[] = [];
 afterEach(() => {

@@ -14,7 +14,7 @@ import { activeDoneSteps, activeDoneStepsSinceClean, activeRunStatusRows, allRun
 import { ASK_POINTS, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
 import { LOOPS } from "./loops.js";
-import { checkoutOf, decisionHeader, parseDecisionItems, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
+import { checkoutOf, decisionHeader, parseDecisionItems, runPlanPath, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
 import { ALLOWANCE_ROW, EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, activeRunStart, frozenAskSetting, grantCount, positiveInt, readRuns, readStatusRows, statusFile, str, } from "./status.js";
@@ -561,10 +561,45 @@ export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean
         return diff.stderr === "" ? true : null;
     };
     let codeChanged = null;
+    const changed = (from, to) => {
+        const source = sourceChanged(from.parentSha, to.parentSha);
+        if (source !== false ||
+            workflow !== "build" ||
+            !["build-plan-verify", "build-plan-verify-holistic"].includes(check) ||
+            from.failures === undefined ||
+            to.failures === undefined ||
+            to.failures >= from.failures)
+            return source;
+        const top = checkoutOf(file, cwd);
+        const gitTop = git(top, ["rev-parse", "--show-toplevel"]);
+        if (gitTop === null)
+            return false;
+        const realpath = fs.realpathSync.native ?? fs.realpathSync;
+        const canonical = (p) => {
+            try {
+                return realpath(p);
+            }
+            catch {
+                return path.resolve(p);
+            }
+        };
+        const root = canonical(gitTop);
+        const planAbs = path.resolve(canonical(top), path.relative(path.resolve(top), runPlanPath(path.resolve(cwd, file))));
+        const rel = path.relative(root, planAbs);
+        if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+            return false;
+        const plan = rel.split(path.sep).join("/");
+        const before = runGit(root, ["show", `${from.parentSha}:${plan}`]);
+        const after = runGit(root, ["show", `${to.parentSha}:${plan}`]);
+        if (!before.ok || !after.ok)
+            return false;
+        const normalize = (text) => text.replace(/^(\s*- )\[[ xX]\]/gm, "$1[ ]");
+        return normalize(before.stdout) !== normalize(after.stdout);
+    };
     let latestUnchanged = false;
     if (first && last && first !== last) {
-        codeChanged = sourceChanged(first.parentSha, last.parentSha);
-        if (codeChanged !== false && prev && sourceChanged(prev.parentSha, last.parentSha) === false) {
+        codeChanged = changed(first, last);
+        if (codeChanged !== false && prev && changed(prev, last) === false) {
             codeChanged = false;
             latestUnchanged = true;
         }

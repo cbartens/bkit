@@ -10,8 +10,274 @@ import { COMMANDS } from "../registry";
 import type { Step } from "../../ledgers/status";
 import { continuedByOwner, formatEscalateOwnerQuestion, loopProgress, loopTrend } from "./counters";
 import { ASK_POINTS } from "../../shared/settings";
+import { sourceChangedSinceVerify } from "./open-decision";
 
 const dirs: string[] = [];
+async function planProgressMatrix(holistic: boolean) {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-plan-progress-")));
+  dirs.push(cwd);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  const logs = path.join(cwd, "docs/plans/202610/logs/1-x");
+  fs.mkdirSync(logs, { recursive: true });
+  const plan = path.join(cwd, "docs/plans/202610/1-x-plan.md");
+  const original = "# Plan\n- [ ] **TASK 1:** Fix\n  - **DONE WHEN:** old criterion\n";
+  fs.writeFileSync(plan, original);
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const first = git("rev-parse", "HEAD");
+  const check = holistic ? "build-plan-verify-holistic" : "build-plan-verify";
+  const fix = holistic ? "build-plan-gaps-remediate-holistic" : "build-plan-gaps-remediate";
+  const file = path.join(logs, "status.jsonl");
+  for (const [kind, count, trend] of [
+    ["substantive", 2, "closing"],
+    ["same", 5, "stuck"],
+    ["higher", 7, "worse"],
+    ["tick", 2, "stuck"],
+    ["other", 2, "stuck"],
+    ["latest", 2, "stuck"],
+    ["unknown", 2, "closing"],
+    ["scope", 2, "unknown"],
+  ] as const) {
+    git("checkout", first, "--", "docs/plans/202610/1-x-plan.md");
+    fs.writeFileSync(
+      plan,
+      kind === "tick"
+        ? original.replace("[ ]", "[x]")
+        : kind === "other"
+          ? original
+          : original.replace("old criterion", `criterion ${kind}`),
+    );
+    if (kind === "other")
+      fs.writeFileSync(path.join(cwd, "docs/plans/202610/2-other-plan.md"), "other fix\n");
+    git("add", "docs/plans/202610");
+    git("commit", "-qm", kind, "--allow-empty");
+    const last = git("rev-parse", "HEAD");
+    const rows = [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", check, "2026-10-01T00:01:00Z", {
+        failures: 5,
+        parentSha: kind === "unknown" ? "abcdefabcdef" : first,
+        group: holistic ? undefined : 1,
+        scope: kind === "scope" ? "other" : "same",
+        attempt: 1,
+      }),
+      done("build", check, "2026-10-01T00:02:00Z", {
+        failures: count,
+        parentSha: last,
+        group: holistic ? undefined : 1,
+        scope: "same",
+        attempt: 2,
+      }),
+    ];
+    if (kind === "latest")
+      rows.push(
+        done("build", check, "2026-10-01T00:03:00Z", {
+          failures: count,
+          parentSha: last,
+          group: holistic ? undefined : 1,
+          scope: "same",
+          attempt: 3,
+        }),
+      );
+    fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    git("add", "docs/plans/202610/logs/1-x/status.jsonl");
+    git("commit", "-qm", `record ${kind} verification`);
+    const direct = loopProgress(file, cwd, "build", check, fix, holistic ? undefined : 1);
+    expect(direct.trend, kind).toBe(trend);
+    expect(direct.codeChanged, kind).toBe(
+      kind === "unknown" || kind === "scope" ? null : kind === "substantive",
+    );
+    expect(sourceChangedSinceVerify(file, cwd, holistic ? null : 1), kind).toBe(false);
+    const testRows = rows.map((row) => ({ ...row, step: "build-run-tests" }));
+    const testFile = path.join(logs, "tests-status.jsonl");
+    fs.writeFileSync(testFile, testRows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    expect(
+      loopProgress(
+        testFile,
+        cwd,
+        "build",
+        "build-run-tests",
+        "build-plan-tasks",
+        holistic ? undefined : 1,
+      ).codeChanged,
+      kind,
+    ).toBe(kind === "unknown" || kind === "scope" ? null : false);
+    const group = holistic ? [] : ["--group=1"];
+    const progress = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${file}`,
+        "--workflow=build",
+        `--check=${check}`,
+        `--fix=${fix}`,
+        ...group,
+      ],
+      cwd,
+    );
+    expect(progress.code, progress.err).toBe(0);
+    expect(progress.json.trend, kind).toBe(trend);
+    fs.writeFileSync(
+      path.join(logs, "decision.md"),
+      `Question: ${holistic ? "HOLISTIC" : "VERIFY"}_GAPS\nFrom: ${holistic ? "holistic" : "verify"}\nGroup: 1\n`,
+    );
+    const decision = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${path.join(logs, "decision.md")}`,
+        `--file=${file}`,
+        `--loop=${holistic ? "holistic" : "verify"}`,
+        "--attempt=2",
+        "--max=2",
+        ...group,
+      ],
+      cwd,
+    );
+    expect(decision.code, decision.err).toBe(0);
+    const countRows = fs
+      .readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      countRows.filter((row) => row.type === "decision-counts").at(-1).loop.progress.trend,
+      kind,
+    ).toBe(trend);
+    expect(decision.json.show.join("\n"), kind).toContain(`Trend: ${trend}`);
+  }
+}
+
+it("loopProgress reports trend closing when a plan-only fix reduces verify failures", async () => {
+  await expect(planProgressMatrix(false)).resolves.toBeUndefined();
+});
+
+it("loopProgress counts only substantive current-plan fixes for holistic progress", async () => {
+  await expect(planProgressMatrix(true)).resolves.toBeUndefined();
+});
+
+it("loopProgress counts substantive current-plan fixes in a nested subdirectory checkout", async () => {
+  const repoRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-sub-plan-")));
+  dirs.push(repoRoot);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  const subCwd = path.join(repoRoot, "packages/app");
+  const logs = path.join(subCwd, "docs/plans/202610/logs/1-x");
+  fs.mkdirSync(logs, { recursive: true });
+  const plan = path.join(subCwd, "docs/plans/202610/1-x-plan.md");
+  const original = "# Plan\n- [ ] **TASK 1:** Fix\n  - **DONE WHEN:** old criterion\n";
+  fs.writeFileSync(plan, original);
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const first = git("rev-parse", "HEAD");
+
+  fs.writeFileSync(plan, original.replace("old criterion", "updated criterion"));
+  git("add", "-A");
+  git("commit", "-qm", "substantive plan fix");
+  const last = git("rev-parse", "HEAD");
+
+  const file = path.join(logs, "status.jsonl");
+  const rows = [
+    started("build", "2026-10-01T00:00:00Z"),
+    done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+      failures: 5,
+      parentSha: first,
+      group: 1,
+      scope: "same",
+      attempt: 1,
+    }),
+    done("build", "build-plan-verify", "2026-10-01T00:02:00Z", {
+      failures: 2,
+      parentSha: last,
+      group: 1,
+      scope: "same",
+      attempt: 2,
+    }),
+  ];
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  git("add", "-A");
+  git("commit", "-qm", "record verify rounds");
+
+  const direct = loopProgress(
+    file,
+    subCwd,
+    "build",
+    "build-plan-verify",
+    "build-plan-gaps-remediate",
+    1,
+  );
+  expect(direct.codeChanged).toBe(true);
+  expect(direct.trend).toBe("closing");
+
+  const progress = await run(
+    [
+      "counters",
+      "progress",
+      `--file=${file}`,
+      "--workflow=build",
+      "--check=build-plan-verify",
+      "--fix=build-plan-gaps-remediate",
+      "--group=1",
+    ],
+    subCwd,
+  );
+  expect(progress.code, progress.err).toBe(0);
+  expect(progress.json.codeChanged).toBe(true);
+  expect(progress.json.trend).toBe("closing");
+
+  // Tick-only control in the same nested subdirectory checkout stays stuck.
+  git("checkout", first, "--", "packages/app/docs/plans/202610/1-x-plan.md");
+  fs.writeFileSync(plan, original.replace("[ ]", "[x]"));
+  git("add", "-A");
+  git("commit", "-qm", "tick only");
+  const tickSha = git("rev-parse", "HEAD");
+  const tickRows = [
+    started("build", "2026-10-01T00:00:00Z"),
+    done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+      failures: 5,
+      parentSha: first,
+      group: 1,
+      scope: "same",
+      attempt: 1,
+    }),
+    done("build", "build-plan-verify", "2026-10-01T00:02:00Z", {
+      failures: 2,
+      parentSha: tickSha,
+      group: 1,
+      scope: "same",
+      attempt: 2,
+    }),
+  ];
+  fs.writeFileSync(file, tickRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  git("add", "-A");
+  git("commit", "-qm", "record tick-only verify rounds");
+
+  const tickDirect = loopProgress(
+    file,
+    subCwd,
+    "build",
+    "build-plan-verify",
+    "build-plan-gaps-remediate",
+    1,
+  );
+  expect(tickDirect.codeChanged).toBe(false);
+  expect(tickDirect.trend).toBe("stuck");
+});
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
