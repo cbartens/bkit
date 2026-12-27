@@ -11,9 +11,10 @@
 //   - ADVISORY ONLY: returns `permission: "allow"` with `additional_context` (the same
 //     channel GateGuard uses on Cursor), never denies.
 //   - FAIL OPEN: top-level try/catch emits a bare allow on any error.
-//   - PER CONVERSATION: keyed by `conversation_id`; Cursor's tool payload carries no
-//     subagent marker. The note tells the agent to re-read when the earlier output is
-//     not in its context.
+//   - PER CONVERSATION: keyed by `conversation_id`. A Cursor subagent's calls carry their
+//     own `conversation_id` and `session_id` plus `parent_agent_id`, so each subagent's
+//     reads are already kept apart. The note tells the agent to re-read when the earlier
+//     output is not in its context.
 //   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.
 //
 // MODES (BKIT_READGUARD env var): unset → advisory [DEFAULT] | "off" → no-op.

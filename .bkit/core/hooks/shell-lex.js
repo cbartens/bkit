@@ -1,5 +1,6 @@
 // --- Shared shell lexer: spliced into every guardrails and ReadGuard hook.
-// Plain quote-aware tokenization with no host imports or runtime dependencies.
+// Plain quote-aware tokenization with no host imports or runtime dependencies, plus the
+// secret-file classification (`secretFileKind`) that guardrails and ReadGuard share.
 
 const SHELL_LEX_MAX_DEPTH = 3;
 
@@ -454,4 +455,172 @@ function lexShell(text, st = null, depth = 0) {
   endCommand(false);
   readHeredocBodies(text.length);
   return items;
+}
+
+/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
+const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
+
+/**
+ * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
+ * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
+ */
+function secretFileKind(filePath) {
+  const p = String(filePath || "").replace(/\\/g, "/");
+  if (!p) return null;
+  if (mayNameKeyFile(p)) return "key";
+  const base = (p.split("/").pop() || p).toLowerCase();
+  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
+  return null;
+}
+
+/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
+const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
+  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
+);
+const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
+
+/** Precomputed lowercase-character position bitmasks for a glob sample (`sample.length <= 30`). */
+function buildCharMasks(sample) {
+  const masks = Object.create(null);
+  for (let k = 0; k < sample.length; k++) {
+    const lo = sample[k].toLowerCase();
+    masks[lo] = (masks[lo] || 0) | (1 << k);
+  }
+  return masks;
+}
+
+const KEY_NAME_SAMPLE_DATA = KEY_NAME_SAMPLES.map((s) => [s, buildCharMasks(s)]);
+const PLAIN_NAME_SAMPLE_DATA = PLAIN_NAME_SAMPLES.map((s) => [s, buildCharMasks(s)]);
+
+/** Whether a character matches the inside of a `[...]` glob class (case-insensitive). */
+function charInGlobClass(raw, ch) {
+  const negated = raw.startsWith("!") || raw.startsWith("^");
+  const body = negated ? raw.slice(1) : raw;
+  const cLo = ch.toLowerCase().charCodeAt(0);
+  const cHi = ch.toUpperCase().charCodeAt(0);
+  let hasValid = false;
+  let matched = false;
+  for (let i = 0; i < body.length; i++) {
+    if (i + 2 < body.length && body[i + 1] === "-") {
+      const lo = body.charCodeAt(i);
+      const hi = body.charCodeAt(i + 2);
+      if (lo <= hi) {
+        hasValid = true;
+        if ((cLo >= lo && cLo <= hi) || (cHi >= lo && cHi <= hi)) matched = true;
+      }
+      i += 2;
+    } else {
+      hasValid = true;
+      if (cLo === body[i].toLowerCase().charCodeAt(0)) matched = true;
+    }
+  }
+  if (!hasValid) return negated;
+  return negated ? !matched : matched;
+}
+
+/**
+ * Advances NFA position-bitmask states across `glob[start..end)` against `sample`
+ * (case-insensitive, `sample.length <= 30`) in O((end - start) * sample.length) time with
+ * no backtracking, RegExp compilation, or per-step allocations.
+ */
+function advanceGlob(glob, start, end, sample, charMasks, states, noBrace = false) {
+  const n = sample.length;
+  const fullMask = (1 << (n + 1)) - 1;
+  let cur = states;
+  let noBracket = false;
+
+  for (let i = start; i < end; i++) {
+    if (cur === 0) return 0;
+
+    const ch = glob[i];
+    if (ch === "*") {
+      while (i + 1 < end && glob[i + 1] === "*") i++;
+      const lsb = cur & -cur;
+      cur = fullMask & ~(lsb - 1);
+      continue;
+    }
+
+    if (ch === "?") {
+      cur = (cur << 1) & fullMask;
+      continue;
+    }
+
+    if (ch === "[" && !noBracket) {
+      let close = -1;
+      const scanStart = i + 1 < end && (glob[i + 1] === "!" || glob[i + 1] === "^") ? i + 3 : i + 2;
+      for (let j = scanStart; j < end; j++) {
+        if (glob[j] === "]") {
+          close = j;
+          break;
+        }
+      }
+      if (close === -1) {
+        noBracket = true;
+      } else {
+        const raw = glob.slice(i + 1, close);
+        if (raw !== "!" && raw !== "^") {
+          let next = 0;
+          for (let k = 0; k < n; k++) {
+            if (cur & (1 << k) && charInGlobClass(raw, sample[k])) next |= 1 << (k + 1);
+          }
+          cur = next;
+          i = close;
+          continue;
+        }
+      }
+    }
+
+    if (ch === "{" && !noBrace) {
+      let close = -1;
+      for (let j = i + 1; j < end; j++) {
+        if (glob[j] === "}") {
+          close = j;
+          break;
+        }
+      }
+      if (close === -1) {
+        noBrace = true;
+      } else {
+        let merged = 0;
+        let altStart = i + 1;
+        for (let j = i + 1; j <= close; j++) {
+          if (j === close || glob[j] === ",") {
+            merged |= advanceGlob(glob, altStart, j, sample, charMasks, cur, true);
+            altStart = j + 1;
+          }
+        }
+        cur = merged;
+        i = close;
+        continue;
+      }
+    }
+
+    const mask = charMasks[ch.toLowerCase()];
+    cur = mask ? (cur & mask) << 1 : 0;
+  }
+
+  return cur;
+}
+
+/** Whether `glob` matches the whole `sample` string (case-insensitive) in linear time. */
+function globMatches(glob, sample, charMasks = buildCharMasks(sample)) {
+  const final = advanceGlob(glob, 0, glob.length, sample, charMasks, 1);
+  return (final & (1 << sample.length)) !== 0;
+}
+
+/**
+ * Whether a file word names a private-key file, or is a glob that can match one: a glob
+ * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
+ * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
+ */
+function mayNameKeyFile(word) {
+  const p = String(word || "").replace(/\\/g, "/");
+  if (PRIVATE_KEY_RE.test(p)) return true;
+  if (!/[*?[{]/.test(p)) return false;
+  const base = p.split("/").pop() || "";
+  if (!KEY_NAME_SAMPLE_DATA.some(([n, masks]) => globMatches(base, n, masks))) return false;
+  return (
+    /(?:^|\/)\.ssh\//i.test(p) ||
+    !PLAIN_NAME_SAMPLE_DATA.some(([n, masks]) => globMatches(base, n, masks))
+  );
 }

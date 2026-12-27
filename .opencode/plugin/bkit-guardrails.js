@@ -422,12 +422,18 @@ function processPersists() {
 // GateGuard is off, the path is unusable, or the session was already warned about it.
 // Writes nothing; `acknowledgeAdvice` records the touch once the advice is delivered.
 // `isNewFile` picks the reuse checklist over the read-this-file checklist.
-function prepareAdvice(filePath, sessionId, isNewFile, cwd) {
+function prepareAdvice(filePath, sessionId, isNewFile, cwd, host, planSessionId) {
   const mode = process.env.BKIT_GATEGUARD;
   if (mode === "off") return null;
   if (!filePath || typeof filePath !== "string") return null;
 
   if (isScratchPath(filePath, cwd)) return null;
+  if (host) {
+    const planSession = arguments.length >= 6 ? planSessionId : sessionId;
+    if (isHostPlanFile(editRealPath(normalizeIdentity(filePath, cwd)), host, planSession)) {
+      return null;
+    }
+  }
 
   const sid = typeof sessionId === "string" ? sessionId : "no-session";
   const key = normalizeIdentity(filePath, cwd);
@@ -472,8 +478,8 @@ function acknowledgeAdvice(prepared) {
 
 // The advisory for the first touch of `filePath` this session, or null. Prepares and
 // acknowledges in one step, for callers that deliver the advice themselves.
-function firstTouchAdvice(filePath, sessionId, isNewFile, cwd) {
-  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd);
+function firstTouchAdvice(filePath, sessionId, isNewFile, cwd, host) {
+  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd, host);
   if (!prepared) return null;
   const durable = acknowledgeAdvice(prepared);
   const mode = durable || processPersists() ? prepared.mode : "advisory";
@@ -636,16 +642,73 @@ function isScratchPath(filePath, cwd) {
   });
 }
 
+// Returns the user's home directory, or null if it cannot be resolved so host plan-file
+// exemptions fail closed instead of breaking GateGuard.
+function hostHomedir() {
+  let home = null;
+  try {
+    home = os.homedir();
+  } catch {
+    // Unresolvable home directory: fail closed so no plan-file exemption applies.
+    home = null;
+  }
+  return home;
+}
+
+// True when `abs` (a real path) is the Antigravity `/swarm` coordinator's plan file for this
+// conversation: `<app data dir>/brain/<sessionId>/.system_generated/swarm/plan.json`, where
+// the app data dir is `ANTIGRAVITY_APP_DATA_DIR` or `~/.gemini/antigravity`. `sessionId` must
+// be a non-empty single path segment (no path separators, drive separator, `.` or `..`).
+function isAntigravityPlanFile(abs, sessionId) {
+  if (
+    typeof sessionId !== "string" ||
+    sessionId.length === 0 ||
+    sessionId === "." ||
+    sessionId === ".." ||
+    /[\\/:]/.test(sessionId)
+  ) {
+    return false;
+  }
+  let dir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  if (!dir) {
+    const home = hostHomedir();
+    if (!home) return false;
+    dir = path.join(home, ".gemini", "antigravity");
+  }
+  const rel = path.relative(editRealPath(path.join(dir, "brain")), abs).replace(/\\/g, "/");
+  return !editRelOutside(rel) && rel === `${sessionId}/.system_generated/swarm/plan.json`;
+}
+
+// True when `abs` (a real path) is the host's own plan file: a path under `~/.claude/plans/` on
+// Claude, or the swarm `plan.json` for `sessionId` on Antigravity. No other host has a verified
+// plan path. The Claude and Cursor hooks share one edit driver that labels both "claude" unless
+// the hook's folder is `.cursor`, so a hook installed under `.cursor/` or named `cursor.*` is
+// never treated as Claude.
+function isHostPlanFile(abs, host, sessionId) {
+  if (host === "antigravity") return isAntigravityPlanFile(abs, sessionId);
+  if (
+    host !== "claude" ||
+    /(?:[\\/]\.cursor[\\/]|[\\/]cursor\.[^\\/]*$)/.test(process.argv[1] || "")
+  )
+    return false;
+  const home = hostHomedir();
+  if (!home) return false;
+  const rel = path.relative(editRealPath(path.join(home, ".claude", "plans")), abs);
+  return rel !== "" && !editRelOutside(rel.replace(/\\/g, "/"));
+}
+
 // The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
 // permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
 // outside the repository, else null. `rel` is the repo-relative path, or the absolute path
-// outside the repository. No repository above `cwd` means no tier.
-function editTier(filePath, cwd) {
+// outside the repository. No repository above `cwd` means no tier, and neither does the
+// host's own plan file (`isHostPlanFile`).
+function editTier(filePath, cwd, host, sessionId) {
   const found = editRepoRelative(filePath, cwd);
   if (!found) return null;
   const { abs, rel } = found;
   if (rel === "") return null;
   if (editRelOutside(rel)) {
+    if (isHostPlanFile(abs, host, sessionId)) return null;
     return { tier: "refuse-once", rel: abs };
   }
   if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
@@ -672,7 +735,7 @@ function editTierAdvice(tier, rel) {
 // the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
 // and `guardContext` from the guard parts in scope.
 function editTierGate(filePath, sessionId, agentId, cwd, host) {
-  const found = editTier(filePath, cwd);
+  const found = editTier(filePath, cwd, host, sessionId);
   if (!found) return null;
   const text = editTierAdvice(found.tier, found.rel);
   if (found.tier === "hard") return { reason: text };
@@ -709,7 +772,8 @@ function editTierGate(filePath, sessionId, agentId, cwd, host) {
 }
 
 // --- Shared shell lexer: spliced into every guardrails and ReadGuard hook.
-// Plain quote-aware tokenization with no host imports or runtime dependencies.
+// Plain quote-aware tokenization with no host imports or runtime dependencies, plus the
+// secret-file classification (`secretFileKind`) that guardrails and ReadGuard share.
 
 const SHELL_LEX_MAX_DEPTH = 3;
 
@@ -1164,6 +1228,174 @@ function lexShell(text, st = null, depth = 0) {
   endCommand(false);
   readHeredocBodies(text.length);
   return items;
+}
+
+/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
+const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
+
+/**
+ * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
+ * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
+ */
+function secretFileKind(filePath) {
+  const p = String(filePath || "").replace(/\\/g, "/");
+  if (!p) return null;
+  if (mayNameKeyFile(p)) return "key";
+  const base = (p.split("/").pop() || p).toLowerCase();
+  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
+  return null;
+}
+
+/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
+const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
+  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
+);
+const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
+
+/** Precomputed lowercase-character position bitmasks for a glob sample (`sample.length <= 30`). */
+function buildCharMasks(sample) {
+  const masks = Object.create(null);
+  for (let k = 0; k < sample.length; k++) {
+    const lo = sample[k].toLowerCase();
+    masks[lo] = (masks[lo] || 0) | (1 << k);
+  }
+  return masks;
+}
+
+const KEY_NAME_SAMPLE_DATA = KEY_NAME_SAMPLES.map((s) => [s, buildCharMasks(s)]);
+const PLAIN_NAME_SAMPLE_DATA = PLAIN_NAME_SAMPLES.map((s) => [s, buildCharMasks(s)]);
+
+/** Whether a character matches the inside of a `[...]` glob class (case-insensitive). */
+function charInGlobClass(raw, ch) {
+  const negated = raw.startsWith("!") || raw.startsWith("^");
+  const body = negated ? raw.slice(1) : raw;
+  const cLo = ch.toLowerCase().charCodeAt(0);
+  const cHi = ch.toUpperCase().charCodeAt(0);
+  let hasValid = false;
+  let matched = false;
+  for (let i = 0; i < body.length; i++) {
+    if (i + 2 < body.length && body[i + 1] === "-") {
+      const lo = body.charCodeAt(i);
+      const hi = body.charCodeAt(i + 2);
+      if (lo <= hi) {
+        hasValid = true;
+        if ((cLo >= lo && cLo <= hi) || (cHi >= lo && cHi <= hi)) matched = true;
+      }
+      i += 2;
+    } else {
+      hasValid = true;
+      if (cLo === body[i].toLowerCase().charCodeAt(0)) matched = true;
+    }
+  }
+  if (!hasValid) return negated;
+  return negated ? !matched : matched;
+}
+
+/**
+ * Advances NFA position-bitmask states across `glob[start..end)` against `sample`
+ * (case-insensitive, `sample.length <= 30`) in O((end - start) * sample.length) time with
+ * no backtracking, RegExp compilation, or per-step allocations.
+ */
+function advanceGlob(glob, start, end, sample, charMasks, states, noBrace = false) {
+  const n = sample.length;
+  const fullMask = (1 << (n + 1)) - 1;
+  let cur = states;
+  let noBracket = false;
+
+  for (let i = start; i < end; i++) {
+    if (cur === 0) return 0;
+
+    const ch = glob[i];
+    if (ch === "*") {
+      while (i + 1 < end && glob[i + 1] === "*") i++;
+      const lsb = cur & -cur;
+      cur = fullMask & ~(lsb - 1);
+      continue;
+    }
+
+    if (ch === "?") {
+      cur = (cur << 1) & fullMask;
+      continue;
+    }
+
+    if (ch === "[" && !noBracket) {
+      let close = -1;
+      const scanStart = i + 1 < end && (glob[i + 1] === "!" || glob[i + 1] === "^") ? i + 3 : i + 2;
+      for (let j = scanStart; j < end; j++) {
+        if (glob[j] === "]") {
+          close = j;
+          break;
+        }
+      }
+      if (close === -1) {
+        noBracket = true;
+      } else {
+        const raw = glob.slice(i + 1, close);
+        if (raw !== "!" && raw !== "^") {
+          let next = 0;
+          for (let k = 0; k < n; k++) {
+            if (cur & (1 << k) && charInGlobClass(raw, sample[k])) next |= 1 << (k + 1);
+          }
+          cur = next;
+          i = close;
+          continue;
+        }
+      }
+    }
+
+    if (ch === "{" && !noBrace) {
+      let close = -1;
+      for (let j = i + 1; j < end; j++) {
+        if (glob[j] === "}") {
+          close = j;
+          break;
+        }
+      }
+      if (close === -1) {
+        noBrace = true;
+      } else {
+        let merged = 0;
+        let altStart = i + 1;
+        for (let j = i + 1; j <= close; j++) {
+          if (j === close || glob[j] === ",") {
+            merged |= advanceGlob(glob, altStart, j, sample, charMasks, cur, true);
+            altStart = j + 1;
+          }
+        }
+        cur = merged;
+        i = close;
+        continue;
+      }
+    }
+
+    const mask = charMasks[ch.toLowerCase()];
+    cur = mask ? (cur & mask) << 1 : 0;
+  }
+
+  return cur;
+}
+
+/** Whether `glob` matches the whole `sample` string (case-insensitive) in linear time. */
+function globMatches(glob, sample, charMasks = buildCharMasks(sample)) {
+  const final = advanceGlob(glob, 0, glob.length, sample, charMasks, 1);
+  return (final & (1 << sample.length)) !== 0;
+}
+
+/**
+ * Whether a file word names a private-key file, or is a glob that can match one: a glob
+ * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
+ * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
+ */
+function mayNameKeyFile(word) {
+  const p = String(word || "").replace(/\\/g, "/");
+  if (PRIVATE_KEY_RE.test(p)) return true;
+  if (!/[*?[{]/.test(p)) return false;
+  const base = p.split("/").pop() || "";
+  if (!KEY_NAME_SAMPLE_DATA.some(([n, masks]) => globMatches(base, n, masks))) return false;
+  return (
+    /(?:^|\/)\.ssh\//i.test(p) ||
+    !PLAIN_NAME_SAMPLE_DATA.some(([n, masks]) => globMatches(base, n, masks))
+  );
 }
 
 // --- Shell command unwrapping: shared across all five guardrails hooks.
@@ -3435,19 +3667,6 @@ function hitTier(hit, location, ctx) {
   return risk || hitLocation(hit, location, ctx) === "main" ? "refuse-once" : "allow";
 }
 
-/**
- * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
- * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
- */
-function secretFileKind(filePath) {
-  const p = String(filePath || "").replace(/\\/g, "/");
-  if (!p) return null;
-  if (mayNameKeyFile(p)) return "key";
-  const base = p.split("/").pop() || p;
-  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
-  return null;
-}
-
 /** Programs that only stat, create or remove a file — naming a secret file reads nothing. */
 const NON_READING_HEADS = new Set([
   "ls",
@@ -3534,8 +3753,6 @@ function shellSecretRead(cmds) {
   return null;
 }
 
-/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
-const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
 /** Programs that print the content of the files they are given. */
 const CONTENT_READERS = new Set(
   "cat tac nl head tail less more bat base64 base32 xxd od hexdump strings cut sort uniq fold rev paste column diff grep egrep fgrep rg ag sed awk".split(
@@ -3546,77 +3763,6 @@ const CONTENT_READERS = new Set(
 const OPENSSL_KEY_PRINTERS = new Set(["rsa", "dsa", "ec", "pkey", "pkcs8", "pkcs12", "storeutl"]);
 /** `openssl` subcommands that print an encoding of whatever file they read with `-in`. */
 const OPENSSL_ENCODERS = new Set(["base64", "enc", "asn1parse"]);
-/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
-const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
-  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
-);
-const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
-
-/** Sanitize the inside of a `[...]` glob class so `new RegExp` never throws `SyntaxError`. */
-function globClassSource(raw) {
-  const negated = raw.startsWith("!") || raw.startsWith("^");
-  const body = negated ? raw.slice(1) : raw;
-  const esc = (c) => c.replace(/[\\\]^-]/g, "\\$&");
-  if (!body) return "\\[" + esc(raw) + "\\]";
-  let out = "";
-  for (let i = 0; i < body.length; i++) {
-    if (i + 2 < body.length && body[i + 1] === "-") {
-      const lo = body[i];
-      const hi = body[i + 2];
-      if (lo.charCodeAt(0) <= hi.charCodeAt(0)) out += `${esc(lo)}-${esc(hi)}`;
-      i += 2;
-    } else {
-      out += esc(body[i]);
-    }
-  }
-  if (!out) return negated ? "." : "(?!.)";
-  return `[${negated ? "^" : ""}${out}]`;
-}
-
-/** The regex source for one shell glob: `*`, `?`, `[...]` and `{a,b}`. */
-function globSource(glob) {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    const close = ch === "[" ? glob.indexOf("]", i + 2) : ch === "{" ? glob.indexOf("}", i) : -1;
-    if (ch === "*") re += ".*";
-    else if (ch === "?") re += ".";
-    else if (ch === "[" && close > 0) re += globClassSource(glob.slice(i + 1, close));
-    else if (ch === "{" && close > 0) {
-      re +=
-        "(?:" +
-        glob
-          .slice(i + 1, close)
-          .split(",")
-          .map(globSource)
-          .join("|") +
-        ")";
-    } else re += ch.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-    if (close > 0 && (ch === "[" || ch === "{")) i = close;
-  }
-  return re;
-}
-
-/**
- * Whether a file word names a private-key file, or is a glob that can match one: a glob
- * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
- * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
- */
-function mayNameKeyFile(word) {
-  const p = String(word || "").replace(/\\/g, "/");
-  if (PRIVATE_KEY_RE.test(p)) return true;
-  if (!/[*?[{]/.test(p)) return false;
-  let base = null;
-  try {
-    base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
-  } catch {
-    base = null;
-  }
-  if (!base) return false;
-  if (!KEY_NAME_SAMPLES.some((n) => base.test(n))) return false;
-  return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
-}
-
 /** Whether a file word names an env / secrets file (`.env`, `.env.*` except `.env.example`). */
 function namesEnvFile(word) {
   return secretFileKind(word) === "env";
@@ -4220,7 +4366,7 @@ function classifyShell(c, host, ctx) {
 // --- Secret-file read tier: shared by the Claude Code, Cursor and Google Antigravity guardrails
 // hooks (bkit renders it from one source). Claude's settings.json `Read(...)` rows and
 // opencode's `permission.read` map list fewer key names; each host maps a verdict to its own
-// output shape. Needs `secretFileKind` from `guardrails-tiers.js` above it, and
+// output shape. Needs `secretFileKind` from `shell-lex.js` above it, and
 // `withGuardContext`, `holdOrRetry` and `ADVICE_HOST_LABELS` from the parts around it, and uses
 // `dedupKey` from `gateguard-engine.js` when the bundle has it.
 

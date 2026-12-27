@@ -157,6 +157,98 @@ describe("installed Codex hook commands", () => {
     expect((r.json as HookOutput | null)?.hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
+  it("a subagent's first cat .env is held after the parent's hold", () => {
+    // Codex reports the parent's session_id inside a subagent, plus its own `agent_id`
+    // (openai/codex codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json;
+    // https://developers.openai.com/codex/hooks, Subagent hooks use the parent session id).
+    const command = commandFor("PreToolUse", "bkit-guardrails.cjs");
+    const cwd = path.join(consumer, "src");
+    const session = newSession();
+    const catEnv = {
+      session_id: session,
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "cat .env" },
+    };
+    const decision = (r: ReturnType<typeof runCommand>) =>
+      (r.json as HookOutput | null)?.hookSpecificOutput?.permissionDecision;
+
+    const parentFirst = runCommand(command, cwd, catEnv);
+    expect(decision(parentFirst), parentFirst.stdout).toBe("deny");
+
+    // The subagent shares the parent's session id: its own first call is still held.
+    const subagentFirst = runCommand(command, cwd, { ...catEnv, agent_id: "sub-1" });
+    expect(decision(subagentFirst)).toBe("deny");
+
+    // The subagent's identical retry runs; the parent's retry runs too.
+    expect(decision(runCommand(command, cwd, { ...catEnv, agent_id: "sub-1" }))).not.toBe("deny");
+    expect(decision(runCommand(command, cwd, catEnv))).not.toBe("deny");
+  });
+
+  it("the parent's identical retry still runs", () => {
+    // The parent carries no `agent_id`: its `cat .env` is held once, its identical retry runs.
+    const command = commandFor("PreToolUse", "bkit-guardrails.cjs");
+    const cwd = path.join(consumer, "src");
+    const catEnv = {
+      session_id: newSession(),
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "cat .env" },
+    };
+    const decision = (r: ReturnType<typeof runCommand>) =>
+      (r.json as HookOutput | null)?.hookSpecificOutput?.permissionDecision;
+
+    const first = runCommand(command, cwd, catEnv);
+    expect(decision(first), first.stdout).toBe("deny");
+    const retry = runCommand(command, cwd, catEnv);
+    expect(retry.status).toBe(0);
+    expect(decision(retry), retry.stdout).not.toBe("deny");
+  });
+
+  it("a subagent retry logs session and agent separately in retries.jsonl", () => {
+    const command = commandFor("PreToolUse", "bkit-guardrails.cjs");
+    const cwd = path.join(consumer, "src");
+    const session = newSession();
+    const manageDir = path.join(consumer, ".git", "bkit-outbox", "manage", `run-${session}`);
+    fs.mkdirSync(manageDir, { recursive: true });
+    fs.writeFileSync(path.join(manageDir, "active"), "{}\n", "utf-8");
+    const payload = {
+      session_id: session,
+      agent_id: "sub-1",
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "cat .env" },
+    };
+    const decision = (r: ReturnType<typeof runCommand>) =>
+      (r.json as HookOutput | null)?.hookSpecificOutput?.permissionDecision;
+    try {
+      expect(decision(runCommand(command, cwd, payload))).toBe("deny");
+      expect(decision(runCommand(command, cwd, payload))).not.toBe("deny");
+
+      const retriesPath = path.join(consumer, ".git", "bkit-outbox", "guard", "retries.jsonl");
+      const rows = fs
+        .readFileSync(retriesPath, "utf-8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const match = rows.find((row) => String(row.session).startsWith(session));
+      expect(match).toBeDefined();
+      expect(match?.session).toBe(session);
+      expect(match?.agent).toBe("sub-1");
+      expect(match?.host).toBe("codex");
+
+      const inboxPath = path.join(manageDir, "inbox.jsonl");
+      const inboxRows = fs
+        .readFileSync(inboxPath, "utf-8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(inboxRows[0]?.worker).toBe("sub-1");
+    } finally {
+      fs.rmSync(manageDir, { recursive: true, force: true });
+    }
+  });
+
   it("control: with the scripts missing at the git root every command prints nothing and exits 0", () => {
     const cwd = path.join(control, "src");
     const commands = Object.values(hooksJson.hooks)

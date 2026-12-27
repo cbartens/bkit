@@ -646,19 +646,6 @@ function hitTier(hit, location, ctx) {
   return risk || hitLocation(hit, location, ctx) === "main" ? "refuse-once" : "allow";
 }
 
-/**
- * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
- * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
- */
-function secretFileKind(filePath) {
-  const p = String(filePath || "").replace(/\\/g, "/");
-  if (!p) return null;
-  if (mayNameKeyFile(p)) return "key";
-  const base = p.split("/").pop() || p;
-  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
-  return null;
-}
-
 /** Programs that only stat, create or remove a file — naming a secret file reads nothing. */
 const NON_READING_HEADS = new Set([
   "ls",
@@ -745,8 +732,6 @@ function shellSecretRead(cmds) {
   return null;
 }
 
-/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
-const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
 /** Programs that print the content of the files they are given. */
 const CONTENT_READERS = new Set(
   "cat tac nl head tail less more bat base64 base32 xxd od hexdump strings cut sort uniq fold rev paste column diff grep egrep fgrep rg ag sed awk".split(
@@ -757,77 +742,6 @@ const CONTENT_READERS = new Set(
 const OPENSSL_KEY_PRINTERS = new Set(["rsa", "dsa", "ec", "pkey", "pkcs8", "pkcs12", "storeutl"]);
 /** `openssl` subcommands that print an encoding of whatever file they read with `-in`. */
 const OPENSSL_ENCODERS = new Set(["base64", "enc", "asn1parse"]);
-/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
-const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
-  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
-);
-const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
-
-/** Sanitize the inside of a `[...]` glob class so `new RegExp` never throws `SyntaxError`. */
-function globClassSource(raw) {
-  const negated = raw.startsWith("!") || raw.startsWith("^");
-  const body = negated ? raw.slice(1) : raw;
-  const esc = (c) => c.replace(/[\\\]^-]/g, "\\$&");
-  if (!body) return "\\[" + esc(raw) + "\\]";
-  let out = "";
-  for (let i = 0; i < body.length; i++) {
-    if (i + 2 < body.length && body[i + 1] === "-") {
-      const lo = body[i];
-      const hi = body[i + 2];
-      if (lo.charCodeAt(0) <= hi.charCodeAt(0)) out += `${esc(lo)}-${esc(hi)}`;
-      i += 2;
-    } else {
-      out += esc(body[i]);
-    }
-  }
-  if (!out) return negated ? "." : "(?!.)";
-  return `[${negated ? "^" : ""}${out}]`;
-}
-
-/** The regex source for one shell glob: `*`, `?`, `[...]` and `{a,b}`. */
-function globSource(glob) {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    const close = ch === "[" ? glob.indexOf("]", i + 2) : ch === "{" ? glob.indexOf("}", i) : -1;
-    if (ch === "*") re += ".*";
-    else if (ch === "?") re += ".";
-    else if (ch === "[" && close > 0) re += globClassSource(glob.slice(i + 1, close));
-    else if (ch === "{" && close > 0) {
-      re +=
-        "(?:" +
-        glob
-          .slice(i + 1, close)
-          .split(",")
-          .map(globSource)
-          .join("|") +
-        ")";
-    } else re += ch.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-    if (close > 0 && (ch === "[" || ch === "{")) i = close;
-  }
-  return re;
-}
-
-/**
- * Whether a file word names a private-key file, or is a glob that can match one: a glob
- * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
- * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
- */
-function mayNameKeyFile(word) {
-  const p = String(word || "").replace(/\\/g, "/");
-  if (PRIVATE_KEY_RE.test(p)) return true;
-  if (!/[*?[{]/.test(p)) return false;
-  let base = null;
-  try {
-    base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
-  } catch {
-    base = null;
-  }
-  if (!base) return false;
-  if (!KEY_NAME_SAMPLES.some((n) => base.test(n))) return false;
-  return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
-}
-
 /** Whether a file word names an env / secrets file (`.env`, `.env.*` except `.env.example`). */
 function namesEnvFile(word) {
   return secretFileKind(word) === "env";

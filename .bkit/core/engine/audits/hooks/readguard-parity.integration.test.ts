@@ -154,6 +154,7 @@ function runCodex(c: Call): string {
         session_id: c.session,
         cwd: WORK,
         hook_event_name: "PreToolUse",
+        agent_id: c.agentId,
       },
       c.env,
     ),
@@ -536,8 +537,133 @@ describe("readguard behaviour parity — state folders", () => {
   });
 });
 
+describe("readguard parity — secret files and Codex subagents", () => {
+  it("a secret-file read is never logged as read", async () => {
+    // A `.env` or private-key read is refused by guardrails and never recorded, so the
+    // identical retry gets no repeat-read note on any host.
+    for (const name of [".env", "id_rsa"]) {
+      for (const host of HOSTS) {
+        counter += 1;
+        const dir = path.join(WORK, `secrets-${counter}`);
+        fs.mkdirSync(dir);
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, Array.from({ length: 100 }, (_, i) => `K${i}=v`).join("\n") + "\n");
+        const session = newSession();
+        const call: Call = { session, read: { file, start: 1, end: 30 } };
+        expect(await run(host, call), `${host} ${name} first read`).toBe("");
+        expect(await run(host, call), `${host} ${name} identical second read`).toBe("");
+      }
+    }
+  });
+
+  it("a repeated .env.example read is still flagged on each host", async () => {
+    // Example files hold no secrets: only `.env` and key files are skipped, so the repeat
+    // detection of an example file stays.
+    for (const host of HOSTS) {
+      counter += 1;
+      const dir = path.join(WORK, `example-${counter}`);
+      fs.mkdirSync(dir);
+      const file = path.join(dir, ".env.example");
+      fs.writeFileSync(file, Array.from({ length: 100 }, (_, i) => `K${i}=`).join("\n") + "\n");
+      const session = newSession();
+      const call: Call = { session, read: { file, start: 1, end: 30 } };
+      expect(await run(host, call), `${host} .env.example first read`).toBe("");
+      expect(await run(host, call), `${host} .env.example second read`).toContain("lines 1-30");
+    }
+  });
+
+  it("a Codex subagent's read log is separate from its parent's", async () => {
+    // Codex reports the parent's session_id inside a subagent, plus its own `agent_id`
+    // (openai/codex codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json).
+    const session = newSession();
+    const file = newFile();
+    await run("codex", { session, read: { file, start: 1, end: 30 } });
+    expect(
+      await run("codex", { session, agentId: "sub-1", read: { file, start: 1, end: 30 } }),
+    ).toBe("");
+    expect(
+      await run("codex", { session, agentId: "sub-1", read: { file, start: 1, end: 30 } }),
+    ).toContain("lines 1-30");
+    expect(await run("codex", { session, read: { file, start: 1, end: 30 } })).toContain(
+      "lines 1-30",
+    );
+  });
+
+  it("a multi-file shell read containing a secret file logs none of its operands", async () => {
+    // Guardrails refuses the whole command when any operand is a secret file, so ReadGuard must
+    // skip every operand of that call and leave non-secret siblings unlogged.
+    const body = Array.from({ length: 100 }, (_, i) => `K${i}=v`).join("\n") + "\n";
+    for (const [ordinary, secret] of [
+      [".env.example", ".env"],
+      ["notes.txt", "id_rsa"],
+    ] as const) {
+      for (const host of HOSTS) {
+        counter += 1;
+        const dir = path.join(WORK, `multi-secret-${counter}`);
+        fs.mkdirSync(dir);
+        const ordinaryPath = path.join(dir, ordinary);
+        const secretPath = path.join(dir, secret);
+        fs.writeFileSync(ordinaryPath, body);
+        fs.writeFileSync(secretPath, body);
+        const session = newSession();
+        const shell = `cat ${ordinaryPath} ${secretPath}`;
+        expect(await run(host, { session, shell }), `${host} ${shell} first`).toBe("");
+        expect(await run(host, { session, shell }), `${host} ${shell} retry`).toBe("");
+        expect(
+          await run(host, { session, read: { file: ordinaryPath, start: 1, end: 30 } }),
+          `${host} ${ordinary} first real read`,
+        ).toBe("");
+      }
+    }
+  });
+
+  it("ReadGuard returns promptly on a wildcard-heavy non-secret filename", async () => {
+    const start = performance.now();
+    const out = await run("opencode", {
+      session: newSession(),
+      read: { file: path.join(WORK, "*".repeat(15) + "z"), start: 1, end: 20 },
+    });
+    expect(out).toBe("");
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
+  it("ReadGuard returns promptly on a large brace-bracket non-secret filename", async () => {
+    const start = performance.now();
+    const out = await run("opencode", {
+      session: newSession(),
+      read: { file: path.join(WORK, "{" + "*[,".repeat(40000) + "}"), start: 1, end: 20 },
+    });
+    expect(out).toBe("");
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it("ReadGuard returns promptly on a brace-separated unclosed-bracket filename", async () => {
+    const start = performance.now();
+    const out = await run("opencode", {
+      session: newSession(),
+      read: { file: path.join(WORK, "{" + "*[,".repeat(17000) + "}"), start: 1, end: 20 },
+    });
+    expect(out).toBe("");
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
+  it("ReadGuard skips uppercase .env reads as secret files", async () => {
+    for (const host of HOSTS) {
+      counter += 1;
+      const dir = path.join(WORK, `upper-env-${counter}`);
+      fs.mkdirSync(dir);
+      const file = path.join(dir, ".ENV");
+      fs.writeFileSync(file, Array.from({ length: 100 }, (_, i) => `K${i}=v`).join("\n") + "\n");
+      const session = newSession();
+      const call: Call = { session, read: { file, start: 1, end: 30 } };
+      expect(await run(host, call), `${host} .ENV first read`).toBe("");
+      expect(await run(host, call), `${host} .ENV second read`).toBe("");
+    }
+  });
+});
+
 describe("readguard parity — documented deviations", () => {
-  it("only Claude separates a subagent sharing its parent's session id", async () => {
+  it("Claude separates a subagent sharing its parent's session id", async () => {
     const session = newSession();
     const file = newFile();
     await run("claude", { session, read: { file, start: 1, end: 30 } });

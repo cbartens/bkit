@@ -1,7 +1,7 @@
 // --- Secret-file read tier: shared by the Claude Code, Cursor and Google Antigravity guardrails
 // hooks (bkit renders it from one source). Claude's settings.json `Read(...)` rows and
 // opencode's `permission.read` map list fewer key names; each host maps a verdict to its own
-// output shape. Needs `secretFileKind` from `guardrails-tiers.js` above it, and
+// output shape. Needs `secretFileKind` from `shell-lex.js` above it, and
 // `withGuardContext`, `holdOrRetry` and `ADVICE_HOST_LABELS` from the parts around it, and uses
 // `dedupKey` from `gateguard-engine.js` when the bundle has it.
 

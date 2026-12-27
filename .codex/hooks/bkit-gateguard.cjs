@@ -437,12 +437,18 @@ function processPersists() {
 // GateGuard is off, the path is unusable, or the session was already warned about it.
 // Writes nothing; `acknowledgeAdvice` records the touch once the advice is delivered.
 // `isNewFile` picks the reuse checklist over the read-this-file checklist.
-function prepareAdvice(filePath, sessionId, isNewFile, cwd) {
+function prepareAdvice(filePath, sessionId, isNewFile, cwd, host, planSessionId) {
   const mode = process.env.BKIT_GATEGUARD;
   if (mode === "off") return null;
   if (!filePath || typeof filePath !== "string") return null;
 
   if (isScratchPath(filePath, cwd)) return null;
+  if (host) {
+    const planSession = arguments.length >= 6 ? planSessionId : sessionId;
+    if (isHostPlanFile(editRealPath(normalizeIdentity(filePath, cwd)), host, planSession)) {
+      return null;
+    }
+  }
 
   const sid = typeof sessionId === "string" ? sessionId : "no-session";
   const key = normalizeIdentity(filePath, cwd);
@@ -487,8 +493,8 @@ function acknowledgeAdvice(prepared) {
 
 // The advisory for the first touch of `filePath` this session, or null. Prepares and
 // acknowledges in one step, for callers that deliver the advice themselves.
-function firstTouchAdvice(filePath, sessionId, isNewFile, cwd) {
-  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd);
+function firstTouchAdvice(filePath, sessionId, isNewFile, cwd, host) {
+  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd, host);
   if (!prepared) return null;
   const durable = acknowledgeAdvice(prepared);
   const mode = durable || processPersists() ? prepared.mode : "advisory";
@@ -651,16 +657,73 @@ function isScratchPath(filePath, cwd) {
   });
 }
 
+// Returns the user's home directory, or null if it cannot be resolved so host plan-file
+// exemptions fail closed instead of breaking GateGuard.
+function hostHomedir() {
+  let home = null;
+  try {
+    home = os.homedir();
+  } catch {
+    // Unresolvable home directory: fail closed so no plan-file exemption applies.
+    home = null;
+  }
+  return home;
+}
+
+// True when `abs` (a real path) is the Antigravity `/swarm` coordinator's plan file for this
+// conversation: `<app data dir>/brain/<sessionId>/.system_generated/swarm/plan.json`, where
+// the app data dir is `ANTIGRAVITY_APP_DATA_DIR` or `~/.gemini/antigravity`. `sessionId` must
+// be a non-empty single path segment (no path separators, drive separator, `.` or `..`).
+function isAntigravityPlanFile(abs, sessionId) {
+  if (
+    typeof sessionId !== "string" ||
+    sessionId.length === 0 ||
+    sessionId === "." ||
+    sessionId === ".." ||
+    /[\\/:]/.test(sessionId)
+  ) {
+    return false;
+  }
+  let dir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  if (!dir) {
+    const home = hostHomedir();
+    if (!home) return false;
+    dir = path.join(home, ".gemini", "antigravity");
+  }
+  const rel = path.relative(editRealPath(path.join(dir, "brain")), abs).replace(/\\/g, "/");
+  return !editRelOutside(rel) && rel === `${sessionId}/.system_generated/swarm/plan.json`;
+}
+
+// True when `abs` (a real path) is the host's own plan file: a path under `~/.claude/plans/` on
+// Claude, or the swarm `plan.json` for `sessionId` on Antigravity. No other host has a verified
+// plan path. The Claude and Cursor hooks share one edit driver that labels both "claude" unless
+// the hook's folder is `.cursor`, so a hook installed under `.cursor/` or named `cursor.*` is
+// never treated as Claude.
+function isHostPlanFile(abs, host, sessionId) {
+  if (host === "antigravity") return isAntigravityPlanFile(abs, sessionId);
+  if (
+    host !== "claude" ||
+    /(?:[\\/]\.cursor[\\/]|[\\/]cursor\.[^\\/]*$)/.test(process.argv[1] || "")
+  )
+    return false;
+  const home = hostHomedir();
+  if (!home) return false;
+  const rel = path.relative(editRealPath(path.join(home, ".claude", "plans")), abs);
+  return rel !== "" && !editRelOutside(rel.replace(/\\/g, "/"));
+}
+
 // The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
 // permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
 // outside the repository, else null. `rel` is the repo-relative path, or the absolute path
-// outside the repository. No repository above `cwd` means no tier.
-function editTier(filePath, cwd) {
+// outside the repository. No repository above `cwd` means no tier, and neither does the
+// host's own plan file (`isHostPlanFile`).
+function editTier(filePath, cwd, host, sessionId) {
   const found = editRepoRelative(filePath, cwd);
   if (!found) return null;
   const { abs, rel } = found;
   if (rel === "") return null;
   if (editRelOutside(rel)) {
+    if (isHostPlanFile(abs, host, sessionId)) return null;
     return { tier: "refuse-once", rel: abs };
   }
   if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
@@ -687,7 +750,7 @@ function editTierAdvice(tier, rel) {
 // the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
 // and `guardContext` from the guard parts in scope.
 function editTierGate(filePath, sessionId, agentId, cwd, host) {
-  const found = editTier(filePath, cwd);
+  const found = editTier(filePath, cwd, host, sessionId);
   if (!found) return null;
   const text = editTierAdvice(found.tier, found.rel);
   if (found.tier === "hard") return { reason: text };
@@ -1423,8 +1486,8 @@ function holdOrRetry(hook, key, signature, text, entry, guard) {
 // Pure: takes the already-parsed hook payload, returns the advisory to emit or
 // null. Never touches process.stdin / process.stdout — the driver below owns both.
 // Subagents are NOT exempt: dedup is per (session, agent, file). Codex tool payloads
-// carry the parent's session_id inside a subagent and no agent id, so a Codex subagent
-// is not told apart from its parent.
+// carry the parent's session_id inside a subagent plus its own agent_id, which keys the
+// subagent apart from its parent.
 function bkitGateguard(payload) {
   if (process.env.BKIT_GATEGUARD === "off") return null;
   if (!EDIT_TOOLS.has(payload.tool_name)) return null;

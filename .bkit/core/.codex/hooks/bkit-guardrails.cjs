@@ -87,7 +87,7 @@ function deny(reason) {
  * @param {string} cmd
  * @param {{ cwd?: string, root?: string, dirs: string[] }} ctx the call's directories (`hookContext`)
  */
-function decideShell(cmd, hookCtx, session) {
+function decideShell(cmd, hookCtx, session, agent) {
   const c = String(cmd || "").trim();
   const ctx = withGuardContext(hookCtx);
   const v = classifyShell(c, "codex", ctx);
@@ -96,6 +96,7 @@ function decideShell(cmd, hookCtx, session) {
     command: c,
     ctx,
     session,
+    agent,
     reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.codex.unit),
   });
   if (v.tier === "deny") {
@@ -108,12 +109,13 @@ function decideShell(cmd, hookCtx, session) {
     const signature = JSON.stringify([path.resolve((ctx && ctx.cwd) || process.cwd()), c]);
     const held = holdOrRetry(
       "guardrails",
-      session,
+      dedupKey(session, agent),
       signature,
       advice.text,
       {
         host: "codex",
         session,
+        agent,
         cwd: ctx.cwd,
         fid: ctx.guard.fid,
         rule: v.id,
@@ -149,7 +151,7 @@ function bkitGuardrails(payload) {
   // Codex passes the command as a string, or as an argv array for some shells.
   const cmd = shellCommandText(input.command);
   if (typeof cmd !== "string") return null;
-  const decision = decideShell(cmd, hookContext(payload), payload.session_id);
+  const decision = decideShell(cmd, hookContext(payload), payload.session_id, payload.agent_id);
   return decision.verdict === "allow" ? null : decision;
 }
 

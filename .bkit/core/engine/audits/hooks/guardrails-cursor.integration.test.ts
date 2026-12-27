@@ -659,6 +659,37 @@ describe("cursor guardrails.cjs — read", () => {
   });
 });
 
+describe("cursor guardrails.cjs — subagent holds", () => {
+  it("a subagent's first cat .env is held after the parent's hold", () => {
+    // Field shapes from the live Cursor probe (providers.md § Subagent payload probes):
+    // a Task subagent's shell calls carry their own conversation_id and session_id,
+    // plus parent_agent_id = the parent's id; the parent's calls carry no parent_agent_id.
+    const parentId = `parent-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const subId = `sub-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const parent = {
+      command: "cat .env",
+      cwd: GENERATED,
+      conversation_id: parentId,
+      session_id: parentId,
+      generation_id: parentId,
+    };
+    const sub = {
+      command: "cat .env",
+      cwd: GENERATED,
+      conversation_id: subId,
+      session_id: subId,
+      generation_id: parentId,
+      parent_agent_id: parentId,
+    };
+    const parentFirst = run(parent);
+    expect(parentFirst.permission).not.toBe("allow");
+    const subFirst = run(sub);
+    expect(subFirst.permission).toBe(parentFirst.permission);
+    expect(run(sub).permission).toBe("allow");
+    expect(run(parent).permission).toBe("allow");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Shell edit advice — known writers only. A command warns when it matches the known-writers
 // table (`KNOWN_WRITERS`) and names each literal target; every other command is silent.
