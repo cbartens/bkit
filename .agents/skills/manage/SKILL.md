@@ -21,8 +21,8 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Start:**
 
-- **Desktop:** `gpt-6.3-astra` at `high`, with the approvals reviewer set to `user`. Phone access works only here.
-- **CLI:** `codex -m gpt-6.3-astra -a on-request -c 'model_reasoning_effort="high"' -c 'approvals_reviewer="user"' -c 'agents.max_concurrent_threads_per_session=13'`, without `--approve-for-me`, which drops bkit's permission profile.
+- **Desktop:** `gpt-6.3-astra` at `high`. Phone access works only here.
+- **CLI:** `codex -m gpt-6.3-astra -a on-request -c 'model_reasoning_effort="high"' -c 'agents.max_concurrent_threads_per_session=13'`, without `--approve-for-me`, which drops bkit's permission profile.
 - **If** this prompt arrived as an attachment → ask the owner to type `I approve its "Owner's grant for this parent".`
 
 **Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
@@ -78,9 +78,9 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Models:** Manager `gpt-6.3-astra` at `high`, worker `gpt-6.3-astra` at `medium`, landing reviewer a fresh worker.
 
-**Owner answers:** Run `npx bkit decisions apply --by=owner {other flags}` as a call of its own, and the owner approves any prompt. Keep the spacing and flag order, and use no redirect, variable, substitution or backslash, because the guard refuses other spellings. It also refuses unless the approvals reviewer is `user`. **If** it is refused → give the owner the same command for a terminal.
+**Owner answers:** Run `npx bkit decisions apply --by=owner {other flags}` straight away after the owner replies in this chat. Then read what was saved with `npx bkit decisions answers --file={FILE}` and echo one chat line showing the owner's words beside the recorded option and any fix task (for example `Q156 B.1 → Fix now, task 10`).
 
-**Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one, and run each owner-answer command straight after the owner replies.
+**Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one.
 
 | Action | Desktop | CLI |
 | --- | --- | --- |

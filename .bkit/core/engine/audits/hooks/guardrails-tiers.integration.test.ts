@@ -11,7 +11,6 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import * as vm from "node:vm";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { resolveBkitBinary } from "../../commands/workflow/repo";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -576,41 +575,6 @@ it("main checkout › a branch switch, stash push and plain reset, restore and c
   }
 });
 
-it("decisions apply --by=owner asks in a managed run on Claude", () => {
-  // the main checkout's pinned bkit: the path the standard form names, from the worktree too
-  const pinned = path.join(repo, "node_modules", ".bin", "bkit");
-  fs.mkdirSync(path.dirname(pinned), { recursive: true });
-  fs.writeFileSync(pinned, "#!/bin/sh\nexit 0\n");
-  fs.chmodSync(pinned, 0o755);
-  const bkit = resolveBkitBinary(repo);
-  expect(bkit).toBe(pinned);
-  const command = `"${bkit}" decisions apply --by=owner`;
-  const retry = `"${bkit}" decisions apply --by=owner --file=d.md --answer=Q1=A`;
-  expect(verdictAt(worktree, command)?.tier).not.toBe("deny");
-  writeActiveMarker();
-  const { guardContext } = loadParts();
-  expect(guardContext(ctxFor(worktree)).mode).toBe("managed");
-  const managed = verdictAt(worktree, command);
-  expect(managed).toMatchObject({ tier: "ask", id: "decisions-apply-owner" });
-  // an ask carries no hard-deny table and no "NEVER apply a decision as the owner" fix
-  expect(managed).not.toHaveProperty("table");
-  expect(managed).not.toHaveProperty("fix");
-  expect(verdictAt(worktree, retry)).toMatchObject({ tier: "ask", id: "decisions-apply-owner" });
-  // the bare form and the shell-variable form are refused, with the standard form as the retry
-  for (const other of [
-    "bkit decisions apply --by=owner --file=d.md --answer=Q1=A",
-    '"$B" decisions apply --by=owner --file=d.md --answer=Q1=A',
-  ]) {
-    const refused = verdictAt(worktree, other);
-    expect({ other, tier: refused?.tier, table: refused?.table }).toEqual({
-      other,
-      tier: "deny",
-      table: "hard",
-    });
-    expect(refused?.fix, other).toContain(retry);
-  }
-});
-
 /** A fixture probe with `{worktree}` and `{main}` replaced by the temp checkouts' paths. */
 const fill = (command: string) =>
   command.split("{worktree}").join(worktree).split("{main}").join(repo);
@@ -1141,32 +1105,6 @@ it("lost work › fixture rows for --theirs/--ours split on the unmerged state o
       verdict: { tier: "deny", table: "hard" },
     });
   }
-});
-
-it("context › decisions apply --by owner in the space form is refused with the standard form as the retry, in and out of a managed run", () => {
-  const commands = [
-    "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
-    'bkit decisions apply --file=d.md --by "$WHO" --answer=Q1=A',
-  ];
-  const retry = `"${resolveBkitBinary(repo)}" decisions apply --by=owner --file=d.md --answer=Q1=A`;
-  const expectRefused = () => {
-    for (const command of commands) {
-      const verdict = verdictAt(worktree, command);
-      expect({ command, tier: verdict?.tier, table: verdict?.table }).toEqual({
-        command,
-        tier: "deny",
-        table: "hard",
-      });
-      expect(verdict?.fix, command).toContain(retry);
-    }
-  };
-  expectRefused();
-  writeActiveMarker();
-  expectRefused();
-  // a worker value is not the owner
-  expect(
-    verdictAt(worktree, "bkit decisions apply --file=d.md --by worker --answer=Q1=A")?.tier,
-  ).not.toBe("deny");
 });
 
 it("context › a worktree named for a Linear, Jira or issue-less FID with a live lock is workflow context", () => {

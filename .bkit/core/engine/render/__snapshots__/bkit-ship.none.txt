@@ -327,19 +327,23 @@ _No tracker connected, skip step._
    "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-pause --field=reason=assumed >/dev/null || exit 1
    ```
 
-3. Record each reply before anything else, then write each answer. `{FILE}` and `{Q}` = the entry's `file` and `q`. "yes" answers no question here:
+3. Record each reply, then write answers (`{FILE}`, `{Q}` from entry; "yes" answers nothing):
+
    ```bash
    "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-answer >/dev/null || exit 1
    ```
-   A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels. Write each `Confirm` or `Reject` reply's words with the file tool to `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-owner-reason-{RUN}-{ENTRY}.md` (`{ENTRY}` = its position in the list). Route per entry:
+
+   A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels. Save each `Confirm` or `Reject` reply to `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-owner-reason-{RUN}-{ENTRY}.md` (`{ENTRY}` = index):
    - **If** the answer is `Confirm`:
      ```bash
      "{BKIT}" decisions apply --by=owner --file="{WORKTREE_PATH}/{FILE}" --q={Q} --confirm --reason-file="{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-owner-reason-{RUN}-{ENTRY}.md" --root="{WORKTREE_PATH}"
      ```
-     **If** `decisions apply` exits non-zero → **Failure Path**.
-   - **If** the answer is `Reject` → the same command and exit check with `--reject` in place of `--confirm`.
-   - **Else** → ask again once the other entries are written → record the wait (step 2) → end turn.
-4. Write a `needs-decision` deferral for every item still not confirmed:
+     **If** exit non-zero → **Failure Path**.
+     Run `decisions answers --file="{WORKTREE_PATH}/{FILE}"` and show the owner's words beside each outcome.
+   - **If** the answer is `Reject` → same command, exit check and echo with `--reject` instead of `--confirm`.
+   - **Else** → ask again once the other entries are written and echoed → record the wait (step 2) → end turn.
+
+4. Write a `needs-decision` deferral for each unconfirmed item:
    ```bash
    "{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --root="{WORKTREE_PATH}" --defer
    ```

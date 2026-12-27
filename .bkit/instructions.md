@@ -1481,7 +1481,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-annotations`, `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:692`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:696`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -1724,7 +1724,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:692`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:696`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -10072,18 +10072,6 @@ bkit guardrails: this is a production command (${v.what}). The rule is in .agent
 Command: ${shown}
 ```
 
-### guardrails-ask-owner-answer
-
-- hook: Guardrails
-- fires: The owner-answer row (`bkit decisions apply --by=owner`) on Claude Code and Cursor, the text the host's Allow prompt carries
-- hosts: Claude Code, Cursor
-- source: `.bkit/core/hooks/guardrails-advice.js` `composeAdvice`
-
-```text
-bkit guardrails: this command records an answer as the owner (${v.what}). Only the owner approves it: allow it only if the owner gave this answer in the chat.
-Command: ${shown}
-```
-
 ### guardrails-refuse-once
 
 - hook: Guardrails
@@ -10163,7 +10151,7 @@ bkit Cursor guardrails: confirm this production command (${v.what}).
 ### guardrails-cursor-owner-ask
 
 - hook: Guardrails
-- fires: `bkit decisions apply --by=owner` in a direct chat or a workflow, the line the human sees
+- fires: Unreachable branch retained in the Cursor hook (`classifyShell` no longer emits `decisions-apply-owner`, so this text is never shown)
 - hosts: Cursor
 - source: `.bkit/core/.cursor/hooks/bkit-guardrails.cjs` `decideShell`
 
@@ -10197,17 +10185,6 @@ NEVER print secret values.
 Prefer direnv or documented non-secret examples.
 ```
 
-### guardrails-decisions-owner
-
-- hook: Guardrails
-- fires: `bkit decisions apply --by=owner` in a bkit-manage run, as the fix text of a deny: always on Cursor, on Codex when the approvals reviewer is not `user`, bkit's prompt rule is not installed or the command is not plain, and on OpenCode when bkit's policy rows are missing, another config can override them or an environment variable turns the project config off, or the command's spacing does not match them
-- hosts: Codex, Cursor and OpenCode
-- source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
-
-```text
-NEVER apply a decision as the owner from a bkit-manage run where the host may not ask a person first. ${gap} Or ask the owner to run this in a terminal: cd ${shellWord(st.baseCwd)} && ${text}
-```
-
 ### guardrails-lost-work
 
 - hook: Guardrails
@@ -10228,28 +10205,6 @@ NEVER run this while uncommitted or unpushed work could be lost. Commit or push 
 
 ```text
 The guard cannot tell which checkout this acts on (a `cd`, `-C`, `GIT_DIR` or `GIT_WORK_TREE` it cannot resolve), so it counts as at risk. Run this git step as a call of its own, with a literal path to a folder that exists: `git -C /path/to/checkout ...`.
-```
-
-### guardrails-owner-answer-chain
-
-- hook: Guardrails
-- fires: An owner answer joined in one command to a production, refused-once, secret-read, fetch or analysis-limit hit, as the fix text of a deny
-- hosts: All five
-- source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
-
-```text
-Run the owner answer as a call of its own, with no other command in the same call.
-```
-
-### guardrails-owner-answer-standard-form
-
-- hook: Guardrails
-- fires: An owner answer not in the host's standard form (`npx bkit decisions apply --by=owner <other flags>` on Codex; `"<BKIT>" decisions apply --by=owner <other flags>`, the resolved absolute bkit path in double quotes, on other hosts; each with an optional `cd <dir> && ` prefix), as the fix text of a deny, followed by the retry command
-- hosts: All five
-- source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
-
-```text
-Run the owner answer in the standard form, as a call of its own: ${ownerRetry(ownerApply, cmds, bkit, host)}
 ```
 
 ### guardrails-production-deny
@@ -10513,18 +10468,6 @@ Read(./**/*.p12)
 Read(./**/id_rsa)
 ```
 
-### ask-decisions-owner
-
-- tier: ask
-- count: 4
-
-```text
-Bash("/*/bkit" decisions apply --by=owner)
-Bash("/*/bkit" decisions apply --by=owner *)
-Bash(cd * && "/*/bkit" decisions apply --by=owner)
-Bash(cd * && "/*/bkit" decisions apply --by=owner *)
-```
-
 ### allow-env-example
 
 - tier: allow
@@ -10552,7 +10495,7 @@ WebSearch
 ### opencode-permission
 
 - tier: opencode `permission`
-- source: `.bkit/shared/.opencode/opencode.json` `permission`, with its `bash` map extended by `buildOpencodeShellPermissions` in `.bkit/core/engine/install/shell-permissions.ts` (ask globs, then deny globs)
+- source: `.bkit/shared/.opencode/opencode.json` `permission`, with its `bash` map extended by `buildOpencodeShellPermissions` in `.bkit/core/engine/install/shell-permissions.ts` (deny globs)
 
 ```json
 {
@@ -10571,10 +10514,6 @@ WebSearch
   "webfetch": "allow",
   "bash": {
     "*": "allow",
-    "\"/*/bkit\" decisions apply --by=owner": "ask",
-    "\"/*/bkit\" decisions apply --by=owner *": "ask",
-    "cd * && \"/*/bkit\" decisions apply --by=owner": "ask",
-    "cd * && \"/*/bkit\" decisions apply --by=owner *": "ask",
     "git push --force*": "deny",
     "git push *--force*": "deny",
     "git push --force-with-lease*": "deny",
@@ -11461,7 +11400,7 @@ Before `tests plan-check`, record the fix task `{N}`:
 **If** `decisions answers` already lists `Fix now` → `{ANSWER_FLAGS}` = empty.
 **Else** → `{ANSWER_FLAGS}` = `--by=owner --answer=Q{n}={letter}`.
 Write the decisions through the engine. **If** an owner answer is left that step 5 did not record → one call naming each such question (`Q1` = the loop question on a loop pause, answered `Try again`, `Decide` or `Stop`; else the first item). **Else** → skip the call:
-**If** it exits non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool.
+**If** exit non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool, run `decisions answers` and show the owner's words beside each recorded option and fix task.
 Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
 Read the takeover group whose tests are not recorded yet:
 **If** `pending` != null → record the group's tests now:
@@ -11859,10 +11798,10 @@ For each entry of `ASSUMED_ITEMS`, in order, numbered from 1: `**Q{n} — {title
 **Owner only:** `Recommended: none — only you can accept it`, then `Default if unanswered: written as a needs-decision deferral`.
 End with `Reply with a letter per question. Ship merges either way; anything you do not confirm is written as a needs-decision deferral.`
 Then record the wait → end turn → wait for answers:
-Record each reply before anything else, then write each answer. `{FILE}` and `{Q}` = the entry's `file` and `q`. "yes" answers no question here:
-**If** the answer is `Reject` → the same command and exit check with `--reject` in place of `--confirm`.
-**Else** → ask again once the other entries are written → record the wait (step 2) → end turn.
-Write a `needs-decision` deferral for every item still not confirmed:
+Record each reply, then write answers (`{FILE}`, `{Q}` from entry; "yes" answers nothing):
+**If** the answer is `Reject` → same command, exit check and echo with `--reject` instead of `--confirm`.
+**Else** → ask again once the other entries are written and echoed → record the wait (step 2) → end turn.
+Write a `needs-decision` deferral for each unconfirmed item:
 **If** `count` > 0 → narrate `Ship continues with {count} assumed item(s) not confirmed; each is a needs-decision deferral.`
 Assumed items listed (`decisions pending`)
 Asked in the session, never headless

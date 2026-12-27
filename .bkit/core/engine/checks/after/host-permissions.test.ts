@@ -6,11 +6,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  buildClaudeShellPermissions,
-  buildGrokAskRows,
-  writeGrokAskArtifact,
-} from "../../install/shell-permissions";
 import { detectHostPermissionAsks, detectUserHostSettings } from "./host-permissions";
 import { renderAdvisoriesMarkdown } from "./index";
 
@@ -328,51 +323,6 @@ describe("host-permissions", () => {
     expect(policy?.action).toContain("approval_policy");
   });
 
-  it("detectHostPermissionAsks › names the Grok ask rows the Cursor module's project lacks", () => {
-    expect(detectHostPermissionAsks(tmpDir)).toEqual([]);
-    fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
-    const [missing] = detectHostPermissionAsks(tmpDir);
-    expect(missing).toMatchObject({ id: "grok-owner-ask-missing", severity: "advisory" });
-    for (const row of buildGrokAskRows()) expect(missing?.detect).toContain(row);
-    expect(missing?.action).toContain("bkit upgrade");
-    expect(fs.existsSync(path.join(tmpDir, ".grok"))).toBe(false);
-
-    const file = path.join(tmpDir, ".grok", "config.toml");
-    fs.mkdirSync(path.dirname(file));
-    fs.writeFileSync(file, 'permission = "x"\n');
-    const [refused] = detectHostPermissionAsks(tmpDir);
-    expect(refused?.action).toContain("by hand");
-    for (const row of buildGrokAskRows()) expect(refused?.action).toContain(row);
-
-    // the owner added the rows to a file bkit cannot read: the finding stays, and stays true
-    const added = buildGrokAskRows().map((row) => `'${row}'`);
-    fs.writeFileSync(file, `[[permission]]\nask = [${added.join(", ")}]\n`);
-    const [byHand] = detectHostPermissionAsks(tmpDir);
-    expect(byHand?.detect).toContain("cannot tell");
-    expect(byHand?.detect).not.toContain("lacks");
-    expect(byHand?.action).toContain("Check by hand");
-    for (const row of added) expect(byHand?.action).toContain(row);
-
-    fs.rmSync(file);
-    writeGrokAskArtifact(tmpDir, false);
-    expect(detectHostPermissionAsks(tmpDir)).toEqual([]);
-  });
-
-  it("detectHostPermissionAsks › names a Grok ask row that only a comment or another list holds", () => {
-    fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
-    const file = path.join(tmpDir, ".grok", "config.toml");
-    fs.mkdirSync(path.dirname(file));
-    const [comment, allowed, other, held] = buildGrokAskRows().map((row) => `'${row}'`);
-    fs.writeFileSync(
-      file,
-      `# ${comment}\n[permission]\nallow = [${allowed}]\nask = [\n  # ${comment}\n  ${held},\n]\n[mine]\nask = [${other}]\n`,
-    );
-    const [finding] = detectHostPermissionAsks(tmpDir);
-    for (const row of [comment, allowed, other]) expect(finding?.detect).toContain(row);
-    expect(finding?.detect).not.toContain(held);
-    expect(finding?.action).toContain("bkit upgrade");
-  });
-
   it("detectUserHostSettings › user-level findings are advisories, never blockers", () => {
     writeUser(
       "BKIT_CLAUDE_USER_CONFIG",
@@ -586,81 +536,13 @@ describe("host-permissions", () => {
   });
 });
 
-/** bkit's own `--by=owner` Codex prompt rules, in the shape `.codex/rules/bkit.rules` carries them. */
-function bkitOwnerCodexRules(): string {
-  const rule = (pattern: string, match: string): string =>
-    [
-      "prefix_rule(",
-      `    pattern = [${pattern}],`,
-      '    decision = "prompt",',
-      '    justification = "bkit decisions apply --by=owner records an answer as the owner: only the owner approves it.",',
-      `    match = ["${match}"],`,
-      '    not_match = ["bkit decisions apply --by=worker --file=d.md --answer=Q1=A"],',
-      ")",
-      "",
-    ].join("\n");
-  return [
-    rule(
-      '"npx", "bkit", "decisions", "apply", "--by=owner"',
-      "npx bkit decisions apply --by=owner --file=d.md",
-    ),
-    rule(
-      '"npx", "bkit", "decisions", "apply", "--by", "owner"',
-      "npx bkit decisions apply --by owner --file=d.md",
-    ),
-  ].join("\n");
-}
+it("a missing Grok owner-answer row raises no advisory", () => {
+  fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
+  expect(detectHostPermissionAsks(tmpDir)).toEqual([]);
 
-describe("host-permissions — bkit's own --by=owner rows", () => {
-  it("bkit's own --by=owner prompt rules in .codex/rules/bkit.rules raise no host-local-ask advisory", () => {
-    fs.mkdirSync(path.join(tmpDir, ".codex", "rules"), { recursive: true });
-    const rules = bkitOwnerCodexRules()
-      .replaceAll('pattern = ["bkit"', 'pattern = ["npx", "bkit"')
-      .replaceAll('match = ["bkit decisions', 'match = ["npx bkit decisions');
-    fs.writeFileSync(path.join(tmpDir, ".codex", "rules", "bkit.rules"), rules);
-
-    const findings = detectHostPermissionAsks(tmpDir);
-
-    expect(findings.map((f) => f.id)).not.toContain("host-local-ask-codex-rules-bkit-rules");
-    expect(findings).toEqual([]);
-  });
-
-  it("another prompt rule beside bkit's own --by=owner rows is still reported, and only it is counted", () => {
-    fs.mkdirSync(path.join(tmpDir, ".codex", "rules"), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmpDir, ".codex", "rules", "bkit.rules"),
-      `${bkitOwnerCodexRules()}\nprefix_rule(pattern=["fly", "deploy"], decision="prompt")\n`,
-    );
-
-    const findings = detectHostPermissionAsks(tmpDir);
-
-    expect(findings).toHaveLength(1);
-    const [finding] = findings;
-    expect(finding?.id).toBe("host-local-ask-codex-rules-bkit-rules");
-    expect(finding?.detect).toContain(".codex/rules/bkit.rules holds 1 ask rule:");
-    expect(finding?.detect).toContain("fly");
-    expect(finding?.detect).not.toContain("--by");
-  });
-
-  it("bkit's own --by=owner ask rows in .cursor/cli.json raise no host-local-ask advisory", () => {
-    // the rows bkit install generates today: the standard form only (a quoted absolute path to bkit)
-    const generatedAsk = buildClaudeShellPermissions().ask;
-    expect(generatedAsk).toContain('Bash("/*/bkit" decisions apply --by=owner)');
-    expect(generatedAsk).toContain('Bash("/*/bkit" decisions apply --by=owner *)');
-    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmpDir, ".cursor", "cli.json"),
-      JSON.stringify({
-        permissions: {
-          deny: ["Shell(sudo)"],
-          ask: generatedAsk,
-        },
-      }),
-    );
-
-    const findings = detectHostPermissionAsks(tmpDir);
-
-    expect(findings.map((f) => f.id)).not.toContain("host-local-ask-cursor-cli-json");
-    expect(findings).toEqual([]);
-  });
+  const grokConfig = path.join(tmpDir, ".grok", "config.toml");
+  fs.mkdirSync(path.dirname(grokConfig), { recursive: true });
+  fs.writeFileSync(grokConfig, '[permissions]\nask = ["Bash(git push *)"]\n');
+  const findings = detectHostPermissionAsks(tmpDir);
+  expect(findings.map((f) => f.id)).not.toContain("grok-owner-ask-missing");
 });

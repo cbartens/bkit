@@ -16,10 +16,6 @@
     "webfetch": "allow",
     "bash": {
       "*": "allow",
-      "\"/*/bkit\" decisions apply --by=owner": "ask",
-      "\"/*/bkit\" decisions apply --by=owner *": "ask",
-      "cd * && \"/*/bkit\" decisions apply --by=owner": "ask",
-      "cd * && \"/*/bkit\" decisions apply --by=owner *": "ask",
       "git push --force*": "deny",
       "git push *--force*": "deny",
       "git push --force-with-lease*": "deny",
@@ -156,17 +152,5 @@
         "apiKey": "{env:BKIT_OPENCODE_API_KEY}"
       }
     }
-  },
-  "policies": [
-    {
-      "action": "experimental.tool.auto",
-      "resource": "shell:\"/*/bkit\" decisions apply --by=owner*",
-      "effect": "deny"
-    },
-    {
-      "action": "experimental.tool.auto",
-      "resource": "shell:cd * && \"/*/bkit\" decisions apply --by=owner*",
-      "effect": "deny"
-    }
-  ]
+  }
 }

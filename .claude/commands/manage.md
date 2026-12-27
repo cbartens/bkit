@@ -75,9 +75,9 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Models:** Manager `claude-opus-5-6` at `high`, worker `claude-opus-5-6` at `medium`, landing reviewer a fresh worker.
 
-**Owner answers:** Run `"{BKIT}" decisions apply --by=owner {other flags}` as a call of its own, and the owner approves any prompt. `{BKIT}` is the absolute path of the main checkout's `bkit` (`node_modules/.bin/bkit`, else the one on `PATH`). Keep the quotes, spacing and flag order, because the guard refuses other spellings. **If** it is refused → give the owner the same command for a terminal.
+**Owner answers:** Run `bkit decisions apply --by=owner {other flags}` straight away after the owner replies in this chat. Then read what was saved with `bkit decisions answers --file={FILE}` and echo one chat line showing the owner's words beside the recorded option and any fix task (for example `Q156 B.1 → Fix now, task 10`).
 
-**Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one, and run each owner-answer command straight after the owner replies.
+**Prompts:** An open approval prompt in this chat can hold you, worker reports included, until the owner answers it. Alert the owner before you run a command that opens one.
 
 | Action | Desktop | CLI (Agent Teams) |
 | --- | --- | --- |

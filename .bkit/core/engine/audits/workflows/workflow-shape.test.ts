@@ -5465,3 +5465,143 @@ describe("plan and design shared findings prompts and workflows", () => {
     }
   });
 });
+
+it("build and ship show the owner's words beside each recorded answer", () => {
+  const buildPause = stepBody(workflow("build"), /Decision Pause/);
+  const buildApply = buildPause.indexOf("decisions apply --by=owner");
+  expect(buildApply, "build Decision Pause missing decisions apply --by=owner").toBeGreaterThan(-1);
+  const buildAfterApply = buildPause.slice(buildApply);
+  expect(buildAfterApply, "build Decision Pause must read decisions answers after apply").toMatch(
+    /decisions answers/,
+  );
+  expect(
+    buildAfterApply,
+    "build Decision Pause must show the owner's words beside what was saved",
+  ).toMatch(/owner['’]s words/i);
+  expect(
+    buildAfterApply,
+    "build Decision Pause must show words beside the recorded option",
+  ).toMatch(/beside/i);
+
+  const shipConfirm = stepBody(workflow("ship"), /Confirm Assumed Items/);
+  const shipApply = shipConfirm.indexOf("decisions apply --by=owner");
+  expect(
+    shipApply,
+    "ship Confirm Assumed Items missing decisions apply --by=owner",
+  ).toBeGreaterThan(-1);
+  const shipAfterApply = shipConfirm.slice(shipApply);
+  expect(
+    shipAfterApply,
+    "ship Confirm Assumed Items must read decisions answers after apply",
+  ).toMatch(/decisions answers/);
+  expect(
+    shipAfterApply,
+    "ship Confirm Assumed Items must show the owner's words beside what was saved",
+  ).toMatch(/owner['’]s words/i);
+  expect(
+    shipAfterApply,
+    "ship Confirm Assumed Items must show words beside the recorded outcome",
+  ).toMatch(/beside/i);
+});
+
+it("ship Confirm Assumed Items runs decisions answers against WORKTREE_PATH/FILE for each updated file", () => {
+  const shipConfirm = stepBody(workflow("ship"), /Confirm Assumed Items/);
+  const step3 = /\n3\. Record each reply[\s\S]*?\n4\. /.exec(shipConfirm)?.[0];
+  expect(step3, "ship Confirm Assumed Items missing step 3").toBeDefined();
+  expect(
+    step3,
+    'ship Confirm Assumed Items must pass --file="{WORKTREE_PATH}/{FILE}" to decisions answers',
+  ).toMatch(/decisions answers[^\n]*--file="\{WORKTREE_PATH\}\/\{FILE\}"/);
+  expect(
+    step3,
+    "ship Confirm Assumed Items must not pass bare {FILE} to decisions answers",
+  ).not.toMatch(/decisions answers[^\n]*(?:--file="\{FILE\}"|on `\{FILE\}`)/);
+
+  const elseIdx = step3!.indexOf("- **Else**");
+  expect(elseIdx, "ship Confirm Assumed Items step 3 missing Else branch").toBeGreaterThan(-1);
+  const answersIdx = step3!.indexOf("decisions answers");
+  expect(answersIdx, "ship Confirm Assumed Items step 3 missing decisions answers").toBeGreaterThan(
+    -1,
+  );
+  const scopedInBranches = answersIdx < elseIdx;
+  const afterElseToAnswers = step3!.slice(elseIdx).split("\n").slice(1).join("\n");
+  const scopedPerUpdatedFile =
+    /\beach\b[^\n]*(?:updated|confirmed|rejected|confirm|reject|applied|written)|(?:updated|confirmed|rejected|confirm|reject|applied|written)[^\n]*\beach\b/i.test(
+      afterElseToAnswers,
+    );
+  expect(
+    [scopedInBranches, scopedPerUpdatedFile].some(Boolean),
+    "ship Confirm Assumed Items must scope decisions answers to each confirmed or rejected decision file",
+  ).toBe(true);
+});
+
+it("build Decision Pause guards the Owner quote and decisions answers echo on an owner answer", () => {
+  const step6 = /\n6\. Write the decisions[\s\S]*?\n7\. /.exec(
+    section(workflow("build"), /Decision Pause/),
+  )?.[0];
+  expect(step6, "build Decision Pause missing step 6").toBeDefined();
+  expect(
+    step6,
+    "build Decision Pause step 6 must guard the Owner quote and decisions answers echo with '**If** the owner answered'",
+  ).toMatch(
+    /\*\*If\*\* the owner answered →[^\n]*`Owner \(\{YYYY-MM-DD\}\):`[^\n]*decisions answers[^\n]*owner['’]s words/i,
+  );
+  expect(
+    step6,
+    "build Decision Pause step 6 must not use subject-less '**If** answered'",
+  ).not.toMatch(/\*\*If\*\* answered\b/);
+});
+
+it("manage prompts do not reference an undefined BKIT placeholder in Owner answers", () => {
+  const managePrompts = [
+    ".claude/commands/manage.md",
+    ".cursor/commands/manage.md",
+    ".opencode/commands/manage.md",
+    ".agents/plugins/bkit/skills/manage/SKILL.md",
+    ".agents/skills/manage/SKILL.md",
+  ];
+  for (const rel of managePrompts) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+    const ownerAnswers = text.split("\n").find((line) => line.startsWith("**Owner answers:**"));
+    expect(ownerAnswers, `${rel}: missing **Owner answers:** line`).toBeDefined();
+    expect(ownerAnswers, `${rel}: missing decisions apply --by=owner`).toContain(
+      "decisions apply --by=owner",
+    );
+    expect(ownerAnswers, `${rel}: missing decisions answers`).toContain("decisions answers");
+    const definesBkit = /(?:[Hh]old `bkit` as `\{?BKIT\}?`|`\{?BKIT\}?`\s*=)/.test(text);
+    expect(
+      [!ownerAnswers!.includes("{BKIT}"), definesBkit].some(Boolean),
+      `${rel}: references undefined {BKIT} placeholder in Owner answers`,
+    ).toBe(true);
+  }
+});
+
+it("ship Confirm Assumed Items echoes updated files before ending turn on partial Else replies", () => {
+  const shipConfirm = stepBody(workflow("ship"), /Confirm Assumed Items/);
+  const step3 = /\n3\. Record each reply[\s\S]*?\n4\. /.exec(shipConfirm)?.[0];
+  expect(step3, "ship Confirm Assumed Items missing step 3").toBeDefined();
+
+  const answersIdx = step3!.indexOf("decisions answers");
+  expect(answersIdx, "ship Confirm Assumed Items step 3 missing decisions answers").toBeGreaterThan(
+    -1,
+  );
+  const firstEndTurnIdx = step3!.indexOf("end turn");
+  expect(firstEndTurnIdx, "ship Confirm Assumed Items step 3 missing end turn").toBeGreaterThan(-1);
+
+  const elseIdx = step3!.indexOf("- **Else**");
+  expect(elseIdx, "ship Confirm Assumed Items step 3 missing Else branch").toBeGreaterThan(-1);
+  const elseBlock = step3!.slice(elseIdx).split(/\n\s*\n/)[0]!;
+  const elseEndTurnIdx = elseBlock.indexOf("end turn");
+  const elseEchoesBeforeEndTurn = [
+    elseEndTurnIdx > -1,
+    /\b(?:echo(?:ed|ing)?|show(?:n|ing)?|decisions answers|read back|owner['’]s words)\b/i.test(
+      elseBlock.slice(0, Math.max(0, elseEndTurnIdx)),
+    ),
+  ].every(Boolean);
+
+  const answersBeforeEndTurn = answersIdx < firstEndTurnIdx;
+  expect(
+    [answersBeforeEndTurn, elseEchoesBeforeEndTurn].some(Boolean),
+    "ship Confirm Assumed Items must echo updated files via decisions answers before Else ends the turn on partial replies",
+  ).toBe(true);
+});

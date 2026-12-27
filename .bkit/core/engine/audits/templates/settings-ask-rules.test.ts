@@ -23,10 +23,8 @@ describe("shipped settings carry no curl/wget ask rule", () => {
     const doc = JSON.parse(
       fs.readFileSync(path.join(pkgRoot, ".claude/settings.json"), "utf-8"),
     ) as { permissions: { ask?: string[]; deny: string[] } };
-    const ownerAnswerAsk = buildClaudeShellPermissions().ask;
-    expect(ownerAnswerAsk.length).toBeGreaterThan(0);
-    expect(ownerAnswerAsk.filter((row) => /^Bash\(\*/.test(row))).toEqual([]);
-    expect(doc.permissions.ask).toEqual(ownerAnswerAsk);
+    expect(buildClaudeShellPermissions().ask).toEqual([]);
+    expect(doc.permissions.ask).toBeUndefined();
     expect(doc.permissions.deny).toContain("Bash(sudo:*)");
   });
 

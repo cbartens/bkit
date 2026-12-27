@@ -6,8 +6,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { PreflightFinding } from "../before/index.js";
-import { detectInstalledHostModules } from "../../install/hosts.js";
-import { grokAskByHand, writeGrokAskArtifact } from "../../install/shell-permissions.js";
 import { parseJson, readTextFile } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
 
@@ -179,21 +177,6 @@ function codexPromptCalls(text: string): string[] {
   return out;
 }
 
-/** A Codex prompt rule `bkit install` writes for `--by=owner`, in either flag spelling. */
-const BKIT_OWNER_CODEX_RULE =
-  /\bpattern\s*=\s*\[\s*"npx",\s*"bkit",\s*"decisions",\s*"apply",\s*(?:"--by=owner"|"--by",\s*"owner")\s*\]/;
-
-/**
- * A `--by=owner` `permissions.ask` row treated as bkit's own. It matches the four standard-form rows
- * `bkit install` writes: a quoted absolute-path glob ending in `/bkit`, then
- * `decisions apply --by=owner`, with ` *` after it, `cd * && ` before it, or both. It is wider than
- * those rows: any program text not starting with `*` that ends in `bkit` or `cli.js` / `cli.ts`, an
- * optional `* ` before the flag, and the quoted, variable and `--by owner` flag spellings, so a row
- * in any of those forms is also left out as bkit's own.
- */
-const BKIT_OWNER_ASK_ROW =
-  /^Bash\((?!\*)[^)]*(?:bkit|cli\.[jt]s)"? decisions apply (?:\* )?(?:--by[= ]owner|--by=["']owner["']|"--by=owner"|--by=\$\*|--by="\$\*")(?: \*)?\)$/;
-
 /** Repo-relative `.codex/rules/*.rules` files, sorted. */
 function codexRuleFiles(cwd: string): string[] {
   const dir = path.join(cwd, LOCAL_CODEX_RULES);
@@ -215,7 +198,7 @@ function localJsonAsks(cwd: string, file: string): string[] {
 /**
  * The ask rows in each repo-local host file, keyed by repo-relative path in a fixed order:
  * `.claude/settings.local.json`, every `.codex/rules/*.rules`, `opencode.json`, `.cursor/cli.json`.
- * bkit's own `--by=owner` rows (Codex rules, Cursor) are left out, and a file without other ask rows is left out. Reads only.
+ * A file without ask rows is left out. Reads only.
  */
 function readLocalAsks(cwd: string): Map<string, string[]> {
   const byFile = new Map<string, string[]>();
@@ -225,18 +208,10 @@ function readLocalAsks(cwd: string): Map<string, string[]> {
   add(LOCAL_CLAUDE, localJsonAsks(cwd, LOCAL_CLAUDE));
   for (const file of codexRuleFiles(cwd)) {
     const text = readText(path.join(cwd, file));
-    add(
-      file,
-      text === null
-        ? []
-        : codexPromptCalls(text).filter((call) => !BKIT_OWNER_CODEX_RULE.test(call)),
-    );
+    add(file, text === null ? [] : codexPromptCalls(text));
   }
   add(LOCAL_OPENCODE, localJsonAsks(cwd, LOCAL_OPENCODE));
-  add(
-    LOCAL_CURSOR,
-    localJsonAsks(cwd, LOCAL_CURSOR).filter((row) => !BKIT_OWNER_ASK_ROW.test(row)),
-  );
+  add(LOCAL_CURSOR, localJsonAsks(cwd, LOCAL_CURSOR));
   return byFile;
 }
 
@@ -268,40 +243,13 @@ function idFor(prefix: string, where: string): string {
 }
 
 /**
- * The bkit ask rows `.grok/config.toml` lacks, or may lack when bkit cannot read its `ask` list,
- * while the Cursor module, which writes them, is installed.
- */
-function missingGrokAsks(cwd: string): PreflightFinding[] {
-  if (!detectInstalledHostModules(cwd).has("cursor")) return [];
-  const grok = writeGrokAskArtifact(cwd, true);
-  if (grok.missing.length === 0) return [];
-  const readable = grok.refused === null;
-  const found = readable
-    ? `${grok.path} lacks ${grok.missing.map((row) => `'${row}'`).join(", ")}`
-    : `bkit cannot tell whether ${grok.path} holds its owner-answer ask rows`;
-  return [
-    {
-      id: "grok-owner-ask-missing",
-      severity: "advisory",
-      detect: `${found}. Without each of those rows Grok Build can apply an owner answer without asking the owner.`,
-      action: readable
-        ? "Run `bkit upgrade`, which adds what is missing and leaves the rest of the file as it is."
-        : `${grokAskByHand(grok)}.`,
-    },
-  ];
-}
-
-/**
  * Ask rules in the repo-local host files (`.claude/settings.local.json`, Codex rules,
- * `opencode.json`, Cursor), and bkit's own ask rows a host file lacks.
+ * `opencode.json`, Cursor).
  */
 export function detectHostPermissionAsks(cwd: string): PreflightFinding[] {
-  return [
-    ...[...readLocalAsks(cwd)].map(([file, entries]) =>
-      askFinding(idFor("host-local-ask", file), file, entries, true),
-    ),
-    ...missingGrokAsks(cwd),
-  ];
+  return [...readLocalAsks(cwd)].map(([file, entries]) =>
+    askFinding(idFor("host-local-ask", file), file, entries, true),
+  );
 }
 
 function codexTopLevel(text: string): string {

@@ -94,12 +94,6 @@ function composeAdvice(v, host, budget, call = {}) {
         selected: [],
       };
     case "ask":
-      if (v.id === "decisions-apply-owner") {
-        return {
-          text: `bkit guardrails: this command records an answer as the owner (${v.what}). Only the owner approves it: allow it only if the owner gave this answer in the chat.\nCommand: ${shown}`,
-          selected: [],
-        };
-      }
       return {
         text: `bkit guardrails: this is a production command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nCommand: ${shown}`,
         selected: [],
@@ -2993,18 +2987,6 @@ const SHELL_TIER_TABLE = [
     what: "a branch switch in the main checkout",
   },
   {
-    id: "decisions-apply-owner",
-    tier: "ask",
-    backstop: false,
-    kind: "decisions-owner",
-    programs: ["bkit"],
-    cliScripts: ["cli.js", "cli.ts"],
-    subwords: ["decisions", "apply"],
-    flag: "--by",
-    value: "owner",
-    what: "bkit decisions apply --by=owner",
-  },
-  {
     id: "git-stash",
     tier: "refuse-once",
     backstop: false,
@@ -3256,33 +3238,6 @@ function gitRuleHits(rule, g, ctx, target) {
   return rule.kind === "git-rebase" && (g.short.has(rule.shortFlag) || g.long.has(rule.longFlag));
 }
 
-/**
- * Whether `words` carry `flag` (`--by=owner` or `--by owner`, the two forms the CLI parses) with
- * `value`, or with a value the guard cannot read (`$WHO`, a command substitution).
- */
-function flagValueIs(words, flag, value) {
-  return words.some((w, i) => {
-    let given = null;
-    if (w === flag) given = words[i + 1];
-    else if (w.startsWith(flag + "=")) given = w.slice(flag.length + 1);
-    return given !== null && given !== undefined && (given === value || /[$`]/.test(given));
-  });
-}
-
-/**
- * The index of the bkit program word followed by the `decisions-owner` row's subwords in the
- * parsed command `c`, or -1. A program word the guard cannot read (`"$B"`, `"$(which bkit)"`)
- * counts as bkit.
- */
-function ownerAnswerHead(rule, c) {
-  return c.words.findIndex((w, i) => {
-    const base = programName(w);
-    const head =
-      rule.programs.includes(base) || rule.cliScripts.includes(base) || (c.dyn || []).includes(w);
-    return head && rule.subwords.every((sw, k) => c.words[i + 1 + k] === sw);
-  });
-}
-
 /** Whether one parsed command (`c`, its git parse `g`, its operands `ops`) matches a `SHELL_TIER_TABLE` row. */
 function tierRuleHits(rule, c, g, ops, ctx, target) {
   switch (rule.kind) {
@@ -3293,8 +3248,6 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
     case "git-switch":
     case "git-rebase":
       return Boolean(g) && gitRuleHits(rule, g, ctx, target);
-    case "decisions-owner":
-      return flagValueIs(c.words, rule.flag, rule.value) && ownerAnswerHead(rule, c) >= 0;
     case "program-ops":
       return rule.programs.includes(c.program) && ops[0] === rule.operand;
     case "global-install":
@@ -4093,250 +4046,6 @@ function protectedWhat(hit, one, held) {
 /** Hosts that can show a prompt to the person in the chat. */
 const PROMPTING_HOSTS = ["claude", "cursor"];
 
-/** Hosts whose bkit hook asks for the owner answer; the other hosts ask through their own rule. */
-const OWNER_ASK_HOSTS = [...PROMPTING_HOSTS, "antigravity"];
-
-/**
- * Whether Codex can match its `prompt` rule against `text`: the rule covers only plain and quoted
- * words joined by `&&`, so any other command may run without a prompt.
- */
-function codexReadsCommand(text) {
-  const words = text.replace(/'[^']*'|"[^"$`\\]*"/g, "w");
-  return !/["'`$\\<>(){}\n]|[ \t]#|(?:^|[^&])&(?:[^&]|$)/.test(words);
-}
-
-/**
- * The globs that match the standard owner answer of the `decisions-owner` row `rule`, up to the
- * flag's value: a double-quoted absolute path ending in the program name, the subwords, then the
- * flag, with and without a `cd * && ` prefix. A host's own ask rows are built from these.
- */
-function ownerAnswerGlobs(rule) {
-  return rule.programs.flatMap((program) => {
-    const answer = `"/*/${program}" ${rule.subwords.join(" ")} ${rule.flag}=${rule.value}`;
-    return [answer, `cd * && ${answer}`];
-  });
-}
-
-/**
- * The `policies` rows of `.opencode/opencode.json` that make OpenCode put the standard owner
- * answer of the `decisions-owner` row `rule` to a person, also when it runs with `--auto`.
- */
-function opencodeOwnerPolicies(rule) {
-  return ownerAnswerGlobs(rule).map((glob) => ({
-    action: "experimental.tool.auto",
-    resource: `shell:${glob}*`,
-    effect: "deny",
-  }));
-}
-
-/** The top folder of the checkout a call runs in. */
-function callCheckout(ctx) {
-  return path.resolve((ctx.guard && ctx.guard.root) || ctx.root || ctx.cwd || process.cwd());
-}
-
-/** The text of `file`: empty when it does not exist, null when it exists and cannot be read. */
-function hostConfigText(file) {
-  if (typeof fs === "undefined") return null;
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch (err) {
-    return err.code === "ENOENT" || err.code === "ENOTDIR" ? "" : null;
-  }
-}
-
-/**
- * Whether the `.opencode/opencode.json` under `root` holds every row of `opencodeOwnerPolicies`
- * with no later row of the same action that has another effect: the last matching row wins. A
- * config that cannot be read or parsed does not.
- */
-function opencodeConfigAsks(root) {
-  let config;
-  try {
-    config = JSON.parse(hostConfigText(path.join(root, ".opencode", "opencode.json")) || "{}");
-  } catch (err) {
-    if (err instanceof SyntaxError) return false;
-    throw err;
-  }
-  if (!config || !Array.isArray(config.policies)) return false;
-  const wanted = opencodeOwnerPolicies(SHELL_TIER_TABLE.find((r) => r.kind === "decisions-owner"));
-  const { action, effect } = wanted[0];
-  const held = config.policies.filter((p) => p && p.action === action);
-  const last = held.slice(held.findLastIndex((p) => p.effect !== effect) + 1);
-  return wanted.every((row) => last.some((p) => p.resource === row.resource));
-}
-
-/**
- * The first OpenCode config that may overrule the rows in the checkout at `root`: one that names
- * `experimental.tool.auto`, or that exists and cannot be read; null when there is none. OpenCode
- * ranks these above `<root>/.opencode/opencode.json`: its global folder, the `OPENCODE_CONFIG`
- * file, `opencode.json(c)` in `cwd` and every folder above it, and the `.opencode` folders above
- * `root`, where one that itself holds bkit's rows still asks. `OPENCODE_CONFIG_CONTENT` counts too.
- */
-function opencodeOverride(root, cwd) {
-  const env = process.env;
-  const pair = (dir) => ["opencode.json", "opencode.jsonc"].map((name) => path.join(dir, name));
-  const above = (dir) =>
-    path.dirname(dir) === dir ? [] : [path.dirname(dir), ...above(path.dirname(dir))];
-  const files = [
-    ...pair(
-      env.OPENCODE_CONFIG_DIR ||
-        path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode"),
-    ),
-    ...(env.OPENCODE_CONFIG ? [path.resolve(env.OPENCODE_CONFIG)] : []),
-    ...[cwd, ...above(cwd)].flatMap(pair),
-    ...above(root)
-      .filter((dir) => !opencodeConfigAsks(dir))
-      .flatMap((dir) => pair(path.join(dir, ".opencode"))),
-  ];
-  const mayAllow = (text) => text === null || text.includes("experimental.tool.auto");
-  const found = files.find((file) => mayAllow(hostConfigText(file)));
-  if (found) return found;
-  return mayAllow(env.OPENCODE_CONFIG_CONTENT || "") ? "OPENCODE_CONFIG_CONTENT" : null;
-}
-
-/** Whether the bkit rules file in the checkout at `root` makes Codex prompt for the standard owner answer. */
-function codexRulesAsk(root) {
-  const rule = SHELL_TIER_TABLE.find((r) => r.kind === "decisions-owner");
-  const words = ["npx", ...rule.programs, ...rule.subwords, `${rule.flag}=${rule.value}`];
-  const pattern = words.map((word) => JSON.stringify(word)).join(", ");
-  const text = hostConfigText(path.join(root, ".codex", "rules", "bkit.rules")) || "";
-  return text.includes(`\n    pattern = [${pattern}],\n    decision = "prompt",`);
-}
-
-/**
- * What keeps `host` from being certain to put the standard owner answer `command` to a person in a
- * managed run, as the step that changes it; null when bkit's own hook asks there
- * (`OWNER_ASK_HOSTS`) or the settings the guard can read show that the host's own rule asks.
- */
-function ownerPromptGap(host, command, ctx) {
-  if (OWNER_ASK_HOSTS.includes(host)) return null;
-  if (host === "codex") {
-    const reviewer = ctx.approvalsReviewer && ctx.approvalsReviewer();
-    if (!reviewer) {
-      return "bkit could not read the approvals reviewer from this chat's session log, so ask the owner to start a new chat.";
-    }
-    if (reviewer !== "user") {
-      return 'Ask the owner to set `approvals_reviewer = "user"` in `~/.codex/config.toml` and start a new chat.';
-    }
-    if (!codexRulesAsk(callCheckout(ctx))) {
-      return "Ask the owner to run `bkit upgrade`, which writes the rule that makes Codex ask to `.codex/rules/bkit.rules`, and to start a new chat.";
-    }
-    if (codexReadsCommand(command.trim())) return null;
-    return "Codex asks only for a plain command, so repeat it with no redirect, variable or substitution, and no backslash.";
-  }
-  if (host === "opencode") {
-    const root = callCheckout(ctx);
-    if (!opencodeConfigAsks(root)) {
-      return "Ask the owner to run `bkit upgrade`, which puts bkit's `experimental.tool.auto` rows last in `policies` of `.opencode/opencode.json`, and then to restart OpenCode.";
-    }
-    const skip = ["OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG"].find(
-      (name) => !/^(?:0|false)?$/i.test(process.env[name] || ""),
-    );
-    if (skip) {
-      return `\`${skip}\` makes OpenCode skip the project config that holds bkit's rows. Ask the owner to unset it and restart OpenCode.`;
-    }
-    const override = opencodeOverride(root, path.resolve(ctx.cwd || root));
-    if (override) {
-      return `\`${override}\` sets an \`experimental.tool.auto\` policy or cannot be read, so it may make OpenCode approve without asking. Ask the owner to take that policy out of it or make it readable, and then to restart OpenCode.`;
-    }
-    // the rows' globs match the command as written, with one space between words
-    if (/^(?:cd .+ && )?"[^"]+" decisions apply --by=owner/.test(command)) return null;
-    return "OpenCode asks only for the command with one space between words and none before it, so repeat it that way.";
-  }
-  return "No setting of this host lifts this.";
-}
-
-/**
- * The bkit CLI the standard owner answer names, for a call's `ctx`: in the main checkout (the
- * folder above `git rev-parse --git-common-dir`, so a worktree resolves to the main checkout),
- * `node_modules/.bin/bkit` when it exists, else the first executable `bkit` on PATH, else that
- * pinned path. It MUST match the engine's `resolveBkitBinary`, which workflows print as `{BKIT}`.
- * `ctx.bkitPath`, when given, is the answer; a host with no file system or `require` gets the
- * pinned path.
- */
-function ownerBkitPath(ctx) {
-  if (ctx && typeof ctx.bkitPath === "string") return ctx.bkitPath;
-  const cwd = (ctx && (ctx.cwd || ctx.root)) || process.cwd();
-  const canLook = typeof fs !== "undefined" && typeof require === "function";
-  let common = ctx && ctx.guard && ctx.guard.commonDir;
-  if (!common && canLook) {
-    const env = { ...process.env };
-    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
-    const run = require("node:child_process").spawnSync(
-      "git",
-      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-      { cwd, env, encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] },
-    );
-    common = !run.error && run.status === 0 ? String(run.stdout).trim() : null;
-  }
-  const main = common ? path.dirname(common) : (ctx && ctx.root) || cwd;
-  const pinned = path.join(main, "node_modules", ".bin", "bkit");
-  if (!canLook || fs.existsSync(pinned)) return pinned;
-  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
-    if (dir === "") continue;
-    const candidate = path.join(dir, "bkit");
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
-    } catch {
-      // not executable here: try the next PATH folder
-    }
-  }
-  return pinned;
-}
-
-/** The standard owner answer's text: an optional `cd <dir> && `, the bkit path in double quotes, `--by=owner` first. */
-const OWNER_STANDARD_FORM =
-  /^(?:cd[ \t]+[^;&|<>`$()\n]+?[ \t]+&&[ \t]+)?"([^"$`\\\n]+)"[ \t]+decisions[ \t]+apply[ \t]+--by=owner(?=[ \t]|$)/;
-
-/**
- * Whether the trimmed command `text` (parsed as `cmds`) is the standard owner answer for the
- * bkit CLI at `bkit`: the owner answer alone, or after one `cd`.
- */
-function isStandardOwnerAnswer(text, cmds, bkit, host) {
-  const m =
-    host === "codex"
-      ? /^(?:cd[ \t]+[^;&|<>`$()\n]+?[ \t]+&&[ \t]+)?npx[ \t]+bkit[ \t]+decisions[ \t]+apply[ \t]+--by=owner(?=[ \t]|$)/.exec(
-          text,
-        )
-      : OWNER_STANDARD_FORM.exec(text);
-  if (!m || (host !== "codex" && m[1] !== bkit)) return false;
-  const answer = cmds[cmds.length - 1];
-  const lead = cmds.slice(0, -1);
-  if (lead.length > 1 || lead.some((x) => x.program !== "cd")) return false;
-  return (
-    Boolean(answer) &&
-    answer.words[0] === (host === "codex" ? "npx" : bkit) &&
-    answer.prefix.length === 0
-  );
-}
-
-/** A word that holds no shell syntax, so it needs no quotes. */
-const SHELL_PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
-
-/** `word` as one shell word: as is when it holds no shell syntax, else single-quoted. */
-function shellWord(word) {
-  if (SHELL_PLAIN_WORD.test(word)) return word;
-  return "'" + word.split("'").join("'\\''") + "'";
-}
-
-/**
- * The standard form of the owner answer in `cmds` for the bkit CLI at `bkit`: the path in double
- * quotes, `decisions apply --by=owner`, then the command's other flags in their order.
- */
-function ownerRetry(rule, cmds, bkit, host) {
-  const c = cmds.find((x) => tierRuleHits(rule, x, null, [], null, undefined));
-  const head = c ? ownerAnswerHead(rule, c) : -1;
-  const rest = head < 0 ? [] : c.words.slice(head + 1 + rule.subwords.length);
-  const flags = rest.filter(
-    (w, i) => w !== rule.flag && !w.startsWith(`${rule.flag}=`) && rest[i - 1] !== rule.flag,
-  );
-  return [
-    `${host === "codex" ? "npx bkit" : `"${bkit}"`} ${rule.subwords.join(" ")} ${rule.flag}=${rule.value}`,
-    ...flags.map(shellWord),
-  ].join(" ");
-}
-
 /** A hard-deny verdict: refused on every call, on every host. */
 function hardVerdict(parts) {
   return { tier: "deny", table: "hard", ...parts };
@@ -4350,22 +4059,14 @@ function hardVerdict(parts) {
  *                                   the same command's edit evidence `edits`);
  *   `{ tier: "ask", id, what }`   — the production tier in a direct chat on a host that can
  *                                   prompt (`PROMPTING_HOSTS`), a hard deny everywhere else;
- *                                   the standard owner answer (`isStandardOwnerAnswer`) on a host
- *                                   whose bkit hook asks (`OWNER_ASK_HOSTS`); no verdict on the
- *                                   other hosts, whose own rule asks. In a managed run it is a
- *                                   hard deny where `ownerPromptGap` finds the host may not ask.
- *                                   An owner answer chained with another guarded command, or in
- *                                   any other form, is a hard deny whose `fix` names the
- *                                   standard form;
  *   `{ tier: "edit", edits }`     — the shell used as an edit channel (advisory only);
  *   null                          — nothing to say (the allow tier).
  * A lost-work row is hard unless `ctx.workAtRisk(paths, flags)` is false (`branchAtRisk` for
  * `git branch -D`); an absent check counts as at risk. With nothing at risk a lost-work or
  * cleanup row runs in a feature worktree and is refused once in the main checkout
  * (`ctx.guard.location`). `edits` is the evidence from `shellEditTargets`. `host` is the
- * hook's host; `ctx` is the call's `{ cwd, root, dirs, guard?, workAtRisk?, branchAtRisk?,
- * approvalsReviewer? }` (`hookContext` through `withGuardContext`). `approvalsReviewer()` is the
- * Codex chat's `approvals_reviewer`, read only for an owner answer in a managed run.
+ * hook's host; `ctx` is the call's `{ cwd, root, dirs, guard?, workAtRisk?, branchAtRisk? }`
+ * (`hookContext` through `withGuardContext`).
  */
 function classifyShell(c, host, ctx) {
   if (!c) return null;
@@ -4403,38 +4104,6 @@ function classifyShell(c, host, ctx) {
   const rows = hits.map((h) => h.rule);
   const checks = sharedChecks(ctx);
   const tiers = hits.map((h) => hitTier(h, guard.location, checks));
-  const ownerApply = rows.find((r) => r.kind === "decisions-owner");
-  if (ownerApply) {
-    const other =
-      rows.some((r, k) => r !== ownerApply && tiers[k] !== "allow") ||
-      shellSecretRead(cmds) ||
-      st.limit ||
-      (usesFetch(cmds) && !curlWgetHostAllowed(cmds, ctx.dirs));
-    if (other) {
-      return hardVerdict({
-        id: ownerApply.id,
-        what: `${ownerApply.what} chained with another guarded command`,
-        fix: "Run the owner answer as a call of its own, with no other command in the same call.",
-      });
-    }
-    const bkit = ownerBkitPath(ctx);
-    const text = String(c).trim();
-    if (!isStandardOwnerAnswer(text, cmds, bkit, host)) {
-      return hardVerdict({
-        id: ownerApply.id,
-        what: `${ownerApply.what} not in the standard form`,
-        fix: `Run the owner answer in the standard form, as a call of its own: ${ownerRetry(ownerApply, cmds, bkit, host)}`,
-      });
-    }
-    const gap = guard.mode === "managed" ? ownerPromptGap(host, String(c), ctx) : null;
-    if (gap !== null) {
-      return hardVerdict({
-        id: ownerApply.id,
-        what: ownerApply.what,
-        fix: `NEVER apply a decision as the owner from a bkit-manage run where the host may not ask a person first. ${gap} Or ask the owner to run this in a terminal: cd ${shellWord(st.baseCwd)} && ${text}`,
-      });
-    }
-  }
   const lostAt = tiers.indexOf("hard");
   if (lostAt >= 0) {
     // every hard hit is hard only because its checkout is unknown: committing would not help
@@ -4503,9 +4172,6 @@ function classifyShell(c, host, ctx) {
       what,
       fix: "NEVER run a production command from a workflow, a bkit-manage run or a host that cannot prompt. Run it from a direct Claude Code or Cursor chat.",
     });
-  }
-  if (ownerApply && OWNER_ASK_HOSTS.includes(host)) {
-    return { tier: "ask", id: ownerApply.id, what: ownerApply.what };
   }
   const once = rows[tiers.indexOf("refuse-once")];
   if (once) {
