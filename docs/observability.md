@@ -171,6 +171,15 @@ Step-command stderr from `bkit steps finish`. Compaction advice is fail-open and
 
 - `[bkit-steps] compaction advice: size unreadable for {platform} chat {fingerprint} ({reason})` — the live context-size reader returned `missing`, `unparseable`, `no-tokens` or `oversize-record`. The command logs this line once per chat per run alongside one `compaction-advice` row with `result: "unreadable"`.
 - `[bkit-steps] compaction advice error (fail-open): {message}` — an unexpected error occurred during compaction advice preparation, finalization or rollback. The step exit code, comment and commit stay intact.
+- `[bkit-steps] {artifact}: observational candidate coverage cannot tick tasks or complete production verification` / `[bkit-steps] {artifact}: invalid candidate review coverage cannot complete production verification` / `[bkit-steps] pending full review ...` — `bkit steps finish` refused observational or invalid candidate output, or a mismatched/incomplete report while a pending full review obligation remained open (`bkit tasks tick` uses the same `candidateCompletionProblem` messages on `--green {greenArg}`).
+
+### `[bkit-context]` and `[bkit-status]` disabled candidate diagnostics
+
+Disabled candidate selection, pending expansion persistence and resume recovery emit bounded stderr lines using their owning command prefixes (`commands/workflow/context.ts`, `commands/workflow/status.ts`) with run, attempt, invocation and reason fields and no secret or raw diff content:
+
+- `[bkit-context] full review required: {reasons}` — candidate selection fell back to full review (for example, first review, missing/stale/non-ancestor/merged/partial evidence, intermediate earlier obligation change, unbacked plan tick or missing mechanical-gate-first routing proof).
+- `[bkit-context] pending full review: run {run} attempt {attempt} {invocation}: {reason}` — persisted in the existing context/report artifact before full expansion starts.
+- `[bkit-status] pending full review: {reason} — existing attempt and decision allowance retained` / `[bkit-status] pending full review with uncertain provenance — existing attempt and decision allowance retained` — `bkit status resume` resumed a pending full review (or restarted full on uncertain handover) without resetting attempt or decision allowances.
 
 ### `[bkit-workflows]` prefix
 

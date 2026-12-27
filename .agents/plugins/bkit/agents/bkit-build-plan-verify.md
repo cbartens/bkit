@@ -34,6 +34,11 @@ tools:
 - **Verification Plan:** `Verification Plan` and `Manual Verification` boxes are advisory checks for the build phase. Only the runbook's `DONE WHEN` fields gate the merge, and an unticked box there blocks nothing. Work that must block the merge is a runbook task with a `DONE WHEN` that can be checked in the codebase, and a CI lane that must run belongs in the CI config. No box says "before merge".
 - **Checkboxes:** A literal `[x]` in the plan means done and `[ ]` means not done, whatever the surrounding text says.
 - **Mandatory tasks:** After the runbook, check that each `Derived Test Matrix` row has its test in one task's `DONE WHEN` (a gap goes into that task), every task fixed the tests it broke so the group gate can pass, every task's `DONE WHEN` tests exist and pass, errors are logged per `docs/observability.md` when it is present, and every `Documentation Updates` row is done.
+- **Disabled candidate contract:** Production group and holistic reviews stay full, and every first review stays full. Disabled candidate observations cannot tick tasks or complete production verification.
+  - Report fresh checks and retained evidence separately under `## Review Coverage`, recording each retained obligation's source report, actual source revision and applicability reason.
+  - Inspect unchanged affected contracts and docs whenever a fix or gap touches their callers.
+  - When evidence is uncertain, missing or contradictory, persist a pending full review before expanding and complete a full review.
+  - After an interruption, resume the pending full review within the existing attempt allowance and Decision Pause contract; only a matching completed full report clears it.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 

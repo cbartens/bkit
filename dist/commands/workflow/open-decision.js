@@ -869,10 +869,16 @@ export function readRunPlan(statusFile) {
             return { file, text: fs.readFileSync(file, "utf-8") };
     return null;
 }
+/** Groups holding an unticked takeover task named by a `build-takeover` row. */
+export function openTakeoverGroups(text, statusPath) {
+    const { named } = takeoverState(statusPath);
+    return new Set(parsePlanBlocks(text)
+        .tasks.filter((t) => !t.done && named.has(t.task))
+        .map((t) => t.group));
+}
 /** Whether any takeover task a `build-takeover` row names is still unticked. */
 export function hasOpenTakeover(text, statusPath) {
-    const { named } = takeoverState(statusPath);
-    return parsePlanBlocks(text).tasks.some((t) => !t.done && named.has(t.task));
+    return openTakeoverGroups(text, statusPath).size > 0;
 }
 /**
  * Whether every task in `group` is closed (`[x]` in the plan, or `DONE` / `BLOCKED` in

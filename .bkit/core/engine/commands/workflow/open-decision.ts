@@ -1014,10 +1014,19 @@ export function readRunPlan(statusFile: string): { file: string; text: string } 
   return null;
 }
 
+/** Groups holding an unticked takeover task named by a `build-takeover` row. */
+export function openTakeoverGroups(text: string, statusPath: string): Set<number> {
+  const { named } = takeoverState(statusPath);
+  return new Set(
+    parsePlanBlocks(text)
+      .tasks.filter((t) => !t.done && named.has(t.task))
+      .map((t) => t.group),
+  );
+}
+
 /** Whether any takeover task a `build-takeover` row names is still unticked. */
 export function hasOpenTakeover(text: string, statusPath: string): boolean {
-  const { named } = takeoverState(statusPath);
-  return parsePlanBlocks(text).tasks.some((t) => !t.done && named.has(t.task));
+  return openTakeoverGroups(text, statusPath).size > 0;
 }
 
 /**

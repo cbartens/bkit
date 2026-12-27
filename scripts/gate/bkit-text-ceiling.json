@@ -4,11 +4,11 @@
     "reason": "Restore manager and worker rules lost in the 18 Dec prompt restructure (1304)"
   },
   "prompts": {
-    "ceiling": 86799,
-    "reason": "Merge #1197 prompt updates onto dev (86744)"
+    "ceiling": 86911,
+    "reason": "Merge #1236 prompt and workflow updates onto dev (d953e79b6 after #1197)"
   },
   "workflows": {
-    "ceiling": 57629,
-    "reason": "1127: Q170 B.2 newest gap-group brief; Q171 B.1 writers open only brief-listed linked files"
+    "ceiling": 57720,
+    "reason": "Merge #1236 prompt and workflow updates onto dev (d953e79b6 after #1197)"
   }
 }

@@ -887,7 +887,7 @@ export const statusCommand = {
                 [EXIT_NO_STATUS]: "status.jsonl unreadable or not valid NDJSON",
                 [EXIT_ROUTE_MISSING]: "debug: the run continues after Step 3 and Step 3's test round has no DONE row or no PASS|CONCERNS|FAIL verdict",
             },
-            run: (ctx) => {
+            run: async (ctx) => {
                 const workflow = String(ctx.flags.workflow);
                 if (!isResumable(workflow))
                     throw new CommandError(EXIT.USAGE, `--workflow must be ${Object.keys(WORKFLOW_STEPS).join("|")}, got "${workflow}"`);
@@ -921,9 +921,21 @@ export const statusCommand = {
                     const entry = buildStep(step);
                     return { ...resumed, step, number: entry.number, title: entry.title, ...extra };
                 };
-                const recovery = workflow === "build" && resumed.active
-                    ? verificationRecovery(runs, resumed, open, file, root)
-                    : null;
+                const contextModule = workflow === "build" && resumed.active ? await import("./context.js") : null;
+                const pendingFull = contextModule !== null ? contextModule.pendingCandidateFullReviews(root, file) : [];
+                const pending = pendingFull[0];
+                if (pending !== undefined)
+                    ctx.log(`pending full review${pending.input === null ? " with uncertain provenance" : `: ${contextModule.sanitizeCandidateDiagnostic(pending.input.reason, root)}`} — existing attempt and decision allowance retained`);
+                const recovery = pending !== undefined && open === null
+                    ? {
+                        file: pending.artifact,
+                        scope: pending.mode === "holistic" ? "build" : "group",
+                        group: pending.group ?? resumed.group,
+                        target: pending.mode === "holistic" ? "build-plan-verify-holistic" : "build-plan-verify",
+                    }
+                    : workflow === "build" && resumed.active
+                        ? verificationRecovery(runs, resumed, open, file, root)
+                        : null;
                 if (recovery !== null)
                     rerun = { gateRerun: false, rerunFrom: null };
                 else if (workflow === "build" && resumed.active && open !== null && !rerun.gateRerun) {

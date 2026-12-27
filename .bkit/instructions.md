@@ -12248,6 +12248,11 @@ Log each integration gap as one gap: append `INTEGRATION: {what does not work to
 Decide `Fixable` by the log-entry `Fixable: false` rule above.
 **If** a supplied decision record accepts the gap → no gap. Name the record in `Notes`.
 A `reason` change in `bkit-text-ceiling.json` is no gap. Apply the task-check `bkit-text-ceiling.json` rule below.
+**Disabled candidate contract:** Production group and holistic reviews stay full, and every first review stays full. Disabled candidate observations cannot tick tasks or complete production verification.
+Report fresh checks and retained evidence separately under `## Review Coverage`, recording each retained obligation's source report, actual source revision and applicability reason.
+Inspect unchanged affected contracts and docs whenever a fix or gap touches their callers.
+When evidence is uncertain, missing or contradictory, persist a pending full review before expanding and complete a full review.
+After an interruption, resume the pending full review within the existing attempt allowance and Decision Pause contract; only a matching completed full report clears it.
 **If** a test-first audit report is supplied (its header has `Enforced`, `Verdict` and `Gaps`) → decide each of its gaps. A gap's `fixable` stands unless it is `null`. Decide each `null` one from the diff it names:
 `delete-still-referenced` → read each hit:
 **If** the hit is a different thing with the same name → no gap.

@@ -29,6 +29,7 @@ import { enrichClaudeSettingsAllows, runClaudeModule } from "./claude";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 import { buildCodexRules } from "../shell-permissions";
+import * as candidateContext from "../../commands/workflow/context";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -68,6 +69,294 @@ function flushPostDispatch(ctx: ModuleContext): void {
     cb();
   }
 }
+
+describe("installed disabled candidate lifecycle", () => {
+  it("disabled candidate lifecycle survives all five host renders", () => {
+    const catalog = path.join(getBkitDocsRoot(), "prompts.md");
+    const cli = path.join(originalCwd, ".bkit/core/engine/cli.ts");
+    const hosts = [
+      {
+        host: "claude",
+        verifier: ".claude/agents/bkit-build-plan-verify.md",
+        workflow: ".claude/commands/bkit-build.md",
+      },
+      {
+        host: "opencode",
+        verifier: ".opencode/agents/bkit-build-plan-verify.md",
+        workflow: ".opencode/commands/bkit-build.md",
+      },
+      {
+        host: "codex",
+        verifier: ".codex/agents/bkit-build-plan-verify.toml",
+        workflow: ".agents/skills/bkit-build/SKILL.md",
+      },
+      {
+        host: "cursor",
+        verifier: ".cursor/agents/bkit-build-plan-verify.md",
+        workflow: ".cursor/commands/bkit-build.md",
+      },
+      {
+        host: "antigravity",
+        verifier: ".agents/plugins/bkit/agents/bkit-build-plan-verify.md",
+        workflow: ".agents/plugins/bkit/skills/bkit-build/SKILL.md",
+      },
+    ] as const;
+    for (const { host, verifier, workflow } of hosts) {
+      const root = path.join(tmpDir, host);
+      fs.mkdirSync(root);
+      process.chdir(root);
+      fs.writeFileSync(
+        "package.json",
+        JSON.stringify({ name: "fixture", packageManager: "pnpm@10.4.1" }),
+      );
+      const ctx = makeCtx({
+        modelLookup: parseModelLookup(catalog),
+        effortMap: parseEffortMap(catalog),
+        opencodeProvider: "openrouter",
+        opencodeModelLookup: buildOpencodeModelLookup(catalog, "openrouter"),
+        codexModelLookup: buildOpencodeModelLookup(catalog, "openai"),
+        antigravityModelLookup: buildAntigravityModelLookup(catalog),
+      });
+      dispatchModules(new Set(["core", host]), ctx);
+      const prompt = fs.readFileSync(verifier, "utf-8");
+      const build = fs.readFileSync(workflow, "utf-8");
+      for (const text of [prompt, build]) {
+        expect(text, host).toMatch(/production[^.\n]{0,180}full/i);
+        expect(text, host).toMatch(
+          /candidate[^.\n]{0,180}(?:cannot|never|must not|does not)[^.\n]{0,180}(?:tick|complet)/i,
+        );
+        expect(text, host).toMatch(
+          /retained[^.\n]{0,240}(?:actual|original|source)[^.\n]{0,120}revision/i,
+        );
+        expect(text, host).toMatch(/pending[^.\n]{0,180}full/i);
+        expect(text, host).toMatch(/Decision Pause|owner[^.\n]{0,120}pause/i);
+      }
+      expect(prompt, host).toContain("Loosened");
+      expect(prompt, host).toContain("## Identified Gaps Log");
+      const commandEnv = {
+        ...process.env,
+        BKIT_ENGINE_JOURNAL: "off",
+        GIT_AUTHOR_NAME: "test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      };
+      const git = (...args: string[]) => {
+        const result = spawnSync("git", args, { cwd: root, env: commandEnv, encoding: "utf-8" });
+        expect(result.status, result.stderr).toBe(0);
+        return result.stdout.trim();
+      };
+      const run = (...args: string[]) =>
+        spawnSync(requireTsx(), [cli, ...args, "--json"], {
+          cwd: root,
+          env: commandEnv,
+          encoding: "utf-8",
+          timeout: localLimit(180_000),
+        });
+      const write = (file: string, body: string) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, body);
+      };
+      git("init", "-q", "-b", "dev");
+      git("config", "commit.gpgsign", "false");
+      const plan = "docs/plans/202612/1237-installed-plan.md";
+      const logs = "docs/plans/202612/logs/1237-installed";
+      const status = `${logs}/status.jsonl`;
+      const source = `${logs}/build-plan-verify-1-1.md`;
+      const destinationReport = `${logs}/build-plan-verify-1-2.md`;
+      const artifact = `${logs}/build-verify-context.md`;
+      const diff = `${logs}/build-group-diff.md`;
+      write("src/a.ts", "export const a = 1;\n");
+      write("src/b.ts", "export const b = 2;\n");
+      write(
+        "src/core.test.ts",
+        "import { expect, it } from 'vitest';\nimport { a } from './a';\nimport { b } from './b';\nit('exports a', () => expect(a).toBe(1));\nit('exports b', () => expect(b).toBe(3));\n",
+      );
+      write(
+        plan,
+        [
+          "# Fixture",
+          "## Agent Execution Runbook",
+          "<!-- bkit:group 1 start -->",
+          "### TASK GROUP 1: Exports",
+          ...[
+            { task: 1, symbol: "a" },
+            { task: 2, symbol: "b" },
+          ].flatMap(({ task, symbol }) => [
+            `<!-- bkit:task ${task} start -->`,
+            `- [ ] **TASK ${task}:** Preserve ${task}`,
+            `  - **UPDATE:** \`src/${symbol}.ts\`: Preserve value.`,
+            `  - **DONE WHEN:** Export ${task} exists.`,
+            `  - **TEST FIRST:** \`src/core.test.ts\` \`exports ${symbol}\``,
+            `<!-- bkit:task ${task} end -->`,
+          ]),
+          "<!-- bkit:group 1 end -->",
+          "## Derived Test Matrix",
+          "| Test description | Type | Target file | Task |",
+          "| --- | --- | --- | --- |",
+          "| exports a | Unit | `src/core.test.ts` | 1 |",
+          "| exports b | Unit | `src/core.test.ts` | 2 |",
+          "",
+        ].join("\n"),
+      );
+      git("add", ".");
+      git("commit", "-q", "-m", "review base");
+      git("update-ref", "refs/remotes/origin/dev", "dev");
+      git("checkout", "-q", "-b", "feat/1237-installed");
+      const reviewed = git("rev-parse", "HEAD");
+      const baseline = {
+        run: 1,
+        attempt: 1,
+        invocation: "installed-1",
+        plan,
+        planRevision: reviewed,
+        reviewedRevision: reviewed,
+        currentRevision: reviewed,
+        scope: "full",
+        observational: false,
+        fresh: [1, 2].map((task) => ({ task, revision: reviewed, source })),
+        retained: [],
+        unresolved: [{ task: 2, gap: "TASK 2: binding — Fixable: true" }],
+      };
+      write(
+        source,
+        `Verdict: FAIL\nFailures: 1\nFixable: true\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\n\nGroup 1\n\n## Groups Verified\n\n- Group 1: Tasks 1, 2\n\n## Integration Gaps\n\nNone\n\n## Previously Attempted\n\nNone\n\n## Notes\n\nFixture.\n\n## Review Coverage\n\n\`\`\`json\n${JSON.stringify(baseline)}\n\`\`\`\n\n## Identified Gaps Log\n\nTASK 2: binding — Fixable: true\n`,
+      );
+      write(
+        status,
+        [
+          { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+          {
+            type: "step-done",
+            workflow: "build",
+            step: "build-plan-verify",
+            status: "DONE",
+            at: "2026-12-14T10:05:00Z",
+            parentSha: reviewed,
+            group: 1,
+            attempt: 1,
+            verdict: "FAIL",
+            failures: 1,
+            tasks: "1",
+            artifacts: [source],
+          },
+        ]
+          .map((row) => JSON.stringify(row))
+          .join("\n") + "\n",
+      );
+      write("src/b.ts", "export const b = 3;\n");
+      git("add", ".");
+      git("commit", "-q", "-m", "binding fix");
+      const currentRevision = git("rev-parse", "HEAD");
+      const result = run("context", "diff", `--base=${reviewed}`, `--artifact=${diff}`);
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(diff, "utf-8")).toContain("+export const b = 3;");
+      const input = {
+        cwd: root,
+        run: 1,
+        attempt: 2,
+        invocation: "installed-2",
+        plan,
+        planRevision: reviewed,
+        reviewedRevision: reviewed,
+        currentRevision,
+        group: 1,
+        mode: "group" as const,
+        requestedScope: "candidate" as const,
+        status,
+        sourceReport: source,
+        artifact,
+        destinationReport,
+        diff,
+      };
+      expect(candidateContext.selectCandidateReview).toBeTypeOf("function");
+      const selected = candidateContext.selectCandidateReview(input);
+      expect(selected.scope, host).toBe("candidate");
+      expect(selected.retained, host).toEqual([
+        expect.objectContaining({ task: 1, revision: reviewed, source }),
+      ]);
+      expect(selected.fresh, host).toEqual(
+        expect.arrayContaining([expect.objectContaining({ task: 2, revision: currentRevision })]),
+      );
+      const pending = { ...input, reason: "uncertain wider impact", requiredScope: "full" };
+      expect(candidateContext.persistCandidateFullReview).toBeTypeOf("function");
+      candidateContext.persistCandidateFullReview(pending);
+      const before = fs.readFileSync(status, "utf-8");
+      const resumed = run("status", "resume", `--file=${status}`, "--workflow=build");
+      expect(resumed.status, resumed.stderr).toBe(0);
+      const resumedJson: unknown = JSON.parse(resumed.stdout);
+      expect(resumedJson, host).toMatchObject({ step: "build-plan-verify", group: 1 });
+      expect(fs.readFileSync(artifact, "utf-8"), host).toContain("## Pending Full Review");
+      expect(fs.readFileSync(status, "utf-8"), host).toBe(before);
+      expect(fs.readFileSync(plan, "utf-8"), host).not.toContain("- [x] **TASK");
+      const candidate = {
+        ...baseline,
+        attempt: 2,
+        invocation: "installed-2",
+        currentRevision,
+        scope: "candidate",
+        observational: true,
+        fresh: [{ task: 2, revision: currentRevision, source: destinationReport }],
+        retained: [
+          {
+            task: 1,
+            revision: reviewed,
+            source,
+            reason: "unchanged obligation across complete range",
+          },
+        ],
+        unresolved: [],
+      };
+      const report = (coverage: object) =>
+        fs
+          .readFileSync(source, "utf-8")
+          .replace("Verdict: FAIL", "Verdict: PASS")
+          .replace("Failures: 1", "Failures: 0")
+          .replace("Fixable: true", "Fixable: false")
+          .replace("Tasks: 1\n", "Tasks: 1, 2\n")
+          .replace(JSON.stringify(baseline), JSON.stringify(coverage))
+          .replace("TASK 2: binding — Fixable: true\n", "None\n");
+      write(destinationReport, report(candidate));
+      const finish = () =>
+        run(
+          "steps",
+          "finish",
+          `--file=${status}`,
+          "--workflow=build",
+          "--step=build-plan-verify",
+          "--attempt=2",
+          "--group=1",
+          "--agent=bkit-build-plan-verify",
+          `--artifact=${destinationReport}`,
+          `--plan=${plan}`,
+          "--commit=none",
+        );
+      const refused = finish();
+      expect(refused.status, host).not.toBe(0);
+      expect(refused.stderr + refused.stdout, host).toMatch(/candidate|observational/i);
+      expect(fs.readFileSync(status, "utf-8"), host).toBe(before);
+      write(
+        destinationReport,
+        report({
+          ...candidate,
+          scope: "full",
+          observational: false,
+          retained: [],
+          fresh: [1, 2].map((task) => ({
+            task,
+            revision: currentRevision,
+            source: destinationReport,
+          })),
+        }),
+      );
+      const completed = finish();
+      expect(completed.status, completed.stderr).toBe(0);
+      expect(fs.readFileSync(artifact, "utf-8"), host).not.toContain("## Pending Full Review");
+      expect(fs.readFileSync(plan, "utf-8"), host).toContain("- [x] **TASK 1:**");
+      expect(fs.readFileSync(plan, "utf-8"), host).toContain("- [x] **TASK 2:**");
+    }
+  });
+});
 
 beforeEach(() => {
   originalCwd = process.cwd();

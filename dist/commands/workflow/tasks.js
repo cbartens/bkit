@@ -21,6 +21,7 @@ const DIFF_BASE = "origin/dev";
 import { codeSpan, derivedTestMatrix, NO_MARKERS_REASON, parsePlanBlocks, TAKEOVER_GROUP_TITLE, testTier, } from "./plan-blocks.js";
 import { positiveInt, readStatusRows, str } from "./status.js";
 import { writeStepRow } from "./steps.js";
+import { candidateCompletionProblem } from "./context.js";
 import { checkPlanText, doneTasks, redEntries, redKey, planCaps, sameTestName, TAKEOVER_STEP, } from "./tests.js";
 /** A task's heading line: the box and the number the tick addresses. */
 const TASK_BOX = /^(\s*)- \[([ xX])\] \*\*TASK (\d+):\*\*/;
@@ -558,6 +559,9 @@ export function preparePlanTick(opts) {
         if (fs.statSync(greenFile, { throwIfNoEntry: false })?.isFile() !== true)
             throw new CommandError(EXIT.USAGE, `--green ${greenArg} does not exist`);
         const greenText = fs.readFileSync(greenFile, "utf-8");
+        const candidateProblem = candidateCompletionProblem(greenText);
+        if (candidateProblem !== null)
+            throw new CommandError(EXIT.USAGE, `--green ${greenArg}: ${candidateProblem}`);
         const gaps = gappedTasks(greenText);
         if (gaps === null)
             throw new CommandError(EXIT.USAGE, `--green ${greenArg}: report has no Gaps section, so nothing is ticked`);

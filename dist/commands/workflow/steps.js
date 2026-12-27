@@ -25,7 +25,7 @@ import { loadPerCoreLimit } from "../../shared/settings.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { hostChat, planFiles, runStatusRows } from "./run-facts.js";
 import { finalizeCompactionAdvice, prepareCompactionAdvice, } from "./compaction-advice.js";
-import { decisionHeader, skipProblem, sourceChangedSinceVerify } from "./open-decision.js";
+import { decisionHeader, openTakeoverGroups, readRunPlan, skipProblem, sourceChangedSinceVerify, } from "./open-decision.js";
 import { activeRunRows, assignFindingIds, countedItems, findingGoal, matchRoundFindings, mergeFindings, mergeSectionFindings, orderReportPaths, parseFindings, parseSectionFindings, reportSection, reviewSectionText, sectionLines, snapshotFindings, } from "./review-findings.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { scrubSecrets } from "./scrub-secrets.js";
@@ -39,6 +39,84 @@ import { keepPinnedInstalls } from "./skills.js";
 import { PLAN_TASKS_STEP, isGitObjectSha, managedActiveWorkflowRows, planCaps, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
 import { addTakeoverTasks, containedPlanInput, PlanTickTasksError, preparePlanTick, } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
+import { candidateCompletionProblem, candidateFullCompletionProblem, candidateUnresolvedGapProblems, clearCandidateFullReview, pendingCandidateFullReviews, readCandidateCoverage, resolveContainedCandidatePath, selectCandidateReview, } from "./context.js";
+/** Validate disabled observations without producing production evidence or task ticks. */
+export function validateCandidateCoverage(input) {
+    const reasons = [];
+    const reportFile = resolveContainedCandidatePath(input.cwd, input.report);
+    const read = reportFile !== null ? readTextFile(reportFile) : { ok: false };
+    const coverage = read.ok ? readCandidateCoverage(read.text) : null;
+    const selected = selectCandidateReview(input, undefined, { writeArtifact: false });
+    if (reportFile === null)
+        reasons.push("uncontained or forbidden candidate report path");
+    if (coverage === null)
+        reasons.push("missing or invalid review coverage");
+    if (selected.scope !== "candidate")
+        reasons.push(...selected.reasons);
+    if (coverage !== null) {
+        const destFile = resolveContainedCandidatePath(input.cwd, input.destinationReport);
+        if (coverage.run !== input.run ||
+            coverage.attempt !== input.attempt ||
+            coverage.invocation !== input.invocation ||
+            coverage.plan !== input.plan ||
+            coverage.planRevision !== input.planRevision ||
+            coverage.reviewedRevision !== input.reviewedRevision ||
+            coverage.currentRevision !== input.currentRevision ||
+            coverage.partial ||
+            coverage.scope !== "candidate" ||
+            !coverage.observational ||
+            reportFile === null ||
+            destFile === null ||
+            reportFile !== destFile) {
+            reasons.push("coverage identity or revision does not match the candidate invocation");
+        }
+        const union = [...coverage.fresh, ...coverage.retained];
+        const expected = [...selected.fresh, ...selected.retained];
+        if (new Set(union.map((item) => item.task)).size !== union.length)
+            reasons.push("duplicate or conflicting task coverage");
+        if (union.length !== expected.length ||
+            expected.some((item) => !union.some((row) => row.task === item.task)))
+            reasons.push("missing or unexpected task coverage");
+        for (const item of coverage.fresh) {
+            if (!selected.fresh.some((row) => row.task === item.task) ||
+                item.revision !== input.currentRevision ||
+                item.source !== input.report)
+                reasons.push(`fresh coverage revision or source conflicts for task ${item.task}`);
+        }
+        for (const item of coverage.retained) {
+            if (!selected.retained.some((row) => row.task === item.task &&
+                row.revision === item.revision &&
+                row.source === item.source &&
+                row.reason === item.reason) ||
+                !item.reason?.trim())
+                reasons.push(`retained coverage revision, source or applicability missing for task ${item.task}`);
+        }
+        for (const gap of coverage.unresolved) {
+            if (!gap.gap.trim() || !union.some((item) => item.task === gap.task))
+                reasons.push(`unresolved coverage gap missing or unsupported for task ${gap.task}`);
+        }
+        if (!read.ok) {
+            reasons.push("candidate report is unreadable");
+        }
+        else {
+            reasons.push(...candidateUnresolvedGapProblems(read.text, coverage.unresolved));
+        }
+        for (const gap of selected.unresolved) {
+            if (!coverage.fresh.some((item) => item.task === gap.task) &&
+                !coverage.unresolved.some((item) => item.task === gap.task && item.gap === gap.gap))
+                reasons.push(`earlier unresolved gap missing for task ${gap.task}`);
+        }
+    }
+    return {
+        valid: reasons.length === 0,
+        observational: true,
+        productionEligible: false,
+        fresh: coverage?.fresh ?? [],
+        retained: coverage?.retained ?? [],
+        unresolved: coverage?.unresolved ?? selected.unresolved,
+        reasons: [...new Set(reasons)],
+    };
+}
 /** The baseline file blob an agent can inspect while restoring one locked test. */
 function recordedTestBaseline(test) {
     if (test.runStart)
@@ -1459,6 +1537,50 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
                 fs.writeFileSync(abs, kept);
         }
     }
+    if (workflow === "build" &&
+        (step === "build-plan-verify" || step === "build-plan-verify-holistic")) {
+        for (const artifact of artifacts) {
+            if (isUrl(artifact))
+                continue;
+            const problem = candidateCompletionProblem(fs.readFileSync(path.resolve(ctx.cwd, artifact), "utf-8"));
+            if (problem !== null) {
+                ctx.log(`${artifact}: ${problem}`);
+                return EXIT_INVALID;
+            }
+        }
+    }
+    const pendingRoot = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+    const pendingFull = workflow === "build" ? pendingCandidateFullReviews(pendingRoot, file) : [];
+    const takeoverAllowedSteps = new Set([
+        "build-plan-tests",
+        "build-plan-tasks",
+        "build-plan-verify",
+        "build-group-gate",
+        "build-plan-gaps-remediate",
+    ]);
+    const takeoverGroups = pendingFull.length > 0 && takeoverAllowedSteps.has(step)
+        ? (() => {
+            const runPlan = readRunPlan(file);
+            return runPlan !== null ? openTakeoverGroups(runPlan.text, file) : new Set();
+        })()
+        : new Set();
+    const satisfiedPendingFull = [];
+    for (const pending of pendingFull) {
+        const problems = artifacts
+            .filter((artifact) => !isUrl(artifact))
+            .map((artifact) => candidateFullCompletionProblem(pendingRoot, pending, path.resolve(ctx.cwd, artifact), step, group, attempt));
+        if (problems.includes(null)) {
+            satisfiedPendingFull.push(pending);
+            continue;
+        }
+        const takeoverStepAllowed = group !== undefined &&
+            takeoverGroups.has(group) &&
+            (pending.mode === "holistic" || pending.group !== group);
+        if (step === "build-decision" || takeoverStepAllowed)
+            continue;
+        ctx.log(problems[0] ?? "pending full review requires a completed matching full report");
+        return EXIT_INVALID;
+    }
     // Verdict: the agents' headers (worst wins, Failures summed), or given.
     if (agents.length > 0 && (f.verdict !== undefined || f.failures !== undefined))
         throw new CommandError(EXIT.USAGE, "--agent reads the verdict; drop --verdict / --failures");
@@ -2244,6 +2366,32 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
             ctx.log(`compaction advice error (fail-open): ${detail}`);
         }
     };
+    const shouldClearPendingFull = satisfiedPendingFull.length > 0 &&
+        (step === "build-plan-verify" || step === "build-plan-verify-holistic");
+    const clearedPendingBackups = new Map();
+    const restorePendingFull = () => {
+        for (const [absPath, original] of clearedPendingBackups) {
+            fs.writeFileSync(absPath, original);
+        }
+    };
+    if (shouldClearPendingFull) {
+        for (const pending of satisfiedPendingFull) {
+            for (const rel of [pending.artifact, pending.sourceReport]) {
+                const abs = path.resolve(pendingRoot, rel);
+                if (!clearedPendingBackups.has(abs) && fs.existsSync(abs)) {
+                    clearedPendingBackups.set(abs, fs.readFileSync(abs, "utf-8"));
+                }
+            }
+        }
+        try {
+            for (const pending of satisfiedPendingFull)
+                clearCandidateFullReview(pendingRoot, pending);
+        }
+        catch (err) {
+            restorePendingFull();
+            throw err;
+        }
+    }
     if (planTick !== undefined && planTick.ticked.length > 0)
         fs.writeFileSync(planTick.planFile, planTick.nextText);
     let written;
@@ -2265,6 +2413,7 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
     }
     catch (err) {
         rollbackAdviceRow();
+        restorePendingFull();
         if (planTick !== undefined && planTick.ticked.length > 0)
             fs.writeFileSync(planTick.planFile, planTick.originalText);
         throw err;
@@ -2273,8 +2422,11 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
         onGraphCommitted();
     if (written.code !== EXIT.OK && written.code !== EXIT.NEEDS_HUMAN)
         rollbackAdviceRow();
-    if (written.code !== EXIT.OK && planTick !== undefined && planTick.ticked.length > 0)
-        fs.writeFileSync(planTick.planFile, planTick.originalText);
+    if (written.code !== EXIT.OK) {
+        restorePendingFull();
+        if (planTick !== undefined && planTick.ticked.length > 0)
+            fs.writeFileSync(planTick.planFile, planTick.originalText);
+    }
     if (written.code === EXIT.OK && planTick !== undefined) {
         for (const n of planTick.ticked)
             ctx.log(`ticked TASK ${n}`);

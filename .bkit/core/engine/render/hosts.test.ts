@@ -22,7 +22,14 @@ import {
   OPENCODE_SESSION_PROMPT_ANCHOR,
   parseFrontmatter,
 } from "./hosts";
-import { formatModelPin, parseEffortMap } from "./models";
+import {
+  buildAntigravityModelLookup,
+  buildOpencodeModelLookup,
+  formatModelPin,
+  parseEffortMap,
+  parseModelLookup,
+  parseModelLookupForColumn,
+} from "./models";
 import { applyCodexSkill } from "../install/modules/codex";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -119,6 +126,104 @@ it("renders build skill-mapping and SKILL — read instructions across all five 
 });
 const lookup = new Map([["a", "gpt-6.3-astra"]]);
 const md = (fm: string, body = "Body.") => `---\n${fm}\n---\n${body}\n`;
+
+function verifierModelPin(pin: string | undefined, host: string): string {
+  if (pin === undefined) throw new Error(`Missing verifier model pin for ${host}`);
+  return pin;
+}
+
+function disabledCandidateVerifiers() {
+  const source = fs.readFileSync(
+    path.resolve(__dirname, "../../prompts/bkit-build-plan-verify.md"),
+    "utf-8",
+  );
+  const catalog = path.join(getBkitDocsRoot(), "prompts.md");
+  const claude = parseModelLookupForColumn(catalog, "Anthropic");
+  const cursor = parseModelLookup(catalog);
+  const codex = buildOpencodeModelLookup(catalog, "openai");
+  const opencode = buildOpencodeModelLookup(catalog, "openrouter");
+  const antigravity = buildAntigravityModelLookup(catalog);
+  return {
+    source,
+    rendered: [
+      { host: "claude", text: source, pin: claude.get("bkit-build-plan-verify") },
+      {
+        host: "cursor",
+        text: applyT3(source, cursor, effortMap),
+        pin: cursor.get("bkit-build-plan-verify"),
+      },
+      {
+        host: "codex",
+        text: applyCodexAgent(source, codex, effortMap),
+        pin: codex.get("bkit-build-plan-verify"),
+      },
+      {
+        host: "opencode",
+        text: applyOpencodeAgent(source, opencode, effortMap, "openrouter"),
+        pin: opencode.get("bkit-build-plan-verify"),
+      },
+      {
+        host: "antigravity",
+        text: applyAntigravityPrompt(source, antigravity, effortMap),
+        pin: antigravity.get("bkit-build-plan-verify"),
+      },
+    ].map((row) => ({
+      ...row,
+      body: row.host === "codex" ? readToml(row.text).developer_instructions : row.text,
+    })),
+  };
+}
+
+describe("disabled candidate verifier rendering", () => {
+  it("production full contract remains in every rendered verifier", () => {
+    const { source, rendered } = disabledCandidateVerifiers();
+    expect(source).toContain("model: claude-opus-5-6");
+    expect(source).toContain("effort: high");
+    expect(source).toContain("maxTurns: 100");
+    for (const { host, text, body, pin } of rendered) {
+      expect(pin, host).toBeDefined();
+      expect(text, host).toContain(verifierModelPin(pin, host));
+      expect(body, host).toMatch(/production[^.\n]{0,180}full/i);
+      expect(body, host).toMatch(/first[^.\n]{0,180}full/i);
+      expect(body, host).toMatch(
+        /candidate[^.\n]{0,180}(?:cannot|never|must not|does not)[^.\n]{0,180}(?:tick|complet)/i,
+      );
+      expect(body, host).toContain("Group");
+      expect(body, host).toContain("Holistic");
+      expect(body, host).toContain("Loosened");
+      expect(body, host).toContain("## Identified Gaps Log");
+    }
+  });
+
+  it("candidate instructions retain exact source-revision evidence", () => {
+    for (const { host, body } of disabledCandidateVerifiers().rendered) {
+      expect(body, host).toMatch(
+        /retained[^.\n]{0,240}(?:actual|original|source)[^.\n]{0,120}revision/i,
+      );
+      expect(body, host).toMatch(/fresh[^.\n]{0,240}retained|retained[^.\n]{0,240}fresh/i);
+      expect(body, host).toMatch(/(?:source|original)[^.\n]{0,120}report/i);
+      expect(body, host).toMatch(/applicab[^.\n]{0,160}reason|reason[^.\n]{0,160}applicab/i);
+      expect(body, host).toMatch(/(?:unchanged|wider|affected)[^.\n]{0,200}(?:contract|doc)/i);
+    }
+  });
+
+  it("generated candidate instructions retain mandatory full recovery", () => {
+    for (const { host, body } of disabledCandidateVerifiers().rendered) {
+      expect(body, host).toMatch(/(?:uncertain|missing|contradict)[^.\n]{0,240}full/i);
+      expect(body, host).toMatch(/pending[^.\n]{0,180}full/i);
+      expect(body, host).toMatch(
+        /(?:interrupt|resume)[^.\n]{0,240}full|full[^.\n]{0,240}(?:interrupt|resume)/i,
+      );
+      expect(body, host).toMatch(
+        /(?:matching|applicable)[^.\n]{0,160}complet[^.\n]{0,160}full|complet[^.\n]{0,160}(?:matching|applicable)[^.\n]{0,160}full/i,
+      );
+      expect(body, host).toMatch(
+        /(?:allowance|attempt)[^.\n]{0,180}(?:unchanged|existing|same)|(?:existing|same)[^.\n]{0,180}(?:allowance|attempt)/i,
+      );
+      expect(body, host).toMatch(/Decision Pause|owner[^.\n]{0,120}pause/i);
+    }
+  });
+});
 
 /** Minimal TOML reader for the flat key/value + one multi-line string this renderer emits. */
 function readToml(src: string): Record<string, string> {

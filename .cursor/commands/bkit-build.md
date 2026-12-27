@@ -772,6 +772,8 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
+Production group and holistic reviews stay full, preserving existing gate ordering and Decision Pause routing. Disabled candidate observations cannot tick tasks or complete production verification; fixtures keep retained evidence at its actual source revision across resume, no-plan conversion and remediation, and persist any pending full review until a matching completed full report clears it within the existing attempt allowance.
+
 Run § Pending takeovers first.
 
 1. Derive the attempt the verify artifact is named for:
@@ -936,7 +938,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
-This step checks the whole feature against the plan after the last group, and again after any later groups. Fixable gaps and gate failures enter a fix loop limited by `build.holistic.maxAttempts`; unfixable or exhausted items go to **Decision Pause**. Report and fix-log names carry `{RUN}` to keep prior files.
+This step checks the whole feature against the plan after the last group, and again after any later groups. Production holistic review stays full and keeps the holistic gate after verify; disabled candidate fixtures stay observational, cannot complete production verification, and resume any pending full review within `build.holistic.maxAttempts` and **Decision Pause**. Fixable gaps and gate failures enter a fix loop limited by `build.holistic.maxAttempts`; unfixable or exhausted items go to **Decision Pause**. Report and fix-log names carry `{RUN}` to keep prior files.
 
 1. Derive the attempt the holistic report is named for:
    ```bash

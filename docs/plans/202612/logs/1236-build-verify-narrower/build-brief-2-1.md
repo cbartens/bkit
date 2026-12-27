@@ -1,0 +1,160 @@
+# Brief: group 2 — Takeover tests, owner-approved text ceilings, and full local gate
+
+Plan: Build verify: narrower re-checks — P-1 Implementation Plan
+
+## Why and what
+
+### Context
+
+**Workstream dependencies:** WS-1 has none; WS-2 requires WS-1; WS-3 requires WS-1 and WS-2. P-1 has no prerequisite plan.
+
+The existing #1237 Group 1 review provides an ordinary post-fix case. `docs/plans/202612/logs/1237-shared-findings-engine/build-plan-verify-1-1.md` accepted Task 1 and found two gaps in Tasks 2–3 at reviewed revision `94b89c28ea15cecebc1b0c7200117161ff5a5e8c`. The remediation at `eeb63d1aa174611b976a2728f51597e39ffc1c69` fixed status binding and review-command integration; `build-plan-verify-1-2.md` in that directory records the subsequent full PASS. The exact revisions come from that run's `status.jsonl` rows 86 and 99. The full intervening range contains commits `4147e0f6078d78486b4f5a3b23a73abc5059d76a` and `eeb63d1aa174611b976a2728f51597e39ffc1c69`.
+
+For disabled candidate reporting, Task 1's parsing, confidence/evidence handling and deterministic merge evidence can remain attributed to the first report at `94b89c28ea15cecebc1b0c7200117161ff5a5e8c`: the range leaves those implementations and obligations unchanged. The plan changes only Task 1's checkbox, backed by the matching review. The same source file's `deriveFindingStatuses` does change, so its binding behavior and affected callers require fresh review at `eeb63d1aa174611b976a2728f51597e39ffc1c69`, together with both outstanding gaps and the complete diff, including docs and generated outputs. Retention is obligation-specific, not file-specific or a claim that Task 1 was checked again. If the earlier parsing obligation changes, including a later reversal, its evidence no longer establishes that obligation and full review is mandatory. This last branch is the design's earlier-criterion-break condition, not a claim that #1237 contained it. These records ground the example; they do not certify replay isolation or narrower-review quality.
+
+This is the smallest coherent P-1 from `docs/plans/202612/1236-build-verify-narrower-design.md`, covering WS-1–3 only. It plans disabled candidate support in the existing engine and verifier. Q34 A authorizes planning truthful fresh/retained coverage only. Production group and whole-feature verification remain full, including every first review. Planning does not authorize runtime edits, trial execution, rollout or new tracking.
+
+The parent design's five criteria below remain verbatim. P-1 prepares criteria 1–2 and the coverage/recovery prerequisite for criterion 4; criteria 3 and 5 require later separately authorized work. P-2 is the next separate readiness deliverable (WS-4), with exact usage reconciliation and real-case isolation evidence in existing artifacts or explicit blockers. It is neither implemented nor approved here.
+
+**Plan caps:** `bkit.workflows.plan.tasks`: 5 tasks and 25 TEST FIRST tests per group; 10 tests across 3 files per task. One group contains 5 tasks and 23 TEST FIRST tests.
+
+**Related Issues:**
+
+- #1236 — Build verify: narrower re-checks and post-challenge holistic checks (open) — https://github.com/cbartens/bkit/issues/1236
+- #1108 — Subscription values (open, supplied reference) — https://github.com/cbartens/bkit/issues/1108
+- #1197 — Most task groups fail first verify; half only on docs or missed checks (open, supplied reference) — https://github.com/cbartens/bkit/issues/1197
+- #1202 — Investigate lower effort and cheaper models in workflow loops (open, supplied reference) — https://github.com/cbartens/bkit/issues/1202
+- #1092 — Manage: Future Releases milestone (open, supplied reference) — https://github.com/cbartens/bkit/issues/1092
+- #1094 — Manage (open, supplied reference) — https://github.com/cbartens/bkit/issues/1094
+- #1025 — Build and debug: a fix cannot go green by weakening a test (open) — https://github.com/cbartens/bkit/issues/1025
+- #993 — Pre-push hook: six review findings from the 922 and 923 builds (open) — https://github.com/cbartens/bkit/issues/993
+- #927 — Build and debug: prove a passing planned test red on older code (open) — https://github.com/cbartens/bkit/issues/927
+- #1298 — Challenge round 2 reviews other issues' work after a dev merge (closed) — https://github.com/cbartens/bkit/issues/1298
+- #1237 — Shared findings engine and build challenge validation (883) (closed) — https://github.com/cbartens/bkit/issues/1237
+- #1314 — Count a plan-only fix that cuts failures as progress; contain paths (open) — https://github.com/cbartens/bkit/issues/1314
+- #1331 — Feature: Raise weekly issue throughput of managed runs (open) — https://github.com/cbartens/bkit/issues/1331
+- #1271 — Route mechanical build failures to fix before Opus verify (open) — https://github.com/cbartens/bkit/issues/1271
+- #1244 — Review and adapt Roblox AI code review patterns (open) — https://github.com/cbartens/bkit/issues/1244
+- #1265 — Share docs-only gate rules across pre-push and shipped CI templates (open) — https://github.com/cbartens/bkit/issues/1265
+
+States and abbreviated titles are the supplied input snapshot. Tracker references add no scope.
+
+### Narrative
+
+As a maintainer, I want repeat reviews to cost less while still catching fixes that break earlier work or leave documentation stale. I want evidence from real changes before either kind of review narrows.
+
+### Success Criteria
+
+1. Every first group review and first whole-feature review retains full coverage, model and effort; all hosts preserve existing safeguards, gap reporting and decision pauses.
+2. Eligible post-fix reviews assess prior gaps, the complete fix diff, associated planned checks and affected contracts or documentation. Eligible post-challenge reviews assess every new fix group and its wider effects, using only applicable initial log inputs with original evidence available for expansion.
+3. A separately coordinated comparison uses identical real starting changes and Opus 5.5 high, independent review contexts and independent delivered-behavior assessment. It records missed confirmed defects, unnecessary repeat findings, extra rounds and total tokens through completion, including full expansion.
+4. Each review type qualifies independently only with complete evidence, zero missed confirmed defects and fewer total tokens. Post-challenge qualification also requires demonstrated mechanical-gate-first routing. Inconclusive evidence keeps that type full.
+5. After any separately approved rollout, weekly verification spend share falls without increased downstream challenge or test failures; absolute verification cost and comparable build exposure remain visible.
+
+### Out of Scope
+
+The issue has no `Out of Scope` heading. Its constraints below remain boundaries; no downstream workstream is newly deferred, filed or approved.
+
+<!-- prettier-ignore -->
+| Excluded item | Why `Exempt` or `pulled in` | Where it belongs |
+| --- | --- | --- |
+| Any change to verify's model or effort (including for re-checks only) belongs to #1202 — Investigate lower effort and cheaper models in workflow loops, undecided. Every re-check keeps Opus 5.5 at high here. | Exempt — separate undecided owner scope. | Existing #1202. |
+| Direct tool, brief, fixture, and `bkit:gate:changed` fixes for mechanical verify gaps (`bkit:generate`, `bkit:text:ceiling`, `.bkit/instructions.md`, mirrors, `bkit:graph:check`, `bkit:slop:delta`, `Documentation Updates` in briefs, `tests/fixtures/`, Threat-model note rule) are owned by #1197 — Most task groups fail first verify; half only on docs or missed checks (`v6.4`). | Exempt — existing mechanical-fix scope. | Existing #1197. |
+| Routing known mechanical failures past Opus verify in Steps 7–8 and running `build-holistic-gate` before Opus holistic verify in Step 10 are owned by #1271 — Route mechanical build failures to fix before Opus verify (`v6.5`). | Exempt — external prerequisite only. | Existing #1271; future post-challenge qualification. |
+| Skipping holistic review between challenge rounds | Exempt — the design excludes skipping; known regressions require the check. | Existing `951-skip-holistic-between-challenge-rounds-option-d` deferral remains unresolved. |
+
+Phase boundaries: P-2 (WS-4) prepares exact usage/replay readiness in existing artifacts; P-3 (WS-5) is a separately authorized comparison; P-4/5 (WS-6/7) require separate adoption approval. These already scoped deliverables are not P-1 tasks or new deferrals. No trials, scheduling, tracker creation, runtime edits during planning, new dependencies or new evidence store are authorized.
+
+### Sensitive-file changes
+
+**Sensitive-file changes:** The owner replied “Q54 A” directly in this chat and approved only the listed disabled candidate and enforcement changes for later P-1 implementation (lines 154–194 at `b6107d422636d33b5ab9a77794c46f6d23fde970`). Keep the candidate disabled. Every production group and holistic review stays full. Candidate evidence cannot tick tasks or complete production verification. Q34 A covers planning only.
+
+## Where it fits
+
+- Group 1: Disabled candidate with complete coverage and recovery — done
+  - TASK 1: Bind applicable evidence and complete comparison without changing production scope — done
+  - TASK 2: Validate truthful coverage and prevent observational evidence from production completion — done
+  - TASK 3: Make mandatory full expansion survive interruption and resume — gaps carried by TASK 6 — done
+  - TASK 4: Align the verifier, every consumer path and five host renders under disabled support — gaps carried by TASK 7, TASK 8 — done
+  - TASK 5: Document and regenerate the completed disabled contract — gaps carried by TASK 9 — done
+- Group 2: Takeover tests, owner-approved text ceilings, and full local gate — this group
+  - TASK 6: Update Task 3 full-report clearing fixture timing per owner Q89 A — open
+  - TASK 7: Align Task 4 rendered verifier model-pin assertion with current dev (`claude-opus-5-6`) — open
+  - TASK 8: Apply owner-approved Q188 B text-ceiling raise in `scripts/gate/bkit-text-ceiling.json` — open
+  - TASK 9: Verify full local gate suite and check drift after Tasks 6–8 land — open
+
+### Skills to read
+
+None.
+
+## The work
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** Update Task 3 full-report clearing fixture timing per owner Q89 A
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-2.md`: Decision pause context and Q2 fix-now direction.
+  - **READ:** `.bkit/core/engine/commands/workflow/step-table.ts`: Build group-gate ordering before advancing past Step 8.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.integration.test.ts`: Keep the original red evidence, test name, pending-marker, identity, rejection, and row-count assertions; require pending full recovery to clear while the build remains at `build-plan-verify`, then supply a passing `build-group-gate` row in the disposable history and assert the build advances.
+  - **DEPENDS ON:** 3
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/review.integration.test.ts` passes all 29 cases including `only applicable completed full report clears pending expansion`, preserving all 22 other planned cases and existing Step 8 group-gate ordering.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.integration.test.ts` `only applicable completed full report clears pending expansion` fails on clearing pending expansion before a passing `build-group-gate` row or failing to advance after that gate passes.
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** Align Task 4 rendered verifier model-pin assertion with current dev (`claude-opus-5-6`)
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-2.md`: Decision pause context and Q3 fix-now direction.
+  - **READ:** `.bkit/core/prompts/bkit-build-plan-verify.md`: Current `model: claude-opus-5-6`, `effort: high`, `maxTurns: 100` frontmatter on `dev`.
+  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: Update `disabledCandidateVerifiers()` to use `parseModelLookupForColumn(catalog, "Anthropic")` for Claude and update `production full contract remains in every rendered verifier` to assert `model: claude-opus-5-6` while keeping all production full-scope and disabled-candidate isolation assertions intact.
+  - **DEPENDS ON:** 4
+  - **DONE WHEN:** `.bkit/core/engine/render/hosts.test.ts` passes all 151 cases including `production full contract remains in every rendered verifier` with `model: claude-opus-5-6`, `effort: high`, and `maxTurns: 100` preserved across all five hosts.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/render/hosts.test.ts` `production full contract remains in every rendered verifier` fails on rendered verifier instructions omitting the disabled-candidate isolation or mismatching current `model: claude-opus-5-6` / `effort: high` / `maxTurns: 100` pins.
+
+<!-- bkit:task 7 end -->
+
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** Apply owner-approved Q188 B text-ceiling raise in `scripts/gate/bkit-text-ceiling.json`
+  - **READ:** `docs/plans/202612/logs/1236-build-verify-narrower/build-decision-1-2.md`: Owner Q188 B (`Fix now`) approval for raising `prompts` to `86683` and `workflows` to `58603`.
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: Run `pnpm bkit:text:ceiling update --reason 'Disabled candidate verify contract in prompt and workflow for #1236' --approved prompts=86683 --approved workflows=58603` so `prompts` is `86683`, `workflows` is `58603`, and `rules` remains `5844`.
+  - **DEPENDS ON:** 4
+  - **DONE WHEN:** `pnpm bkit:text:ceiling check` exits 0 with `rules=5844`, `prompts=86683`, and `workflows=58603` recorded in `scripts/gate/bkit-text-ceiling.json` with the approved reason.
+  - **TEST FIRST:** n/a — owner-approved sensitive-file ceiling update (Q188 B); verified by `pnpm bkit:text:ceiling check` and `pnpm bkit:gate:static-unit-integration`.
+
+<!-- bkit:task 8 end -->
+
+<!-- bkit:task 9 start -->
+
+- [ ] **TASK 9:** Verify full local gate suite and check drift after Tasks 6–8 land
+  - **READ:** `docs/testing.md`: Local gate and drift checks.
+  - **UPDATE:** `docs/plans/202612/logs/1236-build-verify-narrower/build-plan-tasks-2-log.md`: Record passing output for `pnpm bkit:gate:static-unit-integration` and `node dist/cli.js check`.
+  - **DEPENDS ON:** 5, 6, 7, 8
+  - **DONE WHEN:** `pnpm bkit:gate:static-unit-integration` and `node dist/cli.js check` pass with recorded output and 0 drift.
+  - **TEST FIRST:** n/a — verification gate run; behavioral tests land in Tasks 1–4 and takeovers 6–7.
+
+<!-- bkit:task 9 end -->
+
+### Earlier tasks this group depends on
+
+- TASK 3 (group 1, done): Make mandatory full expansion survive interruption and resume — gaps carried by TASK 6 — `.bkit/core/engine/commands/workflow/context.ts`, `.bkit/core/engine/commands/workflow/status.ts`, `.bkit/core/engine/commands/workflow/steps.ts`, `.bkit/core/engine/commands/workflow/review.integration.test.ts`
+- TASK 4 (group 1, done): Align the verifier, every consumer path and five host renders under disabled support — gaps carried by TASK 7, TASK 8 — `.bkit/core/prompts/bkit-build-plan-verify.md`, `.bkit/core/workflows/bkit-build.md`, `.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/prompts.md`, `.bkit/core/engine/commands/workflow/review.integration.test.ts`, `.bkit/core/engine/install/modules/index.integration.test.ts`, `.bkit/core/engine/render/hosts.test.ts`
+- TASK 5 (group 1, done): Document and regenerate the completed disabled contract — gaps carried by TASK 9 — `docs/data-schema.md`, `docs/observability.md`, `docs/testing.md`
+
+### Reuse Inventory rows
+
+<!-- prettier-ignore -->
+| Capability | File | Search performed | Existing candidates | Decision | Justification |
+| --- | --- | --- | --- | --- | --- |
+| Local lifecycle integration coverage | `.bkit/core/engine/commands/workflow/review.integration.test.ts` | Located via `rg --files`; opened real Git and tsx CLI fixture | Existing isolated checkout/report/status fixture | EXTEND | Add selection, coverage and recovery scenarios without another test harness. |
+| Pure renderer contract | `.bkit/core/engine/render/hosts.test.ts` | Opened host-transform imports and representative tests | Existing renderer assertions | EXTEND | Check full defaults, source revisions and recovery wording in process. |
+
+### Architecture entries
+
+#### [MODIFY] `.bkit/core/engine/commands/workflow/review.integration.test.ts`
+
+#### [MODIFY] `.bkit/core/engine/render/hosts.test.ts`
+
+Land matrix tests with the corresponding task. Integration tests cross real temporary Git/filesystem and source CLI boundaries; render tests assert pure transformations. No model call or equivalent-coverage claim is made. Preserve production full-review cases and update only obsolete candidate assertions that mislabel retained evidence as fresh.
