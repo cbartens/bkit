@@ -1,0 +1,54 @@
+# Open Review Findings (design-review, round 1)
+
+## Open Findings
+
+- **D1-1** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:169` — The after-compaction flag can push a correct count too high, and it stays there. `--after-compaction` adds 1 to the mark even when the host's count is readable and right.
+  - **Status:** open
+- **D1-2** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:168` — Resuming a Claude chat can lose the count. The design relies on the shell's chat id and cites only its `/clear` behaviour.
+  - **Status:** open
+- **D1-3** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:67` — The Antigravity App does compact by itself, and it records each one. The design says that the App's record is unproven, that the App rarely compacts by itself, and that the limits seldom apply there.
+  - **Status:** open
+- **D1-4** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:115` — Reuse caveat: the stand-down and takeover text belongs with #1366's prompt, not in the manager workflow. The design puts the keep-the-workers form (7 steps and the rules after standing down) and the takeover order (7 steps) in `bkit-manage.md`, which is sent on every turn.
+  - **Status:** open
+- **D1-5** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:280` — Name the word ceilings as a build step. The ceiling check passes only when the word count equals the ceiling, so the workflow and prompt text of this issue needs a raise that the owner approves.
+  - **Status:** open
+- **D1-6** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:244` — Make the takeover a branch of the workflow's first step. #1073's Step 1 writes the owner's starting message and the default settings at the top of the manager notes.
+  - **Status:** open
+- **D1-7** [OPTIONAL] `.bkit/core/engine/install/modules/core.ts:682` — Correct the text above the new settings. The `bkit.workflows` comment in every consumer's `package.json` says that limits "are fixed when a run starts".
+  - **Status:** open
+- **D1-8** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:359` — State the real cost of an OpenCode check. Opening the local 4.2 GB database took 7.8 s, because each read copies it first.
+  - **Status:** open
+- **D1-9** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:264` — List Cursor as unproven, not only as possibly stuck at 1. None of the 97 readable local Cursor chats holds a summary marker, so nobody has seen the marker work on real data here.
+  - **Status:** open
+- **D1-10** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:166` — Define the mark's separator. A chat fingerprint already contains a colon (`fp:` plus 12 characters), so `{chat fingerprint}:{count}:{limit}` has four parts, not three.
+  - **Status:** open
+- **D1-11** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:369` — Add two facts to open question 2 (the command name). `bkit manage end` is already a reserved name that every host's rules refuse, and #1355 (`bkit manage watch`, ready to build) is in the same release.
+  - **Status:** open
+- **D1-12** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:125` — Name the blocker in #1366 itself. The design wants #1073 built first, but #1366 has no blocked-by line and allows building against the five `manage` files.
+  - **Status:** open
+- **D1-13** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:62` — Close the older deferral. `1305-compaction-count-warning` is open and says that this issue builds the count.
+  - **Status:** open
+- **D1-14** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:222` — A compaction or restart part-way through a stand-down loses it (F8). The first record is the `Stood down:` line at step 6, so a `hand over` below the stop limit is forgotten (the recovery check returns `ok` or `warn` and work starts again), and a `stop` begins again at step 1 with a second handover, comment and alert.
+  - **Status:** open
+- **D1-15** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:227` — A stand-down that stalls is silent, with new work already halted (F9). Step 2 waits for each worker to "finish and commit its current step" with no time limit, a worker paused on a question cannot finish while step 1 bars the question round, and the stop's only alert is step 7, after the helper and the comment have succeeded.
+  - **Status:** open
+- **D1-16** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:244` — Nothing stops a second fresh manager (F12). Takeover step 1 writes `Taken over:` without looking for an earlier one, and step 2 skips the opening round, which holds the manager's check for another manager, so a second paste of the restart line, or a paste after `carry on` while the comment still shows it, gives two managers that both land and push.
+  - **Status:** open
+- **D1-17** [CRITICAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:146` — A count that stops working leaves no record, and may have no fallback (F2, F3, F4). No stderr line, counter or automatic row exists for `unreadable`, `source: notes`, an ignored mark or a failed call, and `mark` needs a chat fingerprint although `hostChat` can return a host with no chat id.
+  - **Status:** open
+- **D1-18** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:169` — `--after-compaction` can count one compaction twice, for good (F5). When the before-worker check runs first after a compaction (the skipped-recovery case it exists for), or recovery runs after a plain restart, the flag adds 1 to a host count that already includes it, and the mark stays ahead from then on, so the limits fire early and `source: notes` looks like a broken reader.
+  - **Status:** open
+- **D1-19** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:170` — The warning counts as given before it is delivered (F7). `message` is filled only when the last mark was below `warnAt`, so a compaction or failed send between the check and the alert loses it, and in warn-only mode it is the only signal.
+  - **Status:** open
+- **D1-20** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:234` — What reaches the stood-down chat is dropped (F10). An owner answer typed there, or a late worker report, gets no action and is not saved, so `/clear` wipes it, the fresh manager can ask again and an idle worker can wait unnoticed; a worker whose `--by=owner` is refused is also told to hand the answer to the manager.
+  - **Status:** open
+- **D1-21** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:232` — Nobody watches the kept workers between the stop and the takeover (F11). A hung worker or a quota or machine limit goes unseen, the reminders have no named wake-up after the turn ends, and the 6-hour whole-run rule could still turn this stop into the full form that closes the workers.
+  - **Status:** open
+- **D1-22** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:198` — The alerts have no defined text (F7, F9). A Claude push alert is under 200 characters and opens with `Waiting on you:`, the example warning does not fit, warn-only mode would still be told the chat stands down at 15, and some hosts have alerts off by default.
+  - **Status:** open
+- **D1-23** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:244` — Takeover has no path for a bad handover, and may repeat alerts (F13). Say that a missing or partial file sends the fresh manager to the newest complete one, else to the notes, with a message to the owner; that it appends to `notes.md` instead of initialising it; and that the handover records which questions were already alerted, since step 1 reads only the tail of the notes.
+  - **Status:** open
+- **D1-24** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:168` — A chat that continues under a new id would read as fresh (F5). One manager chat was found split across two transcript files, and a reader that opens only the current one would count from there and silently ignore the old mark.
+  - **Status:** open
+- **D1-25** [OPTIONAL] `docs/plans/202612/logs/1301-warn-hand-manager/design-v1-draft.md:348` — `Risks & Open Questions` leaves out the hand-over failures (F8-F12). It has the restart loop, trials, format changes, the limits, the leftover marker and slow reads, but not an interrupted or stalled stand-down, a second fresh manager, input lost in the old chat, unwatched workers or a chat with no id.
+  - **Status:** open
