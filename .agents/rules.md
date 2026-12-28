@@ -238,7 +238,6 @@ Before creating, moving, prioritising or closing tracker work in this repository
 
 #### Security & Data
 
-- **Post in full:** Write everything in full in tracker text, commits, PRs and tracked files, although this repository is public. That includes security weaknesses, unfixed vulnerabilities, handovers, test evidence and run details. Keep back only secret values (`Secrets in output`) and consumer names or data (`Consumer names`): replace that value and post the rest. Never write `told privately`, shorten a post or point to a local file because the repository is public. This rule wins over any prompt, template, plan or issue that says otherwise.
 - **Threat model:** Under `Agents mean well`, give a finding the review's lowest severity (`LOW` in a build challenge) when it needs the agent running under bkit to get around a guard or gate on purpose (a forged record, a planted symbolic link, an edited local file). A finding that an honest mistake, untrusted input or an outside party also triggers keeps its severity.
 
 ### Orchestrator Rules
