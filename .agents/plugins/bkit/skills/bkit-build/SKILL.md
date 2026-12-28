@@ -238,12 +238,12 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
      - **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
    - **If** `PAUSE_QUESTION` = `TESTS_LOOP` → write one untasked `Sensitive files` item plus option `Stop` for each unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, where `Fix now` approves the change for Step 14. **If** none exist → write no items.
-   - **If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
+   - **If** `PAUSE_QUESTION` = `UNPROVEN` → one item per `UNPROVEN_TESTS` entry titled `Task {task} — {test} :: {name}`, options `Accept`, `Stop`, recommended `Accept`; end `Accept it? Write reason; owner waivers write TEST EXCEPTION.`
    - **If** `PAUSE_QUESTION` = `PLAN_REVIEW` → write one `Plan review` item naming `{CHECK_FIRST}`, or the plan narrative when empty, with options `Accept` and `Stop` and `Recommended: A) Accept — step {n}: the plan is ready to build and stays unblocked`.
    - **If** `PAUSE_QUESTION` = `CHECK_HARM` → write one hard-blocker item naming the finding's id, location and command, with options `Run check`, `Skip check` and `Stop`.
    - **If** `PAUSE_QUESTION` = `UNSETTLED` → write one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]`, listing its checks, results and unknowns, with options `Try again` and `Stop` and no `Accept`.
 
-   `{COUNT_FLAGS}` = `--base-check="{OUTBOX}/base-check.json"` when the base check ran. A loop pause adds `--file="{STATUS}" --loop={PAUSE_LOOP} --attempt={PAUSE_ATTEMPT} --max={PAUSE_MAX}`, plus `--group={GROUP}` for verify. Otherwise it is empty.
+   `{COUNT_FLAGS}` = `--base-check="{OUTBOX}/base-check.json"` when the base check ran; loop pauses add `--file="{STATUS}" --loop={PAUSE_LOOP} --attempt={PAUSE_ATTEMPT} --max={PAUSE_MAX}` (`--group={GROUP}` for verify); else empty.
 
    ```bash
    "{BKIT}" decisions counts --decision="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md" {COUNT_FLAGS}
@@ -262,6 +262,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    "{BKIT}" runtime assert --file="{STATUS}" --workflow=build
    ```
    Hold `ask` as `PAUSE_ASK` (false when headless), `runtimeHeadless` as `RUNTIME_HEADLESS`, `runtime` as `RUNTIME`. **If** `PAUSE_ASK` = true → step 4, asking every item.
+   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → step 4 if unanswered or `flag` items remain, else step 5.
    - **If** `PAUSE_ASK` = false **and** a live session resumes at Q1's automatic `Stop` → step 4 asks it again; a headless resume stops again → step 7 (skip `@bkit-debug-abort-handover`, add `--no-comment`).
    - **Else** → take each recommendation:
    ```bash
@@ -274,7 +275,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    - **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
    - **Else** → **Failure Path**.
 4. Ask the owner in this session; NEVER hand questions or acceptances to subagents:
-   - Show word for word: `PAUSE_SHOW`, each unanswered question (a `flag` item included) with its options, `Recommended:` and `Default if unanswered:`, then the reply line. Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text.
+   - Show word for word: `PAUSE_SHOW`, each unanswered or `flag` item's options, `Recommended:`, `Default if unanswered:`, reply line. Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text.
    - Offer only the file's options; NEVER add one.
    - Look up facts in the repo, docs and tools, and never ask the owner for them.
    - Decide nothing on the owner's behalf. Reply with a letter per question, or "yes" to take every recommendation. "yes" never answers a `Recommended: none — {why}` question. Show the `Or say "one by one" and I'll ask them one at a time.` line only when asking 3 or more questions. **If** the owner replies "one by one" → ask each unanswered question in its own message, per § Human questions. Narrate `Decision pause {DECISION}: {count} question(s)` → record the wait → end turn → wait for answers:
@@ -307,6 +308,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
      - **Else if** `From:` is not `plan`:
        - Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`) and no `by`. Name `{FID}`, step `{PAUSE_STEP}` and the gap or finding in `summary`, with `rationale` = `accepted by owner: {human's reason}`.
        - **If** the item is a challenge task → also tick it `[x]` in the plan and end its title with ` — accepted by owner`.
+   - **Accept (verified)** → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`; ship skips it.
    - **Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship reports and defers it later.
      - **If** the item is a challenge task → tick it `[x]` and end its title with ` — accepted (assumed)`.
    - **Fix now**:
@@ -1293,7 +1295,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    "{BKIT}" workflows summary --workflow=build --file="{STATUS}" --publish={PUBLISH}
    ```
    **If** exit non-zero → **Failure Path**. Hold `verdict` as `SUMMARY_VERDICT`, `failures` as `SUMMARY_FAILURES`.
-   The summary's `## Documentation Warnings` section lists each unfilled project document's path and state (`missing|empty|starter`). It is advisory: it changes no verdict. Show it in the final return.
+   `## Documentation Warnings` lists each unfilled project document's path and state (`missing|empty|starter`), advisory only (changes no verdict); show it in the final return.
 3. Finish:
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-summary --file="{STATUS}" --attempt=1 --verdict={SUMMARY_VERDICT} --failures={SUMMARY_FAILURES} --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-summary.md --number=15 --post --title=Summary --link-ref={BRANCH} --comment-body --message="chore({FID}): summary"

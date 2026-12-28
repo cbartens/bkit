@@ -119,6 +119,17 @@ When isolated pre-fix replay at Step 15 must skip safely or does not prove a rem
 | `ask-point-authority` verifies `workflow:build.test-proof-equivalent` in Group `2` across core and rendered `workflows.md` (19 Group `2` rows at both table-shape and Group-4-swap assertions, preserving `workflow:` in `askKey`) while `OWNER_ONLY_QUESTIONS.UNPROVEN` stays `workflow:build.test-exception` in Group `4` (30 Group `4` rows) | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 3 |
 | `ask-point-authority` verifies `bkit-build.md` canonical `UNPROVEN` titles, attended `UNPROVEN` step 3 branch past `--by=worker`, and `Accept (verified)` no-`TEST EXCEPTION` bullet | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 3 |
 | `ask-point-authority` Group 4 non-delegation audit permits `bkit-build.md`'s attended `UNPROVEN` step 3 line and `Accept (verified)` no-`TEST EXCEPTION` bullet while still rejecting manager delegation of `TEST EXCEPTION` waivers and Group 4 hard blockers | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 3 |
+| `apply --by=worker refuses attended UNPROVEN pause with exit 4 when undecided, exits 0 when settled, preserves attended PLAN_REVIEW under build.plan.ask false, and keeps headless Accept (assumed)` (takeover fixture seeding `bkit.workflows.build.plan.ask: false`) | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 4 |
+| verifyUnprovenProofOnDisk fails closed on unreadable EACCES test file across decisions apply --by=manager and decisions check | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 5 |
+| apply --by=manager reports blob-drift when a candidateBlock null test file is edited on disk | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 6 |
+| apply --by=manager accepts an unmodified candidateBlock null test file containing non-UTF-8 bytes | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 6 |
+| buildSummary build workflow reports Verified by manager when a verified UNPROVEN closure supersedes a prior headless Accept (assumed) row | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 7 |
+| Group 4 non-delegation audit rejects manager delegation of TEST EXCEPTION or --by=manager on Accept (verified) and attended UNPROVEN lines | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 8 |
+| apply --by=manager refuses double-prefixed UNPROVEN Accept option without bypassing verifyUnprovenProofOnDisk containment or blob-drift checks | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 9 |
+| whoMayAnswer keeps double-prefixed UNPROVEN Accept option owner-only | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 9 |
+| Group 4 non-delegation audit rejects manager delegation of TEST EXCEPTION waivers or hard blockers even on Accept (verified) or attended UNPROVEN branch lines | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 10 |
+| Group 4 non-delegation audit rejects manager writes of TEST EXCEPTION after write-no clauses and plural waivers on Accept (verified) and attended UNPROVEN lines | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 11 |
+| Group 4 non-delegation audit rejects manager delegation of unproven tests or secondary TEST EXCEPTION writes on Accept (verified) and attended UNPROVEN lines | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 12 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -137,10 +148,10 @@ When isolated pre-fix replay at Step 15 must skip safely or does not prove a rem
 - **New `decision-answer` status fields & answer text:** Engine-verified manager closures on `workflow:build.test-proof-equivalent` record optional `verified: true`, `assumed: false`, `proofRef: "<proofId>"`, and `Accept (verified) — {reason} (manager, {runtime}, {YYYY-MM-DD})` (no `TEST EXCEPTION` line written to the plan; skipped by `/bkit-ship` `bkit decisions pending` and treated as confirmed by `summary.ts`).
 - **New canonical stderr diagnostic:** `[bkit-decisions] Q{n} Accept refused ({cause}): owner only (workflow:build.test-exception) — next: {re-run bkit tests replay | escalate to --by=owner}` on `EXIT_OWNER_ONLY` (7) with closed cause enum `missing-proof | verdict-not-equivalent | blob-drift | block-drift | file-hash-drift | title-unparseable`.
 
-**Sensitive-file changes:**
+**Sensitive-file changes:** Owner approved `"Q222 A"` ([comment](https://github.com/cbartens/bkit/issues/1370#issuecomment-8133805066)):
 
-- `scripts/gate/bkit-text-ceiling.json` — **conditional lower only:** `.bkit/core/workflows/bkit-build.md` edits target `+0` net words against the `57967` `workflows` ceiling (leaving this file untouched); if trimmed prose lowers `workflows` below `57967`, Task 3 runs `pnpm bkit:text:ceiling lower --worktree` to update the `workflows` ceiling downward. Any net increase above `57967` is **not** pre-approved and would require separate owner confirmation of exact counts in chat per `docs/security.md` § Word ceiling update.
-- `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` — audit check file updated in Task 3 to register Group `2` `workflow:build.test-proof-equivalent` (18 → 19 Group 2 rows at both lines `1157` and `2182`, preserving 30 Group 4 rows and `workflow:` prefix in `askKey`) and narrow `collectGroup4WorkflowSurfaces` (both `:1079` and `:1100` matchers) cleanly for `bkit-build.md`'s attended `UNPROVEN` step 3 branch and explicit `Accept (verified)` no-`TEST EXCEPTION` bullet while continuing to reject any manager delegation of `TEST EXCEPTION` waivers or Group 4 hard blockers.
+- `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` — add `workflow:build.test-proof-equivalent` to Group 2 (`19 → 20` on current `dev`, at both lines `1157` and `2182`) and narrow `collectGroup4WorkflowSurfaces` matchers (`:1079` and `:1100`) cleanly for `bkit-build.md`'s attended `UNPROVEN` step 3 branch and `Accept (verified)` bullet, while keeping `workflow:build.test-exception` waivers and Group 4 hard blockers strictly owner-only.
+- `scripts/gate/bkit-text-ceiling.json` — conditional `lower` only (`pnpm bkit:text:ceiling lower --worktree`) if net `workflows` words drop below `dev`'s `57676` ceiling (target `+0` net words; any net raise stays owner-only).
 
 ### 👤 ✅ Human Confirmation
 
@@ -426,7 +437,7 @@ Code-only — `git revert` sufficient (no database migrations). Revert the engin
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add conditional Group 2 `workflow:build.test-proof-equivalent` constant, `DecisionAnswerRow` proof fields, `PROVENANCE_VERSION = 2` canonical `UNPROVEN` title validation, and pure live-hash `unprovenProofCheck` / `whoMayAnswer`
+- [x] **TASK 1:** Add conditional Group 2 `workflow:build.test-proof-equivalent` constant, `DecisionAnswerRow` proof fields, `PROVENANCE_VERSION = 2` canonical `UNPROVEN` title validation, and pure live-hash `unprovenProofCheck` / `whoMayAnswer`
   - **READ:** `docs/architecture.md`: package boundaries and cycle-free leaf rule
   - **READ:** `docs/security.md`: trust boundaries and input validation (`safeRelative`)
   - **READ:** `docs/testing.md`: Unit tier conventions (`*.test.ts`)
@@ -457,7 +468,7 @@ Code-only — `git revert` sufficient (no database migrations). Revert the engin
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Block attended non-`ask:` `OWNER_ONLY_QUESTIONS` `--by=worker` auto-apply and implement verified `--by=manager` closures, containment-first on-disk hash re-checks, `Who may answer` proof context, `[bkit-decisions]` diagnostics, `summary.ts` crash-recovery confirmation, and `/bkit-ship` / standalone-resume / telemetry verification
+- [x] **TASK 2:** Block attended non-`ask:` `OWNER_ONLY_QUESTIONS` `--by=worker` auto-apply and implement verified `--by=manager` closures, containment-first on-disk hash re-checks, `Who may answer` proof context, `[bkit-decisions]` diagnostics, `summary.ts` crash-recovery confirmation, and `/bkit-ship` / standalone-resume / telemetry verification
   - **READ:** `docs/security.md`: role-gated mutation and `resolveContainedPath` containment
   - **READ:** `docs/observability.md`: `[bkit-<noun>]` stderr bracket format (`logTag`)
   - **READ:** `docs/testing.md`: Unit tier conventions (`*.test.ts`)
@@ -486,7 +497,7 @@ Code-only — `git revert` sufficient (no database migrations). Revert the engin
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Update `bkit-build.md` § Decision Pause, `.bkit/instructions.md`, `.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/jsonl.md`, `ask-point-authority.test.ts`, schema/observability docs, and run build, mirror, ceiling, instructions, prose, and graph landing chores
+- [x] **TASK 3:** Update `bkit-build.md` § Decision Pause, `.bkit/instructions.md`, `.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/jsonl.md`, `ask-point-authority.test.ts`, schema/observability docs, and run build, mirror, ceiling, instructions, prose, and graph landing chores
   - **READ:** `docs/architecture.md`: source-to-mirror rules (`dist/`, 5 host mirrors, `.bkit/workflows.md`, `.bkit/jsonl.md`)
   - **READ:** `docs/security.md`: § Word ceiling update (`scripts/gate/bkit-text-ceiling.json`)
   - **READ:** `docs/data-schema.md`: § Checkout records `decision-answer` and `decision-counts` rows
@@ -514,7 +525,111 @@ Code-only — `git revert` sufficient (no database migrations). Revert the engin
 
 <!-- bkit:task 3 end -->
 
+<!-- bkit:task 4 start -->
+
+- [x] **TASK 4:** Take over Task 2's attended `--by=worker` test fixture in `.bkit/core/engine/commands/workflow/decisions.test.ts` to seed `bkit.workflows.build.plan.ask: false` in `root/package.json` before testing attended `PLAN_REVIEW`
+  - **READ:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: attended `--by=worker` test fixture around `apply --by=worker refuses attended UNPROVEN pause with exit 4 when undecided, exits 0 when settled, preserves attended PLAN_REVIEW under build.plan.ask false, and keeps headless Accept (assumed)`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: write `{"bkit":{"workflows":{"build":{"plan":{"ask":false}}}}}` into the test checkout's `package.json` before invoking attended `decisions apply --by=worker --point=build.plan` so the test exercises `build.plan.ask: false` instead of the default `build.plan.ask: true`
+  - **DEPENDS ON:** 2
+  - **DONE WHEN:** `pnpm bkit:test:file .bkit/core/engine/commands/workflow/decisions.test.ts` passes all 279 tests including the taken-over test
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=worker refuses attended UNPROVEN pause with exit 4 when undecided, exits 0 when settled, preserves attended PLAN_REVIEW under build.plan.ask false, and keeps headless Accept (assumed)` fails on attended `UNPROVEN` `--by=worker` not exiting 4 or attended `PLAN_REVIEW` under `build.plan.ask: false` not exiting 0
+
+<!-- bkit:task 4 end -->
+
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 5 start -->
+
+- [x] **TASK 5:** Unreadable live test file crashes `verifyUnprovenProofOnDisk` with unhandled `EACCES` instead of failing closed across `decisions apply --by=manager`, `decisions counts`, and `decisions check`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:330` · **Round:** 1
+  - **DONE WHEN:** `verifyUnprovenProofOnDisk` never invokes unwrapped `readIf(abs)` on live test files; unreadable or concurrently deleted test files are caught and fail closed to `{ eligible: false, cause: "block-drift" | "file-hash-drift", nextAction: "re-run bkit tests replay" }` (exit `7` + canonical `[bkit-decisions]` stderr diagnostic on `--by=manager`, and `owner only` in `Who may answer` on `counts`/`check`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `verifyUnprovenProofOnDisk fails closed on unreadable EACCES test file across decisions apply --by=manager and decisions check` fails on `containedRead` calling unwrapped `readIf` and throwing unhandled `EACCES` instead of returning exit 7 with canonical `[bkit-decisions]` refusal stderr and `owner only` in `Who may answer`
+
+<!-- bkit:task 5 end -->
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** `verifyUnprovenProofOnDisk` runs UTF-8 SHA-256 inside `unprovenProofCheck` before `gitBlobSha`, inverting `blob-drift` to `file-hash-drift` on every real `candidateBlock: null` file edit and falsely rejecting unmodified non-UTF-8 test files
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:332` · **Round:** 1
+  - **DONE WHEN:** `verifyUnprovenProofOnDisk` validates title and active-run `test-proof` metadata without reading the live test file as UTF-8, reads raw file bytes once via `resolveContainedPath` + `try { fs.readFileSync(abs) } catch`, and for `candidateBlock === null` checks `gitBlobSha(buf)` (`blob-drift`) strictly before `sha256Hex(buf)` (`file-hash-drift`), accepting unmodified non-UTF-8 files whose raw hashes match
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager reports blob-drift when a candidateBlock null test file is edited on disk` fails on `verifyUnprovenProofOnDisk` returning `file-hash-drift` from `unprovenProofCheck` before `gitBlobSha` executes
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager accepts an unmodified candidateBlock null test file containing non-UTF-8 bytes` fails on `containedRead` decoding raw bytes as UTF-8 replacement characters and falsely refusing with `file-hash-drift`
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** `stateAtBuild` omits verified manager closures superseding a prior headless `Accept (assumed)` row, falsely reporting `"Not confirmed: ship reports it and defers it."` in `build-summary.md`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:491` · **Round:** 1
+  - **DONE WHEN:** `stateAtBuild` returns `"Verified by manager (test proof)."` when `!item.assumed && item.verified`, matching `stateAtShip` and `decisions pending`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `buildSummary build workflow reports Verified by manager when a verified UNPROVEN closure supersedes a prior headless Accept (assumed) row` fails on `stateAtBuild` emitting `Not confirmed: ship reports it and defers it.` instead of `Verified by manager (test proof).`
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** `collectGroup4WorkflowSurfaces` excludes `bkit-build.md` lines matching `- **Accept (verified)**` or `PAUSE_QUESTION = UNPROVEN **and** RUNTIME_HEADLESS = false` by prefix alone, letting manager delegation of `TEST EXCEPTION` waivers or `--by=manager` hard-blocker accepts bypass the Group 4 audit
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:1084` · **Round:** 1
+  - **DONE WHEN:** `collectGroup4WorkflowSurfaces` exempts `- **Accept (verified)**` only when the line explicitly writes no `TEST EXCEPTION` and contains neither `--by=manager` nor hard-blocker acceptance, and exempts the attended `UNPROVEN` step 3 branch only when the line contains neither `TEST EXCEPTION`, `waiver`, `--by=manager`, nor hard-blocker acceptance, while keeping the existing allowed-content test and live `bkit-build.md` green
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 non-delegation audit rejects manager delegation of TEST EXCEPTION or --by=manager on Accept (verified) and attended UNPROVEN lines` fails on `collectGroup4WorkflowSurfaces` skipping those lines by prefix alone and returning zero violations
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Repeated letter prefix on an `UNPROVEN` `Accept` option bypasses `verifyUnprovenProofOnDisk` containment and `blob-drift` checks in `decisions apply --by=manager`, recording an unverified non-assumed closure that `/bkit-ship` skips
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1878` · **Round:** 1
+  - **DONE WHEN:** `decisions apply --by=manager` handles all `Question: UNPROVEN` options inside its `UNPROVEN` branch without falling through to `whoMayAnswer(readAt, ...)`, refuses any option other than exact `Accept` with `EXIT_OWNER_ONLY` (`workflow:build.test-exception`), `open-decision.ts` `whoMayAnswer` matches exact `option.trim() === "Accept"` on `UNPROVEN` (matching `whoMayAnswerParts` and `decisions.ts`), and `readAt` in `decisions.ts` uses `resolveContainedPath` for non-decision/status paths so no `UNPROVEN` option can bypass symlink containment, `candidateBlob` checks, or the `verified: true` / `proofRef` closure contract
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses double-prefixed UNPROVEN Accept option without bypassing verifyUnprovenProofOnDisk containment or blob-drift checks` fails on `decisions apply --by=manager` exiting `0` and writing a non-assumed unverified `decision-answer` row (skipped by `decisions pending`) when a `decisions check`-valid `UNPROVEN` pause has a repeated option prefix with either drifted `candidateBlob` or an escaping symlink test path
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `whoMayAnswer keeps double-prefixed UNPROVEN Accept option owner-only` fails on `whoMayAnswer` stripping a second letter prefix via `bareName` and returning `manager` / `workflow:build.test-proof-equivalent` for a non-exact option name
+
+<!-- bkit:task 9 end -->
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** Over-broad `collectGroup4WorkflowSurfaces` exclusions in `ask-point-authority.test.ts` allow manager delegation of `TEST EXCEPTION` waivers and Group 4 hard blockers on lines matching either excluded `UNPROVEN` / `Accept (verified)` pattern to pass the Group 4 audit silently
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:1082` · **Round:** 1
+  - **DONE WHEN:** `collectGroup4WorkflowSurfaces` removes the unnecessary blanket exclusions from the `workflow:build.hard-blocker-accept` matcher (`.bkit/core/workflows/bkit-build.md:271` and `:317` do not trigger it) and scopes the `workflow:build.test-exception` matcher so lines mentioning `TEST EXCEPTION` or `PAUSE_QUESTION = UNPROVEN` are excluded only when they match the safe non-waiver phrasing (forbidding `TEST EXCEPTION` writes or routing past `--by=worker` without owner-override/waiver terms), causing synthetic manager delegation of `TEST EXCEPTION` or Group 4 hard blockers on either line shape to fail `findGroup4DelegationViolations`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 non-delegation audit rejects manager delegation of TEST EXCEPTION waivers or hard blockers even on Accept (verified) or attended UNPROVEN branch lines` fails on `collectGroup4WorkflowSurfaces` dropping lines that combine `- **Accept (verified)**` or `` `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false `` with manager delegation of `TEST EXCEPTION` or `--by=owner` / hard-blocker acceptances, returning zero violations
+
+<!-- bkit:task 10 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** `isAllowedAcceptVerifiedLine` and `ownerOverrideOrWaiverRe` in `ask-point-authority.test.ts` still let manager delegation of `TEST EXCEPTION` writes or plural `waivers` bypass the Group 4 non-delegation audit
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:1077` · **Round:** 2
+  - **DONE WHEN:** `ownerOverrideOrWaiverRe` matches both singular and plural `waiver`/`waivers` (`\bwaivers?\b`), and `isAllowedAcceptVerifiedLine` exempts `- **Accept (verified)**` only when `TEST EXCEPTION` appears solely inside a single `write no ... TEST EXCEPTION` negation clause with no semicolon boundary, positive write/add/record verb before `TEST EXCEPTION`, or second `TEST EXCEPTION` mention, while keeping live `bkit-build.md` and existing allowed-content tests green
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 non-delegation audit rejects manager writes of TEST EXCEPTION after write-no clauses and plural waivers on Accept (verified) and attended UNPROVEN lines` fails on `collectGroup4WorkflowSurfaces` dropping lines containing `; manager writes TEST EXCEPTION` or plural `waivers` and returning zero violations
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Blocklist-based `collectGroup4WorkflowSurfaces` exemptions in `ask-point-authority.test.ts` still let manager delegation of unproven tests and `TEST EXCEPTION` writes bypass the Group 4 audit
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts:1077` · **Round:** 2
+  - **DONE WHEN:** `collectGroup4WorkflowSurfaces` in `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` stops dropping whole `bkit-build.md` lines by prefix plus blocklist and instead keeps `PAUSE_QUESTION = UNPROVEN` / `TEST EXCEPTION` lines subject to `GROUP4_DELEGATION_RE` (scrubbing only a narrow, explicit live-verified-proof manager clause as `PERMITTED_TEST_EXCEPTION_PHRASE` does at `:136` and `:673`, and never exempting lines that delegate unproven-test acceptance or `TEST EXCEPTION` writes to a manager), while keeping live `bkit-build.md` and the existing allowed-content test passing
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `Group 4 non-delegation audit rejects manager delegation of unproven tests or secondary TEST EXCEPTION writes on Accept (verified) and attended UNPROVEN lines` fails on `collectGroup4WorkflowSurfaces` dropping lines that combine `write no ... TEST EXCEPTION` or `→ ... step 4` with manager `TEST EXCEPTION` writes or unverified unproven-test acceptance outside `ownerOverrideOrWaiverRe` and returning zero violations
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

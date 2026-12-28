@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { StatusRow } from "../../ledgers/status";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import {
@@ -16,6 +18,8 @@ import {
 } from "./decisions";
 import { EXIT_ROW_REFUSED } from "./ledgers";
 import { decisionHeader, decisionItems, openDecision, parseDecisionItems } from "./open-decision";
+import { buildBlock } from "./run-facts";
+import { blockHash } from "./test-identity";
 
 vi.mock("node:fs", { spy: true });
 
@@ -2888,6 +2892,8 @@ describe("a pause file and its decision-counts row", () => {
   /** A pause file with one hard blocker per title, numbered from `first`, and no rows. */
   function blockerPause(logs: string, question: string, from: string, first = 1) {
     const file = path.join(logs, "build-decision-1-1.md");
+    const title =
+      question === "UNPROVEN" ? "Task 3 — src/a.test.ts :: caps retry" : "Task 3 [src/a.ts:10]";
     fs.writeFileSync(
       file,
       [
@@ -2899,7 +2905,7 @@ describe("a pause file and its decision-counts row", () => {
             ? ["Holistic attempt: 1"]
             : []),
         "",
-        `**Q${first} — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?`,
+        `**Q${first} — ${title}:** MEDIUM: the retry has no cap. Accept it?`,
         "A) Accept — the item is recorded as accepted",
         "B) Stop — the run stops and hands over; the next run resumes here",
         "Recommended: none — only the owner knows",
@@ -8467,5 +8473,847 @@ describe("bkit decisions counts in a linked worktree", () => {
     const handover = (r.json.handoverShow as string[]).join("\n");
     expect(handover).not.toContain(mainBkit);
     expect(handover).not.toContain(wtBkit);
+  });
+});
+
+describe("UNPROVEN attended worker guard and verified manager closures", () => {
+  const TEST_REL = "src/sample.test.ts";
+  const TEST_NAME = "handles edge case";
+  const TEST_BODY = [
+    'import { expect, it } from "vitest";',
+    "",
+    `it("${TEST_NAME}", () => {`,
+    "  expect(1 + 1).toBe(2);",
+    "});",
+    "",
+  ].join("\n");
+  const TEST_REL_2 = "src/other.test.ts";
+  const TEST_NAME_2 = "unprovable case";
+
+  const sha256 = (buf: Buffer | string): string => createHash("sha256").update(buf).digest("hex");
+  const gitBlob = (buf: Buffer | string): string => {
+    const b = typeof buf === "string" ? Buffer.from(buf, "utf-8") : buf;
+    return createHash("sha1").update(`blob ${b.length}\0`).update(b).digest("hex");
+  };
+
+  function writeTestFile(root: string, rel: string, content: string): void {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  }
+
+  function makeUnprovenFile(
+    logs: string,
+    items: Array<{ title: string; rec?: string; options?: string[] }>,
+    filename = "build-decision-1-1.md",
+  ): string {
+    const out = path.join(logs, filename);
+    const blocks = items.map((it, idx) => {
+      const opts = it.options ?? ["Accept", "Stop"];
+      const rec = it.rec ?? "A) Accept — step 3: reviewer verified history equivalence";
+      return [
+        `**Q${idx + 1} — ${it.title}:** Unproven test after replay. Accept it?`,
+        ...opts.map((o, k) => `${String.fromCharCode(65 + k)}) ${o} — ${o.toLowerCase()} action`),
+        `Recommended: ${rec}`,
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n");
+    });
+    fs.writeFileSync(
+      out,
+      ["Question: UNPROVEN", "From: tests", "Group: 1", "", ...blocks].join("\n"),
+    );
+    return out;
+  }
+
+  function makeProofRow(
+    content: string,
+    overrides: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      type: "test-proof",
+      workflow: "build",
+      at: "2026-12-28T00:00:00Z",
+      run: 1,
+      proofId: "proof-1",
+      evidenceHash: "e".repeat(64),
+      task: 2,
+      test: TEST_REL,
+      testName: TEST_NAME,
+      candidateBlob: gitBlob(content),
+      candidateFileSha256: sha256(content),
+      candidateBlock: blockHash(content, TEST_NAME),
+      outcome: "history-equivalent",
+      originalRed: { state: "red", blob: "a".repeat(40), block: "b".repeat(40) },
+      testDiff: "",
+      preFixSha: null,
+      replayFailure: null,
+      candidatePassed: true,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "HISTORY_EQUIVALENT",
+        assertion: "asserts sum",
+        rationale: "original red proved the same contract",
+      },
+      ...overrides,
+    };
+  }
+
+  function readStatusRows(logs: string): StatusRow[] {
+    const p = path.join(logs, "status.jsonl");
+    if (!fs.existsSync(p)) return [];
+    return fs
+      .readFileSync(p, "utf-8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as StatusRow);
+  }
+
+  it("apply --by=worker refuses attended UNPROVEN pause with exit 4 when undecided, exits 0 when settled, preserves attended PLAN_REVIEW under build.plan.ask false, and keeps headless Accept (assumed)", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const refused = await run(
+      ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
+      root,
+    );
+    expect(refused.code, refused.err).toBe(EXIT_HARD_BLOCKERS);
+    expect(refused.json).toMatchObject({ hardBlockers: [1], recorded: 0 });
+    expect(answerRows(status)).toHaveLength(0);
+
+    const owned = await run(
+      ["decisions", "apply", "--by=owner", `--file=${file}`, "--answer=Q1=A"],
+      root,
+    );
+    expect(owned.code, owned.err).toBe(0);
+    const afterSettled = await run(
+      ["decisions", "apply", "--by=worker", `--file=${file}`, "--point=build.verify"],
+      root,
+    );
+    expect(afterSettled.code, afterSettled.err).toBe(0);
+    expect(afterSettled.json).toMatchObject({ recorded: 0 });
+    expect(answerRows(status)).toHaveLength(1);
+
+    // Attended PLAN_REVIEW under build.plan.ask: false still auto-applies Accept (assumed).
+    fs.writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ bkit: { workflows: { build: { plan: { ask: false } } } } }),
+    );
+    const planFile = path.join(logs, "build-decision-1-2.md");
+    fs.writeFileSync(
+      planFile,
+      [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        "Pause step: 4",
+        "",
+        "**Q1 — Plan review:** Accept this plan?",
+        "A) Accept — proceed to build",
+        "B) Stop — stop here",
+        "Recommended: A) Accept — step 5: plan is ready",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    expect((await run(["decisions", "counts", `--decision=${planFile}`], root)).code).toBe(0);
+    const planApplied = await run(
+      ["decisions", "apply", "--by=worker", `--file=${planFile}`, "--point=build.plan"],
+      root,
+    );
+    expect(planApplied.code, planApplied.err).toBe(0);
+    expect(
+      answerRows(status).find((r) => path.basename(String(r.file)) === "build-decision-1-2.md"),
+    ).toMatchObject({ assumed: true, by: "worker" });
+
+    // Headless UNPROVEN keeps Accept (assumed).
+    const headlessFile = makeUnprovenFile(
+      logs,
+      [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }],
+      "build-decision-1-3.md",
+    );
+    expect((await run(["decisions", "counts", `--decision=${headlessFile}`], root)).code).toBe(0);
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const headlessApplied = await run(
+      ["decisions", "apply", "--by=worker", `--file=${headlessFile}`, "--point=build.verify"],
+      root,
+    );
+    expect(headlessApplied.code, headlessApplied.err).toBe(0);
+    expect(
+      answerRows(status).find((r) => path.basename(String(r.file)) === "build-decision-1-3.md"),
+    ).toMatchObject({ assumed: true, by: "worker", why: "headless" });
+  });
+
+  it("apply --by=manager closes live-verified history-equivalent UNPROVEN item with verified true, assumed false, proofRef, and Accept (verified)", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    writeTestFile(root, TEST_REL, TEST_BODY);
+    const status = seedStatus(logs);
+    fs.appendFileSync(status, `${JSON.stringify(makeProofRow(TEST_BODY))}\n`);
+    const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=history equivalent proof verified",
+      ],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(status);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      why: "managed-run",
+      point: "workflow:build.test-proof-equivalent",
+      verified: true,
+      assumed: false,
+      proofRef: "proof-1",
+    });
+    expect(String(rows[0]!.answer)).toMatch(
+      /^Accept \(verified\) — history equivalent proof verified \(manager, /,
+    );
+  });
+
+  it("apply --by=manager refuses UNPROVEN Accept on missing-proof, verdict-not-equivalent, blob-drift, block-drift, file-hash-drift, and title-unparseable with exit 7 and canonical [bkit-decisions] diagnostics", async () => {
+    const cases: Array<{
+      name: string;
+      cause: string;
+      nextAction: string;
+      setup: (root: string, logs: string, status: string) => Promise<string>;
+    }> = [
+      {
+        name: "missing-proof",
+        cause: "missing-proof",
+        nextAction: "escalate to --by=owner",
+        setup: async (root, logs) => {
+          writeTestFile(root, TEST_REL, TEST_BODY);
+          const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+          expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+          return file;
+        },
+      },
+      {
+        name: "verdict-not-equivalent",
+        cause: "verdict-not-equivalent",
+        nextAction: "escalate to --by=owner",
+        setup: async (root, logs, status) => {
+          writeTestFile(root, TEST_REL, TEST_BODY);
+          fs.appendFileSync(
+            status,
+            `${JSON.stringify(
+              makeProofRow(TEST_BODY, {
+                outcome: "red-replayed",
+                reviewer: {
+                  artifact: "logs/build-test-proof-1.md",
+                  verdict: "REPLAY_PROVEN",
+                  assertion: "asserts sum",
+                  rationale: "replayed red",
+                },
+              }),
+            )}\n`,
+          );
+          const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+          expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+          return file;
+        },
+      },
+      {
+        name: "blob-drift",
+        cause: "blob-drift",
+        nextAction: "re-run bkit tests replay",
+        setup: async (root, logs, status) => {
+          writeTestFile(root, TEST_REL, TEST_BODY);
+          fs.appendFileSync(
+            status,
+            `${JSON.stringify(
+              makeProofRow(TEST_BODY, {
+                candidateBlock: null,
+                candidateBlob: "0".repeat(40),
+              }),
+            )}\n`,
+          );
+          const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+          expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+          return file;
+        },
+      },
+      {
+        name: "block-drift",
+        cause: "block-drift",
+        nextAction: "re-run bkit tests replay",
+        setup: async (root, logs, status) => {
+          writeTestFile(
+            root,
+            TEST_REL,
+            TEST_BODY.replace("expect(1 + 1).toBe(2);", "expect(1 + 1).toBe(3);"),
+          );
+          fs.appendFileSync(status, `${JSON.stringify(makeProofRow(TEST_BODY))}\n`);
+          const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+          expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+          return file;
+        },
+      },
+      {
+        name: "file-hash-drift",
+        cause: "file-hash-drift",
+        nextAction: "re-run bkit tests replay",
+        setup: async (root, logs, status) => {
+          writeTestFile(root, TEST_REL, TEST_BODY);
+          fs.appendFileSync(
+            status,
+            `${JSON.stringify(
+              makeProofRow(TEST_BODY, {
+                candidateBlock: null,
+                candidateBlob: gitBlob(TEST_BODY),
+                candidateFileSha256: "f".repeat(64),
+              }),
+            )}\n`,
+          );
+          const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+          expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+          return file;
+        },
+      },
+      {
+        name: "title-unparseable",
+        cause: "title-unparseable",
+        nextAction: "escalate to --by=owner",
+        setup: async (root, logs, status) => {
+          writeTestFile(root, TEST_REL, TEST_BODY);
+          const file = makeUnprovenFile(logs, [{ title: "Task 2 — legacy unparseable title" }]);
+          fs.appendFileSync(
+            status,
+            `${JSON.stringify({
+              type: "decision-counts",
+              workflow: "build",
+              at: "2026-12-28T00:00:01Z",
+              file: path.relative(root, file),
+              provenance: 1,
+            })}\n`,
+          );
+          return file;
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const { root, logs } = checkout();
+      bindManagedRun(root);
+      const status = seedStatus(logs);
+      const file = await c.setup(root, logs, status);
+      process.env.BKIT_RUNTIME = "LOCAL";
+      const r = await run(
+        [
+          "decisions",
+          "apply",
+          "--by=manager",
+          `--file=${file}`,
+          "--answer=Q1=A",
+          "--step=3",
+          "--reason=attempting closure",
+        ],
+        root,
+      );
+      expect(r.code, c.name).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(status), c.name).toHaveLength(0);
+      expect(r.err, c.name).toContain(
+        `[bkit-decisions] Q1 Accept refused (${c.cause}): owner only (workflow:build.test-exception) — next: ${c.nextAction}`,
+      );
+    }
+  });
+
+  it("decisions counts Who may answer shows verified proofId for eligible UNPROVEN items and refusal cause for owner-only items", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    writeTestFile(root, TEST_REL, TEST_BODY);
+    const status = seedStatus(logs);
+    fs.appendFileSync(
+      status,
+      `${JSON.stringify(makeProofRow(TEST_BODY, { proofId: "proof-live-1" }))}\n`,
+    );
+    const file = makeUnprovenFile(logs, [
+      { title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` },
+      { title: `Task 3 — ${TEST_REL_2} :: ${TEST_NAME_2}` },
+    ]);
+
+    const r = await run(["decisions", "counts", `--decision=${file}`], root);
+    expect(r.code, r.err).toBe(0);
+    const show = (r.json.show as string[]).join("\n");
+    expect(show).toContain("Q1: manager may answer A) Accept (verified proof proof-live-1:");
+    expect(show).toContain("Only the owner may answer B) Stop.");
+    expect(show).toContain(
+      "Q2: owner only (workflow:build.test-exception; cause: missing-proof — next: escalate to --by=owner).",
+    );
+  });
+
+  it("mixed-batch UNPROVEN pause lets manager close provable item while refusing weakened or unprovable item atomically, keeping standalone runs owner-only, and counting managerVerifiedClosures", async () => {
+    const { root, logs } = checkout();
+    writeTestFile(root, TEST_REL, TEST_BODY);
+    const status = seedStatus(logs);
+    fs.appendFileSync(
+      status,
+      [
+        JSON.stringify({
+          type: "test-replay-receipt",
+          workflow: "build",
+          at: "2026-12-28T00:00:00Z",
+          run: 1,
+          evidenceHash: "e".repeat(64),
+          task: 2,
+          originTask: 2,
+          test: TEST_REL,
+          testName: TEST_NAME,
+          candidateBlob: gitBlob(TEST_BODY),
+          candidateFileSha256: sha256(TEST_BODY),
+          candidateBlock: blockHash(TEST_BODY, TEST_NAME),
+          originalRed: { state: "red", blob: "a".repeat(40), block: "b".repeat(40) },
+          testDiff: "",
+          preFixSha: null,
+          replay: { status: "skipped", skipReason: "shared-stack" },
+          candidatePassed: true,
+        }),
+        JSON.stringify(makeProofRow(TEST_BODY)),
+      ].join("\n") + "\n",
+    );
+    const file = makeUnprovenFile(logs, [
+      { title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` },
+      { title: `Task 3 — ${TEST_REL_2} :: ${TEST_NAME_2}` },
+    ]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+
+    // Standalone (no active managed-run marker) refuses manager apply.
+    const standalone = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=standalone attempt",
+      ],
+      root,
+    );
+    expect(standalone.code).not.toBe(0);
+    expect(answerRows(status)).toHaveLength(0);
+
+    // Bound managed run: Q1 + Q2 together refused atomically (writes 0 rows).
+    bindManagedRun(root);
+    const mixed = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--answer=Q2=A",
+        "--step=3",
+        "--reason=mixed batch",
+      ],
+      root,
+    );
+    expect(mixed.code).toBe(EXIT_OWNER_ONLY);
+    expect(answerRows(status)).toHaveLength(0);
+
+    // Q1 alone succeeds as verified manager closure; Q2 waived by owner.
+    const q1 = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=proven item",
+      ],
+      root,
+    );
+    expect(q1.code, q1.err).toBe(0);
+    const q2 = await run(
+      ["decisions", "apply", "--by=owner", `--file=${file}`, "--answer=Q2=A"],
+      root,
+    );
+    expect(q2.code, q2.err).toBe(0);
+
+    const block = buildBlock(readStatusRows(logs), [], [], logs);
+    expect(block.testProof).toMatchObject({
+      managerVerifiedClosures: 1,
+      ownerWaivers: 1,
+    });
+  });
+
+  it("decisions pending skips verified manager UNPROVEN closure applied via apply --by=manager while surfacing ordinary Accept (assumed) items for /bkit-ship", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    writeTestFile(root, TEST_REL, TEST_BODY);
+    const status = seedStatus(logs);
+    fs.appendFileSync(status, `${JSON.stringify(makeProofRow(TEST_BODY))}\n`);
+
+    const unprovenFile = makeUnprovenFile(
+      logs,
+      [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }],
+      "build-decision-1-1.md",
+    );
+    expect((await run(["decisions", "counts", `--decision=${unprovenFile}`], root)).code).toBe(0);
+    const mgr = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${unprovenFile}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=history equivalent",
+      ],
+      root,
+    );
+    expect(mgr.code, mgr.err).toBe(0);
+
+    const challengeFile = path.join(logs, "build-decision-1-2.md");
+    fs.writeFileSync(
+      challengeFile,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Group: 1",
+        "",
+        "**Q1 — Task 4 [src/a.ts:10]:** MEDIUM: cosmetic gap. Accept it?",
+        "A) Accept — accept the gap",
+        "B) Fix now — fix it",
+        "Recommended: A) Accept — step 5: cosmetic",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    expect((await run(["decisions", "counts", `--decision=${challengeFile}`], root)).code).toBe(0);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    expect(
+      (
+        await run(
+          [
+            "decisions",
+            "apply",
+            "--by=worker",
+            `--file=${challengeFile}`,
+            "--point=build.challenge",
+          ],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+
+    const pending = await run(["decisions", "pending", "--fid=7-x", "--month=202610"], root);
+    expect(pending.code, pending.err).toBe(0);
+    expect(pending.json.count).toBe(1);
+    expect(pending.json.items).toHaveLength(1);
+    expect(path.basename(String(pending.json.items[0].file))).toBe("build-decision-1-2.md");
+  });
+
+  it("decisions answers emits verified and proofRef when bound, flags verified manager UNPROVEN closure after marker removal, and keeps --by=owner available", async () => {
+    const { root, logs } = checkout();
+    const manageDir = bindManagedRun(root);
+    writeTestFile(root, TEST_REL, TEST_BODY);
+    const status = seedStatus(logs);
+    fs.appendFileSync(status, `${JSON.stringify(makeProofRow(TEST_BODY))}\n`);
+    const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+
+    const applied = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=history equivalent",
+      ],
+      root,
+    );
+    expect(applied.code, applied.err).toBe(0);
+
+    const bound = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(bound.code, bound.err).toBe(0);
+    expect(bound.json.items[0]).toMatchObject({
+      q: 1,
+      verified: true,
+      proofRef: "proof-1",
+    });
+    expect(bound.json.items[0].flag).toBeUndefined();
+
+    // Remove managed-run active marker: standalone resume flags the manager answer.
+    fs.rmSync(path.join(manageDir, "active"));
+    const unbound = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(unbound.code, unbound.err).toBe(0);
+    expect(unbound.json.items[0].answer).toBeNull();
+    expect(String(unbound.json.items[0].flag)).toContain(
+      "manager answer outside an active managed run for 7-x",
+    );
+
+    // Owner escape hatch remains unconditionally available.
+    const owner = await run(
+      ["decisions", "apply", "--by=owner", `--file=${file}`, "--answer=Q1=A"],
+      root,
+    );
+    expect(owner.code, owner.err).toBe(0);
+  });
+
+  it("apply --by=manager verifies live UNPROVEN proof hashes from the decision file's linked-worktree root rather than ctx.cwd", async () => {
+    const { main, wt, logs } = linkedWorktree();
+    bindManagedRun(main);
+    // Linked worktree holds the proven file; main checkout holds drifted content.
+    writeTestFile(wt, TEST_REL, TEST_BODY);
+    writeTestFile(
+      main,
+      TEST_REL,
+      TEST_BODY.replace("expect(1 + 1).toBe(2);", "expect(1 + 1).toBe(999);"),
+    );
+    const status = seedStatus(logs);
+    fs.appendFileSync(status, `${JSON.stringify(makeProofRow(TEST_BODY))}\n`);
+    const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], wt)).code).toBe(0);
+
+    // Invoke from `main` (different checkout than `wt` where `file` lives).
+    const r = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=verified in worktree",
+      ],
+      main,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(answerRows(status)[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      verified: true,
+      assumed: false,
+      proofRef: "proof-1",
+    });
+  });
+
+  it("verifyUnprovenProofOnDisk fails closed on unreadable EACCES test file across decisions apply --by=manager and decisions check", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    writeTestFile(root, TEST_REL, TEST_BODY);
+    const status = seedStatus(logs);
+    fs.appendFileSync(status, `${JSON.stringify(makeProofRow(TEST_BODY))}\n`);
+    const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+
+    const abs = path.join(root, TEST_REL);
+    fs.chmodSync(abs, 0o000);
+    try {
+      process.env.BKIT_RUNTIME = "LOCAL";
+      const applied = await run(
+        [
+          "decisions",
+          "apply",
+          "--by=manager",
+          `--file=${file}`,
+          "--answer=Q1=A",
+          "--step=3",
+          "--reason=attempting closure on unreadable test file",
+        ],
+        root,
+      );
+      expect(applied.code, applied.err).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(status)).toHaveLength(0);
+      expect(applied.err).toContain(
+        "[bkit-decisions] Q1 Accept refused (block-drift): owner only (workflow:build.test-exception) — next: re-run bkit tests replay",
+      );
+
+      const checked = await run(["decisions", "check", `--file=${file}`], root);
+      expect(checked.code, checked.err).toBe(0);
+      const show = (checked.json.show as string[]).join("\n");
+      expect(show).toContain(
+        "Q1: owner only (workflow:build.test-exception; cause: block-drift — next: re-run bkit tests replay).",
+      );
+    } finally {
+      fs.chmodSync(abs, 0o644);
+    }
+  });
+
+  it("apply --by=manager reports blob-drift when a candidateBlock null test file is edited on disk", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    writeTestFile(root, TEST_REL, TEST_BODY);
+    const status = seedStatus(logs);
+    fs.appendFileSync(
+      status,
+      `${JSON.stringify(makeProofRow(TEST_BODY, { candidateBlock: null }))}\n`,
+    );
+    const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+
+    // Edit the live test file on disk so both gitBlobSha and sha256 drift.
+    writeTestFile(root, TEST_REL, `${TEST_BODY}// edited on disk\n`);
+
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=attempting closure after edit",
+      ],
+      root,
+    );
+    expect(r.code, r.err).toBe(EXIT_OWNER_ONLY);
+    expect(answerRows(status)).toHaveLength(0);
+    expect(r.err).toContain(
+      "[bkit-decisions] Q1 Accept refused (blob-drift): owner only (workflow:build.test-exception) — next: re-run bkit tests replay",
+    );
+  });
+
+  it("apply --by=manager accepts an unmodified candidateBlock null test file containing non-UTF-8 bytes", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const rawBytes = Buffer.from([0x2f, 0x2f, 0x20, 0xff, 0xfe, 0x80, 0x0a]);
+    const abs = path.join(root, TEST_REL);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, rawBytes);
+    const status = seedStatus(logs);
+    fs.appendFileSync(
+      status,
+      `${JSON.stringify(
+        makeProofRow(TEST_BODY, {
+          candidateBlock: null,
+          candidateBlob: gitBlob(rawBytes),
+          candidateFileSha256: sha256(rawBytes),
+        }),
+      )}\n`,
+    );
+    const file = makeUnprovenFile(logs, [{ title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}` }]);
+    expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${file}`,
+        "--answer=Q1=A",
+        "--step=3",
+        "--reason=unmodified non-utf8 proof verified",
+      ],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(status);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      why: "managed-run",
+      point: "workflow:build.test-proof-equivalent",
+      verified: true,
+      assumed: false,
+      proofRef: "proof-1",
+    });
+  });
+
+  it("apply --by=manager refuses double-prefixed UNPROVEN Accept option without bypassing verifyUnprovenProofOnDisk containment or blob-drift checks", async () => {
+    // Case 1: drifted candidateBlob with candidateBlock: null.
+    {
+      const { root, logs } = checkout();
+      bindManagedRun(root);
+      writeTestFile(root, TEST_REL, TEST_BODY);
+      const status = seedStatus(logs);
+      fs.appendFileSync(
+        status,
+        `${JSON.stringify(
+          makeProofRow(TEST_BODY, {
+            candidateBlock: null,
+            candidateBlob: "0".repeat(40),
+          }),
+        )}\n`,
+      );
+      const file = makeUnprovenFile(logs, [
+        {
+          title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}`,
+          options: ["A) Accept", "Stop"],
+          rec: "A) A) Accept — step 3: reviewer verified history equivalence",
+        },
+      ]);
+      expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+      expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
+
+      process.env.BKIT_RUNTIME = "LOCAL";
+      const r = await run(
+        [
+          "decisions",
+          "apply",
+          "--by=manager",
+          `--file=${file}`,
+          "--answer=Q1=A",
+          "--step=3",
+          "--reason=double prefix blob drift",
+        ],
+        root,
+      );
+      expect(r.code, r.err).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(status)).toHaveLength(0);
+    }
+
+    // Case 2: escaping symlink test path outside repo root.
+    {
+      const { root, logs } = checkout();
+      bindManagedRun(root);
+      const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-")));
+      dirs.push(outside);
+      const target = path.join(outside, "escaped.test.ts");
+      fs.writeFileSync(target, TEST_BODY);
+      const linkPath = path.join(root, TEST_REL);
+      fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+      fs.symlinkSync(target, linkPath);
+      const status = seedStatus(logs);
+      fs.appendFileSync(status, `${JSON.stringify(makeProofRow(TEST_BODY))}\n`);
+      const file = makeUnprovenFile(logs, [
+        {
+          title: `Task 2 — ${TEST_REL} :: ${TEST_NAME}`,
+          options: ["A) Accept", "Stop"],
+          rec: "A) A) Accept — step 3: reviewer verified history equivalence",
+        },
+      ]);
+      expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
+      expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
+
+      process.env.BKIT_RUNTIME = "LOCAL";
+      const r = await run(
+        [
+          "decisions",
+          "apply",
+          "--by=manager",
+          `--file=${file}`,
+          "--answer=Q1=A",
+          "--step=3",
+          "--reason=double prefix symlink escape",
+        ],
+        root,
+      );
+      expect(r.code, r.err).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(status)).toHaveLength(0);
+    }
   });
 });

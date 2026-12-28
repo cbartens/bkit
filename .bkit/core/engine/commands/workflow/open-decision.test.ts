@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -6,15 +7,20 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  PROVENANCE_VERSION,
+  checkProblem,
   decisionHeader,
   decisionItems,
   gateRerun,
   hasOwnerPlanReview,
   isPauseSettled,
+  itemProblem,
   loopAutoStopped,
+  newPauseProblem,
   openDecision,
   optionAnswer,
   parseDecisionItems,
+  parseUnprovenTitle,
   pauseStatus,
   resolveGroupStartSha,
   settledPause,
@@ -23,8 +29,10 @@ import {
   statusOf,
   suppressedPlanReviewFiles,
   undecidedBesidesLoop,
+  unprovenProofCheck,
   whoMayAnswer,
 } from "./open-decision.js";
+import { blockHash } from "./test-identity.js";
 
 const tmpDirs: string[] = [];
 function countedTestPause(text: string) {
@@ -1570,5 +1578,426 @@ describe("whoMayAnswer", () => {
         });
       }
     }
+  });
+});
+
+describe("UNPROVEN canonical titles and history-equivalent test proofs", () => {
+  const SAMPLE_TEST = "src/sample.test.ts";
+  const SAMPLE_TEST_NAME = "handles edge case";
+  const SAMPLE_TEST_BODY = [
+    'import { expect, it } from "vitest";',
+    "",
+    `it("${SAMPLE_TEST_NAME}", () => {`,
+    "  expect(1 + 1).toBe(2);",
+    "});",
+    "",
+    'it("sibling test", () => {',
+    "  expect(true).toBe(true);",
+    "});",
+    "",
+  ].join("\n");
+
+  const sha256 = (text: string): string => createHash("sha256").update(text, "utf-8").digest("hex");
+  const gitBlob = (text: string): string => {
+    const buf = Buffer.from(text, "utf-8");
+    return createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+  };
+
+  function unprovenPauseText(
+    title: string,
+    opts: { rec?: string; options?: string[]; q?: number } = {},
+  ): string {
+    const q = opts.q ?? 1;
+    const options = opts.options ?? ["Accept", "Stop"];
+    const rec = opts.rec ?? "A) Accept — step 3: reviewer verified history equivalence";
+    return [
+      "Question: UNPROVEN",
+      "From: tests",
+      "Group: 1",
+      "",
+      whoItem(q, title, rec, options),
+    ].join("\n");
+  }
+
+  function proofRow(
+    content: string,
+    overrides: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      type: "test-proof",
+      workflow: "build",
+      at: "2026-12-28T00:00:00Z",
+      run: 1,
+      proofId: "proof-1",
+      evidenceHash: "e".repeat(64),
+      task: 2,
+      test: SAMPLE_TEST,
+      testName: SAMPLE_TEST_NAME,
+      candidateBlob: gitBlob(content),
+      candidateFileSha256: sha256(content),
+      candidateBlock: blockHash(content, SAMPLE_TEST_NAME),
+      outcome: "history-equivalent",
+      originalRed: { state: "red", blob: "a".repeat(40), block: "b".repeat(40) },
+      testDiff: "",
+      preFixSha: null,
+      replayFailure: null,
+      candidatePassed: true,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "HISTORY_EQUIVALENT",
+        assertion: "asserts sum",
+        rationale: "original red proved the same contract",
+      },
+      ...overrides,
+    };
+  }
+
+  function unprovenDir(opts: {
+    title?: string;
+    rec?: string;
+    options?: string[];
+    fileContent?: string | null;
+    rows?: object[];
+    provenance?: number;
+  }) {
+    const title = opts.title ?? `Task 2 — ${SAMPLE_TEST} :: ${SAMPLE_TEST_NAME}`;
+    const text = unprovenPauseText(title, { rec: opts.rec, options: opts.options });
+    const rows = opts.rows ?? [
+      startRow(true),
+      countsRow({
+        loop: undefined,
+        gate: undefined,
+        provenance: opts.provenance ?? PROVENANCE_VERSION,
+      }),
+    ];
+    const dir = rowDir(text, rows);
+    if (opts.fileContent !== null) {
+      const content = opts.fileContent ?? SAMPLE_TEST_BODY;
+      const abs = path.join(dir.tree, SAMPLE_TEST);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content);
+    }
+    const items = decisionItems(dir.read, dir.rel);
+    const q1 = items.find((i) => i.n === 1)!;
+    return { ...dir, text, item: q1 };
+  }
+
+  it("newPauseProblem and itemProblem (provenance 2) reject non-canonical UNPROVEN titles and accept Task N — test :: testName", () => {
+    const canonical = unprovenPauseText(`Task 2 — ${SAMPLE_TEST} :: ${SAMPLE_TEST_NAME}`);
+    const missingTestName = unprovenPauseText("Task 2 — src/sample.test.ts");
+    const escapingPath = unprovenPauseText("Task 2 — ../outside.test.ts :: escapes");
+
+    expect(parseUnprovenTitle(`Task 2 — ${SAMPLE_TEST} :: ${SAMPLE_TEST_NAME}`)).toEqual({
+      task: 2,
+      test: SAMPLE_TEST,
+      testName: SAMPLE_TEST_NAME,
+    });
+    expect(parseUnprovenTitle("Task 2 — src/sample.test.ts")).toBeNull();
+    expect(parseUnprovenTitle("Task 2 — ../outside.test.ts :: escapes")).toBeNull();
+
+    expect(newPauseProblem(canonical)).toBeNull();
+    expect(newPauseProblem(missingTestName)).not.toBeNull();
+    expect(newPauseProblem(escapingPath)).not.toBeNull();
+
+    expect(itemProblem(canonical, null, 2)).toBeNull();
+    expect(itemProblem(missingTestName, null, 2)).not.toBeNull();
+    expect(itemProblem(escapingPath, null, 2)).not.toBeNull();
+  });
+
+  it("checkProblem and foldDecision preserve historical provenance 1 non-canonical UNPROVEN pauses with folded answers", () => {
+    expect(PROVENANCE_VERSION).toBe(2);
+    const legacyText = unprovenPauseText("Task 2 — legacy unproven summary");
+    const v1 = rowDir(legacyText, [
+      startRow(true),
+      countsRow({ loop: undefined, gate: undefined, provenance: 1 }),
+      answerRow(1, "Accept — owner waived", { by: "owner" }),
+    ]);
+    expect(checkProblem(v1.read, v1.rel)).toBeNull();
+    expect(decisionItems(v1.read, v1.rel).find((i) => i.n === 1)?.decision).toBe(
+      "Accept — owner waived",
+    );
+
+    const v2 = rowDir(legacyText, [
+      startRow(true),
+      countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      answerRow(1, "Accept — owner waived", { by: "owner" }),
+    ]);
+    expect(checkProblem(v2.read, v2.rel)).not.toBeNull();
+  });
+
+  it("whoMayAnswer returns workflow:build.test-proof-equivalent for UNPROVEN Accept with live block-matched history-equivalent proof", () => {
+    const d = unprovenDir({
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(unprovenProofCheck(d.read, d.rel, d.item)).toMatchObject({
+      eligible: true,
+      proofId: "proof-1",
+    });
+    expect(whoMayAnswer(d.read, d.rel, d.item, "Accept")).toEqual({
+      by: "manager",
+      point: "workflow:build.test-proof-equivalent",
+    });
+  });
+
+  it("whoMayAnswer falls back to candidateFileSha256 when candidateBlock is null and preserves proof across sibling edits", () => {
+    const nullBlock = unprovenDir({
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY, { candidateBlock: null }),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(unprovenProofCheck(nullBlock.read, nullBlock.rel, nullBlock.item)).toMatchObject({
+      eligible: true,
+      proofId: "proof-1",
+    });
+    expect(whoMayAnswer(nullBlock.read, nullBlock.rel, nullBlock.item, "Accept")).toEqual({
+      by: "manager",
+      point: "workflow:build.test-proof-equivalent",
+    });
+
+    const siblingEdited = SAMPLE_TEST_BODY.replace(
+      "expect(true).toBe(true);",
+      "expect(true).toBe(true); // sibling edit",
+    );
+    const preserved = unprovenDir({
+      fileContent: siblingEdited,
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(unprovenProofCheck(preserved.read, preserved.rel, preserved.item)).toMatchObject({
+      eligible: true,
+      proofId: "proof-1",
+    });
+    expect(whoMayAnswer(preserved.read, preserved.rel, preserved.item, "Accept")).toEqual({
+      by: "manager",
+      point: "workflow:build.test-proof-equivalent",
+    });
+  });
+
+  it("whoMayAnswer fails closed to workflow:build.test-exception on block-drift, file-hash-drift, missing-proof, red-replayed-only, unreadable files, or Recommended: none", () => {
+    const owner = { by: "owner", point: "workflow:build.test-exception" };
+
+    const driftedBlock = unprovenDir({
+      fileContent: SAMPLE_TEST_BODY.replace("expect(1 + 1).toBe(2);", "expect(1 + 1).toBe(3);"),
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(
+      unprovenProofCheck(driftedBlock.read, driftedBlock.rel, driftedBlock.item),
+    ).toMatchObject({
+      eligible: false,
+      cause: "block-drift",
+      nextAction: "re-run bkit tests replay",
+    });
+    expect(whoMayAnswer(driftedBlock.read, driftedBlock.rel, driftedBlock.item, "Accept")).toEqual(
+      owner,
+    );
+
+    const driftedFile = unprovenDir({
+      fileContent: `${SAMPLE_TEST_BODY}// trailing edit\n`,
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY, { candidateBlock: null }),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(unprovenProofCheck(driftedFile.read, driftedFile.rel, driftedFile.item)).toMatchObject({
+      eligible: false,
+      cause: "file-hash-drift",
+      nextAction: "re-run bkit tests replay",
+    });
+    expect(whoMayAnswer(driftedFile.read, driftedFile.rel, driftedFile.item, "Accept")).toEqual(
+      owner,
+    );
+
+    const missingProof = unprovenDir({
+      rows: [startRow(true), countsRow({ loop: undefined, gate: undefined, provenance: 2 })],
+    });
+    expect(
+      unprovenProofCheck(missingProof.read, missingProof.rel, missingProof.item),
+    ).toMatchObject({
+      eligible: false,
+      cause: "missing-proof",
+      nextAction: "escalate to --by=owner",
+    });
+    expect(whoMayAnswer(missingProof.read, missingProof.rel, missingProof.item, "Accept")).toEqual(
+      owner,
+    );
+
+    const redReplayedOnly = unprovenDir({
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY, {
+          outcome: "red-replayed",
+          reviewer: {
+            artifact: "logs/build-test-proof-1.md",
+            verdict: "REPLAY_PROVEN",
+            assertion: "asserts sum",
+            rationale: "replayed red",
+          },
+        }),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(
+      unprovenProofCheck(redReplayedOnly.read, redReplayedOnly.rel, redReplayedOnly.item),
+    ).toMatchObject({
+      eligible: false,
+      cause: "verdict-not-equivalent",
+      nextAction: "escalate to --by=owner",
+    });
+    expect(
+      whoMayAnswer(redReplayedOnly.read, redReplayedOnly.rel, redReplayedOnly.item, "Accept"),
+    ).toEqual(owner);
+
+    const missingBlockFile = unprovenDir({
+      fileContent: null,
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(
+      unprovenProofCheck(missingBlockFile.read, missingBlockFile.rel, missingBlockFile.item),
+    ).toMatchObject({
+      eligible: false,
+      cause: "block-drift",
+      nextAction: "re-run bkit tests replay",
+    });
+    expect(
+      whoMayAnswer(missingBlockFile.read, missingBlockFile.rel, missingBlockFile.item, "Accept"),
+    ).toEqual(owner);
+
+    const missingNullBlockFile = unprovenDir({
+      fileContent: null,
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY, { candidateBlock: null }),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(
+      unprovenProofCheck(
+        missingNullBlockFile.read,
+        missingNullBlockFile.rel,
+        missingNullBlockFile.item,
+      ),
+    ).toMatchObject({
+      eligible: false,
+      cause: "file-hash-drift",
+      nextAction: "re-run bkit tests replay",
+    });
+    expect(
+      whoMayAnswer(
+        missingNullBlockFile.read,
+        missingNullBlockFile.rel,
+        missingNullBlockFile.item,
+        "Accept",
+      ),
+    ).toEqual(owner);
+
+    const recNone = unprovenDir({
+      rec: "none — only the owner may waive",
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(whoMayAnswer(recNone.read, recNone.rel, recNone.item, "Accept")).toEqual(owner);
+  });
+
+  it("whoMayAnswer grants workflow:build.test-proof-equivalent for Accept while keeping Stop and non-Accept options owner-only", () => {
+    const d = unprovenDir({
+      options: ["Accept", "Stop", "Fix now"],
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(whoMayAnswer(d.read, d.rel, d.item, "Accept")).toEqual({
+      by: "manager",
+      point: "workflow:build.test-proof-equivalent",
+    });
+    expect(whoMayAnswer(d.read, d.rel, d.item, "Stop")).toEqual({
+      by: "owner",
+      point: "workflow:build.test-exception",
+    });
+    expect(whoMayAnswer(d.read, d.rel, d.item, "Fix now")).toEqual({
+      by: "owner",
+      point: "workflow:build.test-exception",
+    });
+  });
+
+  it("unprovenProofCheck ignores test-proof rows from earlier build runs and rejects path traversal", () => {
+    const priorRun = unprovenDir({
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-28T01:00:00Z",
+          decisionLayout: "rows",
+        },
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(unprovenProofCheck(priorRun.read, priorRun.rel, priorRun.item)).toMatchObject({
+      eligible: false,
+      cause: "missing-proof",
+      nextAction: "escalate to --by=owner",
+    });
+    expect(whoMayAnswer(priorRun.read, priorRun.rel, priorRun.item, "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.test-exception",
+    });
+
+    const traversal = unprovenDir({
+      title: "Task 2 — ../outside.test.ts :: escapes",
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY, { test: "../outside.test.ts", testName: "escapes" }),
+        countsRow({ loop: undefined, gate: undefined, provenance: 1 }),
+      ],
+    });
+    expect(unprovenProofCheck(traversal.read, traversal.rel, traversal.item)).toMatchObject({
+      eligible: false,
+      cause: "title-unparseable",
+      nextAction: "escalate to --by=owner",
+    });
+    expect(whoMayAnswer(traversal.read, traversal.rel, traversal.item, "Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.test-exception",
+    });
+  });
+
+  it("whoMayAnswer keeps double-prefixed UNPROVEN Accept option owner-only", () => {
+    const d = unprovenDir({
+      options: ["A) Accept", "Stop"],
+      rec: "A) A) Accept — step 3: reviewer verified history equivalence",
+      rows: [
+        startRow(true),
+        proofRow(SAMPLE_TEST_BODY),
+        countsRow({ loop: undefined, gate: undefined, provenance: 2 }),
+      ],
+    });
+    expect(whoMayAnswer(d.read, d.rel, d.item, "A) Accept")).toEqual({
+      by: "owner",
+      point: "workflow:build.test-exception",
+    });
   });
 });

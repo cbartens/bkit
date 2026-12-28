@@ -43,6 +43,10 @@ export const OWNER_ONLY_QUESTIONS = {
     UNPROVEN: "workflow:build.test-exception",
     CHANGED_TESTS: "workflow:build.test-exception",
 };
+/** Conditional Group 2 build pause authority points unlocked only when live engine proof checks pass. */
+export const MANAGER_CONDITIONAL_POINTS = {
+    UNPROVEN: "workflow:build.test-proof-equivalent",
+};
 /** Points where an orchestrator settles open questions by `Decision order` before close. */
 export const SETTLE_POINTS = ["design.questions", "plan.questions"];
 /** Workflows that carry a `bkit.workflows.<workflow>.escalate` manager-unstick cap. */

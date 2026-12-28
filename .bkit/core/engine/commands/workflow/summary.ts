@@ -469,6 +469,7 @@ function stateAtShip(
   if (item.decision === null)
     return `state unknown (no answer settles Q${String(row.q)} in ${file})`;
   if (isOwnerAccepted(item)) return "Confirmed by you at ship.";
+  if (!item.assumed && item.verified) return "Verified by manager (test proof).";
   if (!item.assumed && item.by === "owner")
     return item.deferred
       ? "Not confirmed at ship, written as a needs-decision deferral."
@@ -500,6 +501,7 @@ function stateAtBuild(
   if (row.point === "build.plan" && row.q === 1 && planReview.ownerConfirmed)
     return "Confirmed by you in a later plan review.";
   if (item.rejected) return "Rejected by you.";
+  if (!item.assumed && item.verified) return "Verified by manager (test proof).";
   if (!item.assumed && item.by === "owner" && item.decision !== null)
     return `Answered by you (${item.decision}); not confirmed.`;
   return "Not confirmed: ship reports it and defers it.";
@@ -870,7 +872,7 @@ export function buildSummary(input: SummaryInput): Summary {
           return decisionItems(read, rel)
             .filter(
               (i) =>
-                (i.assumed || (hadAssumed.has(i.n) && !isOwnerAccepted(i))) &&
+                (i.assumed || (hadAssumed.has(i.n) && !isOwnerAccepted(i) && !i.verified)) &&
                 !(i.n === 1 && suppressedPlan.has(rel)),
             )
             .map((i) => ({ rel, item: i }));

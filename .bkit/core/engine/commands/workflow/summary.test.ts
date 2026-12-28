@@ -36,6 +36,9 @@ describe("refOf", () => {
   });
 });
 
+const decisionsSection = (md: string) =>
+  md.split("## Decisions Taken Without You\n")[1]?.split("\n## ")[0] ?? "";
+
 describe("buildSummary", () => {
   /** A plan whose one task is ticked. */
   const donePlan = [
@@ -3543,9 +3546,6 @@ describe("buildSummary", () => {
       artifacts: [PLAN_DEC],
     };
 
-    const decisionsSection = (md: string) =>
-      md.split("## Decisions Taken Without You\n")[1]?.split("\n## ")[0] ?? "";
-
     it("holds build verdict at CONCERNS and leads with Built from a plan you haven't reviewed when no owner answer exists", () => {
       const s = buildSummary(
         input({
@@ -4756,5 +4756,169 @@ describe("buildSummary", () => {
       }),
     ).markdown;
     expect(cleanMd).not.toContain("## Test Proofs");
+  });
+
+  it("buildSummary treats a verified manager UNPROVEN closure superseding a prior headless Accept (assumed) row as confirmed", () => {
+    const logDir = "docs/plans/202612/logs/1370-managed-run-history";
+    const decRel = `${logDir}/build-decision-1-1.md`;
+    const decText = [
+      "Question: UNPROVEN",
+      "From: tests",
+      "Group: 1",
+      "",
+      "**Q1 — Task 2 — src/sample.test.ts :: handles edge case:** Unproven test after replay. Accept it?",
+      "A) Accept — accept the verified test proof",
+      "B) Stop — stop and hand over",
+      "Recommended: A) Accept — step 3: reviewer verified history equivalence",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const headlessChoice = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:02:00Z",
+      file: decRel,
+      q: 1,
+      answer:
+        "Accept (assumed) — reviewer verified history equivalence (no owner, GITHUB_ACTION, 2026-12-28)",
+      by: "worker",
+      assumed: true,
+      runtime: "GITHUB_ACTION",
+      point: "build.verify",
+      why: "headless",
+      question: "Task 2 — src/sample.test.ts :: handles edge case",
+      chose: "A) Accept",
+      reason: "reviewer verified history equivalence",
+    };
+    const verifiedManager = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:05:00Z",
+      file: decRel,
+      q: 1,
+      answer: "Accept (verified) — history equivalent proof verified (manager, LOCAL, 2026-12-28)",
+      by: "manager",
+      why: "managed-run",
+      point: "workflow:build.test-proof-equivalent",
+      verified: true,
+      assumed: false,
+      proofRef: "proof-1",
+    };
+    const statusRows = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-28T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-12-28T00:01:00Z",
+        file: decRel,
+        provenance: 2,
+      },
+      headlessChoice,
+      verifiedManager,
+    ];
+    const read = reader({
+      [decRel]: decText,
+      [`${logDir}/status.jsonl`]: statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    });
+
+    const shipRes = buildSummary(
+      input({
+        workflow: "ship",
+        featureRows: [headlessChoice],
+        decisionFiles: [decRel],
+        read,
+      }),
+    );
+    expect(shipRes.verdict).toBe("PASS");
+    expect(shipRes.reasons).toEqual([]);
+    const section = decisionsSection(shipRes.markdown);
+    expect(section).toContain("Verified by manager (test proof).");
+    expect(section).not.toContain("state unknown");
+  });
+
+  it("buildSummary build workflow reports Verified by manager when a verified UNPROVEN closure supersedes a prior headless Accept (assumed) row", () => {
+    const logDir = "docs/plans/202612/logs/1370-managed-run-history";
+    const decRel = `${logDir}/build-decision-1-1.md`;
+    const decText = [
+      "Question: UNPROVEN",
+      "From: tests",
+      "Group: 1",
+      "",
+      "**Q1 — Task 2 — src/sample.test.ts :: handles edge case:** Unproven test after replay. Accept it?",
+      "A) Accept — accept the verified test proof",
+      "B) Stop — stop and hand over",
+      "Recommended: A) Accept — step 3: reviewer verified history equivalence",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const headlessChoice = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:02:00Z",
+      file: decRel,
+      q: 1,
+      answer:
+        "Accept (assumed) — reviewer verified history equivalence (no owner, GITHUB_ACTION, 2026-12-28)",
+      by: "worker",
+      assumed: true,
+      runtime: "GITHUB_ACTION",
+      point: "build.verify",
+      why: "headless",
+      question: "Task 2 — src/sample.test.ts :: handles edge case",
+      chose: "A) Accept",
+      reason: "reviewer verified history equivalence",
+    };
+    const verifiedManager = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-28T00:05:00Z",
+      file: decRel,
+      q: 1,
+      answer: "Accept (verified) — history equivalent proof verified (manager, LOCAL, 2026-12-28)",
+      by: "manager",
+      why: "managed-run",
+      point: "workflow:build.test-proof-equivalent",
+      verified: true,
+      assumed: false,
+      proofRef: "proof-1",
+    };
+    const statusRows = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-28T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-12-28T00:01:00Z",
+        file: decRel,
+        provenance: 2,
+      },
+      headlessChoice,
+      verifiedManager,
+    ];
+    const read = reader({
+      [decRel]: decText,
+      [`${logDir}/status.jsonl`]: statusRows.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    });
+
+    const buildRes = buildSummary(
+      input({
+        workflow: "build",
+        rows: statusRows,
+        decisionFiles: [decRel],
+        read,
+      }),
+    );
+    const section = decisionsSection(buildRes.markdown);
+    expect(section).toContain("Verified by manager (test proof).");
+    expect(section).not.toContain("Not confirmed: ship reports it and defers it.");
   });
 });

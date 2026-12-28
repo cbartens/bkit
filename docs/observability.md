@@ -114,6 +114,12 @@ A `bkit` command that fails before any write prints a structured error with `eff
 
 One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, `[bkit-review]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
 
+### `[bkit-decisions]` prefix
+
+Decision pause engine (`commands/workflow/decisions.ts`). Canonical stderr grep patterns:
+
+- `[bkit-decisions] Q{n} Accept refused ({cause}): owner only (workflow:build.test-exception) — next: {re-run bkit tests replay | escalate to --by=owner}` — emitted on exit `7` (`EXIT_OWNER_ONLY`) when `bkit decisions apply --by=manager` refuses an `UNPROVEN` `Accept`; closed cause enum: `missing-proof`, `verdict-not-equivalent`, `blob-drift`, `block-drift`, `file-hash-drift`, `title-unparseable`. Logs only question number, cause enum, authority point and fixed next-action hint (no file contents or secrets).
+
 ### `[bkit-review]` prefix
 
 Shared findings engine (`commands/workflow/review.ts`, `commands/workflow/review-findings.ts`). Canonical stderr grep patterns:

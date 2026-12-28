@@ -954,6 +954,10 @@ export type DecisionAnswerRow = {
   /** The `Decision order` step that picked the answer, and the goal when one decided. */
   step?: number;
   goal?: string;
+  /** True only on engine-verified `by: "manager"` closures (e.g. `workflow:build.test-proof-equivalent`). */
+  verified?: boolean;
+  /** `proofId` of the matching live-verified `test-proof` row in `status.jsonl`. */
+  proofRef?: string;
 } & Record<string, unknown>;
 
 /** One choice made without asking the owner. A `decisions record` row has no decision file, `q` or `answer`; a `decisions apply --by=worker` row adds these fields to its `file`, `q` and `answer` and has no `artifact`. */

@@ -461,6 +461,7 @@ These are hand-written rows in a run's `status.jsonl` recording work the owner o
 
 - `decision-answer.by` holds `owner`, `manager`, `worker`, and `ship` from `decisions pending --defer`; it says who decided.
 - `decision-answer.why` holds a fixed set (`ask:false|headless|settled|rerun|managed-run`) and says how. A re-run row says `by: manager` in a bound managed run, else `by: owner`.
+- `decision-answer.verified` (optional `true`) and `decision-answer.proofRef` (optional `proofId` string) appear only on engine-verified `by: manager` closures for `workflow:build.test-proof-equivalent` (`assumed: false`), skipped by `bkit decisions pending`.
 - Plan-review pauses use `From: plan` decision files and `decision-answer` rows with `point: "build.plan"`; only a folded row with `by: "owner"` and `assumed: false` counts as reviewed.
 - `ship-gate-override.assertedBy` names a source, not a person.
 

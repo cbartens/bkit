@@ -29,6 +29,7 @@
 // writes the real acceptance) or rejects it, and `pending --defer` writes one `needs-decision`
 // deferral per item nobody confirmed.
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -95,8 +96,12 @@ import {
   tickCarriedVerifyTasks,
   tickDecisionTasks,
   undecidedBesidesLoop,
+  unprovenProofMetadata,
   whoMayAnswer,
   type DecisionItem,
+  type TestProofNextAction,
+  type TestProofRefusalCause,
+  type UnprovenProofResult,
 } from "./open-decision.js";
 import { resolveBkitBinary } from "./repo.js";
 import { classifyAt, headlessRun } from "./runtime.js";
@@ -108,7 +113,10 @@ import {
   WORKFLOW_STEPS,
   recoveryTarget,
 } from "./step-table.js";
+import { blockHash, resolveContainedPath } from "./test-identity.js";
 import {
+  MANAGER_CONDITIONAL_POINTS,
+  OWNER_ONLY_QUESTIONS,
   readBkitConfig,
   SETTLE_POINTS,
   type AskPoint,
@@ -300,6 +308,75 @@ function debugLoopQuestion(ctx: RunContext, loop: FixLoop): number {
 /** Hosts a run's `host` file may name; `codex` takes the `npx` owner command form, the other four the quoted bkit path. */
 const OWNER_FORM_HOSTS = ["claude", "codex", "cursor", "opencode", "antigravity"];
 
+const gitBlobSha = (buf: Buffer): string =>
+  createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+
+const sha256Hex = (buf: Buffer): string => createHash("sha256").update(buf).digest("hex");
+
+/**
+ * Containment-first on-disk live hash check for an `UNPROVEN` item's active-run `history-equivalent`
+ * proof: resolves the test path inside `top` via `resolveContainedPath` before reading any file
+ * bytes, checks `blockHash` when `candidateBlock` is non-null, and checks `gitBlobSha` before
+ * `sha256Hex` when `candidateBlock` is null.
+ */
+function verifyUnprovenProofOnDisk(
+  top: string,
+  file: string,
+  item: DecisionItem,
+): UnprovenProofResult {
+  const statusFile = path.join(path.dirname(file), "status.jsonl");
+  const metaRead = (rel: string): string | null =>
+    rel === file || rel === statusFile ? readIf(rel) : null;
+  const base = unprovenProofMetadata(metaRead, file, item);
+  if (!base.eligible) return base;
+  const abs = resolveContainedPath(top, base.test);
+  if (abs === null) {
+    return {
+      eligible: false,
+      cause: base.candidateBlock !== null ? "block-drift" : "file-hash-drift",
+      nextAction: "re-run bkit tests replay",
+    };
+  }
+  let buf: Buffer;
+  try {
+    buf = fs.readFileSync(abs);
+  } catch {
+    return {
+      eligible: false,
+      cause: base.candidateBlock !== null ? "block-drift" : "file-hash-drift",
+      nextAction: "re-run bkit tests replay",
+    };
+  }
+  if (base.candidateBlock !== null) {
+    if (blockHash(buf.toString("utf-8"), base.testName) !== base.candidateBlock) {
+      return { eligible: false, cause: "block-drift", nextAction: "re-run bkit tests replay" };
+    }
+  } else {
+    if (gitBlobSha(buf) !== base.candidateBlob) {
+      return { eligible: false, cause: "blob-drift", nextAction: "re-run bkit tests replay" };
+    }
+    if (sha256Hex(buf) !== base.candidateFileSha256) {
+      return { eligible: false, cause: "file-hash-drift", nextAction: "re-run bkit tests replay" };
+    }
+  }
+  return base;
+}
+
+/**
+ * Reader for `whoMayAnswer` that reads the pause file and its sibling `status.jsonl` directly,
+ * and confines every other path to `top` via `resolveContainedPath`, failing closed on errors.
+ */
+function containedReadAt(top: string, file: string): (rel: string) => string | null {
+  const statusFile = path.join(path.dirname(file), "status.jsonl");
+  return (rel: string): string | null => {
+    if (rel === file || rel === statusFile) return readIf(rel);
+    const abs = resolveContainedPath(top, rel);
+    if (abs === null) return null;
+    const read = readTextFile(abs);
+    return read.ok ? read.text : null;
+  };
+}
+
 /**
  * The `Who may answer:` lines of a pause in a managed run that lists the file's FID: per unanswered
  * question the options each side may answer, then the manager command and the owner command in the
@@ -313,28 +390,50 @@ function whoMayAnswerParts(file: string): { questions: string[]; commands: strin
   const items = pauseOf(file).items.filter((i) => i.decision === null);
   if (items.length === 0) return none;
   const top = git(dir, ["rev-parse", "--show-toplevel"]) ?? dir;
-  const readAt = (rel: string) => readIf(path.resolve(top, rel));
+  const readAt = containedReadAt(top, file);
+  const questionHeader = (decisionFileHeader(readIf, file).Question ?? "").trim();
   const lines = ["Who may answer:"];
   for (const it of items) {
     const manager: string[] = [];
     const owner: string[] = [];
     let ownerPoint = "";
+    const unprovenProof =
+      questionHeader === "UNPROVEN" ? verifyUnprovenProofOnDisk(top, file, it) : null;
     it.options.forEach((option, i) => {
-      const who = whoMayAnswer(readAt, file, it, option);
       const label = `${letterAt(i)}) ${option}`;
+      if (unprovenProof !== null) {
+        if (it.recommended !== null && option === "Accept" && unprovenProof.eligible) {
+          manager.push(
+            `${label} (verified proof ${unprovenProof.proofId}: ${unprovenProof.reviewerSummary})`,
+          );
+        } else {
+          owner.push(label);
+          ownerPoint = OWNER_ONLY_QUESTIONS.UNPROVEN;
+        }
+        return;
+      }
+      const who = whoMayAnswer(readAt, file, it, option);
       if (who.by === "manager") manager.push(label);
       else {
         owner.push(label);
         ownerPoint = who.point;
       }
     });
-    if (manager.length === 0) lines.push(`Q${it.n}: owner only (${ownerPoint}).`);
-    else
+    if (manager.length === 0) {
+      if (unprovenProof !== null && !unprovenProof.eligible) {
+        lines.push(
+          `Q${it.n}: owner only (${ownerPoint}; cause: ${unprovenProof.cause} — next: ${unprovenProof.nextAction}).`,
+        );
+      } else {
+        lines.push(`Q${it.n}: owner only (${ownerPoint}).`);
+      }
+    } else {
       lines.push(
         `Q${it.n}: manager may answer ${manager.join(", ")}.${
           owner.length === 0 ? "" : ` Only the owner may answer ${owner.join(", ")}.`
         }`,
       );
+    }
   }
   const questions = lines;
   const bkit = resolveBkitBinary(mainCheckoutRoot(dir) ?? top);
@@ -1576,6 +1675,34 @@ export const decisionsCommand: CommandSpec = {
             ctx.log(`${path.basename(file)}: ${refused}`);
             return EXIT_BAD_DECISION;
           }
+          const questionHeader = (decisionFileHeader(readIf, file).Question ?? "").trim();
+          const ownerPoint = (OWNER_ONLY_QUESTIONS as Record<string, string>)[questionHeader];
+          if (!headlessRun(ctx.cwd) && ownerPoint !== undefined && !ownerPoint.startsWith("ask:")) {
+            const undecided = pause.items.filter((i) => i.decision === null).map((i) => i.n);
+            if (undecided.length === 0) {
+              ctx.emit({
+                status: statusNow(),
+                applied: [],
+                hardBlockers: [],
+                loop: null,
+                fixNow: pause.items
+                  .filter((i) => i.decision?.startsWith("Fix now"))
+                  .map((i) => i.n),
+                recorded: 0,
+              });
+              return EXIT.OK;
+            }
+            ctx.emit({
+              status: statusNow(),
+              applied: [],
+              hardBlockers: undecided,
+              loop: null,
+              fixNow: [],
+              recorded: 0,
+            });
+            ctx.log(`hard blockers need the owner: Q${undecided.join(", Q")}`);
+            return EXIT_HARD_BLOCKERS;
+          }
           const runtime = classifyAt(ctx.cwd);
           const why = headlessRun(ctx.cwd) ? "headless" : "ask:false";
           // A live session resuming a stopped loop asks the stopped question instead of stopping again.
@@ -1738,7 +1865,7 @@ export const decisionsCommand: CommandSpec = {
           if (managerFlags !== null) {
             const { reason, ...why } = managerFlags;
             const top = git(path.dirname(file), ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
-            const readAt = (rel: string) => readIf(path.resolve(top, rel));
+            const readAt = containedReadAt(top, file);
             if (decisionRouted(readIf, file))
               throw new CommandError(
                 EXIT.USAGE,
@@ -1752,19 +1879,62 @@ export const decisionsCommand: CommandSpec = {
                 EXIT.USAGE,
                 `${acted.map((q) => `Q${q}`).join(", ")}: the build already acted on the recorded answer (a fix task is recorded); no manager answer is written`,
               );
-            const denied = [...picked].flatMap(([q, option]) => {
-              const who = whoMayAnswer(
-                readAt,
-                file,
-                pause.items.find((i) => i.n === q)!,
-                option,
-              );
-              return who.by === "owner" ? [{ q, option, point: who.point }] : [];
-            });
+            const questionHeader = (decisionFileHeader(readIf, file).Question ?? "").trim();
+            const verifiedProofs = new Map<
+              number,
+              Extract<UnprovenProofResult, { eligible: true }>
+            >();
+            const denied: Array<{
+              q: number;
+              option: string;
+              point: string;
+              cause?: TestProofRefusalCause;
+              nextAction?: TestProofNextAction;
+            }> = [];
+            for (const [q, option] of picked) {
+              const it = pause.items.find((i) => i.n === q)!;
+              if (questionHeader === "UNPROVEN") {
+                if (option !== "Accept") {
+                  denied.push({ q, option, point: OWNER_ONLY_QUESTIONS.UNPROVEN });
+                  continue;
+                }
+                const proof = verifyUnprovenProofOnDisk(top, file, it);
+                if (it.recommended !== null && proof.eligible) {
+                  verifiedProofs.set(q, proof);
+                } else if (!proof.eligible) {
+                  denied.push({
+                    q,
+                    option,
+                    point: OWNER_ONLY_QUESTIONS.UNPROVEN,
+                    cause: proof.cause,
+                    nextAction: proof.nextAction,
+                  });
+                } else {
+                  denied.push({ q, option, point: OWNER_ONLY_QUESTIONS.UNPROVEN });
+                }
+                continue;
+              }
+              const who = whoMayAnswer(readAt, file, it, option);
+              if (who.by === "owner") denied.push({ q, option, point: who.point });
+            }
             if (denied.length > 0) {
-              const lines = denied.map((d) => `Q${d.q} ${d.option}: owner only (${d.point})`);
               ctx.emit({ status: statusNow(), refused: denied });
-              ctx.log(`only the owner may answer: ${lines.join("; ")}`);
+              const otherDenied: typeof denied = [];
+              for (const d of denied) {
+                if (d.cause !== undefined && d.nextAction !== undefined) {
+                  ctx.log(
+                    `Q${d.q} ${d.option} refused (${d.cause}): owner only (${d.point}) — next: ${d.nextAction}`,
+                  );
+                } else {
+                  otherDenied.push(d);
+                }
+              }
+              if (otherDenied.length > 0) {
+                const lines = otherDenied.map(
+                  (d) => `Q${d.q} ${d.option}: owner only (${d.point})`,
+                );
+                ctx.log(`only the owner may answer: ${lines.join("; ")}`);
+              }
               return EXIT_OWNER_ONLY;
             }
             const ownerHeld = [...picked.keys()].filter((q) => {
@@ -1781,6 +1951,30 @@ export const decisionsCommand: CommandSpec = {
             const runtime = classifyAt(ctx.cwd);
             for (const [q, option] of picked) {
               const it = pause.items.find((i) => i.n === q)!;
+              const verifiedProof = verifiedProofs.get(q);
+              if (verifiedProof !== undefined) {
+                answerRow(
+                  file,
+                  ctx.cwd,
+                  q,
+                  `Accept (verified) \u2014 ${reason} (manager, ${runtime}, ${today()})`,
+                  "manager",
+                  {
+                    why: "managed-run",
+                    point: MANAGER_CONDITIONAL_POINTS.UNPROVEN,
+                    question: it.title,
+                    chose: `${letterAt(it.options.indexOf(option))}) ${option}`,
+                    reason,
+                    ...why,
+                    runtime,
+                    verified: true,
+                    assumed: false,
+                    proofRef: verifiedProof.proofId,
+                    ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
+                  },
+                );
+                continue;
+              }
               const accepted = option === "Accept";
               answerRow(
                 file,
@@ -1941,6 +2135,8 @@ export const decisionsCommand: CommandSpec = {
               rejected: i.rejected,
               deferred: i.deferred,
               fixTask: i.fixTask,
+              ...(i.verified ? { verified: true } : {}),
+              ...(i.proofRef !== null ? { proofRef: i.proofRef } : {}),
               ...(stray ? { flag: `manager answer outside an active managed run for ${fid}` } : {}),
             };
           }),

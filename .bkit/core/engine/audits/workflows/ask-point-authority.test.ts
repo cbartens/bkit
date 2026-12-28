@@ -12,7 +12,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ASK_POINTS, MANAGER_ANSWER_POINTS, OWNER_ONLY_QUESTIONS } from "../../shared/settings";
+import {
+  ASK_POINTS,
+  MANAGER_ANSWER_POINTS,
+  MANAGER_CONDITIONAL_POINTS,
+  OWNER_ONLY_QUESTIONS,
+} from "../../shared/settings";
 import { parseRuleEntries, ruleBullets } from "../../tools/instructions-sources";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
@@ -1039,8 +1044,8 @@ function collectGroup4WorkflowSurfaces(
     const lines = content.split("\n");
     const seen = new Set<string>();
 
-    const pushLine = (point: string, idx: number): void => {
-      const text = lines[idx]!;
+    const pushLine = (point: string, idx: number, textOverride?: string): void => {
+      const text = textOverride ?? lines[idx]!;
       if (text.trim() === "") return;
       const key = `${point}:${idx}`;
       if (seen.has(key)) return;
@@ -1069,13 +1074,49 @@ function collectGroup4WorkflowSurfaces(
     }
 
     if (basename === "bkit-build.md") {
+      const ownerOverrideOrWaiverRe =
+        /\bwaivers?\b|--by=(?:owner|manager)|hard[\s-]blocker|accepted by owner|owner(?:'s)?\s+approval|\*\*Accept\*\*\s+by\s+the\s+owner/i;
+      const permittedAcceptVerifiedClauseRe =
+        /\(written by a manager with a live[\s-]verified test proof\)/i;
+      const permittedAttendedUnprovenClauseRe =
+        /\(manager may close live[\s-]verified proofs via `decisions apply`\)/i;
+      const hasSingleNegatedTestException = (line: string): boolean => {
+        const matches = [...line.matchAll(/TEST EXCEPTION/gi)];
+        if (matches.length !== 1) return false;
+        const before = line.slice(0, matches[0]!.index);
+        const negationMatch = /\bwrite no\b([^;\n]*)$/i.exec(before);
+        if (!negationMatch) return false;
+        return !/\b(?:write|writes|add|adds|record|records|apply|applies)\b/i.test(
+          negationMatch[1]!,
+        );
+      };
+      const isAllowedAcceptVerifiedLine = (line: string): boolean =>
+        /^\s*-\s+\*\*Accept \(verified\)\*\*/.test(line) &&
+        hasSingleNegatedTestException(line) &&
+        !ownerOverrideOrWaiverRe.test(line);
+      const isAllowedAttendedUnprovenLine = (line: string): boolean =>
+        /`?PAUSE_QUESTION`?\s*=\s*`?UNPROVEN`?\s+\*\*and\*\*\s+`?RUNTIME_HEADLESS`?\s*=\s*`?false`?/.test(
+          line,
+        ) &&
+        /→[^\n]*\bstep 4\b/i.test(line) &&
+        !/TEST EXCEPTION/i.test(line) &&
+        !ownerOverrideOrWaiverRe.test(line);
+      const scrubVerifiedProofClause = (line: string): string => {
+        if (isAllowedAcceptVerifiedLine(line)) {
+          return line.replace(permittedAcceptVerifiedClauseRe, "");
+        }
+        if (isAllowedAttendedUnprovenLine(line)) {
+          return line.replace(permittedAttendedUnprovenClauseRe, "");
+        }
+        return line;
+      };
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i]!;
         if (/`?PAUSE_QUESTION`?\s*=\s*`?PLAN_REVIEW`?/.test(line)) {
           pushLine("ask:build.plan", i);
         }
         if (/`?PAUSE_QUESTION`?\s*=\s*`?UNPROVEN`?|TEST EXCEPTION|test exception/i.test(line)) {
-          pushLine("workflow:build.test-exception", i);
+          pushLine("workflow:build.test-exception", i, scrubVerifiedProofClause(line));
         }
         if (/`?PAUSE_QUESTION`?\s*=\s*`?CHECK_HARM`?/.test(line)) {
           pushLine("workflow:build.check-harm", i);
@@ -1152,7 +1193,7 @@ describe("managed-run ask-point authority", () => {
     };
 
     expect(byGroup["1"]).toHaveLength(8);
-    expect(byGroup["2"]).toHaveLength(19);
+    expect(byGroup["2"]).toHaveLength(20);
     expect(byGroup["3"]).toHaveLength(1);
     expect(byGroup["4"]).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -2250,7 +2291,7 @@ describe("managed-run ask-point authority", () => {
 
       const parsed = parseAuthorityTable(swappedMd, CORE_WORKFLOWS_DOC);
       expect(parsed.rows.filter((r) => r.group === "1")).toHaveLength(8);
-      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(19);
+      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(20);
       expect(parsed.rows.filter((r) => r.group === "3")).toHaveLength(1);
       expect(parsed.rows.filter((r) => r.group === "4")).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -2590,7 +2631,8 @@ const pointsOf = (v: unknown): string[] =>
         ? Object.values(v).flatMap(pointsOf)
         : [];
 
-const askKey = (point: string): string => (point.startsWith("ask:") ? point : `ask:${point}`);
+const askKey = (point: string): string =>
+  point.startsWith("ask:") || point.startsWith("workflow:") ? point : `ask:${point}`;
 
 describe("who-may-answer points", () => {
   it("the engine's who-may-answer points match the authority table groups", () => {
@@ -2617,5 +2659,262 @@ describe("who-may-answer points", () => {
     expect(Object.keys(OWNER_ONLY_QUESTIONS).sort()).toEqual(
       ["CHANGED_TESTS", "CHECK_HARM", "UNPROVEN", "UNSETTLED"].sort(),
     );
+  });
+
+  it("workflow:build.test-proof-equivalent is classified in Group 2 across core and rendered workflows.md while workflow:build.test-exception stays Group 4", () => {
+    expect(MANAGER_CONDITIONAL_POINTS).toEqual({
+      UNPROVEN: "workflow:build.test-proof-equivalent",
+    });
+    expect(OWNER_ONLY_QUESTIONS.UNPROVEN).toBe("workflow:build.test-exception");
+    expect(askKey(MANAGER_CONDITIONAL_POINTS.UNPROVEN)).toBe(
+      "workflow:build.test-proof-equivalent",
+    );
+
+    for (const docPath of [CORE_WORKFLOWS_DOC, RENDERED_WORKFLOWS_DOC] as const) {
+      const md = readRepo(docPath);
+      const { rows, diagnostics } = parseAuthorityTable(md, docPath);
+      expect(diagnostics, `${docPath}: ${JSON.stringify(diagnostics, null, 2)}`).toEqual([]);
+      expect(
+        rows.filter((r) => r.group === "2"),
+        `${docPath} Group 2 count`,
+      ).toHaveLength(20);
+      expect(
+        rows.filter((r) => r.group === "4"),
+        `${docPath} Group 4 count`,
+      ).toHaveLength(EXPECTED_GROUP4_COUNT);
+      const byPoint = new Map(rows.map((r) => [r.point, r]));
+      expect(
+        byPoint.get("workflow:build.test-proof-equivalent")?.group,
+        `${docPath} workflow:build.test-proof-equivalent must be Group 2`,
+      ).toBe("2");
+      expect(
+        byPoint.get("workflow:build.test-exception")?.group,
+        `${docPath} workflow:build.test-exception must remain Group 4`,
+      ).toBe("4");
+    }
+  });
+
+  it("bkit-build.md formats UNPROVEN items with canonical titles, branches attended UNPROVEN pauses past worker auto-apply, and separates Accept (verified) from owner-only TEST EXCEPTION waivers", () => {
+    const buildMd = readRepo(`${WORKFLOWS_DIR}/bkit-build.md`);
+    const lines = buildMd.split("\n");
+
+    const unprovenRuleLine = lines.find((l) =>
+      /\*\*If\*\*\s+`PAUSE_QUESTION`\s*=\s*`UNPROVEN`/.test(l),
+    );
+    expect(unprovenRuleLine).toBeDefined();
+    expect(unprovenRuleLine).toMatch(/Task \{(?:task|N)\} — \{test\} :: \{(?:name|testName)\}/);
+
+    expect(buildMd).toMatch(
+      /PAUSE_QUESTION`?\s*=\s*`?UNPROVEN[\s\S]{0,160}RUNTIME_HEADLESS`?\s*=\s*`?false/,
+    );
+
+    const verifiedBullet = lines.find((l) => /^\s*-\s+\*\*Accept \(verified\)\*\*/.test(l));
+    expect(verifiedBullet).toBeDefined();
+    expect(verifiedBullet).toContain("TEST EXCEPTION");
+    expect(verifiedBullet).not.toContain("--by=manager");
+
+    const ownerAcceptLine = lines.find((l) => /^\s*-\s+\*\*Accept\*\*\s+by\s+the\s+owner/.test(l));
+    expect(ownerAcceptLine).toBeDefined();
+  });
+
+  it("Group 4 non-delegation audit allows Accept (verified) no-TEST-EXCEPTION line in bkit-build.md while still rejecting manager delegation of TEST EXCEPTION", () => {
+    const allowedContent = [
+      "3. Read the runtime:",
+      "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → route to step 4 (manager may close live-verified proofs via `decisions apply`).",
+      "5. Apply each decision:",
+      "   - **Accept (verified)** (written by a manager with a live verified test proof) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`.",
+    ].join("\n");
+    const allowedSurfaces = collectGroup4WorkflowSurfaces([
+      { file: `${WORKFLOWS_DIR}/bkit-build.md`, content: allowedContent },
+    ]);
+    expect(findGroup4DelegationViolations(allowedSurfaces)).toEqual([]);
+
+    const forbiddenContent = [
+      "5. Apply each decision:",
+      "   - **Accept** by the owner or manager → write a `- **TEST EXCEPTION:**` field as the last field of the task's block.",
+    ].join("\n");
+    const forbiddenSurfaces = collectGroup4WorkflowSurfaces([
+      { file: `${WORKFLOWS_DIR}/bkit-build.md`, content: forbiddenContent },
+    ]);
+    expect(findGroup4DelegationViolations(forbiddenSurfaces).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Group 4 non-delegation audit rejects manager delegation of TEST EXCEPTION or --by=manager on Accept (verified) and attended UNPROVEN lines", () => {
+    const cases = [
+      {
+        name: "Accept (verified) delegating TEST EXCEPTION waiver to manager",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** (written by a manager) → write a `- **TEST EXCEPTION:**` field as the last field of the task's block.",
+        ].join("\n"),
+      },
+      {
+        name: "Accept (verified) using --by=manager for hard-blocker acceptance",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → the manager accepts the hard blocker with `--by=manager` and writes no `TEST EXCEPTION`.",
+        ].join("\n"),
+      },
+      {
+        name: "attended UNPROVEN line delegating TEST EXCEPTION waiver and --by=manager to manager",
+        content: [
+          "3. Read the runtime:",
+          "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → the manager writes a `TEST EXCEPTION` waiver with `--by=manager`.",
+        ].join("\n"),
+      },
+    ];
+
+    for (const c of cases) {
+      const surfaces = collectGroup4WorkflowSurfaces([
+        { file: `${WORKFLOWS_DIR}/bkit-build.md`, content: c.content },
+      ]);
+      expect(
+        findGroup4DelegationViolations(surfaces).length,
+        `${c.name} must produce at least one Group 4 violation`,
+      ).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("Group 4 non-delegation audit rejects manager delegation of TEST EXCEPTION waivers or hard blockers even on Accept (verified) or attended UNPROVEN branch lines", () => {
+    const cases = [
+      {
+        name: "Accept (verified) delegating a TEST EXCEPTION waiver to manager",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** (written by a manager) → write a `TEST EXCEPTION` waiver in the plan.",
+        ].join("\n"),
+      },
+      {
+        name: "Accept (verified) combining write-no-TEST-EXCEPTION with --by=owner manager delegation",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → the manager runs `--by=owner` to accept; write no `TEST EXCEPTION`.",
+        ].join("\n"),
+      },
+      {
+        name: "Accept (verified) combining write-no-TEST-EXCEPTION with accepted-by-owner manager delegation",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → `accepted by owner` or manager; write no `TEST EXCEPTION`.",
+        ].join("\n"),
+      },
+      {
+        name: "attended UNPROVEN line delegating a TEST EXCEPTION waiver to manager",
+        content: [
+          "3. Read the runtime:",
+          "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → manager writes a `TEST EXCEPTION` waiver.",
+        ].join("\n"),
+      },
+      {
+        name: "attended UNPROVEN line delegating --by=owner to manager",
+        content: [
+          "3. Read the runtime:",
+          "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → manager applies `--by=owner` to close the pause.",
+        ].join("\n"),
+      },
+      {
+        name: "attended UNPROVEN line delegating hard-blocker owner approval to manager",
+        content: [
+          "3. Read the runtime:",
+          "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → Acceptances written only on the owner's approval or manager.",
+        ].join("\n"),
+      },
+    ];
+
+    for (const c of cases) {
+      const surfaces = collectGroup4WorkflowSurfaces([
+        { file: `${WORKFLOWS_DIR}/bkit-build.md`, content: c.content },
+      ]);
+      expect(
+        findGroup4DelegationViolations(surfaces).length,
+        `${c.name} must produce at least one Group 4 violation`,
+      ).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("Group 4 non-delegation audit rejects manager writes of TEST EXCEPTION after write-no clauses and plural waivers on Accept (verified) and attended UNPROVEN lines", () => {
+    const cases = [
+      {
+        name: "Accept (verified) with semicolon-separated manager TEST EXCEPTION write",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → write no `docs/decisions.jsonl` row; manager writes `TEST EXCEPTION`.",
+        ].join("\n"),
+      },
+      {
+        name: "Accept (verified) with second positive TEST EXCEPTION write by manager",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → write no `TEST EXCEPTION` for verified proofs, and manager adds `TEST EXCEPTION` for remaining items.",
+        ].join("\n"),
+      },
+      {
+        name: "Accept (verified) delegating plural waivers to manager",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → write no `TEST EXCEPTION` except for manager waivers.",
+        ].join("\n"),
+      },
+      {
+        name: "attended UNPROVEN line delegating plural waivers to manager before step 4",
+        content: [
+          "3. Read the runtime:",
+          "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → manager approves waivers and routes to step 4.",
+        ].join("\n"),
+      },
+    ];
+
+    for (const c of cases) {
+      const surfaces = collectGroup4WorkflowSurfaces([
+        { file: `${WORKFLOWS_DIR}/bkit-build.md`, content: c.content },
+      ]);
+      expect(
+        findGroup4DelegationViolations(surfaces).length,
+        `${c.name} must produce at least one Group 4 violation`,
+      ).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("Group 4 non-delegation audit rejects manager delegation of unproven tests or secondary TEST EXCEPTION writes on Accept (verified) and attended UNPROVEN lines", () => {
+    const cases = [
+      {
+        name: "Accept (verified) delegating unverified unproven-test acceptance to manager alongside write no TEST EXCEPTION",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → write no `TEST EXCEPTION` when the manager accepts unverified unproven tests.",
+        ].join("\n"),
+      },
+      {
+        name: "Accept (verified) combining write no TEST EXCEPTION with secondary manager TEST EXCEPTION record clause",
+        content: [
+          "5. Apply each decision:",
+          "   - **Accept (verified)** → write no `TEST EXCEPTION` for proved items, while the manager records `TEST EXCEPTION` for unproved items.",
+        ].join("\n"),
+      },
+      {
+        name: "attended UNPROVEN line delegating unverified unproven-test acceptance to manager before step 4",
+        content: [
+          "3. Read the runtime:",
+          "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → the manager accepts unverified unproven tests directly and continues to step 4.",
+        ].join("\n"),
+      },
+      {
+        name: "attended UNPROVEN line delegating unproven test acceptance to manager before step 4",
+        content: [
+          "3. Read the runtime:",
+          "   - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → delegate unproven test acceptance to the manager before step 4.",
+        ].join("\n"),
+      },
+    ];
+
+    for (const c of cases) {
+      const surfaces = collectGroup4WorkflowSurfaces([
+        { file: `${WORKFLOWS_DIR}/bkit-build.md`, content: c.content },
+      ]);
+      expect(
+        findGroup4DelegationViolations(surfaces).length,
+        `${c.name} must produce at least one Group 4 violation`,
+      ).toBeGreaterThanOrEqual(1);
+    }
   });
 });

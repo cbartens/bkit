@@ -7,6 +7,7 @@
 // lines; any other file settles only through rows, and only once `checkProblem` passes. The module imports
 // nothing from the command modules, so `status.ts`, `steps.ts` and `workflows.ts` read it
 // without an import cycle.
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fold, parseStatusLines, } from "../../ledgers/status.js";
@@ -14,8 +15,9 @@ import { CommandError, runGit } from "../lib.js";
 import { doneTasks, parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
 import { activeRunRows, normalizeLocation, snapshotFindings, } from "./review-findings.js";
 import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
-import { MANAGER_ANSWER_POINTS, OWNER_ONLY_QUESTIONS } from "../../shared/settings.js";
+import { MANAGER_ANSWER_POINTS, MANAGER_CONDITIONAL_POINTS, OWNER_ONLY_QUESTIONS, } from "../../shared/settings.js";
 import { headlessRun } from "./runtime.js";
+import { blockHash, redKey, safeRelative } from "./test-identity.js";
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
 export const EXIT_NO_STATUS = 3;
 /** The deciding step of a recommendation reason: `step {n}: {why}` or `step {n} (goal: {goal}): {why}`. */
@@ -129,6 +131,8 @@ export function parseDecisionItems(text) {
             rejected: lineOf(part, "Rejected") !== null,
             deferred: lineOf(part, "Deferred") !== null,
             by: null,
+            verified: false,
+            proofRef: null,
         };
     });
 }
@@ -167,8 +171,11 @@ export function decisionRows(read, rel, answersOf) {
         path.basename(r.file) === name &&
         (answersOf === undefined || r.type !== "decision-answer" || r.workflow === answersOf));
 }
-/** The `provenance` a `decision-counts` row carries once the pause's recommendations name their deciding step. */
-export const PROVENANCE_VERSION = 1;
+/**
+ * The `provenance` a `decision-counts` row carries: `1` enforces deciding-step provenance on
+ * recommendations; `2` also enforces canonical `UNPROVEN` item titles (`Task {N} — {test} :: {testName}`).
+ */
+export const PROVENANCE_VERSION = 2;
 /** The value of the `workflow-started` field `decisionLayout` that marks a run whose pause answers are rows. */
 export const DECISION_LAYOUT = "rows";
 /**
@@ -238,6 +245,8 @@ function foldDecision(read, rel, answersOf, textOnly = false) {
             rejected: false,
             deferred: false,
             by: null,
+            verified: false,
+            proofRef: null,
         });
     const loop = counts?.loop;
     if (loop !== undefined && !items.some((i) => i.n === 1)) {
@@ -256,6 +265,8 @@ function foldDecision(read, rel, answersOf, textOnly = false) {
             rejected: false,
             deferred: false,
             by: null,
+            verified: false,
+            proofRef: null,
         });
     }
     items.sort((a, b) => a.n - b.n);
@@ -283,6 +294,8 @@ function foldDecision(read, rel, answersOf, textOnly = false) {
             deferred: a.deferred !== undefined && a.deferred !== false,
             by: typeof a.by === "string" ? a.by : null,
             fixTask: fixTaskOf(a.fixTask === undefined ? null : String(a.fixTask)),
+            verified: a.verified === true,
+            proofRef: typeof a.proofRef === "string" ? a.proofRef : null,
         };
     });
     const out = { ...header };
@@ -373,9 +386,27 @@ function stepProblem(part, q) {
         ? null
         : `${q}: the Recommended: line ${problem}; write "Recommended: A) {name} — step {n}: {why}"`;
 }
+const UNPROVEN_TITLE_RE = /^Task ([1-9][0-9]*) — (.+?) :: (.+)$/;
+/** Parse a canonical `UNPROVEN` item title (`Task {N} — {test} :: {testName}`) with a safe repo-relative path. */
+export function parseUnprovenTitle(title) {
+    const m = UNPROVEN_TITLE_RE.exec(title.trim());
+    if (m === null)
+        return null;
+    const test = safeRelative(m[2].trim());
+    const testName = m[3].trim();
+    if (test === null || testName === "")
+        return null;
+    return { task: Number(m[1]), test, testName };
+}
+function unprovenTitleProblem(part, q) {
+    const title = /^\*\*Q\d+ — (.+?):\*\*/.exec(part)?.[1] ?? "";
+    return parseUnprovenTitle(title) !== null
+        ? null
+        : `${q}: UNPROVEN item title must follow "Task {N} — {test} :: {testName}" with a repo-relative test path`;
+}
 /**
- * The first deciding-step fault among a new decision file's questions, or null: `decisions counts`
- * runs it before it registers a pause no `decision-counts` row names yet.
+ * The first deciding-step or canonical-title fault among a new decision file's questions, or null:
+ * `decisions counts` runs it before it registers a pause no `decision-counts` row names yet.
  */
 export function newPauseProblem(text) {
     const questionHeader = (decisionHeader(text).Question ?? "").trim();
@@ -383,9 +414,15 @@ export function newPauseProblem(text) {
         return null;
     for (const part of text.split(ITEM_SPLIT).slice(1)) {
         const n = /^\*\*Q(\d+) — /.exec(part)?.[1] ?? "0";
-        const problem = stepProblem(part, `Q${n}`);
+        const q = `Q${n}`;
+        const problem = stepProblem(part, q);
         if (problem !== null)
             return problem;
+        if (questionHeader === "UNPROVEN") {
+            const titleProblem = unprovenTitleProblem(part, q);
+            if (titleProblem !== null)
+                return titleProblem;
+        }
     }
     return null;
 }
@@ -394,10 +431,11 @@ export function newPauseProblem(text) {
  * lettered options in order (`A) {name} — {effect}`), a `Recommended:` line that names one of
  * them (or `none` for a hard blocker) and a `Default if unanswered:` line; no number repeats; and
  * `Q1` is the engine's when the `decision-counts` row holds the loop question, and the questions
- * start at `Q1` when it holds none. `strict` (a pause registered with `provenance`) also needs each
- * recommended option's reason to name the `Decision order` step that decided it (`splitReason`).
+ * start at `Q1` when it holds none. `strict` (`boolean` or numeric `provenance` level) enforces
+ * deciding-step provenance at `>= 1` and canonical `UNPROVEN` titles at `>= 2`.
  */
 export function itemProblem(text, loop, strict = false) {
+    const provenance = typeof strict === "number" ? strict : strict ? PROVENANCE_VERSION : 0;
     const seen = new Set();
     const engineHasLoop = loop !== null;
     for (const name of ["Status", "Source changed", "Gate"]) {
@@ -460,11 +498,16 @@ export function itemProblem(text, loop, strict = false) {
                 return `${q}: ${questionHeader} pauses are owner-only hard blockers and must omit Recommended: or write "Recommended: none — {why}"`;
             if (!isHardBlocker(recName, names) && !names.includes(recName))
                 return `${q}: the recommended option "${recName}" is not one of its options`;
-            if (strict) {
+            if (provenance >= 1) {
                 const stepless = stepProblem(part, q);
                 if (stepless !== null)
                     return stepless;
             }
+        }
+        if (provenance >= 2 && questionHeader === "UNPROVEN") {
+            const titleProblem = unprovenTitleProblem(part, q);
+            if (titleProblem !== null)
+                return titleProblem;
         }
         if (!/^Default if unanswered:[ \t]*\S/m.test(part))
             return `${q} has no Default if unanswered: line`;
@@ -488,7 +531,7 @@ export function checkProblem(read, rel) {
             : null;
     if (attemptLine !== null && !/^[0-9]+$/.test(header[attemptLine] ?? ""))
         return `a \`From: ${header.From}\` pause has no \`${attemptLine}:\` line; add \`${attemptLine}: {n}\` to its header, then check again`;
-    return itemProblem(read(rel) ?? "", counts.loop ?? null, counts.provenance === PROVENANCE_VERSION);
+    return itemProblem(read(rel) ?? "", counts.loop ?? null, typeof counts.provenance === "number" ? counts.provenance : 0);
 }
 /**
  * The `checkProblem` of a pause a resume reads; null for an old file (`isOldLayout`), which is
@@ -1058,18 +1101,112 @@ export const BARE_COUNT_QUESTIONS = [
 ];
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
 /**
+ * Pure metadata check of whether an `UNPROVEN` item is backed by an active-run `history-equivalent`
+ * `test-proof` row, without reading the live test file on disk. Fails closed on any metadata gap.
+ */
+export function unprovenProofMetadata(read, rel, item) {
+    const parsed = parseUnprovenTitle(item.title);
+    if (parsed === null) {
+        return { eligible: false, cause: "title-unparseable", nextAction: "escalate to --by=owner" };
+    }
+    const wantKey = redKey(parsed.task, parsed.test, parsed.testName);
+    const rows = activeRunRows(statusRowsBeside(read, rel), "build");
+    let match;
+    for (const r of rows) {
+        if (r.type !== "test-proof")
+            continue;
+        if (typeof r.task !== "number" || typeof r.test !== "string" || typeof r.testName !== "string")
+            continue;
+        const rowTest = safeRelative(r.test);
+        if (rowTest === null)
+            continue;
+        if (redKey(r.task, rowTest, r.testName) === wantKey)
+            match = r;
+    }
+    if (match === undefined) {
+        return { eligible: false, cause: "missing-proof", nextAction: "escalate to --by=owner" };
+    }
+    const reviewer = match.reviewer !== null && typeof match.reviewer === "object" && !Array.isArray(match.reviewer)
+        ? match.reviewer
+        : null;
+    const candidateBlock = match.candidateBlock === null
+        ? null
+        : typeof match.candidateBlock === "string"
+            ? match.candidateBlock
+            : undefined;
+    if (match.outcome !== "history-equivalent" ||
+        match.candidatePassed !== true ||
+        reviewer?.verdict !== "HISTORY_EQUIVALENT" ||
+        typeof match.proofId !== "string" ||
+        match.proofId.trim() === "" ||
+        typeof match.candidateBlob !== "string" ||
+        typeof match.candidateFileSha256 !== "string" ||
+        candidateBlock === undefined) {
+        return {
+            eligible: false,
+            cause: "verdict-not-equivalent",
+            nextAction: "escalate to --by=owner",
+        };
+    }
+    const assertion = typeof reviewer.assertion === "string" ? reviewer.assertion.trim() : "";
+    const rationale = typeof reviewer.rationale === "string" ? reviewer.rationale.trim() : "";
+    const reviewerSummary = [assertion, rationale].filter(Boolean).join(" — ") || "history-equivalent";
+    return {
+        eligible: true,
+        proofId: match.proofId,
+        task: parsed.task,
+        test: parsed.test,
+        testName: parsed.testName,
+        candidateBlob: match.candidateBlob,
+        candidateFileSha256: match.candidateFileSha256,
+        candidateBlock,
+        reviewerSummary,
+    };
+}
+/**
+ * Pure check of whether an `UNPROVEN` item is backed by an active-run `history-equivalent`
+ * `test-proof` row whose live `candidateBlock` (or UTF-8 `candidateFileSha256` when
+ * `candidateBlock` is null) still matches `read(test)`. Fails closed on any gap or drift.
+ */
+export function unprovenProofCheck(read, rel, item) {
+    const meta = unprovenProofMetadata(read, rel, item);
+    if (!meta.eligible)
+        return meta;
+    const live = read(meta.test);
+    if (meta.candidateBlock !== null) {
+        if (live === null || blockHash(live, meta.testName) !== meta.candidateBlock) {
+            return { eligible: false, cause: "block-drift", nextAction: "re-run bkit tests replay" };
+        }
+    }
+    else {
+        const liveSha = live === null ? null : createHash("sha256").update(live, "utf-8").digest("hex");
+        if (liveSha !== meta.candidateFileSha256) {
+            return { eligible: false, cause: "file-hash-drift", nextAction: "re-run bkit tests replay" };
+        }
+    }
+    return meta;
+}
+/**
  * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: a plan
  * review, the loop question and every fix, stop or retry on a verify, holistic, tests or challenge
- * pause go to the manager; accepting a gap, a hard blocker, a `Sensitive files` item, an
- * owner-only pause question, an unknown question and a challenge finding the manager may not
- * accept go to the owner.
+ * pause go to the manager; an `UNPROVEN` `Accept` backed by a live hash-matched
+ * `history-equivalent` proof goes to the manager under `workflow:build.test-proof-equivalent`;
+ * accepting a gap, a hard blocker, a `Sensitive files` item, an owner-only pause question, an
+ * unknown question and a challenge finding the manager may not accept go to the owner.
  */
 export function whoMayAnswer(read, rel, item, option) {
     const folded = foldDecision(read, rel);
     const { Question: question = "", From: from = "", Plan: plan = "" } = folded.header;
     const ownerOnly = OWNER_ONLY_QUESTIONS[question];
-    if (ownerOnly !== undefined)
+    if (ownerOnly !== undefined) {
+        if (question === "UNPROVEN" &&
+            item.recommended !== null &&
+            option.trim() === "Accept" &&
+            unprovenProofCheck(read, rel, item).eligible) {
+            return { by: "manager", point: MANAGER_CONDITIONAL_POINTS.UNPROVEN };
+        }
         return { by: "owner", point: ownerOnly };
+    }
     const entry = MANAGER_ANSWER_POINTS[question];
     const managerPoint = typeof entry === "string" ? entry : entry?.[from];
     if (managerPoint === undefined)

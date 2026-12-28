@@ -117,6 +117,11 @@ export const OWNER_ONLY_QUESTIONS = {
   CHANGED_TESTS: "workflow:build.test-exception",
 } as const;
 
+/** Conditional Group 2 build pause authority points unlocked only when live engine proof checks pass. */
+export const MANAGER_CONDITIONAL_POINTS = {
+  UNPROVEN: "workflow:build.test-proof-equivalent",
+} as const;
+
 /** Points where an orchestrator settles open questions by `Decision order` before close. */
 export const SETTLE_POINTS = ["design.questions", "plan.questions"] as const;
 export type SettlePoint = (typeof SETTLE_POINTS)[number];
