@@ -954,6 +954,9 @@ export type DecisionAnswerRow = {
   /** The `Decision order` step that picked the answer, and the goal when one decided. */
   step?: number;
   goal?: string;
+  /** Owner's exact words and decision link when the manager approves an edit carrying out an owner decision. */
+  words?: string;
+  evidence?: string;
   /** True only on engine-verified `by: "manager"` closures (e.g. `workflow:build.test-proof-equivalent`). */
   verified?: boolean;
   /** `proofId` of the matching live-verified `test-proof` row in `status.jsonl`. */

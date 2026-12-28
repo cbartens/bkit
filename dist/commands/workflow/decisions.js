@@ -34,12 +34,12 @@ import * as path from "node:path";
 import { activeDoneSteps, appendLine, appendLocked, parseStatusLines, statusTimestamp, } from "../../ledgers/status.js";
 import { queryLedger } from "../../ledgers/telemetry.js";
 import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
-import { readJsonFile, readTextFile } from "../../shared/json.js";
+import { parseJson, readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, mainCheckoutRoot, managedRunFor, } from "../lib.js";
 import { askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
-import { checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, isAutomaticStop, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, unprovenProofMetadata, whoMayAnswer, } from "./open-decision.js";
+import { bareName, checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, isAutomaticStop, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, OWNER_ONLY_PROTECTED_PATH, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, unprovenProofMetadata, whoMayAnswer, } from "./open-decision.js";
 import { resolveBkitBinary } from "./repo.js";
 import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
@@ -269,8 +269,10 @@ function whoMayAnswerParts(file) {
     const readAt = containedReadAt(top, file);
     const questionHeader = (decisionFileHeader(readIf, file).Question ?? "").trim();
     const lines = ["Who may answer:"];
+    let hasCarriedOutEligible = false;
     for (const it of items) {
         const manager = [];
+        const managerCarriedOut = [];
         const owner = [];
         let ownerPoint = "";
         const unprovenProof = questionHeader === "UNPROVEN" ? verifyUnprovenProofOnDisk(top, file, it) : null;
@@ -289,12 +291,17 @@ function whoMayAnswerParts(file) {
             const who = whoMayAnswer(readAt, file, it, option);
             if (who.by === "manager")
                 manager.push(label);
+            else if (who.point === "workflow:build.sensitive-file" &&
+                whoMayAnswer(readAt, file, it, option, { words: "_", evidence: "_" }).by === "manager") {
+                managerCarriedOut.push(label);
+                hasCarriedOutEligible = true;
+            }
             else {
                 owner.push(label);
                 ownerPoint = who.point;
             }
         });
-        if (manager.length === 0) {
+        if (manager.length === 0 && managerCarriedOut.length === 0) {
             if (unprovenProof !== null && !unprovenProof.eligible) {
                 lines.push(`Q${it.n}: owner only (${ownerPoint}; cause: ${unprovenProof.cause} — next: ${unprovenProof.nextAction}).`);
             }
@@ -303,7 +310,14 @@ function whoMayAnswerParts(file) {
             }
         }
         else {
-            lines.push(`Q${it.n}: manager may answer ${manager.join(", ")}.${owner.length === 0 ? "" : ` Only the owner may answer ${owner.join(", ")}.`}`);
+            const parts = [];
+            if (manager.length > 0)
+                parts.push(`manager may answer ${manager.join(", ")}.`);
+            if (managerCarriedOut.length > 0)
+                parts.push(`manager may answer ${managerCarriedOut.join(", ")} with --words and --evidence when carrying out an earlier owner decision.`);
+            if (owner.length > 0)
+                parts.push(`Only the owner may answer ${owner.join(", ")}.`);
+            lines.push(`Q${it.n}: ${parts.join(" ")}`);
         }
     }
     const questions = lines;
@@ -321,7 +335,7 @@ function whoMayAnswerParts(file) {
     const commands = [
         "",
         "Manager command:",
-        `"${bkit}" decisions apply --by=manager --file="${file}" --answer=Q{n}={letter} --step={1-6} --reason="{why}"`,
+        `"${bkit}" decisions apply --by=manager --file="${file}" --answer=Q{n}={letter} --step={1-6} --reason="{why}"${hasCarriedOutEligible ? ' --words="{owner words}" --evidence="{decision link or key}"' : ""}`,
     ];
     if (known)
         commands.push("Owner command:", host === "codex" ? codexForm : otherForm);
@@ -393,8 +407,47 @@ function appendStatusRows(status, rows) {
         const parsed = parseStatusLines(current, status);
         if ("line" in parsed)
             throw new CommandError(EXIT_NO_STATUS, `${status} line ${parsed.line} is ${parsed.problem}`);
-        return rows.map((r) => appendLine(r)).join("");
+        const next = typeof rows === "function" ? rows(parsed.rows) : rows;
+        return next.map((r) => appendLine(r)).join("");
     });
+}
+/** Resolves the target file's git checkout top and rejects paths escaping it after realpathSync. */
+function assertInsideCheckout(target, targetDir) {
+    const rawTop = git(targetDir, ["rev-parse", "--show-toplevel"]);
+    if (rawTop === null)
+        throw new CommandError(EXIT.USAGE, `${target} is outside a git checkout`);
+    const realTop = fs.existsSync(rawTop) ? fs.realpathSync(rawTop) : path.resolve(rawTop);
+    const realTarget = fs.existsSync(target)
+        ? fs.realpathSync(target)
+        : fs.existsSync(targetDir)
+            ? path.join(fs.realpathSync(targetDir), path.basename(target))
+            : path.resolve(target);
+    const rel = path.relative(realTop, realTarget);
+    if (rel.startsWith("..") || path.isAbsolute(rel))
+        throw new CommandError(EXIT.USAGE, `${target} resolves outside the checkout ${realTop}`);
+    return realTop;
+}
+/** Whether the active run for `workflow` in `rows` has an open `owner-pause` without a subsequent `owner-answer`. */
+function hasOpenOwnerPause(rows, workflow) {
+    let start = 0;
+    for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if ((r.type === "run-start" || r.type === "workflow-started") &&
+            (r.workflow === workflow || r.workflow === undefined)) {
+            start = i;
+        }
+    }
+    let open = false;
+    for (let i = start; i < rows.length; i++) {
+        const r = rows[i];
+        if (r.workflow !== undefined && r.workflow !== workflow)
+            continue;
+        if (r.type === "owner-pause")
+            open = true;
+        else if (r.type === "owner-answer")
+            open = false;
+    }
+    return open;
 }
 /** Appends one engine row to the sibling status log; exit 3 leaves a missing or malformed log alone. */
 function appendRow(file, cwd, row) {
@@ -637,6 +690,14 @@ function hasDecisionKey(top, target) {
     const { rows } = queryLedger(fs.readFileSync(file, "utf-8"), { key: target, status: "ACTIVE" });
     return rows.some((row) => row.kind === "decision");
 }
+/** True when `docs/decisions.jsonl` folds to an `ACTIVE` `kind: "decision"` winner with `key === target` and `decided.by === "owner"`. */
+function hasOwnerDecisionKey(top, target) {
+    const file = path.join(top, "docs", "decisions.jsonl");
+    if (!fs.existsSync(file))
+        return false;
+    const { rows } = queryLedger(fs.readFileSync(file, "utf-8"), { key: target, status: "ACTIVE" });
+    return rows.some((row) => row.kind === "decision" && row.decided?.by === "owner");
+}
 const CREDENTIAL_URL_PARAMS = new Set([
     "token",
     "access_token",
@@ -692,8 +753,8 @@ function hasCredentialUrlParam(u) {
     }
     return false;
 }
-/** Validate `--evidence` for a settle point: repo `{path}:{line}`, decision key, http(s) URL, `ladder:{rung}` or `goal:{name}`. */
-function validateEvidence(top, value) {
+/** Validate `--evidence` for a settle point or, with `ownerOnly`, for a carried-out owner decision (`{path}:{line}`, owner-decided decision key, or http(s) URL). */
+function validateEvidence(top, value, ownerOnly = false) {
     const ev = lineFlag("evidence", value);
     if (/^https?:\/\//i.test(ev)) {
         const safe = redactUrlCredentials(ev);
@@ -711,12 +772,16 @@ function validateEvidence(top, value) {
         throw new CommandError(EXIT.USAGE, `--evidence ${safe} is not a valid http(s):// URL`);
     }
     if (ev.startsWith("ladder:")) {
+        if (ownerOnly)
+            throw new CommandError(EXIT.USAGE, "--evidence must be a repo {path}:{line}, an owner-decided docs/decisions.jsonl key, or an http(s):// URL");
         const rung = ev.slice("ladder:".length);
         if (LADDER_RUNGS.has(rung))
             return ev;
         throw new CommandError(EXIT.USAGE, `--evidence ${ev}: unknown ladder rung "${rung}"; expected one of usability, maintainability, speed, cost`);
     }
     if (ev.startsWith("goal:")) {
+        if (ownerOnly)
+            throw new CommandError(EXIT.USAGE, "--evidence must be a repo {path}:{line}, an owner-decided docs/decisions.jsonl key, or an http(s):// URL");
         const name = ev.slice("goal:".length);
         if (name !== "" && projectGoalNames(top).has(name))
             return ev;
@@ -737,11 +802,45 @@ function validateEvidence(top, value) {
         const realRel = path.relative(realTop, realFile);
         if (realRel.startsWith("..") || path.isAbsolute(realRel))
             throw new CommandError(EXIT.USAGE, `--evidence ${ev} must name a file inside the repo`);
-        const rawLines = fs.readFileSync(resolved, "utf-8").split("\n");
+        const rawText = fs.readFileSync(resolved, "utf-8");
+        const rawLines = rawText.split("\n");
         const lineCount = rawLines.at(-1) === "" ? rawLines.length - 1 : rawLines.length;
         if (lineNum < 1 || lineNum > lineCount)
             throw new CommandError(EXIT.USAGE, `--evidence ${ev}: ${filePart} has ${lineCount} lines, no line ${lineNum}`);
+        if (ownerOnly && realRel.replace(/\\/g, "/") === "docs/decisions.jsonl") {
+            const lineText = (rawLines[lineNum - 1] ?? "").trim();
+            const parsedJson = parseJson(lineText);
+            if (!parsedJson.ok)
+                throw new CommandError(EXIT.USAGE, `--evidence ${ev}: line ${lineNum} of docs/decisions.jsonl is not valid JSON`);
+            const parsed = parsedJson.value;
+            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+                throw new CommandError(EXIT.USAGE, `--evidence ${ev}: line ${lineNum} of docs/decisions.jsonl is not a decision row`);
+            const row = parsed;
+            const decided = row["decided"];
+            const decidedBy = decided !== null && typeof decided === "object" && !Array.isArray(decided)
+                ? decided["by"]
+                : undefined;
+            const key = row["key"];
+            const ts = row["ts"];
+            if (row["kind"] !== "decision" ||
+                decidedBy !== "owner" ||
+                typeof key !== "string" ||
+                key === "" ||
+                typeof ts !== "number" ||
+                !Number.isFinite(ts)) {
+                throw new CommandError(EXIT.USAGE, `--evidence ${ev}: line ${lineNum} of docs/decisions.jsonl is not an owner-decided decision row`);
+            }
+            const { rows } = queryLedger(rawText, { key, status: "ACTIVE" });
+            if (!rows.some((winner) => winner.kind === "decision" && winner.decided?.by === "owner" && winner.ts === ts)) {
+                throw new CommandError(EXIT.USAGE, `--evidence ${ev}: line ${lineNum} of docs/decisions.jsonl is not the active owner decision for "${key}"`);
+            }
+        }
         return ev;
+    }
+    if (ownerOnly) {
+        if (hasOwnerDecisionKey(top, ev))
+            return ev;
+        throw new CommandError(EXIT.USAGE, "--evidence must be a repo {path}:{line}, an owner-decided docs/decisions.jsonl key, or an http(s):// URL");
     }
     if (hasDecisionKey(top, ev))
         return ev;
@@ -1125,20 +1224,111 @@ export const decisionsCommand = {
                     help: "the Project Goals goal, required when a goal decided",
                 },
                 {
+                    name: "by",
+                    type: "string",
+                    help: "worker | manager (default worker); --by=manager records a debug sensitive-file approval in an active managed run",
+                },
+                {
+                    name: "words",
+                    type: "string",
+                    help: "--by=manager: the owner's exact words from the decision being carried out",
+                },
+                {
                     name: "evidence",
                     type: "string",
-                    help: "required for a settle point (design.questions, plan.questions) unless --from-settled is given: repo {path}:{line}, docs/decisions.jsonl key, http(s):// URL, ladder:{rung} or goal:{name}",
+                    help: "required for a settle point (design.questions, plan.questions) unless --from-settled is given, and for --by=manager (owner-decided evidence only): repo {path}:{line}, docs/decisions.jsonl key, http(s):// URL, ladder:{rung} or goal:{name}",
                 },
             ],
             output: { recorded: "the number of rows appended" },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl is missing or has a malformed line; nothing written",
+                [EXIT_OWNER_ONLY]: "a manager sensitive-file approval named a CI workflow, environment or secrets file; nothing written",
             },
             run: (ctx) => {
                 const f = ctx.flags;
                 const status = path.resolve(ctx.cwd, String(f.file));
+                const targetDir = path.dirname(status);
                 const fromGrill = f.fromGrill;
                 const fromSettled = f.fromSettled;
+                const by = f.by === undefined ? "worker" : String(f.by);
+                if (by !== "worker" && by !== "manager")
+                    throw new CommandError(EXIT.USAGE, `--by must be worker or manager, not ${by}`);
+                const relArtifactAt = (baseTop, value) => {
+                    const rel = path.relative(baseTop, path.resolve(baseTop, value));
+                    if (path.isAbsolute(value) || rel.startsWith("..") || path.isAbsolute(rel))
+                        throw new CommandError(EXIT.USAGE, `--artifact ${value} must be a path inside the repo, relative to its top`);
+                    return rel;
+                };
+                if (by === "manager") {
+                    if (fromGrill !== undefined || fromSettled !== undefined)
+                        throw new CommandError(EXIT.USAGE, "--by=manager cannot be given with --from-grill or --from-settled");
+                    const workflow = typeof f.workflow === "string" ? f.workflow : "";
+                    if (workflow !== "debug")
+                        throw new CommandError(EXIT.USAGE, `--by=manager on decisions record is only for --workflow=debug, not ${workflow || "(missing)"}`);
+                    if (f.point !== undefined && f.point !== "debug.sensitive-file")
+                        throw new CommandError(EXIT.USAGE, `--by=manager on decisions record only supports point debug.sensitive-file, not ${String(f.point)}`);
+                    const targetTop = assertInsideCheckout(status, targetDir);
+                    const fid = path.basename(targetDir);
+                    if (managedRunFor(targetDir, fid) === null)
+                        throw new CommandError(EXIT.USAGE, `no active managed run lists ${fid}`);
+                    if (f.step === undefined)
+                        throw new CommandError(EXIT.USAGE, "--by=manager needs --step (1-6)");
+                    if (f.words === undefined)
+                        throw new CommandError(EXIT.USAGE, "--by=manager needs --words (the owner's exact words)");
+                    if (f.evidence === undefined)
+                        throw new CommandError(EXIT.USAGE, "--by=manager needs --evidence (decision link or owner-decided key)");
+                    const question = lineFlag("question", f.question);
+                    const chose = lineFlag("chose", f.chose);
+                    const reason = lineFlag("reason", f.reason);
+                    const words = lineFlag("words", f.words);
+                    const evidence = validateEvidence(targetTop, f.evidence, true);
+                    const artifact = f.artifact === undefined
+                        ? undefined
+                        : relArtifactAt(targetTop, lineFlag("artifact", f.artifact));
+                    const stepInfo = stepFlags(f.step, f.goal);
+                    if (OWNER_ONLY_PROTECTED_PATH.test(question) ||
+                        OWNER_ONLY_PROTECTED_PATH.test(chose) ||
+                        OWNER_ONLY_PROTECTED_PATH.test(reason) ||
+                        (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(artifact))) {
+                        ctx.emit({ recorded: 0, refused: [{ point: "workflow:debug.sensitive-file" }] });
+                        ctx.log("only the owner may approve a CI workflow, environment or secrets file (workflow:debug.sensitive-file)");
+                        return EXIT_OWNER_ONLY;
+                    }
+                    if (bareName(chose.trim()) !== "Approve")
+                        throw new CommandError(EXIT.USAGE, `--by=manager on decisions record requires an Approve choice, not ${chose}`);
+                    if (!fs.existsSync(status))
+                        throw new CommandError(EXIT_NO_STATUS, `${status} does not exist`);
+                    const runtime = classifyAt(ctx.cwd);
+                    const at = statusTimestamp();
+                    const row = {
+                        type: "decision-answer",
+                        workflow: "debug",
+                        at,
+                        point: "debug.sensitive-file",
+                        by: "manager",
+                        why: "managed-run",
+                        runtime,
+                        question,
+                        chose,
+                        reason,
+                        words,
+                        evidence,
+                        assumed: false,
+                        ...(artifact === undefined ? {} : { artifact }),
+                        ...stepInfo,
+                    };
+                    appendStatusRows(status, (existing) => hasOpenOwnerPause(existing, "debug")
+                        ? [row, { type: "owner-answer", workflow: "debug", at, by: "manager" }]
+                        : [row]);
+                    ctx.emit({ recorded: 1 });
+                    return EXIT.OK;
+                }
+                const top = git(targetDir, ["rev-parse", "--show-toplevel"]) ??
+                    git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ??
+                    ctx.cwd;
+                const relArtifact = (value) => relArtifactAt(top, value);
+                if (f.words !== undefined)
+                    throw new CommandError(EXIT.USAGE, "--words is only for --by=manager");
                 if (typeof f.point !== "string" || f.point === "")
                     throw new CommandError(EXIT.USAGE, "--point is required");
                 const isSettle = SETTLE_POINTS.includes(f.point);
@@ -1166,7 +1356,6 @@ export const decisionsCommand = {
                 const workflow = typeof f.workflow === "string" ? f.workflow : "";
                 if (workflow !== point.split(".")[0])
                     throw new CommandError(EXIT.USAGE, `--workflow=${workflow} does not own point ${point}`);
-                const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
                 const evidence = isSettle && fromSettled === undefined
                     ? (() => {
                         if (f.evidence === undefined)
@@ -1174,12 +1363,6 @@ export const decisionsCommand = {
                         return validateEvidence(top, f.evidence);
                     })()
                     : undefined;
-                const relArtifact = (value) => {
-                    const rel = path.relative(top, path.resolve(top, value));
-                    if (path.isAbsolute(value) || rel.startsWith("..") || path.isAbsolute(rel))
-                        throw new CommandError(EXIT.USAGE, `--artifact ${value} must be a path inside the repo, relative to its top`);
-                    return rel;
-                };
                 const runtime = classifyAt(ctx.cwd);
                 const base = {
                     type: "decision-answer",
@@ -1283,6 +1466,16 @@ export const decisionsCommand = {
                     help: "--by=manager: why the manager chose it, one line",
                 },
                 {
+                    name: "words",
+                    type: "string",
+                    help: "--by=manager: the owner's exact words when approving a protected edit carrying out an owner decision",
+                },
+                {
+                    name: "evidence",
+                    type: "string",
+                    help: "--by=manager: decision link or key (http(s):// URL, docs/decisions.jsonl key or repo {path}:{line}) paired with --words",
+                },
+                {
                     name: "fix-task",
                     type: "string",
                     repeatable: true,
@@ -1318,11 +1511,17 @@ export const decisionsCommand = {
             },
             run: (ctx) => {
                 const file = path.resolve(ctx.cwd, String(ctx.flags.file));
-                const pause = pauseOf(file);
                 const by = ctx.flags.by === undefined ? undefined : String(ctx.flags.by);
+                const targetDir = path.dirname(file);
+                let managerTop = null;
+                if (by === "manager") {
+                    managerTop = assertInsideCheckout(file, targetDir);
+                    assertInsideCheckout(path.join(targetDir, "status.jsonl"), targetDir);
+                }
+                const pause = pauseOf(file);
                 const statusNow = () => pauseStatus(readIf, file);
                 if (by !== "manager")
-                    for (const name of ["step", "goal", "reason"])
+                    for (const name of ["step", "goal", "reason", "words", "evidence"])
                         if (ctx.flags[name] !== undefined)
                             throw new CommandError(EXIT.USAGE, `unknown flag --${name}`);
                 if (by === "worker") {
@@ -1450,10 +1649,11 @@ export const decisionsCommand = {
                 else if (loneFixTask) {
                     throw new CommandError(EXIT.USAGE, "--fix-task alone takes no --by: it adds the task to a recorded Fix now and keeps who answered it");
                 }
-                const fid = path.basename(path.dirname(file));
+                const fid = path.basename(targetDir);
                 let managerFlags = null;
                 if (by === "manager") {
-                    if (managedRunFor(ctx.cwd, fid) === null)
+                    const targetTop = managerTop;
+                    if (managedRunFor(targetTop, fid) === null)
                         throw new CommandError(EXIT.USAGE, `no active managed run lists ${fid}`);
                     if (answers.length === 0)
                         throw new CommandError(EXIT.USAGE, "--by=manager needs --answer=Q{n}={letter}");
@@ -1461,9 +1661,24 @@ export const decisionsCommand = {
                         throw new CommandError(EXIT.USAGE, "--by=manager takes --answer, not --confirm, --reject, --q or --reason-file");
                     if (ctx.flags.step === undefined)
                         throw new CommandError(EXIT.USAGE, `--by=manager needs --step (1-${LAST_DECISION_STEP})`);
+                    const hasWords = ctx.flags.words !== undefined;
+                    const hasEvidence = ctx.flags.evidence !== undefined;
+                    if (hasWords && !hasEvidence)
+                        throw new CommandError(EXIT.USAGE, "--words requires --evidence (decision link or key)");
+                    if (hasEvidence && !hasWords)
+                        throw new CommandError(EXIT.USAGE, "--evidence requires --words (the owner's exact words)");
+                    let carriedOut;
+                    if (hasWords && hasEvidence) {
+                        carriedOut = {
+                            words: lineFlag("words", ctx.flags.words),
+                            evidence: validateEvidence(targetTop, ctx.flags.evidence, true),
+                        };
+                    }
                     managerFlags = {
                         ...stepFlags(ctx.flags.step, ctx.flags.goal),
                         reason: lineFlag("reason", ctx.flags.reason),
+                        top: targetTop,
+                        ...(carriedOut === undefined ? {} : { carriedOut }),
                     };
                 }
                 // The full check the fold applies, so a row is written exactly when it counts. An old
@@ -1502,8 +1717,7 @@ export const decisionsCommand = {
                         tasks.set(q, task);
                     }
                     if (managerFlags !== null) {
-                        const { reason, ...why } = managerFlags;
-                        const top = git(path.dirname(file), ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+                        const { reason, carriedOut, top, ...why } = managerFlags;
                         const readAt = containedReadAt(top, file);
                         if (decisionRouted(readIf, file))
                             throw new CommandError(EXIT.USAGE, `${path.basename(file)}: the build already acted on this pause (a build-decision row names it); no manager answer is written`);
@@ -1512,6 +1726,7 @@ export const decisionsCommand = {
                             throw new CommandError(EXIT.USAGE, `${acted.map((q) => `Q${q}`).join(", ")}: the build already acted on the recorded answer (a fix task is recorded); no manager answer is written`);
                         const questionHeader = (decisionFileHeader(readIf, file).Question ?? "").trim();
                         const verifiedProofs = new Map();
+                        const whoByQ = new Map();
                         const denied = [];
                         for (const [q, option] of picked) {
                             const it = pause.items.find((i) => i.n === q);
@@ -1538,7 +1753,8 @@ export const decisionsCommand = {
                                 }
                                 continue;
                             }
-                            const who = whoMayAnswer(readAt, file, it, option);
+                            const who = whoMayAnswer(readAt, file, it, option, carriedOut);
+                            whoByQ.set(q, who);
                             if (who.by === "owner")
                                 denied.push({ q, option, point: who.point });
                         }
@@ -1568,6 +1784,10 @@ export const decisionsCommand = {
                             ctx.log(`only the owner may change an owner answer: ${ownerHeld.map((q) => `Q${q}`).join(", ")} (the owner already answered; he can change it with --by=owner)`);
                             return EXIT_OWNER_ONLY;
                         }
+                        if (carriedOut !== undefined &&
+                            ![...picked].some(([q, option]) => whoByQ.get(q)?.point === "workflow:build.sensitive-file" && option === "Fix now")) {
+                            throw new CommandError(EXIT.USAGE, "--words and --evidence apply only when answering Fix now on a Sensitive files item");
+                        }
                         const runtime = classifyAt(ctx.cwd);
                         for (const [q, option] of picked) {
                             const it = pause.items.find((i) => i.n === q);
@@ -1589,16 +1809,21 @@ export const decisionsCommand = {
                                 continue;
                             }
                             const accepted = option === "Accept";
+                            const who = whoByQ.get(q);
+                            const isSensitiveFix = who.point === "workflow:build.sensitive-file" && option === "Fix now";
                             answerRow(file, ctx.cwd, q, accepted
                                 ? `Accept (assumed) \u2014 ${reason} (manager, ${runtime}, ${today()})`
                                 : `${option} \u2014 ${reason} (manager, ${today()})`, "manager", {
                                 why: "managed-run",
-                                point: whoMayAnswer(readAt, file, it, option).point.replace(/^ask:/, ""),
+                                point: who.point.replace(/^(?:ask|workflow):/, ""),
                                 question: it.title,
                                 chose: `${letterAt(it.options.indexOf(option))}) ${option}`,
                                 reason,
                                 ...why,
                                 runtime,
+                                ...(carriedOut !== undefined && isSensitiveFix
+                                    ? { words: carriedOut.words, evidence: carriedOut.evidence }
+                                    : {}),
                                 ...(accepted ? { assumed: true } : {}),
                                 ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                             });
@@ -1683,7 +1908,7 @@ export const decisionsCommand = {
             output: {
                 file: "the decision file read",
                 status: "the pause's Status: OPEN | ASSUMED | DECIDED",
-                items: "[{q, title, answer, by, assumed, rejected, deferred, fixTask, flag?}], answer null while unanswered, or with a flag when a manager answer stands outside an active managed run bound to the file's FID",
+                items: "[{q, title, answer, by, assumed, rejected, deferred, fixTask, words?, evidence?, flag?}], answer null while unanswered, or with a flag when a manager answer stands outside an active managed run bound to the file's FID",
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file has a malformed line",
@@ -1691,13 +1916,41 @@ export const decisionsCommand = {
             run: (ctx) => {
                 const file = path.resolve(ctx.cwd, String(ctx.flags.file));
                 const items = pauseOf(file).items;
-                const fid = path.basename(path.dirname(file));
-                const bound = items.some((i) => i.by === "manager") && managedRunFor(ctx.cwd, fid) !== null;
+                const targetDir = path.dirname(file);
+                const fid = path.basename(targetDir);
+                const rawAnswers = new Map();
+                for (const r of decisionRows(readIf, file)) {
+                    if (r.type === "decision-answer")
+                        rawAnswers.set(Number(r.q), r);
+                }
+                const hasManager = items.some((i) => i.by === "manager") ||
+                    [...rawAnswers.values()].some((r) => r.by === "manager");
+                let bound = false;
+                if (hasManager) {
+                    const realFile = fs.existsSync(file) ? fs.realpathSync(file) : path.resolve(file);
+                    const statusFile = path.join(targetDir, "status.jsonl");
+                    const realStatus = fs.existsSync(statusFile)
+                        ? fs.realpathSync(statusFile)
+                        : fs.existsSync(targetDir)
+                            ? path.join(fs.realpathSync(targetDir), "status.jsonl")
+                            : path.resolve(statusFile);
+                    const rawTop = git(path.dirname(realFile), ["rev-parse", "--show-toplevel"]);
+                    if (rawTop !== null) {
+                        const realTop = fs.existsSync(rawTop) ? fs.realpathSync(rawTop) : path.resolve(rawTop);
+                        const fileRel = path.relative(realTop, realFile);
+                        const statusRel = path.relative(realTop, realStatus);
+                        const inside = !fileRel.startsWith("..") &&
+                            !path.isAbsolute(fileRel) &&
+                            !statusRel.startsWith("..") &&
+                            !path.isAbsolute(statusRel);
+                        bound = inside && managedRunFor(realTop, fid) !== null;
+                    }
+                }
                 ctx.emit({
                     file: path.relative(ctx.cwd, file),
                     status: pauseStatus(readIf, file),
                     items: items.map((i) => {
-                        const stray = i.by === "manager" && !bound;
+                        const stray = (i.by === "manager" || rawAnswers.get(i.n)?.by === "manager") && !bound;
                         return {
                             q: i.n,
                             title: i.title,
@@ -1707,6 +1960,8 @@ export const decisionsCommand = {
                             rejected: i.rejected,
                             deferred: i.deferred,
                             fixTask: i.fixTask,
+                            ...(stray || i.words === undefined ? {} : { words: i.words }),
+                            ...(stray || i.evidence === undefined ? {} : { evidence: i.evidence }),
                             ...(i.verified ? { verified: true } : {}),
                             ...(i.proofRef !== null ? { proofRef: i.proofRef } : {}),
                             ...(stray ? { flag: `manager answer outside an active managed run for ${fid}` } : {}),

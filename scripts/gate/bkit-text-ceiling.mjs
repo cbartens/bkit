@@ -549,7 +549,7 @@ export function updateCeilings({ root, record, reason, approved }) {
       : "the owner approves the counts first";
     throw new CeilingError(
       `update refused: ${cause}. The record is unchanged.\n${shown}\n` +
-        "Show the owner these counts and ask for approval. After the owner's yes in chat, run:\n" +
+        "Show the owner these counts and ask for approval. In an active managed run, the manager may approve the counts when all the added wording carries out an owner decision, and --reason names that decision. After approval (the owner's yes in chat, or the manager's), run:\n" +
         `  pnpm bkit:text:ceiling update --reason ${shellQuote(why)} --approved ${counts}`,
     );
   }

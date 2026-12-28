@@ -63,6 +63,10 @@ export interface DecisionItem {
   deferred: boolean;
   /** Who wrote the answer (the row's `by`); null for an unanswered or an in-file answer. */
   by: string | null;
+  /** Owner's exact words when a manager answer carries out an owner decision. */
+  words?: string;
+  /** Decision link or key when a manager answer carries out an owner decision. */
+  evidence?: string;
   /** True when the answer is an engine-verified `by: "manager"` proof closure. */
   verified: boolean;
   /** `proofId` referenced by an engine-verified closure, else null. */
@@ -104,7 +108,7 @@ const lineOf = (text: string, key: string): string | null =>
 /** `A`, `B`, … for option index `i`. */
 export const letterAt = (i: number): string => String.fromCharCode(65 + i);
 /** An option entry's leading letter (`A) `) dropped, so a parsed name stays bare. */
-const bareName = (s: string): string => s.replace(/^[A-Z]\)[ \t]*/, "");
+export const bareName = (s: string): string => s.replace(/^[A-Z]\)[ \t]*/, "");
 /** A reply opening on an option letter: `B`, `B)`, `B — …`, `B) {option} …`, `B {option} …`. */
 const LETTER_REPLY = /^([A-Za-z])(?:\)|(?=[ \t—:,.-]|$))[ \t]*(?:[—:,.-][ \t]*)?/;
 
@@ -398,6 +402,8 @@ function foldDecision(read: ReadText, rel: string, answersOf?: string, textOnly 
       deferred: a.deferred !== undefined && a.deferred !== false,
       by: typeof a.by === "string" ? a.by : null,
       fixTask: fixTaskOf(a.fixTask === undefined ? null : String(a.fixTask)),
+      ...(typeof a.words === "string" ? { words: a.words } : {}),
+      ...(typeof a.evidence === "string" ? { evidence: a.evidence } : {}),
       verified: a.verified === true,
       proofRef: typeof a.proofRef === "string" ? a.proofRef : null,
     };
@@ -1287,6 +1293,11 @@ export interface WhoMayAnswer {
 }
 
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
+export const OWNER_ONLY_PROTECTED_PATH =
+  /\.github[/\\]+(?:\.[/\\]+)*workflows(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])\.env(?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])scripts[/\\]+(?:\.[/\\]+)*secrets(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])\.(?:claude|cursor|codex)[/\\]+(?:\.[/\\]+)*bkit-cloud\.md(?=$|[^A-Za-z0-9_-])/i;
+const SENSITIVE_FILE_REF = /\bSensitive files?\b|\bsensitive-file\b|\bprotected files?\b/i;
+const OTHER_HARD_BLOCKER =
+  /\b(?:forbids it|No downgrades|Fix code not gates|test exception|no-test-first|test-first-malformed|test-first-unread|exception-refused|test-loosened|architectural\s+(?:decision|finding|redesign|blocker|hard blocker))\b|\bFixable(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?false\b|\bClass(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?architectural\b/i;
 
 /** Closed cause enum for why an `UNPROVEN` item cannot be closed under `workflow:build.test-proof-equivalent`. */
 export type TestProofRefusalCause =
@@ -1420,14 +1431,18 @@ export function unprovenProofCheck(
  * review, the loop question and every fix, stop or retry on a verify, holistic, tests or challenge
  * pause go to the manager; an `UNPROVEN` `Accept` backed by a live hash-matched
  * `history-equivalent` proof goes to the manager under `workflow:build.test-proof-equivalent`;
- * accepting a gap, a hard blocker, a `Sensitive files` item, an owner-only pause question, an
- * unknown question and a challenge finding the manager may not accept go to the owner.
+ * accepting a gap, a hard blocker, an owner-only pause question, an unknown question and a
+ * challenge finding the manager may not accept go to the owner. A `Fix now` on a `Sensitive files`
+ * item or a review finding held only by a protected file may be answered by the manager only when
+ * `carriedOut` supplies the owner's words and decision link and the item does not name a CI
+ * workflow or environment file.
  */
 export function whoMayAnswer(
   read: ReadText,
   rel: string,
   item: DecisionItem,
   option: string,
+  carriedOut?: { words: string; evidence: string },
 ): WhoMayAnswer {
   const folded = foldDecision(read, rel);
   const { Question: question = "", From: from = "", Plan: plan = "" } = folded.header;
@@ -1448,7 +1463,43 @@ export function whoMayAnswer(
   ];
   const managerPoint = typeof entry === "string" ? entry : entry?.[from];
   if (managerPoint === undefined) return { by: "owner", point: "unclassified" };
-  if (/\bSensitive files\b/i.test(item.title)) {
+  const task = /^task\s+(\d+)\b/i.exec(item.title.trim());
+  const text = plan === "" ? null : read(plan);
+  const block =
+    task === null || text === null
+      ? undefined
+      : parsePlanBlocks(text).tasks.find((t) => t.task === Number(task[1]))?.text;
+  const isNonFixableChallenge =
+    question === "CHALLENGE" &&
+    block !== undefined &&
+    (!/\*\*Fixable:\*\*\s*true\b/i.test(block) || /\*\*Class:\*\*\s*architectural\b/i.test(block));
+  const isUnresolvedChallenge = question === "CHALLENGE" && block === undefined;
+  const hasOtherHardBlocker =
+    OTHER_HARD_BLOCKER.test(item.title) ||
+    OTHER_HARD_BLOCKER.test(item.text) ||
+    OTHER_HARD_BLOCKER.test(item.reason);
+  const hasCarriedOut =
+    carriedOut !== undefined && carriedOut.words.trim() !== "" && carriedOut.evidence.trim() !== "";
+  const isFixNow = bareName(option.trim()) === "Fix now";
+  const strictlyOwnerPath =
+    OWNER_ONLY_PROTECTED_PATH.test(item.title) || OWNER_ONLY_PROTECTED_PATH.test(item.text);
+  if (strictlyOwnerPath && (isFixNow || hasCarriedOut)) {
+    return { by: "owner", point: "workflow:build.sensitive-file" };
+  }
+  const isSensitiveTitle = /\bSensitive files\b/i.test(item.title);
+  const isSensitiveBlocker =
+    item.recommended === null &&
+    SENSITIVE_FILE_REF.test(item.reason) &&
+    !hasOtherHardBlocker &&
+    !isNonFixableChallenge &&
+    !isUnresolvedChallenge;
+  if (isSensitiveTitle || isSensitiveBlocker) {
+    if (hasOtherHardBlocker || isNonFixableChallenge || isUnresolvedChallenge) {
+      return { by: "owner", point: HARD_BLOCKER_POINT };
+    }
+    if (hasCarriedOut && isFixNow && !strictlyOwnerPath) {
+      return { by: "manager", point: "workflow:build.sensitive-file" };
+    }
     return { by: "owner", point: "workflow:build.sensitive-file" };
   }
   const manager: WhoMayAnswer = { by: "manager", point: `ask:${managerPoint}` };
@@ -1458,12 +1509,9 @@ export function whoMayAnswer(
   if (bareName(option.trim()) !== "Accept") return manager;
   if (question === "PLAN_REVIEW") return manager;
   if (question !== "CHALLENGE") return owner;
-  const task = /^task\s+(\d+)\b/i.exec(item.title.trim());
-  const text = plan === "" ? null : read(plan);
-  if (task === null || text === null) return owner;
-  const block = parsePlanBlocks(text).tasks.find((t) => t.task === Number(task[1]))?.text;
-  const severity = block === undefined ? undefined : SEVERITY.exec(block)?.[1];
-  const fixable = block !== undefined && /\*\*Fixable:\*\*\s*true\b/.test(block);
+  if (block === undefined) return owner;
+  const severity = SEVERITY.exec(block)?.[1];
+  const fixable = /\*\*Fixable:\*\*\s*true\b/.test(block);
   return (severity === "MEDIUM" || severity === "LOW") && fixable ? manager : owner;
 }
 

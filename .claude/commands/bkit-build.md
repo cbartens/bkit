@@ -224,7 +224,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
      - Title each item `Task {N}` from its `TASK {N}` gap line, so a decision tick finds the task. A gap with no task number gets its description as the title.
      - A fixable gap → options `Accept` and `Fix now`, with a recommendation per item.
      - `forbids it` gap: hard blocker; title it with its one file and rule; `Fix now` adds opt-out.
-     - A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → write a hard blocker titled `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when untasked. State `{change}` on `{file}` in plain English, with options `Accept` and `Fix now` (where `Fix now` approves that change) and `Recommended: none — only you can approve a sensitive-file change`.
+     - A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → write a hard blocker titled `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when untasked. State `{change}` on `{file}` in plain English, with options `Accept` and `Fix now` (where `Fix now` approves that change) and `Recommended: none — only you can approve a sensitive-file change`. In an active managed run, the manager may answer `Fix now` with `--words` and `--evidence` only when the edit carries out an earlier owner decision (never CI workflows or environment files).
      - Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - A group-gate failure is never an item: the loop question carries it.
    - **If** `PAUSE_QUESTION` = `CHALLENGE`:
@@ -322,7 +322,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
        - Rewrite its rows in the `Derived Test Matrix` to match the new `TEST FIRST`.
        - Keep the task's number, title, group and meta line, `**Fixable:** false` included.
        - Keep it open; Step 7 builds it.
-     - **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task, because Step 14 reads the owner answer directly.
+     - **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task, because Step 14 reads the recorded owner or manager carried-out-decision answer directly.
      - **If** the item is a `Sensitive files` gap on an unticked `TASK {N}` with no `DONE — TASK {N}` in `build-plan-tasks-{GROUP}-log.md` → keep `TASK {N}` in place, apply any owner direction to it, and record `--fix-task=Q{n}={N}` instead of minting a new task.
      - **Else** → write a new task block:
        - Use the task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), numbered one above the plan's highest task.
@@ -1206,7 +1206,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `attempt` as `TEST_ATTEMPT`. This resume-only read does not route.
 2. Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
-3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any owner-answered `Fix now` `Sensitive files` entries in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
+3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any `Fix now` `Sensitive files` entries answered by `owner` (or by `manager` with `words` and `evidence` carrying out an earlier owner decision) in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
 4. **Subagent:** Invoke `@bkit-debug-failure-remediate` using `Agent` tool:
    Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Invocation: `{INVOCATION}`. **If** `APPROVED_SENSITIVE` is set → add `Approved sensitive files`: `{APPROVED_SENSITIVE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, latest `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-*.md`.

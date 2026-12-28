@@ -135,6 +135,28 @@ const GROUP4_DELEGATION_RE =
 /** Approved Group 4 `TEST EXCEPTION` phrase permitted alongside owner-only enforcement. */
 const PERMITTED_TEST_EXCEPTION_PHRASE = "build orchestrator after the owner approves it";
 
+/** Points where the exact carried-out-decision manager exception is permitted alongside owner-only enforcement. */
+const CARRIED_OUT_DECISION_POINTS = new Set([
+  "rule:sensitive-files",
+  "prompt:sensitive-file-blocked",
+  "prompt:sensitive-file-fix-now",
+  "workflow:build.sensitive-file",
+  "workflow:debug.sensitive-file",
+]);
+
+/** Exact literal phrases carrying the single carried-out-decision exception on protected-file surfaces. */
+const PERMITTED_CARRIED_OUT_DECISION_PHRASES = [
+  "— or, in an active managed run, a manager approval naming the owner's words and decision link for an edit that only carries out an earlier owner decision (never CI workflows, secrets, environment files, releases, deployment, infrastructure, repository access, branch protection, or a guard/check loosening)",
+  "— or by `manager` with both `words` and `evidence` naming the carried-out owner decision —",
+  "In an active managed run, the manager may answer `Fix now` with `--words` and `--evidence` only when the edit carries out an earlier owner decision (never CI workflows or environment files).",
+  "recorded owner or manager carried-out-decision answer",
+  "(or by `manager` with `words` and `evidence` carrying out an earlier owner decision)",
+  "(from the owner, or in an active managed run from the manager naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows or environment files)",
+  "(from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files)",
+  '"\{BKIT\}" decisions record --file="\{STATUS\}" --workflow=debug --by=manager --question="Q1 — Sensitive file: \{file\}" --chose="A) Approve" --step=2 --reason="\{reason\}" --words="\{words\}" --evidence="\{evidence\}"',
+  "(from the owner, or in an active managed run from the manager naming the owner's words and decision link for an edit that carries out an earlier owner decision, recorded via Step 6 sub-step 5's `decisions record --by=manager` command; never CI workflows, environment or secrets files)",
+];
+
 interface AuthorityRow {
   line: number;
   point: string;
@@ -670,9 +692,14 @@ function findGroup4DelegationViolations(
 ): AuthorityDiagnostic[] {
   const diagnostics: AuthorityDiagnostic[] = [];
   for (const entry of entries) {
-    const scrubbed = entry.permitTestException
+    let scrubbed = entry.permitTestException
       ? entry.text.replaceAll(PERMITTED_TEST_EXCEPTION_PHRASE, "")
       : entry.text;
+    if (CARRIED_OUT_DECISION_POINTS.has(entry.point)) {
+      for (const phrase of PERMITTED_CARRIED_OUT_DECISION_PHRASES) {
+        scrubbed = scrubbed.replaceAll(phrase, "");
+      }
+    }
     const match = GROUP4_DELEGATION_RE.exec(scrubbed);
     if (match) {
       diagnostics.push({
@@ -2659,6 +2686,52 @@ describe("who-may-answer points", () => {
     expect(Object.keys(OWNER_ONLY_QUESTIONS).sort()).toEqual(
       ["CHANGED_TESTS", "CHECK_HARM", "UNPROVEN", "UNSETTLED"].sort(),
     );
+  });
+
+  const rowText = (row: AuthorityRow | undefined): string =>
+    `${row?.trigger ?? ""} ${row?.attribution ?? ""} ${row?.why ?? ""}`;
+
+  it("protected-file rows name the carried-out-decision exception and no other delegation", () => {
+    const coreMd = readRepo(CORE_WORKFLOWS_DOC);
+    const { rows, diagnostics } = parseAuthorityTable(coreMd, CORE_WORKFLOWS_DOC);
+    expect(diagnostics, JSON.stringify(diagnostics, null, 2)).toEqual([]);
+    const byPoint = new Map(rows.map((r) => [r.point, r]));
+
+    const protectedPoints = [
+      "rule:sensitive-files",
+      "workflow:build.sensitive-file",
+      "workflow:debug.sensitive-file",
+      "prompt:sensitive-file-fix-now",
+    ] as const;
+
+    for (const point of protectedPoints) {
+      const row = byPoint.get(point);
+      expect(row, `missing ${point} row`).toBeDefined();
+      expect(row?.group, `${point} must stay in Group 4`).toBe("4");
+      const text = rowText(row);
+      expect(text, `${point} must name the manager exception`).toMatch(/\bmanager\b/i);
+      expect(text, `${point} must scope the exception to carrying out an owner decision`).toMatch(
+        /(?:carries out|carried-out)[^.]*owner decision|owner decision/i,
+      );
+    }
+
+    const otherDelegation = findGroup4DelegationViolations([
+      {
+        file: ".bkit/core/workflows/bkit-build.md",
+        point: "workflow:build.test-exception",
+        text: "In a managed run the manager may grant a test exception.",
+      },
+      {
+        file: ".bkit/core/.agents/rules.md",
+        point: "rule:sensitive-files",
+        text: "A standing permission lets the manager edit any sensitive file.",
+      },
+    ]);
+    expect(otherDelegation).toHaveLength(2);
+    expect(otherDelegation.map((d) => d.point)).toEqual([
+      "workflow:build.test-exception",
+      "rule:sensitive-files",
+    ]);
   });
 
   it("workflow:build.test-proof-equivalent is classified in Group 2 across core and rendered workflows.md while workflow:build.test-exception stays Group 4", () => {

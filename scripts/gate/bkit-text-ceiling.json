@@ -1,14 +1,14 @@
 {
   "rules": {
-    "ceiling": 5884,
-    "reason": "Decision order: departing from any recorded decision goes to the human (owner, 28 Dec 2026)"
+    "ceiling": 5945,
+    "reason": "1360: merge dev + carried-out-decision approvals (Q225 A, Q228 B, Q232 A)"
   },
   "prompts": {
-    "ceiling": 89339,
-    "reason": "Decision order: departing from any recorded decision goes to the human (owner, 28 Dec 2026)"
+    "ceiling": 89819,
+    "reason": "1360: merge dev + carried-out-decision approvals (Q225 A, Q228 B, Q232 A)"
   },
   "workflows": {
-    "ceiling": 58782,
-    "reason": "1308: merge dev + Serena worktree switch/restore clauses across 5 workflows"
+    "ceiling": 58973,
+    "reason": "1360: merge dev + carried-out-decision approvals (Q225 A, Q228 B, Q232 A)"
   }
 }

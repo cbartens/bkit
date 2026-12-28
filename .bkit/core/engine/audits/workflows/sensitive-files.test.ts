@@ -690,4 +690,74 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
       "APPROVED_SENSITIVE calculation must run unconditionally outside the resume-only TEST_ATTEMPT guard",
     ).toBe(false);
   });
+
+  it("build and debug accept a manager approval only when it names its decision", () => {
+    const build = read("workflows/bkit-build.md");
+    const buildPause = section(build, /Decision Pause/);
+    const buildSensitiveLines = buildPause
+      .split("\n")
+      .filter((l) => /sensitive[- ]file/i.test(l))
+      .join("\n");
+    expect(
+      buildSensitiveLines,
+      "build Decision Pause sensitive-file text names manager approval for a carried-out decision",
+    ).toMatch(/\bmanager\b/i);
+    expect(
+      buildSensitiveLines,
+      "build Decision Pause sensitive-file text requires owner words and decision link",
+    ).toMatch(/(?:words|evidence|owner decision)/i);
+
+    const debug = read("workflows/bkit-debug.md");
+    const step6Ask = subStep(section(debug, /Step 6 — Failure Diagnose/), 5);
+    const step8 = section(debug, /Step 8 — Failure Remediate Soak/);
+    for (const [label, body] of [
+      ["debug Step 6 sub-step 5", step6Ask],
+      ["debug Step 8", step8],
+    ] as const) {
+      expect(body, `${label} names manager approval for a carried-out decision`).toMatch(
+        /\bmanager\b/i,
+      );
+      expect(body, `${label} requires owner words or decision link`).toMatch(
+        /(?:words|evidence|owner decision)/i,
+      );
+    }
+
+    for (const name of ["bkit-build-plan-tasks", "bkit-build-plan-gaps-remediate"]) {
+      const prompt = read(`prompts/${name}.md`);
+      const line = lineWith(prompt, "Sensitive files: {file} not named in the plan", name);
+      expect(line, `${name} accepts Fix now by manager with its owner decision`).toMatch(
+        /\bmanager\b/i,
+      );
+      expect(line, `${name} requires words and evidence on a manager approval`).toMatch(
+        /\bwords\b.*\bevidence\b|\bevidence\b.*\bwords\b/i,
+      );
+    }
+  });
+
+  it("debug Step 6 and Step 8 do not record a manager sensitive-file approval via bare --type=owner-answer without engine enforcement", () => {
+    const debug = read("workflows/bkit-debug.md");
+    const step6Ask = subStep(section(debug, /Step 6 — Failure Diagnose/), 5);
+    expect(
+      step6Ask,
+      "Step 6 sub-step 5 invokes an engine bkit command with --by=manager for manager sensitive-file approvals",
+    ).toMatch(/"\{BKIT\}"[^\n]*--by=manager/);
+    expect(step6Ask, "Step 6 sub-step 5 passes --words to the engine command").toMatch(
+      /"\{BKIT\}"[^\n]*--words=/,
+    );
+    expect(step6Ask, "Step 6 sub-step 5 passes --evidence to the engine command").toMatch(
+      /"\{BKIT\}"[^\n]*--evidence=/,
+    );
+    expect(
+      step6Ask,
+      "Step 6 sub-step 5 does not record every reply via unconditional bare --type=owner-answer first",
+    ).not.toMatch(/On reply, record `--type=owner-answer` first\./);
+
+    const step8 = section(debug, /Step 8 — Failure Remediate Soak/);
+    expect(
+      step8,
+      "Step 8 enforces manager sensitive-file approvals through the engine command or Step 6 sub-step 5's engine-enforced handler",
+    ).toMatch(
+      /Step 6 sub-step 5[^\n]*(?:engine|command|approval|recording|validation|handler|protocol)|"\{BKIT\}"[^\n]*--by=manager[^\n]*--words=[^\n]*--evidence=/i,
+    );
+  });
 });

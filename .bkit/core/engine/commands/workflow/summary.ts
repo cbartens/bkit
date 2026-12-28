@@ -402,24 +402,26 @@ function exceptionEntries(lines: string[], fieldLines: number[]): string[] {
   return out;
 }
 
-/** The choice rows a workflow wrote for a choice it took without the owner, a repeated row once. */
+/** The choice rows a workflow wrote for a choice it took without the owner, keeping the latest row per file-backed `(workflow, file, q)` and `debug.sensitive-file` key and deduplicating others. */
 function choiceRowsOf(rows: Row[]): Row[] {
-  const seen = new Set<string>();
-  return rows.filter((r) => {
-    if (r.type !== "decision-answer" || typeof r.point !== "string") return false;
-    if (typeof r.question !== "string" || typeof r.chose !== "string") return false;
-    const key = JSON.stringify([
-      r.workflow,
-      r.point,
-      r.artifact ?? r.file,
-      r.q,
-      r.question,
-      r.chose,
-    ]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const byKey = new Map<string, number>();
+  const out: Row[] = [];
+  for (const r of rows) {
+    if (r.type !== "decision-answer" || typeof r.point !== "string") continue;
+    if (typeof r.question !== "string" || typeof r.chose !== "string") continue;
+    const isFileBacked = typeof r.file === "string" && typeof r.q === "number";
+    const key = isFileBacked
+      ? JSON.stringify(["file", r.workflow, r.file, r.q])
+      : JSON.stringify([r.workflow, r.point, r.artifact ?? r.file, r.q, r.question, r.chose]);
+    const prev = byKey.get(key);
+    if (prev !== undefined) {
+      if (isFileBacked || r.point === "debug.sensitive-file") out[prev] = r;
+      continue;
+    }
+    byKey.set(key, out.length);
+    out.push(r);
+  }
+  return out;
 }
 
 interface PlanReviewState {
@@ -536,7 +538,13 @@ function choiceLine(
     const evidence = str(row.evidence) === undefined ? "" : `; evidence ${str(row.evidence)}`;
     return `${head} settled as ${String(row.chose)}${reason}${evidence} ${who}.${note} Answer after close to override.${tail}`;
   }
-  const base = `${head} taken as ${String(row.chose)}${reason} ${who}.${note}`;
+  const words = str(row.words);
+  const evidence = str(row.evidence);
+  const carriedOutParts: string[] = [];
+  if (words !== undefined) carriedOutParts.push(`owner words: "${words}"`);
+  if (evidence !== undefined) carriedOutParts.push(`decision: ${evidence}`);
+  const carriedOut = carriedOutParts.length > 0 ? `; ${carriedOutParts.join("; ")}` : "";
+  const base = `${head} taken as ${String(row.chose)}${reason}${carriedOut} ${who}.${note}`;
   if (row.assumed !== true || !point.startsWith("build.")) return `${base}${tail}`;
   const state =
     workflow === "ship"
@@ -826,9 +834,33 @@ export function buildSummary(input: SummaryInput): Summary {
   if (assumed.length > 0)
     concerns.push(`${assumed.length} item(s) accepted without the owner (assumed)`);
   // A manager's answer is never the owner's: every verdict built on one reads CONCERNS.
+  const managerConcerned = new Set<string>();
   for (const rel of decided)
-    for (const i of decisionItems(read, rel, "build").filter((d) => d.by === "manager"))
+    for (const i of decisionItems(read, rel, "build").filter((d) => d.by === "manager")) {
+      managerConcerned.add(`${rel}\0${i.n}`);
       concerns.push(`Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}`);
+    }
+  for (const r of choiceRowsOf(ownChoices)) {
+    if (r.by !== "manager") continue;
+    const file = str(r.file) ?? str(r.artifact) ?? "";
+    const key = `${file}\0${String(r.q ?? "")}`;
+    if (file !== "" && managerConcerned.has(key)) continue;
+    if (file !== "" && typeof r.q === "number" && read(file) !== null) {
+      const foldedItem = decisionItems(read, file).find((d) => d.n === r.q);
+      if (foldedItem !== undefined && foldedItem.by !== "manager") continue;
+    }
+    if (
+      r.point === "build.sensitive-file" ||
+      r.point === "debug.sensitive-file" ||
+      str(r.words) !== undefined ||
+      str(r.evidence) !== undefined
+    ) {
+      const ev = str(r.evidence) === undefined ? "" : ` (${str(r.evidence)})`;
+      concerns.push(
+        `Protected edit approved by the manager, not the owner: ${String(r.question ?? "")}${ev}`,
+      );
+    }
+  }
   // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
   const suppressedPlan =
     workflow === "ship" || workflow === "build"

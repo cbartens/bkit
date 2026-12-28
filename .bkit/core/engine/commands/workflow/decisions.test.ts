@@ -20,6 +20,7 @@ import { EXIT_ROW_REFUSED } from "./ledgers";
 import { decisionHeader, decisionItems, openDecision, parseDecisionItems } from "./open-decision";
 import { buildBlock } from "./run-facts";
 import { blockHash } from "./test-identity";
+import { ownerStops, ownerWaitSpans } from "./time-split";
 
 vi.mock("node:fs", { spy: true });
 
@@ -8195,6 +8196,1116 @@ describe("bkit decisions apply --by=manager", () => {
     expect(answerRows(file)).toEqual(before);
     expect(answerRows(file).filter((x) => x.by === "manager")).toEqual([]);
   });
+
+  const sensitiveItem = (target: string, n = 1) => [
+    `**Q${n} — ${target} (Sensitive files):** Task needs to edit \`${target}\`. Approve this sensitive-file change?`,
+    "A) Accept — the item is recorded as accepted and the build moves on",
+    "B) Fix now — a fix task is added to the plan",
+    "Recommended: none — only you can approve a sensitive-file change",
+    "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+    "",
+  ];
+  const OWNER_WORDS = "Split is right";
+  const OWNER_EVIDENCE = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762";
+
+  it("apply --by=manager records a protected edit that carries out an owner decision", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
+    );
+    const r = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(file);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      why: "managed-run",
+      words: OWNER_WORDS,
+      evidence: OWNER_EVIDENCE,
+    });
+    expect(String(rows[0]!.answer)).toMatch(/^Fix now/);
+    const answers = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(answers.code, answers.err).toBe(0);
+    expect(answers.json.items[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      words: OWNER_WORDS,
+      evidence: OWNER_EVIDENCE,
+    });
+    expect(String(answers.json.items[0].answer)).toMatch(/^Fix now/);
+  });
+
+  it("apply --by=manager refuses a protected edit without the owner's words or the link", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
+    );
+    const noBoth = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+    );
+    expect(noBoth.code).toBe(EXIT_OWNER_ONLY);
+    const noEvidence = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+    );
+    expect([2, EXIT_OWNER_ONLY]).toContain(noEvidence.code);
+    expect(said(noEvidence)).not.toMatch(/unknown flag/i);
+    expect(said(noEvidence)).toMatch(/evidence/i);
+    const noWords = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect([2, EXIT_OWNER_ONLY]).toContain(noWords.code);
+    expect(said(noWords)).not.toMatch(/unknown flag/i);
+    expect(said(noWords)).toMatch(/words/i);
+    const badEvidence = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      "--evidence=not-a-valid-ref",
+    );
+    expect(badEvidence.code).toBe(2);
+    expect(said(badEvidence)).not.toMatch(/unknown flag/i);
+    expect(answerRows(file)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses a carried-out decision outside a bound managed run", async () => {
+    const { root, logs } = checkout();
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
+    );
+    const none = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(none.code).toBe(2);
+    expect(said(none)).not.toMatch(/unknown flag/i);
+    expect(said(none)).toContain("no active managed run lists");
+    bind(root, "9-other");
+    const other = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(other.code).toBe(2);
+    expect(said(other)).toContain("no active managed run lists");
+    expect(answerRows(file)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses a CI workflow or environment file even with a decision", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const ciFile = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem(".github/workflows/bkit-ci.yml"),
+    );
+    const ci = await manager(
+      root,
+      ciFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(ci.code).toBe(EXIT_OWNER_ONLY);
+    expect(said(ci)).not.toMatch(/unknown flag/i);
+    expect(answerRows(ciFile)).toEqual([]);
+
+    const { root: envRoot, logs: envLogs } = checkout();
+    bind(envRoot);
+    const envFile = pauseFile(
+      envLogs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem(".env.local"),
+    );
+    const env = await manager(
+      envRoot,
+      envFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(env.code).toBe(EXIT_OWNER_ONLY);
+    expect(said(env)).not.toMatch(/unknown flag/i);
+    expect(answerRows(envFile)).toEqual([]);
+  });
+
+  it("apply --by=manager takes a review finding held only by the protected file", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [[3, "HIGH"]]);
+    const file = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      [
+        "**Q1 — Task 3 [scripts/gate/bkit-text-ceiling.mjs:10]:** HIGH: refusal text in `scripts/gate/bkit-text-ceiling.mjs` is outdated (Sensitive files). Fix it now?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — touches a Sensitive files path",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const r = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      "--words=Q199 A",
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(file);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      why: "managed-run",
+      words: "Q199 A",
+      evidence: OWNER_EVIDENCE,
+    });
+    expect(String(rows[0]!.answer)).toMatch(/^Fix now/);
+  });
+
+  it("a carried-out decision never unlocks Accept or another owner-only question", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const sensitiveFile = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
+    );
+    const accept = await manager(
+      root,
+      sensitiveFile,
+      "--answer=Q1=A",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(accept.code).toBe(EXIT_OWNER_ONLY);
+    expect(said(accept)).not.toMatch(/unknown flag/i);
+    expect(answerRows(sensitiveFile)).toEqual([]);
+
+    const { root: uRoot, logs: uLogs } = checkout();
+    bind(uRoot);
+    const unprovenFile = pauseFile(
+      uLogs,
+      ["Question: UNPROVEN", "From: verify", "Group: 1"],
+      [
+        "**Q1 — Task 3 [src/a.ts:10]:** Test could not be proven red. Grant a test exception?",
+        "A) Accept — record a TEST EXCEPTION",
+        "B) Fix now — write the test and prove it red",
+        "Recommended: none — only the owner grants a test exception",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const other = await manager(
+      uRoot,
+      unprovenFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(other.code).toBe(EXIT_OWNER_ONLY);
+    expect(said(other)).not.toMatch(/unknown flag/i);
+    expect(said(other)).toContain("workflow:build.test-exception");
+    expect(answerRows(unprovenFile)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses .envrc, .env-prod, sentence-final .env, and backslash CI workflow paths", async () => {
+    const cases: Array<{ label: string; lines: string[] }> = [
+      { label: ".envrc", lines: sensitiveItem(".envrc") },
+      { label: ".env-prod", lines: sensitiveItem(".env-prod") },
+      { label: ".env_local", lines: sensitiveItem(".env_local") },
+      {
+        label: "sentence-final .env.",
+        lines: [
+          "**Q1 — Environment config (Sensitive files):** Task needs to edit .env. Approve this change?",
+          "A) Accept — the item is recorded as accepted and the build moves on",
+          "B) Fix now — a fix task is added to the plan",
+          "Recommended: none — only you can approve a sensitive-file change",
+          "Default if unanswered: the run waits for you",
+          "",
+        ],
+      },
+      {
+        label: "markdown-wrapped **.env** and .env.local?",
+        lines: [
+          "**Q1 — Environment config (Sensitive files):** Should task update **.env** or .env.local?",
+          "A) Accept — the item is recorded as accepted and the build moves on",
+          "B) Fix now — a fix task is added to the plan",
+          "Recommended: none — only you can approve a sensitive-file change",
+          "Default if unanswered: the run waits for you",
+          "",
+        ],
+      },
+      { label: "backslash CI workflow", lines: sensitiveItem(".github\\workflows\\bkit-ci.yml") },
+      { label: "bare .github/workflows", lines: sensitiveItem(".github/workflows") },
+    ];
+    for (const c of cases) {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(logs, ["Question: VERIFY_GAPS", "From: verify", "Group: 1"], c.lines);
+      const r = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${OWNER_EVIDENCE}`,
+      );
+      expect(r.code, `${c.label}: ${said(r)}`).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(file), c.label).toEqual([]);
+    }
+  });
+
+  it("apply --by=manager refuses ladder, goal, and agent-decided ledger keys as --evidence", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    fs.mkdirSync(path.join(root, ".agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".agents/rules.md"),
+      "<!-- bkit:end -->\n\n## Project Goals\n\n- **Fewer tokens:** keep it short.\n",
+    );
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "docs/decisions.jsonl"),
+      `${JSON.stringify({
+        schema: 3,
+        ts: 1798416343749,
+        firstTs: 1798416343749,
+        updates: 1,
+        kind: "decision",
+        key: "agent-assumed-key",
+        repo: "cbartens/bkit",
+        bkit: { version: "6.3.0" },
+        by: { workflow: "build", step: "build-decision" },
+        references: [],
+        summary: "Agent-assumed decision",
+        description: "Assumed by an agent, not the owner.",
+        rationale: "Assumed at step 5.",
+        alternatives: [],
+        status: "ACTIVE",
+        decided: { by: "agent", step: 5 },
+      })}\n`,
+    );
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
+    );
+    for (const bad of ["ladder:maintainability", "goal:Fewer tokens", "agent-assumed-key"]) {
+      const r = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${bad}`,
+      );
+      expect(r.code, `${bad}: ${said(r)}`).toBe(2);
+      expect(said(r), bad).not.toMatch(/ladder:|goal:/);
+      expect(answerRows(file), bad).toEqual([]);
+    }
+  });
+
+  it("apply --by=manager refuses Fix code not gates, exception-refused, and Fixable: false architectural blockers even when their prose mentions sensitive or protected files", async () => {
+    const { root: gateRoot, logs: gateLogs } = checkout();
+    bind(gateRoot);
+    const gateFile = pauseFile(
+      gateLogs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      [
+        "**Q1 — Task 3 [src/a.ts:10]:** Fix code not gates forbids it: linter opt-out on a protected file.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — Fix code not gates forbids it on protected file",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const gate = await manager(
+      gateRoot,
+      gateFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(gate.code, said(gate)).toBe(EXIT_OWNER_ONLY);
+    expect(said(gate)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(gateFile)).toEqual([]);
+
+    const { root: excRoot, logs: excLogs } = checkout();
+    bind(excRoot);
+    const excFile = pauseFile(
+      excLogs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      [
+        "**Q1 — Task 4 [src/b.ts:10]:** exception-refused: planned test for a sensitive file was refused.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — exception-refused on sensitive file",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const exc = await manager(
+      excRoot,
+      excFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(exc.code, said(exc)).toBe(EXIT_OWNER_ONLY);
+    expect(said(exc)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(excFile)).toEqual([]);
+
+    const { root: archRoot, logs: archLogs } = checkout();
+    bind(archRoot);
+    fs.mkdirSync(path.join(archRoot, "docs/plans/202610"), { recursive: true });
+    fs.writeFileSync(
+      path.join(archRoot, PLAN),
+      [
+        "# Plan",
+        "",
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: findings",
+        "<!-- bkit:task 5 start -->",
+        "- [ ] **TASK 5:** architectural finding touching a protected file",
+        "  **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `src/c.ts:10` · **Round:** 1",
+        "  - **DONE WHEN:** owner chooses the architecture",
+        "<!-- bkit:task 5 end -->",
+        "<!-- bkit:group 1 end -->",
+        "",
+      ].join("\n"),
+    );
+    const archFile = pauseFile(
+      archLogs,
+      ["Question: CHALLENGE", "From: challenge", `Plan: ${PLAN}`, "Group: 1"],
+      [
+        "**Q1 — Task 5 [src/c.ts:10]:** Architectural decision on a protected file. Fix it now?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — architectural decision on a protected file",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const arch = await manager(
+      archRoot,
+      archFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(arch.code, said(arch)).toBe(EXIT_OWNER_ONLY);
+    expect(said(arch)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(archFile)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses recommended CHALLENGE and VERIFY_GAPS Fix now items naming a CI workflow or environment file", async () => {
+    const { root: ciRoot, logs: ciLogs } = checkout();
+    bind(ciRoot);
+    writePlan(ciRoot, [[3, "HIGH"]]);
+    const ciFile = pauseFile(
+      ciLogs,
+      ["Question: CHALLENGE", "From: challenge", `Plan: ${PLAN}`, "Group: 1"],
+      [
+        "**Q1 — Task 3 [.github/workflows/bkit-ci.yml:12]:** CI workflow check misses a lane. Fix it now?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — step 1: CI lane check is incomplete",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const ci = await manager(
+      ciRoot,
+      ciFile,
+      "--answer=Q1=B",
+      "--step=1",
+      "--reason=fix CI lane check",
+    );
+    expect(ci.code, said(ci)).toBe(EXIT_OWNER_ONLY);
+    expect(said(ci)).toContain("workflow:build.sensitive-file");
+    expect(answerRows(ciFile)).toEqual([]);
+
+    const { root: envRoot, logs: envLogs } = checkout();
+    bind(envRoot);
+    const envFile = pauseFile(
+      envLogs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      [
+        "**Q1 — Task 4 [.env.local:3]:** Local config in `.env.local` is missing a key. Fix it now?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — step 1: restore missing key",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const env = await manager(
+      envRoot,
+      envFile,
+      "--answer=Q1=B",
+      "--step=1",
+      "--reason=restore missing key",
+    );
+    expect(env.code, said(env)).toBe(EXIT_OWNER_ONLY);
+    expect(said(env)).toContain("workflow:build.sensitive-file");
+    expect(answerRows(envFile)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses .envrc, sentence-punctuated .env, backslash CI workflow paths, and secrets files", async () => {
+    const cases: Array<{ label: string; lines: string[] }> = [
+      { label: ".envrc", lines: sensitiveItem(".envrc") },
+      { label: ".envrc.local", lines: sensitiveItem(".envrc.local") },
+      { label: ".env-prod", lines: sensitiveItem(".env-prod") },
+      { label: ".env_local", lines: sensitiveItem(".env_local") },
+      {
+        label: "sentence-punctuated .env?",
+        lines: [
+          "**Q1 — Environment config (Sensitive files):** Task wants to update .env? Approve this change?",
+          "A) Accept — the item is recorded as accepted and the build moves on",
+          "B) Fix now — a fix task is added to the plan",
+          "Recommended: none — only you can approve a sensitive-file change",
+          "Default if unanswered: the run waits for you",
+          "",
+        ],
+      },
+      {
+        label: "sentence-punctuated .env.",
+        lines: [
+          "**Q1 — Environment config (Sensitive files):** Task needs to edit .env. Approve this change?",
+          "A) Accept — the item is recorded as accepted and the build moves on",
+          "B) Fix now — a fix task is added to the plan",
+          "Recommended: none — only you can approve a sensitive-file change",
+          "Default if unanswered: the run waits for you",
+          "",
+        ],
+      },
+      { label: "backslash CI workflow", lines: sensitiveItem(".github\\workflows\\bkit-ci.yml") },
+      { label: "secrets script", lines: sensitiveItem("scripts/secrets/bkit-secrets.mjs") },
+      { label: "claude cloud secrets", lines: sensitiveItem(".claude/bkit-cloud.md") },
+      { label: "cursor cloud secrets", lines: sensitiveItem(".cursor/bkit-cloud.md") },
+      { label: "codex cloud secrets", lines: sensitiveItem(".codex/bkit-cloud.md") },
+    ];
+    for (const c of cases) {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(logs, ["Question: VERIFY_GAPS", "From: verify", "Group: 1"], c.lines);
+      const r = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${OWNER_EVIDENCE}`,
+      );
+      expect(r.code, `${c.label}: ${said(r)}`).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(file), c.label).toEqual([]);
+    }
+  });
+
+  it("apply --by=manager refuses ladder:, goal:, and non-owner docs/decisions.jsonl keys as --evidence", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    fs.mkdirSync(path.join(root, ".agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".agents/rules.md"),
+      "<!-- bkit:end -->\n\n## Project Goals\n\n- **Fewer tokens:** keep it short.\n",
+    );
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "docs/decisions.jsonl"),
+      [
+        JSON.stringify({
+          schema: 3,
+          ts: 1798416343749,
+          firstTs: 1798416343749,
+          updates: 1,
+          kind: "decision",
+          key: "agent-assumed-key",
+          repo: "cbartens/bkit",
+          bkit: { version: "6.3.0" },
+          by: { workflow: "build", step: "build-decision" },
+          references: [],
+          summary: "Agent-assumed decision",
+          description: "Assumed by an agent, not the owner.",
+          rationale: "Assumed at step 5.",
+          alternatives: [],
+          status: "ACTIVE",
+          decided: { by: "agent", step: 5 },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 1798416343750,
+          firstTs: 1798416343750,
+          updates: 1,
+          kind: "decision",
+          key: "owner-confirmed-key",
+          repo: "cbartens/bkit",
+          bkit: { version: "6.3.0" },
+          by: { workflow: "build", step: "build-decision" },
+          references: [],
+          summary: "Owner decision",
+          description: "Confirmed by the owner.",
+          rationale: "Owner approved.",
+          alternatives: [],
+          status: "ACTIVE",
+          decided: { by: "owner" },
+        }),
+      ].join("\n") + "\n",
+    );
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      sensitiveItem("scripts/gate/bkit-text-ceiling.mjs"),
+    );
+    for (const bad of ["ladder:speed", "goal:Fewer tokens", "agent-assumed-key"]) {
+      const r = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${bad}`,
+      );
+      expect(r.code, `${bad}: ${said(r)}`).toBe(2);
+      expect(answerRows(file), bad).toEqual([]);
+    }
+    const ok = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      "--evidence=owner-confirmed-key",
+    );
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(file)).toHaveLength(1);
+    expect(answerRows(file)[0]).toMatchObject({
+      q: 1,
+      by: "manager",
+      words: OWNER_WORDS,
+      evidence: "owner-confirmed-key",
+    });
+  });
+
+  it("apply --by=manager attaches words and evidence only to protected-edit questions in a multi-question pause", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    const file = pauseFile(
+      logs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      [
+        ...gap(2, "Task 3 [src/a.ts:10]", "B) Fix now — step 1: the retry has no cap"),
+        ...sensitiveItem("scripts/gate/bkit-text-ceiling.mjs", 3),
+      ],
+      true,
+    );
+    const r = await manager(
+      root,
+      file,
+      "--answer=Q1=B",
+      "--answer=Q2=B",
+      "--answer=Q3=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(file);
+    expect(rows).toHaveLength(3);
+    const rowByQ = new Map(rows.map((row) => [row.q as number, row]));
+    expect(rowByQ.get(1)?.words).toBeUndefined();
+    expect(rowByQ.get(1)?.evidence).toBeUndefined();
+    expect(rowByQ.get(2)?.words).toBeUndefined();
+    expect(rowByQ.get(2)?.evidence).toBeUndefined();
+    expect(rowByQ.get(3)).toMatchObject({
+      words: OWNER_WORDS,
+      evidence: OWNER_EVIDENCE,
+    });
+
+    const read = await run(["decisions", "answers", `--file=${file}`], root);
+    expect(read.code, read.err).toBe(0);
+    const items = read.json.items as Array<{ q: number; words?: string; evidence?: string }>;
+    const itemByQ = new Map(items.map((item) => [item.q, item]));
+    expect(itemByQ.get(1)?.words).toBeUndefined();
+    expect(itemByQ.get(1)?.evidence).toBeUndefined();
+    expect(itemByQ.get(2)?.words).toBeUndefined();
+    expect(itemByQ.get(2)?.evidence).toBeUndefined();
+    expect(itemByQ.get(3)).toMatchObject({
+      words: OWNER_WORDS,
+      evidence: OWNER_EVIDENCE,
+    });
+  });
+
+  it("apply --by=manager attaches --words and --evidence only to sensitive-file Fix now items and refuses them on non-sensitive pauses", async () => {
+    const { root, logs } = checkout();
+    bind(root);
+    writePlan(root, [
+      [3, "MEDIUM"],
+      [4, "MEDIUM"],
+    ]);
+    const mixed = pauseFile(
+      logs,
+      ["Question: CHALLENGE", "From: verify", `Plan: ${PLAN}`, "Group: 1"],
+      [
+        ...gap(1, "Task 3 [src/a.ts:10]", "A) Accept — step 5: the caller already caps it"),
+        "**Q2 — Task 4 — `scripts/gate/bkit-text-ceiling.mjs` (Sensitive files):** Task needs to edit `scripts/gate/bkit-text-ceiling.mjs`. Approve this sensitive-file change?",
+        "A) Accept — the item is recorded as accepted and the build moves on",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can approve a sensitive-file change",
+        "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+        "",
+      ],
+    );
+    const mixedRes = await manager(
+      root,
+      mixed,
+      "--answer=Q1=A",
+      "--answer=Q2=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(mixedRes.code, mixedRes.err).toBe(0);
+    const mixedRows = answerRows(mixed);
+    expect(mixedRows).toHaveLength(2);
+    const rowByQ = new Map(mixedRows.map((row) => [row.q as number, row]));
+    expect(rowByQ.get(1)?.words).toBeUndefined();
+    expect(rowByQ.get(1)?.evidence).toBeUndefined();
+    expect(rowByQ.get(2)).toMatchObject({
+      words: OWNER_WORDS,
+      evidence: OWNER_EVIDENCE,
+    });
+    const mixedRead = await run(["decisions", "answers", `--file=${mixed}`], root);
+    expect(mixedRead.code, mixedRead.err).toBe(0);
+    const mixedItems = mixedRead.json.items as Array<{
+      q: number;
+      words?: string;
+      evidence?: string;
+    }>;
+    const itemByQ = new Map(mixedItems.map((item) => [item.q, item]));
+    expect(itemByQ.get(1)?.words).toBeUndefined();
+    expect(itemByQ.get(1)?.evidence).toBeUndefined();
+    expect(itemByQ.get(2)).toMatchObject({
+      words: OWNER_WORDS,
+      evidence: OWNER_EVIDENCE,
+    });
+
+    const { root: planRoot, logs: planLogs } = checkout();
+    bind(planRoot);
+    const planPause = pauseFile(
+      planLogs,
+      ["Question: PLAN_REVIEW", "From: plan"],
+      [
+        "**Q1 — Plan review:** the plan is ready to build. Accept it?",
+        "A) Accept — the plan is built",
+        "B) Stop — the run ends here",
+        "Recommended: A) Accept — step 5: the plan is ready to build and stays unblocked",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const planRes = await manager(
+      planRoot,
+      planPause,
+      "--answer=Q1=A",
+      "--step=5",
+      "--reason=ready",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(planRes.code, said(planRes)).toBe(2);
+    expect(answerRows(planPause)).toEqual([]);
+
+    const { root: gapRoot, logs: gapLogs } = checkout();
+    bind(gapRoot);
+    const nonSensitive = pauseFile(
+      gapLogs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      gap(1, "Task 3 [src/a.ts:10]", "B) Fix now — step 1: the retry has no cap"),
+    );
+    const gapRes = await manager(
+      gapRoot,
+      nonSensitive,
+      "--answer=Q1=B",
+      "--step=1",
+      "--reason=the retry has no cap",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(gapRes.code, said(gapRes)).toBe(2);
+    expect(answerRows(nonSensitive)).toEqual([]);
+  });
+
+  it("apply --by=manager refuses Sensitive files-titled Fix code not gates, exception-refused, or Fixable: false items and CHALLENGE overflow architectural findings mentioning protected files", async () => {
+    const { root: gateRoot, logs: gateLogs } = checkout();
+    bind(gateRoot);
+    const gateFile = pauseFile(
+      gateLogs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      [
+        "**Q1 — Task 3 [src/a.ts:10] — Sensitive files:** Fix code not gates forbids it: linter opt-out on a protected file.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — Sensitive files and Fix code not gates",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const gate = await manager(
+      gateRoot,
+      gateFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(gate.code, said(gate)).toBe(EXIT_OWNER_ONLY);
+    expect(said(gate)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(gateFile)).toEqual([]);
+
+    const { root: excRoot, logs: excLogs } = checkout();
+    bind(excRoot);
+    const excFile = pauseFile(
+      excLogs,
+      ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+      [
+        "**Q1 — Task 4 [src/b.ts:10] — Sensitive files:** exception-refused: planned test for a sensitive file was refused.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — Sensitive files and exception-refused",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const exc = await manager(
+      excRoot,
+      excFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(exc.code, said(exc)).toBe(EXIT_OWNER_ONLY);
+    expect(said(exc)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(excFile)).toEqual([]);
+
+    const { root: archRoot, logs: archLogs } = checkout();
+    bind(archRoot);
+    fs.mkdirSync(path.join(archRoot, "docs/plans/202610"), { recursive: true });
+    fs.writeFileSync(
+      path.join(archRoot, PLAN),
+      [
+        "# Plan",
+        "",
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: findings",
+        "<!-- bkit:task 5 start -->",
+        "- [ ] **TASK 5:** architectural finding touching a protected file",
+        "  **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `src/c.ts:10` · **Round:** 1",
+        "  - **DONE WHEN:** owner chooses the architecture",
+        "<!-- bkit:task 5 end -->",
+        "<!-- bkit:group 1 end -->",
+        "",
+      ].join("\n"),
+    );
+    const archFile = pauseFile(
+      archLogs,
+      ["Question: CHALLENGE", "From: challenge", `Plan: ${PLAN}`, "Group: 1"],
+      [
+        "**Q1 — Task 5 [src/c.ts:10] — Sensitive files:** Architectural decision on a protected file. Fix it now?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — Sensitive files architectural decision",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const arch = await manager(
+      archRoot,
+      archFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(arch.code, said(arch)).toBe(EXIT_OWNER_ONLY);
+    expect(said(arch)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(archFile)).toEqual([]);
+
+    const { root: ovRoot, logs: ovLogs } = checkout();
+    bind(ovRoot);
+    const ovFile = pauseFile(
+      ovLogs,
+      ["Question: CHALLENGE", "From: challenge", `Plan: ${PLAN}`, "Group: 1"],
+      [
+        "**Q1 — Overflow finding [src/d.ts:10]:** Architectural redesign touching a protected file (**Class:** architectural · **Fixable:** false). Fix it now?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — architectural decision on a protected file",
+        "Default if unanswered: the run waits for you",
+        "",
+      ],
+    );
+    const ov = await manager(
+      ovRoot,
+      ovFile,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${OWNER_WORDS}`,
+      `--evidence=${OWNER_EVIDENCE}`,
+    );
+    expect(ov.code, said(ov)).toBe(EXIT_OWNER_ONLY);
+    expect(said(ov)).toContain("workflow:build.hard-blocker-accept");
+    expect(answerRows(ovFile)).toEqual([]);
+  });
+
+  it("apply and record --by=manager refuse colon-, equals-, comma-, brace-, and slash-delimited .env and secrets paths", async () => {
+    const blockedCases = [
+      "Sensitive file:.env",
+      "file=.env",
+      "foo.ts,.env",
+      "{.env}",
+      "<.env>",
+      "foo/.env/bar",
+      "Sensitive file:scripts/secrets/bkit-secrets.mjs",
+      "Sensitive file:.claude/bkit-cloud.md",
+    ];
+    for (const target of blockedCases) {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        sensitiveItem(target),
+      );
+      const applied = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${OWNER_EVIDENCE}`,
+      );
+      expect(applied.code, `apply ${target}: ${said(applied)}`).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(file), `apply ${target}`).toEqual([]);
+
+      const status = seedStatus(logs);
+      const recorded = await run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          "--chose=A) Approve",
+          "--step=2",
+          `--question=Q1 — ${target}`,
+          "--reason=carries out owner decision",
+          `--words=${OWNER_WORDS}`,
+          `--evidence=${OWNER_EVIDENCE}`,
+        ],
+        root,
+      );
+      expect(recorded.code, `record ${target}: ${recorded.err}`).toBe(EXIT_OWNER_ONLY);
+      expect(fs.readFileSync(status, "utf-8"), `record ${target}`).not.toContain(
+        '"decision-answer"',
+      );
+    }
+
+    for (const safe of ["process.env", "import.meta.env"]) {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        sensitiveItem(safe),
+      );
+      const applied = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${OWNER_EVIDENCE}`,
+      );
+      expect(applied.code, `safe apply ${safe}: ${said(applied)}`).toBe(0);
+
+      const status = seedStatus(logs);
+      const recorded = await run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          "--chose=A) Approve",
+          "--step=2",
+          `--question=Q1 — Sensitive file: ${safe}`,
+          "--reason=carries out owner decision",
+          `--words=${OWNER_WORDS}`,
+          `--evidence=${OWNER_EVIDENCE}`,
+        ],
+        root,
+      );
+      expect(recorded.code, `safe record ${safe}: ${recorded.err}`).toBe(0);
+    }
+  });
+
+  it("apply and record --by=manager refuse unnormalized separators and compact colon, equals, or brace prefixes on CI workflow, env, and secrets paths", async () => {
+    const blockedCases = [
+      ".github//workflows/bkit-ci.yml",
+      ".github/./workflows/bkit-ci.yml",
+      "scripts//secrets/bkit-secrets.mjs",
+      "scripts/./secrets/bkit-secrets.mjs",
+      ".claude//bkit-cloud.md",
+      ".claude/./bkit-cloud.md",
+      "target:.github/workflows/bkit-ci.yml",
+      "file=.env.local",
+      "{.envrc}",
+      "<.env>",
+      ".env~",
+      ".env/",
+      "path=scripts/secrets/bkit-secrets.mjs",
+      "{.codex/bkit-cloud.md}",
+    ];
+    for (const target of blockedCases) {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        sensitiveItem(target),
+      );
+      const applied = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${OWNER_EVIDENCE}`,
+      );
+      expect(applied.code, `apply ${target}: ${said(applied)}`).toBe(EXIT_OWNER_ONLY);
+      expect(answerRows(file), `apply ${target}`).toEqual([]);
+
+      const status = seedStatus(logs);
+      const recorded = await run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          "--chose=A) Approve",
+          "--step=2",
+          `--question=Q1 — ${target}`,
+          "--reason=carries out owner decision",
+          `--words=${OWNER_WORDS}`,
+          `--evidence=${OWNER_EVIDENCE}`,
+        ],
+        root,
+      );
+      expect(recorded.code, `record ${target}: ${recorded.err}`).toBe(EXIT_OWNER_ONLY);
+      expect(fs.readFileSync(status, "utf-8"), `record ${target}`).not.toContain(
+        '"decision-answer"',
+      );
+    }
+
+    for (const safe of ["process.env", "import.meta.env"]) {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        sensitiveItem(safe),
+      );
+      const applied = await manager(
+        root,
+        file,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${OWNER_WORDS}`,
+        `--evidence=${OWNER_EVIDENCE}`,
+      );
+      expect(applied.code, `safe apply ${safe}: ${said(applied)}`).toBe(0);
+    }
+  });
 });
 
 /** A managed run's folder beside the checkout's git dir, its `active` marker listing `fid`. */
@@ -8313,6 +9424,95 @@ describe("bkit decisions counts in a bound managed run", () => {
     const text = (r.json.show as string[]).join("\n");
     expect(text).toContain("Who may answer:");
     expect(text).toContain("Q1: owner only (unclassified)");
+  });
+
+  it("counts shows carried-out-decision Fix now eligibility for non-CI non-env Sensitive files items and owner only for CI or env items", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const out = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      out,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        "**Q1 — scripts/gate/bkit-text-ceiling.mjs (Sensitive files):** Task needs to edit `scripts/gate/bkit-text-ceiling.mjs`. Approve this sensitive-file change?",
+        "A) Accept — the item is recorded as accepted and the build moves on",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can approve a sensitive-file change",
+        "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+        "",
+        "**Q2 — .github/workflows/bkit-ci.yml (Sensitive files):** Task needs to edit `.github/workflows/bkit-ci.yml`. Approve this sensitive-file change?",
+        "A) Accept — the item is recorded as accepted and the build moves on",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can approve a sensitive-file change",
+        "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+        "",
+        "**Q3 — .env.local (Sensitive files):** Task needs to edit `.env.local`. Approve this sensitive-file change?",
+        "A) Accept — the item is recorded as accepted and the build moves on",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can approve a sensitive-file change",
+        "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    seedStatus(logs);
+    const r = await run(["decisions", "counts", `--decision=${out}`], root);
+    expect(r.code, r.err).toBe(0);
+    const show = r.json.show as string[];
+    const text = show.join("\n");
+    expect(text).toContain("Who may answer:");
+    const q1 = show.find((l) => l.startsWith("Q1:"));
+    expect(q1).toBeDefined();
+    expect(q1).not.toMatch(/^Q1: owner only\b/);
+    expect(q1).toMatch(/manager/i);
+    expect(q1).toContain("B) Fix now");
+    expect(q1).toContain("--words");
+    expect(q1).toContain("--evidence");
+    expect(q1).toMatch(/owner[^\n]*A\) Accept/i);
+    expect(show.find((l) => l.startsWith("Q2:"))).toBe(
+      "Q2: owner only (workflow:build.sensitive-file).",
+    );
+    expect(show.find((l) => l.startsWith("Q3:"))).toBe(
+      "Q3: owner only (workflow:build.sensitive-file).",
+    );
+    const managerCmd = show.find((l) => l.includes("--by=manager"));
+    expect(managerCmd).toBeDefined();
+    expect(managerCmd).toContain("--words");
+    expect(managerCmd).toContain("--evidence");
+
+    const { root: ciRoot, logs: ciLogs } = checkout();
+    bindManagedRun(ciRoot);
+    const ciOut = path.join(ciLogs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      ciOut,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        "**Q1 — .github/workflows/bkit-ci.yml (Sensitive files):** Task needs to edit `.github/workflows/bkit-ci.yml`. Approve this sensitive-file change?",
+        "A) Accept — the item is recorded as accepted and the build moves on",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can approve a sensitive-file change",
+        "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    seedStatus(ciLogs);
+    const ciRes = await run(["decisions", "counts", `--decision=${ciOut}`], ciRoot);
+    expect(ciRes.code, ciRes.err).toBe(0);
+    const ciShow = ciRes.json.show as string[];
+    expect(ciShow.find((l) => l.startsWith("Q1:"))).toBe(
+      "Q1: owner only (workflow:build.sensitive-file).",
+    );
+    const ciManagerCmd = ciShow.find((l) => l.includes("--by=manager"));
+    expect(ciManagerCmd).toBeDefined();
+    expect(ciManagerCmd).not.toContain("--words");
+    expect(ciManagerCmd).not.toContain("--evidence");
   });
 
   it.each([{ host: undefined }, { host: "mystery-host" }])(
@@ -8473,6 +9673,800 @@ describe("bkit decisions counts in a linked worktree", () => {
     const handover = (r.json.handoverShow as string[]).join("\n");
     expect(handover).not.toContain(mainBkit);
     expect(handover).not.toContain(wtBkit);
+  });
+});
+
+describe("bkit decisions record --workflow=debug --by=manager", () => {
+  it("enforces active managed run, owner-only evidence, and CI/env/secrets refusal before recording", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const words = "Q226 B.1";
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=debug",
+      "--by=manager",
+      "--chose=A) Approve",
+      "--step=2",
+      "--reason=carries out owner decision",
+      `--words=${words}`,
+    ];
+
+    // Outside an active managed run: refused with exit 2.
+    const unbound = await run(
+      [
+        ...base,
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        `--evidence=${evidence}`,
+      ],
+      root,
+    );
+    expect(unbound.code, unbound.err).toBe(2);
+
+    bindManagedRun(root);
+
+    // Non-owner evidence (ladder:) refused with exit 2.
+    const badEv = await run(
+      [
+        ...base,
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--evidence=ladder:speed",
+      ],
+      root,
+    );
+    expect(badEv.code, badEv.err).toBe(2);
+
+    // CI workflow, env, and secrets paths refused with exit 7 (EXIT_OWNER_ONLY).
+    for (const target of [
+      ".github/workflows/bkit-ci.yml",
+      ".envrc",
+      "scripts/secrets/bkit-secrets.mjs",
+    ]) {
+      const denied = await run(
+        [...base, `--question=Q1 — Sensitive file: ${target}`, `--evidence=${evidence}`],
+        root,
+      );
+      expect(denied.code, `${target}: ${denied.err}`).toBe(EXIT_OWNER_ONLY);
+    }
+
+    // Valid manager approval writes a by:"manager" decision-answer row for debug.sensitive-file.
+    const ok = await run(
+      [
+        ...base,
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        `--evidence=${evidence}`,
+      ],
+      root,
+    );
+    expect(ok.code, ok.err).toBe(0);
+    const rows = fs
+      .readFileSync(status, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r.type === "decision-answer");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      type: "decision-answer",
+      workflow: "debug",
+      point: "debug.sensitive-file",
+      by: "manager",
+      why: "managed-run",
+      chose: "A) Approve",
+      words,
+      evidence,
+      step: 2,
+    });
+  });
+
+  it("decisions record and apply --by=manager bind managedRunFor and evidence lookup to the target file checkout and refuse cross-repo, outside-checkout, and worktree-superseded owner decisions", async () => {
+    const words = "Split is right";
+    const urlEvidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762";
+
+    // 1. Cross-repo unmanaged target: repoA has an active managed run for 7-x; repoB does not.
+    const { root: repoA } = checkout();
+    bindManagedRun(repoA, "7-x");
+    const { root: repoB, logs: logsB } = checkout();
+    const statusB = seedStatus(logsB);
+    const decisionB = path.join(logsB, "build-decision-1-1.md");
+    fs.writeFileSync(
+      decisionB,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        "**Q1 — Task 1 — `scripts/gate/bkit-text-ceiling.mjs` — Sensitive files:** Apply owner-approved edit?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can approve a sensitive-file change",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+
+    const crossRecord = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${statusB}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        `--words=${words}`,
+        `--evidence=${urlEvidence}`,
+      ],
+      repoA,
+    );
+    expect(crossRecord.code, crossRecord.err).toBe(2);
+    expect(fs.readFileSync(statusB, "utf-8")).not.toContain('"decision-answer"');
+
+    const crossApply = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${decisionB}`,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${words}`,
+        `--evidence=${urlEvidence}`,
+      ],
+      repoA,
+    );
+    expect(crossApply.code, crossApply.err).toBe(2);
+    expect(fs.readFileSync(statusB, "utf-8")).not.toContain('"decision-answer"');
+
+    // decisions answers run from bound repoA against unmanaged repoB must flag a stray manager row.
+    fs.appendFileSync(
+      statusB,
+      `${JSON.stringify({
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-28T00:01:00Z",
+        file: path.relative(repoB, decisionB),
+        q: 1,
+        answer: "Fix now — carries out owner decision (manager, 2026-12-28)",
+        by: "manager",
+        why: "managed-run",
+        step: 2,
+        words,
+        evidence: urlEvidence,
+      })}\n`,
+    );
+    const crossAnswers = await run(["decisions", "answers", `--file=${decisionB}`], repoA);
+    expect(crossAnswers.code, crossAnswers.err).toBe(0);
+    const answerItem = (crossAnswers.json.items as Array<Record<string, unknown>>)[0]!;
+    expect(answerItem.answer).toBeNull();
+    expect(answerItem.flag).toEqual(expect.stringContaining("outside an active managed run"));
+
+    // 2. Outside-checkout target (no git repo at all), invoked from bound repoA.
+    const outsideBase = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-"));
+    dirs.push(outsideBase);
+    const outsideLogs = path.join(outsideBase, "7-x");
+    fs.mkdirSync(outsideLogs, { recursive: true });
+    const outsideStatus = seedStatus(outsideLogs);
+    const outsideDecision = path.join(outsideLogs, "build-decision-1-1.md");
+    fs.copyFileSync(decisionB, outsideDecision);
+
+    const outRecord = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${outsideStatus}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        `--words=${words}`,
+        `--evidence=${urlEvidence}`,
+      ],
+      repoA,
+    );
+    expect(outRecord.code, outRecord.err).toBe(2);
+    expect(fs.readFileSync(outsideStatus, "utf-8")).not.toContain('"decision-answer"');
+
+    const outApply = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${outsideDecision}`,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${words}`,
+        `--evidence=${urlEvidence}`,
+      ],
+      repoA,
+    );
+    expect(outApply.code, outApply.err).toBe(2);
+    expect(fs.readFileSync(outsideStatus, "utf-8")).not.toContain('"decision-answer"');
+
+    // 3. Worktree-superseded docs/decisions.jsonl key invoked from the main checkout.
+    const { main, wt, logs: wtLogs } = linkedWorktree();
+    bindManagedRun(main, "7-x");
+    const wtStatus = seedStatus(wtLogs);
+    const ownerRow = {
+      schema: 3,
+      ts: 1798416343749,
+      firstTs: 1798416343749,
+      updates: 1,
+      kind: "decision",
+      key: "owner-superseded-in-wt",
+      repo: "cbartens/bkit",
+      bkit: { version: "6.3.0" },
+      by: { workflow: "build", step: "build-decision" },
+      references: [],
+      summary: "Owner decision active in main",
+      description: "Active in main checkout.",
+      rationale: "Owner approved.",
+      alternatives: [],
+      status: "ACTIVE",
+      decided: { by: "owner", step: 1 },
+    };
+    fs.mkdirSync(path.join(main, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(main, "docs/decisions.jsonl"), `${JSON.stringify(ownerRow)}\n`);
+    fs.mkdirSync(path.join(wt, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(wt, "docs/decisions.jsonl"),
+      `${JSON.stringify(ownerRow)}\n${JSON.stringify({
+        ...ownerRow,
+        ts: 1798416349999,
+        updates: 2,
+        status: "SUPERSEDED",
+      })}\n`,
+    );
+
+    const superseded = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${wtStatus}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        `--words=${words}`,
+        "--evidence=owner-superseded-in-wt",
+      ],
+      main,
+    );
+    expect(superseded.code, superseded.err).toBe(2);
+    expect(fs.readFileSync(wtStatus, "utf-8")).not.toContain('"decision-answer"');
+  });
+
+  it("decisions record --workflow=debug --by=manager closes an open owner-pause with owner-answer by manager on success and leaves it open on refusal", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      `${[
+        JSON.stringify({
+          type: "run-start",
+          workflow: "debug",
+          at: "2026-12-28T00:00:00Z",
+          fid: "7-x",
+        }),
+        JSON.stringify({
+          type: "owner-pause",
+          workflow: "debug",
+          at: "2026-12-28T00:01:00Z",
+          reason: "Sensitive file edit",
+        }),
+      ].join("\n")}\n`,
+    );
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const readRows = () =>
+      fs
+        .readFileSync(status, "utf-8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+    // Exit 7 refusal leaves owner-pause open and appends nothing.
+    const denied = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q1 — Sensitive file: .github/workflows/bkit-ci.yml",
+        "--reason=carries out owner decision",
+        "--words=Q226 B.1",
+        `--evidence=${evidence}`,
+      ],
+      root,
+    );
+    expect(denied.code, denied.err).toBe(EXIT_OWNER_ONLY);
+    expect(readRows().filter((r) => r.type === "owner-answer")).toEqual([]);
+    expect(ownerStops(readRows())).toMatchObject([{ open: true }]);
+
+    // Exit 2 refusal leaves owner-pause open and appends nothing.
+    const badEv = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        "--words=Q226 B.1",
+        "--evidence=ladder:speed",
+      ],
+      root,
+    );
+    expect(badEv.code, badEv.err).toBe(2);
+    expect(readRows().filter((r) => r.type === "owner-answer")).toEqual([]);
+    expect(ownerStops(readRows())).toMatchObject([{ open: true }]);
+
+    // Success appends both decision-answer and owner-answer by manager, closing the pause.
+    const ok = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        "--words=Q226 B.1",
+        `--evidence=${evidence}`,
+      ],
+      root,
+    );
+    expect(ok.code, ok.err).toBe(0);
+    const rowsAfterFirst = readRows();
+    const answers = rowsAfterFirst.filter((r) => r.type === "owner-answer");
+    const decisions = rowsAfterFirst.filter((r) => r.type === "decision-answer");
+    expect(decisions).toHaveLength(1);
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({
+      type: "owner-answer",
+      workflow: "debug",
+      by: "manager",
+      at: decisions[0]!.at,
+    });
+    expect(ownerStops(rowsAfterFirst)).toMatchObject([{ open: false }]);
+    expect(ownerWaitSpans(rowsAfterFirst)).toHaveLength(1);
+
+    // Second success with no open owner-pause does not append a duplicate owner-answer.
+    const second = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q2 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        "--words=Q226 B.1",
+        `--evidence=${evidence}`,
+      ],
+      root,
+    );
+    expect(second.code, second.err).toBe(0);
+    expect(readRows().filter((r) => r.type === "owner-answer")).toHaveLength(1);
+  });
+
+  it("decisions record --workflow=debug --by=manager validates branch-local evidence against the worktree holding --file when run from the main checkout", async () => {
+    const { main, wt, logs } = linkedWorktree();
+    bindManagedRun(main, "7-x");
+    const wtStatus = seedStatus(logs);
+    fs.mkdirSync(path.join(wt, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(wt, "docs/branch-only-note.md"), "line one\nline two\n");
+    fs.writeFileSync(
+      path.join(wt, "docs/decisions.jsonl"),
+      `${JSON.stringify({
+        schema: 3,
+        ts: 1798416343749,
+        firstTs: 1798416343749,
+        updates: 1,
+        kind: "decision",
+        key: "branch-only-owner-key",
+        repo: "cbartens/bkit",
+        bkit: { version: "6.3.0" },
+        by: { workflow: "build", step: "build-decision" },
+        references: [],
+        summary: "Branch-local owner decision",
+        description: "Only exists in the worktree.",
+        rationale: "Owner approved in branch.",
+        alternatives: [],
+        status: "ACTIVE",
+        decided: { by: "owner", step: 1 },
+      })}\n`,
+    );
+
+    // Branch-local {path}:{line} evidence and --artifact validated from main checkout.
+    const byFileLine = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${wtStatus}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        "--words=Q226 B.1",
+        "--evidence=docs/branch-only-note.md:1",
+        "--artifact=docs/branch-only-note.md",
+      ],
+      main,
+    );
+    expect(byFileLine.code, byFileLine.err).toBe(0);
+    expect(byFileLine.json).toMatchObject({ recorded: 1 });
+
+    // Branch-local docs/decisions.jsonl owner key validated from main checkout.
+    const byKey = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${wtStatus}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--chose=A) Approve",
+        "--step=2",
+        "--question=Q2 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+        "--reason=carries out owner decision",
+        "--words=Q226 B.1",
+        "--evidence=branch-only-owner-key",
+      ],
+      main,
+    );
+    expect(byKey.code, byKey.err).toBe(0);
+    expect(byKey.json).toMatchObject({ recorded: 1 });
+  });
+
+  it("decisions record --workflow=debug --by=manager refuses non-Approve --chose values and CI or env paths in --chose", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const status = seedStatus(logs);
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=debug",
+      "--by=manager",
+      "--step=2",
+      "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+      "--reason=carries out owner decision",
+      "--words=Q226 B.1",
+      `--evidence=${evidence}`,
+    ];
+
+    const stopChoice = await run([...base, "--chose=B) Stop"], root);
+    expect(stopChoice.code, stopChoice.err).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).not.toContain('"decision-answer"');
+
+    const acceptChoice = await run([...base, "--chose=Accept"], root);
+    expect(acceptChoice.code, acceptChoice.err).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).not.toContain('"decision-answer"');
+
+    const ciChoice = await run([...base, "--chose=A) Approve .github/workflows/bkit-ci.yml"], root);
+    expect(ciChoice.code, ciChoice.err).toBe(EXIT_OWNER_ONLY);
+    expect(fs.readFileSync(status, "utf-8")).not.toContain('"decision-answer"');
+
+    const envChoice = await run([...base, "--chose=A) Approve .env.local"], root);
+    expect(envChoice.code, envChoice.err).toBe(EXIT_OWNER_ONLY);
+    expect(fs.readFileSync(status, "utf-8")).not.toContain('"decision-answer"');
+
+    const ok = await run([...base, "--chose=A) Approve"], root);
+    expect(ok.code, ok.err).toBe(0);
+    expect(ok.json).toMatchObject({ recorded: 1 });
+  });
+
+  it("decisions record --workflow=debug --by=manager rejects non-Approve choices and CI, env, or secrets paths in --chose", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const status = seedStatus(logs);
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const base = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=debug",
+      "--by=manager",
+      "--step=2",
+      "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+      "--reason=carries out owner decision",
+      "--words=Q226 B.1",
+      `--evidence=${evidence}`,
+    ];
+
+    for (const badChoice of ["Accept", "A) Accept", "B) Stop"]) {
+      const r = await run([...base, `--chose=${badChoice}`], root);
+      expect(r.code, `${badChoice}: ${r.err}`).toBe(2);
+      expect(fs.readFileSync(status, "utf-8"), badChoice).not.toContain('"decision-answer"');
+    }
+
+    for (const ownerOnlyChoice of [
+      "A) Approve .github/workflows/bkit-ci.yml",
+      "A) Approve .envrc",
+      "A) Approve scripts/secrets/bkit-secrets.mjs",
+      "A) Approve .claude/bkit-cloud.md",
+    ]) {
+      const r = await run([...base, `--chose=${ownerOnlyChoice}`], root);
+      expect(r.code, `${ownerOnlyChoice}: ${r.err}`).toBe(EXIT_OWNER_ONLY);
+      expect(fs.readFileSync(status, "utf-8"), ownerOnlyChoice).not.toContain('"decision-answer"');
+    }
+
+    for (const validChoice of ["Approve", "A) Approve"]) {
+      const r = await run([...base, `--chose=${validChoice}`], root);
+      expect(r.code, `${validChoice}: ${r.err}`).toBe(0);
+      expect(r.json).toMatchObject({ recorded: 1 });
+    }
+  });
+
+  it("apply and record --by=manager refuse docs/decisions.jsonl:line evidence pointing to agent-decided or superseded rows", async () => {
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const status = seedStatus(logs);
+    const decision = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      decision,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "Verify attempt: 1",
+        "",
+        "**Q1 — Task 1 — `scripts/gate/bkit-text-ceiling.mjs` — Sensitive files:** Apply owner-approved edit?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can approve a sensitive-file change",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    bareCountsRow(logs, decision);
+
+    const baseRow = {
+      schema: 3,
+      repo: "cbartens/bkit",
+      bkit: { version: "6.3.0" },
+      by: { workflow: "build", step: "build-decision" },
+      references: [],
+      description: "Test decision row.",
+      rationale: "Test rationale.",
+      alternatives: [],
+    };
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "docs/decisions.jsonl"),
+      `${[
+        JSON.stringify({
+          ...baseRow,
+          ts: 1798416341000,
+          firstTs: 1798416341000,
+          updates: 1,
+          kind: "decision",
+          key: "agent-only-line",
+          summary: "Agent-assumed decision",
+          status: "ACTIVE",
+          decided: { by: "agent", step: 2 },
+        }),
+        JSON.stringify({
+          ...baseRow,
+          ts: 1798416342000,
+          firstTs: 1798416342000,
+          updates: 1,
+          kind: "decision",
+          key: "superseded-owner-line",
+          summary: "Owner decision later superseded",
+          status: "ACTIVE",
+          decided: { by: "owner", step: 1 },
+        }),
+        JSON.stringify({
+          ...baseRow,
+          ts: 1798416343000,
+          firstTs: 1798416342000,
+          updates: 2,
+          kind: "decision",
+          key: "superseded-owner-line",
+          summary: "Superseded owner decision",
+          status: "SUPERSEDED",
+          decided: { by: "owner", step: 1 },
+        }),
+        JSON.stringify({
+          ...baseRow,
+          ts: 1798416344000,
+          firstTs: 1798416344000,
+          updates: 1,
+          kind: "decision",
+          key: "active-owner-line",
+          summary: "Active owner decision",
+          status: "ACTIVE",
+          decided: { by: "owner", step: 1 },
+        }),
+      ].join("\n")}\n`,
+    );
+
+    const before = fs.readFileSync(status, "utf-8");
+    const applyBase = [
+      "decisions",
+      "apply",
+      "--by=manager",
+      `--file=${decision}`,
+      "--answer=Q1=B",
+      "--step=2",
+      "--reason=carries out owner decision",
+      "--words=Split is right",
+    ];
+    const recordBase = [
+      "decisions",
+      "record",
+      `--file=${status}`,
+      "--workflow=debug",
+      "--by=manager",
+      "--chose=A) Approve",
+      "--step=2",
+      "--question=Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+      "--reason=carries out owner decision",
+      "--words=Split is right",
+    ];
+
+    for (const badEvidence of [
+      "docs/decisions.jsonl:1",
+      "docs/decisions.jsonl:2",
+      "docs/decisions.jsonl:3",
+    ]) {
+      const applyRes = await run([...applyBase, `--evidence=${badEvidence}`], root);
+      expect(applyRes.code, `apply ${badEvidence}: ${applyRes.err}`).toBe(2);
+      expect(fs.readFileSync(status, "utf-8"), `apply ${badEvidence}`).toBe(before);
+
+      const recordRes = await run([...recordBase, `--evidence=${badEvidence}`], root);
+      expect(recordRes.code, `record ${badEvidence}: ${recordRes.err}`).toBe(2);
+      expect(fs.readFileSync(status, "utf-8"), `record ${badEvidence}`).toBe(before);
+    }
+
+    const okApply = await run([...applyBase, "--evidence=docs/decisions.jsonl:4"], root);
+    expect(okApply.code, okApply.err).toBe(0);
+    const okRecord = await run([...recordBase, "--evidence=docs/decisions.jsonl:4"], root);
+    expect(okRecord.code, okRecord.err).toBe(0);
+  });
+
+  it("decisions apply --by=manager rejects symlinked sibling status.jsonl escapes and outside-checkout reads before pauseOf", async () => {
+    const words = "Split is right";
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762";
+    const pauseText = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+      "**Q1 — Task 1 — `scripts/gate/bkit-text-ceiling.mjs` — Sensitive files:** Apply owner-approved edit?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+
+    // 1. In-checkout decision file beside a sibling status.jsonl symlink escaping outside the checkout.
+    const { root, logs } = checkout();
+    bindManagedRun(root);
+    const decision = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(decision, pauseText);
+    const outsideBase = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-symlink-escape-"));
+    dirs.push(outsideBase);
+    const externalStatus = seedStatus(outsideBase);
+    fs.appendFileSync(
+      externalStatus,
+      `${JSON.stringify({
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:05:00Z",
+        file: path.relative(root, decision),
+      })}\n`,
+    );
+    const externalBefore = fs.readFileSync(externalStatus, "utf-8");
+    fs.symlinkSync(externalStatus, path.join(logs, "status.jsonl"));
+
+    const symlinkApply = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${decision}`,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${words}`,
+        `--evidence=${evidence}`,
+      ],
+      root,
+    );
+    expect(symlinkApply.code, symlinkApply.err).toBe(2);
+    expect(fs.readFileSync(externalStatus, "utf-8")).toBe(externalBefore);
+
+    // 2. Outside-checkout decision file beside a malformed status.jsonl must fail with exit 2 before pauseOf reads it.
+    const outsideMalformed = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-malformed-"));
+    dirs.push(outsideMalformed);
+    const outsideLogs = path.join(outsideMalformed, "7-x");
+    fs.mkdirSync(outsideLogs, { recursive: true });
+    const outsideDecision = path.join(outsideLogs, "build-decision-1-1.md");
+    const outsideStatus = path.join(outsideLogs, "status.jsonl");
+    fs.writeFileSync(outsideDecision, pauseText);
+    fs.writeFileSync(outsideStatus, "{not valid json\n");
+
+    const outsideApply = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=manager",
+        `--file=${outsideDecision}`,
+        "--answer=Q1=B",
+        "--step=2",
+        "--reason=carries out owner decision",
+        `--words=${words}`,
+        `--evidence=${evidence}`,
+      ],
+      root,
+    );
+    expect(outsideApply.code, outsideApply.err).toBe(2);
+    expect(fs.readFileSync(outsideStatus, "utf-8")).toBe("{not valid json\n");
+
+    // 3. decisions answers flags a manager row when the decision file lives under a symlink escaping the bound checkout.
+    const outsideAnswersBase = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-answers-escape-"));
+    dirs.push(outsideAnswersBase);
+    const escapedDir = path.join(outsideAnswersBase, "7-x");
+    fs.mkdirSync(escapedDir, { recursive: true });
+    const escapedDecision = path.join(escapedDir, "build-decision-1-1.md");
+    const escapedStatus = seedStatus(escapedDir);
+    fs.writeFileSync(escapedDecision, pauseText);
+    fs.appendFileSync(
+      escapedStatus,
+      `${JSON.stringify({
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-12-28T00:01:00Z",
+        file: "docs/plans/202610/logs/7-x/build-decision-1-1.md",
+        q: 1,
+        answer: "Fix now — carries out owner decision (manager, 2026-12-28)",
+        by: "manager",
+        why: "managed-run",
+        step: 2,
+        words,
+        evidence,
+      })}\n`,
+    );
+    const { root: boundRoot, logs: boundLogs } = checkout();
+    bindManagedRun(boundRoot);
+    fs.rmSync(boundLogs, { recursive: true, force: true });
+    fs.symlinkSync(escapedDir, boundLogs, "dir");
+
+    const symlinkAnswers = await run(
+      ["decisions", "answers", `--file=${path.join(boundLogs, "build-decision-1-1.md")}`],
+      boundRoot,
+    );
+    expect(symlinkAnswers.code, symlinkAnswers.err).toBe(0);
+    const answerItem = (symlinkAnswers.json.items as Array<Record<string, unknown>>)[0]!;
+    expect(answerItem.answer).toBeNull();
+    expect(answerItem.flag).toEqual(expect.stringContaining("outside an active managed run"));
   });
 });
 

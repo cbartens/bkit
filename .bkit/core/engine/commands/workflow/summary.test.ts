@@ -3036,6 +3036,305 @@ describe("buildSummary", () => {
     expect(section).toContain("(manager, managed-run, LOCAL)");
   });
 
+  const readFrom =
+    (disk: Record<string, string>) =>
+    (rel: string): string | null =>
+      disk[rel] ?? null;
+
+  it("a manager-approved protected edit is listed and gives CONCERNS", () => {
+    const words = "Q199 A";
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const row = buildRow(1, {
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — carries out owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "carries out owner decision",
+      step: 2,
+      words,
+      evidence,
+    });
+    const decText = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+      "**Q1 — scripts/gate/bkit-text-ceiling.mjs (Sensitive files):** Approve this sensitive-file change?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const statusText = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-27T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      { type: "decision-counts", workflow: "build", at: "2026-12-27T00:01:00Z", file: DEC },
+      row,
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n");
+    const statusRel = `${LOG}/status.jsonl`;
+    const read = readFrom({ [DEC]: decText, [statusRel]: statusText });
+    const summary = buildSummary(
+      input({
+        rows: [row],
+        decisionFiles: [DEC],
+        read,
+      }),
+    );
+    expect(summary.verdict).toBe("CONCERNS");
+    const section = sectionOf(summary.markdown);
+    expect(section).toContain("scripts/gate/bkit-text-ceiling.mjs (Sensitive files)");
+    expect(section).toContain("(manager, managed-run, LOCAL)");
+    expect(section).toContain(words);
+    expect(section).toContain(evidence);
+  });
+
+  it("a debug run with a manager-approved sensitive-file edit ends CONCERNS and lists the approval", () => {
+    const words = "Q199 A";
+    const evidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const s = buildSummary(
+      input({
+        workflow: "debug",
+        rows: [
+          { type: "workflow-started", workflow: "debug", at: "2026-12-28T00:00:00Z" },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-28T00:01:00Z",
+            point: "debug.sensitive-file",
+            question: "Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+            chose: "A) Approve",
+            reason: "carries out owner decision",
+            by: "manager",
+            why: "managed-run",
+            runtime: "LOCAL",
+            step: 2,
+            words,
+            evidence,
+          },
+          {
+            type: "step-done",
+            workflow: "debug",
+            step: "debug-run-tests",
+            verdict: "PASS",
+            failures: 0,
+            attempt: 1,
+          },
+        ],
+      }),
+    );
+    expect(s.verdict).toBe("CONCERNS");
+    expect(s.reasons.join("\n")).toContain(evidence);
+    const section = sectionOf(s.markdown);
+    expect(section).not.toContain("None");
+    expect(section).toContain("debug.sensitive-file");
+    expect(section).toContain(words);
+    expect(section).toContain(evidence);
+    expect(section).toContain("(manager, managed-run, LOCAL)");
+  });
+
+  it("buildSummary displays the latest amended words and evidence for debug.sensitive-file rows", () => {
+    const staleEvidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-1111111111";
+    const latestEvidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218";
+    const s = buildSummary(
+      input({
+        workflow: "debug",
+        rows: [
+          { type: "workflow-started", workflow: "debug", at: "2026-12-28T00:00:00Z" },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-28T00:01:00Z",
+            point: "debug.sensitive-file",
+            question: "Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+            chose: "A) Approve",
+            reason: "initial owner decision",
+            by: "manager",
+            why: "managed-run",
+            runtime: "LOCAL",
+            step: 2,
+            words: "stale owner words",
+            evidence: staleEvidence,
+          },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: "2026-12-28T00:02:00Z",
+            point: "debug.sensitive-file",
+            question: "Q1 — Sensitive file: scripts/gate/bkit-text-ceiling.mjs",
+            chose: "A) Approve",
+            reason: "amended owner decision",
+            by: "manager",
+            why: "managed-run",
+            runtime: "LOCAL",
+            step: 2,
+            words: "Q226 B.1 amended",
+            evidence: latestEvidence,
+          },
+          {
+            type: "step-done",
+            workflow: "debug",
+            step: "debug-run-tests",
+            verdict: "PASS",
+            failures: 0,
+            attempt: 1,
+          },
+        ],
+      }),
+    );
+    expect(s.verdict).toBe("CONCERNS");
+    expect(s.reasons.join("\n")).toContain(latestEvidence);
+    expect(s.reasons.join("\n")).not.toContain(staleEvidence);
+    const section = sectionOf(s.markdown);
+    expect(section).toContain("Q226 B.1 amended");
+    expect(section).toContain("amended owner decision");
+    expect(section).toContain(latestEvidence);
+    expect(section).not.toContain("stale owner words");
+    expect(section).not.toContain("initial owner decision");
+    expect(section).not.toContain(staleEvidence);
+  });
+
+  it("buildSummary clears manager protected-edit concerns when the owner overrides the answer and displays the latest amended words and evidence", () => {
+    const decText = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 1",
+      "",
+      "**Q1 — scripts/gate/bkit-text-ceiling.mjs (Sensitive files):** Approve this sensitive-file change?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const statusRel = `${LOG}/status.jsonl`;
+    const baseStatus = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-27T00:00:00Z",
+        decisionLayout: "rows",
+      },
+      { type: "decision-counts", workflow: "build", at: "2026-12-27T00:01:00Z", file: DEC },
+    ];
+    const firstManager = buildRow(1, {
+      at: "2026-12-27T00:02:00Z",
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — carries out owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "carries out owner decision",
+      step: 2,
+      words: "stale words",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-1111111111",
+    });
+    const ownerOverride = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-12-27T00:03:00Z",
+      file: DEC,
+      q: 1,
+      answer: "Fix now — the owner's choice (owner, 2026-12-27)",
+      by: "owner",
+    };
+
+    const overriddenRead = readFrom({
+      [DEC]: decText,
+      [statusRel]: [...baseStatus, firstManager, ownerOverride]
+        .map((r) => JSON.stringify(r))
+        .join("\n"),
+    });
+    const overridden = buildSummary(
+      input({
+        rows: [firstManager, ownerOverride],
+        decisionFiles: [DEC],
+        read: overriddenRead,
+      }),
+    );
+    expect(overridden.verdict).toBe("PASS");
+    expect(overridden.reasons).toEqual([]);
+
+    const amendedManager = buildRow(1, {
+      at: "2026-12-27T00:04:00Z",
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — amended owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "amended owner decision",
+      step: 2,
+      words: "Q199 A amended",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218",
+    });
+    const amendedRead = readFrom({
+      [DEC]: decText,
+      [statusRel]: [...baseStatus, firstManager, amendedManager]
+        .map((r) => JSON.stringify(r))
+        .join("\n"),
+    });
+    const amended = buildSummary(
+      input({
+        rows: [firstManager, amendedManager],
+        decisionFiles: [DEC],
+        read: amendedRead,
+      }),
+    );
+    expect(amended.verdict).toBe("CONCERNS");
+    const amendedSection = sectionOf(amended.markdown);
+    expect(amendedSection).toContain("Q199 A amended");
+    expect(amendedSection).toContain(
+      "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218",
+    );
+    expect(amendedSection).not.toContain("stale words");
+    expect(amendedSection).not.toContain("issuecomment-1111111111");
+
+    const noWordsRow = buildRow(1, {
+      at: "2026-12-27T00:05:00Z",
+      point: "build.sensitive-file",
+      question: "scripts/gate/bkit-text-ceiling.mjs (Sensitive files)",
+      by: "manager",
+      why: "managed-run",
+      runtime: "LOCAL",
+      answer: "Fix now — carries out owner decision (manager, 2026-12-27)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "carries out owner decision",
+      step: 2,
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8116248218",
+    });
+    const noWordsRead = readFrom({
+      [DEC]: decText,
+      [statusRel]: [...baseStatus, noWordsRow].map((r) => JSON.stringify(r)).join("\n"),
+    });
+    const noWords = buildSummary(
+      input({
+        rows: [noWordsRow],
+        decisionFiles: [DEC],
+        read: noWordsRead,
+      }),
+    );
+    expect(sectionOf(noWords.markdown)).not.toContain('owner words: ""');
+  });
+
   it("marks a build row that needs confirmation", () => {
     const section = sectionOf(buildSummary(input({ rows: [buildRow(1)] })).markdown);
     expect(section).toContain("Not confirmed: ship reports it and defers it.");

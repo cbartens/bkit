@@ -1579,6 +1579,353 @@ describe("whoMayAnswer", () => {
       }
     }
   });
+
+  it("whoMayAnswer keeps Fixable: false architectural findings and forbids-it or test-loosened hard blockers owner-only even when item text mentions protected files", () => {
+    const carriedOut = {
+      words: "Split is right",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762",
+    };
+    const challenge = whoPause({
+      question: "CHALLENGE",
+      from: "challenge",
+      plan: whoPlan([[3, "HIGH", false]]),
+      items: [
+        [
+          "**Q2 — Task 3 [src/a.ts:10]:** Architectural gap in a protected file flow. Fix it now?",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — architectural decision on a protected file",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+    expect(
+      whoMayAnswer(challenge.read, challenge.rel, challenge.item(2), "Fix now", carriedOut),
+    ).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+
+    const blockers = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [
+        [
+          "**Q2 — Task 4 [src/b.ts:10]:** No downgrades / Fix code not gates forbids it for a sensitive file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Fix code not gates forbids it",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q3 — Task 5 [src/c.ts:10]:** test-loosened on a protected file test.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — test-loosened on protected file coverage",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q4 — Task 6 [src/d.ts:10]:** exception-refused for a sensitive file test.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — exception-refused on sensitive file test",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q5 — Task 7 [src/e.ts:10]:** no-test-first for a protected file change.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — no-test-first for protected file edit",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+    for (const q of [2, 3, 4, 5]) {
+      expect(
+        whoMayAnswer(blockers.read, blockers.rel, blockers.item(q), "Fix now", carriedOut),
+        `Q${q}`,
+      ).toEqual({
+        by: "owner",
+        point: "workflow:build.hard-blocker-accept",
+      });
+    }
+  });
+
+  it("whoMayAnswer keeps Sensitive files-titled Fixable: false or Fix code not gates items and bold Fixable: false overflow items owner-only", () => {
+    const carriedOut = {
+      words: "Split is right",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762",
+    };
+    const sensitiveChallenge = whoPause({
+      question: "CHALLENGE",
+      from: "challenge",
+      plan: whoPlan([[3, "HIGH", false]]),
+      items: [
+        [
+          "**Q2 — Task 3 [src/a.ts:10] — Sensitive files:** Architectural redesign touching a protected file. Fix it now?",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — architectural decision on a sensitive file",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+    expect(
+      whoMayAnswer(
+        sensitiveChallenge.read,
+        sensitiveChallenge.rel,
+        sensitiveChallenge.item(2),
+        "Fix now",
+        carriedOut,
+      ),
+    ).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+
+    const sensitiveBlockers = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [
+        [
+          "**Q2 — Task 4 [src/b.ts:10] — Sensitive files:** Fix code not gates forbids it for a protected file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Fix code not gates forbids it",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q3 — Task 5 [src/c.ts:10] — Sensitive files:** No downgrades forbids it on a sensitive file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — No downgrades forbids it",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q4 — Task 6 [src/d.ts:10] — Sensitive files:** test-loosened on a protected file test.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — test-loosened",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q5 — Task 7 [src/e.ts:10] — Sensitive files:** exception-refused on a sensitive file test.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — exception-refused",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+    for (const q of [2, 3, 4, 5]) {
+      expect(
+        whoMayAnswer(
+          sensitiveBlockers.read,
+          sensitiveBlockers.rel,
+          sensitiveBlockers.item(q),
+          "Fix now",
+          carriedOut,
+        ),
+        `Sensitive files Q${q}`,
+      ).toEqual({
+        by: "owner",
+        point: "workflow:build.hard-blocker-accept",
+      });
+    }
+
+    const boldOverflow = whoPause({
+      question: "CHALLENGE",
+      from: "challenge",
+      plan: whoPlan([[1, "MEDIUM", true]]),
+      items: [
+        [
+          "**Q2 — Overflow finding [src/f.ts:10]:** **Class:** architectural · **Fixable:** false — protected file redesign.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — sensitive file architectural finding",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q3 — Overflow finding [src/g.ts:20] — Sensitive files:** **Fixable:** false on a sensitive file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+    for (const q of [2, 3]) {
+      expect(
+        whoMayAnswer(
+          boldOverflow.read,
+          boldOverflow.rel,
+          boldOverflow.item(q),
+          "Fix now",
+          carriedOut,
+        ),
+        `Bold overflow Q${q}`,
+      ).toEqual({
+        by: "owner",
+        point: "workflow:build.hard-blocker-accept",
+      });
+    }
+  });
+
+  it("whoMayAnswer keeps Sensitive files-titled CHALLENGE overflow items without a plan block owner-only", () => {
+    const carriedOut = {
+      words: "Split is right",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762",
+    };
+    const overflowItems = [
+      [
+        "**Q2 — Overflow finding [src/a.ts:10] — Sensitive files:** Protected-file finding outside any plan task block.",
+        "A) Accept — what it does",
+        "B) Fix now — what it does",
+        "Recommended: none — Sensitive files",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    ];
+
+    const withPlan = whoPause({
+      question: "CHALLENGE",
+      from: "challenge",
+      plan: whoPlan([[1, "MEDIUM", true]]),
+      items: overflowItems,
+    });
+    expect(
+      whoMayAnswer(withPlan.read, withPlan.rel, withPlan.item(2), "Fix now", carriedOut),
+      "with plan file",
+    ).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+
+    const missingPlan = whoPause({
+      question: "CHALLENGE",
+      from: "challenge",
+      items: overflowItems,
+    });
+    expect(
+      whoMayAnswer(missingPlan.read, missingPlan.rel, missingPlan.item(2), "Fix now", carriedOut),
+      "with missing plan file",
+    ).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+  });
+
+  it("whoMayAnswer keeps Sensitive files-titled CHALLENGE overflow items without a plan task and alternate markdown Fixable false markers owner-only", () => {
+    const carriedOut = {
+      words: "Split is right",
+      evidence: "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762",
+    };
+
+    const untaskedOverflow = whoPause({
+      question: "CHALLENGE",
+      from: "challenge",
+      plan: whoPlan([[1, "MEDIUM", true]]),
+      items: [
+        [
+          "**Q2 — Untasked overflow [src/b.ts:12] — Sensitive files:** Protected-file challenge item with no plan task.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+    expect(
+      whoMayAnswer(
+        untaskedOverflow.read,
+        untaskedOverflow.rel,
+        untaskedOverflow.item(2),
+        "Fix now",
+        carriedOut,
+      ),
+      "untasked CHALLENGE overflow",
+    ).toEqual({
+      by: "owner",
+      point: "workflow:build.hard-blocker-accept",
+    });
+
+    const altMarkers = whoPause({
+      question: "VERIFY_GAPS",
+      from: "verify",
+      items: [
+        [
+          "**Q2 — Task 4 [src/c.ts:10] — Sensitive files:** **Fixable**: false on a protected file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q3 — Task 5 [src/d.ts:10] — Sensitive files:** **Class**: architectural on a protected file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q4 — Task 6 [src/e.ts:10] — Sensitive files:** **Fixable:** `false` on a protected file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q5 — Task 7 [src/f.ts:10] — Sensitive files:** **Class:** `architectural` on a protected file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q6 — Task 8 [src/g.ts:10] — Sensitive files:** `Fixable`: `false` on a protected file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+        [
+          "**Q7 — Task 9 [src/h.ts:10] — Sensitive files:** `Class`: `architectural` on a protected file.",
+          "A) Accept — what it does",
+          "B) Fix now — what it does",
+          "Recommended: none — Sensitive files",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      ],
+    });
+    for (const q of [2, 3, 4, 5, 6, 7]) {
+      expect(
+        whoMayAnswer(altMarkers.read, altMarkers.rel, altMarkers.item(q), "Fix now", carriedOut),
+        `alternate markdown marker Q${q}`,
+      ).toEqual({
+        by: "owner",
+        point: "workflow:build.hard-blocker-accept",
+      });
+    }
+  });
 });
 
 describe("UNPROVEN canonical titles and history-equivalent test proofs", () => {

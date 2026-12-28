@@ -1186,4 +1186,16 @@ describe("bkit-text-ceiling on the real repo", () => {
     expect(r.status, out).toBe(0);
     expect(r.stdout).toContain("[bkit:text:ceiling] ok");
   });
+
+  it("the update refusal names the owner, and the manager for wording that carries out a decision", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 8 }, { workflows: 10, prompts: 5 });
+    const r = run(["update", "--reason", "carry out owner decision"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/\bowner\b/i);
+    expect(r.out).toMatch(/managed run/i);
+    expect(r.out).toMatch(/\bmanager\b/i);
+    expect(r.out).toMatch(/carries out|owner decision/i);
+    expect(r.out).toContain("--reason");
+    expect(r.out).toContain("--approved");
+  });
 });

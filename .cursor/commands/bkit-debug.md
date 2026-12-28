@@ -627,10 +627,14 @@ Debug Feature — Autonomous diagnosis and remediation
        ```bash
        "{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision
        ```
-     - On reply, record `--type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
-     - **If** the answer is `Approve` → hold each approved file and change as `SENSITIVE_APPROVED`.
-     - **If** the answer is `Stop` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
-     - **Else** → answer in plain text, ask again and record the wait.
+     - A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
+     - **If** the answer is `Approve` from the owner → record `--type=owner-answer` and hold each approved file and change as `SENSITIVE_APPROVED`.
+     - **If** the answer is `Approve` (from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files) → validate and record it with the engine first, holding each approved file and change as `SENSITIVE_APPROVED` only on exit 0 (if refused, ask the owner or stop):
+       ```bash
+       "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --by=manager --question="Q1 — Sensitive file: {file}" --chose="A) Approve" --step=2 --reason="{reason}" --words="{words}" --evidence="{evidence}"
+       ```
+     - **If** the answer is `Stop` → record `--type=owner-answer` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
+     - **Else** → record `--type=owner-answer`, answer in plain text, ask again and record the wait.
 6. Route:
    - **If** `DEBUG_MODE` = SOAK → Step 8.
    - **Else** → Step 7.
@@ -677,8 +681,8 @@ Clear `SENSITIVE_APPROVED` on entry.
    Read: `{CI_SELECTION_FILE}`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-input-*.md`, the current-generation `context-*` artifacts recorded in Step 4, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-diagnose-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-*-log.md`.
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-{NORMAL_ATTEMPT}-log.md`.
-2. **If** the soak log has an unresolved `Sensitive files: {file} not approved` block (no later `DONE`) → run Step 6 sub-step 5's headless check and `**Q1 — Sensitive file:**` for that file and change with handover ending `resumes at Step 8.`, never the **Failure Path**:
-   - **If** `Approve` → set `SENSITIVE_APPROVED` to that file and change only → re-run sub-step 1.
+2. **If** the soak log has an unresolved `Sensitive files: {file} not approved` block (no later `DONE`) → run Step 6 sub-step 5's headless check, `**Q1 — Sensitive file:**` prompt, and engine-enforced approval recording for that file and change with handover ending `resumes at Step 8.`, never the **Failure Path**:
+   - **If** `Approve` (from the owner, or in an active managed run from the manager naming the owner's words and decision link for an edit that carries out an earlier owner decision, recorded via Step 6 sub-step 5's `decisions record --by=manager` command; never CI workflows, environment or secrets files) → set `SENSITIVE_APPROVED` to that file and change only → re-run sub-step 1.
 3. Finish. The row carries the active run's soak attempt:
    ```bash
    "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-failure-soak --field=ciGeneration={CI_GENERATION} --attempt-of=debug-run-tests:current --count-field=soakAttempt=debug-failure-soak:next --agent=bkit-debug-failure-soak --artifact="docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-<attempt>-log.md" --message="fix({FID}): soak <done>" --done-fallback="soak attempt <attempt>" --verbose-ci-local --number=8 --post --title="Failure Remediate Soak"
