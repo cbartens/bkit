@@ -344,7 +344,7 @@ function stateAtShip(row, read, planReview) {
         ? "Not confirmed at ship, written as a needs-decision deferral."
         : "Not confirmed at ship.";
 }
-/** A choice row's deciding step and goal as `step 6, goal: {goal}`; empty for a row written before they were recorded. */
+/** A choice row's deciding step and goal as `step {n}, goal: {goal}`; empty for a row written before they were recorded. */
 function decidedBy(row) {
     if (typeof row.step !== "number")
         return "";

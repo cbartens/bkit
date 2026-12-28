@@ -60,6 +60,7 @@ import {
   readCompleteness,
   type StatusRow as HoleRow,
 } from "../../checks/status-holes.js";
+import { isDecisionStep } from "../../shared/decision-order.js";
 import { getWorkflowsRoot } from "../../shared/package-roots.js";
 import {
   ASK_POINTS,
@@ -1839,7 +1840,7 @@ function waitingPause(
         );
       }
       if (row.by !== "manager" || !boundManaged) return false;
-      if (!(Number(row.step) >= 1 && Number(row.step) <= 6)) return false;
+      if (!isDecisionStep(Number(row.step))) return false;
       const answer = optionAnswer(String(row.answer), item.options);
       return whoMayAnswer(baseRead, decision.file, item, answer).by === "manager";
     });
@@ -2000,11 +2001,7 @@ function waitingPause(
     }
     if (row.by === undefined || row.by === "owner") return row.assumed !== true;
     return (
-      row.by === "manager" &&
-      boundManaged &&
-      managerEligible &&
-      Number(row.step) >= 1 &&
-      Number(row.step) <= 6
+      row.by === "manager" && boundManaged && managerEligible && isDecisionStep(Number(row.step))
     );
   });
   const answer = after[answerIndex];

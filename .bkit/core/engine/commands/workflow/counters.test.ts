@@ -3150,7 +3150,7 @@ describe("bkit counters escalate and escalate grant", () => {
     expect(formatted).not.toContain("{option}");
     expect(formatted.split("\n")[0]).toMatch(/^\*\*Q1 — Manager unstick cap:\*\*/);
     expect(formatted.split("\n")[1]).toContain("``");
-    expect(formatted.split("\n")[3]).toContain("step 6 (goal: Runs finish unattended):");
+    expect(formatted.split("\n")[3]).toContain("step 4 (goal: Runs finish unattended):");
     expect(formatted.split("\n")[4]).toBe("Default if unanswered: the run waits for you");
     expect(formatted.split("\n")[5]).toBe(
       'Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.',

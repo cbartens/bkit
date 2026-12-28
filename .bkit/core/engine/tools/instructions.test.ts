@@ -51,6 +51,7 @@ import {
 import { parseRuleEntries, universalWorkflowSentences } from "./instructions-sources";
 import { applyOpencodeCommand, applyT1, applyT2 } from "../render/hosts";
 import { substituteWorkflow } from "../render/trackers";
+import { DECISION_STEP, LAST_DECISION_STEP } from "../shared/decision-order";
 
 /**
  * The whole-corpus cases' time limit: a 60s base for a CPU-bound scan of every agent-read
@@ -517,6 +518,8 @@ describe("the rule groups the Rules clauses name exist", () => {
 });
 
 describe("the Decision order rule", () => {
+  const readPair = (rel: string) =>
+    [rel, fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8")] as const;
   const masterRules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
   const bullet = (label: string) =>
     masterRules.split("\n").find((line) => line.startsWith(`- **${label}:**`));
@@ -546,29 +549,65 @@ describe("the Decision order rule", () => {
     expect(clause("rules-leaf").texts[0]).toContain("Decision order");
   });
 
-  it("Decision order preserves floors and ordered goal decisions", () => {
+  /** The rule's numbered steps, in order: `[1, "Drop any option …"]`. */
+  const orderSteps = (): Array<[number, string]> =>
+    [...decisionOrder!.matchAll(/ (\d+)\) (.*?)(?= \d+\) |$)/g)].map((m) => [Number(m[1]), m[2]!]);
+
+  it("Decision order lists the options, drops, ranks, then picks or asks the human", () => {
     expect(decisionOrder, "Decision order bullet in .bkit/core/.agents/rules.md").toBeDefined();
-    const text = decisionOrder!;
-    // Seven numbered steps, in order.
-    const numbers = [...text.matchAll(/(?:^|[\s(])([1-7])[.)]\s/g)].map((m) => m[1]);
-    expect(numbers.join("")).toBe("1234567");
-    // Floors: a goal never lowers a severity or softens a verdict.
-    expect(text).toMatch(/severity/i);
-    expect(text).toMatch(/verdict/i);
-    // Goal veto and ordered goal conflicts: goals are read in their listed order.
-    expect(text).toMatch(/Project Goals/);
-    expect(text).toMatch(/veto|rules? out|drops?|dropped|works? against/i);
-    expect(text).toMatch(/earliest|first goal|listed order|in order/i);
-    // Evidence: a practice is cited only from a page the agent fetched.
-    expect(text).toMatch(/fetched|official/i);
-    // Earlier owner decisions rank first.
-    expect(text).toMatch(/owner/i);
-    expect(text).toMatch(/decision/i);
-    // An unresolved choice goes to the human (step 7) and is never silently picked.
-    const seven = text.slice(text.search(/(?:^|[\s(])7[.)]\s/));
-    expect(seven).toMatch(/human|owner|ask|Stop|open/i);
-    // An empty or missing Project Goals leaves a tie open instead of inventing a goal.
-    expect(text).toMatch(/no goal|empty|missing|none|absent|without/i);
+    expect(decisionOrder).toContain("List the options before you favour one");
+    const steps = orderSteps();
+    expect(steps.map(([n]) => n)).toEqual(steps.map((_, i) => i + 1));
+    const kinds = steps.map(([, text]) => /^(Drop|Raise|Pick|Otherwise)\b/.exec(text)?.[1]);
+    expect(kinds).toEqual([
+      ...["Drop", "Drop", "Drop"],
+      ...["Raise", "Raise", "Raise", "Raise"],
+      ...["Pick", "Otherwise"],
+    ]);
+    expect(steps.at(-2)![1], "owner decisions, scope and major changes are not picked").toMatch(
+      /major change.*scope change.*owner decision/,
+    );
+    expect(steps.at(-1)![1]).toMatch(/human decides/);
+  });
+
+  it("the engine's step numbers match the rule", () => {
+    const stepOf = (re: RegExp): number[] =>
+      orderSteps()
+        .filter(([, text]) => re.test(text))
+        .map(([n]) => n);
+    expect(stepOf(/name the goal/)).toEqual([DECISION_STEP.goals]);
+    expect(stepOf(/checked fact/)).toEqual([DECISION_STEP.facts]);
+    expect(stepOf(/worse on none/)).toEqual([DECISION_STEP.quality]);
+    expect(stepOf(/^(?:Drop|Raise)\b/).at(-1)).toBe(LAST_DECISION_STEP);
+  });
+
+  it("no other text names a Decision order step by its number", () => {
+    // A number in a pointer goes stale when the rule changes, so pointers name the rule only.
+    const numbered =
+      /`Decision order`,? \(?step \d|step \d+ \(goal|goal\b[^.|;]{0,30}\bat step \d|step \d+ leaves|settles? on steps? \d|`Step` is `\d|\bsteps? \d (?:to|through) \d/i;
+    const files = [
+      ...CORPUS.map((f) => [f.id, f.content] as const),
+      ...["rules.md", "docs.md"].map((n) => `.bkit/core/.agents/${n}`).map(readPair),
+      ...["authoring.md", "jsonl.md", "prompts.md", "workflows.md"]
+        .map((n) => `.bkit/core/.bkit/${n}`)
+        .map(readPair),
+      ...[
+        ".claude/commands/manage.md",
+        ".cursor/commands/manage.md",
+        ".opencode/commands/manage.md",
+        ".agents/plugins/bkit/skills/manage/SKILL.md",
+        ".agents/skills/manage/SKILL.md",
+        "docs/data-schema.md",
+      ].map(readPair),
+    ];
+    const hits = files.flatMap(([id, content]) =>
+      content
+        .split("\n")
+        .filter((l) => !l.includes("**Decision order:**"))
+        .filter((l) => numbered.test(l))
+        .map((l) => `${id}: ${numbered.exec(l)![0]}`),
+    );
+    expect(hits).toEqual([]);
   });
 });
 

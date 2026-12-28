@@ -1308,7 +1308,7 @@ describe("ship merge limit follows the Decision order when ask is false", () => 
   it("recommended merge Stop records its deciding step without confirming assumed items", () => {
     const mq = mergeQuestion();
     expect(mq, "the asked recommendation names its step").toMatch(
-      /Recommended: A\) Stop — step (?:[1-6]|\{n\})[^\n]*:/,
+      /Recommended: A\) Stop — step (?:\d|\{n\})[^\n]*:/,
     );
     const unattended = mq.slice(mq.search(/`MERGE_ASK` = false/));
     const record = unattended.search(/decisions record[^\n]*--point=ship\.merge/);

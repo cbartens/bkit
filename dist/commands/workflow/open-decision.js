@@ -13,6 +13,7 @@ import { fold, parseStatusLines, } from "../../ledgers/status.js";
 import { CommandError, runGit } from "../lib.js";
 import { doneTasks, parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
 import { activeRunRows, normalizeLocation, snapshotFindings, } from "./review-findings.js";
+import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { MANAGER_ANSWER_POINTS, OWNER_ONLY_QUESTIONS } from "../../shared/settings.js";
 import { headlessRun } from "./runtime.js";
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
@@ -31,10 +32,10 @@ export function splitReason(reason) {
     const goal = (m[2] ?? "").trim();
     const why = (m[3] ?? "").trim();
     let problem = null;
-    if (!(step >= 1 && step <= 6))
-        problem = `names step ${m[1]}, not a step from 1 to 6 that decides (step 7 leaves the choice open: write \`none\`)`;
-    else if (step === 6 && goal === "")
-        problem = "names step 6 without a deciding goal: write `step 6 (goal: {goal}): {why}`";
+    if (!isDecisionStep(step))
+        problem = `names step ${m[1]}, not a step from 1 to ${LAST_DECISION_STEP} that decides (when no step decides, write \`none\`)`;
+    else if (step === DECISION_STEP.goals && goal === "")
+        problem = `names step ${step} without a deciding goal: write \`step ${step} (goal: {goal}): {why}\``;
     return { step, goal: goal === "" ? null : goal, why, problem };
 }
 /** Splits a decision file before each `**Q{n} — ` item line. */
@@ -356,8 +357,8 @@ export function undecidedBesidesLoop(source, rel) {
 }
 /**
  * The first fault of one question's `Recommended:` line against the deciding-step rule, naming the
- * question, or null: the reason of a recommended option must read `step {n}: {why}` (`step 6
- * (goal: {goal}): {why}`), and a hard blocker (`none`) is exempt.
+ * question, or null: the reason of a recommended option must read `step {n}: {why}` (`step {n}
+ * (goal: {goal}): {why}` when a goal decided), and a hard blocker (`none`) is exempt.
  */
 function stepProblem(part, q) {
     const rec = /^Recommended:[ \t]*(.+?)[ \t]*$/m.exec(part)?.[1];

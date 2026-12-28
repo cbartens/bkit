@@ -169,7 +169,7 @@ $ARGUMENTS
    - **If** the point is `build.plan` → the worker records `Accept (assumed)` and carries on.
    - **If** § Manager Rules or Group 4 makes it owner-only → ask the owner.
    - **If** `ask: false` → apply the file's recommendation with `bkit decisions apply --by=worker --point={POINT} --file={FILE}` (`bkit decisions route --rerun --file={FILE}` for load-only red gates), and record step and goal as assumed in the manager notes. List any differing pick under `Open for you`.
-   - **If** `ask: true` → answer by `Decision order` where the authority table allows with `bkit decisions apply --by=manager --file={FILE} --answer=Q{n}={letter} --step={N} --reason="{why}"` (add `--goal={G}` at step 6), else ask the owner. Never pass `--by=worker` on an owner-required pause.
+   - **If** `ask: true` → answer by `Decision order` where the authority table allows with `bkit decisions apply --by=manager --file={FILE} --answer=Q{n}={letter} --step={N} --reason="{why}"` (add `--goal={G}` when a goal decided), else ask the owner. Never pass `--by=worker` on an owner-required pause.
 5. Ask in rounds. At kickoff and at every later pause, show all pending independent questions together, each once. Never hold back an urgent one to fill a round, and go one at a time when the owner asks.
    - Post one new comment per issue concerned, never in the status comment. Questions on several issues or the whole run go on the parent.
      - Do the same for a one-off request made during the run and for a later approval of a protected edit. **If** no child issue owns the question → say so in the comment.
@@ -180,7 +180,7 @@ $ARGUMENTS
    - Shape each question per `.bkit/authoring.md` § Workflows Only, **Human questions**. Number `Q{n}` across the whole run, and keep a pause's option wording and letters exact.
    - **If** an option has choices of its own → number them under its letter (`B.1`, `B.2`), and use the full pick in the recommendation (`I recommend B.1`) and in the reply line (`Q7 B.1`).
    - Sort each round in chat into two groups. First match wins:
-     - **Needs your decision:** no option is recommended, `Decision order` step 7 leaves it open, or the recommendation departs from an earlier owner decision, changes scope or trades one goal against another. Show each in full, with what the recommendation costs.
+     - **Needs your decision:** no option is recommended, `Decision order` leaves it open, or the recommendation departs from an earlier owner decision, changes scope or trades one goal against another. Show each in full, with what the recommendation costs.
      - **Routine sign-off:** the recommendation follows from an earlier owner decision, a rule or a precedent. Give each one line: what it approves, and the decision, rule or precedent behind it. Its question comment holds the full question.
      - **Else** → **Needs your decision**.
    - Show **Routine sign-off** first, then **Needs your decision**.
@@ -191,7 +191,7 @@ $ARGUMENTS
    - **If** the acting worker chat needs the owner's consent directly (`TEST EXCEPTION`, manual-check replacement) → give that line for the worker's chat in the first ask.
    - Keep `bkit:question` on each issue while a question posted there is open. Remove it, on the parent too, once every question there is answered.
    - **If** a question is not on the parent → post `Q7 — {title} → {question comment link}` plus what it holds up as a new parent comment, with no label there.
-   - **If** a question has no straight answer (`Decision order` step 7 leaves it open, the options trade one owner decision or goal against another, or the owner pushes back or keeps going back and forth):
+   - **If** a question has no straight answer (`Decision order` leaves it open, the options trade one owner decision or goal against another, or the owner pushes back or keeps going back and forth):
      - Make the question comment stand alone: background, options, what is decided and what evidence is still to come.
      - Add the option `discuss in a side chat` with this block, and leave opening it to the owner:
 

@@ -89,7 +89,7 @@ Not scanned; run the rollup with `--reachability`.
 
 ## Import-time side effects
 
-16 module-scope side effects in 7 of 140 source files. A call here runs on **import**, not on first use, so every file downstream pays for it, and a test that never touches the thing still has to stub it. Sorted by reach.
+16 module-scope side effects in 7 of 141 source files. A call here runs on **import**, not on first use, so every file downstream pays for it, and a test that never touches the thing still has to stub it. Sorted by reach.
 
 <!-- prettier-ignore -->
 | File | Evaluates at import | Downstream files | of which tests |
@@ -131,12 +131,12 @@ flowchart LR
     n_bkit_core_engine_install["install<br/>532 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>305 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>73 symbols · 4 files"]
-    n_bkit_core_engine_shared["shared<br/>327 symbols · 14 files<br/>1 open finding"]
+    n_bkit_core_engine_shared["shared<br/>331 symbols · 15 files<br/>1 open finding"]
     n_bkit_core_engine_tools["tools<br/>193 symbols · 4 files"]
   end
   nscripts_harvest["scripts/harvest<br/>178 symbols · 4 files"]
   n_bkit_core_engine_commands -->|668| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|576| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|597| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|257| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|211| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|171| n_bkit_core_engine_shared
@@ -145,7 +145,7 @@ flowchart LR
   n_bkit_core_engine_install -->|66| n_bkit_core_engine_render
   n_bkit_core_engine_commands -->|46| n_bkit_core_engine_render
   n_bkit_core_engine_cli -->|35| n_bkit_core_engine_commands
-  n_bkit_core_engine_ledgers -->|20| n_bkit_core_engine_shared
+  n_bkit_core_engine_ledgers -->|24| n_bkit_core_engine_shared
   nscripts_harvest -->|20| n_bkit_core_engine_commands
   n_bkit_core_engine_install -->|19| n_bkit_core_engine_checks
   nscripts_harvest -->|19| n_bkit_core_engine_shared

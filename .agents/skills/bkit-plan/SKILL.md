@@ -458,8 +458,8 @@ Before generating, ask the engine for this step's invocation id and keep the pri
    ```
    Hold `final` as `PLAN_FINAL`.
 3. Run each open question under `Open Questions & Assumptions` of `{PLAN_FINAL}` through `Decision order` (`.agents/rules.md`).
-   - **If** any item settles on steps 3-6:
-     - Write `docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md` under `## Settled questions` with one plain `- {question}` bullet per settled question verbatim and indented plain `- Settled:`, `- Step:` as a bare integer `3`-`6`, `- Goal:` when `Step` is `6`, `- Reason:` and `- Evidence:` lines with no bold or backticks. `Evidence:` takes one of five forms: `{path}:{line}`, an active `docs/decisions.jsonl` key, an `http(s)://` URL, `ladder:{rung}` or `goal:{name}`.
+   - **If** `Decision order` settles any item without the human:
+     - Write `docs/plans/{YYYYMM}/logs/{FID}/plan-settled-{RUN}.md` under `## Settled questions` with one plain `- {question}` bullet per settled question verbatim and indented plain `- Settled:`, `- Step:` as the bare number of the deciding step, `- Goal:` when a goal decided, `- Reason:` and `- Evidence:` lines with no bold or backticks. `Evidence:` takes one of five forms: `{path}:{line}`, an active `docs/decisions.jsonl` key, an `http(s)://` URL, `ladder:{rung}` or `goal:{name}`.
      - Hold `invocation` of `"{BKIT}" status invocation --workflow=plan --step=plan-summary --file="{STATUS}" --agent=bkit-plan-update` as `UPDATE_INVOCATION`.
      - **Subagent:** Invoke `@bkit-plan-update` using `spawn_agent` tool (`fork_turns: "none"`):
        Context: You are a subagent in the Plan phase applying settled questions. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Invocation id: `{UPDATE_INVOCATION}`. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.

@@ -14,6 +14,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { readBkitVersion } from "../../install/version-file.js";
+import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { APPEND_LEDGERS, COMPOSITE_KEY_KINDS, SCHEMA, UNJUSTIFIED_REASON, gitEnv, normalize, parse, queryLedger, resolvedRowKey, mintTs, resolveRepoSlug, decidedByWriter, defaultStatus, validate, withLineage, writerProblem, } from "../../ledgers/telemetry.js";
 import { COMPACT_LEDGERS, compactLedgers } from "../../ledgers/compact.js";
@@ -805,12 +806,12 @@ export const ledgersCommand = {
                 {
                     name: "step",
                     type: "string",
-                    help: "decisions ledger: the Decision order step (1-6) that decided each row, stored in its decided block",
+                    help: "decisions ledger: the number of the Decision order step that decided each row, stored in its decided block",
                 },
                 {
                     name: "goal",
                     type: "string",
-                    help: "decisions ledger: the Project Goals goal that decided at step 6 (needs --step=6)",
+                    help: "decisions ledger: the Project Goals goal, when one decided (with that step in --step)",
                 },
                 {
                     name: "correction-of",
@@ -1800,12 +1801,12 @@ function append(ctx) {
     if (stepFlag !== undefined || goalFlag !== undefined) {
         if (ledger !== "decisions")
             throw new CommandError(EXIT.USAGE, "--step and --goal apply to --ledger=decisions only");
-        if (stepNo === undefined || !/^[0-9]+$/.test(stepFlag ?? "") || stepNo < 1 || stepNo > 6)
-            throw new CommandError(EXIT.USAGE, `--step must be a Decision order step from 1 to 6 (got: ${stepFlag ?? "none"})`);
-        if (stepNo === 6 && (goalFlag === undefined || goalFlag.trim() === ""))
-            throw new CommandError(EXIT.USAGE, "--step=6 needs --goal naming the Project Goals goal");
-        if (stepNo !== 6 && goalFlag !== undefined)
-            throw new CommandError(EXIT.USAGE, "--goal belongs to --step=6 only");
+        if (stepNo === undefined || !/^[0-9]+$/.test(stepFlag ?? "") || !isDecisionStep(stepNo))
+            throw new CommandError(EXIT.USAGE, `--step must be a Decision order step from 1 to ${LAST_DECISION_STEP} (got: ${stepFlag ?? "none"})`);
+        if (stepNo === DECISION_STEP.goals && (goalFlag === undefined || goalFlag.trim() === ""))
+            throw new CommandError(EXIT.USAGE, `--step=${stepNo} needs --goal naming the Project Goals goal`);
+        if (stepNo !== DECISION_STEP.goals && goalFlag !== undefined)
+            throw new CommandError(EXIT.USAGE, `--goal belongs to --step=${DECISION_STEP.goals} only`);
     }
     const operationFlag = str(ctx.flags.operation);
     // An in-run decision append always gets a durable operation, so a failed run link is finished by repeating the call.

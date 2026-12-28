@@ -854,7 +854,7 @@ process.exit(1);
       rel("build-decision-1-1.md"),
       decisionOf([
         "Recommended: A) Accept — step 3: the caller already caps it",
-        "Recommended: B) Fix now — step 6 (goal: Fewer tokens): a fix removes a later reread",
+        "Recommended: B) Fix now — step 4 (goal: Fewer tokens): a fix removes a later reread",
       ]),
     );
     runLine(`"{BKIT}" decisions counts --decision=${rel("build-decision-1-1.md")}`);
@@ -866,20 +866,20 @@ process.exit(1);
         "",
         "### Assumed, not confirmed",
         "- Q2 Retention: keep exports for 30 days — step 5: the shorter window costs less to keep",
-        "- Q3 Format: CSV — step 6 (goal: Fewer tokens): fewer lines to read",
+        "- Q3 Format: CSV — step 4 (goal: Fewer tokens): fewer lines to read",
         "",
       ].join("\n"),
     );
     runLine(lineStarting(wfFile("bkit-design.md"), '"{BKIT}" decisions record --file='));
     const fresh = answers();
     expect(fresh.find((r) => r.q === 1)).toMatchObject({ step: 3 });
-    expect(fresh.find((r) => r.q === 2)).toMatchObject({ step: 6, goal: "Fewer tokens" });
+    expect(fresh.find((r) => r.q === 2)).toMatchObject({ step: 4, goal: "Fewer tokens" });
     expect(fresh.find((r) => r.question === "Q2 Retention")).toMatchObject({
       step: 5,
       reason: "the shorter window costs less to keep",
     });
     expect(fresh.find((r) => r.question === "Q3 Format")).toMatchObject({
-      step: 6,
+      step: 4,
       goal: "Fewer tokens",
       reason: "fewer lines to read",
     });
@@ -949,7 +949,7 @@ process.exit(1);
     }
     const build = sectionOf(summaryOf("build"));
     expect(build).toMatch(/step 3\b/);
-    expect(build).toMatch(/step 6\b/);
+    expect(build).toMatch(/step 4\b/);
     expect(build).toContain("Fewer tokens");
     expect(build).toContain("Task 3 [src/a.ts:10]");
     const design = sectionOf(summaryOf("design"));
@@ -990,7 +990,7 @@ process.exit(1);
       ]),
     );
     runLine(
-      `"{BKIT}" ledgers append --ledger=decisions --rows=${rows} --invocation=${invocation} --step=6 --goal="Fewer tokens"`,
+      `"{BKIT}" ledgers append --ledger=decisions --rows=${rows} --invocation=${invocation} --step=4 --goal="Fewer tokens"`,
     );
     const ledger = fs
       .readFileSync(path.join(repo, "docs", "decisions.jsonl"), "utf-8")
@@ -999,17 +999,17 @@ process.exit(1);
       .map((l) => JSON.parse(l) as { key: string; decided?: Record<string, unknown> });
     expect(ledger.find((r) => r.key === "csv-over-json")?.decided).toEqual({
       by: "agent",
-      step: 6,
+      step: 4,
       goal: "Fewer tokens",
     });
 
     const queried = runLine(`"{BKIT}" ledgers query --ledger=decisions --key=csv-over-json`);
     expect(queried).toContain("csv-over-json");
-    expect(queried).toMatch(/decided:\s*\n\s*by: agent\s*\n\s*step: 6\s*\n\s*goal: Fewer tokens/);
+    expect(queried).toMatch(/decided:\s*\n\s*by: agent\s*\n\s*step: 4\s*\n\s*goal: Fewer tokens/);
 
     runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" workflows summary'));
     const section = sectionOf(summaryOf("build"));
-    expect(section).toMatch(/csv-over-json[^\n]*step 6\b/);
+    expect(section).toMatch(/csv-over-json[^\n]*step 4\b/);
     expect(section).toContain("Fewer tokens");
   });
 

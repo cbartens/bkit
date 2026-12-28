@@ -27,6 +27,7 @@ import { compareTs, FAILURE_CAUSES, FAILURE_CAUSES_LIST, foldFrom, normalize, re
 import { isAdvisorySuppressed } from "../../checks/after/suppression.js";
 import { listUnfilledProjectDocs } from "../../checks/after/tools.js";
 import { check as checkCompleteness, deriveContract, parseRows, readCompleteness, } from "../../checks/status-holes.js";
+import { isDecisionStep } from "../../shared/decision-order.js";
 import { getWorkflowsRoot } from "../../shared/package-roots.js";
 import { ASK_POINTS, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
 import { gradeCompliance } from "../comply.js";
@@ -1435,7 +1436,7 @@ function waitingPause(tree, file, fid, workflow, events, opts) {
             }
             if (row.by !== "manager" || !boundManaged)
                 return false;
-            if (!(Number(row.step) >= 1 && Number(row.step) <= 6))
+            if (!isDecisionStep(Number(row.step)))
                 return false;
             const answer = optionAnswer(String(row.answer), item.options);
             return whoMayAnswer(baseRead, decision.file, item, answer).by === "manager";
@@ -1574,11 +1575,7 @@ function waitingPause(tree, file, fid, workflow, events, opts) {
         }
         if (row.by === undefined || row.by === "owner")
             return row.assumed !== true;
-        return (row.by === "manager" &&
-            boundManaged &&
-            managerEligible &&
-            Number(row.step) >= 1 &&
-            Number(row.step) <= 6);
+        return (row.by === "manager" && boundManaged && managerEligible && isDecisionStep(Number(row.step)));
     });
     const answer = after[answerIndex];
     const grant = answerIndex >= 0 &&

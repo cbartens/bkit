@@ -3954,15 +3954,15 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
   it("append records step and goal in decided", async () => {
     const r = repo();
     // With no verified invocation the append is refused and nothing is written.
-    const unbound = await appendDecisions(r, [dec({ key: "unbound" })], ["--step=6"]);
+    const unbound = await appendDecisions(r, [dec({ key: "unbound" })], ["--step=4"]);
     expect(unbound.code, "an append with no verified invocation is refused").not.toBe(0);
     expect(fs.existsSync(path.join(r, FILE))).toBe(false);
 
-    const res = await appendOwned(r, [dec()], ["--step=6", "--goal=Fewer tokens"]);
+    const res = await appendOwned(r, [dec()], ["--step=4", "--goal=Fewer tokens"]);
     expect(res.code, res.err).toBe(0);
     expect(rowsOf(r)[0]).toMatchObject({
       key: "pick-csv",
-      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+      decided: { by: "owner", step: 4, goal: "Fewer tokens" },
     });
     const plain = await appendOwned(r, [dec({ key: "pick-json" })], ["--step=3"]);
     expect(plain.code, plain.err).toBe(0);
@@ -3974,12 +3974,12 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
     expect(q.code, q.err).toBe(0);
     expect(q.json.rows[0]).toMatchObject({
       key: "pick-csv",
-      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+      decided: { by: "owner", step: 4, goal: "Fewer tokens" },
     });
 
     // An out-of-range step is refused and nothing is written.
     const bytes = fs.readFileSync(path.join(r, FILE), "utf-8");
-    for (const step of ["0", "7", "x"]) {
+    for (const step of ["0", "8", "x"]) {
       const bad = await appendOwned(r, [dec({ key: `bad-${step}` })], [`--step=${step}`]);
       expect(bad.code, step).not.toBe(0);
       expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
@@ -3988,7 +3988,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
 
   it("real ledger append refuses supplied attribution without changing bytes", async () => {
     const r = repo();
-    const first = await appendOwned(r, [dec()], ["--step=6", "--goal=Fewer tokens"]);
+    const first = await appendOwned(r, [dec()], ["--step=4", "--goal=Fewer tokens"]);
     expect(first.code, first.err).toBe(0);
     const bytes = fs.readFileSync(path.join(r, FILE), "utf-8");
 
@@ -4007,7 +4007,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
     // The canonical row still carries its provenance after the refusals.
     const q = await run(r, ["query", `--root=${r}`, "--ledger=decisions", "--key=pick-csv"]);
     expect(q.json.rows[0]).toMatchObject({
-      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+      decided: { by: "owner", step: 4, goal: "Fewer tokens" },
     });
   });
 
@@ -4148,7 +4148,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
         "--ledger=decisions",
         `--rows=${file}`,
         `--invocation=${id}`,
-        "--step=6",
+        "--step=4",
         "--goal=Fewer tokens",
         ...extra,
       ]);
@@ -4248,7 +4248,7 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
       const before = await section(r, STATUS_B);
       expect(count(before, "run-b-pick"), before).toBe(1);
       expect(before).toContain("Fewer tokens");
-      expect(before).toMatch(/step 6\b/);
+      expect(before).toMatch(/step 4\b/);
       expect(before).not.toContain("run-a-pick");
       expect(before).not.toContain("legacy-pick");
       expect(before).not.toContain("shared-key");

@@ -3642,14 +3642,15 @@ describe("decision rows: decided provenance", () => {
   it("optional decided provenance validates its new fields without requiring a legacy backfill", () => {
     const row = (d: unknown) => validate(decisionEvent("k", { by: subagent, decided: d }));
     expect(row({ by: "agent", step: 1 }).ok).toBe(true);
-    expect(row({ by: "agent", step: 6, goal: "Fewer tokens" }).ok).toBe(true);
-    for (const step of [0, 7, 2.5, "3", null, -1]) {
+    expect(row({ by: "agent", step: 4, goal: "Fewer tokens" }).ok).toBe(true);
+    expect(row({ by: "agent", step: 7 }).ok).toBe(true);
+    for (const step of [0, 8, 2.5, "3", null, -1]) {
       const r = row({ by: "agent", step });
       expect(r.ok, `step ${JSON.stringify(step)}`).toBe(false);
       expect(r.reason, `step ${JSON.stringify(step)}`).toContain("decided.step");
     }
     for (const goal of ["", 4, null, ["a"]]) {
-      const r = row({ by: "agent", step: 6, goal });
+      const r = row({ by: "agent", step: 4, goal });
       expect(r.ok, `goal ${JSON.stringify(goal)}`).toBe(false);
       expect(r.reason, `goal ${JSON.stringify(goal)}`).toContain("decided.goal");
     }

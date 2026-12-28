@@ -243,7 +243,7 @@ description: "Design Feature — Autonomous design phase"
    - Ask the whole frontier as one turn. A question that depends on another in the same turn waits for a later turn.
    - **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, with each option naming what it leaves out and `Default if unanswered: the issue as written` (headless or at stop). Never cut a safeguard, test or observability.
    - For each question:
-     - Write `**Q{n} — {title}:** {question}`, then one option per line, lettered `A)`, `B)`, `C)` (`A) {option} — {what happens if you pick it}`), then `Recommended: A) {answer} — step {n}: {why}` (`step 6 (goal: {goal}): {why}` at step 6) and `Default if unanswered: the design assumes A`, each on its own line.
+     - Write `**Q{n} — {title}:** {question}`, then one option per line, lettered `A)`, `B)`, `C)` (`A) {option} — {what happens if you pick it}`), then `Recommended: A) {answer} — step {n}: {why}` (`step {n} (goal: {goal}): {why}` when a goal decided) and `Default if unanswered: the design assumes A`, each on its own line.
      - Number the questions from `Q1` across turns, and word each so "yes" accepts the recommendation.
      - Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text.
      - State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
@@ -520,8 +520,8 @@ description: "Design Feature — Autonomous design phase"
    ```
    Hold `final` as `DESIGN_FINAL`.
 2. Run each open question under `Risks & Open Questions` of `docs/plans/{YYYYMM}/logs/{FID}/design-v3-organised.md` through `Decision order` (`.agents/rules.md`).
-   - **If** any item settles on steps 3-6:
-     - Write `docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md` under `## Settled questions` with one plain `- {question}` bullet per settled question verbatim and indented plain `- Settled:`, `- Step:` as a bare integer `3`-`6`, `- Goal:` when `Step` is `6`, `- Reason:` and `- Evidence:` lines with no bold or backticks. `Evidence:` takes one of five forms: `{path}:{line}`, an active `docs/decisions.jsonl` key, an `http(s)://` URL, `ladder:{rung}` or `goal:{name}`.
+   - **If** `Decision order` settles any item without the human:
+     - Write `docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md` under `## Settled questions` with one plain `- {question}` bullet per settled question verbatim and indented plain `- Settled:`, `- Step:` as the bare number of the deciding step, `- Goal:` when a goal decided, `- Reason:` and `- Evidence:` lines with no bold or backticks. `Evidence:` takes one of five forms: `{path}:{line}`, an active `docs/decisions.jsonl` key, an `http(s)://` URL, `ladder:{rung}` or `goal:{name}`.
      - **Subagent:** Invoke `@bkit-design-update` using `Agent` tool:
        Context: You are a subagent in the Design phase applying settled questions. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
        Read: `docs/plans/{YYYYMM}/logs/{FID}/design-settled-{RUN}.md`.

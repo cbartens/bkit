@@ -3691,7 +3691,7 @@ describe("bkit decisions record", () => {
         "",
         "- Which goal breaks the tie for `prompt` wording?",
         '  - Settled: Keep `"short"` copy',
-        "  - Step: 6",
+        "  - Step: 4",
         "  - Goal: Fewer tokens",
         "  - Reason: Shorter copy uses fewer tokens (`$TOKEN` stays literal)",
         "  - Evidence: goal:Fewer tokens",
@@ -3734,7 +3734,7 @@ describe("bkit decisions record", () => {
       point: "plan.questions",
       question: "Which goal breaks the tie for `prompt` wording?",
       chose: 'Keep `"short"` copy',
-      step: 6,
+      step: 4,
       goal: "Fewer tokens",
       reason: "Shorter copy uses fewer tokens (`$TOKEN` stays literal)",
       evidence: "goal:Fewer tokens",
@@ -4479,7 +4479,7 @@ const register = (root: string, file: string) =>
 const countsRowsOf = (file: string) => statusRows(file).filter((r) => r.type === "decision-counts");
 const STEP_3 = "Recommended: A) Accept — step 3: the caller already caps it";
 const STEP_6 =
-  "Recommended: B) Fix now — step 6 (goal: Fewer tokens): a fix removes a later reread";
+  "Recommended: B) Fix now — step 4 (goal: Fewer tokens): a fix removes a later reread";
 
 describe("decision provenance on new pauses", () => {
   it("check refuses a new Recommended line without a step", async () => {
@@ -4555,7 +4555,7 @@ describe("decision provenance on new pauses", () => {
     const rows = answerRows(status);
     expect(rows[0]).toMatchObject({ q: 1, step: 3 });
     expect(rows[0]!.goal).toBeUndefined();
-    expect(rows[1]).toMatchObject({ q: 2, step: 6, goal: "Fewer tokens" });
+    expect(rows[1]).toMatchObject({ q: 2, step: 4, goal: "Fewer tokens" });
 
     const plain = await run(
       ["decisions", "record", `--file=${status}`, ...RECORD_FLAGS, "--step=5"],
@@ -4568,7 +4568,7 @@ describe("decision provenance on new pauses", () => {
         "record",
         `--file=${status}`,
         ...RECORD_FLAGS,
-        "--step=6",
+        "--step=4",
         "--goal=Fewer tokens",
       ],
       root,
@@ -4576,7 +4576,7 @@ describe("decision provenance on new pauses", () => {
     expect(goal.code, goal.err).toBe(0);
     const recorded = answerRows(status).filter((r) => r.workflow === "design");
     expect(recorded[0]).toMatchObject({ step: 5 });
-    expect(recorded[1]).toMatchObject({ step: 6, goal: "Fewer tokens" });
+    expect(recorded[1]).toMatchObject({ step: 4, goal: "Fewer tokens" });
   });
 
   it("assumed grill rows keep each question's reason", async () => {
@@ -4584,7 +4584,7 @@ describe("decision provenance on new pauses", () => {
     const status = seedStatus(logs);
     const grill = grillFile(logs, [
       "- Q2 Retention: 30 days — step 5: the shorter window costs less to keep",
-      "- Q3 Format: CSV: one file per day — step 6 (goal: Fewer tokens): fewer lines to read",
+      "- Q3 Format: CSV: one file per day — step 4 (goal: Fewer tokens): fewer lines to read",
       "- Q4 Legacy: JSON",
     ]);
     process.env.BKIT_RUNTIME = "LOCAL";
@@ -4604,7 +4604,7 @@ describe("decision provenance on new pauses", () => {
     expect(rows[1]).toMatchObject({
       chose: "CSV: one file per day",
       reason: "fewer lines to read",
-      step: 6,
+      step: 4,
       goal: "Fewer tokens",
     });
     // The old line form is still read, with the fixed reason it always had.
@@ -4619,10 +4619,10 @@ describe("decision provenance on new pauses", () => {
     for (const bad of [
       "Recommended: A) Accept — step 0: nothing",
       "Recommended: A) Accept — step 8: nothing",
-      "Recommended: A) Accept — step 7: no step decides",
+      "Recommended: A) Accept — step 9: no step decides",
       "Recommended: A) Accept — step x: nothing",
-      "Recommended: A) Accept — step 6: no goal named",
-      "Recommended: A) Accept — step 6 (goal: ): empty goal",
+      "Recommended: A) Accept — step 4: no goal named",
+      "Recommended: A) Accept — step 4 (goal: ): empty goal",
     ]) {
       const { root, logs } = checkout();
       const file = freshPause(logs, [bad]);
@@ -4689,7 +4689,7 @@ describe("decision provenance on new pauses", () => {
     expect(Number.isInteger(loop.step)).toBe(true);
     expect(loop.step as number).toBeGreaterThanOrEqual(1);
     expect(loop.step as number).toBeLessThanOrEqual(6);
-    expect(JSON.stringify(r.json.show)).toMatch(/step [1-6]/);
+    expect(JSON.stringify(r.json.show)).toMatch(/step \d/);
     expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
   });
 });
@@ -6583,7 +6583,7 @@ describe("bkit decisions counts --loop for the debug fix and soak loops", () => 
     expect(said(atMax.json)).toContain("Stop here instead of trying again?");
     expect(said(atMax.json)).not.toContain("used up");
     expect(said(atMax.json)).toContain(
-      "Recommended: A) Stop — step 5: the attempts so far have not brought the failures down through a code change",
+      "Recommended: A) Stop — step 6: the attempts so far have not brought the failures down through a code change",
     );
 
     // attempt > max: the limit refused a round, so the soak attempts are used up.
@@ -7925,7 +7925,7 @@ describe("bkit decisions apply --by=manager", () => {
     const noStep = await manager(root, file, "--answer=Q1=A", "--reason=go");
     expect(noStep.code).toBe(2);
     expect(said(noStep)).toContain("--step");
-    const noGoal = await manager(root, file, "--answer=Q1=A", "--step=6", "--reason=go");
+    const noGoal = await manager(root, file, "--answer=Q1=A", "--step=4", "--reason=go");
     expect(noGoal.code).toBe(2);
     expect(said(noGoal)).toContain("--goal");
     expect(answerRows(file)).toEqual([]);
@@ -7933,13 +7933,13 @@ describe("bkit decisions apply --by=manager", () => {
       root,
       file,
       "--answer=Q1=A",
-      "--step=6",
+      "--step=4",
       "--goal=Fewer tokens",
       "--reason=go",
     );
     expect(ok.code, ok.err).toBe(0);
     expect(answerRows(file)).toEqual([
-      expect.objectContaining({ q: 1, by: "manager", step: 6, goal: "Fewer tokens" }),
+      expect.objectContaining({ q: 1, by: "manager", step: 4, goal: "Fewer tokens" }),
     ]);
   });
 

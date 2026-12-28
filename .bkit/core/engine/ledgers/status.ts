@@ -951,7 +951,7 @@ export type DecisionAnswerRow = {
   fixTask?: number;
   reasonFile?: string;
   runtime?: string;
-  /** The `Decision order` step (1-6) that picked the answer, and the goal at step 6. */
+  /** The `Decision order` step that picked the answer, and the goal when one decided. */
   step?: number;
   goal?: string;
 } & Record<string, unknown>;
@@ -974,7 +974,7 @@ export type DecisionRecordRow = {
   assumed?: boolean;
   /** Checked citation for a settled-question row (`{path}:{line}`, decision key, URL, `ladder:{rung}` or `goal:{name}`). */
   evidence?: string;
-  /** The `Decision order` step (1-6) that picked the choice, and the goal at step 6. */
+  /** The `Decision order` step that picked the choice, and the goal when one decided. */
   step?: number;
   goal?: string;
 } & Record<string, unknown>;

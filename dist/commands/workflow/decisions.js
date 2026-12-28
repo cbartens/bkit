@@ -32,6 +32,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { activeDoneSteps, appendLine, appendLocked, parseStatusLines, statusTimestamp, } from "../../ledgers/status.js";
 import { queryLedger } from "../../ledgers/telemetry.js";
+import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, mainCheckoutRoot, managedRunFor, } from "../lib.js";
 import { askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, } from "./counters.js";
@@ -168,8 +169,8 @@ function debugLoopQuestion(ctx, loop) {
         "A) Stop — the run ends here with a handover; the next run resumes here",
         "B) Try again — one more attempt runs",
         limit
-            ? "Recommended: A) Stop — step 3: the attempts set aside for this are used up"
-            : "Recommended: A) Stop — step 5: the attempts so far have not brought the failures down through a code change",
+            ? `Recommended: A) Stop — step ${DECISION_STEP.facts}: the attempts set aside for this are used up`
+            : `Recommended: A) Stop — step ${DECISION_STEP.quality}: the attempts so far have not brought the failures down through a code change`,
         "Default if unanswered: the run waits for you",
     ];
     ctx.emit({
@@ -661,25 +662,25 @@ function validateEvidence(top, value) {
         return ev;
     throw new CommandError(EXIT.USAGE, `--evidence ${ev} is not a repo {path}:{line}, a docs/decisions.jsonl key, an http(s):// URL, ladder:{rung} or goal:{name}`);
 }
-/** `--step` and `--goal` as the row fields they set; a usage error for a step outside 1-6 or a step 6 with no goal. */
+/** `--step` and `--goal` as the row fields they set; a usage error for a step that cannot decide or the goals step with no goal. */
 function stepFlags(step, goal) {
     if (step === undefined) {
         if (goal !== undefined)
-            throw new CommandError(EXIT.USAGE, "--goal needs --step=6");
+            throw new CommandError(EXIT.USAGE, `--goal needs --step=${DECISION_STEP.goals}`);
         return {};
     }
     const n = positiveInt(step, "step") ?? 0;
-    if (n > 6)
-        throw new CommandError(EXIT.USAGE, `--step=${n} is not a Decision order step from 1 to 6 that decides`);
-    if (goal !== undefined && n !== 6)
-        throw new CommandError(EXIT.USAGE, "--goal needs --step=6");
-    if (n === 6)
+    if (!isDecisionStep(n))
+        throw new CommandError(EXIT.USAGE, `--step=${n} is not a Decision order step from 1 to ${LAST_DECISION_STEP} that decides`);
+    if (goal !== undefined && n !== DECISION_STEP.goals)
+        throw new CommandError(EXIT.USAGE, `--goal needs --step=${DECISION_STEP.goals}`);
+    if (n === DECISION_STEP.goals)
         return { step: n, goal: lineFlag("goal", goal) };
     return { step: n };
 }
 /**
  * The `### Assumed, not confirmed` answers of a grill file; usage errors name the line. A line is
- * `- Q{n} {title}: {answer} — step {n}: {why}` (`step 6 (goal: {goal}): {why}` at step 6), or the
+ * `- Q{n} {title}: {answer} — step {n}: {why}` (`step {n} (goal: {goal}): {why}` when a goal decided), or the
  * earlier `- Q{n} {title}: {answer}`.
  */
 function assumedGrillLines(file, text) {
@@ -859,7 +860,7 @@ export const decisionsCommand = {
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file is missing or has a malformed line; nothing written",
-                [EXIT_BAD_DECISION]: "a new pause holds a Recommended: line that names no deciding step, an invalid step, or a step 6 with no goal; nothing written",
+                [EXIT_BAD_DECISION]: "a new pause holds a Recommended: line that names no deciding step, an invalid step, or the goals step with no goal; nothing written",
             },
             run: (ctx) => {
                 const debugLoop = LOOPS[str(ctx.flags.loop) ?? ""];
@@ -1031,12 +1032,12 @@ export const decisionsCommand = {
                 {
                     name: "step",
                     type: "string",
-                    help: "the Decision order step (1-6) that picked the choice; with --from-grill or --from-settled each entry carries its own",
+                    help: "the number of the Decision order step that picked the choice; with --from-grill or --from-settled each entry carries its own",
                 },
                 {
                     name: "goal",
                     type: "string",
-                    help: "the Project Goals goal that decided, required with --step=6",
+                    help: "the Project Goals goal, required when a goal decided",
                 },
                 {
                     name: "evidence",
@@ -1188,9 +1189,9 @@ export const decisionsCommand = {
                 {
                     name: "step",
                     type: "string",
-                    help: "--by=manager: the Decision order step (1-6) that decided",
+                    help: "--by=manager: the number of the Decision order step that decided",
                 },
-                { name: "goal", type: "string", help: "--by=manager at step 6: the goal that decided" },
+                { name: "goal", type: "string", help: "--by=manager: the goal, when one decided" },
                 {
                     name: "reason",
                     type: "string",
@@ -1346,7 +1347,7 @@ export const decisionsCommand = {
                     if (confirmation || reasonFile !== undefined)
                         throw new CommandError(EXIT.USAGE, "--by=manager takes --answer, not --confirm, --reject, --q or --reason-file");
                     if (ctx.flags.step === undefined)
-                        throw new CommandError(EXIT.USAGE, "--by=manager needs --step (1-6)");
+                        throw new CommandError(EXIT.USAGE, `--by=manager needs --step (1-${LAST_DECISION_STEP})`);
                     managerFlags = {
                         ...stepFlags(ctx.flags.step, ctx.flags.goal),
                         reason: lineFlag("reason", ctx.flags.reason),

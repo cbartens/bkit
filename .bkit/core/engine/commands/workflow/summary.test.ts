@@ -3096,7 +3096,7 @@ describe("buildSummary", () => {
   it("decisions taken without you print the step", () => {
     const stepped = buildRow(1, { step: 3 });
     const goaled = buildRow(2, {
-      step: 6,
+      step: 4,
       goal: "Fewer tokens",
       question: "Task 4 [src/b.ts:2]",
       reason: "a fix removes a later reread",
@@ -3107,7 +3107,7 @@ describe("buildSummary", () => {
     const lineOf = (needle: string) => lines.filter((l) => l.includes(needle)).join("\n");
     expect(lineOf("Task 3 [src/a.ts:10]")).toMatch(/step 3\b/);
     expect(lineOf("Task 3 [src/a.ts:10]")).not.toContain("goal");
-    expect(lineOf("Task 4 [src/b.ts:2]")).toMatch(/step 6\b/);
+    expect(lineOf("Task 4 [src/b.ts:2]")).toMatch(/step 4\b/);
     expect(lineOf("Task 4 [src/b.ts:2]")).toContain("Fewer tokens");
     expect(lineOf("Q2 Storage")).toMatch(/step 5\b/);
 
@@ -3131,14 +3131,14 @@ describe("buildSummary", () => {
       decided,
     });
     const rows = [
-      ledgerRow("csv-over-json", { by: "agent", step: 6, goal: "Fewer tokens" }),
+      ledgerRow("csv-over-json", { by: "agent", step: 4, goal: "Fewer tokens" }),
       ledgerRow("keep-one-file", { by: "agent", step: 3 }),
     ];
     const md = buildSummary(input({ agentDecisions: rows } as Partial<SummaryInput>)).markdown;
     const section = sectionOf(md);
     expect(section).not.toBe("None");
     expect(section).toContain("csv-over-json");
-    expect(section).toMatch(/csv-over-json[^\n]*step 6\b/);
+    expect(section).toMatch(/csv-over-json[^\n]*step 4\b/);
     expect(section).toContain("Fewer tokens");
     expect(section).toContain("keep-one-file");
     expect(section).toMatch(/keep-one-file[^\n]*step 3\b/);

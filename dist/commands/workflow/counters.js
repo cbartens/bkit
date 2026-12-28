@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { activeDoneSteps, activeDoneStepsSinceClean, activeRunStatusRows, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, managerUnstickEpisodes, runNumber, statusTimestamp, } from "../../ledgers/status.js";
 import { ASK_POINTS, isPlanAskPoint, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
+import { DECISION_STEP } from "../../shared/decision-order.js";
 import { oneLine } from "../../shared/text.js";
 import { LOOPS } from "./loop-defs.js";
 import { checkoutOf, decisionHeader, parseDecisionItems, runPlanPath, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
@@ -178,7 +179,7 @@ export function formatEscalateOwnerQuestion(o) {
         `**Q1 — Manager unstick cap:** The manager reached its unstick cap for ${o.workflow} (${o.used}/${o.max} distinct manager episodes used). Grant another unstick allowance?`,
         `A) Grant another unstick allowance — run ${inlineCodeSpan(o.grantCommand)} and hand control back to the manager.`,
         `B) Stop — enter the Failure Path and close this run as failed.`,
-        `Recommended: A) Grant another unstick allowance — step 6 (goal: Runs finish unattended): lets the manager unstick the worker once more without tearing down the run.`,
+        `Recommended: A) Grant another unstick allowance — step ${DECISION_STEP.goals} (goal: Runs finish unattended): lets the manager unstick the worker once more without tearing down the run.`,
         `Default if unanswered: the run waits for you`,
         `Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.`,
     ].join("\n");

@@ -1220,8 +1220,9 @@ describe("question option format: recommendations name their deciding step", () 
   const recommendationLines = (text: string): string[] =>
     text.split("\n").filter((l) => /Recommended: (?!none\b)[A-Z]\)/.test(l));
 
-  /** `— step 3: why`, `— step {n}: why` or `— step 6 (goal: …): why` after the option. */
-  const STEP_FORM = /Recommended: [A-Z]\)[^\n]*? — step (?:[1-6]|\{n\})(?: \(goal: [^)]+\))?:/;
+  /** `— step 3: why`, `— step {n}: why` or `— step {n} (goal: …): why` after the option; engine code fills the number in. */
+  const STEP_FORM =
+    /Recommended: [A-Z]\)[^\n]*? — step (?:\d|\{n\}|\$\{DECISION_STEP\.\w+\})(?: \(goal: [^)]+\))?:/;
 
   it("build pause Recommended lines name a step", () => {
     const build = src(`${WORKFLOWS}/bkit-build.md`);
@@ -1229,7 +1230,7 @@ describe("question option format: recommendations name their deciding step", () 
     expect(lines.length, "the build pause writes recommendations").toBeGreaterThan(0);
     for (const line of lines) expect(line, line).toMatch(STEP_FORM);
     expect(build).toContain("Recommended: A) {name} — step {n}: {reason}");
-    expect(build, "a step-6 pick names its goal").toMatch(/step 6 \(goal: \{goal\}\)/);
+    expect(build, "a pick a goal decided names it").toMatch(/step \{n\} \(goal: \{goal\}\)/);
     // The unresolved form stays, and says an item that no step decides is written as `none`.
     expect(build).toMatch(/`Recommended: none — \{why\}`[^\n]*\bno step\b/);
   });
@@ -1248,7 +1249,7 @@ describe("question option format: recommendations name their deciding step", () 
     }
     const design = src(`${WORKFLOWS}/bkit-design.md`);
     expect(design, "design's grill recommendation can name a goal").toMatch(
-      /step 6 \(goal: \{goal\}\)/,
+      /step \{n\} \(goal: \{goal\}\)/,
     );
     expect(design, "design no longer asks for a free-text why").not.toMatch(
       /Recommended: A\) \{answer\} — \{why\}/,

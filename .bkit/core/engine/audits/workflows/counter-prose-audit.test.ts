@@ -963,7 +963,9 @@ describe("10. unattended loops and used-up limits take their recommendation (Dec
     expect(record!, "the chosen answer is the recommended one").toMatch(/--chose="?\{[A-Z_]+\}/);
     // One recommendation feeds both routes: the engine writes the loop question's line, naming a step.
     const engine = readRepo(".bkit/core/engine/commands/workflow/decisions.ts");
-    expect(engine).toMatch(/Recommended: A\) Stop — step (?:[1-6]|\{n\})[^\n]*:/);
+    expect(engine).toMatch(
+      /Recommended: A\) Stop — step (?:\d|\{n\}|\$\{DECISION_STEP\.\w+\})[^\n]*:/,
+    );
     // A used-up soak limit with ask false goes to the Loop Question, not the Failure Path.
     expect(lines(debug).filter((l) => matchesAll(l, /\bexit 1\b/, /`LOOP_ASK` = true/))).toEqual(
       [],

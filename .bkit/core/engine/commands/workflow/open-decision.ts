@@ -27,6 +27,7 @@ import {
   snapshotFindings,
   type SnapshotFinding,
 } from "./review-findings.js";
+import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { MANAGER_ANSWER_POINTS, OWNER_ONLY_QUESTIONS } from "../../shared/settings.js";
 import { headlessRun } from "./runtime.js";
 
@@ -43,9 +44,9 @@ export interface DecisionItem {
   /** The recommended option; null for a hard blocker. */
   recommended: string | null;
   reason: string;
-  /** The `Decision Order` step that picked the recommendation (1-6), null when the line names none. */
+  /** The `Decision Order` step that picked the recommendation, null when the line names none. */
   step: number | null;
-  /** The goal that decided at step 6, else null. */
+  /** The goal, when one decided, else null. */
   goal: string | null;
   /** The `Decision:` line's text, a lettered answer read as its option (`optionAnswer`). */
   decision: string | null;
@@ -78,10 +79,10 @@ export function splitReason(reason: string): {
   const goal = (m[2] ?? "").trim();
   const why = (m[3] ?? "").trim();
   let problem: string | null = null;
-  if (!(step >= 1 && step <= 6))
-    problem = `names step ${m[1]}, not a step from 1 to 6 that decides (step 7 leaves the choice open: write \`none\`)`;
-  else if (step === 6 && goal === "")
-    problem = "names step 6 without a deciding goal: write `step 6 (goal: {goal}): {why}`";
+  if (!isDecisionStep(step))
+    problem = `names step ${m[1]}, not a step from 1 to ${LAST_DECISION_STEP} that decides (when no step decides, write \`none\`)`;
+  else if (step === DECISION_STEP.goals && goal === "")
+    problem = `names step ${step} without a deciding goal: write \`step ${step} (goal: {goal}): {why}\``;
   return { step, goal: goal === "" ? null : goal, why, problem };
 }
 
@@ -461,8 +462,8 @@ export function undecidedBesidesLoop(
 
 /**
  * The first fault of one question's `Recommended:` line against the deciding-step rule, naming the
- * question, or null: the reason of a recommended option must read `step {n}: {why}` (`step 6
- * (goal: {goal}): {why}`), and a hard blocker (`none`) is exempt.
+ * question, or null: the reason of a recommended option must read `step {n}: {why}` (`step {n}
+ * (goal: {goal}): {why}` when a goal decided), and a hard blocker (`none`) is exempt.
  */
 function stepProblem(part: string, q: string): string | null {
   const rec = /^Recommended:[ \t]*(.+?)[ \t]*$/m.exec(part)?.[1];

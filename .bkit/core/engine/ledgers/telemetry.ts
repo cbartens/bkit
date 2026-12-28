@@ -20,6 +20,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 
+import { isDecisionStep, LAST_DECISION_STEP } from "../shared/decision-order.js";
 import { parseJson } from "../shared/json.js";
 
 // ---------------------------------------------------------------------------
@@ -925,9 +926,9 @@ export interface DecisionPayload {
 /** The `decided` block of a decision row: `by` `agent` for a subagent writer, `owner` for an orchestrator relaying the owner. */
 export interface DecidedBlock {
   by: "owner" | "agent";
-  /** The `Decision order` step (1-6) that decided. */
+  /** The `Decision order` step that decided. */
   step?: number;
-  /** The `Project Goals` goal that decided at step 6. */
+  /** The `Project Goals` goal, when one decided. */
   goal?: string;
 }
 
@@ -2027,10 +2028,10 @@ export function validate(event: unknown): ValidationResult {
     }
     if (d["step"] !== undefined) {
       const step = d["step"];
-      if (typeof step !== "number" || !Number.isInteger(step) || step < 1 || step > 6)
+      if (!isDecisionStep(step))
         return {
           ok: false,
-          reason: `decided.step must be a Decision order step from 1 to 6 (got: ${JSON.stringify(step)})`,
+          reason: `decided.step must be a Decision order step from 1 to ${LAST_DECISION_STEP} (got: ${JSON.stringify(step)})`,
         };
     }
     if (d["goal"] !== undefined && (typeof d["goal"] !== "string" || d["goal"].trim() === "")) {

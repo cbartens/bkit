@@ -18,6 +18,7 @@
 // so an unexpected version surfaces for triage.
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { isDecisionStep, LAST_DECISION_STEP } from "../shared/decision-order.js";
 import { parseJson } from "../shared/json.js";
 // ---------------------------------------------------------------------------
 // Constants
@@ -1218,10 +1219,10 @@ export function validate(event) {
         }
         if (d["step"] !== undefined) {
             const step = d["step"];
-            if (typeof step !== "number" || !Number.isInteger(step) || step < 1 || step > 6)
+            if (!isDecisionStep(step))
                 return {
                     ok: false,
-                    reason: `decided.step must be a Decision order step from 1 to 6 (got: ${JSON.stringify(step)})`,
+                    reason: `decided.step must be a Decision order step from 1 to ${LAST_DECISION_STEP} (got: ${JSON.stringify(step)})`,
                 };
         }
         if (d["goal"] !== undefined && (typeof d["goal"] !== "string" || d["goal"].trim() === "")) {

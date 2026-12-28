@@ -40,6 +40,7 @@ import {
   type EscalateSetting,
   type EscalateWorkflow,
 } from "../../shared/settings.js";
+import { DECISION_STEP } from "../../shared/decision-order.js";
 import { oneLine } from "../../shared/text.js";
 import { LOOPS } from "./loop-defs.js";
 import {
@@ -298,7 +299,7 @@ export function formatEscalateOwnerQuestion(o: {
     `**Q1 — Manager unstick cap:** The manager reached its unstick cap for ${o.workflow} (${o.used}/${o.max} distinct manager episodes used). Grant another unstick allowance?`,
     `A) Grant another unstick allowance — run ${inlineCodeSpan(o.grantCommand)} and hand control back to the manager.`,
     `B) Stop — enter the Failure Path and close this run as failed.`,
-    `Recommended: A) Grant another unstick allowance — step 6 (goal: Runs finish unattended): lets the manager unstick the worker once more without tearing down the run.`,
+    `Recommended: A) Grant another unstick allowance — step ${DECISION_STEP.goals} (goal: Runs finish unattended): lets the manager unstick the worker once more without tearing down the run.`,
     `Default if unanswered: the run waits for you`,
     `Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.`,
   ].join("\n");
