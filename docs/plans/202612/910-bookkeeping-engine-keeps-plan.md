@@ -32,7 +32,7 @@ The orchestrator (the session that follows a workflow file) still routes on valu
 | 3. Gate boxes | `steps gate` blocks: design 4, plan 4, build 5, debug 6, ship 8, auto 2 | 281 boxes: build 89, debug 57, ship 54, design 39, plan 35, auto 7 |
 | 4. Failure Path | `--stderr-file` names `{workflow}-stderr.md` and the engine keeps 20 lines | `--max-exceeded` "only when a `counters route` exit 1 sent the run here" (build, debug, ship; clause `workflow-max-exceeded`); `--step-number` / `--step-title` / `--sub-step` from memory in all five Failure Paths (`bkit-design.md:95` and `bkit-plan.md:95` included), with no rule for a failure inside a pause, the Failure Path or a header duty; `--pr` from memory |
 | 5. `gh` missing | ship facts files carry their shape (`ship-entry-facts.json`, `ship-gate-facts.json`); `gh` missing, unauthenticated (exit 4) or HTTP 403 already exits 80 (`ghUnavailable` in `.bkit/core/engine/commands/lib.ts`) | `issue-comments.json` shape not given (plan, design, build, ship fallbacks); debug `ci-evidence.json` "normalized" with no shape; `runtimeGithubCli` read from a status row by eye in 4 ship steps and in every header's clause `workflow-gh-fallback` (`.bkit/instructions.md:2932`) |
-| 6. Smaller | — | `status resume` run by no numbered step; ship coverage rows and `FEATURE_CODE_STATE` read by eye (`bkit-ship.md` Steps 5 and 6; Q2); owner answers after close committed by hand (plan `bkit-plan.md:562`, design `bkit-design.md:652`) |
+| 6. Smaller | the resume point, printed in Step 1 by `workflows start` once #1004 lands | ship coverage rows and `FEATURE_CODE_STATE` read by eye (`bkit-ship.md` Steps 5 and 6; Q2); owner answers after close committed by hand (plan `bkit-plan.md:562`, design `bkit-design.md:652`) |
 
 `--header=From={...}` (`bkit-build.md:152` in the issue) no longer exists: the Decision Pause header lists the `From:` values and maps each to `FROM_STEP` inline (`bkit-build.md:200`, `:294`), so it needs no task.
 
@@ -76,7 +76,7 @@ As the owner, I want every value, count and gate tick that a workflow step needs
 ### Process Sketch
 
 - **WHEN** ship's merge step uses up its attempts **→ THEN** the run records where `Try again` returns to with `status meta --state`, records the owner pause, and asks the Merge Question.
-- **WHEN** the owner answers in a new session **→ THEN** `status resume` prints the open pause and the recorded return step, and the run returns to the same step an uninterrupted run would.
+- **WHEN** the owner answers in a new session **→ THEN** Step 1's `workflows start` prints the open pause and the recorded return step in `resume`, and the run returns to the same step an uninterrupted run would.
 - **IF** the status file was written before the upgrade **→ THEN** every run-state key prints as null and the resume point is unchanged.
 - **IF** a step sets an unregistered key or a value outside its allowed set **→ THEN** `status meta` exits 2 and writes nothing.
 - **IF** a run that already switched from `gh` to the MCP tools records the switch again **→ THEN** `transport-row` writes no second row and exits 0, and `status route` prints `transportFallback: true`.
@@ -91,7 +91,7 @@ As the owner, I want every value, count and gate tick that a workflow step needs
 
 1. Step 10 sub-step 1 gets exit 1 from the merge-attempt count → the orchestrator runs `status meta --state=LIMIT_NEXT=9` and goes to the **Merge Question**.
 2. The Merge Question runs `status route` → it prints `runtimeHeadless: false` and `state.LIMIT_NEXT: 9`; the orchestrator records the `owner-pause` row and asks.
-3. The session ends before the owner answers. The owner opens a new session and replies `B) Try again` → Steps 1-2 run again, and Step 2's `status resume` prints `pause.reason: merge` and `state.LIMIT_NEXT: 9`.
+3. The session ends before the owner answers. The owner opens a new session and replies `B) Try again` → Step 1's `workflows start` prints `resumed: true`, `resume.pause.reason: merge` and `resume.state.LIMIT_NEXT: 9`, and Step 2 runs again.
 4. The orchestrator records the `owner-answer` row, grants one more merge allowance (`counters grant`, which also clears the recorded exceeded limit) and clears `LIMIT_NEXT` with `status meta --clear-state=LIMIT_NEXT` → Step 9.
 
 **Outcome:** The resumed run re-validates CI at Step 9, the same step an uninterrupted run reaches, and no step read `LIMIT_NEXT` or the headless flag from memory.
@@ -160,6 +160,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | an owner-answer row closes the open pause | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 3 |
 | status route counts this run's owner pauses of one reason as the turn | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 3 |
 | two owner pauses of one reason in the same second count as two turns | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 3 |
+| workflows start prints the state and pause of the open run inside resume | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 3 |
 | transport-row writes no second fallback row in the active run and exits 0 | Unit | `.bkit/core/engine/commands/workflow/prs.test.ts` | 4 |
 | transport-row accepts a fallback in a new run after a finished one | Unit | `.bkit/core/engine/commands/workflow/prs.test.ts` | 4 |
 | transport-row accepts a ship fallback after a finished build run in the same status file | Unit | `.bkit/core/engine/commands/workflow/prs.test.ts` | 4 |
@@ -236,7 +237,6 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | bkit-design resumed Grill reads earlier answers back from design-grill-{RUN}.md | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | bkit-design commits after-close answers with ledgers commit | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | design resumes after each step that sets run state and reaches the same next step | Integration | `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` | 22 |
-| every workflow runs status resume in a numbered step | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 | every workflow header routes the gh fallback on transportFallback instead of counting switches | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 | every workflow header reads runtimeGithubCli from status route | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 
@@ -255,7 +255,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | Surface | Change | Affected callers | Compatibility / mitigation |
 | --- | --- | --- | --- |
 | `bkit status meta` | Adds `--state=KEY=VALUE` (repeatable) and `--clear-state=KEY`; keys come from a new per-workflow registry `RUN_STATE` in `step-table.ts` and are written as top-level camelCase fields (e.g. `LIMIT_NEXT` → `limitNext`) on the existing `workflow-meta` row | The five workflow files | Additive; no new row type, so an old status file folds unchanged and prints every key as null. |
-| `bkit status route` / `bkit status resume` | Print a `state` block (every registered key of the active run, null when unset, plus `transportFallback` and the derived `routedFrom`), a `pause` block (`reason`, `fields`, `turn`) and a `close` block (`commentFile`, `finalReturn` of the latest `workflow-done` row); with no active run, print the latest finished run's number and `state` with `runActive: false` | Every workflow step that routes on a held value; the after-close owner-answers rounds; the build push retry | Additive output keys. `lockToken` is read from the lock file and printed, never written to `status.jsonl`. |
+| `bkit status route` / `bkit status resume` | Print a `state` block (every registered key of the active run, null when unset, plus `transportFallback` and the derived `routedFrom`), a `pause` block (`reason`, `fields`, `turn`) and a `close` block (`commentFile`, `finalReturn` of the latest `workflow-done` row); with no active run, print the latest finished run's number and `state` with `runActive: false` | Every workflow step that routes on a held value; the after-close owner-answers rounds; the build push retry | Additive output keys. `workflows start` (#1004) prints what `status resume` prints as its `resume` object, so it carries `state`, `pause` and `close` too. `lockToken` is read from the lock file and printed, never written to `status.jsonl`. |
 | Status fold (`identity` in `.bkit/core/engine/ledgers/status.ts`) | `workflow-meta` and `owner-pause` rows key on their full field set, so two rows written in the same second both fold and file order decides | Every `readRuns` reader (`status route`, `status resume`, `counters`, `workflows fail`, `steps gate`) | Rows that differ only in `at` were already distinct; rows identical in every field still fold as one. |
 | `bkit prs transport-row --kind=fallback` | A repeat fallback in a run that already has a `transport-fallback` row writes no row, exits 0 and names the first switch | Clause `workflow-gh-fallback` in all five headers; debug Steps 3 and 11 | Behaviour change that keeps the stated "Max 1 transition per run" without failing a resumed run. |
 | `bkit counters route` | On exit 1 with `--file` and `--exceeded=failure-path`, also appends a `workflow-meta` row with `limitExceeded: {name, point}`; a routing exit 1 whose `--exceeded` is a step records nothing; `counters grant` clears it, before its `allowance-granted` row | build, debug, ship, plan loops | Additive field on an existing row type. |
@@ -337,7 +337,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 5. **Counting exact-head gate polls through `runs handoff`** — rejected: handoff derives retrigger and reconcile actions for CI waits, which an exact-head gate must never take; one blocking `runs gate --wait` call has fewer moving parts (`Decision order` step 5, goal `Engine over agents`).
 6. **Engine verbs that take raw MCP responses and write the files** — rejected for this plan: MCP response shapes differ by server and version, while the engine already parses and validates each file; stating the shape in flag help and naming the missing field gives the same result with no per-server adapter (`Decision order` step 5, decision `910-mcp-input-file-shapes-in-flag-help`).
 7. **Keep unread gate boxes as a reading aid** — rejected by the owner (2026-11-17); a workflow-shape audit enforces it (`Decision order` step 1 and goal `Checks over instructions`, decision `910-gate-boxes-name-their-checking-command`).
-8. **Future phase:** once #1004's `workflows begin` lands, Step 1's `status resume` call can move into it; recorded in deferral `1004-engine-persisted-held-values-across-later-steps`. #910 does not wait for #1004. **If** #910 lands first → #1004's plan moves Task 23's numbered `status resume` sub-step into `workflows begin`, and keeps the no-issue warning that Task 11 prints from the FID (decision `1004-workflows-begin-one-step-1-command`). **If** #1004 lands first → Tasks 11 and 23 rebase onto `workflows begin`: Task 23 reads the resume output it prints, and Task 11 removes only the close-side `--warning`.
+8. **A `status resume` sub-step of its own in every workflow** — rejected: #1004 lands first, and its one `bkit workflows start` prints the resume point in Step 1 for a new and a resumed run, so a second call would read the same facts again (`Decision order` step 4, goal `Same job, same steps`, decision `1004-one-workflows-start-command`). This plan adds `state` and `pause` to what that call prints, through the reader both commands share. `workflows start` keeps printing `noIssueWarning`; Task 11 removes only the close-side `--warning`.
 9. **Refusing a repeat `gh`-to-MCP switch with exit 1** — rejected: debug records a switch at Steps 3 and 11 of one run, and a resumed session cannot know a row exists, so a refusal fails honest runs; writing no second row keeps one switch per run with no failure (`Decision order` step 3, `bkit-debug.md:390`, `:784`; decision `910-transport-fallback-switch-refused-twice`).
 10. **Accepting `--max-exceeded` and `--warning` as ignored flags for one release** — rejected: engine code reads only the current shape with no fallback (`Decision order` step 1, `.agents/rules.md` § bkit migrations); workflow text and engine ship together through `bkit upgrade`.
 
@@ -364,7 +364,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | Close and pull-request steps print their route; debug `status route --next` loop values | #1005 | Tasks 11, 18, 19 | Keep separate; needs its own design (label `bkit:design`). |
 | Engine reads the test verdict and routes the round | #1013 | Task 19 (debug loop values) | Keep separate; it builds on `pause.fields` from Task 3. |
 | One engine command decides each build fix-loop round | #1000 | Task 20 ("only if routed here" entries) | Keep separate; its plan is approved, and Task 20 touches only the entry route, not the loop decision. |
-| One start command for Step 1 of every workflow | #1004 | Tasks 11 and 23 | Keep separate; `workflows begin` can absorb the call later (`Alternative Approaches` item 8 says how each order rebases). |
+| One start command for Step 1 of every workflow | #1004 | Tasks 2, 3, 11 and 23 | Keep separate; #1004 lands first, and its `workflows start` prints the resume point this plan extends (`Alternative Approaches` item 8). |
 | Values the orchestrator holds in memory move to the engine | `docs/deferrals.jsonl` `958-orchestrator-held-values-move-to-engine` | Tasks 1-3, 18-22 | Covered by this plan; a human closes the row once it lands. |
 | Engine-persisted held values across later steps | `docs/deferrals.jsonl` `1004-engine-persisted-held-values-across-later-steps` | Tasks 1-3 | Covered by this plan; a human closes the row once it lands. |
 | No-issue `--warning` line sits inside an issue-only block | `docs/failures.jsonl` `workflows-no-issue-warning-flag-inside-issue-only-block` | Task 11 | Resolved by Task 11 removing the flag; a human closes the row once it lands. |
@@ -394,7 +394,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 - [ ] **User Context:** read and write access to the worktree confirmed; owner decisions Q1-Q5 answered on 17 December 2026.
 - [ ] **Project Context:** decisions `910-v63-includes-all-four-bookkeeping-pieces`, `1014-gate-boxes-no-command-reads-are-deleted` and `1014-workflow-gate-blocks-retired-with-the-boxes`, knowledge `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`, `instructions-store-clause-text-and-local-entries-need-hand-edits` and `status-ci-evidence-identity-needs-generation-with-second-resolution-timestamps`, deferrals `958-orchestrator-held-values-move-to-engine` and `1004-engine-persisted-held-values-across-later-steps`, and open failure `workflows-no-issue-warning-flag-inside-issue-only-block` read.
 - [ ] **Project Documents:** assessed through `.agents/docs.md`; see `Documentation Consultation`. The strategy matches `docs/testing.md` (Unit for engine verbs and Markdown invariants, Integration for the resume path through the built CLI).
-- [ ] **Prerequisite Plans:** None — #860 and #905 are closed; #1000, #982, #1003, #1004, #1005 and #1013 overlap but none must land first.
+- [ ] **Prerequisite Plans:** #1003, #1004, #1005 and #1013 land first (the issue's blocked-by list); #860, #905 and #1000 are closed; #982 overlaps but need not land first.
 
 ### Conditional
 
@@ -497,7 +497,7 @@ None — no database.
 #### [MODIFY] `.bkit/core/engine/commands/workflow/status.ts`
 
 - **Existence Check:** exists (`statusCommand`, `META_FIELDS`, `META_MARKS`, `route`).
-- `status meta --state` / `--clear-state`; `status route` and `status resume` print `state` (with `transportFallback`, `routedFrom`, `runActive`), `pause` (`reason`, `fields`, `turn`) and `close` (`commentFile`, `finalReturn`); `status resume` is labelled `use: "workflow"`.
+- `status meta --state` / `--clear-state`; `status route` and `status resume` print `state` (with `transportFallback`, `routedFrom`, `runActive`), `pause` (`reason`, `fields`, `turn`) and `close` (`commentFile`, `finalReturn`); `status resume` is labelled `use: "workflow"`. `readResumeState` (#1004) returns the new blocks, so `workflows start` prints them inside `resume`.
 
 #### [MODIFY] `.bkit/core/engine/ledgers/status.ts`
 
@@ -545,7 +545,7 @@ None — no database.
 #### [MODIFY] `.bkit/core/workflows/bkit-ship.md`, `bkit-debug.md`, `bkit-build.md`, `bkit-plan.md`, `bkit-design.md`, `bkit-auto.md`
 
 - **Existence Check:** all exist.
-- Unread gate boxes deleted and every remaining box names its command (first, Tasks 13-17); then held values set with `status meta --state` and read from the `status route` / `status resume` the testing step runs; counts replaced by `counters correction --operation-file`, `runs gate --wait` and the `transport-row` record; Failure Path flags dropped in all five; `--warning` dropped; after-close answers committed with `ledgers commit`; Step 2 (resume) runs `status resume` as a numbered sub-step.
+- Unread gate boxes deleted and every remaining box names its command (first, Tasks 13-17); then held values set with `status meta --state` and read from the `status route` / `status resume` the testing step runs; counts replaced by `counters correction --operation-file`, `runs gate --wait` and the `transport-row` record; Failure Path flags dropped in all five; `--warning` dropped; after-close answers committed with `ledgers commit`. The resume point comes from Step 1's `workflows start`.
 
 #### [MODIFY] `.bkit/instructions.md`
 
@@ -705,16 +705,17 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 - [ ] **TASK 3:** Print the open owner pause and its turn count
   - **UPDATE:** `route` in `.bkit/core/engine/commands/workflow/status.ts`: `pause` = the active run's latest `owner-pause` row with no later `owner-answer`, with its `reason` and `fields`; `turn` = the count of the run's `owner-pause` rows of that reason.
-  - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: `status resume` prints `pause` too.
+  - **UPDATE:** `statusCommand` in `.bkit/core/engine/commands/workflow/status.ts`: `readResumeState` returns `pause` too, so `status resume` prints it and `workflows start` prints it inside `resume`.
   - **UPDATE:** `identity` in `.bkit/core/engine/ledgers/status.ts`: an `owner-pause` row is keyed on its full field set, so two pauses of one reason in the same second both fold.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: `pause` output and the `owner-pause` identity.
   - **DEPENDS ON:** 2
-  - **DONE WHEN:** `status resume` prints `pause` with `reason`, `fields` and `turn`, or `pause: null` after an `owner-answer` row, `pnpm build` has run, and the four tests below pass.
+  - **DONE WHEN:** `status resume` prints `pause` with `reason`, `fields` and `turn`, or `pause: null` after an `owner-answer` row, `workflows start` prints the same `state` and `pause` inside `resume`, `pnpm build` has run, and the five tests below pass.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/status.test.ts` `status resume prints the open owner pause with its fields` fails on no `pause` printed
     - `.bkit/core/engine/commands/workflow/status.test.ts` `an owner-answer row closes the open pause` fails on an answered pause still printing
     - `.bkit/core/engine/commands/workflow/status.test.ts` `status route counts this run's owner pauses of one reason as the turn` fails on `turn` counting pauses of another reason or run
     - `.bkit/core/engine/commands/workflow/status.test.ts` `two owner pauses of one reason in the same second count as two turns` fails on `turn` printing 1
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows start prints the state and pause of the open run inside resume` fails on `resume` carrying no `pause`
 
 <!-- bkit:task 3 end -->
 
@@ -889,7 +890,7 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 <!-- bkit:task 11 start -->
 
 - [ ] **TASK 11:** Print the no-issue warning from the engine
-  - **UPDATE:** `closeWorkflow` in `.bkit/core/engine/commands/workflow/workflows.ts`: remove `--warning`; `--final-return` prints the no-issue warning as line 1 when the FID resolves no issue.
+  - **UPDATE:** `closeWorkflow` in `.bkit/core/engine/commands/workflow/workflows.ts`: remove `--warning`; `--final-return` prints the no-issue warning as line 1 when the FID resolves no issue. `workflows start` keeps printing `noIssueWarning`.
   - **UPDATE:** `failVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: the failure message starts with the same warning for an issue-less run.
   - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file` for each of the five workflow files below.
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: drop the `--warning` line from the close step and the "Line 1 of the final message = the no-issue warning" line from the Failure Path STOP lines.
@@ -1161,10 +1162,10 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 <!-- bkit:task 23 start -->
 
-- [ ] **TASK 23:** Shared headers: resume in a numbered step and the gh fallback routed on printed values
+- [ ] **TASK 23:** Shared headers: the gh fallback routed on printed values
   - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file` for each of the five workflow files below.
   - **UPDATE:** `.bkit/instructions.md`: clause `workflow-gh-fallback` (`:2932`) replaces "Max 1 transition per run" and the by-eye `runtimeGithubCli` read with "use the MCP tools when `status route` prints `runtimeGithubCli: false` or `transportFallback: true`; `prs transport-row` records the first switch once per run", with a `retired` block; Local Instructions entries of the edited lines; report, then `pnpm instructions:sync`.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: Step 2 runs `status resume` as a numbered sub-step.
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: the header's `gh` fallback line follows the clause.
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: the same.
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the same.
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the same.
@@ -1178,12 +1179,11 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
   - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: `workflows` ceiling lowered to the printed total when it drops (Q4 answer B).
   - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-invariants.test.ts`: the `Max 1 transition per run` assertion (line 271) follows the new clause.
   - **UPDATE:** `.bkit/core/engine/audits/workflows/runtime-prose-audit.test.ts`: the identical fallback line (`:132-145`) follows the new clause.
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: resume step and the once-per-run transport record.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the once-per-run transport record.
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` for the changed label.
   - **DEPENDS ON:** 2, 4, 18, 19, 20, 21, 22
-  - **DONE WHEN:** every workflow's resume step runs `status resume`, no header counts switches or reads `runtimeGithubCli` by eye, `pnpm build` has run, `cli-doc.test.ts`, `ship-invariants.test.ts`, `runtime-prose-audit.test.ts`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the three tests below pass.
+  - **DONE WHEN:** no header counts switches or reads `runtimeGithubCli` by eye, `pnpm build` has run, `cli-doc.test.ts`, `ship-invariants.test.ts`, `runtime-prose-audit.test.ts`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the two tests below pass.
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow runs status resume in a numbered step` fails on `status resume` appearing in no numbered step
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow header routes the gh fallback on transportFallback instead of counting switches` fails on "Max 1 transition per run"
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `every workflow header reads runtimeGithubCli from status route` fails on the header reading `runtimeGithubCli` from a status row by eye
 
