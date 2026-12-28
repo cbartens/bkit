@@ -249,7 +249,8 @@ Everything committed is public, including history. NEVER commit:
 
 - Secrets: `.bkit/.env`, `.claude/bkit-cloud.md`, `.cursor/bkit-cloud.md`, `.codex/bkit-cloud.md`, any token or key (§ Secrets).
 - Consumer names or consumer data (`harvest/`).
-- Details of an exploitable, unfixed vulnerability in a published version: triage and fix inside a draft GitHub Security Advisory (private fork), not an issue, PR or commit.
+
+Everything else is written in full, unfixed vulnerabilities included (`.agents/rules.md` § Project Rules, **Post in full**).
 
 Secret already pushed → revoke it first (`docs/deployments.md` § Security incident runbook); rewriting history does not un-publish it.
 

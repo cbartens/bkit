@@ -789,7 +789,7 @@ Owner runs every step by hand; agents propose, never execute. Triggers: compromi
    - Sliding tag points at it → `git tag -f v<N> v<last-good> && git push origin v<N> --force`.
    - `gh release edit v<bad> --prerelease --notes "Withdrawn: <reason>. Use v<last-good>."` drops it from "Latest".
    - `npm unpublish @cbartens/bkit@<bad>` ONLY when it ships malicious code or a secret and npm's unpublish policy still allows it (72 hours, no dependents); the version number can never be reused.
-4. **Fix privately.** Security → Advisories → New draft advisory (ecosystem npm, package `@cbartens/bkit`, affected and patched versions) → work in its temporary private fork. Details stay out of public issues / PRs / commits until step 6 (`docs/security.md` § Public repo content).
+4. **Fix in the open.** Fix it through a normal issue, branch and PR, with full details (`docs/security.md` § Public repo content). Security → Advisories → New draft advisory (ecosystem npm, package `@cbartens/bkit`, affected and patched versions), ready for step 6.
 5. **Supersede.** Re-add the trusted publisher (npmjs.com → Trusted publishing → GitHub Actions, `cbartens/bkit`, workflow `release.yml`) → merge the fix to `main` → tag → release per § GitHub Release → verify the new version per `docs/security.md` § Verify a published version.
 6. **Tell consumers.** Publish the advisory (request a CVE in the draft). GitHub reviews it into the Advisory Database → `pnpm audit` / `npm audit` and Dependabot / Renovate alerts flag affected versions in consumer repos.
 7. **Record.** Append a `docs/failures.jsonl` row with `bkit ledgers append` after the advisory is public: key, root cause, references (advisory URL, fixed version).
