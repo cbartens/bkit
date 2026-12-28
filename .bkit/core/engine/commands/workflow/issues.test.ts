@@ -21,6 +21,202 @@ import { FENCE_CLOSE, FENCE_INSTRUCTION_LINES, FENCE_OPEN } from "./context";
 
 const dirs: string[] = [];
 
+describe("waiting question labels", () => {
+  it("adds bkit:question while keeping the phase label and setting review state", async () => {
+    for (const [tracker, state] of [
+      ["github", null],
+      ["linear", "In Review"],
+      ["jira", "In Review"],
+    ]) {
+      const cwd = dir({ tracker: { default: tracker } });
+      const result = await run(cwd, [
+        "issues",
+        "labels",
+        "--question=on",
+        "--label=customer",
+        "--label=bkit:build",
+      ]);
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.add).toEqual(["bkit:question"]);
+      expect(result.json.remove).toEqual([]);
+      expect(result.json.labels).toEqual(["customer", "bkit:build", "bkit:question"]);
+      expect(result.json.trackerState).toBe(state);
+    }
+  });
+
+  it("clears bkit:question on phase start, failed, and next transitions", async () => {
+    const cwd = dir();
+    for (const flag of ["--phase=build", "--failed=on", "--next=ship", "--next=none"]) {
+      const result = await run(cwd, [
+        "issues",
+        "labels",
+        flag,
+        "--label=customer",
+        "--label=bkit:build",
+        "--label=bkit:question",
+      ]);
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.remove, flag).toContain("bkit:question");
+      expect(result.json.labels, flag).not.toContain("bkit:question");
+      expect(result.json.labels, flag).toContain("customer");
+    }
+  });
+
+  it("rejects --question=on combined with --phase, --failed=on, or --next", async () => {
+    const cwd = dir();
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    try {
+      for (const flag of ["--phase=build", "--failed=on", "--next=ship"]) {
+        const result = await run(cwd, ["issues", "labels", "--question=on", flag]);
+        expect(result.code, flag).toBe(2);
+        expect(result.err, flag).not.toContain("unknown flag");
+        expect(result.json, flag).toBeUndefined();
+      }
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  async function checkQuestionProviderWrites() {
+    const current = ["customer", "bkit:build"];
+    for (const tracker of ["github", "linear", "jira"]) {
+      const cwd = dir({
+        tracker: {
+          default: tracker,
+          github: { project: false },
+          jira: { site: "https://tracker.example", project: "ENG" },
+        },
+      });
+      const calls: Array<{
+        id?: number;
+        query?: string;
+        variables?: { input?: Record<string, unknown> };
+        method?: string;
+        params?: { name?: string; arguments?: Record<string, unknown> };
+      }> = [];
+      const bin = path.join(cwd, "bin");
+      fs.mkdirSync(bin);
+      fs.writeFileSync(
+        path.join(bin, "gh"),
+        `#!/bin/sh\ncase "$*" in\n*"--method POST"*) cat > "${cwd}/posted.json"; echo '{}' ;;\n*) echo '${JSON.stringify(current)}' ;;\nesac\n`,
+        { mode: 0o755 },
+      );
+      const originalPath = process.env.PATH;
+      const linearKey = process.env.BKIT_LINEAR_API_KEY;
+      const jiraKey = process.env.BKIT_JIRA_API_KEY;
+      process.env.PATH = `${bin}:${originalPath}`;
+      process.env.BKIT_LINEAR_API_KEY = "test-key";
+      process.env.BKIT_JIRA_API_KEY = "test-key";
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init: RequestInit) => {
+          const request = JSON.parse(String(init.body)) as (typeof calls)[number];
+          calls.push(request);
+          if (tracker === "linear") {
+            const data = request.query?.includes("issueUpdate")
+              ? { issueUpdate: { success: true } }
+              : request.query?.includes("issueLabels")
+                ? {
+                    issue: {
+                      id: "issue",
+                      team: {
+                        id: "team",
+                        states: { nodes: [{ id: "review", name: "In Review" }] },
+                      },
+                    },
+                    issueLabels: { nodes: [{ id: "question", name: "bkit:question", team: null }] },
+                  }
+                : { issue: { labels: { nodes: current.map((name) => ({ name })) } } };
+            return new Response(JSON.stringify({ data }));
+          }
+          if (request.method === "notifications/initialized")
+            return new Response(null, { status: 202 });
+          const result =
+            request.method === "initialize"
+              ? { protocolVersion: "2025-06-18", capabilities: {} }
+              : {
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify(
+                        request.params?.name === "getJiraIssue"
+                          ? { fields: { labels: current } }
+                          : request.params?.arguments?.name === "listJiraIssueTransitions"
+                            ? { transitions: [{ id: "review", to: { name: "In Review" } }] }
+                            : {},
+                      ),
+                    },
+                  ],
+                };
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }), {
+            headers: { "content-type": "application/json", "mcp-session-id": "fixture" },
+          });
+        }),
+      );
+      try {
+        const result = await run(cwd, [
+          "issues",
+          "labels",
+          "--write",
+          "--question=on",
+          `--issue=${tracker === "github" ? "12" : "ENG-4"}`,
+          "--owner-repo=o/r",
+        ]);
+        expect(result.code, result.err).toBe(0);
+        expect(result.json.tracker, tracker).toMatchObject({ done: true });
+        expect(result.json.labels, tracker).toEqual([...current, "bkit:question"]);
+        const verify: Record<string, () => void> = {
+          github: () => {
+            expect(JSON.parse(fs.readFileSync(path.join(cwd, "posted.json"), "utf8"))).toEqual({
+              labels: ["bkit:question"],
+            });
+          },
+          linear: () => {
+            expect(
+              calls.filter((c) => c.query?.includes("issueUpdate")).map((c) => c.variables?.input),
+            ).toEqual([
+              { addedLabelIds: ["question"], removedLabelIds: [] },
+              { stateId: "review" },
+            ]);
+          },
+          jira: () => {
+            expect(
+              calls.find((c) => c.params?.name === "editJiraIssue")?.params?.arguments,
+            ).toMatchObject({ fields: { labels: [...current, "bkit:question"] } });
+            expect(calls.at(-1)?.params?.arguments).toMatchObject({ transitionId: "review" });
+          },
+        };
+        verify[tracker]!();
+      } finally {
+        vi.unstubAllGlobals();
+        restoreQueueEnvironment("PATH", originalPath);
+        restoreQueueEnvironment("BKIT_LINEAR_API_KEY", linearKey);
+        restoreQueueEnvironment("BKIT_JIRA_API_KEY", jiraKey);
+      }
+    }
+  }
+
+  it(
+    "writes bkit:question with --write across github, linear, and jira",
+    checkQuestionProviderWrites,
+  );
+
+  it("clears bkit:failed when --question=on is set", async () => {
+    const result = await run(dir(), [
+      "issues",
+      "labels",
+      "--question=on",
+      "--label=bkit:build",
+      "--label=bkit:failed",
+    ]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.remove).toEqual(["bkit:failed"]);
+    expect(result.json.labels).toEqual(["bkit:build", "bkit:question"]);
+  });
+});
+
 describe("orthogonal workflow queues", () => {
   it("auto failure uses issues labels and preserves unrelated labels without next:debug", async () => {
     const cwd = dir({ tracker: { default: "linear" } });

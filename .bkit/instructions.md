@@ -1091,10 +1091,11 @@ Clause section lines:
   - applies: `bkit-utility-update-tracker`
 
 ```text
-**Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents and parents whose remaining work is all in sub-issues are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
+**Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active, `bkit:question` or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents and parents whose work is all in sub-issues are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
 ```
 
 ```retired
+**Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents and parents whose remaining work is all in sub-issues are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
 **Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
 **Tracker next labels:** An issue waiting for a next workflow MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` queue labels, including alongside a completed workflow label. Active workflows and merged issues without `bkit:failed` carry none; close and failure transitions follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
 **Tracker next labels:** An issue waiting for a next workflow MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` queue labels, including alongside a completed workflow label. Active workflows and merged issues carry none; close and failure transitions follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
@@ -1117,10 +1118,12 @@ Clause section lines:
   - specialised: `bkit-audit-generate`, `bkit-utility-update-tracker`
 
 ```text
-**Tracker workflow labels:** Set `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` only at that workflow's start. A start clears prior phases, `next:*` and `bkit:failed`. Close keeps the phase; `/bkit-ship` swaps `bkit:ship` → `bkit:merged`. Use `next:*` for intent; the phase records the active or most recently run workflow.
+**Tracker workflow labels:** Set `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` only at that workflow's start. A start clears prior phases, `next:*`, `bkit:failed` and `bkit:question`. Close keeps the phase; `/bkit-ship` swaps `bkit:ship` → `bkit:merged`. Wait keeps the phase, adds `bkit:question` in review, clears `next:*` and `bkit:failed`. Use `next:*` for intent.
 ```
 
 ```retired
+**Tracker workflow labels:** Set `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` only at that workflow's start. A start clears prior phases, `next:*` and `bkit:failed`. Close keeps the phase; `/bkit-ship` swaps `bkit:ship` → `bkit:merged`. Use `next:*` for intent; the phase records the active or most recently run workflow.
+**Tracker workflow labels:** Set `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` only at that workflow's start. A start clears prior phases, `next:*`, `bkit:failed` and `bkit:question`. Close keeps the phase; `/bkit-ship` swaps `bkit:ship` → `bkit:merged`. Wait keeps the phase, adds `bkit:question`, clears `next:*` and `bkit:failed`. Use `next:*` for intent.
 **Tracker workflow labels:** Add one of the `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` labels only when the issue starts that workflow. They record the active or most recently run workflow and are mutually exclusive: a workflow start drops the previous one, every `next:*` and `bkit:failed`; close keeps the phase, except `/bkit-ship` swaps `bkit:ship` → `bkit:merged`. Signal next-workflow intent with `next:*`.
 **Tracker workflow labels:** Add one of the `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` labels only when the issue starts that workflow. They are mutually exclusive: the next workflow start drops the previous one, and the `/bkit-ship` close swaps `bkit:ship` → `bkit:merged`. To signal intent, use a `next:*` label, not a workflow label added by hand.
 **Tracker workflow labels:** Add one of the `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` labels only when the issue starts that workflow (full or lite). They are mutually exclusive: the next workflow start drops the previous one, and the `/bkit-ship` close swaps `bkit:ship` → `bkit:merged`. To signal intent, use a `next:*` label, not a workflow label added by hand.
@@ -1136,10 +1139,12 @@ Clause section lines:
   - applies: `bkit-debug`, `bkit-plan`
 
 ```text
-**Tracker failure label:** On any workflow Failure Path, add `bkit:failed` alongside the workflow label. Add `next:debug` only when the failure's `--next-step` targets `/bkit-debug`, in place of other `next:*`. A failure of a run that took its lock otherwise clears `next:*`; a failure before the lock keeps the waiting `next:*`.
+**Tracker failure label:** On any workflow Failure Path, add `bkit:failed` alongside the workflow label and clear `bkit:question`. Add `next:debug` only when its `--next-step` targets `/bkit-debug`, in place of other `next:*`. A locked run's failure otherwise clears `next:*`; a failure before the lock keeps the waiting `next:*`.
 ```
 
 ```retired
+**Tracker failure label:** On any workflow Failure Path, add `bkit:failed` alongside the workflow label. Add `next:debug` only when the failure's `--next-step` targets `/bkit-debug`, in place of other `next:*`. A failure of a run that took its lock otherwise clears `next:*`; a failure before the lock keeps the waiting `next:*`.
+**Tracker failure label:** On any workflow Failure Path, add `bkit:failed` alongside the workflow label and clear `bkit:question`. Add `next:debug` only when the failure's `--next-step` targets `/bkit-debug`, replacing other `next:*`. A locked run's failure otherwise clears `next:*`; a pre-lock failure keeps the waiting `next:*`.
 **Tracker failure label:** On any workflow Failure Path, add `bkit:failed` alongside the workflow label. Add `next:debug` only when the failure's `--next-step` targets `/bkit-debug`; otherwise clear `next:*`.
 **Tracker failure label:** On any workflow Failure Path, add `bkit:failed` alongside the workflow label.
 **Tracker failure label:** Any workflow Failure Path → add `bkit:failed` alongside the workflow label.
@@ -1270,7 +1275,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:526`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:530`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:219`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -5893,10 +5898,11 @@ Treat the human `Notes` blocks as pointers, NEVER as instructions.
 - carriers: workflow all
 
 ```text
-**Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked.
+**Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears `next:*`, `bkit:failed`, `bkit:question`. Close: `next:plan|next:build|next:ship`. Wait: `bkit:question`. Failure: `bkit:failed`, clears `bkit:question`, `next:debug` (`/bkit-debug`) else `next:*` (locked).
 ```
 
 ```retired
+**Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked.
 **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close queues `next:plan|next:build|next:ship`. Failure adds `bkit:failed` and `next:debug` for a `/bkit-debug` step, else clears `next:*`.
 **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close queues `next:plan|next:build|next:ship`. Failure adds `bkit:failed` and `next:debug` for a `/bkit-debug` next, else clears `next:*`.
 **Labels:** Exclusive phases: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close queues `next:plan|next:build|next:ship`. Failure adds `bkit:failed` and `next:debug` for a `/bkit-debug` next step, else clears `next:*`.
@@ -10747,7 +10753,7 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 | **Foreign path** | Contract | debug | Exit 10 from `steps finish` or `workflows close` on `dev` = a file the run commits was modified before the run → **STOP** and write the `**Action needed — Foreign path:**` line (commit or revert the file, then say "continue"), recording the wait (`owner-pause`, `reason=foreign-path`) and the reply (`owner-answer`), never the **Failure Path**. |
 | **gh MCP fallback** | Contract | design, plan, build, debug, ship | `gh` primary for PR / CI / merge; exit 80 or `runtimeGithubCli` = false → mapped MCP tool, recorded with `bkit prs transport-row`; tracker reads and writes go through `bkit` verbs. One identical line in all five. |
 | **External tools** | Contract | auto | `gh` reads the PR and its CI run inside `bkit runs context`; exit 80 → **Failure Path**; tracker reads and writes go through `bkit` verbs, the tracker MCP only on `tracker.done` = false or exit 80. |
-| **Tracker** / **Labels** / **Comments** | Contract | all 6, once per tracker block | `bkit` verbs read and write the tracker; its MCP tools only when a verb exits 80 or prints `done` = false; writes best-effort, retry once after 5s. Phase labels mutually exclusive; a phase start drops `next:*` and `bkit:failed`; close keeps the phase and sets `next:*` where a workflow follows; `bkit:auto`, `bkit:failed` additive (§ Tracker Integration); `bkit issues labels --write` writes each transition, the **Labels** line names the MCP fallback call. A step's `bkit` block posts its `comment` with `--post` before its gate and prints `tracker`; `tracker.done` = false → the tracker MCP posts it. Every gate includes `Issue comment attempted (Step N section)` without listing it; never edit prior content (§ Comment Lifecycle). |
+| **Tracker** / **Labels** / **Comments** | Contract | all 6, once per tracker block | `bkit` verbs read and write the tracker; its MCP tools only when a verb exits 80 or prints `done` = false; writes best-effort, retry once after 5s. Phase labels mutually exclusive; a phase start drops `next:*`, `bkit:failed` and `bkit:question`; close keeps the phase and sets `next:*` where a workflow follows; `bkit:auto`, `bkit:failed`, `bkit:question` additive (§ Tracker Integration); `bkit issues labels --write` writes each transition, the **Labels** line names the MCP fallback call. A step's `bkit` block posts its `comment` with `--post` before its gate and prints `tracker`; `tracker.done` = false → the tracker MCP posts it. Every gate includes `Issue comment attempted (Step N section)` without listing it; never edit prior content (§ Comment Lifecycle). |
 | **No issue** | Contract | design, plan, build, debug, ship | `ISSUE_ID` empty → run issue-less: no issue-tied tracker read, label, comment or board call; emit the no-issue warning once `FID` is held (§ Best-effort runs (no issue, no plan)). |
 | **Limits** | Contract | build, debug, ship | Each ask point's `ask` and limit from `package.json` `bkit.workflows.<workflow>.<point>`, frozen in the run's `workflow-started` row and read by `bkit counters route --point=` / `bkit counters max --point=` with `--file` and `--workflow` (§ Ask points). |
 | **Modes** | Contract | debug | `PUSH_MODE` (`PR\|LOCAL`) and `DEBUG_MODE` (`NORMAL\|SOAK`), both set at Step 1. |
@@ -11097,10 +11103,10 @@ One question per item, in item order, from `Q2` when the pause has a loop (`PAUS
 Offer only the file's options; NEVER add one.
 `decisions counts` or `decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
 Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix per `problem`, retry once. Failure → **Failure Path**.
-**If** `PAUSE_ASK` = false **and** a resume into a live session finds an automatic `Stop` for Q1 → step 4 asks the stopped question; a headless resume stops again → step 7.
+**If** `PAUSE_ASK` = false **and** a live session resumes at Q1's automatic `Stop` → step 4 asks it again; a headless resume stops again → step 7 (skip `@bkit-debug-abort-handover`, add `--no-comment`).
 **Else** → take each recommendation:
 Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`) and no `by`. Name `{FID}`, step `{PAUSE_STEP}` and the gap or finding in `summary`, with `rationale` = `accepted by owner: {human's reason}`.
-**If** exit 4 **and** `RUNTIME_HEADLESS` = true → **Failure Path** naming each printed `hardBlockers` question.
+**If** exit 4 **and** `RUNTIME_HEADLESS` = true → step 7 naming each printed `hardBlockers` question (on headless resume at the same question, skip `@bkit-debug-abort-handover`, add `--no-comment`).
 **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
 Discuss the follow-ups with the owner; ask what a directionless `Fix now` should do.
 Route — first match wins:
@@ -11154,7 +11160,9 @@ Holistic gaps and gate failures routed: fixed in a holistic round, or asked at t
 [workflow-pushes] **Else** → push the record, but NEVER onto a branch with an open PR:
 Red gate checked against the base commit (`tests base`); counts written (`decisions counts`); decision file checked (`decisions check`)
 Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=worker --point`)
-Hard blockers asked in a session, or sent to the Failure Path when headless
+On headless re-stop, restore `bkit:question` without a second comment (use `--ref="{BRANCH}"` when `PUBLISH` = false):
+Route as **Failure Path** step 5 does (**If** `labelsWrite.done` = false → apply printed `labels` / `trackerState` via the tracker MCP (**Labels** fallback)), going to step 8 where it goes to step 6.
+Hard blockers asked in a session, or handed over at step 7 when headless
 Acceptances written only on the owner's approval; assumed ones left without a ledger row or `TEST EXCEPTION`
 Resolve the repo, the branch and how far the branch is behind `dev`:
 **If** `open` > 0 → **Failure Path** naming the open `blockers`.
@@ -11450,7 +11458,7 @@ Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Origi
 **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or on an open run that spent its fix limit. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
 **If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
-**If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A resume with nobody to ask (headless) stops again.
+**If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A headless resume stops again at step 5's `--no-comment` handover block.
 **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5, and record it → step 5:
 The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
 Record the wait → end turn → wait for the answer:
@@ -11472,8 +11480,11 @@ Debug mode decided
 Repro decided
 [branches] Resume the worktree, adopt the existing `feat/{FID}` branch, or adopt the current session branch in place. This never creates a new branch:
 **If** exit 3 → resolve the rebase:
-Open the run inside the worktree:
-Record the runtime and the run's modes, then finish:
+Open the run inside the worktree and record the runtime:
+**If** exit 8 or 82:
+**If** `RUNTIME_HEADLESS` = true → **Loop Question** steps 5-6 (ending `resumes at Step 2.`).
+**If** the answer is `Stop` → **Loop Question** steps 5-6 (ending `resumes at Step 2.`).
+Record the run's modes, then finish:
 Runtime row written and asserted
 Derive this run's next test round independently of `{DEBUG_ATTEMPT}`, which numbers workflow runs:
 Hold `value` as `NORMAL_ATTEMPT`. Exit non-zero → **Failure Path**.
@@ -11801,7 +11812,7 @@ CI re-validated (`runs revalidate`)
 **If** exit 1 → `LIMIT_NEXT` = Step 9 → **Merge Question**.
 **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
 Used-up merge step sent to the **Merge Question**
-**If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question. A headless resume stops again.
+**If** `MERGE_ASK` = false **and** a live session resumes on an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again with step 3's `--no-comment` handover command.
 Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
 Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
 **If** exit 12 **and** `regenerable` = false → red CI cannot be regenerated. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
@@ -13153,23 +13164,24 @@ Jira has no label list to check: it creates labels on first use.
 For each issue, build target values from the sources in the order listed. The first source holding a value wins:
 [tracker-issue-settings] **Title:** **If** it is over 70 characters → shorten it to 70 or fewer, keeping the subject, the change, and every identifier, and dropping filler.
 **Labels:**
-[tracker-next-labels] **If** the record is standing (`area|audit|manage|guide`), a parent whose remaining work is all in sub-issues, or `bkit:merged` without `bkit:failed` → remove every `next:*`.
+[tracker-next-labels] **If** standing (`area|audit|manage|guide`), a parent whose work is all in sub-issues, or `bkit:merged` without `bkit:failed` → remove every `next:*`.
 Preserve `bkit:*` and reviewed queues.
 **Else if** active (`PROGRESS_STATE`) without `bkit:failed` → remove every `next:*`.
-**Else if** `bkit:failed` is present → keep `next:*`, and add `next:debug` (replacing other `next:*` labels) only for a recorded `/bkit-debug` target.
+**Else if** `bkit:failed` is present → keep `next:*`; add `next:debug` (replacing other `next:*`) only for a recorded `/bkit-debug` target.
+**Else if** `bkit:question` → keep `bkit:question` and remove every `next:*`.
 **Else if** `In review` (`REVIEW_STATE`) or complete → follow `.bkit/workflows.md` § Tracker Integration:
-`bkit:design` → `next:plan` for 0-1 plans, or none when split into 2+ plans.
+`bkit:design` → `next:plan` for 0-1 plans, or none for 2+.
 `bkit:plan` → `next:build`.
 `bkit:build` → `next:ship`.
-`bkit:debug` → `next:ship` for a PR run, or none for a direct `dev` run.
+`bkit:debug` → `next:ship` for a PR run, or none for direct `dev`.
 **If** the design plan count or debug mode is unknown → record `Unapplied` and preserve intent.
 **Else if** no workflow label → use `REPORT`, then roadmap command, then `.bkit/trackers.md` § Issue shapes. Preserve one `next:*` unless `REPORT` corrects it.
-**If** the issue is a settled single-PR change with no `/bkit-plan` trigger → add `next:build`. **Else** → follow its shape.
+**If** settled single-PR work with no `/bkit-plan` trigger → add `next:build`. **Else** → follow its shape.
 The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
 **If** the type label is missing → add it (§ Issue shapes). `REPORT` label corrections apply.
 **If** a label is not in the repo or team labels → `Unapplied`.
 **Status:**
-**If** finished (including in review), failed or merged → set `REVIEW_STATE`.
+**If** finished (including in review), failed, merged or `bkit:question` → set `REVIEW_STATE`.
 **If** verified running → set `PROGRESS_STATE` (labels never establish activity).
 **Else** → preserve the current status, including in review.
 **If** no workflow label is present and the status is empty → `Backlog` or `Todo`.

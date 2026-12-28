@@ -91,6 +91,7 @@ import { restateOutcome } from "./run-facts.js";
 import { extraField, readRuns, readStatusRows, str } from "./status.js";
 import { writeStepRow } from "./steps.js";
 import { attempt, issueRef, readLabels, trackerTarget } from "./tracker.js";
+import { hasAnsweredWaitingPause } from "./workflows.js";
 
 // ---------------------------------------------------------------------------
 // gh
@@ -3070,18 +3071,23 @@ async function runContext(ctx: RunContext): Promise<number> {
           (r.status === "completed" && FAILED_CONCLUSIONS.includes(text(r.conclusion)))),
     );
   out.runId = run?.databaseId === undefined ? null : String(run.databaseId);
-  if (out.runId === null) {
+  // The PR-body marker first, the feat/{FID} branch as the fallback.
+  const markerTracker = tracker;
+  const viaMarker = fromMarker(str(ctx.flags.marker) ?? text(pr.body), markerTracker);
+  const viaBranch = viaMarker ? null : fromBranch(branch, markerTracker);
+  const parsed = viaMarker ?? (viaBranch?.ok ? viaBranch.parsed : null);
+  const resumedDebugWait =
+    out.runId === null &&
+    wantsFailed &&
+    parsed !== null &&
+    hasAnsweredWaitingPause(ctx.cwd, parsed.fid, "debug", branch);
+  if (out.runId === null && !resumedDebugWait) {
     ctx.log(
       `no ${wantsFailed ? "failed " : ""}CI run of ${testWorkflow.declared ? testWorkflow.ciWorkflow : "any workflow"} at ${headSha} on ${branch}`,
     );
     ctx.emit(out);
     return EXIT_NO_RUN_ID;
   }
-  // The PR-body marker first, the feat/{FID} branch as the fallback.
-  const markerTracker = tracker;
-  const viaMarker = fromMarker(str(ctx.flags.marker) ?? text(pr.body), markerTracker);
-  const viaBranch = viaMarker ? null : fromBranch(branch, markerTracker);
-  const parsed = viaMarker ?? (viaBranch?.ok ? viaBranch.parsed : null);
   if (!parsed) {
     ctx.log(
       viaBranch && !viaBranch.ok ? viaBranch.why : "no FID in the PR-body marker or the branch",

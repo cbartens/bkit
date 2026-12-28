@@ -59,7 +59,7 @@ description: "Ship Feature — Autonomous merge and archive (Codex)"
 
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`, `mcp__github__projects_write` (method `add_project_item` / `update_project_item`); board status sync needs `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and `package.json` `bkit.tracker.github.project`, absent either → silently skipped. Assert `{ISSUE_ID}` / `{STATE}` / `{LABELS}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
-- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
+- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears `next:*`, `bkit:failed`, `bkit:question`. Close: `next:plan|next:build|next:ship`. Wait: `bkit:question`. Failure: `bkit:failed`, clears `bkit:question`, `next:debug` (`/bkit-debug`) else `next:*` (locked). Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
 - **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
@@ -774,7 +774,7 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
 Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NEXT` held). State the failure in plain English before the technical cause.
 
 1. Route — first match wins:
-   - **If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question. A headless resume stops again.
+   - **If** `MERGE_ASK` = false **and** a live session resumes on an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again with step 3's `--no-comment` handover command.
    - **If** `MERGE_ASK` = false → take the recommended Stop and record it → step 3:
    ```bash
    "{BKIT}" decisions record --file="{STATUS}" --workflow=ship --point=ship.merge --question="Q1 — Merge" --chose="A) Stop" --step=3 --reason="the merge attempts are used up" >/dev/null || exit 1
@@ -812,7 +812,7 @@ Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NE
      "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-pause --field=reason=merge >/dev/null || exit 1
      ```
 
-3. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
+3. For a headless resume over the same `Stop`, run only the `--no-comment` handover below. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --base=origin/dev --fid={FID} --step=abort-handover >/dev/null
    ```
@@ -823,11 +823,16 @@ Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NE
    **If** the agent fails or leaves no file → note the error, and still run handover and step 4.
    Push the record, never to a branch with an open PR:
    ```bash
-   "{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
+   "{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question
+   ```
+   Headless resume re-stop (restores `bkit:question`, skips the handover comment):
+   ```bash
+   "{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question --no-comment
    ```
    Route:
    - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
    - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 4.
+   - **If** `labelsWrite.done` = false → apply the printed `labels` / `trackerState` via the tracker MCP (**Labels** fallback).
 4. Release the lock. NEVER run `workflows fail`:
    ```bash
    "{BKIT}" locks release --kind=workflow --workflow=ship --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1

@@ -58,6 +58,57 @@ import { substituteWorkflow } from "../render/trackers";
  */
 const CORPUS_CASE = { timeout: localLimit(60_000) };
 
+it("tracker-workflow-labels and workflow-labels include bkit:question cleared at start and failure", () => {
+  const rules = parseRuleEntries(STORE, "Rules");
+  const transition = rules.find((entry) => entry.name === "tracker-workflow-labels");
+  const failure = rules.find((entry) => entry.name === "tracker-failure-label");
+  const labels = parseClauses(STORE).find((entry) => entry.name === "workflow-labels");
+  expect(transition).toBeDefined();
+  expect(failure).toBeDefined();
+  expect(labels).toBeDefined();
+  expect(transition!.text).toMatch(/start[^.]*clear[^.]*`bkit:question`/i);
+  expect(failure!.text).toMatch(/(?:clear|drop|remove)[^.]*`bkit:question`/i);
+  const source = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf8");
+  expect(source).toContain(transition!.text);
+  expect(source).toContain(failure!.text);
+  const wording = labels!.texts.join("\n");
+  expect(wording).toMatch(/start[^.]*clear[^.]*`bkit:question`/i);
+  expect(wording).toMatch(/failure[^.]*bkit:question/i);
+  expect(wording).toMatch(/failure[^.]*(?:clear|drop|remove)[^.]*`bkit:question`/i);
+  for (const phase of ["auto", "design", "plan", "build", "debug", "ship"]) {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${phase}.md`),
+      "utf8",
+    );
+    expect(text, phase).toContain(wording);
+  }
+  expect(checkRuleCopies(STORE, CORPUS)).toEqual([]);
+});
+
+it("update-tracker preserves bkit:question in review state without next labels", () => {
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  const labelsStart = utility.indexOf("   - **Labels:**");
+  const statusStart = utility.indexOf("   - **Status:**");
+  expect(labelsStart).toBeGreaterThan(-1);
+  expect(statusStart).toBeGreaterThan(labelsStart);
+  const labels = utility.slice(labelsStart, statusStart);
+  const waiting = labels
+    .split("\n")
+    .find((line) => /\*\*(?:Else if|If)\*\*.*`bkit:question`/.test(line));
+  expect(waiting).toBeDefined();
+  expect(waiting).toMatch(/(?:preserve|retain|keep)/i);
+  expect(waiting).toMatch(/(?:remove|clear|drop)[^\n]*`next:\*`/i);
+  expect(labels.indexOf(waiting!)).toBeLessThan(labels.indexOf("no workflow label"));
+  const status = utility.slice(statusStart, statusStart + 2600);
+  for (const tracker of ["github", "linear", "jira"] as const) {
+    const rendered = substituteWorkflow(status, tracker).output;
+    expect(rendered, tracker).toMatch(/bkit:question[^\n]*REVIEW_STATE/);
+  }
+});
+
 it("tracker-next-labels and workflow Labels clauses stay synced across rules, workflows, and update-tracker", () => {
   const rules = parseRuleEntries(STORE, "Rules");
   const next = rules.find((entry) => entry.name === "tracker-next-labels");

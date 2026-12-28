@@ -739,6 +739,2315 @@ function rawGh(body: string[]) {
   return ghScript(() => body);
 }
 
+/** Offline Linear adapter, keeping issue labels and comments across command invocations. */
+function waitingTracker(initial = ["customer", "bkit:build"]) {
+  const state = {
+    labels: [...initial],
+    comments: [] as Array<{ body: string; createdAt: string }>,
+    updates: [] as Array<Record<string, unknown>>,
+    readDenied: false,
+  };
+  vi.stubEnv("BKIT_LINEAR_API_KEY", "fixture");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body)) as {
+        query: string;
+        variables: {
+          input?: {
+            body?: string;
+            addedLabelIds?: string[];
+            removedLabelIds?: string[];
+            stateId?: string;
+          };
+        };
+      };
+      const input = request.variables.input ?? {};
+      let data: object;
+      if (request.query.includes("commentCreate")) {
+        state.comments.push({ body: input.body ?? "", createdAt: "2026-07-01T00:05:00Z" });
+        data = { commentCreate: { success: true, comment: { url: "https://l/c" } } };
+      } else if (request.query.includes("issueUpdate")) {
+        state.updates.push(input);
+        state.labels = state.labels.filter((l) => !input.removedLabelIds?.includes(l));
+        state.labels.push(...(input.addedLabelIds ?? []).filter((l) => !state.labels.includes(l)));
+        data = { issueUpdate: { success: true } };
+      } else if (request.query.includes("issueLabels")) {
+        data = {
+          issue: {
+            id: "issue",
+            team: { id: "team", states: { nodes: [{ id: "review", name: "In Review" }] } },
+          },
+          issueLabels: {
+            nodes: ["bkit:question", "bkit:failed"].map((name) => ({ id: name, name, team: null })),
+          },
+        };
+      } else {
+        if (state.readDenied && !request.query.includes("comments"))
+          return new Response("denied", { status: 403 });
+        data = {
+          issue: {
+            identifier: "ENG-4",
+            title: "Fixture",
+            url: "https://l/issue",
+            description: "",
+            state: { name: "In Progress" },
+            labels: { nodes: state.labels.map((name) => ({ name })) },
+            comments: { nodes: state.comments },
+          },
+        };
+      }
+      return new Response(JSON.stringify({ data }));
+    }),
+  );
+  return state;
+}
+
+async function questionHandoverFixture() {
+  const cwd = repo();
+  write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+  const started = await run(cwd, wf("start", "build", `--month=${M}`));
+  expect(started.code, started.err).toBe(0);
+  write(
+    cwd,
+    `${REL}/build-handover.md`,
+    "# Handover\n\nQuestion: Which approved option should continue?\n\nThe build resumes at Step 7.\n",
+  );
+  const tracker = waitingTracker();
+  const args = wf("handover", "build", `--month=${M}`, "--issue=ENG-4", "--post", "--question");
+  return { cwd, tracker, args };
+}
+
+describe("waiting question handovers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("handover --post --question sets bkit:question and prints label transition", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const result = await run(cwd, args);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      add: ["bkit:question"],
+      remove: [],
+      labels: ["customer", "bkit:build", "bkit:question"],
+      trackerState: "In Review",
+      labelsWrite: { done: true, action: "labels" },
+      route: "stop",
+    });
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:question"]);
+    expect(tracker.updates).toContainEqual({ stateId: "review" });
+    expect(tracker.comments).toHaveLength(1);
+    tracker.readDenied = true;
+    const fallback = await run(cwd, args);
+    expect(fallback.code, fallback.err).toBe(0);
+    expect(fallback.json).toMatchObject({
+      add: ["bkit:question"],
+      remove: [],
+      labels: null,
+      trackerState: "In Review",
+      labelsWrite: { done: false },
+    });
+  });
+
+  it("handover --post without --question leaves bkit:question unset", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const result = await run(
+      cwd,
+      args.filter((a) => a !== "--question"),
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(tracker.labels).toEqual(["customer", "bkit:build"]);
+    expect(tracker.comments).toHaveLength(1);
+    expect(tracker.comments[0]?.body).toContain("Which approved option should continue?");
+    expect(result.json.route).toBe("stop");
+  });
+
+  it("handover --post --question deduplicates the handover comment on re-stop while restoring bkit:question", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const first = await run(cwd, args);
+    expect(first.code, first.err).toBe(0);
+    expect(tracker.comments).toHaveLength(1);
+    tracker.labels = ["customer", "bkit:build"];
+    const again = await run(cwd, args);
+    expect(again.code, again.err).toBe(0);
+    expect(tracker.comments).toHaveLength(1);
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:question"]);
+    expect(
+      rows(statusOf(cwd))
+        .filter((r) => r.type === "engine-action")
+        .filter((r) => String(r.key).includes("question-handover")),
+    ).toHaveLength(1);
+  });
+
+  it("handover --post --question --no-comment restores bkit:question without posting a comment", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const result = await run(cwd, [...args, "--no-comment"]);
+    expect(result.code, result.err).toBe(0);
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:question"]);
+    expect(tracker.comments).toHaveLength(0);
+    expect(tracker.updates).toContainEqual({ stateId: "review" });
+  });
+
+  it("fail --post drops bkit:question when adding bkit:failed", async () => {
+    const { cwd, tracker } = await questionHandoverFixture();
+    tracker.labels.push("bkit:question");
+    const result = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        "--issue=ENG-4",
+        "--post",
+        "--step-number=7",
+        "--step-title=Implement",
+        "--error=fixture",
+      ),
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.remove).toContain("bkit:question");
+    expect(result.json.labelsWrite).toMatchObject({ done: true });
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:failed"]);
+    expect(tracker.updates).toContainEqual({ stateId: "review" });
+  });
+
+  it("handover --post --push --question persists the waiting pause in the pushed status log and leaves the worktree clean", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
+    const cwd = repo();
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-qpush-remote-")),
+    );
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    write(cwd, ".gitignore", "tmp/\n");
+    git(cwd, "add", "package.json", ".gitignore");
+    git(cwd, "commit", "-qm", "linear tracker");
+    git(cwd, "checkout", "-q", "-b", `feat/${linearFid}`);
+    git(cwd, "push", "-q", "origin", `feat/${linearFid}`);
+
+    const started = await run(cwd, [
+      "workflows",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
+    write(
+      cwd,
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
+    );
+    const tracker = waitingTracker(["customer", "bkit:debug"]);
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--push",
+      "--open-pr=none",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(0);
+    expect(handover.json).toMatchObject({ pushed: true, route: "stop" });
+    expect(tracker.labels).toEqual(["customer", "bkit:debug", "bkit:question"]);
+    expect(git(cwd, "status", "--porcelain")).toBe("");
+
+    const cloneDir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-qpush-clone-")),
+    );
+    dirs.push(cloneDir);
+    git(cloneDir, "clone", "-q", "-b", `feat/${linearFid}`, remote, ".");
+    const waiting = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      `--worktree=${cloneDir}`,
+    ]);
+    expect(waiting.code, waiting.err).toBe(1);
+    expect(waiting.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: linearFid,
+      handover: `${linearRel}/debug-handover.md`,
+    });
+    expect(String(waiting.json.question)).toContain("Which CI run should debug inspect?");
+  });
+
+  function failCommentCreates() {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(init?.body ?? "").includes("commentCreate"))
+          return new Response("upstream failure", { status: 500 });
+        return baseFetch(url, init);
+      }),
+    );
+  }
+
+  it("waiting detects a headless debug Step 2 question handover even when tracker comment posting fails", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
+    const cwd = repo();
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    const started = await run(cwd, [
+      "workflows",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
+    write(
+      cwd,
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
+    );
+    waitingTracker(["customer", "bkit:debug"]);
+    failCommentCreates();
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(0);
+    expect(handover.json).toMatchObject({ tracker: { done: false }, route: "stop" });
+
+    const waiting = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+    ]);
+    expect(waiting.code, waiting.err).toBe(1);
+    expect(waiting.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: linearFid,
+      handover: `${linearRel}/debug-handover.md`,
+    });
+    expect(String(waiting.json.question)).toContain("Which CI run should debug inspect?");
+  });
+
+  it("handover --post completes with route stop when status.jsonl contains a malformed line", async () => {
+    const failureCase = await questionHandoverFixture();
+    fs.appendFileSync(statusOf(failureCase.cwd), "{ malformed json\n");
+    const failureRes = await run(
+      failureCase.cwd,
+      failureCase.args.filter((a) => a !== "--question"),
+    );
+    expect(failureRes.code, failureRes.err).toBe(0);
+    expect(failureRes.json).toMatchObject({ route: "stop" });
+    expect(failureCase.tracker.comments).toHaveLength(1);
+
+    const questionCase = await questionHandoverFixture();
+    fs.appendFileSync(statusOf(questionCase.cwd), "{ malformed json\n");
+    const questionRes = await run(questionCase.cwd, questionCase.args);
+    expect(questionRes.code, questionRes.err).toBe(0);
+    expect(questionRes.json).toMatchObject({
+      route: "stop",
+      labelsWrite: { done: true, action: "labels" },
+    });
+    expect(questionCase.tracker.labels).toContain("bkit:question");
+    expect(questionCase.tracker.comments).toHaveLength(1);
+  });
+
+  it("waiting detects a post-merge dev debug question handover after handover --post --push --question hands back", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
+    const cwd = repo();
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-dev-qpush-remote-")),
+    );
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({ ...pkg, bkit: { tracker: { default: "linear" } } }),
+    );
+    write(cwd, ".gitignore", "tmp/\n");
+    git(cwd, "add", "package.json", ".gitignore");
+    git(cwd, "commit", "-qm", "linear tracker");
+    git(cwd, "push", "-q", "origin", "dev");
+
+    const started = await run(cwd, [
+      "workflows",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
+    write(
+      cwd,
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
+    );
+    const tracker = waitingTracker(["customer", "bkit:debug"]);
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--push",
+      "--open-pr=none",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(0);
+    expect(handover.json).toMatchObject({ pushed: true, ref: "dev", route: "stop" });
+    expect(tracker.labels).toEqual(["customer", "bkit:debug", "bkit:question"]);
+
+    const summary = path.join(cwd, "tmp", "waiting-summary.md");
+    const waiting = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      `--summary-file=${summary}`,
+    ]);
+    expect(waiting.code, waiting.err).toBe(1);
+    expect(waiting.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: linearFid,
+    });
+    expect(String(waiting.json.question)).toContain("Which CI run should debug inspect?");
+    expect(fs.existsSync(summary)).toBe(true);
+    const summaryText = fs.readFileSync(summary, "utf8");
+    expect(summaryText).toContain("### Waiting on open question");
+    expect(summaryText).toContain("Which CI run should debug inspect?");
+
+    const landedStatus = git(remote, "show", `dev:${linearRel}/status.jsonl`);
+    expect(landedStatus).toContain('"workflow-started"');
+    expect(landedStatus).not.toContain('"workflow-failed"');
+  });
+
+  it("handover --post --push --question reports push failure when pushing the handover receipt commit is rejected", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
+    const cwd = repo();
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-qreceipt-remote-")),
+    );
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    write(cwd, ".gitignore", "tmp/\n");
+    git(cwd, "add", "package.json", ".gitignore");
+    git(cwd, "commit", "-qm", "linear tracker");
+    git(cwd, "checkout", "-q", "-b", `feat/${linearFid}`);
+    git(cwd, "push", "-q", "origin", `feat/${linearFid}`);
+
+    fs.writeFileSync(
+      path.join(remote, "hooks", "pre-receive"),
+      [
+        "#!/bin/sh",
+        'if [ -f "first-push-seen" ]; then',
+        '  echo "receipt push rejected" >&2',
+        "  exit 1",
+        "fi",
+        'touch "first-push-seen"',
+        "exit 0",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const started = await run(cwd, [
+      "workflows",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
+    write(
+      cwd,
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
+    );
+    waitingTracker(["customer", "bkit:debug"]);
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--push",
+      "--open-pr=none",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(10);
+    expect(handover.json).toMatchObject({ pushed: false, ref: null, route: "stop" });
+    expect(handover.json.message).toEqual(expect.stringContaining("Record not pushed:"));
+    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(git(remote, "rev-parse", `feat/${linearFid}`));
+  });
+});
+
+const WAIT_QUESTION = "Try another verification round?";
+const WAIT_DECISION = `${REL}/build-decision-1-1.md`;
+const waitAt = (second: number) => `2026-07-01T00:00:${String(second).padStart(2, "0")}Z`;
+
+/** Current-format rows for one engine loop or two independent questions. */
+function seedWaiting(cwd: string, workflow = "build", secondItem = false) {
+  const records: object[] = [
+    { type: "workflow-started", workflow, at: waitAt(0), decisionLayout: "rows" },
+    {
+      type: "step-done",
+      workflow,
+      at: waitAt(1),
+      step: `${workflow}-start-workflow`,
+      status: "DONE",
+      artifacts: [],
+      parentSha: git(cwd, "rev-parse", "HEAD"),
+    },
+  ];
+  if (workflow === "build") {
+    write(
+      cwd,
+      WAIT_DECISION,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+        ...(secondItem
+          ? [
+              `**Q1 — Verify:** ${WAIT_QUESTION}`,
+              "A) Try again — run another verification round",
+              "B) Stop — wait here",
+              "Recommended: A) Try again — step 3: another round is available",
+              "Default if unanswered: the run waits for you",
+              "",
+              "**Q2 — Existing finding:** Accept the bounded retry?",
+              "A) Accept — retain the bounded retry",
+              "B) Fix now — change the retry",
+              "Recommended: A) Accept — step 3: the retry is bounded",
+              "Default if unanswered: the run waits for you",
+              "",
+            ]
+          : []),
+      ].join("\n"),
+    );
+    records.push({
+      type: "decision-counts",
+      workflow,
+      at: waitAt(2),
+      file: WAIT_DECISION,
+      gate: "FAIL",
+      sourceChanged: false,
+      ...(secondItem
+        ? {}
+        : {
+            loop: {
+              title: "Verify",
+              question: WAIT_QUESTION,
+              options: ["Try again", "Stop"],
+              recommended: "Stop",
+              reason: "the limit is used up",
+              step: 3,
+              attempt: "2",
+              max: "2",
+            },
+          }),
+    });
+  }
+  records.push(
+    {
+      type: "owner-pause",
+      workflow,
+      at: waitAt(3),
+      reason: workflow === "build" ? "decision" : workflow === "ship" ? "merge" : "loop",
+    },
+    {
+      type: "question-handover",
+      workflow,
+      at: waitAt(3),
+      handover: `${REL}/${workflow}-handover.md`,
+    },
+  );
+  write(cwd, `${REL}/status.jsonl`, jsonl(records));
+  write(
+    cwd,
+    `${REL}/${workflow}-handover.md`,
+    `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\nA) Stop — wait here\nB) Try again — run another round\n\nStopped by the recommendation; run stays IN_PROGRESS. /bkit-${workflow} ${FID} resumes at Step 7.\n`,
+  );
+}
+
+const decisionWaitAnswer = (extra: object = {}) => ({
+  type: "decision-answer",
+  workflow: "build",
+  at: waitAt(4),
+  file: WAIT_DECISION,
+  q: 1,
+  answer: "Try again",
+  by: "owner",
+  assumed: false,
+  ...extra,
+});
+
+function answerWaitingFixture(cwd: string, by: string) {
+  seedWaiting(cwd, "build", by === "owner");
+  if (by === "manager") {
+    const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", "waiting-fixture", "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, `${FID}\n`);
+  }
+  const answers = [decisionWaitAnswer({ by, assumed: by === "manager", step: 3 })];
+  if (by === "owner") answers.push(decisionWaitAnswer({ q: 2, answer: "Accept", at: waitAt(5) }));
+  fs.appendFileSync(statusOf(cwd), jsonl(answers));
+}
+
+async function inspectWaiting(cwd: string, workflow = "build", ...flags: string[]) {
+  const files = [statusOf(cwd), statusOf(path.join(cwd, ".worktrees", FID))].filter((file) =>
+    fs.existsSync(file),
+  );
+  const before = files.map((file) => fs.readFileSync(file, "utf8"));
+  const result = await run(cwd, wf("waiting", workflow, `--month=${M}`, "--issue=12", ...flags));
+  expect(files.map((file) => fs.readFileSync(file, "utf8"))).toEqual(before);
+  return result;
+}
+
+describe("unattended workflow waiting", () => {
+  it("waiting exits 1 and writes the open question to --summary-file when a run stopped on an open decision", async () => {
+    const cwd = repo();
+    seedWaiting(cwd);
+    const summary = path.join(cwd, "summary.md");
+    write(cwd, "summary.md", "Existing job summary\n");
+    const result = await inspectWaiting(cwd, "build", `--summary-file=${summary}`);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+      handover: `${REL}/build-handover.md`,
+    });
+    expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+    expect(fs.readFileSync(summary, "utf8")).toContain(`Existing job summary\n`);
+    expect(fs.readFileSync(summary, "utf8")).toContain("### Waiting on open question");
+    expect(fs.readFileSync(summary, "utf8")).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting exits 1 with the handover question when debug or ship stopped without a decision file", async () => {
+    for (const workflow of ["debug", "ship"]) {
+      const cwd = repo();
+      seedWaiting(cwd, workflow);
+      const result = await inspectWaiting(cwd, workflow);
+      expect(result.code, result.err).toBe(1);
+      expect(result.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+        handover: `${REL}/${workflow}-handover.md`,
+      });
+      expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+    }
+  });
+
+  it("waiting accepts only a complete answer from the owner or a permitted manager", async () => {
+    for (const by of ["owner", "manager"]) {
+      const cwd = repo();
+      answerWaitingFixture(cwd, by);
+      const result = await inspectWaiting(cwd, "build", "--check-answered");
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toMatchObject({
+        waiting: false,
+        answered: true,
+        workflow: "build",
+        fid: FID,
+      });
+    }
+    const debug = repo();
+    seedWaiting(debug, "debug");
+    fs.appendFileSync(
+      statusOf(debug),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          by: "owner",
+          answer: "Try again",
+          at: waitAt(4),
+        },
+      ]),
+    );
+    const answer = await inspectWaiting(debug, "debug", "--check-answered");
+    expect(answer.code, answer.err).toBe(0);
+    expect(answer.json).toMatchObject({ waiting: false, answered: true, workflow: "debug" });
+    const ship = repo();
+    seedWaiting(ship, "ship");
+    fs.appendFileSync(
+      statusOf(ship),
+      jsonl([
+        { type: "owner-answer", workflow: "ship", by: "owner", at: waitAt(4) },
+        {
+          type: "allowance-granted",
+          workflow: "ship",
+          point: "ship.merge",
+          value: 2,
+          at: waitAt(5),
+        },
+      ]),
+    );
+    const allowance = await inspectWaiting(ship, "ship", "--check-answered");
+    expect(allowance.code, allowance.err).toBe(0);
+    expect(allowance.json).toMatchObject({ waiting: false, answered: true, workflow: "ship" });
+  });
+
+  it("waiting rejects automatic stops and incomplete, unauthorized or unrelated answers", async () => {
+    const cases = [
+      { by: "headless", answer: "Stop — recommended; applied without asking (LOCAL)" },
+      { by: "headless", answer: "Try again" },
+      { by: "agent", answer: "Try again" },
+      { file: `${REL}/build-decision-1-2.md` },
+      { file: `${REL}/build-decision-2-1.md` },
+      { workflow: "debug" },
+      { q: 99 },
+    ];
+    for (const extra of cases) {
+      const cwd = repo();
+      seedWaiting(cwd);
+      fs.appendFileSync(statusOf(cwd), jsonl([decisionWaitAnswer(extra)]));
+      const result = await inspectWaiting(cwd, "build", "--check-answered");
+      expect(result.code, result.err).toBe(0);
+      expect(result.json, JSON.stringify(extra)).toMatchObject({ waiting: true, answered: false });
+    }
+    const partial = repo();
+    seedWaiting(partial, "build", true);
+    fs.appendFileSync(statusOf(partial), jsonl([decisionWaitAnswer()]));
+    const incomplete = await inspectWaiting(partial, "build", "--check-answered");
+    expect(incomplete.code, incomplete.err).toBe(0);
+    expect(incomplete.json).toMatchObject({ waiting: true, answered: false });
+    const cwd = repo();
+    seedWaiting(cwd);
+    const old = fs.readFileSync(statusOf(cwd), "utf8");
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-06-30T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        decisionWaitAnswer(),
+      ]) + old,
+    );
+    const staleRun = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(staleRun.code, staleRun.err).toBe(0);
+    expect(staleRun.json).toMatchObject({ waiting: true, answered: false });
+    const ownerOnly = repo();
+    seedWaiting(ownerOnly, "debug");
+    fs.appendFileSync(
+      statusOf(ownerOnly),
+      jsonl([
+        { type: "owner-pause", workflow: "debug", reason: "escalate", at: waitAt(4) },
+        { type: "owner-answer", workflow: "debug", by: "manager", answer: "Grant", at: waitAt(5) },
+      ]),
+    );
+    const unauthorized = await inspectWaiting(ownerOnly, "debug", "--check-answered");
+    expect(unauthorized.code, unauthorized.err).toBe(0);
+    expect(unauthorized.json).toMatchObject({ waiting: true, answered: false });
+  });
+
+  it("waiting locates the feature build from main for ship and debug", async () => {
+    const cwd = repo();
+    const worktree = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", worktree, "-b", `feat/${FID}`);
+    expect(fs.existsSync(path.join(worktree, ".git"))).toBe(true);
+    seedWaiting(cwd);
+    fs.appendFileSync(statusOf(cwd), jsonl([decisionWaitAnswer()]));
+    seedWaiting(worktree);
+    const mainBefore = fs.readFileSync(statusOf(cwd), "utf8");
+    for (const phase of ["ship", "debug"]) {
+      const result = await inspectWaiting(cwd, phase, "--check-answered");
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow: "build",
+        fid: FID,
+        issue: "12",
+      });
+      expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+      const summary = path.join(cwd, `${phase}-summary.md`);
+      const reported = await inspectWaiting(cwd, phase, `--summary-file=${summary}`);
+      expect(reported.code, reported.err).toBe(1);
+      expect(fs.readFileSync(summary, "utf8")).toContain(WAIT_QUESTION);
+    }
+    fs.appendFileSync(statusOf(worktree), jsonl([decisionWaitAnswer()]));
+    const featureBefore = fs.readFileSync(statusOf(worktree), "utf8");
+    for (const phase of ["ship", "debug"]) {
+      const answered = await inspectWaiting(cwd, phase, "--check-answered");
+      expect(answered.code, answered.err).toBe(0);
+      expect(answered.json).toMatchObject({
+        waiting: false,
+        answered: true,
+        workflow: "build",
+        fid: FID,
+      });
+    }
+    expect(fs.readFileSync(statusOf(cwd), "utf8")).toBe(mainBefore);
+    expect(fs.readFileSync(statusOf(worktree), "utf8")).toBe(featureBefore);
+  });
+
+  it("waiting exits 0 for a completed or failed run", async () => {
+    for (const type of ["workflow-done", "workflow-failed"]) {
+      const cwd = repo();
+      seedWaiting(cwd);
+      fs.appendFileSync(statusOf(cwd), jsonl([{ type, workflow: "build", at: waitAt(5) }]));
+      const result = await inspectWaiting(cwd);
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toMatchObject({ waiting: false, answered: false });
+    }
+  });
+
+  it("waiting leaves status.jsonl IN_PROGRESS with no workflow-failed row", async () => {
+    const cwd = repo();
+    seedWaiting(cwd);
+    const before = fs.readFileSync(statusOf(cwd), "utf8");
+    const result = await inspectWaiting(cwd);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json.waiting).toBe(true);
+    expect(fs.readFileSync(statusOf(cwd), "utf8")).toBe(before);
+    expect(rows(statusOf(cwd)).map((r) => r.type)).not.toContain("workflow-failed");
+    expect(rows(statusOf(cwd)).map((r) => r.type)).not.toContain("workflow-done");
+  });
+
+  it("waiting rejects why: rerun rows and unbound or CI manager answers", async () => {
+    const rerun = repo();
+    seedWaiting(rerun, "build");
+    fs.appendFileSync(
+      statusOf(rerun),
+      jsonl([decisionWaitAnswer({ by: "owner", why: "rerun", assumed: false })]),
+    );
+    const rerunRes = await inspectWaiting(rerun, "build", "--check-answered");
+    expect(rerunRes.code, rerunRes.err).toBe(0);
+    expect(rerunRes.json).toMatchObject({ waiting: true, answered: false });
+
+    const unbound = repo();
+    seedWaiting(unbound, "build");
+    const common = git(unbound, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", "other-run", "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, "999-other-feature\n");
+    fs.appendFileSync(
+      statusOf(unbound),
+      jsonl([decisionWaitAnswer({ by: "manager", assumed: true, step: 3 })]),
+    );
+    const unboundRes = await inspectWaiting(unbound, "build", "--check-answered");
+    expect(unboundRes.code, unboundRes.err).toBe(0);
+    expect(unboundRes.json).toMatchObject({ waiting: true, answered: false });
+
+    const ci = repo();
+    seedWaiting(ci, "build");
+    fs.appendFileSync(
+      statusOf(ci),
+      jsonl([decisionWaitAnswer({ by: "manager", assumed: true, step: 3 })]),
+    );
+    const ciRes = await inspectWaiting(ci, "build", "--check-answered");
+    expect(ciRes.code, ciRes.err).toBe(0);
+    expect(ciRes.json).toMatchObject({ waiting: true, answered: false });
+  });
+
+  it("waiting resolves fid from bare issue id and exits 0 when a fresh run has no status file", async () => {
+    const cwd = repo();
+    seedWaiting(cwd, "build");
+    for (const extra of ["--fid=12", "--fid="]) {
+      const resolved = await run(cwd, [
+        "workflows",
+        "waiting",
+        "--phase=build",
+        "--arg=12",
+        "--issue=12",
+        extra,
+        "--json",
+      ]);
+      expect(resolved.code, resolved.err).toBe(1);
+      expect(resolved.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow: "build",
+        fid: FID,
+        issue: "12",
+      });
+    }
+
+    const fresh = repo();
+    const freshByIssue = await run(fresh, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      "--arg=999",
+      "--issue=999",
+      "--json",
+    ]);
+    expect(freshByIssue.code, freshByIssue.err).toBe(0);
+    expect(freshByIssue.json).toMatchObject({
+      waiting: false,
+      answered: false,
+      workflow: "build",
+      issue: "999",
+    });
+
+    const freshBySlug = await run(fresh, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      "--arg=999-fresh-run",
+      "--fid=999-fresh-run",
+      "--json",
+    ]);
+    expect(freshBySlug.code, freshBySlug.err).toBe(0);
+    expect(freshBySlug.json).toMatchObject({
+      waiting: false,
+      answered: false,
+      workflow: "build",
+      fid: "999-fresh-run",
+    });
+
+    const gateMissing = await run(fresh, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      "--arg=999-fresh-run",
+      "--fid=999-fresh-run",
+      "--check-answered",
+      "--json",
+    ]);
+    expect(gateMissing.code, gateMissing.err).toBe(3);
+  });
+
+  it("waiting detects headless debug and ship question-handover waits without owner-pause", async () => {
+    for (const workflow of ["debug", "ship"]) {
+      const cwd = repo();
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow, at: waitAt(0) },
+          {
+            type: "step-done",
+            workflow,
+            step: `${workflow}-start-workflow`,
+            status: "DONE",
+            at: waitAt(1),
+          },
+          {
+            type: "engine-action",
+            action: "comment",
+            key: `${workflow}/1/question-handover/-/${workflow}-start-workflow/${waitAt(1)}/comment`,
+            hash: "abc123",
+            at: waitAt(2),
+          },
+        ]),
+      );
+      write(
+        cwd,
+        `${REL}/${workflow}-handover.md`,
+        `# Handover\n\n**Q1 — Open:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      );
+
+      const waitingRes = await inspectWaiting(cwd, workflow);
+      expect(waitingRes.code, waitingRes.err).toBe(1);
+      expect(waitingRes.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+        handover: `${REL}/${workflow}-handover.md`,
+      });
+      expect(JSON.stringify(waitingRes.json.question)).toContain(WAIT_QUESTION);
+
+      fs.appendFileSync(
+        statusOf(cwd),
+        jsonl([
+          {
+            type: "owner-answer",
+            workflow,
+            by: "owner",
+            answer: "Continue",
+            at: waitAt(4),
+          },
+        ]),
+      );
+      const answeredRes = await inspectWaiting(cwd, workflow, "--check-answered");
+      expect(answeredRes.code, answeredRes.err).toBe(0);
+      expect(answeredRes.json).toMatchObject({
+        waiting: false,
+        answered: true,
+        workflow,
+        fid: FID,
+      });
+
+      const movedOn = repo();
+      write(
+        movedOn,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow, at: waitAt(0) },
+          {
+            type: "engine-action",
+            action: "comment",
+            key: `${workflow}/1/question-handover/-/-/comment`,
+            hash: "abc123",
+            at: waitAt(2),
+          },
+          {
+            type: "step-done",
+            workflow,
+            step: `${workflow}-next-step`,
+            status: "DONE",
+            at: waitAt(3),
+          },
+        ]),
+      );
+      write(movedOn, `${REL}/${workflow}-handover.md`, `# Handover\n\n${WAIT_QUESTION}\n`);
+      const movedOnRes = await inspectWaiting(movedOn, workflow);
+      expect(movedOnRes.code, movedOnRes.err).toBe(0);
+      expect(movedOnRes.json).toMatchObject({ waiting: false, answered: false });
+    }
+  });
+
+  it("waiting marks a loop pause with Q2+ items answered when the owner answers Q1 Try again", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      WAIT_DECISION,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+        "**Q2 — Existing finding:** Accept the bounded retry?",
+        "A) Accept — retain the bounded retry",
+        "B) Fix now — change the retry",
+        "Recommended: A) Accept — step 3: the retry is bounded",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Decide"],
+            recommended: "Decide",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: waitAt(3),
+          handover: `${REL}/build-handover.md`,
+        },
+        decisionWaitAnswer({ q: 1, answer: "Try again", by: "owner", assumed: false }),
+      ]),
+    );
+    write(
+      cwd,
+      `${REL}/build-handover.md`,
+      `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\n\nStopped by the recommendation; run stays IN_PROGRESS.\n`,
+    );
+
+    const result = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting marks a mixed pause answered when worker applied recommendations and the owner answered the hard blocker", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      WAIT_DECISION,
+      [
+        "Question: CHALLENGE_FINDINGS",
+        "From: challenge",
+        "Pause step: 8",
+        "",
+        "**Q1 — Bounded retry:** Fix the bounded retry?",
+        "A) Fix now — fix the bounded retry",
+        "B) Accept — retain the bounded retry",
+        "Recommended: A) Fix now — step 3: the fix is bounded",
+        "Default if unanswered: the run waits for you",
+        "",
+        "**Q2 — Unnamed sensitive file:** Allow editing `.github/workflows/ci.yml`?",
+        "A) Fix now — allow this edit",
+        "B) Stop — wait here",
+        "Recommended: none — owner decision required",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(3),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Fix now — recommended; applied without asking (HEADLESS)",
+          by: "worker",
+          assumed: false,
+          runtime: "HEADLESS",
+          step: 3,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(4), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: waitAt(4),
+          handover: `${REL}/build-handover.md`,
+        },
+        decisionWaitAnswer({ q: 2, answer: "Fix now", by: "owner", assumed: false, at: waitAt(5) }),
+      ]),
+    );
+    write(
+      cwd,
+      `${REL}/build-handover.md`,
+      "# Handover\n\n**Q2 — Unnamed sensitive file:** Allow editing `.github/workflows/ci.yml`?\n\nStopped headless; run stays IN_PROGRESS.\n",
+    );
+
+    const result = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting locates a feature worktree pause in a non-current month bucket when main has no logs for the fid", async () => {
+    const cwd = repo();
+    const worktree = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", worktree, "-b", `feat/${FID}`);
+    const oldMonth = "202401";
+    const oldRel = `docs/plans/${oldMonth}/logs/${FID}`;
+    const oldDecision = `${oldRel}/build-decision-1-1.md`;
+    write(
+      worktree,
+      oldDecision,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+      ].join("\n"),
+    );
+    write(
+      worktree,
+      `${oldRel}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(worktree, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: oldDecision,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Stop"],
+            recommended: "Stop",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+      ]),
+    );
+    write(
+      worktree,
+      `${oldRel}/build-handover.md`,
+      `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\n\nStopped by the recommendation; run stays IN_PROGRESS.\n`,
+    );
+
+    const result = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      `--fid=${FID}`,
+      "--issue=12",
+    ]);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+      handover: `${oldRel}/build-handover.md`,
+    });
+    expect(String(result.json.question)).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting keeps a later headless stop open after an earlier answered owner-pause in the same step", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          step: "debug-start-workflow",
+          status: "DONE",
+          at: waitAt(1),
+        },
+        { type: "owner-pause", workflow: "debug", reason: "loop", at: waitAt(2) },
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          by: "owner",
+          answer: "Try again",
+          at: waitAt(3),
+        },
+        {
+          type: "question-handover",
+          workflow: "debug",
+          at: waitAt(4),
+          handover: `${REL}/debug-handover.md`,
+        },
+      ]),
+    );
+    write(
+      cwd,
+      `${REL}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Loop:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+    );
+
+    const result = await inspectWaiting(cwd, "debug", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+  });
+
+  it("waiting keeps a lowercase stop owner-answer open instead of treating it as answered", async () => {
+    const debugCwd = repo();
+    seedWaiting(debugCwd, "debug");
+    fs.appendFileSync(
+      statusOf(debugCwd),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          by: "owner",
+          answer: "stop",
+          at: waitAt(4),
+        },
+      ]),
+    );
+    const debugRes = await inspectWaiting(debugCwd, "debug", "--check-answered");
+    expect(debugRes.code, debugRes.err).toBe(0);
+    expect(debugRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+
+    const buildCwd = repo();
+    seedWaiting(buildCwd, "build");
+    fs.appendFileSync(
+      statusOf(buildCwd),
+      jsonl([decisionWaitAnswer({ by: "owner", answer: "stop", assumed: false, at: waitAt(4) })]),
+    );
+    const buildRes = await inspectWaiting(buildCwd, "build", "--check-answered");
+    expect(buildRes.code, buildRes.err).toBe(0);
+    expect(buildRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting ignores broken symlinks and regular files in .worktrees while discovering sibling worktrees", async () => {
+    const cwd = repo();
+    const worktreesDir = path.join(cwd, ".worktrees");
+    const worktree = path.join(worktreesDir, FID);
+    git(cwd, "worktree", "add", "-q", worktree, "-b", `feat/${FID}`);
+    fs.writeFileSync(path.join(worktreesDir, "README.tmp"), "not a worktree\n");
+    fs.symlinkSync(path.join(worktreesDir, "missing-target"), path.join(worktreesDir, "broken-wt"));
+    seedWaiting(worktree);
+
+    const result = await inspectWaiting(cwd, "ship", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+    });
+    expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting does not resurrect an earlier manager approval after an owner Stop rejection or manager Stop", async () => {
+    // 1. Owner records Stop over a manager's Accept (assumed) -> rejected: true, assumed: true.
+    const ownerVetoCwd = repo();
+    const planRel = `docs/plans/${M}/${FID}-plan.md`;
+    write(
+      ownerVetoCwd,
+      planRel,
+      [
+        "# Plan",
+        "",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Medium finding",
+        "  **Severity:** MEDIUM · **Fixable:** true",
+        "<!-- bkit:task 1 end -->",
+        "",
+      ].join("\n"),
+    );
+    write(
+      ownerVetoCwd,
+      WAIT_DECISION,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Pause step: 8",
+        `Plan: ${planRel}`,
+        "",
+        "**Q1 — Task 1:** Accept the medium finding?",
+        "A) Accept — retain as-is",
+        "B) Fix now — implement the fix",
+        "C) Stop — wait here",
+        "Recommended: A) Accept — step 3: bounded medium finding",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      ownerVetoCwd,
+      `${REL}/build-handover.md`,
+      "# Handover\n\n**Q1 — Task 1:** Accept the medium finding?\n\nStopped; run stays IN_PROGRESS.\n",
+    );
+    const commonOwner = git(
+      ownerVetoCwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    );
+    const markerOwner = path.join(commonOwner, "bkit-outbox", "manage", "waiting-veto", "active");
+    fs.mkdirSync(path.dirname(markerOwner), { recursive: true });
+    fs.writeFileSync(markerOwner, `${FID}\n`);
+    write(
+      ownerVetoCwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(ownerVetoCwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(4),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Accept (assumed) — bounded medium finding (manager, LOCAL, 2026-07-01)",
+          by: "manager",
+          assumed: true,
+          step: 3,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(5),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Stop — the owner's choice (owner, 2026-07-01)",
+          by: "owner",
+          assumed: true,
+          rejected: true,
+        },
+      ]),
+    );
+
+    const ownerVetoRes = await inspectWaiting(ownerVetoCwd, "build", "--check-answered");
+    expect(ownerVetoRes.code, ownerVetoRes.err).toBe(0);
+    expect(ownerVetoRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+
+    // 2. Manager changes an earlier continuation answer to Stop.
+    const managerStopCwd = repo();
+    seedWaiting(managerStopCwd, "build");
+    const commonMgr = git(
+      managerStopCwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    );
+    const markerMgr = path.join(commonMgr, "bkit-outbox", "manage", "waiting-mgr-stop", "active");
+    fs.mkdirSync(path.dirname(markerMgr), { recursive: true });
+    fs.writeFileSync(markerMgr, `${FID}\n`);
+    fs.appendFileSync(
+      statusOf(managerStopCwd),
+      jsonl([
+        decisionWaitAnswer({
+          by: "manager",
+          answer: "Try again",
+          assumed: false,
+          step: 3,
+          at: waitAt(4),
+        }),
+        decisionWaitAnswer({
+          by: "manager",
+          answer: "Stop",
+          assumed: false,
+          step: 3,
+          at: waitAt(5),
+        }),
+      ]),
+    );
+
+    const managerStopRes = await inspectWaiting(managerStopCwd, "build", "--check-answered");
+    expect(managerStopRes.code, managerStopRes.err).toBe(0);
+    expect(managerStopRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting does not replay a prior owner-pause answer across a newer headless Stop or accept lowercase stop", async () => {
+    for (const [workflow, reason] of [
+      ["ship", "merge"],
+      ["debug", "loop"],
+    ] as const) {
+      const cwd = repo();
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow, at: waitAt(0) },
+          {
+            type: "step-done",
+            workflow,
+            step: `${workflow}-start-workflow`,
+            status: "DONE",
+            at: waitAt(1),
+          },
+          {
+            type: "owner-pause",
+            workflow,
+            reason,
+            at: waitAt(2),
+          },
+          {
+            type: "owner-answer",
+            workflow,
+            by: "owner",
+            answer: "Continue",
+            at: waitAt(3),
+          },
+          {
+            type: "decision-answer",
+            workflow,
+            by: "worker",
+            chose: "B) Stop",
+            answer: "Stop — recommended; applied without asking (HEADLESS)",
+            at: waitAt(4),
+          },
+          {
+            type: "question-handover",
+            workflow,
+            at: waitAt(5),
+            handover: `${REL}/${workflow}-handover.md`,
+          },
+        ]),
+      );
+      write(
+        cwd,
+        `${REL}/${workflow}-handover.md`,
+        `# Handover\n\n**Q1 — Open:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      );
+
+      const replayed = await inspectWaiting(cwd, workflow, "--check-answered");
+      expect(replayed.code, replayed.err).toBe(0);
+      expect(replayed.json, workflow).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+      });
+
+      const lowerCwd = repo();
+      seedWaiting(lowerCwd, workflow);
+      fs.appendFileSync(
+        statusOf(lowerCwd),
+        jsonl([
+          {
+            type: "owner-answer",
+            workflow,
+            by: "owner",
+            answer: "B) stop",
+            at: waitAt(4),
+          },
+        ]),
+      );
+      const lowerRes = await inspectWaiting(lowerCwd, workflow, "--check-answered");
+      expect(lowerRes.code, lowerRes.err).toBe(0);
+      expect(lowerRes.json, `${workflow} lowercase stop`).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+      });
+    }
+  });
+
+  it("waiting handles empty --summary-file, --issue, --worktree, and --month flags without crashing", async () => {
+    const cwd = repo();
+    seedWaiting(cwd);
+
+    const result = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=build",
+      `--fid=${FID}`,
+      "--summary-file=",
+      "--issue=",
+      "--worktree=",
+      "--month=",
+    ]);
+    expect(result.code, result.err).toBe(1);
+    expect(result.err).toBe("");
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+      handover: `${REL}/build-handover.md`,
+    });
+    expect(String(result.json.question)).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting includes Q2+ hard-blocker questions alongside loop pauses in output and --summary-file", async () => {
+    const blockerQuestion = "Allow editing `.github/workflows/ci.yml`?";
+    const seedLoopWithBlocker = (cwd: string, loopQuestion: string) => {
+      write(
+        cwd,
+        WAIT_DECISION,
+        [
+          "Question: VERIFY_GAPS",
+          "From: verify",
+          "Pause step: 7",
+          "Group: 1",
+          "Verify attempt: 2",
+          "",
+          `**Q2 — Unnamed sensitive file:** ${blockerQuestion}`,
+          "A) Fix now — allow this edit",
+          "B) Stop — wait here",
+          "Recommended: none — owner decision required",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      );
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+          {
+            type: "step-done",
+            workflow: "build",
+            at: waitAt(1),
+            step: "build-start-workflow",
+            status: "DONE",
+            artifacts: [],
+            parentSha: git(cwd, "rev-parse", "HEAD"),
+          },
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: waitAt(2),
+            file: WAIT_DECISION,
+            gate: "FAIL",
+            sourceChanged: false,
+            loop: {
+              title: "Verify",
+              question: loopQuestion,
+              options: ["Try again", "Decide"],
+              recommended: "Decide",
+              reason: "the limit is used up",
+              step: 3,
+              attempt: "2",
+              max: "2",
+            },
+          },
+          { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        ]),
+      );
+      write(
+        cwd,
+        `${REL}/build-handover.md`,
+        `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\n\nStopped by the recommendation; run stays IN_PROGRESS.\n`,
+      );
+    };
+
+    const cwd = repo();
+    seedLoopWithBlocker(cwd, WAIT_QUESTION);
+    const summary = path.join(cwd, "summary.md");
+    const result = await inspectWaiting(cwd, "build", `--summary-file=${summary}`);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+    expect(String(result.json.question)).toContain(WAIT_QUESTION);
+    expect(String(result.json.question)).toContain(blockerQuestion);
+    const summaryText = fs.readFileSync(summary, "utf8");
+    expect(summaryText).toContain("### Waiting on open question");
+    expect(summaryText).toContain(WAIT_QUESTION);
+    expect(summaryText).toContain(blockerQuestion);
+
+    const blankCwd = repo();
+    seedLoopWithBlocker(blankCwd, "   ");
+    const blankRes = await inspectWaiting(blankCwd, "build");
+    expect(blankRes.code, blankRes.err).toBe(1);
+    expect(String(blankRes.json.question).trim()).not.toBe("");
+    expect(String(blankRes.json.question)).toContain(blockerQuestion);
+  });
+
+  it("waiting scrubs secrets and credential shapes from question output and summary file", async () => {
+    const cwd = repo();
+    seedWaiting(cwd, "debug");
+    const envSecret = "super-secret-env-token-98765";
+    const urlSecret = "url-secret-pass-42";
+    const bearerSecret = "bearer-secret-token-12345";
+    write(
+      cwd,
+      `${REL}/debug-handover.md`,
+      [
+        "# Handover",
+        "",
+        `**Q1 — Debug blocker:** ${WAIT_QUESTION}`,
+        `Authorization: Bearer ${bearerSecret}`,
+        `Webhook: https://alice:${urlSecret}@example.com/hook`,
+        `Token: ${envSecret}`,
+        "",
+      ].join("\n"),
+    );
+
+    const summary = path.join(cwd, "summary.md");
+    process.env.TEST_BKIT_API_TOKEN = envSecret;
+    try {
+      const result = await inspectWaiting(cwd, "debug", `--summary-file=${summary}`);
+      expect(result.code, result.err).toBe(1);
+      const question = String(result.json.question);
+      const summaryText = fs.readFileSync(summary, "utf8");
+      for (const output of [question, summaryText]) {
+        expect(output).not.toContain(envSecret);
+        expect(output).not.toContain(urlSecret);
+        expect(output).not.toContain(bearerSecret);
+        expect(output).toContain("<TEST_BKIT_API_TOKEN>");
+        expect(output).toContain("<redacted>");
+      }
+    } finally {
+      delete process.env.TEST_BKIT_API_TOKEN;
+    }
+  });
+
+  it("waiting marks a loop-plus-hard-blocker pause answered when worker applied Q1 Decide and the owner answered Q2", async () => {
+    const blockerQuestion = "Allow editing `.github/workflows/ci.yml`?";
+    const seedLoopPlusBlocker = (cwd: string, workerQ1Answer: string, extraRows: object[] = []) => {
+      write(
+        cwd,
+        WAIT_DECISION,
+        [
+          "Question: CHALLENGE_FINDINGS",
+          "From: challenge",
+          "Pause step: 8",
+          "",
+          `**Q2 — Unnamed sensitive file:** ${blockerQuestion}`,
+          "A) Fix now — allow this edit",
+          "B) Stop — wait here",
+          "Recommended: none — owner decision required",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      );
+      const records: object[] = [
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Challenge",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Decide"],
+            recommended: "Decide",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(3),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: workerQ1Answer,
+          by: "worker",
+          assumed: false,
+          runtime: "HEADLESS",
+          step: 3,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(4), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: waitAt(5),
+          handover: `${REL}/build-handover.md`,
+        },
+        ...extraRows,
+      ];
+      write(cwd, `${REL}/status.jsonl`, jsonl(records));
+      write(
+        cwd,
+        `${REL}/build-handover.md`,
+        `# Handover\n\n**Q2 — Unnamed sensitive file:** ${blockerQuestion}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      );
+    };
+
+    const ownerQ2Answer = decisionWaitAnswer({
+      q: 2,
+      answer: "Fix now",
+      by: "owner",
+      assumed: false,
+      at: waitAt(6),
+    });
+
+    // Before owner answers Q2: only Q2 is reported as open (Q1 Decide was already applied by worker).
+    const openCwd = repo();
+    seedLoopPlusBlocker(openCwd, "Decide — recommended; applied without asking (HEADLESS)");
+    const openRes = await inspectWaiting(openCwd, "build", "--check-answered");
+    expect(openRes.code, openRes.err).toBe(0);
+    expect(openRes.json).toMatchObject({ waiting: true, answered: false, workflow: "build" });
+    expect(String(openRes.json.question)).toContain(blockerQuestion);
+    expect(String(openRes.json.question)).not.toContain(WAIT_QUESTION);
+
+    // Once owner answers Q2: loop+hard-blocker pause settles as answered.
+    const answeredCwd = repo();
+    seedLoopPlusBlocker(answeredCwd, "Decide — recommended; applied without asking (HEADLESS)", [
+      ownerQ2Answer,
+    ]);
+    const answeredRes = await inspectWaiting(answeredCwd, "build", "--check-answered");
+    expect(answeredRes.code, answeredRes.err).toBe(0);
+    expect(answeredRes.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+    });
+
+    // Worker Try again on Q1 is still rejected even when the owner answered Q2.
+    const tryAgainCwd = repo();
+    seedLoopPlusBlocker(tryAgainCwd, "Try again", [ownerQ2Answer]);
+    const tryAgainRes = await inspectWaiting(tryAgainCwd, "build", "--check-answered");
+    expect(tryAgainRes.code, tryAgainRes.err).toBe(0);
+    expect(tryAgainRes.json).toMatchObject({ waiting: true, answered: false });
+  });
+
+  it("waiting rejects manager owner-answer on a debug Step 8 soak sensitive-file handover after Switch to soak", async () => {
+    const cwd = repo();
+    const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", "waiting-soak-sensitive", "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, `${FID}\n`);
+
+    const handoverRel = `${REL}/debug-handover.md`;
+    write(
+      cwd,
+      handoverRel,
+      "# Handover\n\n**Q1 — Sensitive file:** Allow editing `.github/workflows/ci.yml` during soak?\n\nStopped headless; run stays IN_PROGRESS.\n",
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          at: waitAt(1),
+          step: "debug-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-answer",
+          workflow: "debug",
+          at: waitAt(2),
+          point: "debug.fix",
+          chose: "Switch to soak",
+          by: "worker",
+          assumed: false,
+        },
+        { type: "workflow-meta", workflow: "debug", at: waitAt(3), debugMode: "SOAK" },
+        {
+          type: "owner-pause",
+          workflow: "debug",
+          at: waitAt(4),
+          reason: "sensitive-file",
+        },
+        {
+          type: "question-handover",
+          workflow: "debug",
+          at: waitAt(5),
+          handover: handoverRel,
+        },
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(6),
+          by: "manager",
+          assumed: true,
+          step: 3,
+          answer: "Allow edit",
+        },
+      ]),
+    );
+
+    const mgrRes = await inspectWaiting(cwd, "debug", "--check-answered");
+    expect(mgrRes.code, mgrRes.err).toBe(0);
+    expect(mgrRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+
+    // An owner answer on the same sensitive-file pause does settle it.
+    fs.appendFileSync(
+      statusOf(cwd),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(7),
+          by: "owner",
+          assumed: false,
+          answer: "Allow edit",
+        },
+      ]),
+    );
+    const ownerRes = await inspectWaiting(cwd, "debug", "--check-answered");
+    expect(ownerRes.code, ownerRes.err).toBe(0);
+    expect(ownerRes.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "debug",
+      fid: FID,
+    });
+  });
+
+  it("waiting does not treat a live-session Step 4 owner-pause with a stale Pause 1 build-handover.md as a released handover", async () => {
+    const cwd = repo();
+    const pause1Decision = `${REL}/build-decision-1-1.md`;
+    const pause2Decision = `${REL}/build-decision-1-2.md`;
+    const handoverRel = `${REL}/build-handover.md`;
+    const head = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      pause1Decision,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Verify attempt: 1",
+        "",
+        "**Q1 — Pause 1:** Allow retry?",
+        "A) Try again — run another round",
+        "B) Stop — wait here",
+        "Recommended: B) Stop — step 3: cap reached",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      pause2Decision,
+      [
+        "Question: CHALLENGE_FINDINGS",
+        "From: challenge",
+        "Pause step: 8",
+        "",
+        "**Q1 — Pause 2:** Fix the finding?",
+        "A) Fix now — apply the fix",
+        "B) Stop — wait here",
+        "Recommended: A) Fix now — step 3: bounded fix",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    // Stale Pause 1 handover still on disk.
+    write(
+      cwd,
+      handoverRel,
+      "# Handover\n\n**Q1 — Pause 1:** Allow retry?\n\nStopped headless; run stays IN_PROGRESS.\n",
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: head,
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: pause1Decision,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        { type: "question-handover", workflow: "build", at: waitAt(4), handover: handoverRel },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(5),
+          file: pause1Decision,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(6),
+          step: "build-decision",
+          status: "DONE",
+          artifacts: [pause1Decision],
+          parentSha: head,
+        },
+        // Live session hits Pause 2: writes Step 4 owner-pause and receives owner's reply,
+        // without releasing the lock or writing a Pause 2 question-handover.
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(7),
+          file: pause2Decision,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(8), reason: "decision" },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(9),
+          file: pause2Decision,
+          q: 1,
+          answer: "Fix now",
+          by: "owner",
+          assumed: false,
+        },
+      ]),
+    );
+
+    const liveRes = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(liveRes.code, liveRes.err).toBe(0);
+    expect(liveRes.json).toMatchObject({ waiting: false, answered: false });
+  });
+
+  it("waiting keeps debug Step 8 sensitive-file handover owner-only after Switch to soak", async () => {
+    const setupSoakSensitive = (runName: string, extraRows: object[]) => {
+      const cwd = repo();
+      const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+      const marker = path.join(common, "bkit-outbox", "manage", runName, "active");
+      fs.mkdirSync(path.dirname(marker), { recursive: true });
+      fs.writeFileSync(marker, `${FID}\n`);
+
+      const handoverRel = `${REL}/debug-handover.md`;
+      write(
+        cwd,
+        handoverRel,
+        "# Handover\n\n**Q1 — Sensitive file:** Allow editing `.github/workflows/ci.yml` during soak?\n\nStopped headless; run stays IN_PROGRESS.\n",
+      );
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+          {
+            type: "step-done",
+            workflow: "debug",
+            at: waitAt(1),
+            step: "debug-start-workflow",
+            status: "DONE",
+            artifacts: [],
+            parentSha: git(cwd, "rev-parse", "HEAD"),
+          },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: waitAt(2),
+            point: "debug.fix",
+            chose: "Switch to soak",
+            by: "worker",
+            assumed: false,
+          },
+          { type: "workflow-meta", workflow: "debug", at: waitAt(3), debugMode: "SOAK" },
+          ...extraRows,
+          {
+            type: "question-handover",
+            workflow: "debug",
+            at: waitAt(5),
+            handover: handoverRel,
+          },
+          {
+            type: "owner-answer",
+            workflow: "debug",
+            at: waitAt(6),
+            by: "manager",
+            assumed: true,
+            step: 3,
+            answer: "Approve",
+          },
+        ]),
+      );
+      return cwd;
+    };
+
+    const headlessCwd = setupSoakSensitive("waiting-soak-headless", []);
+    const headlessMgr = await inspectWaiting(headlessCwd, "debug", "--check-answered");
+    expect(headlessMgr.code, headlessMgr.err).toBe(0);
+    expect(headlessMgr.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+
+    const decisionPauseCwd = setupSoakSensitive("waiting-soak-decision", [
+      {
+        type: "owner-pause",
+        workflow: "debug",
+        at: waitAt(4),
+        reason: "decision",
+      },
+    ]);
+    const decisionPauseMgr = await inspectWaiting(decisionPauseCwd, "debug", "--check-answered");
+    expect(decisionPauseMgr.code, decisionPauseMgr.err).toBe(0);
+    expect(decisionPauseMgr.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+
+    fs.appendFileSync(
+      statusOf(decisionPauseCwd),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(7),
+          by: "owner",
+          assumed: false,
+          answer: "Approve",
+        },
+      ]),
+    );
+    const ownerRes = await inspectWaiting(decisionPauseCwd, "debug", "--check-answered");
+    expect(ownerRes.code, ownerRes.err).toBe(0);
+    expect(ownerRes.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "debug",
+      fid: FID,
+    });
+  });
+
+  it("waiting detects and resumes question-handover pauses when the handover markdown file is absent", async () => {
+    const debugCwd = repo();
+    write(
+      debugCwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          at: waitAt(1),
+          step: "debug-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(debugCwd, "rev-parse", "HEAD"),
+        },
+        { type: "question-handover", workflow: "debug", at: waitAt(2) },
+      ]),
+    );
+
+    const openDebug = await inspectWaiting(debugCwd, "debug");
+    expect(openDebug.code, openDebug.err).toBe(1);
+    expect(openDebug.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+      handover: null,
+    });
+    expect(openDebug.json.question).toEqual(expect.stringMatching(/\S/));
+
+    fs.appendFileSync(
+      statusOf(debugCwd),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(3),
+          by: "owner",
+          assumed: false,
+          answer: "Continue",
+        },
+      ]),
+    );
+    const answeredDebug = await inspectWaiting(debugCwd, "debug", "--check-answered");
+    expect(answeredDebug.code, answeredDebug.err).toBe(0);
+    expect(answeredDebug.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "debug",
+      fid: FID,
+      handover: null,
+    });
+
+    const buildCwd = repo();
+    write(
+      buildCwd,
+      WAIT_DECISION,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Verify attempt: 1",
+        "",
+        "**Q1 — Verify:** Fix the gap?",
+        "A) Fix now — apply the fix",
+        "B) Stop — wait here",
+        "Recommended: A) Fix now — step 3: bounded fix",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      buildCwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(buildCwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        { type: "question-handover", workflow: "build", at: waitAt(4) },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(5),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Fix now",
+          by: "owner",
+          assumed: false,
+        },
+      ]),
+    );
+
+    const answeredBuild = await inspectWaiting(buildCwd, "build", "--check-answered");
+    expect(answeredBuild.code, answeredBuild.err).toBe(0);
+    expect(answeredBuild.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+      handover: null,
+    });
+  });
+});
+
 describe("bkit workflows handover", () => {
   function withRemote() {
     const cwd = repo();

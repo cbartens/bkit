@@ -80,6 +80,7 @@ import {
   git,
   isManagedRun,
   isSharedBranch,
+  managedRunFor,
   parseJson,
   repoRoot,
   runGh,
@@ -128,7 +129,7 @@ import {
   unionLedgers,
   writeParkedCommits,
 } from "./ledgers.js";
-import { issueIdOf, readIssueTracker } from "./fids.js";
+import { fidProblem, issueIdOf, logged, namedFid, readIssueTracker } from "./fids.js";
 import {
   agentContextBlock,
   buildBlock,
@@ -156,6 +157,7 @@ import {
   EXIT_REMOVE_FAILED,
   EXIT_SPLIT_BUCKET,
   acquireWorkflowLock,
+  monthBuckets,
   owns,
   readHolder,
   readRunsLenient,
@@ -163,7 +165,14 @@ import {
   resolveMonth,
   workflowLockPath,
 } from "./locks.js";
-import { DECISION_LAYOUT, hasOwnerPlanReview, openDecision } from "./open-decision.js";
+import {
+  DECISION_LAYOUT,
+  decisionItems,
+  hasOwnerPlanReview,
+  openDecision,
+  optionAnswer,
+  whoMayAnswer,
+} from "./open-decision.js";
 import { highestVersion } from "./plan-versions.js";
 import { mergePr, probePr } from "./prs.js";
 import { FEATURE_STATUS } from "./roadmap.js";
@@ -174,6 +183,7 @@ import {
   readRuns,
   readStatusEvents,
   readStatusRows,
+  readStatusRowsAt,
   str,
 } from "./status.js";
 import {
@@ -999,7 +1009,7 @@ async function failVerb(ctx: RunContext): Promise<number> {
       : undefined;
   const labelsWrite =
     ctx.flags.post === true
-      ? await writeFailedLabels(ctx, fid, failedSet, failedState, (read) => {
+      ? await writeWorkflowLabels(ctx, fid, failedSet, failedState, (read) => {
           if (read === null) labels = null;
           else ({ labels, add, remove } = delta(read));
         })
@@ -1030,13 +1040,13 @@ async function failVerb(ctx: RunContext): Promise<number> {
 }
 
 /**
- * `fail --post`: read the issue's labels, write the failed set and the review state.
+ * Read the issue's labels, write the transition and the tracker state.
  * The set comes from the labels read, not `--label`, so a label added since Step 1 stays.
  */
-async function writeFailedLabels(
+async function writeWorkflowLabels(
   ctx: RunContext,
   fid: string | undefined,
-  failedSet: (current: string[]) => string[],
+  labelSet: (current: string[]) => string[],
   state: string | null,
   onRead: (current: string[] | null) => void,
 ): Promise<TrackerOutcome> {
@@ -1047,7 +1057,7 @@ async function writeFailedLabels(
   return attempt("labels", ctx.log, async () => {
     const current = await readLabels(t);
     onRead(current);
-    const labels = failedSet(current);
+    const labels = labelSet(current);
     await writeLabels(t, {
       add: labels.filter((l) => !current.includes(l)),
       remove: current.filter((l) => !labels.includes(l)),
@@ -1478,6 +1488,7 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
   // A run that stays open keeps its commit list, because the record goes below: a parked
   // copy in this clone's git dir, and a row in its status log that lands with the handover.
   const statusAbs = path.join(tree, statusRelPath(month, fid));
+  const question = ctx.flags.question === true;
   if (
     rec !== null &&
     fs.existsSync(statusAbs) &&
@@ -1485,6 +1496,30 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
   ) {
     appendRunCommits(statusAbs, workflow, rec);
     writeParkedCommits(tree, workflow, rec);
+  }
+  if (question && fs.existsSync(statusAbs)) {
+    const activeRows = activeRunStatusRows(readStatusRowsLenient(statusAbs), workflow);
+    const lastProgress = findLastIndex(
+      activeRows,
+      (row) =>
+        row.type === "step-done" ||
+        row.type === "decision-counts" ||
+        row.type === "owner-answer" ||
+        row.type === "decision-answer",
+    );
+    const hasMarker =
+      findLastIndex(activeRows, (row) => row.type === "question-handover") > lastProgress;
+    if (!hasMarker) {
+      fs.appendFileSync(
+        statusAbs,
+        appendLine({
+          type: "question-handover",
+          workflow,
+          at: statusTimestamp(),
+          ...(present ? { handover: artifact } : {}),
+        }),
+      );
+    }
   }
   if (push && shared) {
     const r = await landFailedRecord(ctx, {
@@ -1543,14 +1578,131 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
         bodyFile: artifact,
       })
     : null;
+  const progress =
+    question && fs.existsSync(statusAbs)
+      ? activeRunStatusRows(readStatusRowsLenient(statusAbs), workflow)
+          .filter((row) => row.type === "step-done" || row.type === "decision-counts")
+          .at(-1)
+      : undefined;
+  const key = question
+    ? runActionKey(
+        statusAbs,
+        workflow,
+        "question-handover",
+        typeof progress?.file === "string" ? progress.file : undefined,
+        typeof progress?.step === "string" ? progress.step : undefined,
+        typeof progress?.at === "string" ? progress.at : undefined,
+      )
+    : undefined;
+  const statusBeforePost = fs.existsSync(statusAbs) ? fs.readFileSync(statusAbs, "utf-8") : null;
+  const tracker =
+    ctx.flags.post === true && ctx.flags.noComment !== true && comment !== null
+      ? await postForVerb(ctx, comment, {
+          fid,
+          issue: str(ctx.flags.issue),
+          ...(key === undefined ? {} : { file: statusAbs, key }),
+          purpose: "attention",
+        })
+      : undefined;
+  const statusChangedByPost =
+    fs.existsSync(statusAbs) && fs.readFileSync(statusAbs, "utf-8") !== statusBeforePost;
+  const recordedPaths = new Set(rec?.paths.map((p) => p.path));
   if (handed !== undefined) {
-    handBack(tree, handed.sha, handed.carried, ctx.log, new Set(rec?.paths.map((p) => p.path)));
+    handBack(tree, handed.sha, handed.carried, ctx.log, recordedPaths);
+  }
+  if (statusChangedByPost && ((push && shared) || flush) && code === EXIT.OK) {
+    const receipt = await landFailedRecord(ctx, {
+      workflow,
+      fid,
+      month,
+      book: tree,
+      shared,
+      viaPr: flush,
+    });
+    if (receipt.sha !== undefined && receipt.carried !== undefined) {
+      handBack(tree, receipt.sha, receipt.carried, ctx.log, recordedPaths);
+    }
+    if (receipt.code !== EXIT.OK) {
+      ctx.log(
+        `handover receipt land failed: code=${receipt.code} skipped=${receipt.skipped ?? "none"}`,
+      );
+      code = receipt.code;
+      pushed = false;
+      skipped = receipt.skipped;
+    } else if (receipt.pushed && receipt.ref !== null) {
+      pushed = true;
+      ref = receipt.ref;
+      if (receipt.linkRef !== undefined) linkRef = receipt.linkRef;
+    }
   }
   // The run is over once its record is handed back: the next run starts a fresh one.
   if (rec !== null) removeRecord(tree, fid);
-  const tracker =
-    ctx.flags.post === true && comment !== null
-      ? await postForVerb(ctx, comment, { fid, purpose: "attention" })
+  if (push && !shared && fs.existsSync(statusAbs)) {
+    const statusRel = statusRelPath(month, fid);
+    const dirty = git(tree, ["status", "--porcelain", "--", statusRel]) ?? "";
+    if (dirty !== "") {
+      const staged = runGit(tree, ["add", "--", statusRel]);
+      if (!staged.ok) {
+        ctx.log(`handover receipt: git add failed: ${staged.stderr}`);
+        pushed = false;
+        skipped = null;
+        if (code === EXIT.OK) code = EXIT_PUSH_FAILED;
+      } else {
+        const committed = runGit(tree, [
+          "commit",
+          "-m",
+          `docs(${fid}): ${workflow} handover receipt bkit [skip ci]`,
+          "--",
+          statusRel,
+        ]);
+        if (!committed.ok) {
+          ctx.log(`handover receipt: ${committed.stderr || committed.stdout}`);
+          pushed = false;
+          skipped = null;
+          if (code === EXIT.OK) code = EXIT_PUSH_FAILED;
+        } else if (pushed) {
+          const receiptPush = await pushBranch(
+            tree,
+            { mode: "abort", openPr: str(ctx.flags.openPr) },
+            ctx.log,
+          );
+          if (receiptPush.code === EXIT.USE_MCP) return receiptPush.code;
+          if (receiptPush.code === EXIT.OK && receiptPush.out.pushed) {
+            ref = receiptPush.out.ref;
+          } else {
+            ctx.log(
+              `handover receipt push failed: code=${receiptPush.code} skipped=${receiptPush.out.skipped ?? "none"}`,
+            );
+            pushed = false;
+            skipped = receiptPush.out.skipped;
+            code = receiptPush.out.skipped === "open-pr" ? EXIT_OPEN_PR_KEPT : EXIT_PUSH_FAILED;
+          }
+        }
+      }
+    }
+  }
+  const questionState = trackerState(
+    { question: true },
+    undefined,
+    readBkitConfig(repoRoot(ctx.cwd)),
+  );
+  let transition = transitionLabels(list(ctx.flags.label), { question: true });
+  let labels: string[] | null = transition.labels;
+  const labelsWrite =
+    question && ctx.flags.post === true
+      ? await writeWorkflowLabels(
+          ctx,
+          fid,
+          (current) => transitionLabels(current, { question: true }).labels,
+          questionState,
+          (current) => {
+            if (current === null) labels = null;
+            else {
+              transition = transitionLabels(current, { question: true });
+              labels = transition.labels;
+            }
+          },
+        )
       : undefined;
   // Every exit this verb reaches keeps the record somewhere, so the run stops either way: an
   // open PR (9), a refused push (10) or a failed dev landing (11) only add the closing line.
@@ -1566,6 +1718,10 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
     comment,
     commentFile: commentFileOf(ctx.cwd, comment, ctx),
     ...(tracker === undefined ? {} : { tracker }),
+    ...(question
+      ? { add: transition.add, remove: transition.remove, labels, trackerState: questionState }
+      : {}),
+    ...(labelsWrite === undefined ? {} : { labelsWrite }),
     route: "stop",
     message,
   });
@@ -1575,6 +1731,548 @@ async function handoverVerb(ctx: RunContext): Promise<number> {
 // ---------------------------------------------------------------------------
 // close
 // ---------------------------------------------------------------------------
+
+interface WaitingPause {
+  workflow: string;
+  answered: boolean;
+  question: string;
+  handover: string | null;
+}
+
+function readStatusRowsLenient(file: string): StatusRow[] {
+  if (!fs.existsSync(file)) return [];
+  const rows: StatusRow[] = [];
+  for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+    const parsed = parseJson(trimmed);
+    if (!parsed.ok) continue;
+    if (typeof parsed.value !== "object" || parsed.value === null || Array.isArray(parsed.value))
+      continue;
+    const row = parsed.value as StatusRow;
+    if (typeof row.type === "string") rows.push(row);
+  }
+  return rows;
+}
+
+function findLastIndex<T>(items: readonly T[], predicate: (item: T) => boolean): number {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (predicate(items[i]!)) return i;
+  }
+  return -1;
+}
+
+/** Project one current run's pause without writing or changing its answer authority. */
+function waitingPause(
+  tree: string,
+  file: string,
+  fid: string,
+  workflow: string,
+  events: StatusEvent[],
+  opts?: { ref?: string; allRows?: StatusRow[] },
+): WaitingPause | null {
+  const runs = fold(events);
+  const run = lastRun(runs, workflow);
+  if (run?.status !== "IN_PROGRESS") return null;
+  const allRows = opts?.allRows ?? readStatusRows(file);
+  const rows = activeRunStatusRows(allRows, workflow, { includeWorkflowless: false });
+  const boundManaged = managedRunFor(tree, fid) !== null;
+  const read = (rel: string): string | null => {
+    if (opts?.ref !== undefined) {
+      const shown = runGit(tree, ["show", `${opts.ref}:${rel.split(path.sep).join("/")}`]);
+      return shown.ok ? shown.stdout : null;
+    }
+    const abs = path.resolve(tree, rel);
+    return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+  };
+  const currentRun = runNumber(runs, workflow);
+  const decision =
+    opts?.ref !== undefined
+      ? null
+      : openDecision(
+          path.dirname(file),
+          tree,
+          workflow,
+          currentRun,
+          run.steps
+            .filter((step) => step.step === `${workflow}-decision`)
+            .flatMap((step) => step.artifacts),
+        );
+  const handoverRel = path.join(path.dirname(path.relative(tree, file)), `${workflow}-handover.md`);
+  const handoverText = read(handoverRel);
+  const handover = handoverText === null ? null : handoverRel;
+  if (decision !== null) {
+    const sameFile = (row: StatusRow) =>
+      typeof row.file === "string" &&
+      path.resolve(tree, row.file) === path.resolve(tree, decision.file);
+    const ownRows = rows.filter(
+      (row) => !["decision-counts", "decision-answer"].includes(row.type) || sameFile(row),
+    );
+    const scoped =
+      (records: StatusRow[]) =>
+      (rel: string): string | null =>
+        path.resolve(tree, rel) === file
+          ? records.map((row) => JSON.stringify(row)).join("\n")
+          : read(rel);
+    const unanswered = ownRows.filter((row) => row.type !== "decision-answer");
+    const baseRead = scoped(unanswered);
+    const items = decisionItems(baseRead, decision.file, workflow);
+    const counts = ownRows.filter((row) => row.type === "decision-counts").at(-1);
+    const loop = counts?.loop as { question?: unknown } | undefined;
+    const permitted = ownRows.filter((row) => {
+      if (row.type !== "decision-answer") return true;
+      if (row.why === "rerun") return false;
+      const item = items.find((i) => i.n === Number(row.q));
+      if (item === undefined) return false;
+      if (row.by === "owner") return row.assumed !== true || row.rejected === true;
+      if (row.by === "worker") {
+        if (row.deferred || row.rejected) return false;
+        if (item.recommended === null) return false;
+        const answer = optionAnswer(String(row.answer), item.options);
+        if (/^(?:[A-Z]\)[ \t]*)?Stop\b/i.test(answer)) return false;
+        const choice = answer.split(" — ")[0]?.trim() ?? "";
+        if (loop !== undefined && item.n === 1) {
+          return choice === "Decide" && item.recommended === "Decide";
+        }
+        return (
+          choice === item.recommended || (item.recommended === "Accept" && /^Accept\b/.test(choice))
+        );
+      }
+      if (row.by !== "manager" || !boundManaged) return false;
+      if (!(Number(row.step) >= 1 && Number(row.step) <= 6)) return false;
+      const answer = optionAnswer(String(row.answer), item.options);
+      return whoMayAnswer(baseRead, decision.file, item, answer).by === "manager";
+    });
+    const answeredItems = decisionItems(scoped(permitted), decision.file, workflow);
+    const isContinuation = (item: (typeof answeredItems)[number]): boolean =>
+      item.decision !== null &&
+      !item.rejected &&
+      !item.deferred &&
+      !/^(?:[A-Z]\)[ \t]*)?Stop\b/i.test(item.decision);
+    const hasAuthorizedAnswer = answeredItems.some(
+      (item) => (item.by === "owner" || item.by === "manager") && isContinuation(item),
+    );
+    const loopItem = loop !== undefined ? answeredItems.find((item) => item.n === 1) : undefined;
+    const loopSettled =
+      loopItem !== undefined &&
+      isContinuation(loopItem) &&
+      /^Try again\b/i.test(loopItem.decision ?? "");
+    const answered =
+      hasAuthorizedAnswer &&
+      answeredItems.length > 0 &&
+      (loopSettled || answeredItems.every(isContinuation));
+    const activeAll = activeRunStatusRows(allRows, workflow, { includeWorkflowless: true });
+    const lastStepDone = findLastIndex(
+      activeAll,
+      (row) => row.workflow === workflow && row.type === "step-done",
+    );
+    const lastDecisionCounts = findLastIndex(
+      activeAll,
+      (row) => row.workflow === workflow && row.type === "decision-counts" && sameFile(row),
+    );
+    const markerFloor = Math.max(lastStepDone, lastDecisionCounts);
+    const actionPrefix = `${workflow}/${currentRun}/question-handover/`;
+    const hasPauseMarker =
+      findLastIndex(
+        activeAll,
+        (row) =>
+          (row.workflow === workflow && row.type === "question-handover") ||
+          (row.type === "engine-action" &&
+            typeof row.key === "string" &&
+            row.key.startsWith(actionPrefix)),
+      ) > markerFloor;
+    if (answered && !hasPauseMarker) return null;
+    const loopQuestion = typeof loop?.question === "string" ? loop.question.trim() : "";
+    const openParts: string[] = [];
+    if (loop !== undefined) {
+      if (loopQuestion !== "" && (loopItem === undefined || !isContinuation(loopItem)))
+        openParts.push(loopQuestion);
+      for (const item of answeredItems) {
+        if (item.n === 1 || isContinuation(item)) continue;
+        const text = item.text.trim();
+        if (text !== "") openParts.push(text);
+      }
+    } else {
+      for (const item of answeredItems) {
+        if (isContinuation(item)) continue;
+        const text = item.text.trim();
+        if (text !== "") openParts.push(text);
+      }
+    }
+    const question =
+      openParts.join("\n\n") ||
+      (loop !== undefined && loopQuestion !== "" ? loopQuestion : "") ||
+      items
+        .filter((item) => loop === undefined || item.n !== 1)
+        .map((item) => item.text.trim())
+        .filter((text) => text !== "")
+        .join("\n\n") ||
+      handoverText ||
+      decision.question ||
+      decision.file;
+    return { workflow, answered, question, handover };
+  }
+  const activeAll = activeRunStatusRows(allRows, workflow, { includeWorkflowless: true });
+  const lastStepDone = findLastIndex(
+    activeAll,
+    (row) => row.workflow === workflow && row.type === "step-done",
+  );
+  const ownerPauseIndex = findLastIndex(
+    activeAll,
+    (row) => row.workflow === workflow && row.type === "owner-pause",
+  );
+  const isWorkerStopDecision = (row: StatusRow): boolean =>
+    row.workflow === workflow &&
+    row.type === "decision-answer" &&
+    row.by === "worker" &&
+    /^(?:[A-Z]\)[ \t]*)?Stop\b/i.test(String(row.chose ?? row.answer ?? ""));
+  const workerStopIndex = findLastIndex(activeAll, isWorkerStopDecision);
+  const actionPrefix = `${workflow}/${currentRun}/question-handover/`;
+  const questionHandoverIndex = findLastIndex(
+    activeAll,
+    (row) =>
+      (row.workflow === workflow && row.type === "question-handover") ||
+      (row.type === "engine-action" &&
+        typeof row.key === "string" &&
+        row.key.startsWith(actionPrefix)),
+  );
+  if (handoverText === null && questionHandoverIndex <= lastStepDone) return null;
+  const headlessPauseIndex = Math.max(questionHandoverIndex, workerStopIndex);
+  const latestPause = Math.max(ownerPauseIndex, headlessPauseIndex);
+  const pauseIndex = latestPause > lastStepDone ? latestPause : -1;
+  if (pauseIndex < 0) return null;
+  const pause = activeAll[pauseIndex]!;
+  const lastOwnerAnswerBeforePause = findLastIndex(
+    activeAll.slice(0, pauseIndex),
+    (row) => row.workflow === workflow && row.type === "owner-answer",
+  );
+  const effectiveOwnerPause =
+    ownerPauseIndex > lastStepDone &&
+    ownerPauseIndex > workerStopIndex &&
+    ownerPauseIndex > lastOwnerAnswerBeforePause
+      ? activeAll[ownerPauseIndex]!
+      : undefined;
+  const headlessDecision =
+    workerStopIndex > lastStepDone &&
+    workerStopIndex > ownerPauseIndex &&
+    workerStopIndex > lastOwnerAnswerBeforePause
+      ? activeAll[workerStopIndex]!
+      : undefined;
+  const point =
+    effectiveOwnerPause !== undefined
+      ? typeof effectiveOwnerPause.point === "string"
+        ? effectiveOwnerPause.point
+        : workflow === "ship" && effectiveOwnerPause.reason === "merge"
+          ? "ship.merge"
+          : workflow === "debug" && effectiveOwnerPause.reason === "loop"
+            ? rows.some((row) => row.type === "workflow-meta" && row.debugMode === "SOAK")
+              ? "debug.soak"
+              : "debug.fix"
+            : null
+      : typeof pause.point === "string"
+        ? pause.point
+        : typeof headlessDecision?.point === "string"
+          ? headlessDecision.point
+          : workflow === "ship"
+            ? "ship.merge"
+            : workflow === "debug"
+              ? rows.some((row) => row.type === "workflow-meta" && row.debugMode === "SOAK")
+                ? "debug.soak"
+                : "debug.fix"
+              : null;
+  const managerEligible =
+    effectiveOwnerPause !== undefined
+      ? effectiveOwnerPause.reason === "loop" ||
+        effectiveOwnerPause.reason === "merge" ||
+        effectiveOwnerPause.reason === "foreign-path"
+      : typeof headlessDecision?.point === "string" &&
+        (headlessDecision.point === "ship.merge" ||
+          headlessDecision.point === "debug.fix" ||
+          headlessDecision.point === "debug.soak");
+  const after = activeAll.slice(pauseIndex + 1).filter((row) => row.workflow === workflow);
+  const answerIndex = findLastIndex(after, (row) => {
+    if (row.type !== "owner-answer") return false;
+    if (row.why === "rerun") return false;
+    if (row.point !== undefined && row.point !== point) return false;
+    for (const key of ["file", "q", "question"]) {
+      const expected = pause[key] ?? effectiveOwnerPause?.[key];
+      if (row[key] !== undefined && row[key] !== expected) return false;
+    }
+    if (row.by === undefined || row.by === "owner") return row.assumed !== true;
+    return (
+      row.by === "manager" &&
+      boundManaged &&
+      managerEligible &&
+      Number(row.step) >= 1 &&
+      Number(row.step) <= 6
+    );
+  });
+  const answer = after[answerIndex];
+  const grant =
+    answerIndex >= 0 &&
+    point !== null &&
+    after
+      .slice(answerIndex + 1)
+      .some(
+        (row) => row.type === "allowance-granted" && row.point === point && Number(row.value) > 0,
+      );
+  const reply =
+    typeof answer?.answer === "string" ? answer.answer.replace(/^[A-Z]\)[ \t]*/i, "") : "";
+  const fallbackQuestion =
+    (typeof effectiveOwnerPause?.question === "string" && effectiveOwnerPause.question.trim() !== ""
+      ? effectiveOwnerPause.question.trim()
+      : null) ?? `Open question recorded for ${workflow} (${fid}); ${handoverRel} is absent.`;
+  return {
+    workflow,
+    answered:
+      answerIndex >= 0 &&
+      !/^(?:[A-Z]\)[ \t]*)?Stop\b/i.test(reply) &&
+      (reply.trim() !== "" || grant),
+    question: handoverText ?? fallbackQuestion,
+    handover,
+  };
+}
+
+function aheadOriginDev(root: string): string | null {
+  if (git(root, ["rev-parse", "--verify", "origin/dev"]) === null) return null;
+  if (runGit(root, ["merge-base", "--is-ancestor", "origin/dev", "HEAD"]).ok) return null;
+  return "origin/dev";
+}
+
+function refStatusFiles(root: string, ref: string): string[] {
+  const listed = runGit(root, ["ls-tree", "-r", "--name-only", ref, "--", "docs/plans"]);
+  if (!listed.ok) return [];
+  return listed.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^docs\/plans\/[0-9]{6}\/logs\/[^/]+\/status\.jsonl$/.test(line));
+}
+
+function monthBucketsFromRef(root: string, ref: string, fid: string): string[] {
+  const suffix = `/logs/${fid}/status.jsonl`;
+  const months = refStatusFiles(root, ref)
+    .filter((rel) => rel.endsWith(suffix))
+    .map((rel) => rel.slice("docs/plans/".length, "docs/plans/".length + 6));
+  return [...new Set(months)].sort().reverse();
+}
+
+function loggedFromRef(root: string, ref: string, issue: string): string[] {
+  const target = issue.toLowerCase();
+  const fids = new Set<string>();
+  for (const rel of refStatusFiles(root, ref)) {
+    const match = /^docs\/plans\/[0-9]{6}\/logs\/([^/]+)\/status\.jsonl$/.exec(rel);
+    if (!match) continue;
+    const candidate = match[1]!;
+    if (issueIdOf(candidate, "any")?.toLowerCase() === target) fids.add(candidate);
+  }
+  return [...fids];
+}
+
+/** True when `workflow` for `fid` holds an answered waiting pause in its worktree, checkout, or branch ref. */
+export function hasAnsweredWaitingPause(
+  cwd: string,
+  fid: string,
+  workflow: string,
+  branch?: string,
+): boolean {
+  const root = repoRoot(cwd);
+  const checkout = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
+  const trees = [...new Set([resolveFeatureWorktree(root, fid), checkout, root])];
+  const bucketTree =
+    trees.find((candidate) =>
+      monthBuckets(candidate, fid).some((m) =>
+        fs.existsSync(path.join(candidate, statusRelPath(m, fid))),
+      ),
+    ) ??
+    trees.find((candidate) => monthBuckets(candidate, fid).length > 0) ??
+    root;
+  if (monthBuckets(bucketTree, fid).length > 0) {
+    const rel = statusRelPath(resolveMonth(bucketTree, fid, undefined), fid);
+    const tree = trees.find((candidate) => fs.existsSync(path.join(candidate, rel)));
+    if (tree !== undefined) {
+      const file = path.join(tree, rel);
+      const events = readStatusEvents(file);
+      const pause = waitingPause(tree, file, fid, workflow, events);
+      if (pause?.answered === true) return true;
+    }
+  }
+  const ref =
+    branch !== undefined && git(root, ["rev-parse", "--verify", `origin/${branch}`]) !== null
+      ? `origin/${branch}`
+      : null;
+  if (ref === null) return false;
+  const refMonths = monthBucketsFromRef(root, ref, fid);
+  if (refMonths.length === 0) return false;
+  const rel = statusRelPath(refMonths[0]!, fid);
+  if (!runGit(root, ["cat-file", "-e", `${ref}:${rel}`]).ok) return false;
+  const file = path.join(root, rel);
+  const allRows = readStatusRowsAt(file, ref);
+  const pause = waitingPause(root, file, fid, workflow, allRows as StatusEvent[], {
+    ref,
+    allRows,
+  });
+  return pause?.answered === true;
+}
+
+function waitingVerb(ctx: RunContext): number {
+  const nonEmpty = (value: Parameters<typeof str>[0]): string | undefined => {
+    const text = str(value)?.trim();
+    return text ? text : undefined;
+  };
+  const root = repoRoot(ctx.cwd);
+  const checkout = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+  const upstreamDev = aheadOriginDev(root);
+  const hint = workflowName(nonEmpty(ctx.flags.workflow) ?? nonEmpty(ctx.flags.phase) ?? "build");
+  const tracker = readIssueTracker(root);
+  const bareIssueRe = /^#?([0-9]+)$|^([A-Z][A-Z0-9]*-[0-9]+)$/;
+  const arg = str(ctx.flags.arg) ?? "";
+  const issueArg = bareIssueRe.exec(arg.trim());
+  const rawFid = nonEmpty(ctx.flags.fid);
+  const fidIsBareIssue = rawFid ? bareIssueRe.exec(rawFid) : null;
+  let issue =
+    (nonEmpty(ctx.flags.issue)?.replace(/^#/, "") || undefined) ??
+    issueArg?.[1] ??
+    issueArg?.[2] ??
+    fidIsBareIssue?.[1] ??
+    fidIsBareIssue?.[2];
+  const rawWorktree = nonEmpty(ctx.flags.worktree);
+  const explicitWorktree = rawWorktree === undefined ? [] : [path.resolve(ctx.cwd, rawWorktree)];
+  const worktreesDir = path.join(root, ".worktrees");
+  const linkedWorktrees = fs.statSync(worktreesDir, { throwIfNoEntry: false })?.isDirectory()
+    ? fs
+        .readdirSync(worktreesDir)
+        .map((entry) => path.join(worktreesDir, entry))
+        .filter((dir) => fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() === true)
+    : [];
+  const searchTrees = [...new Set([...explicitWorktree, checkout, root, ...linkedWorktrees])];
+  let fid = rawFid && !fidIsBareIssue ? rawFid : namedFid(arg, searchTrees);
+  if (!fid && issue) {
+    const diskCandidates = searchTrees.flatMap((tree) => logged(tree, issue!));
+    const refCandidates =
+      diskCandidates.length === 0 && upstreamDev !== null
+        ? loggedFromRef(root, upstreamDev, issue)
+        : [];
+    const candidates = [...new Set([...diskCandidates, ...refCandidates])];
+    if (candidates.length === 1) fid = candidates[0]!;
+    else if (candidates.length === 0 && ctx.flags.checkAnswered !== true) {
+      ctx.emit({
+        waiting: false,
+        answered: false,
+        workflow: hint,
+        fid: null,
+        issue,
+        question: null,
+        handover: null,
+      });
+      return EXIT.OK;
+    }
+  }
+  if (!fid) throw new CommandError(EXIT.USAGE, "waiting needs an unambiguous --fid or --arg");
+  const shape = tracker === "none" && issue !== undefined ? "any" : tracker;
+  const problem = fidProblem(fid, shape, issue);
+  if (problem !== undefined) throw new CommandError(EXIT.USAGE, problem);
+  issue ??= issueIdOf(fid, shape === "none" ? "any" : shape) ?? undefined;
+  const trees = [
+    ...new Set([...explicitWorktree, resolveFeatureWorktree(root, fid), checkout, root]),
+  ];
+  const explicitMonth = nonEmpty(ctx.flags.month);
+  const bucketTree =
+    explicitMonth !== undefined
+      ? root
+      : (trees.find((candidate) =>
+          monthBuckets(candidate, fid).some((m) =>
+            fs.existsSync(path.join(candidate, statusRelPath(m, fid))),
+          ),
+        ) ??
+        trees.find((candidate) => monthBuckets(candidate, fid).length > 0) ??
+        root);
+  const refMonths =
+    explicitMonth === undefined && upstreamDev !== null
+      ? monthBucketsFromRef(root, upstreamDev, fid)
+      : [];
+  const month =
+    explicitMonth !== undefined
+      ? explicitMonth
+      : monthBuckets(bucketTree, fid).length > 0
+        ? resolveMonth(bucketTree, fid, undefined)
+        : (refMonths[0] ?? resolveMonth(bucketTree, fid, undefined));
+  const rel = statusRelPath(month, fid);
+  const tree = trees.find((tree) => fs.existsSync(path.join(tree, rel)));
+  const readRefPauses = (ref: string): WaitingPause[] | null => {
+    if (!runGit(root, ["cat-file", "-e", `${ref}:${rel}`]).ok) return null;
+    const file = path.join(root, rel);
+    const allRows = readStatusRowsAt(file, ref);
+    const events = allRows as StatusEvent[];
+    const names = [...new Set([hint, ...fold(events).map((run) => run.workflow)])];
+    return names
+      .map((workflow) => waitingPause(root, file, fid, workflow, events, { ref, allRows }))
+      .filter((pause): pause is WaitingPause => pause !== null);
+  };
+  let pauses: WaitingPause[];
+  let scrubTree = tree ?? root;
+  if (tree !== undefined) {
+    const file = path.join(tree, rel);
+    const events = readStatusEvents(file);
+    const names = [...new Set([hint, ...fold(events).map((run) => run.workflow)])];
+    pauses = names
+      .map((workflow) => waitingPause(tree, file, fid, workflow, events))
+      .filter((pause): pause is WaitingPause => pause !== null);
+    if (pauses.length === 0 && upstreamDev !== null) {
+      const branch = git(tree, ["branch", "--show-current"]) ?? "";
+      if (branch === "" || isSharedBranch(branch)) {
+        const refPauses = readRefPauses(upstreamDev);
+        if (refPauses !== null && refPauses.length > 0) {
+          pauses = refPauses;
+          scrubTree = root;
+        }
+      }
+    }
+  } else {
+    const refPauses = upstreamDev === null ? null : readRefPauses(upstreamDev);
+    if (refPauses === null) {
+      if (ctx.flags.checkAnswered !== true) {
+        ctx.emit({
+          waiting: false,
+          answered: false,
+          workflow: hint,
+          fid,
+          issue: issue ?? null,
+          question: null,
+          handover: null,
+        });
+        return EXIT.OK;
+      }
+      throw new CommandError(EXIT_NO_STATUS, `${rel} does not exist`);
+    }
+    pauses = refPauses;
+    scrubTree = root;
+  }
+  const current = pauses.length === 1 ? pauses[0]! : null;
+  const waiting = pauses.length > 1 || (current !== null && !current.answered);
+  const rawQuestion =
+    current?.question ??
+    (pauses.length > 1 ? pauses.map((pause) => pause.question).join("\n\n") : null);
+  const question = rawQuestion === null ? null : scrubSecrets(redact(rawQuestion), scrubTree);
+  ctx.emit({
+    waiting,
+    answered: current?.answered ?? false,
+    workflow: current?.workflow ?? hint,
+    fid,
+    issue: issue ?? null,
+    question,
+    handover: current?.handover ?? null,
+  });
+  if (waiting && ctx.flags.checkAnswered !== true) {
+    const summary = nonEmpty(ctx.flags.summaryFile);
+    if (summary !== undefined)
+      fs.appendFileSync(
+        path.resolve(ctx.cwd, summary),
+        `\n### Waiting on open question\n\n${question}\n`,
+      );
+    return EXIT.NO;
+  }
+  return EXIT.OK;
+}
 
 type Ledgers = OutcomePayload["ledgers"];
 
@@ -3114,6 +3812,43 @@ export const workflowsCommand: CommandSpec = {
   summary:
     "Start, fail, hand over, summarize and close a phase workflow run; promote and link its documents.",
   verbs: {
+    waiting: {
+      summary:
+        "Read the current unanswered pause across phases and worktrees without changing run data.",
+      use: "workflow",
+      flags: [
+        { name: "workflow", type: "string", help: "triggering workflow hint" },
+        { name: "phase", type: "string", help: "triggering phase hint" },
+        { ...FID_FLAG, required: false },
+        MONTH_FLAG,
+        { name: "arg", type: "string", help: "feature or issue argument" },
+        { name: "issue", type: "string", help: "issue the feature must match" },
+        { name: "worktree", type: "string", help: "checkout holding the current run" },
+        {
+          name: "summary-file",
+          type: "string",
+          help: "append the open question to this job summary",
+        },
+        {
+          name: "check-answered",
+          type: "boolean",
+          help: "exit 0 after a successful read, including an unresolved wait",
+        },
+      ],
+      output: {
+        waiting: "an unresolved or ambiguous wait remains",
+        answered: "one current pause has a complete authorized continuation answer",
+        workflow: "actual paused workflow, or the hint when no single pause matches",
+        fid: "validated feature identifier",
+        issue: "matching issue, or null",
+        question: "current question, or null",
+        handover: "corresponding handover path, or null",
+      },
+      exitCodes: {
+        [EXIT_NO_STATUS]: "run status missing or unreadable",
+      },
+      run: waitingVerb,
+    },
     start: {
       summary: "Take the feature lock and open a run (workflow-started unless resuming).",
       use: "workflow",
@@ -3410,6 +4145,18 @@ export const workflowsCommand: CommandSpec = {
         FID_FLAG,
         MONTH_FLAG,
         {
+          name: "question",
+          type: "boolean",
+          help: "keep the run waiting: write bkit:question and review state with --post",
+        },
+        {
+          name: "no-comment",
+          type: "boolean",
+          help: "restore waiting labels without posting a handover comment",
+        },
+        { name: "issue", type: "string", help: "the issue to write instead of the FID's issue" },
+        { name: "label", type: "string", repeatable: true, help: "a label the issue carries now" },
+        {
           name: "push",
           type: "boolean",
           help: "feature branch: git add -A (minus bkit.workflows.worktrees.copy entries), commit `docs({fid}): {workflow} aborted bkit [skip ci]`, push --mode=abort; dev / main / detached: lands like --flush, the checkout untouched",
@@ -3447,6 +4194,11 @@ export const workflowsCommand: CommandSpec = {
           "the handover comment body (null when there is no handover); links only when pushed",
         commentFile: COMMENT_FILE_OUTPUT,
         tracker: `${TRACKER_OUTPUT}; absent when there is no handover`,
+        add: "--question: labels to add",
+        remove: "--question: labels to remove",
+        labels: "--question: full label set, or null after a failed read for MCP fallback",
+        trackerState: "--question: Linear or Jira review state; null for GitHub or none",
+        labelsWrite: "--question --post: label and state write result",
         route:
           "stop: the record is kept (pushed, or left in the run's tree on exit 9, 10 or 11) and the run ends here; workflows route on this, not on the exit code",
         message:

@@ -1225,7 +1225,7 @@ export const decisionsCommand = {
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file is missing or has a malformed line; nothing written",
-                [EXIT_HARD_BLOCKERS]: "--by=worker: hard blockers remain (headless → Failure Path; a session asks them); --by=owner --confirm: the decisions.jsonl append failed",
+                [EXIT_HARD_BLOCKERS]: "--by=worker: hard blockers remain (headless → handover with bkit:question; a session asks them); --by=owner --confirm: the decisions.jsonl append failed",
                 [EXIT_BAD_DECISION]: "nothing applied, as `problem` says: the file fails `decisions check`; no row written",
                 [EXIT_OWNER_ONLY]: "--by=manager: an answer only the owner may give (or an unclassified pause); nothing written for any answer in the call",
                 [EXIT_ROW_REFUSED]: "--by=owner --confirm: decisions.jsonl refused the decision row",

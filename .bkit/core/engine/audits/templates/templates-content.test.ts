@@ -2226,3 +2226,22 @@ describe("flake audit ledger reconciliation (.bkit/core/docs/templates/bkit-audi
     expect(flakes).toMatch(/passed on attempt 2/);
   });
 });
+
+describe("tracker guide waiting label documentation", () => {
+  const sliceBetween = (text: string, start: number, end: number) =>
+    end > -1 ? text.slice(start, end) : text.slice(start);
+
+  it("bkit-tracker-guide.md documents bkit:question in transitions and label descriptions", () => {
+    const guide = readTrackerGuide();
+    const phaseTableIdx = guide.indexOf("| Phase event");
+    const humanAssigneesIdx = guide.indexOf("## Human assignees", phaseTableIdx);
+    expect(phaseTableIdx).toBeGreaterThan(-1);
+    const transitionsSection = sliceBetween(guide, phaseTableIdx, humanAssigneesIdx);
+    expect(transitionsSection).toContain("`bkit:question`");
+
+    const labelDescriptionsIdx = guide.indexOf("Role and workflow label descriptions");
+    expect(labelDescriptionsIdx).toBeGreaterThan(-1);
+    const labelDescriptionsLine = guide.slice(labelDescriptionsIdx).split("\n")[0];
+    expect(labelDescriptionsLine).toContain("`bkit:question`");
+  });
+});

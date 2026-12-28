@@ -8,7 +8,7 @@
     "reason": "Merge #1369 (Step 15 automatic pre-fix test replay and test-proof review) onto dev (d05ddd543 after #1197 and #1236)"
   },
   "workflows": {
-    "ceiling": 57676,
-    "reason": "Merge #1369 (Step 15 automatic pre-fix test replay and test-proof review) onto dev (d05ddd543 after #1197 and #1236)"
+    "ceiling": 57882,
+    "reason": "1211: unattended wait/handover wording merged onto dev"
   }
 }

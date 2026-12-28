@@ -572,7 +572,8 @@ The tracker keys are read at step scope, never job-wide. The workflow grants `id
 <!-- prettier-ignore -->
 | Verdict / reason | Cause | Action |
 | --- | --- | --- |
-| `pass` | The issue carries `bkit:auto`. | None. |
+| `pass` | The issue carries `bkit:auto` (and any `bkit:question` wait has a matching owner answer). | None. |
+| `waiting` | The issue carries `bkit:question` with no matching owner answer. | Answer the open question on the decision/handover and re-trigger. |
 | `label-absent` | The issue lost `bkit:auto` (kill switch). | Re-add the label to resume. |
 | `no-issue` | No tracker issue is recorded for the run. | Link the issue (`bkit:fid=` marker or branch FID). |
 | `no-agent` | `bkit.cloud.agent` names no router job, or its credential is missing; the `jobs` column names the missing secret. | Set the named `BKIT_` secret, or run `bkit install --auto=<agent>`. |
@@ -618,9 +619,16 @@ The slash command body is already in the checked-out repo (mirrored to `.claude/
 | `dev` (post-merge) | no-op — the merge already happened | → `/bkit-debug {FID}` (capped) |
 | `main` | manual only | manual only |
 
+**Open-question wait and cross-phase resume (`bkit:question`):** When the issue carries `bkit:question`, `bkit_gate` calls `bkit workflows waiting --phase="$PHASE" --issue="$ISSUE" --fid="$FID" --check-answered --json` from the `dev` checkout against `pr-head`.
+
+- With no matching owner answer (CI has no managed-run `active` marker, so manager answers and `why: rerun` rows do not settle a wait in CI), `bkit_gate` logs `waiting`, writes the summary row, skips dispatch (`skip=true`) and exits green.
+- When a matching owner answer permits continuation of a waiting build, either CI conclusion (`success` selecting ship or `failure` selecting debug) resumes `build` with the issue as `arg` and the full `{FID}`, leaving the saved run and step intact.
+- After agent success in all three runner jobs (`run`, `opencode` and `codex`), `bkit workflows waiting --summary-file="$GITHUB_STEP_SUMMARY"` checks the feature worktree for a new open question. An unresolved wait appends `### Waiting on open question` to the job summary and exits 1 (job ends red) while `status.jsonl` stays `IN_PROGRESS` with no `workflow-failed` row. Actual agent failures skip that check and stay red on their own error.
+- **Host limits:** Cursor runs through its native Automations rather than `bkit-cloud.yml`, and Antigravity has no cloud runner job in `bkit-cloud.yml`.
+
 **Build still running (`feat/**`):** Before dispatch, read the branch's `docs/plans/*/logs/{FID}/status.jsonl` from `origin`:
 
-- A `build` `workflow-started` row with no later `workflow-done` / `workflow-failed`, and the newest build row < 30 min old → `/bkit-build` owns the branch → no-op.
+- A `build` `workflow-started` row with no later `workflow-done` / `workflow-failed`, and the newest build row < 30 min old → `/bkit-build` owns the branch → no-op, unless `bkit_gate` confirmed a released, owner-answered build wait (`WAIT_RESUMED=true`).
 - The newest build row >= 30 min old → abandoned → dispatch.
 - No file, or an unreadable one → dispatch.
 

@@ -53,7 +53,7 @@ $ARGUMENTS
 
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`. Assert `{ISSUE_ID}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
-- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked.
+- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears `next:*`, `bkit:failed`, `bkit:question`. Close: `next:plan|next:build|next:ship`. Wait: `bkit:question`. Failure: `bkit:failed`, clears `bkit:question`, `next:debug` (`/bkit-debug`) else `next:*` (locked).
 - **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
@@ -97,14 +97,14 @@ $ARGUMENTS
    "{BKIT}" runs context --phase="{PHASE}" --arg="{ARG}"
    ```
    Hold `phase` as `PHASE`, `mode` as `MODE`, `ownerRepo` as `OWNER_REPO`, `owner` as `OWNER`, `repo` as `REPO`, `issueId` as `ISSUE_ID`, `fid` as `FID`, `prNumber` as `PR_NUMBER`, `branch` as `BRANCH`, `headSha` as `HEAD_SHA`, `prUrl` as `PR_URL`, `runId` as `RUN_ID`, `ref` as `REF` (`null` → empty).
-4. Comment. `MODE` = BRIEF drops `--tree`, `--pr-number`, `--pr-url`, `--run-id`. `MODE` = CI_DEV drops `--pr-number`, `--pr-url`, `--run-id`:
+4. Comment. Drop `--tree`, `--pr-number`, `--pr-url` for `MODE` = `BRIEF`, `--pr-number`, `--pr-url` for `CI_DEV`, and `--run-id` when empty:
    ```bash
    "{BKIT}" issues comment --post --issue="{ISSUE_ID}" --workflow=auto --workflow-heading --step-number=1 --step-title="Start Workflow" --field=Phase={PHASE} --owner-repo={OWNER_REPO} --tree={BRANCH} --pr-number={PR_NUMBER} --pr-url={PR_URL} --run-id={RUN_ID} --session-dir="{SESSION_DIR}"
    ```
 
 ### 🔒 Gate 1 — Start Workflow
 
-`{MODE_PLACEHOLDERS}` = `--placeholder=ISSUE_ID={ISSUE_ID}` when the tracker is wired. Add `--placeholder=` for each of `PR_NUMBER`, `PR_URL`, `BRANCH`, `HEAD_SHA`, `RUN_ID`, `FID` when `MODE` = CI, and for each of `FID`, `BRANCH`, `HEAD_SHA` when `MODE` = CI_DEV:
+`{MODE_PLACEHOLDERS}` = `--placeholder=ISSUE_ID={ISSUE_ID}` when the tracker is wired. Add `--placeholder=` for `PR_NUMBER`, `PR_URL`, `BRANCH`, `HEAD_SHA`, `FID` (and `RUN_ID` when held) when `MODE` = CI, and for `FID`, `BRANCH`, `HEAD_SHA` when `MODE` = CI_DEV:
 
 ```bash
 "{BKIT}" steps gate --workflow=auto --step=auto-start-workflow --placeholder=PHASE={PHASE} --placeholder=MODE={MODE} --placeholder=OWNER_REPO={OWNER_REPO} --placeholder=OWNER={OWNER} --placeholder=REPO={REPO} {MODE_PLACEHOLDERS}

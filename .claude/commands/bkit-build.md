@@ -84,7 +84,7 @@ description: "Build Feature — Autonomous implementation"
 
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`, `mcp__github__projects_write` (method `add_project_item` / `update_project_item`); board status sync needs `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and `package.json` `bkit.tracker.github.project`, absent either → silently skipped. Assert `{ISSUE_ID}` / `{STATE}` / `{LABELS}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
-- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
+- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears `next:*`, `bkit:failed`, `bkit:question`. Close: `next:plan|next:build|next:ship`. Wait: `bkit:question`. Failure: `bkit:failed`, clears `bkit:question`, `next:debug` (`/bkit-debug`) else `next:*` (locked). Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
 - **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
@@ -93,7 +93,7 @@ description: "Build Feature — Autonomous implementation"
 
 
 - **Limits:** `bkit loops next` reads `build.verify`, `build.holistic` and `build.tests` allowances. `bkit counters max` reads the challenge allowance. Verify counts rounds per group, holistic counts fix rounds over the run, and tests counts test rounds. Exhausted fix-loop allowances enter **Decision Pause**. With `ask` = false or headless, `bkit decisions apply --by=worker` takes recommendations there. `bkit decisions route` grants each extra allowance.
-  Hard blockers go to **Failure Path** headless. An owner answer grants only its loop another allowance without resetting counts.
+  Hard blockers are asked in a session and hand over at step 7 headless. An owner answer grants only its loop another allowance without resetting counts.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
@@ -249,7 +249,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    "{BKIT}" runtime assert --file="{STATUS}" --workflow=build
    ```
    Hold `ask` as `PAUSE_ASK` (false when headless), `runtimeHeadless` as `RUNTIME_HEADLESS`, `runtime` as `RUNTIME`. **If** `PAUSE_ASK` = true → step 4, asking every item.
-   - **If** `PAUSE_ASK` = false **and** a resume into a live session finds an automatic `Stop` for Q1 → step 4 asks the stopped question; a headless resume stops again → step 7.
+   - **If** `PAUSE_ASK` = false **and** a live session resumes at Q1's automatic `Stop` → step 4 asks it again; a headless resume stops again → step 7 (skip `@bkit-debug-abort-handover`, add `--no-comment`).
    - **Else** → take each recommendation:
    ```bash
    "{BKIT}" decisions apply --by=worker --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md" --point={PAUSE_POINT}
@@ -257,7 +257,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    Route:
    - **If** exit 0 **and** `loop` = `Stop` (`TESTS_LOOP` included) → step 7.
    - **If** exit 0 → narrate `Decision pause {DECISION}: recommendations taken without asking ({RUNTIME})` → step 5.
-   - **If** exit 4 **and** `RUNTIME_HEADLESS` = true → **Failure Path** naming each printed `hardBlockers` question.
+   - **If** exit 4 **and** `RUNTIME_HEADLESS` = true → step 7 naming each printed `hardBlockers` question (on headless resume at the same question, skip `@bkit-debug-abort-handover`, add `--no-comment`).
    - **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
    - **Else** → **Failure Path**.
 4. Ask the owner in this session; NEVER hand questions or acceptances to subagents:
@@ -361,7 +361,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    - **If** `gateRerun` = true **and** `rerunFrom` = `holistic` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then Step 10 sub-step 4.
    - **Else** → the printed step and sub-step; a printed Step 7 runs a takeover group's code first.
 
-7. **If** `PAUSE_ASK` = true → record the wait (step 4 `owner-pause` block). **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
+7. Record the wait (step 4 `owner-pause` block). On a headless resume stopping again at the same open question, skip the diff and `@bkit-debug-abort-handover` and run the `--no-comment` handover below. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover >/dev/null
    ```
@@ -373,13 +373,17 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    Then keep the record:
    - **If** `PUBLISH` = false → keep the record in the kept worktree, linked by branch, and NEVER pass `--push`:
      ```bash
-     "{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --ref="{BRANCH}" --worktree="{WORKTREE_PATH}"
+     "{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --ref="{BRANCH}" --worktree="{WORKTREE_PATH}" --question
      ```
    - **Else** → push the record, but NEVER onto a branch with an open PR:
      ```bash
-     "{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
+     "{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question
      ```
-   Route as **Failure Path** step 5 does, but go on to step 8 where it goes to its step 6.
+   - On headless re-stop, restore `bkit:question` without a second comment (use `--ref="{BRANCH}"` when `PUBLISH` = false):
+     ```bash
+     "{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question --no-comment
+     ```
+   Route as **Failure Path** step 5 does (**If** `labelsWrite.done` = false → apply printed `labels` / `trackerState` via the tracker MCP (**Labels** fallback)), going to step 8 where it goes to step 6.
 8. Release the lock. NEVER run `workflows fail`:
    ```bash
    "{BKIT}" locks release --kind=workflow --workflow=build --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
@@ -390,7 +394,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
 
 - [ ] Red gate checked against the base commit (`tests base`); counts written (`decisions counts`); decision file checked (`decisions check`)
 - [ ] Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=worker --point`)
-- [ ] Hard blockers asked in a session, or sent to the Failure Path when headless
+- [ ] Hard blockers asked in a session, or handed over at step 7 when headless
 - [ ] Acceptances written only on the owner's approval; assumed ones left without a ledger row or `TEST EXCEPTION`
 - [ ] Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
 - [ ] Answers routed by the engine once (`decisions route`): accepted tasks checked off and a used-up verify, holistic or tests loop given its allowance by that call alone, and a missing verification commit sent to full verification at sub-step 1

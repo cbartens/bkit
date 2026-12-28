@@ -1189,7 +1189,9 @@ describe("Failure Path", () => {
   it("bkit-build.md: a held run's Failure Path and Decision Pause never push the feature branch", () => {
     const build = workflow("build");
     for (const part of [section(build, /Failure Path/), section(build, /Decision Pause/)]) {
-      const calls = commandLines(part, "workflows handover").map((l) => l.trim());
+      const calls = commandLines(part, "workflows handover")
+        .map((l) => l.trim())
+        .filter((l) => !l.includes("--no-comment"));
       const pushing = calls.filter((l) => l.includes("--push"));
       const local = calls.filter((l) => !l.includes("--push"));
       expect(pushing).toHaveLength(1);
@@ -1955,9 +1957,9 @@ describe("build", () => {
 
   it("Decision Pause step 7 quotes the handover show, never PAUSE_SHOW", () => {
     const pause = section(build, /Decision Pause/);
-    const at = pause.indexOf("7. **If** `PAUSE_ASK`");
+    const at = pause.indexOf("\n7. ");
     expect(at).toBeGreaterThanOrEqual(0);
-    const step7 = String(pause.slice(at).split(/\n\d+\. /)[0]);
+    const step7 = String(pause.slice(at + 1).split(/\n\d+\. /)[0]);
     const context = String(step7.split("\n").find((l) => l.includes("Owner Stop:")));
     expect(context).toContain("Owner Stop:");
     expect(context).toContain("PAUSE_HANDOVER_SHOW");
@@ -4667,6 +4669,12 @@ describe("verify and challenge Fixable rules", () => {
 describe("owner Stop writes full handover", () => {
   const bashBlocks = (text: string): string[] =>
     [...text.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]!);
+  const hasQuestionNoComment = (line: string): boolean =>
+    line.includes("--question") && line.includes("--no-comment");
+  const sliceUntil = (text: string, start: number, marker: string): string => {
+    const end = text.indexOf(marker, start);
+    return end > -1 ? text.slice(start, end) : text.slice(start);
+  };
 
   it("bkit-debug.md: Loop Question Stop invokes bkit-debug-abort-handover before workflows handover", () => {
     const loop = section(workflow("debug"), /Loop Question/);
@@ -4702,6 +4710,25 @@ describe("owner Stop writes full handover", () => {
     expect(lockBlock).toBeDefined();
     expect(handoverBlock).not.toContain("locks release");
     expect(loop).toContain("NEVER run `workflows fail`");
+
+    const handoverLines = loop
+      .split("\n")
+      .filter((l) => l.includes('"{BKIT}" workflows handover --post --workflow=debug'));
+    expect(handoverLines.length).toBeGreaterThan(0);
+    for (const line of handoverLines) {
+      expect(line).toContain("--question");
+    }
+    expect(loop).toContain("labelsWrite");
+    expect(loop).toContain("--no-comment");
+    expect(handoverLines.some(hasQuestionNoComment)).toBe(true);
+
+    const step2 = stepBody(workflow("debug"), /Step 2 — Worktree Setup/);
+    const exit8Start = step2.indexOf("exit 8 or 82");
+    expect(exit8Start).toBeGreaterThan(-1);
+    const locateAsk = sliceUntil(step2, exit8Start, "\n   - **Else**");
+    expect(locateAsk).toMatch(/`RUNTIME_HEADLESS`\s*=\s*true[^\n]*\*\*Loop Question\*\* steps 5-6/);
+    expect(locateAsk).toMatch(/`Stop`[^\n]*\*\*Loop Question\*\* steps 5-6/);
+    expect(locateAsk).toContain("resumes at Step 2.");
   });
 
   it("bkit-build.md: Decision Pause Stop invokes bkit-debug-abort-handover before workflows handover", () => {
@@ -4747,6 +4774,17 @@ describe("owner Stop writes full handover", () => {
     }
     expect(blocks.some((b) => b.includes("locks release"))).toBe(true);
     expect(pause).toContain("NEVER run `workflows fail`");
+
+    const handoverLines = pause
+      .split("\n")
+      .filter((l) => l.includes('"{BKIT}" workflows handover --post --workflow=build'));
+    expect(handoverLines.length).toBeGreaterThanOrEqual(2);
+    for (const line of handoverLines) {
+      expect(line).toContain("--question");
+    }
+    expect(pause).toContain("labelsWrite");
+    expect(pause).toContain("--no-comment");
+    expect(handoverLines.some(hasQuestionNoComment)).toBe(true);
   });
 
   it("bkit-ship.md: Merge Question Stop invokes bkit-debug-abort-handover and separates handover from lock release", () => {
@@ -4797,6 +4835,17 @@ describe("owner Stop writes full handover", () => {
     );
     expect(afterHandover).not.toContain("**Failure Path**");
     expect(merge).toContain("NEVER run `workflows fail`");
+
+    const handoverLines = merge
+      .split("\n")
+      .filter((l) => l.includes('"{BKIT}" workflows handover --post --workflow=ship'));
+    expect(handoverLines.length).toBeGreaterThan(0);
+    for (const line of handoverLines) {
+      expect(line).toContain("--question");
+    }
+    expect(merge).toContain("labelsWrite");
+    expect(merge).toContain("--no-comment");
+    expect(handoverLines.some(hasQuestionNoComment)).toBe(true);
   });
 });
 

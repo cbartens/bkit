@@ -73,7 +73,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
 
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`, `mcp__github__projects_write` (method `add_project_item` / `update_project_item`); board status sync needs `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and `package.json` `bkit.tracker.github.project`, absent either → silently skipped. Assert `{ISSUE_ID}` / `{STATE}` / `{LABELS}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
-- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
+- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears `next:*`, `bkit:failed`, `bkit:question`. Close: `next:plan|next:build|next:ship`. Wait: `bkit:question`. Failure: `bkit:failed`, clears `bkit:question`, `next:debug` (`/bkit-debug`) else `next:*` (locked). Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
 - **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
@@ -147,7 +147,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
 
 2. Route — first match wins:
    - **If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
-   - **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A resume with nobody to ask (headless) stops again.
+   - **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A headless resume stops again at step 5's `--no-comment` handover block.
    - **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5, and record it → step 5:
    ```bash
    set -- --point=debug.soak --question="Q1 — Soak"
@@ -178,7 +178,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=loop >/dev/null || exit 1
      ```
-5. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
+5. Skip the diff and `@bkit-debug-abort-handover` on a repeated headless `Stop` (use the `--no-comment` call below). **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" {BASE_FLAG} --fid={FID} --step=abort-handover >/dev/null
    ```
@@ -189,9 +189,13 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
    **If** the agent fails or leaves no file → note the error, and still run handover and step 6.
    Push the record, never to a branch with an open PR:
    ```bash
-   "{BKIT}" workflows handover --post --workflow=debug --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
+   "{BKIT}" workflows handover --post --workflow=debug --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question
    ```
-   Route: as **Failure Path** step 5 routes it, with step 6 here in place of its step 6.
+   Repeat headless stop (keeps `bkit:question`, posts no second comment):
+   ```bash
+   "{BKIT}" workflows handover --post --workflow=debug --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question --no-comment
+   ```
+   Route: as **Failure Path** step 5 routes it, with step 6 here in place of its step 6. **If** `labelsWrite.done` = false → apply the printed `labels` / `trackerState` via the tracker MCP (**Labels** fallback).
 6. Release the lock. NEVER run `workflows fail`:
    ```bash
    "{BKIT}" locks release --kind=workflow --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
@@ -330,12 +334,17 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
      - **If** exit 0 → re-run this sub-step.
      - **Else** → **Failure Path**.
    - **Else** → **Failure Path**.
-2. Open the run inside the worktree:
+2. Open the run inside the worktree and record the runtime:
    ```bash
    cd "{WORKTREE_PATH}" && mkdir -p "{OUTBOX}" || exit 1
    "{BKIT}" workflows start --workflow=debug --fid={FID} --month={YYYYMM} --lock-held --token={LOCK_TOKEN} --session-dir="{SESSION_DIR}"
    ```
    Hold `file` as `STATUS`.
+   ```bash
+   "{BKIT}" runtime row --workflow=debug --file="{STATUS}" >/dev/null || exit 1
+   "{BKIT}" runtime assert --file="{STATUS}" --workflow=debug || exit 1
+   ```
+   Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 3. Write the input file — session prompt, issue text, plan (when present):
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
@@ -357,17 +366,19 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
    - **If** exit 0 → hold `runId` as `CI_RUN_ID`, `runUrl` as `CI_RUN_URL`, `runAttempt` as `CI_RUN_ATTEMPT`, `workflowId` as `CI_WORKFLOW_ID`, `workflowPath` as `CI_WORKFLOW_PATH`, `headSha` as `CI_HEAD_SHA`.
    - **If** exit 1 → local discovery is selected or no red run exists; clear the held CI identity.
    - **If** exit 80 → use the mapped metadata and jobs fallback, keeping the printed request identity, repository, attempt, workflow and commit. Write normalized `request`, `run`, complete `jobs` and `complete: true` to `{OUTBOX}/ci-evidence.json`, rerun `runs locate` with `--evidence-file="{OUTBOX}/ci-evidence.json"`, and record the transport with `prs transport-row`. Never substitute local discovery for unavailable reads.
-   - **If** exit 8 or 82 → ask the owner in this session with `**Q1 — CI run:**` and the engine's message word for word. Use the available host question tool when permitted, or ask intact in plain text. Show:
-     - One option line per printed candidate reference: `A) Use {reference} — debug reads that run's failures instead of running the tests itself`. Exit 82 with no candidate lists none.
-     - Then `Use local discovery — debug runs the tests itself instead of reading CI` and `Stop — the run ends here with a handover; the next run resumes here`, lettered after the candidates.
-     - `Recommended: none — only you know which run you meant`.
-     - `Default if unanswered: the run waits for you; the run stops when nobody can be asked`.
-     - `Reply with a letter per question. "stop" ends here with a handover; the next run resumes here.`
-     - Record the wait with `status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision` → end turn → wait for the answer. The workflow lock stays held while the owner answers.
-     - Record `status row --file="{STATUS}" --workflow=debug --type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
-     - **If** the answer is `Stop` → release the workflow lock (`locks release --kind=workflow --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN}`) → **STOP**, no further downstream steps.
-     - **If** the answer is `Use local discovery` → treat the run as exit 1: local discovery, no CI identity.
-     - **Else** the answer names a reference → write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `runs locate` with `--prompt-file="{SESSION_DIR}/owner-answer.md"`, the other flags as above → route the new exit code again.
+   - **If** exit 8 or 82:
+     - **If** `RUNTIME_HEADLESS` = true → **Loop Question** steps 5-6 (ending `resumes at Step 2.`).
+     - **Else** → ask the owner in this session with `**Q1 — CI run:**` and the engine's message word for word. Use the available host question tool when permitted, or ask intact in plain text. Show:
+       - One option line per printed candidate reference: `A) Use {reference} — debug reads that run's failures instead of running the tests itself`. Exit 82 with no candidate lists none.
+       - Then `Use local discovery — debug runs the tests itself instead of reading CI` and `Stop — the run ends here with a handover; the next run resumes here`, lettered after the candidates.
+       - `Recommended: none — only you know which run you meant`.
+       - `Default if unanswered: the run waits for you; the run stops when nobody can be asked`.
+       - `Reply with a letter per question. "stop" ends here with a handover; the next run resumes here.`
+       - Record the wait with `status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision` → end turn → wait for the answer. The workflow lock stays held while the owner answers.
+       - Record `status row --file="{STATUS}" --workflow=debug --type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
+       - **If** the answer is `Stop` → **Loop Question** steps 5-6 (ending `resumes at Step 2.`).
+       - **If** the answer is `Use local discovery` → treat the run as exit 1: local discovery, no CI identity.
+       - **Else** the answer names a reference → write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `runs locate` with `--prompt-file="{SESSION_DIR}/owner-answer.md"`, the other flags as above → route the new exit code again.
    - **Else**, or fallback still unavailable → **Failure Path** with the unresolved evidence reference.
      Persist only the validated file, then rederive gates and current-generation state:
    ```bash
@@ -375,15 +386,12 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
    "{BKIT}" status route --file="{STATUS}" --workflow=debug --prompt-file="{SESSION_DIR}/prompt.md"
    ```
    Hold `ciGeneration` as `CI_GENERATION`, `ciFixDone` as `CI_FIX_DONE`, `ciReproduced` as `CI_REPRODUCED`, `gates` as `GATES`, and the returned attempt/mode/repro.
-5. Record the runtime and the run's modes, then finish:
+5. Record the run's modes, then finish:
    ```bash
-   "{BKIT}" runtime row --workflow=debug --file="{STATUS}" >/dev/null || exit 1
-   "{BKIT}" runtime assert --file="{STATUS}" --workflow=debug || exit 1
    "{BKIT}" steps done --file="{STATUS}" --workflow=debug --step=debug-start-workflow --commit=none >/dev/null || exit 1
    "{BKIT}" status meta --file="{STATUS}" --workflow=debug --debug-attempt=run --debug-mode={DEBUG_MODE} --push-mode={PUSH_MODE} >/dev/null || exit 1
    "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-worktree-setup --required-derived-artifact=docs/plans/{YYYYMM}/logs/{FID}/debug-input-{DEBUG_ATTEMPT}.md --field=debugMode={DEBUG_MODE} --field=pushMode={PUSH_MODE} --message="chore({FID}): worktree-setup" --number=2 --post --title="Worktree Setup" --tree={BRANCH}
    ```
-   Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
 ### 🔒 Gate 2 — Worktree Setup
 

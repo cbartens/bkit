@@ -787,7 +787,10 @@ describe("question option format: the debug questions in the shared shape", () =
     const [beforeStop, afterStop] = route.split(/answer is `Stop`/);
     expect(afterStop, "the route has no Stop answer").toBeDefined();
     expect(beforeStop).not.toMatch(/release the workflow lock|locks release/);
-    expect(afterStop).toMatch(/locks release/);
+    expect(afterStop).toMatch(/\*\*Loop Question\*\* steps 5-6|locks release/);
+    expect(numberedStep(section(workflow("bkit-debug"), /Loop Question/), 6)).toMatch(
+      /locks release/,
+    );
   });
 
   it("bkit-debug: the foreign-path stop shows the Action needed line", () => {
