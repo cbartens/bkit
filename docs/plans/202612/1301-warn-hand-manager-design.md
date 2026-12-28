@@ -59,7 +59,9 @@ The owner leaves a managed run working for days. When the manager's chat has bee
 - **The owner says to carry on past the stop:** the manager continues in the same chat with a higher stop limit. A fresh chat goes back to the configured limit.
 - **A compaction or restart interrupts the stop:** the manager finishes the stop. It does not start work again or write a second handover.
 - **A part of the stop fails or hangs:** the owner gets an alert that names it.
-- **The restart line is pasted twice:** the second manager stops and asks before it touches anything.
+- **The handover cannot be posted on the parent:** the final message still gives a restart line. It names the handover file on this computer.
+- **The restart line is pasted on another computer:** the fresh manager starts from the posted handover. It names the work that was never pushed, and does not do it again.
+- **The restart line is pasted twice on one computer:** the second manager stops and asks before it touches anything.
 - **The helper's handover has a gap or a mistake:** it is corrected before anything is posted.
 - **The settings make no sense (stop at or below warn):** both defaults apply and the owner is told. There is never a silent "no limit".
 
@@ -68,7 +70,7 @@ The owner leaves a managed run working for days. When the manager's chat has bee
 - WHEN the manager recovers from a compaction, or is about to start a worker → THEN bkit tells it the count and `ok`, `warn` or `stop`.
 - WHEN the count reaches 10 → THEN the owner is warned once, and the run carries on.
 - WHEN the owner replies `hand over` or `stop`, or the count reaches 15 in warn-and-stop mode → THEN no new work starts, any landing or push already running finishes, and each worker is stopped at a safe point and closed.
-- WHEN the workers are closed → THEN a fresh helper writes the handover, the manager checks it, a short comment goes on the parent, and the manager ends its turn with the restart line.
+- WHEN the workers are closed → THEN a fresh helper writes the handover, the manager checks it and posts all of it on the parent, and the manager ends its turn with the restart line.
 - WHEN the owner opens a new chat on any host and pastes the line → THEN the fresh manager reads the handover, starts new workers from the branches and carries on.
 - WHEN the owner replies `carry on` instead → THEN the same chat continues, with the stop limit raised to 20.
 
@@ -94,13 +96,13 @@ The owner leaves a managed run working for days. When the manager's chat has bee
 | Read one chat's compaction count while the chat runs | The live readers `readAntigravityContextSize` and `readOpencodeContextSize` (`.bkit/core/engine/shared/chats.ts:1987`, `:2062`), and the per-host compaction markers in the same file (`:816`, `:998-1062`, `:1205`, `:1317-1364`) | `EXTEND` | A sibling live reader with the same `{ok, reason}` result. It shares each host's file lookup and marker test with the closing telemetry, so that one fix repairs both. |
 | Count Antigravity compactions | `agyTranscriptRecords` (`chats.ts:1613`), which ignores them today | `EXTEND` | The transcript holds a `CHECKPOINT` record after each compaction, proven on the CLI (`agy` 1.6.4, decision `1305-d11-antigravity-checkpoint-standin`) and in the App's saved chats (214 records in 161 chats, `design-spike.md` C1). |
 | Compare the count with the limits and word the message | `.bkit/core/engine/commands/workflow/compaction-advice.ts` (per-host policy, `formatCompactionSentence`) | `EXTEND` | This module already owns compaction policy and advice, and takes the chat as input, so it stays out of the import cycle. |
-| Command that returns the verdict | `bkit context` (`commands/workflow/context.ts`), `bkit counters max` | `EXTEND` | A new verb on an existing noun. `counters` reads only `status.jsonl`, which a manager does not have. Name: open question 2. |
+| Command that returns the verdict | `bkit context` (`commands/workflow/context.ts`), `bkit counters max` | `EXTEND` | A new verb on an existing noun. `counters` reads only `status.jsonl`, which a manager does not have. The owner chose the name (`Decisions`). |
 | Mode and limits in `package.json` | `SEEDED_BKIT_DEFAULTS` (`install/modules/core.ts:652`), `readBkitConfig` (`shared/settings.ts:484`), `invalidAskSettings` with `detectInvalidAskSettings` (`checks/before/repo.ts:246`) | `EXTEND` | One more block in the same shape. Missing keys are added on upgrade, so no migration is needed. |
 | Write the handover | `bkit-utility-manage-handover` (#1366, not built yet) | `EXTEND` | Q13. There is no second writer or section list. |
 | Stop the run | The stop steps #1366 adds to the manager workflow | `EXTEND` | One form for every stop (Q3, Q14). The compaction limit is one more reason to run them. |
-| Resume from a handover | § Set up the run step 4 ("The latest handover wins") and § Watch and recover context step 5 in the `manage` prompt, moved into `bkit-manage.md` by #1073, and the `Restart` section of #1366's handover | `EXTEND` | Three lines join the `Restart` section, which the fresh manager reads once. |
+| Resume from a handover | § Set up the run step 4 ("The latest handover wins") and § Watch and recover context step 5 in the `manage` prompt, moved into `bkit-manage.md` by #1073, and the `Restart` section of #1366's handover | `EXTEND` | Three lines join the `Restart` section, which the fresh manager reads once. The set-up sentence says what counts as a handover (§ 5). |
 | Notice a stop that hangs | The 25-minute watchdog in § Watch and recover context step 1, and #1366's 30-minute limit for a worker that does not report | `EXTEND` | Used as they are. #1366 stops the timers only in its last step. |
-| Notice a second manager | The run's `active` marker, which set-up creates and #1366's last stop step removes | `EXTEND` | Its presence already says that a manager has the run. |
+| Notice a second manager | The run's `active` marker, which set-up creates and #1366's last stop step removes | `EXTEND` | Its presence already says that a manager on this computer has the run. |
 | Alert the owner | § Reports and finish step 5 of the `manage` prompt | `EXTEND` | Used as it is (Q9). |
 
 No row is `NEW`.
@@ -122,7 +124,7 @@ manager notes: last `mark` ───┘                                         
                                                                        │
                                                bkit-utility-manage-handover (#1366)
                                                                        │
-                                          {RUN_DIR}/handover-{N}.md + short parent comment
+                                          {RUN_DIR}/handover.md, posted whole on the parent
                                                                        │
                                           fresh manager chat, any host, new workers
 ```
@@ -130,15 +132,16 @@ manager notes: last `mark` ───┘                                         
 **Boundaries:**
 
 - **Command:** read-only. It reads only the calling chat's saved files. It prints no chat text, chat id or path, only the chat's existing one-way fingerprint (`chatFingerprint`, `chats.ts:160`).
-- **Workflow:** `.bkit/core/workflows/bkit-manage.md` (created by #1073) holds the check points, the action for each verdict and the `carry on` rule. It already holds #1366's five short stop steps, because only the manager can message and close workers. This issue adds to them only the stop record and the failure alert (§ 4). The full stop procedure and the restart order stay out of it (the owner's decision in #1366).
+- **Workflow:** `.bkit/core/workflows/bkit-manage.md` (created by #1073) holds the check points, the action for each verdict and the `carry on` rule. It already holds #1366's five short stop steps, because only the manager can message and close workers. This issue adds to them only the stop record, the failure alert (§ 4) and the restart line (§ 5). The full stop procedure and the restart order stay out of it (the owner's decision in #1366).
 - **Handover prompt:** #1366 owns the section list and the checks against Git. The restart instructions go in the handover's `Restart` section, which is read once.
-- **`active` marker:** its meaning does not change. It exists while a manager has the run, and #1366's last stop step removes it.
+- **`active` marker:** its meaning does not change. It exists while a manager on this computer has the run, and #1366's last stop step removes it.
 
 **Security:**
 
 - The chat id comes from the environment, so it is checked against `SESSION_ID` before it is used in a path or query, as the existing live readers do.
-- The full handover stays in the private run folder. The parent comment is public, so it holds no chat ids, absolute paths, test evidence or internal workflow detail. A possible security weakness appears as `told privately` (`.agents/rules.md` § Manager Rules).
-- The restart line uses a path relative to the main checkout (`outboxRel`, `commands/lib.ts:1283`), so it does not show the owner's home folder name.
+- The whole handover is posted on the parent, which can be public. It therefore holds no secrets, chat ids, absolute paths or test evidence. Worktrees and the run folder are written as paths relative to the main checkout (`outboxRel`, `commands/lib.ts:1283`), so they do not show the owner's home folder name. The manager's check before posting covers this rule.
+- #1366 already says how the handover treats a possible security weakness (its edge case `told privately`), and nothing changes there.
+- A comment counts as a handover only when the account that the manager posts with wrote it (§ 5).
 
 **Build order:** #1366 and #1073, in either order, then this issue. The engine half (reader, verdict, settings, command) touches no file of theirs, but it ships in the same build, because nothing calls it before the workflow half exists.
 
@@ -208,8 +211,8 @@ Exit codes: 0 for `ok`, `warn` and `stop`. `unreadable` has its own code from th
 <!-- prettier-ignore -->
 | File | Change |
 | --- | --- |
-| `{RUN_DIR}/handover-{N}.md` | Replaces the single `handover.md` of #1366 (Q7, open question 1). `N` counts up, and the highest number is the current one. |
-| `{RUN_DIR}/notes.md` | Gains the `note` lines, and the lines `Stopping: {time} · {chat fingerprint} · {reason}`, `Stopped: {time} · {chat fingerprint} · handover-{N}.md` and `Managing: {time} · {chat fingerprint} · stop limit {n}`. |
+| `{RUN_DIR}/handover.md` | No change to #1366's file. Each stop overwrites it, and the posted comments keep the earlier handovers. |
+| `{RUN_DIR}/notes.md` | Gains the `note` lines, and the lines `Stopping: {time} · {chat fingerprint} · {reason}`, `Stopped: {time} · {chat fingerprint} · {comment link, or handover.md if it was not posted}` and `Managing: {time} · {chat fingerprint} · stop limit {n}`. `{time}` is in UTC, so that it compares with the time of a file or a comment. |
 | `{RUN_DIR}/active` | No change. |
 
 No database, ledger or `status.jsonl` change.
@@ -284,7 +287,10 @@ The compaction stop lets only the landing or push that is already running finish
 **An interrupted stop.** The manager writes a `Stopping:` line in its notes before the first stop step, and a `Stopped:` line after the final message. Each line names the chat by the fingerprint in its newest mark. Recovery already reads the tail of the notes. It looks at the newest of the `Stopping:`, `Stopped:` and `Managing:` lines:
 
 - **`Managing:` by this chat** → work normally.
-- **`Stopping:` by this chat** → start nothing new, and continue at the first stop step whose result is missing. Workers that are closed, a handover file written since that line and its comment on the parent all count as done.
+- **`Stopping:` by this chat** → start nothing new, and continue at the first stop step whose result is missing. The time in that line separates this stop from an earlier one:
+  - **Workers:** done when they are closed.
+  - **Handover file:** done when `handover.md` is newer than the line and complete, which means that its last section, `Restart`, is there. An older or incomplete file is written again.
+  - **Post:** done when the parent has a handover comment newer than the line, or the notes record that the post was refused or failed.
 - **`Stopped:` by this chat** → do nothing except record an answer the owner gives where its question lives, or carry on (below).
 - **A line by another chat** → another manager has the run. Do nothing, and tell the owner.
 
@@ -292,7 +298,9 @@ The compaction stop lets only the landing or push that is already running finish
 
 - The `stop` message goes to the owner's chat before the first stop step.
 - The 25-minute watchdog keeps running until #1366's last stop step.
-- **If** a stop step fails, or is still open when the watchdog fires (for a worker: after its 30 minutes, when it still cannot be closed) → send one alert that names the step and the handover's path, then go on with the next step that can run. A refused parent comment therefore does not hold back the final message, which carries the restart line itself.
+- **If** a stop step fails, or is still open when the watchdog fires (for a worker: after its 30 minutes, when it still cannot be closed) → send one alert that names the step, then go on with the next step that can run.
+
+**A post that is refused or fails.** A host has refused to post a full handover before (`design-input-1.md:197`). The manager records the refusal or failure in its notes and does not get around a refusal another way. The final message then says that the handover is not on the parent, and gives the restart line that names the file (§ 5). That line works only on this computer.
 
 **Carry on (Q10).** When the owner says `carry on` during or after the stop:
 
@@ -303,40 +311,50 @@ The compaction stop lets only the landing or push that is already running finish
 
 ### 5. Restarting with a fresh manager
 
-The restart line works on every host, because it only names a file:
+The final message gives the restart line. It names the posted comment, so it works on every host:
 
-> `/bkit-manage 1094 Resume from .git/bkit-outbox/manage/1094/handover-3.md`
+> `/bkit-manage 1094 Resume from https://github.com/cbartens/bkit/issues/1094#issuecomment-{id}`
 
-On Codex the command is `$bkit-manage`. The comment and the final message give both forms, because the owner may pick another host.
+- **If** the handover could not be posted → the line names the file instead: `/bkit-manage 1094 Resume from .git/bkit-outbox/manage/1094/handover.md`.
+- On Codex the command is `$bkit-manage`. The final message gives both forms, because the owner may pick another host.
+- The command in the handover's own `Restart` section is `/bkit-manage 1094` alone, in both forms, because the file is written before its comment has a link. Set-up then finds the handover.
 
-The fresh manager follows the workflow's normal set-up, where the latest handover wins. The handover's `Restart` section opens with three lines for it. They sit there because they are read once, not on every turn:
+**Which handover counts.** The set-up sentence "The latest handover wins" becomes: the latest complete handover wins, even over the one that the owner names. It is a comment on the parent, written by the account that the manager posts with, or `{RUN_DIR}/handover.md`. This one rule covers an old link, a command without a link and a handover that could not be posted.
 
-1. **If** the run folder holds a handover with a higher number → use that one.
-2. **If** `active` exists → another manager may have this run. Ask the owner, and change nothing until they answer. **Else** → create `active` before anything else, then follow set-up.
-3. Keep `notes.md` and append to it. Take the run settings from `Run`, not from the defaults. A compaction `note` or alert recorded before this handover belongs to the old chat, so do not pass its mark.
+The handover's `Restart` section opens with three lines for the fresh manager. They sit there because they are read once, not on every turn:
 
-**If** the named file is missing or cut short → the fresh manager tells the owner, and works from the newest complete handover, else from `notes.md`, the tracker and the branches, as the existing recovery step does.
+1. **If** `active` exists → another manager may have this run. Ask the owner, and change nothing until they answer. **Else** → create `active` before anything else, then follow set-up.
+2. **If** `notes.md` exists → keep it and append to it. Take the run settings from `Run`, not from the defaults. A compaction `note` or alert recorded before this handover belongs to the old chat, so do not pass its mark.
+3. **If** a commit under `Unpushed` is missing from this checkout → ask the owner to push it from the first computer, and start no work until it is there. **If** only a worker's branch, its SHA or its listed uncommitted files are missing → name them to the owner, leave that issue alone and carry on with the rest.
 
-The second line is what stops two managers: the first fresh manager creates `active`, so a second paste finds it. A paste after `carry on` finds it too.
+**If** the named comment or file is missing or cut short → the fresh manager tells the owner, and works from the latest complete handover, else from `notes.md`, the tracker and the branches, as the existing recovery step does.
+
+The first line is what stops two managers on one computer: the first fresh manager creates `active`, so a second paste finds it. A paste after `carry on` finds it too.
+
+**On another computer.** The comment carries the handover there, but not these:
+
+- branches and `dev` commits that were never pushed, and uncommitted files
+- the run folder: `notes.md`, the alert history and the full text of a question that the handover only lists
+- `active`, so a manager that still runs on the first computer is not noticed
+
+The third line above covers the first item. To move a whole run, the owner has the branches pushed before the restart. The stop steps push nothing, as #1366 says.
 
 ### 6. What this issue changes in the files #1366 built
 
-#1366 is built as its text says. This issue then makes these changes in `bkit-manage.md` and `bkit-utility-manage-handover`:
+#1366 is built as its text says. Its file name, `handover.md`, and its step that posts the whole file on the parent stay as they are. This issue then makes these changes in `bkit-manage.md` and `bkit-utility-manage-handover`:
 
 <!-- prettier-ignore -->
 | Change | Where | Why |
 | --- | --- | --- |
-| Write the handover to `handover-{N}.md` instead of `handover.md` | Prompt, and the stop step that calls it | Q7, open question 1 |
-| Post a short comment instead of the whole file: the reason, links to the open questions, the file name and the restart line | The stop step that posts | Q7, open question 1. The quota and 6-hour stops use the same step, so one edit covers them. |
-| Put the restart line in the final message | The last stop step | Success Criterion 2 |
+| Put the restart line in the final message, beside the comment link that #1366 already puts there | The last stop step | Success Criterion 2 |
 | Write `Stopping:` first and `Stopped:` last, and alert when a step fails or hangs | The stop steps | § 4 |
 | Open `Restart` with the three lines of § 5 | Prompt | § 5 |
-
-**If** the owner picks option B of open question 1 → the first two rows are dropped, and the restart line names the posted comment.
+| Keep secrets, chat ids, absolute paths and test evidence out of the handover | Prompt | `Architecture`, Security |
+| Say which handover counts | Set-up, "The latest handover wins" | § 5 |
 
 ### 7. Per host
 
-A handover works the same way on every host: close every worker, then paste the restart line into a new chat. No host needs its own handover method. The table goes in `.bkit/providers.md` § Context compaction.
+A handover works the same way on every host: close every worker, post the handover on the parent, then paste the restart line into a new chat. No host needs its own handover method. Another host on the same computer finds everything. Another computer finds only what was posted or pushed (§ 5). The table goes in `.bkit/providers.md` § Context compaction.
 
 <!-- prettier-ignore -->
 | Host | How it counts | Shown from inside a live chat | Not yet tested |
@@ -373,7 +391,8 @@ A handover works the same way on every host: close every worker, then paste the 
 | Every cell of the count table, a repeated recovery check, a restart with no compaction, a foreign mark and `nochat`. The `0 without the flag` cell was not part of the spike. | Unit |
 | Verdicts at 9, 10, 14, 15 and 21 in both modes, `carry on` at 15 and 21, invalid settings, and the alert's length | Unit |
 | The count from a live shell on Claude desktop, Codex desktop, the Antigravity App and the IDE, and the command running without a prompt on every host | By hand, in throwaway chats |
-| One full stop and restart on one host, with an interruption in the middle and a second paste of the restart line | By hand, on a throwaway run |
+| One full stop and restart from the posted comment on one host, with an older `handover.md` in the run folder, an interruption between writing and posting the handover, and a second paste of the restart line | By hand, on a throwaway run |
+| A stop whose post is refused, restarted from the file. A restart from the comment in a second clone, which stands for another computer, with one branch and one `dev` commit not pushed | By hand, on a throwaway run |
 
 ## Decisions
 
@@ -386,6 +405,11 @@ A handover works the same way on every host: close every worker, then paste the 
 | No stored state. One engine-written `note` line in the manager notes carries the last count and a raised limit | A state file in the run folder (brainstorms 1 C and 2 A); loose notes entries that the manager words itself (brainstorms 1 A and 3 A) | Step 5, fewest moving parts: no file to create, reset or clean up. The same line is the record of a failed count. The fingerprint in the mark keeps a raised limit out of the next chat. |
 | **A handover stops everything (Q14).** Every worker is closed, and a fresh manager on any host starts new ones from the branches | Keep the workers and replace only the manager's conversation, with `/clear` on Claude desktop | Step 2: the owner's newer answer. It replaces the owner's decisions of 21 December 2026 ([keep the worker chats](https://github.com/cbartens/bkit/issues/1301#issuecomment-7898005672), [`/clear` on Claude desktop](https://github.com/cbartens/bkit/issues/1301#issuecomment-7898351991), and one rule for every host in the comment after it). |
 | **#1366 stays a separate issue and is built first (Q13)** | Merge it into this issue | Step 2: the owner's answer. |
+| **The whole handover is posted on the parent, as #1366 says.** The file stays `handover.md`, and the restart line names the posted comment. Decision `1301-whole-handover-posted-on-parent-issue` | A private numbered file with a short comment, changed in this issue or built into #1366 from the start | Step 2: the owner's answer of 28 December 2026 (`design-answers-1.md`). It replaces the owner's Q7 answer. |
+| **The command is `bkit context compactions`.** Decision `1301-compaction-verdict-command-is-bkit-context-compactions` | `bkit manage compactions` | Step 2: the owner's answer of 28 December 2026 (`design-answers-1.md`). It leaves the question of a `bkit manage` family to #1352. |
+| An interrupted stop knows its own handover by the time in the `Stopping:` line and by the `Restart` section at its end | Numbered files; a marker inside the handover | Step 5, fewest moving parts: the line is needed anyway, #1366 already makes the file and the comment, and each has a time. |
+| The latest complete handover wins, and a comment counts only from the account that the manager posts with | Always the handover that the owner names; the newest comment by anyone | Step 1: a handover steers a whole run, so it has to come from the run itself. An old link must not bring back an old state. |
+| Work that is missing on another computer is named to the owner, and never done again there | Push every branch at each stop | Step 2: #1366 starts no push during a stop, and the owner's answer keeps #1366 as it is. |
 | A readable host count wins over the mark. The added 1 applies only where the host's count is unreadable, is 0 after a compaction, or belongs to Cursor | The mark as the lowest possible count | Step 3: the spike disproved the other rule (`design-spike.md` C3). It warned at 9 real compactions and stopped at 14. |
 | Codex files are found by `session_meta.id`, in the live reader and the closing telemetry | One file by its name; the biggest file | Step 3: the spike disproved both (C2). They read 10 and 6 for a chat with 18. |
 | A forked OpenCode chat counts the compactions it copied | Count only since the fork, as the telemetry does | Step 6, `Quality code out`: the model works from the copied summary, so its detail is already lost. This is a judgement, not a probe result. |
@@ -404,9 +428,9 @@ A handover works the same way on every host: close every worker, then paste the 
 | **Changed from the draft:** the warning tells the owner to reply `hand over` | Give a restart line at the warning, as the suggested wording of 21 December 2026 does | Step 1: no handover exists yet at the warning, so a restart line would point to nothing. |
 | **Changed from the draft:** the warn-only wording in Success Criterion 2 | "Repeats no stop and carries on" | Step 1: warn-only mode has no stop to repeat. |
 | **Changed from the draft:** Success Criterion 5 covers the count rule and drops the list of stops | Keep the list | Step 2: the other stops belong to #1366, and "never zero" is the promise that protects the owner. |
-| **Changed from the draft:** new edge cases (missed check, interrupted stop, stalled stop, two managers), and `carry on` in the process sketch | Leave them out | Step 1: each one breaks a success criterion if it is not handled. |
+| **Changed from the draft:** new edge cases (missed check, interrupted stop, stalled stop, handover not posted, another computer, two managers), and `carry on` in the process sketch | Leave them out | Step 1: each one breaks a success criterion if it is not handled. |
 | **Changed from the draft:** a worker "commits its work at a safe point" in Success Criterion 4 | "Finishes and commits its current step" | Step 2: #1366 lets the running command finish and closes a worker after 30 minutes without a report. A whole step can take hours. |
-| **Extends Q10:** a raised limit is at least 5 above the current count | Always the old limit plus 5 | Step 1: at a count of 21, "15 + 5 = 20" would stop again at once. At 15 the result is the owner's 20. Open question 3. |
+| **Extends Q10:** a raised limit is at least 5 above the current count | Always the old limit plus 5 | Step 2: the owner's answer of 28 December 2026 (`design-answers-1.md`, which gives no decision key). At a count of 21, "15 + 5 = 20" would stop again at once. At 15 the result is the owner's 20. |
 | Cursor stays on the notes count for now, and this build does not wait for a Cursor login | The owner logs in before the build, and two summaries in one chat are tested | Step 3: the spike found that Cursor has to use the notes count until its summary marker is proven (`design-spike.md:346`), so the design is the same with or without a login now. |
 
 ## Approaches Considered
@@ -444,6 +468,11 @@ A handover works the same way on every host: close every worker, then paste the 
 - **Gain:** one procedure on every host, no per-host trials, and the fresh manager can run on another host.
 - **Sacrifice:** each worker pays its set-up again, and repeats the part of a step that it had not committed.
 
+**The whole handover on the parent:**
+
+- **Gain:** #1366's file and posting step stay as they are, the owner can read the handover on a phone, and a fresh manager can start from it on another computer.
+- **Sacrifice:** internal details of the run, such as branch names, the queue and quota readings, become public where the parent is public. A host may also refuse the post.
+
 **A stop that waits for the owner (Q2):**
 
 - **Gain:** a chat that has lost a lot of detail makes no more decisions.
@@ -462,7 +491,9 @@ A handover works the same way on every host: close every worker, then paste the 
 - **The count is not proof:** 10 and 15 come from one run with slips, at a smaller window. The wave report collects the data to judge them again.
 - **An interrupted stop:** the `Stopping:` line lets the manager finish it. **If** the manager's chat dies for good in the middle → `active` stays, and a new chat asks the owner before it takes the run.
 - **A stalled stop:** the watchdog and the failure alert cover it while the manager's chat is alive. A host prompt that waits for the owner still holds the chat, as it does today.
-- **Two managers:** `active` stops the second one. Two pastes in the same minute could still both find it missing. This is accepted, because the owner pastes the line by hand.
+- **Two managers:** `active` stops the second one on the same computer. Two pastes in the same minute could still both find it missing, and a manager on another computer never sees it. The same holds for `carry on` in the old chat after a restart on another computer. This is accepted, because the owner pastes the line by hand.
+- **Another computer:** unpushed branches and commits, uncommitted files and the run folder do not travel with the comment (§ 5). The fresh manager names missing work and does not redo it, so that work waits for a push from the first computer.
+- **A refused post:** the host that refused a full handover did so because of internal workflow detail and test evidence (`design-input-1.md:197`). The handover holds no test evidence, but it still holds workflow detail, so a refusal can happen again. The restart line then names the file, and the run can only restart on this computer.
 - **A host that gives no chat id:** the count comes from the notes, and one chat cannot be told from another. The `Restart` section therefore tells the fresh manager not to pass an old mark.
 - **Slow checks:** a check took about 4 seconds on Codex and 7.65 seconds on OpenCode here, and grows with the number and size of saved chats. It runs only at set-up, after a compaction and before a worker starts, so this is accepted.
 - **Cursor:** will the owner log in to the Cursor command line so that its counter can be tested? Settled: Cursor stays on the notes count for now, and nothing waits for a login.
@@ -474,22 +505,7 @@ A handover works the same way on every host: close every worker, then paste the 
 
 **Open questions:**
 
-1. **How much of a handover should be published on the parent issue?** The parent issue is public. You chose a private file on this Mac plus a short comment (Q7). The issue that builds the handover (#1366) says to post the whole handover there. Your answer about closing the workers (Q14) did not mention this.
-   - A) Private file and short comment, changed in this issue — #1366 is built exactly as written, and this issue then changes the file name and the step that posts. Until this issue lands, whole handovers are posted publicly. The file can only be read on this Mac.
-   - B) Whole handover on the parent, as #1366 says — nothing to change, and you can read it on your phone or restart on another computer. Internal details of the run become public, and a host has already refused such a post once.
-   - C) Private file and short comment, built into #1366 from the start — no whole handover is ever posted, and the step is written once. It means changing the text of an issue that is already marked ready.
-   - **Recommended:** A — step 2: Q7 is your newest answer about posting, and #1366 stays as it is.
-   - **Default if unanswered:** A.
-2. **What should the new command be called?** It tells a chat how often it has been summarised, and whether that is too often. bkit has no `bkit manage` commands today. #1355 proposes the first one (`bkit manage watch`), is ready to build and is in the same release. #1352 is still deciding whether there should be a family. The name `bkit manage end` is already reserved, and every host's rules refuse it. Neither fact blocks option B.
-   - A) `bkit context compactions` — sits with an existing group, and decides nothing for #1352. The group is mostly about context files, so the fit is loose.
-   - B) `bkit manage compactions` — says who it is for, and fits if #1355 lands first. It starts or grows a family that is not yet decided.
-   - **Recommended:** A — step 2: #1352 has not decided on a family, and A leaves that open.
-   - **Default if unanswered:** A.
-3. **How far should "carry on" raise the stop limit if the chat is already well past it?** You chose to raise the limit by 5, from 15 to 20. If you reply when the count is already 21, a limit of 20 would stop the chat again at once.
-   - A) At least 5 more from where the chat is now — 15 becomes 20 as you chose, and a chat at 21 gets 26. A late reply allows a higher total.
-   - B) Always the old limit plus 5 — keeps the total lower. A late "carry on" may do nothing, and you would have to name a number.
-   - **Recommended:** A — step 1: under B, your instruction to carry on would not be carried out.
-   - **Default if unanswered:** A.
+None. `Decisions` records the owner's answers of 28 December 2026.
 
 ## Review Findings
 
@@ -503,12 +519,12 @@ Disposition of the 25 findings in `design-review-open.md`: 21 applied, 2 resolve
 | D1-3 | Applied | § 7 Per host, `Out of Scope`, `Reuse & Prior Art` |
 | D1-4 | Applied | `Boundaries`, § 4, § 5. The stop steps stay #1366's, and the restart lines go in the handover. |
 | D1-5 | Applied | § 8, Word limits |
-| D1-6 | Applied | § 5, line 3 of the `Restart` section |
+| D1-6 | Applied | § 5, line 2 of the `Restart` section |
 | D1-7 | Applied | `Settings`: the block's own comment states the difference |
 | D1-8 | Applied | § 1, and the risk "Slow checks" |
 | D1-9 | Applied | § 1, § 7, and the assumption "Cursor" in `Risks & Open Questions` |
 | D1-10 | Applied | § The mark: the separator is `/` |
-| D1-11 | Applied | Open question 2 |
+| D1-11 | Applied | `Decisions`: the command name |
 | D1-12 | Rejected | #1366 does not wait for #1073. The owner wants it built first, and its Task 2 covers both orders. |
 | D1-13 | Applied | `Out of Scope`: this build closes the row |
 | D1-14 | Applied | § 4, An interrupted stop |
@@ -520,7 +536,7 @@ Disposition of the 25 findings in `design-review-open.md`: 21 applied, 2 resolve
 | D1-20 | Resolved by removal (Q14) | Every worker is closed, so no late report arrives. The stopped chat still records an owner's answer (§ 4). |
 | D1-21 | Resolved by removal (Q14) | No worker is kept between the stop and the restart |
 | D1-22 | Applied | § 2, `alert`. The opening round already says when no alert can reach the owner. |
-| D1-23 | Applied | § 5: a missing or cut-short file, and the notes that keep the alert history |
+| D1-23 | Applied | § 5: a missing or cut-short comment or file, and the notes that keep the alert history |
 | D1-24 | Applied | § 1 for Codex chats in several files. An ignored mark is named in `reason`. |
 | D1-25 | Applied | `Risks & Open Questions` |
 
@@ -572,10 +588,10 @@ Settings, install defaults and preflight advisories are one domain with an exist
 
 - In `commands/workflow/compaction-advice.ts`: the verdict, `carryOnAt`, `message` with the window note, and `alert` under 200 characters (§ 2), including the warn-only wording and the wording for a host that compacts at its own size.
 - The mark and the count table: the `/` format, a foreign mark, `nochat`, and Cursor on the notes count (`Data Model` § The mark).
-- The verb `bkit context compactions [--mark] [--after-compaction] [--stop-at]` in `commands/workflow/context.ts`, or the name the owner picks in open question 2. It finds the chat through `hostChat`, prints the result fields and stores nothing.
+- The verb `bkit context compactions [--mark] [--after-compaction] [--stop-at]` in `commands/workflow/context.ts`. It finds the chat through `hostChat`, prints the result fields and stores nothing.
 - Exit codes: 0 for `ok`, `warn` and `stop`, an own code for `unreadable`, and a usage error for a `--stop-at` at or below the count.
 - The failure record on stderr with the `[bkit-context]` prefix. No chat text, chat id or path in any output, only `chatFingerprint`.
-- The rule for a raised limit follows open question 3 (default A).
+- `carry on` raises the stop limit to at least 5 above the current count (§ 2, `carryOnAt`).
 - Unit tests: rows 4 and 5 of § 9.
 
 #### Requires
@@ -595,10 +611,10 @@ This is the whole contract between the engine and the manager: one verdict, one 
 - **Reaction (§ 3):** each verdict, any other exit, one message per verdict, and `alert` through the existing alert route. The "One manager" line gets its new wording.
 - **Stop (§ 4):** a `stop` verdict and the owner's `hand over` run #1366's stop steps. Only a landing or push already running finishes. Add the `Stopping:` and `Stopped:` lines, the recovery rule for an interrupted stop and the alert for a stalled one.
 - **Carry on (§ 4):** the four steps, including the check for a second manager.
-- **Handover output (§ 6):** the `handover-{N}.md` name in the prompt and the calling step, the short parent comment, and the restart line in both command forms in the comment and the final message. Open question 1 decides the first two (default A). Option B drops them.
-- **Public comment (`Architecture` § Security):** no chat ids, absolute paths, test evidence or internal workflow detail, and `told privately` for a possible security weakness. The restart line uses the path relative to the main checkout.
+- **Handover output (§§ 4 to 6):** the final message carries the restart line in both command forms. It names the posted comment, or the file when the post was refused or failed. #1366's `handover.md` and its posting step do not change.
+- **Public text (`Architecture`, Security):** the prompt keeps secrets, chat ids, absolute paths and test evidence out of the handover, and writes paths relative to the main checkout. #1366 already covers a possible security weakness.
 - **Per host (§ 7):** on Antigravity the manager calls the main checkout's own `node_modules/.bin/bkit`. On Cursor the final message names the workers that the owner has to close.
-- **Restart (§ 5):** the three lines that open the handover's `Restart` section, and the rule for a missing or cut-short file.
+- **Restart (§ 5):** the three lines that open the handover's `Restart` section, the set-up rule for which handover counts, and the rule for a missing or cut-short comment or file.
 - **Wave report:** the count at each warning, stop and `carry on`, and the number of checks that did not use the host's count.
 - Keep the workflow's header under 20,000 characters, and the text the same on all hosts.
 - Register changed shared wording in `.bkit/instructions.md` where the authoring rules ask for it.
@@ -617,7 +633,7 @@ The check points, the stop, `carry on` and the restart write and read the same t
 
 - **Docs (§ 8):** `.bkit/core/.bkit/cli.md`, `providers.md` § Context compaction with the per-host table of § 7, `workflows.md`, `prompts.md` and `docs/observability.md`.
 - **Host checks by hand (§ 7, row 6 of § 9):** the count from a live shell on Claude desktop, Codex desktop, the Antigravity App and the IDE, `hostChat` on the Antigravity CLI, and the command running without a prompt on every host. **If** a host fails → it counts from the notes, and its table row says so.
-- **Full trial by hand (row 7 of § 9):** one stop and restart on a throwaway run, with an interruption and a second paste of the restart line.
+- **Full trial by hand (rows 7 and 8 of § 9):** on a throwaway run, one stop and restart from the posted comment with an interruption and a second paste of the restart line, one refused post restarted from the file, and one restart in a second clone.
 - **Cursor trial:** not part of this build, and nothing waits for it. The per-host table says that Cursor counts from the notes. A trial can follow at any time, with the real Cursor CLI called by its full path, and a pass only removes Cursor's name from WS-1's list.
 - **Word limits:** one step in which the owner approves the raised counts in chat, after the text of WS-4 and the docs is final.
 - **Records:** close deferral `1305-compaction-count-warning`, record the decisions of this design, including the one that replaces part of `1073-bkit-manage-non-step-workflow-on-existing-commands`, and add the `CHANGELOG.md` line.
@@ -639,7 +655,7 @@ These steps need the finished command and the finished text. The per-host table 
 
 A managed run on any of the five hosts warns the owner when the manager's chat reaches the warning limit, and at the stop limit stops itself with a checked handover and a restart line that works in a new chat on any host. It ships the live count reader with the repaired Codex telemetry, the settings in `package.json`, the verdict command, the manager and handover text, the docs and the host checks. The engine half and the workflow half ship in the same build, because nothing calls the command before the workflow text exists.
 
-The plan starts after two external issues have landed: #1366 and #1073. They are separate issues, not plans of this design, so they are not in `Requires`. The plan's confirmation step covers the acceptance scenario, which the owner has not confirmed (Q11), and the open questions with their defaults.
+The plan starts after two external issues have landed: #1366 and #1073. They are separate issues, not plans of this design, so they are not in `Requires`. The plan's confirmation step covers the acceptance scenario, which the owner has not confirmed (Q11).
 
 #### Covers
 
