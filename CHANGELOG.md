@@ -19,6 +19,10 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 - **bkit's Claude agents run on Opus 5.6 and Sonnet 5.6.** The 27 Opus agents move to `claude-opus-5-6` and the 13 Sonnet agents to `claude-sonnet-5-6`, each at the effort it already had, and the session setup in `.bkit/prompts.md` launches workflows and the manager on `claude-opus-5-6`. Token prices are the same as on 5.5. Models on the other hosts do not change. LiveBench has not scored 5.6, so the bars OpenCode picks are measured against stay on the 5.5 scores.
 - **Claude models you choose yourself on OpenCode keep the agent's own effort.** Opus 5.6 and Sonnet 5.6 join the models that are not raised to maximum effort, and a Claude model on OpenCode Zen, which spells the version with a hyphen (`claude-opus-5-6`), is now recognised too.
 
+### Fixed
+
+- **`pnpm bkit:graph:refresh` now also repairs the saved graph that `pnpm bkit:graph:check` starts from.** `check` updates `docs/graphify-out/graph.json` and skips unchanged files, so a saved graph with a gap reported drift on a correct `docs/capabilities.md`, and the `refresh` it recommends left that graph alone. `refresh` now replaces `graph.json` and `manifest.json` with the ones it built. If you adopted `scripts/graphify/bkit-graphify.sh`, merge the change into your copy.
+
 ### Upgrade Notes
 
 - **Claude agents need Claude Code 2.1.354 or later.** Run `claude update` before `bkit upgrade`. On an Enterprise plan, your organization must allow Opus 5.6. An organization with zero data retention must be eligible for it, because Opus 5.6 otherwise needs 30-day retention.

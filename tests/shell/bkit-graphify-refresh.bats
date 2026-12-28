@@ -2,10 +2,10 @@
 # tests/shell/bkit-graphify-refresh.bats — scripts/graphify/bkit-graphify.sh refresh against a stub `graphify`.
 #
 # refresh runs the build in a throwaway checkout. The scratch repo stages its own stand-in
-# scripts/graphify/bkit-graphify.sh, which that checkout runs: `build` does nothing, and
-# `register` writes src.txt into docs/capabilities.md as its packages diagram, so the register
-# shows which tree was built. The real bkit-graph-embed.py then copies that diagram into the
-# DETAILS, the one doc bkit's GRAPH_EMBED_DOCS lists.
+# scripts/graphify/bkit-graphify.sh, which that checkout runs: `build` writes a graph.json and a
+# manifest.json that name src.txt's text, and `register` writes src.txt into docs/capabilities.md
+# as its packages diagram, so each output shows which tree was built. The real bkit-graph-embed.py
+# then copies that diagram into the DETAILS, the one doc bkit's GRAPH_EMBED_DOCS lists.
 # Run: bats tests/shell/bkit-graphify-refresh.bats
 
 GRAPHIFY="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)/scripts/graphify/bkit-graphify.sh"
@@ -28,7 +28,11 @@ setup() {
   cat > scripts/graphify/bkit-graphify.sh <<'STANDIN'
 #!/usr/bin/env bash
 case "$1" in
-  build) ;;
+  build)
+    mkdir -p docs/graphify-out
+    echo "graph from $(cat src.txt)" > docs/graphify-out/graph.json
+    echo "manifest from $(cat src.txt)" > docs/graphify-out/manifest.json
+    ;;
   register)
     body=$(cat src.txt) || exit 1
     printf '## Architecture — packages\n\n```mermaid\n%s\n```\n' "$body" > docs/capabilities.md
@@ -39,6 +43,7 @@ STANDIN
   printf '# Details\n\n<!-- graph:packages:start -->\n<!-- graph:packages:end -->\n\nTail\n' > DETAILS.md
   echo committed > src.txt
   echo stale > docs/capabilities.md
+  echo graphify-out/ > .gitignore
   git add -A
   git commit --quiet -m init
 }
@@ -108,6 +113,18 @@ teardown() {
   [ "$(tail -1 DETAILS.md)" = "Tail" ]
 }
 
+@test "refresh replaces a damaged saved graph with the one it built, so the next check starts from it" {
+  mkdir -p docs/graphify-out
+  echo damaged > docs/graphify-out/graph.json
+  echo damaged > docs/graphify-out/manifest.json
+  echo staged > src.txt
+  git add src.txt
+  run bash "$GRAPHIFY" refresh
+  [ "$status" -eq 0 ]
+  [ "$(cat docs/graphify-out/graph.json)" = "graph from staged" ]
+  [ "$(cat docs/graphify-out/manifest.json)" = "manifest from staged" ]
+}
+
 @test "refresh drops a file deleted in the index from the build" {
   git rm --quiet src.txt
   run bash "$GRAPHIFY" refresh
@@ -120,7 +137,11 @@ teardown() {
   cat > scripts/graphify/bkit-graphify.sh <<'STANDIN'
 #!/usr/bin/env bash
 case "$1" in
-  build) ;;
+  build)
+    mkdir -p docs/graphify-out
+    echo "graph from $(cat src.txt)" > docs/graphify-out/graph.json
+    echo "manifest from $(cat src.txt)" > docs/graphify-out/manifest.json
+    ;;
   register)
     body=$(cat src.txt) || exit 1
     printf '# Capabilities\n\n<!-- graphify:start -->\n\n## Architecture — packages\n\n```mermaid\n%s\n```\n\n<!-- graphify:end -->\n\nStaged tail\n' "$body" > docs/capabilities.md

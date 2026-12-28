@@ -106,8 +106,9 @@ Usage: pnpm bkit:graph[:clean|:update|:rollup|:refresh|:check|:graphml|:tree|:sc
   bkit:graph:refresh Rebuild the register in a clean checkout of the STAGED
                   files (the index), take its generated region (between
                   the graphify marker lines) into docs/capabilities.md, and
-                  rewrite the GRAPH_EMBED_DOCS copies. Stage your change
-                  first. Fixes a red gate; commit it.
+                  rewrite the GRAPH_EMBED_DOCS copies. Also replaces the
+                  saved graph.json and manifest.json that `check` starts
+                  from. Stage your change first. Fixes a red gate; commit it.
                   `refresh --worktree` builds from the files on disk instead,
                   so unstaged edits need no `git add`.
   check-at <rev>  `check` in a throwaway checkout of <rev>. Pre-push runs it
@@ -479,6 +480,11 @@ case "${1:-build}" in
     fi
     at_commit HEAD --tree="$staged" build register
     adopt_region "$AT_DIR/$CAPABILITIES_DOC" "$CAPABILITIES_DOC"
+    # `check` updates the saved graph in $OUT and skips unchanged files, so it keeps any gap
+    # in that graph. Replace it with the one just built, plus the manifest that says which
+    # file contents it was built from.
+    mkdir -p "$OUT"
+    cp "$AT_DIR/docs/graphify-out/graph.json" "$AT_DIR/docs/graphify-out/manifest.json" "$OUT/"
     embed
     echo "[graph] $CAPABILITIES_DOC rebuilt from the $mode files on $(git rev-parse --short HEAD) — commit it"
     ;;
