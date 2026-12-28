@@ -148,7 +148,7 @@ After this change the owner sees no difference in a run that starts cleanly. The
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-28)_
 
 ---
 
@@ -200,7 +200,7 @@ The verb's flags, output schema and held-values contract (which `#910` builds on
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above. _(Confirmed by owner on 2026-12-28)_
 
 ---
 
@@ -222,7 +222,7 @@ The verb's flags, output schema and held-values contract (which `#910` builds on
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-28)_
 
 ---
 
@@ -250,7 +250,7 @@ The verb's flags, output schema and held-values contract (which `#910` builds on
 <!-- prettier-ignore -->
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
-| Bookkeeping: the engine keeps what the orchestrator remembers | `#910` — https://github.com/cbartens/bkit/issues/910 | Held values printed by `bkit workflows start`, `{SESSION_DIR}/start-state.json`, and the resume point | Keep separate (`#910` is blocked by `#1004`); its plan names `status resume` in Step 1 and `workflows begin`, which its own revision replaces with `workflows start`. |
+| Bookkeeping: the engine keeps what the orchestrator remembers | `#910` — https://github.com/cbartens/bkit/issues/910 | Held values printed by `bkit workflows start`, `{SESSION_DIR}/start-state.json`, and the resume point | Keep separate (`#910` is blocked by `#1004`); its plan extends what `workflows start` prints in `resume` with `state` and `pause`. |
 | Engine fills in what agents copy, count, hand-write or tick | `#1014` — https://github.com/cbartens/bkit/issues/1014 | `bkit-debug.md` Step 2 (`issue-text.md`) | Keep separate; it changes one debug Step 2 command that this plan leaves in place. |
 | Design: a stop between close and land loses the finished run | `#981` — https://github.com/cbartens/bkit/issues/981 | `fids.ts` (`freeFid`), `workflows.ts` (`workflows start`), `bkit-design.md`, `bkit-plan.md` | Keep separate (parallel cycle). `#981` adds `pendingLand` and `finalReturn` to what `workflows start` prints: whichever lands second carries them into the one `start`, and `start` keeps delegating to `freeFid` and emits `noIssueWarning` verbatim. |
 | End every workflow run through bkit workflows fail or pause | `#1375` — https://github.com/cbartens/bkit/issues/1375 | `workflows.ts` and the Failure Path of the five workflow files | Keep separate; it changes how a run ends. `start` prints the `lockToken` and `file` that `fail` and `pause` need. |
