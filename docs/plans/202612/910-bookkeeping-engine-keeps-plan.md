@@ -27,7 +27,7 @@ The orchestrator (the session that follows a workflow file) still routes on valu
 <!-- prettier-ignore -->
 | Issue group | Already engine-backed | Still held in memory (this plan) |
 | --- | --- | --- |
-| 1. Values | `DEBUG_MODE`, `CI_REPRODUCED`, `CI_FIX_DONE` (`status route --prompt-file`); `RUNTIME_HEADLESS` printed at debug Step 2 and design Step 3; ship records `--opened-pr` via `status meta` | ship `SHIP_OPENED_PR` (read back from memory at Step 2 sub-step 5), `RECONCILE_NEXT`, `RECONCILE_REQUIRED`, `REVALIDATE_REASON`, `LIMIT_NEXT`, Merge Question source, `RUNTIME_HEADLESS` at the Merge Question; debug `LOOP_POINT`, `LOOP_LIMIT`, `LOOP_ATTEMPT`, `LOOP_MAX`, `LOOP_ASK`, `LOOP_ARTIFACT` across the Loop Question's owner turn, `DIAGNOSE_MODE`; build "only if routed here" entries, `CONVERTED`, test exception written this pause, close outputs across a push retry, `SUMMARY_VERDICT` (`bkit-build.md:1328` → `:1367`); plan `REVIEW_PLAN`, `REVIEW_CHECK`, the block to re-run after exit 81, `SUMMARY_VERDICT` passed back as `steps finish --verdict` (`bkit-plan.md:463` → `:467`, `:485`), values held past the hard stop for the after-close owner-answers round (`bkit-plan.md:527-562`); design `REVIEW_SPIKE`, `SUMMARY_VERDICT`, `LOCK_TOKEN`, Grill turn and answers; every workflow's no-issue warning text, including the Failure Path STOP lines |
+| 1. Values | `DEBUG_MODE`, `CI_REPRODUCED`, `CI_FIX_DONE` (`status route --prompt-file`); `RUNTIME_HEADLESS` printed at debug Step 2 and design Step 3; ship records `--opened-pr` via `status meta` | ship `SHIP_OPENED_PR` (read back from memory at Step 2 sub-step 5), `RECONCILE_NEXT`, `RECONCILE_REQUIRED`, `REVALIDATE_REASON`, `LIMIT_NEXT`, Merge Question source, `RUNTIME_HEADLESS` at the Merge Question; debug `LOOP_POINT`, `LOOP_LIMIT`, `LOOP_ATTEMPT`, `LOOP_MAX`, `LOOP_ASK`, `LOOP_ARTIFACT` across the Loop Question's owner turn, `DIAGNOSE_MODE`; build "only if routed here" entries, `CONVERTED`, test exception written this pause, close outputs across a push retry, `SUMMARY_VERDICT` (`bkit-build.md:1328` → `:1367`); plan `REVIEW_PLAN`, `REVIEW_CHECK`, the block to re-run after exit 81, `SUMMARY_VERDICT` passed back as `steps finish --verdict` (`bkit-plan.md:463` → `:467`, `:485`), values held past the hard stop for the after-close owner-answers round (`bkit-plan.md:527-562`); design `REVIEW_SPIKE`, `SUMMARY_VERDICT`, `LOCK_TOKEN`, `PLANS` (the number of suggested plans, set at Step 11 and needed by the Step 12 label write), Grill turn and answers; every workflow's no-issue warning text, including the Failure Path STOP lines |
 | 2. Counts | debug CI turn-loop attempts (`runs handoff` derives them, #860) | plan "second exit 1" (3 places, one in the after-close round); plan problem-kind scan "every `kind` is `format\|stray`" (`bkit-plan.md:289`) and the open-question check before close (`bkit-plan.md:491`); debug exact-head gate poll "at most six turns"; "Max 1 transition per run" (all five headers); Grill turn number |
 | 3. Gate boxes | `steps gate` blocks: design 4, plan 4, build 5, debug 6, ship 8, auto 2 | 281 boxes: build 89, debug 57, ship 54, design 39, plan 35, auto 7 |
 | 4. Failure Path | `--stderr-file` names `{workflow}-stderr.md` and the engine keeps 20 lines | `--max-exceeded` "only when a `counters route` exit 1 sent the run here" (build, debug, ship; clause `workflow-max-exceeded`); `--step-number` / `--step-title` / `--sub-step` from memory in all five Failure Paths (`bkit-design.md:95` and `bkit-plan.md:95` included), with no rule for a failure inside a pause, the Failure Path or a header duty; `--pr` from memory |
@@ -236,6 +236,7 @@ All rows run offline. Integration rows run the built CLI (`pnpm build` first) on
 | bkit-design Grill appends each turn's answers to design-grill-{RUN}.md before the next turn | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | bkit-design resumed Grill reads earlier answers back from design-grill-{RUN}.md | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | bkit-design commits after-close answers with ledgers commit | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
+| bkit-design records PLANS at Step 11 and reads it back in Step 12 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 22 |
 | design resumes after each step that sets run state and reaches the same next step | Integration | `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` | 22 |
 | every workflow header routes the gh fallback on transportFallback instead of counting switches | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
 | every workflow header reads runtimeGithubCli from status route | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 23 |
@@ -492,7 +493,7 @@ None — no database.
 #### [MODIFY] `.bkit/core/engine/commands/workflow/step-table.ts`
 
 - **Existence Check:** exists (`WORKFLOW_STEPS`, `resumePoint`).
-- Adds `RUN_STATE`: per workflow, each key's row field, source (`meta`, `step:<name>`, `runtime`, `lock`, `pause`) and allowed values.
+- Adds `RUN_STATE`: per workflow, each key's row field, source (`meta`, `step:<name>`, `runtime`, `lock`, `pause`) and allowed values. Design's `PLANS` has row field `plans`, source `step:design-workstream-suggest` and a whole number of 0 or more.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/status.ts`
 
@@ -1141,14 +1142,14 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
 
 - [ ] **TASK 22:** Design stores its held values and its Grill answers through the engine
   - **READ:** `.bkit/instructions.md`: `pnpm instructions:show --file bkit-design.md`.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: `REVIEW_SPIKE`, and `SUMMARY_VERDICT` at `:534`, `:551` and `:584`, read from `status route`; `LOCK_TOKEN` read from `lockToken`; the Grill reads its turn from `pause.turn`, appends each turn's answers to `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` before the next turn, and a resumed Grill reads earlier answers back from that file; the after-close owner answers (`:652`) are committed with `ledgers commit --path --mode=commit`.
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: `REVIEW_SPIKE`, and `SUMMARY_VERDICT` at `:534`, `:551` and `:584`, read from `status route`; `LOCK_TOKEN` read from `lockToken`; Step 11's `steps finish` records the number of parsed plans with `--field=plans={count}`, and Step 12 reads it back as `PLANS` from a `status route` it runs before `workflows close`, so `NEXT` is plan for 0 or 1 and none for 2 or more; the Grill reads its turn from `pause.turn`, appends each turn's answers to `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` before the next turn, and a resumed Grill reads earlier answers back from that file; the after-close owner answers (`:652`) are committed with `ledgers commit --path --mode=commit`.
   - **UPDATE:** `.bkit/instructions.md`: Local Instructions entries of the edited lines; report, then `pnpm instructions:sync`.
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-design.none.txt`: re-rendered after its diff is reviewed.
   - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: `workflows` ceiling lowered to the printed total when it drops (Q4 answer B).
   - **UPDATE:** `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts`: the design table.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the design row of run-state keys.
   - **DEPENDS ON:** 3, 12, 17, 18
-  - **DONE WHEN:** no design step holds a value across steps or turns, `pnpm build` runs before `pnpm test:integration`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the seven tests below pass.
+  - **DONE WHEN:** no design step holds a value across steps or turns, `pnpm build` runs before `pnpm test:integration`, the instructions, render and text-ceiling tests pass, `pnpm bkit:text:ceiling check` exits 0, and the eight tests below pass.
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design sets run-state keys only through status meta` fails on "hold `REVIEW_SPIKE`" prose
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design routes on run-state keys only in steps that print them` fails on `LOCK_TOKEN` used with no `status route`
@@ -1156,7 +1157,8 @@ Every task that edits `.bkit/core/engine/**/*.ts` ends with `pnpm build`, so `di
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design Grill appends each turn's answers to design-grill-{RUN}.md before the next turn` fails on the answers written only at the end of the Grill
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design resumed Grill reads earlier answers back from design-grill-{RUN}.md` fails on a resumed Grill with no read of earlier answers
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design commits after-close answers with ledgers commit` fails on a hand `git commit` after close
-    - `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` `design resumes after each step that sets run state and reaches the same next step` fails on `REVIEW_SPIKE` printing null after a resume
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-design records PLANS at Step 11 and reads it back in Step 12` fails on Step 11 recording no `plans` field and Step 12 routing on a remembered `PLANS`
+    - `.bkit/core/engine/audits/workflows/held-state-resume.integration.test.ts` `design resumes after each step that sets run state and reaches the same next step` fails on `REVIEW_SPIKE`, or `PLANS` in Step 12, printing null after a resume
 
 <!-- bkit:task 22 end -->
 
