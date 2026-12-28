@@ -1,11 +1,11 @@
 {
   "rules": {
-    "ceiling": 5873,
-    "reason": "Decision order now lists the options first, then ranks them (owner, 28 Dec 2026)"
+    "ceiling": 5884,
+    "reason": "Decision order: departing from any recorded decision goes to the human (owner, 28 Dec 2026)"
   },
   "prompts": {
-    "ceiling": 89255,
-    "reason": "Decision order now lists the options first, then ranks them (owner, 28 Dec 2026)"
+    "ceiling": 89339,
+    "reason": "Decision order: departing from any recorded decision goes to the human (owner, 28 Dec 2026)"
   },
   "workflows": {
     "ceiling": 57895,

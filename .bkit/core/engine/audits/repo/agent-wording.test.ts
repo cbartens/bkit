@@ -361,8 +361,8 @@ describe("design and plan sources follow the Decision order", () => {
     );
     expect(departures.some((l) => both(l, /CRITICAL/, /\bkey\b/i))).toBe(true);
     expect(
-      departures.some((l) => both(l, /open question/i, /owner|architecture|technology/i)),
-      "an owner, architecture or technology departure needs an open question",
+      departures.some((l) => both(l, /open question/i, /owner/i, /recorded-decision/i)),
+      "an owner or recorded-decision departure needs an open question",
     ).toBe(true);
   });
 
@@ -445,8 +445,8 @@ describe("debug readers and the ledger corrector respect owner decisions", () =>
       "the decision append carries the deciding step and goal",
     ).toBe(true);
     expect(
-      remediate.some((l) => both(l, /\bowner\b/i, /depart/i, /open/i)),
-      "a departure from an owner decision stays open",
+      remediate.some((l) => both(l, /depart\w* from a recorded decision/i, /open/i)),
+      "a departure from a recorded decision stays open",
     ).toBe(true);
   });
 });

@@ -196,7 +196,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Shape each question per `.bkit/authoring.md` § Workflows Only, **Human questions**. Number `Q{n}` across the whole run, and keep a pause's option wording and letters exact.
    - **If** an option has choices of its own → number them under its letter (`B.1`, `B.2`), and use the full pick in the recommendation (`I recommend B.1`) and in the reply line (`Q7 B.1`).
    - Sort each round in chat into two groups. First match wins:
-     - **Needs your decision:** no option is recommended, `Decision order` leaves it open, or the recommendation departs from an earlier owner decision, changes scope or trades one goal against another. Show each in full, with what the recommendation costs.
+     - **Needs your decision:** no option is recommended, `Decision order` leaves it open, or the recommendation departs from a recorded decision or an owner's answer, changes scope or trades one goal against another. Show each in full, with what the recommendation costs.
      - **Routine sign-off:** the recommendation follows from an earlier owner decision, a rule or a precedent. Give each one line: what it approves, and the decision, rule or precedent behind it. Its question comment holds the full question.
      - **Else** → **Needs your decision**.
    - Show **Routine sign-off** first, then **Needs your decision**.

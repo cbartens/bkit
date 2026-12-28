@@ -564,9 +564,10 @@ describe("the Decision order rule", () => {
       ...["Raise", "Raise", "Raise", "Raise"],
       ...["Pick", "Otherwise"],
     ]);
-    expect(steps.at(-2)![1], "owner decisions, scope and major changes are not picked").toMatch(
-      /major change.*scope change.*owner decision/,
-    );
+    expect(
+      steps.at(-2)![1],
+      "major changes, scope changes and departures from decisions are not picked",
+    ).toMatch(/major change.*scope change.*recorded decision.*owner's answer/);
     expect(steps.at(-1)![1]).toMatch(/human decides/);
   });
 
@@ -584,7 +585,7 @@ describe("the Decision order rule", () => {
   it("no other text names a Decision order step by its number", () => {
     // A number in a pointer goes stale when the rule changes, so pointers name the rule only.
     const numbered =
-      /`Decision order`,? \(?step \d|step \d+ \(goal|goal\b[^.|;]{0,30}\bat step \d|step \d+ leaves|settles? on steps? \d|`Step` is `\d|\bsteps? \d (?:to|through) \d/i;
+      /`Decision order`,? \(?step \d|step \d+ \(goal|goal\b[^.|;]{0,30}\bat step \d|step \d+ (?:leaves|reserves)|settles? on steps? \d|`Step` is `\d|\bsteps? \d (?:to|through) \d/i;
     const files = [
       ...CORPUS.map((f) => [f.id, f.content] as const),
       ...["rules.md", "docs.md"].map((n) => `.bkit/core/.agents/${n}`).map(readPair),
