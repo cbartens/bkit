@@ -859,6 +859,7 @@ const ADOPTED: Record<string, Entry> = {
   "scripts/serena/bkit-serena.mcp.json": identical,
   "scripts/serena/bkit-serena.codex.toml": identical,
   "scripts/serena/bkit-serena.opencode.json": identical,
+  "scripts/serena/bkit-serena.locked.context.yml": identical,
   "scripts/serena/bkit-serena.cursor.json": identical,
   ".agents/plugins/bkit-serena/plugin.json": identical,
   ".agents/plugins/bkit-serena/mcp_config.json": {
@@ -1116,6 +1117,7 @@ describe("this repo adopts its own templates", () => {
       "scripts/serena/bkit-serena.mcp.json",
       "scripts/serena/bkit-serena.codex.toml",
       "scripts/serena/bkit-serena.opencode.json",
+      "scripts/serena/bkit-serena.locked.context.yml",
       "scripts/serena/bkit-serena.cursor.json",
       ".agents/plugins/bkit-serena/plugin.json",
     ]) {
@@ -1127,9 +1129,37 @@ describe("this repo adopts its own templates", () => {
       );
     }
 
+    const workspaceConfig = ".agents/plugins/bkit-serena/mcp_config.json";
+    expect(ADOPTED[workspaceConfig]).toEqual({
+      status: "adopted",
+      edits: [
+        {
+          kind: "adapt",
+          what: "distinguish the workspace server from an existing global Serena",
+          fill: '"serena": {',
+          with: '"serena_ws": {',
+        },
+      ],
+    });
+    expect(fs.existsSync(path.join(repo, workspaceConfig))).toBe(true);
+    expect(fs.existsSync(path.join(templatesRoot, workspaceConfig))).toBe(true);
+    const templateConfig = fs.readFileSync(path.join(templatesRoot, workspaceConfig), "utf-8");
+    const adoptedConfig = fs.readFileSync(path.join(repo, workspaceConfig), "utf-8");
+    expect(Object.keys(JSON.parse(templateConfig).mcpServers)).toEqual(["serena"]);
+    expect(Object.keys(JSON.parse(adoptedConfig).mcpServers)).toEqual(["serena_ws"]);
+    expect(countOf(templateConfig, '"serena": {')).toBe(1);
+    expect(countOf(adoptedConfig, '"serena_ws": {')).toBe(1);
+    expect(adoptedConfig).toBe(templateConfig.replace('"serena": {', '"serena_ws": {'));
+
+    expect(fs.existsSync(path.join(repo, "scripts/serena/bkit-serena.antigravity.json"))).toBe(
+      false,
+    );
+    expect(ADOPTED["scripts/serena/bkit-serena.antigravity.json"]).toBeUndefined();
+
     const serena = parseYamlText(
       fs.readFileSync(path.join(repo, ".serena/project.yml"), "utf-8"),
-    ) as { ignored_paths: string[] };
+    ) as { ignored_paths: string[]; excluded_tools: string[] };
+    expect(serena.excluded_tools).not.toContain("activate_project");
     expect(serena.ignored_paths).toEqual(
       expect.arrayContaining([".codex/**", ".agents/plugins/**", ".bkit/core/.agents/**"]),
     );

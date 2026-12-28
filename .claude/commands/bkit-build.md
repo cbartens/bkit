@@ -125,7 +125,17 @@ For a routed loop pause, before numbering pause questions, hold the routing outp
 
 An unconfigured host keeps its wait mechanism.
 
+## Language-server restoration
+
+**Restore `{REPO_ROOT}`** before close, flush, handover or early exit only after switching projects:
+
+- Switch the language server back to `{REPO_ROOT}`.
+- Verify that `{REPO_ROOT}` is active.
+- **If** either step fails → report why without quoting Serena's `Existing project names` list or other checkouts' paths, and use text search rooted at `{REPO_ROOT}`.
+
 ## 🤖 Failure Path
+
+**If** this chat switched projects → **Restore `{REPO_ROOT}`**.
 
 Steps 7-14 code, test, gate, challenge, verify or CI failures hold `/bkit-debug {FID}` as `NEXT_STEP`.
 
@@ -156,7 +166,7 @@ Drop `--next-step` when `NEXT_STEP` is not held.
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover >/dev/null
    ```
    **Subagent:** Invoke `@bkit-debug-abort-handover` using `Agent` tool:
-   Context: You are a subagent in the Build Debug phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: You are a subagent in the Build Debug phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md`.
 5. List stray files first: `bkit workflows handover --list-stray` (`--workflow` / `--fid` / `--month` / `--worktree` as below) → on a feature branch remove only the `modified` / `untracked` files this run created by mistake, NEVER other agents' changes; on `dev` / `main` (`shared` = true) remove nothing (only the run's own record lands, through a throwaway checkout).
@@ -366,10 +376,11 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover >/dev/null
    ```
    **Subagent:** Invoke `@bkit-debug-abort-handover` using `Agent` tool:
-   Context: Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Owner Stop: quote `PAUSE_HANDOVER_SHOW` and the decision file, ending with `Stopped by {the owner|the recommendation} ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.` **If** `REF` is empty → use `{FID}`.
+   Context: Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Owner Stop: quote `PAUSE_HANDOVER_SHOW` and the decision file, ending with `Stopped by {the owner|the recommendation} ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.` **If** `REF` is empty → use `{FID}`.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md`.
    **If** the agent fails or leaves no file → note the error, and still run handover and step 8.
+   **If** this chat switched projects → **Restore `{REPO_ROOT}`**.
    Then keep the record:
    - **If** `PUBLISH` = false → keep the record in the kept worktree, linked by branch, and NEVER pass `--push`:
      ```bash
@@ -503,19 +514,35 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    cd "{WORKTREE_PATH}" && "{BKIT}" branches rebase --sentinel="{SENTINEL}" --log-file="{LOG_DIR}/rebase-resolve-log.md" --file="{LOG_DIR}/status.jsonl"
    ```
 3. Enter the worktree, open the run and record the runtime:
+   **Language-server lookups:** Before switching:
+
+   ```bash
+   "{BKIT}" worktrees serena-check --target="{WORKTREE_PATH}"
+   ```
+
+   Route:
+   - **If** this Claude Code or Codex desktop parent chat has verified per-chat isolation **and** `canSwitch` = true → it may switch to `{WORKTREE_PATH}`.
+   - **Else** → leave the project unchanged.
+     - Explain `reason` or unverified isolation.
+     - Use text search within `searchRoot`.
+
    ```bash
    cd "{WORKTREE_PATH}" && mkdir -p "{OUTBOX}" || exit 2
    "{BKIT}" workflows start --workflow=build --fid={FID} --month={YYYYMM} --lock-held --token={LOCK_TOKEN} --session-dir="{SESSION_DIR}" || exit 1
    "{BKIT}" runtime row --workflow=build --file="{LOG_DIR}/status.jsonl" >/dev/null || exit 2
    "{BKIT}" runtime assert --workflow=build --file="{LOG_DIR}/status.jsonl"
    ```
+
    Hold `file` as `STATUS`, `run` as `RUN`.
    Resolve this run's ending. This block runs again on every resume:
+
    ```bash
    "{BKIT}" status route --workflow=build --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" || exit 2
    ```
+
    Hold `publish` as `PUBLISH`, `publishSource` as `PUBLISH_SOURCE`.
    **If** `PUBLISH_SOURCE` = coerced → emit: Warning: publish=false needs a local run, so this run publishes.
+
 4. Write the input file — session prompt, issue text, plan (when present):
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
@@ -567,7 +594,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    - **If** exit 1 **and** `CONVERTED` is held **and** `CONVERT_RETRY` is not held → `CONVERT_RETRY` = the printed `problems` → sub-step 2.
    - **Else** → **Failure Path** naming each problem in the report.
 2. **Subagent:** Invoke `@bkit-build-plan-convert` using `Agent` tool:
-   Context: You are a subagent in the Build phase. Write the plan in task-block form. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `CONVERT_RETRY` is held → add `Your last plan failed the plan check: {CONVERT_RETRY}. Fix only those problems.` **If** `NEWER_COMMENTS` > 0 → add `{NEWER_COMMENTS} issue comments are newer than the plan; write what they change into it.` Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Check command: `"{BKIT}" tests plan-check --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --existence=report --log="docs/plans/{YYYYMM}/logs/{FID}/build-plan-check.md"`.
+   Context: You are a subagent in the Build phase. Write the plan in task-block form. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `CONVERT_RETRY` is held → add `Your last plan failed the plan check: {CONVERT_RETRY}. Fix only those problems.` **If** `NEWER_COMMENTS` > 0 → add `{NEWER_COMMENTS} issue comments are newer than the plan; write what they change into it.` Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Check command: `"{BKIT}" tests plan-check --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --existence=report --log="docs/plans/{YYYYMM}/logs/{FID}/build-plan-check.md"`.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-check.md` (if present), `docs/templates/bkit-plan.md`.
    Create or Update: `docs/plans/{YYYYMM}/{FID}-plan.md`.
 3. Finish, then re-run sub-step 1 with `CONVERTED` = true:
@@ -623,7 +650,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    ```
    Every outcome → Step 6.
 3. **Subagent:** Invoke `@bkit-build-plan-current` using `Agent` tool:
-   Context: You are a subagent in the Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. The plan was written against base commit `{BASE_SHA}`; judge it against `{CURRENT_AGAINST}`.
+   Context: You are a subagent in the Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. The plan was written against base commit `{BASE_SHA}`; judge it against `{CURRENT_AGAINST}`.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md`.
 4. Finish:
@@ -648,7 +675,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
 **Skip if** the session prompt or the issue description contains `[skills=false]`.
 
 1. **Subagent:** Invoke `@bkit-build-install-skills` using `Agent` tool:
-   Context: You are a subagent in the Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: You are a subagent in the Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `.agents/skills.md`.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-install-skills.md`, `.agents/skills/` (skill installs via Bash).
 2. Finish:
@@ -713,7 +740,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (tests already proved red are omitted). **If** `WRITE_LEFT` = 0 → step 7.
 4. **Subagent:** Invoke `@bkit-build-plan-tests` using `Agent` tool:
-   Context: You are a subagent in the Build phase. Write the planned tests of group `{GROUP}` from the brief `{WRITE_BRIEF}`; append to the existing log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `RED_REPORT` is held → add `Your tests were run: read '{RED_REPORT}' and rewrite only the tests it lists as vacuous, missing, no-report or lint.`
+   Context: You are a subagent in the Build phase. Write the planned tests of group `{GROUP}` from the brief `{WRITE_BRIEF}`; append to the existing log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `RED_REPORT` is held → add `Your tests were run: read '{RED_REPORT}' and rewrite only the tests it lists as vacuous, missing, no-report or lint.`
    Read: `{WRITE_BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when writing tests; do not revise plan), `{RED_REPORT}` (if held), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
    Update: Test files only.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md`.
@@ -740,7 +767,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    - **If** exit 1 → the gaps stand and the run goes on; `tests green` lists each as `unproven`, and the owner answers them once, at Step 15 → step 7.
    - **Else** → **Failure Path**.
 7. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:
-   Context: Build phase. Execute group `{GROUP}`, tasks `{GROUP_TASKS}`, from `{BRIEF}`, appending to its log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. Pass the recorded red tests without editing them.
+   Context: Build phase. Execute group `{GROUP}`, tasks `{GROUP_TASKS}`, from `{BRIEF}`, appending to its log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. Pass the recorded red tests without editing them.
    With configured fallback, add Helper identity: `{HELPER_WHO}`.
    Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (latest plus any holding an owner sensitive-file `Fix now`, if present).
    Update: Source files.
@@ -802,7 +829,7 @@ Run § Pending takeovers first.
    "{BKIT}" context diff --reset-log --base={GROUP_BASE} --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-diff-{GROUP}-{VERIFY_ATTEMPT}.md" --fid={FID} --step=build-plan-verify --attempt={VERIFY_ATTEMPT}
    ```
 4. **Subagent:** Invoke `@bkit-build-plan-verify` using `Agent` tool:
-   Context: You are a subagent in the Build phase. Group verification. Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
+   Context: You are a subagent in the Build phase. Group verification. Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
    Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-diff-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md`.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`.
 5. Finish and tick satisfied tasks (keeping test-first gaps open):
@@ -878,7 +905,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    - Hold the remediation fields per § Loop output without routing this resume-only read.
 2. **If** `LOOP` = verify **and** `VERIFY_LOOSENED` != `none` → restore the loosened tests with the sub-steps below; no fixer runs this round. The tests step removed or loosened an expectation of an existing test (each `test-loosened` gap of the verify report, `Fixable: true`). The tests step restores it, because no code step may rewrite a planned test:
    1. **Subagent:** Invoke `@bkit-build-plan-tests` using `Agent` tool:
-      Context: You are a subagent in the Build phase. Restore these tests of group `{GROUP}`, which verify logged `test-loosened`: `{VERIFY_LOOSENED}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
+      Context: You are a subagent in the Build phase. Restore these tests of group `{GROUP}`, which verify logged `test-loosened`: `{VERIFY_LOOSENED}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
       Read: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md`.
       Update: the tests named, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md`.
    2. Record the restore. The command reads the group's `TEST FIRST` files from the plan and commits the diff:
@@ -898,7 +925,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
       - **If** exit 0, 1 or 3 → re-run Step 8: the next verify round judges the restored diff, and a test the restore left unproven waits for Step 15 like any other.
       - **Else** → **Failure Path**.
 3. **Subagent:** Invoke `@bkit-build-plan-gaps-remediate` using `Agent` tool:
-   Context: Build phase. For verify, Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. For holistic, `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. Include nonempty `{REPEAT_LINE}` and `Scope`: `{SCOPE}`. With `GATE_VERDICT` = FAIL, supply `{GATE_COMMAND}` as `Group gate` for verify or `Holistic gate` for holistic. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: Build phase. For verify, Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. For holistic, `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. Include nonempty `{REPEAT_LINE}` and `Scope`: `{SCOPE}`. With `GATE_VERDICT` = FAIL, supply `{GATE_COMMAND}` as `Group gate` for verify or `Holistic gate` for holistic. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (latest plus any holding an owner sensitive-file `Fix now`, if present).
    For verify:
    Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`.
@@ -955,7 +982,7 @@ This step checks the whole feature against the plan after the last group, and ag
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=build-plan-verify-holistic >/dev/null || exit 2
    ```
    **Subagent:** Invoke `@bkit-build-plan-verify` using `Agent` tool:
-   Context: You are a subagent in the Build phase. Holistic plan verification (every group), attempt `{HOLISTIC_ATTEMPT}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
+   Context: You are a subagent in the Build phase. Holistic plan verification (every group), attempt `{HOLISTIC_ATTEMPT}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff; review full feature diff for cross-group integration).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-holistic-{RUN}-{HOLISTIC_ATTEMPT}.md`.
 3. Finish and tick satisfied tasks:
@@ -1037,11 +1064,11 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Launch these subagents in parallel using `Agent` tool: **If** `CHALLENGE_SIZE` = small → launch `@bkit-build-challenge-2` only.
    - **Subagent:** Invoke `@bkit-build-challenge-1` using `Agent` tool:
-     Context: You are a subagent in the Build phase running in parallel with another agent. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
+     Context: You are a subagent in the Build phase running in parallel with another agent. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
      Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
      Create: `docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md`.
    - **Subagent:** Invoke `@bkit-build-challenge-2` using `Agent` tool:
-     Context: You are a subagent in the Build phase running in parallel with another agent. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
+     Context: You are a subagent in the Build phase running in parallel with another agent. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
      Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
      Create: `docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md`.
 4. Apply **Interrupted review** recovery, then finish — `verdict` = worst of the reports (`FAIL > CONCERNS > PASS`), `failures` = their sum. Hold `attempt` as `CHALLENGE_ATTEMPT`. **If** `CHALLENGE_SIZE` = small → drop the `--agent=bkit-build-challenge-1` / `--artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md` pair:
@@ -1150,7 +1177,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `attempt` as `TEST_ATTEMPT` and `repeatLine` as `REPEAT_LINE`. This resume-only read does not route.
 2. **Subagent:** Invoke `@bkit-debug-failure-diagnose` using `Agent` tool:
-   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Include nonempty `{REPEAT_LINE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Include nonempty `{REPEAT_LINE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/run-tests-{TEST_ATTEMPT}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-failure-remediate-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-{TEST_ATTEMPT}.md`.
 3. Finish:
@@ -1179,7 +1206,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 2. Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
 3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any owner-answered `Fix now` `Sensitive files` entries in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
 4. **Subagent:** Invoke `@bkit-debug-failure-remediate` using `Agent` tool:
-   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Invocation: `{INVOCATION}`. **If** `APPROVED_SENSITIVE` is set → add `Approved sensitive files`: `{APPROVED_SENSITIVE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Invocation: `{INVOCATION}`. **If** `APPROVED_SENSITIVE` is set → add `Approved sensitive files`: `{APPROVED_SENSITIVE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, latest `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-*.md`.
    Update: Source and test files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-failure-remediate-{TEST_ATTEMPT}-log.md`.
@@ -1307,6 +1334,8 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 **Held close:** Run the blocks below, then sub-steps 11-12 and Gate 16. Sub-steps 1-10 are for a published run only.
 
+**If** this chat switched projects → **Restore `{REPO_ROOT}`**.
+
 This block closes the run in the worktree only and releases the lock. It pushes nothing:
 
 ```bash
@@ -1337,6 +1366,8 @@ Hold `labels` as `LABELS`; exit 80 → read it via the tracker MCP.
 **If** `CLOSE_TRACKER`.done = false → post the content of `CLOSE_COMMENT_FILE` via the tracker MCP (**Comments** fallback).
 
 **Publish close:**
+
+**If** this chat switched projects → **Restore `{REPO_ROOT}`**.
 
 1. Before creating the PR, probe for an open PR that already exists on `{BRANCH}`:
    ```bash

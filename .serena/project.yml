@@ -1,9 +1,9 @@
 # Example. Copy to `.serena/project.yml` and own it.
 # bkit install does not write this file and does not overwrite a copy.
 # Give each project a distinct project_name.
-# Untrusted projects use Serena's bundled TypeScript and default indexing waits.
-# Only trusted projects apply ls_specific_settings. Match the repo compiler
-# when it provides tsserver. For TypeScript 7+, keep 5.9.3 for lookups.
+# Untrusted projects use bundled TypeScript and default indexing waits.
+# Only trusted projects apply ls_specific_settings. TypeScript 7+ provides
+# no tsserver; use 5.9.3 for lookups.
 project_name: "bkit"
 
 # list of language servers to start when using the LSP backend; choose from:
@@ -171,17 +171,18 @@ read_only: true
 # bkit agents are granted every Serena tool (`mcp__serena__*`), so this list is
 # what keeps Serena read-only for them: it excludes every tool that writes files,
 # memories or project config, runs code or commands, or opens a browser, across
-# all contexts (claude-code, ide, codex). Serena edits bypass the Edit/Write hooks
+# every host. scripts/serena/bkit-serena.context.yml bans the same tools (and the
+# file-reading ones) when no project is open. Serena edits bypass the Edit/Write hooks
 # that gate every other agent edit. read_only above refuses the editing tools at
 # call time but does NOT remove them from the tools/list the client sees (measured
 # on 1.7.0). Remove an entry only to let agents use that tool.
 excluded_tools:
-  - "activate_project"
   - "create_text_file"
   - "delete_lines"
   - "delete_memory"
   - "edit_memory"
   - "execute_shell_command"
+  - "get_current_config"
   - "insert_after_symbol"
   - "insert_at_line"
   - "insert_before_symbol"

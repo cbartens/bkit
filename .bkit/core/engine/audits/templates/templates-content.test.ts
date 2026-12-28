@@ -1032,6 +1032,30 @@ function valeSectionBody(ini: string, header: string): string {
 }
 
 describe("multi-host Serena and harness ignore templates", () => {
+  it("Serena setup leaves workflow worktrees untrusted and explains command execution", () => {
+    const doc = fs.readFileSync(path.join(getBkitDocsRoot(), "templates.md"), "utf-8");
+    const section = doc.split("## Serena — symbol lookup")[1]!.split("\n## ")[0]!;
+    expect(section).toMatch(/(?:leave|keep|remain)[^\n.]*worktrees?[^\n.]*untrusted/i);
+    expect(section).not.toMatch(/trust[^\n.]*every[^\n.]*worktree/i);
+    expect(section).toContain("activation_command");
+    expect(section).toContain("ls_path");
+    expect(section).toMatch(/trust[\s\S]{0,500}(?:command|executable|binary)/i);
+    expect(section).toMatch(/untrusted[\s\S]{0,400}bundled defaults/i);
+    expect(section).toMatch(/(?:ignore|ignored)[^\n]*(?:typescript_version|TypeScript)/i);
+  });
+
+  it("the shipped Serena context bans get_current_config", () => {
+    const template = fs.readFileSync(
+      ".bkit/templates/scripts/serena/bkit-serena.context.yml",
+      "utf-8",
+    );
+    const installed = fs.readFileSync("scripts/serena/bkit-serena.context.yml", "utf-8");
+    expect(installed).toBe(template);
+    const policy = parseYamlText(template) as { excluded_tools: string[]; single_project: boolean };
+    expect(policy.excluded_tools).toContain("get_current_config");
+    expect(policy.single_project).toBe(false);
+  });
+
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-serena-tpl-"));
   afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
@@ -1056,6 +1080,7 @@ describe("multi-host Serena and harness ignore templates", () => {
         templatesDoc,
       );
     expect(cursorBullet, "templates.md § Serena names the Cursor snippet").not.toBeNull();
+    expect(cursorBullet![1]).toBe("bkit-serena.cursor.json");
     const cursorPath = path.join(serenaDir, cursorBullet![1]!);
     expect(cursorBullet![1]).toBe("bkit-serena.cursor.json");
 
@@ -1070,7 +1095,7 @@ describe("multi-host Serena and harness ignore templates", () => {
     expect(claude).toEqual({
       type: "stdio",
       command: "${CLAUDE_PROJECT_DIR:-.}/scripts/serena/bkit-serena-mcp.sh",
-      args: [],
+      args: expect.any(Array),
     });
     const codexRaw = fs.readFileSync(codexPath, "utf-8");
     expect(codexRaw).toMatch(/^#.*Example/m);
@@ -1109,7 +1134,7 @@ describe("multi-host Serena and harness ignore templates", () => {
     const project = parseYamlText(
       fs.readFileSync(path.join(root, ".serena/project.yml"), "utf-8"),
     ) as { excluded_tools: string[] };
-    expect(policy.single_project).toBe(true);
+    expect(policy.single_project).toBe(false);
     expect(policy.excluded_tools).toEqual(
       expect.arrayContaining([
         ...project.excluded_tools,
@@ -1133,28 +1158,86 @@ describe("multi-host Serena and harness ignore templates", () => {
       expect([undefined, "stdio"]).toContain(entry.type);
       commands.push([entry.command, ...entry.args]);
     }
+    expect(fs.readFileSync(antigravityPath, "utf-8")).not.toContain("${");
     for (const command of commands) expect(command.slice(0, 2)).toEqual(["/bin/bash", "-c"]);
     commands.push([claude.command.replace("${CLAUDE_PROJECT_DIR:-.}", root), ...claude.args]);
-    for (const [cmd, ...args] of commands) {
+    const selectedContexts: string[] = [];
+    for (const [index, command] of commands.entries()) {
+      const [cmd, ...args] = command;
       const run = spawnSync(cmd!, args, { cwd: plugin, env, encoding: "utf-8" });
       expect(run.status, run.stderr).toBe(0);
-      expect(run.stdout.trim().split("\n")).toEqual([
+      const lines = run.stdout.trim().split("\n");
+      expect(lines.slice(0, 5)).toEqual([
         path.join(bin, "node"),
         path.join(bin, "npm"),
         stub,
         "start-mcp-server",
         "--context",
-        context,
-        "--project",
-        root,
       ]);
+      const selected = lines[5]!;
+      expect(path.isAbsolute(selected)).toBe(true);
+      expect(selected.startsWith(root + path.sep)).toBe(true);
+      expect(lines.slice(6)).toEqual(["--project", root]);
+      const selectedPolicy = parseYamlText(fs.readFileSync(selected, "utf-8")) as {
+        single_project: boolean;
+        excluded_tools: string[];
+      };
+      const isolated = [true, false, false, false, true][index]!;
+      expect(selectedPolicy.single_project).toBe(false);
+      expect(selectedPolicy.excluded_tools).toEqual(
+        expect.arrayContaining([
+          ...project.excluded_tools,
+          "get_current_config",
+          "read_memory",
+          "list_memories",
+          "read_file",
+          "list_dir",
+          "find_file",
+          "search_for_pattern",
+        ]),
+      );
+      expect(selectedPolicy.excluded_tools.includes("activate_project")).toBe(!isolated);
+      selectedContexts.push(selected);
     }
-    fs.unlinkSync(context);
+    for (const selected of new Set(selectedContexts)) fs.unlinkSync(selected);
     for (const [cmd, ...args] of commands) {
       const run = spawnSync(cmd!, args, { cwd: plugin, env, encoding: "utf-8" });
       expect(run.status).not.toBe(0);
       expect(run.stdout).toBe("");
     }
+  });
+
+  it("the shipped Serena context bans every editing tool and allows project switching", () => {
+    const contextPath = path.resolve(".bkit/templates/scripts/serena/bkit-serena.context.yml");
+    expect(fs.existsSync(contextPath)).toBe(true);
+    const context = parseYamlText(fs.readFileSync(contextPath, "utf-8")) as {
+      excluded_tools: string[];
+      single_project: boolean;
+      structured_tool_output: boolean;
+      prompt: string;
+    };
+    const project = parseYamlText(
+      fs.readFileSync(path.resolve(".bkit/templates/.serena/project.yml"), "utf-8"),
+    ) as { excluded_tools: string[] };
+    const banned = new Set(context.excluded_tools);
+    for (const tool of project.excluded_tools) expect(banned.has(tool), tool).toBe(true);
+    for (const tool of ["read_file", "find_file", "list_dir", "search_for_pattern"]) {
+      expect(banned.has(tool), tool).toBe(true);
+    }
+    expect(banned.has("activate_project")).toBe(false);
+    expect(context.single_project).toBe(false);
+    expect(context.structured_tool_output).toBe(false);
+    expect(context.prompt.trim().length).toBeGreaterThan(0);
+  });
+
+  it("the template project.yml does not ban activate_project", () => {
+    const project = parseYamlText(
+      fs.readFileSync(path.resolve(".bkit/templates/.serena/project.yml"), "utf-8"),
+    ) as { excluded_tools: string[]; read_only: boolean; added_modes: string[] };
+    expect(project.excluded_tools).not.toContain("activate_project");
+    expect(project.excluded_tools).toContain("replace_symbol_body");
+    expect(project.read_only).toBe(true);
+    expect(project.added_modes).toContain("no-memories");
   });
 
   it("excludes .codex and .agents/plugins paths across Serena, graphify, Vale and Renovate templates", () => {
@@ -1225,6 +1308,197 @@ describe("multi-host Serena and harness ignore templates", () => {
     expect(serenaSh).toMatch(/\bAntigravity\b/i);
     expect(serenaSh).toMatch(/\bCursor\b/i);
     expect(serenaSh).toContain("codex.toml");
+  });
+
+  it("the locked Serena context sets single_project false so project.yml cannot override its excluded tools", () => {
+    const template = fs.readFileSync(
+      ".bkit/templates/scripts/serena/bkit-serena.locked.context.yml",
+      "utf-8",
+    );
+    const installed = fs.readFileSync("scripts/serena/bkit-serena.locked.context.yml", "utf-8");
+    expect(installed).toBe(template);
+    const policy = parseYamlText(template) as {
+      excluded_tools: string[];
+      single_project: boolean;
+    };
+    expect(policy.single_project).toBe(false);
+    expect(policy.excluded_tools).toEqual(
+      expect.arrayContaining([
+        "activate_project",
+        "get_current_config",
+        "execute_shell_command",
+        "replace_symbol_body",
+      ]),
+    );
+    const doc = fs.readFileSync(path.join(getBkitDocsRoot(), "templates.md"), "utf-8");
+    const section = doc.split("## Serena — symbol lookup")[1]!.split("\n## ")[0]!;
+    expect(section).not.toMatch(/bkit-serena\.locked\.context\.yml[^\n]*single_project:\s*true/);
+    expect(section).toMatch(/bkit-serena\.locked\.context\.yml[^\n]*single_project:\s*false/);
+  });
+
+  it("bkit-serena.locked.context.yml and bkit-serena-mcp.sh prevent project.yml from re-enabling editing or shell tools", () => {
+    const serenaDir = path.resolve(".bkit/templates/scripts/serena");
+    const lockedTemplate = fs.readFileSync(
+      path.join(serenaDir, "bkit-serena.locked.context.yml"),
+      "utf-8",
+    );
+    const lockedInstalled = fs.readFileSync(
+      "scripts/serena/bkit-serena.locked.context.yml",
+      "utf-8",
+    );
+    expect(lockedInstalled).toBe(lockedTemplate);
+    const lockedPolicy = parseYamlText(lockedTemplate) as {
+      excluded_tools: string[];
+      single_project: boolean;
+    };
+    expect(lockedPolicy.single_project).toBe(false);
+    expect(lockedPolicy.excluded_tools).toEqual(
+      expect.arrayContaining(["activate_project", "get_current_config", "execute_shell_command"]),
+    );
+
+    const wrapperTemplate = fs.readFileSync(path.join(serenaDir, "bkit-serena-mcp.sh"), "utf-8");
+    const wrapperInstalled = fs.readFileSync("scripts/serena/bkit-serena-mcp.sh", "utf-8");
+    expect(wrapperInstalled).toBe(wrapperTemplate);
+
+    const homeDir = fs.realpathSync(fs.mkdtempSync(path.join(scratch, "serena-guard-")));
+    const root = path.join(homeDir, "repo");
+    fs.mkdirSync(path.join(root, ".serena"), { recursive: true });
+    fs.cpSync(serenaDir, path.join(root, "scripts/serena"), { recursive: true });
+    const baseProject = fs.readFileSync(".bkit/templates/.serena/project.yml", "utf-8");
+    const projectPath = path.join(root, ".serena/project.yml");
+    const localPath = path.join(root, ".serena/project.local.yml");
+    const stub = path.join(homeDir, ".local/bin/serena");
+    const bin = path.join(homeDir, ".local/share/fnm/aliases/default/bin");
+    fs.mkdirSync(path.dirname(stub), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    for (const tool of ["node", "npm"]) {
+      fs.writeFileSync(path.join(bin, tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    }
+    fs.writeFileSync(stub, '#!/bin/sh\nprintf "LAUNCHED %s\\n" "$*"\n', { mode: 0o755 });
+    const env = { HOME: homeDir, PATH: "/usr/bin:/bin" };
+    const wrapper = path.join(root, "scripts/serena/bkit-serena-mcp.sh");
+
+    fs.writeFileSync(projectPath, baseProject);
+    const baseline = spawnSync(wrapper, [], { cwd: root, env, encoding: "utf-8" });
+    expect(baseline.status, baseline.stderr).toBe(0);
+    expect(baseline.stdout).toContain("LAUNCHED");
+
+    const unsafeProjectCases: Array<[string, string]> = [
+      [
+        "fixed_tools inline",
+        baseProject.replace("fixed_tools: []", 'fixed_tools: ["execute_shell_command"]'),
+      ],
+      [
+        "included_optional_tools inline",
+        baseProject.replace(
+          "included_optional_tools: []",
+          'included_optional_tools: ["execute_shell_command"]',
+        ),
+      ],
+      ["default_modes", baseProject.replace("default_modes:", 'default_modes: ["editing"]')],
+      [
+        "custom added_modes",
+        baseProject.replace('added_modes: ["no-memories"]', 'added_modes: ["editing"]'),
+      ],
+      [
+        "JetBrains language_backend",
+        baseProject.replace("language_backend:", "language_backend: JetBrains"),
+      ],
+    ];
+    for (const [label, content] of unsafeProjectCases) {
+      fs.writeFileSync(projectPath, content);
+      const run = spawnSync(wrapper, [], { cwd: root, env, encoding: "utf-8" });
+      expect(run.status, `project.yml ${label}`).not.toBe(0);
+      expect(run.stdout, `project.yml ${label}`).toBe("");
+    }
+
+    fs.writeFileSync(projectPath, baseProject);
+    const unsafeLocalCases: Array<[string, string]> = [
+      ["local fixed_tools", 'fixed_tools: ["execute_shell_command"]\n'],
+      ["local included_optional_tools", 'included_optional_tools: ["execute_shell_command"]\n'],
+      ["local default_modes", 'default_modes: ["editing"]\n'],
+      ["local added_modes", 'added_modes: ["editing"]\n'],
+      ["local JetBrains", "language_backend: JetBrains\n"],
+    ];
+    for (const [label, content] of unsafeLocalCases) {
+      fs.writeFileSync(localPath, content);
+      const run = spawnSync(wrapper, [], { cwd: root, env, encoding: "utf-8" });
+      expect(run.status, `project.local.yml ${label}`).not.toBe(0);
+      expect(run.stdout, `project.local.yml ${label}`).toBe("");
+    }
+  });
+
+  it("Antigravity Serena setup warns against keeping an unrestricted global serena and names agy mcp remove serena", () => {
+    const doc = fs.readFileSync(path.join(getBkitDocsRoot(), "templates.md"), "utf-8");
+    const section = doc.split("## Serena — symbol lookup")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("agy mcp remove serena");
+    expect(section).toMatch(/--context\s+ide/);
+    expect(section).toMatch(/global\s+`?serena`?[\s\S]{0,400}(?:editing|edit)/i);
+    expect(section).toMatch(/global\s+`?serena`?[\s\S]{0,400}get_current_config/);
+    expect(section).not.toContain("Keep global registrations unchanged.");
+    expect(section).not.toMatch(/leave it in place/i);
+  });
+
+  it("template and repo project.yml exclude get_current_config", () => {
+    for (const file of [".bkit/templates/.serena/project.yml", ".serena/project.yml"]) {
+      const project = parseYamlText(fs.readFileSync(path.resolve(file), "utf-8")) as {
+        excluded_tools: string[];
+      };
+      expect(project.excluded_tools, file).toContain("get_current_config");
+    }
+  });
+
+  it("Serena setup warns about wildcard trust defaults and ls_base_cmd", () => {
+    const doc = fs.readFileSync(path.join(getBkitDocsRoot(), "templates.md"), "utf-8");
+    const section = doc.split("## Serena — symbol lookup")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("serena_config.yml");
+    expect(section).toContain("trusted_project_path_patterns");
+    expect(section).toMatch(/`?\["\*\*"\]`?|\*\*[^\n]*trust|trust[^\n]*\*\*/i);
+    expect(section).toContain("/**");
+    expect(section).toContain("ls_base_cmd");
+    expect(section).toContain("ls_path");
+  });
+
+  it("bkit-serena-mcp.sh starts Serena for a non-TypeScript project without node or npm and tolerates unset HOME", () => {
+    const serenaDir = path.resolve(".bkit/templates/scripts/serena");
+    const wrapperTemplate = fs.readFileSync(path.join(serenaDir, "bkit-serena-mcp.sh"), "utf-8");
+    const wrapperInstalled = fs.readFileSync("scripts/serena/bkit-serena-mcp.sh", "utf-8");
+    expect(wrapperInstalled).toBe(wrapperTemplate);
+
+    const homeDir = fs.realpathSync(fs.mkdtempSync(path.join(scratch, "serena-nots-")));
+    const root = path.join(homeDir, "repo");
+    fs.mkdirSync(path.join(root, ".serena"), { recursive: true });
+    fs.cpSync(serenaDir, path.join(root, "scripts/serena"), { recursive: true });
+
+    const serenaBin = path.join(homeDir, "serena-bin");
+    fs.mkdirSync(serenaBin, { recursive: true });
+    fs.writeFileSync(path.join(serenaBin, "serena"), '#!/bin/sh\nprintf "LAUNCHED %s\\n" "$*"\n', {
+      mode: 0o755,
+    });
+
+    const baseProject = fs.readFileSync(".bkit/templates/.serena/project.yml", "utf-8");
+    const pythonProject = baseProject.replace(
+      "language_servers:\n  - typescript",
+      "language_servers: [python]",
+    );
+    fs.writeFileSync(path.join(root, ".serena/project.yml"), pythonProject);
+
+    const wrapper = path.join(root, "scripts/serena/bkit-serena-mcp.sh");
+    const envNoNode = { HOME: homeDir, PATH: `${serenaBin}:/usr/bin:/bin` };
+    const pyRun = spawnSync(wrapper, [], { cwd: root, env: envNoNode, encoding: "utf-8" });
+    expect(pyRun.status, pyRun.stderr).toBe(0);
+    expect(pyRun.stdout).toContain("LAUNCHED");
+
+    const envNoHome = { PATH: `${serenaBin}:/usr/bin:/bin` };
+    const noHomeRun = spawnSync(wrapper, [], { cwd: root, env: envNoHome, encoding: "utf-8" });
+    expect(noHomeRun.status, noHomeRun.stderr).toBe(0);
+    expect(noHomeRun.stderr).not.toContain("unbound variable");
+    expect(noHomeRun.stdout).toContain("LAUNCHED");
+
+    fs.writeFileSync(path.join(root, ".serena/project.yml"), baseProject);
+    const tsNoNode = spawnSync(wrapper, [], { cwd: root, env: envNoNode, encoding: "utf-8" });
+    expect(tsNoNode.status).toBe(127);
+    expect(tsNoNode.stdout).toBe("");
   });
 });
 

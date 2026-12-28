@@ -20,6 +20,8 @@ The source files live in `.bkit/core/workflows/`. `bkit install` regenerates `.c
 
 Skill selection and activation within every workflow follow `.agents/skills.md` § Activation Rules.
 
+Design, plan, build, debug and ship route on `canSwitch` from `worktrees serena-check` and verified chat isolation (`.bkit/prompts.md` § Language-server lookups). Subagents use text search in their assigned directory. A parent chat that switched restores and verifies the main project before closing, flushing, handing over or exiting early.
+
 ```
 .bkit/core/workflows/
 ├── bkit-design.md         # Workflow 1/5 — 12 steps; hard stop after summary

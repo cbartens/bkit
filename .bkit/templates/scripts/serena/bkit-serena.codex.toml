@@ -4,6 +4,6 @@
 command = "/bin/bash"
 args = [
   "-c",
-  'root=$(git rev-parse --show-toplevel) && exec "$root/scripts/serena/bkit-serena-mcp.sh"',
+  'root=$(git rev-parse --show-toplevel) && exec "$root/scripts/serena/bkit-serena-mcp.sh" --verified-desktop-chat',
 ]
 default_tools_approval_mode = "approve"

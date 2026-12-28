@@ -8,7 +8,7 @@
     "reason": "Decision order: departing from any recorded decision goes to the human (owner, 28 Dec 2026)"
   },
   "workflows": {
-    "ceiling": 57895,
-    "reason": "Decision order now lists the options first, then ranks them (owner, 28 Dec 2026)"
+    "ceiling": 58782,
+    "reason": "1308: merge dev + Serena worktree switch/restore clauses across 5 workflows"
   }
 }

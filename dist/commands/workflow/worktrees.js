@@ -53,6 +53,206 @@ function fidOf(value) {
 }
 export const worktreeDir = (root, fid) => path.join(root, ".worktrees", fid);
 export { parseWorktreeHolding, resolveFeatureWorktree };
+/** Eligibility evidence only: unsupported YAML uses scoped search, never activation. */
+export function serenaWorktreeCheck(target, cwd) {
+    const searchRoot = path.resolve(target);
+    const refuse = (reason) => ({
+        canSwitch: false,
+        reason: `${reason}; keep the current project unchanged and use text search rooted at ${searchRoot}`,
+        searchRoot,
+    });
+    const commonDir = git(cwd ?? searchRoot, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+    ]);
+    if (!commonDir) {
+        return refuse("target is not inside the current git repository for activate_project");
+    }
+    let realCommon;
+    let realTarget;
+    try {
+        realCommon = fs.realpathSync(commonDir);
+        realTarget = fs.realpathSync(searchRoot);
+    }
+    catch {
+        return refuse("target directory does not exist for activate_project");
+    }
+    const mainRoot = path.dirname(realCommon);
+    const worktreesRoot = path.join(mainRoot, ".worktrees");
+    const isMainCheckout = realTarget === mainRoot;
+    let isLinkedWorktree = false;
+    if (!isMainCheckout) {
+        const rel = path.relative(worktreesRoot, realTarget);
+        if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+            const targetTop = git(realTarget, ["rev-parse", "--path-format=absolute", "--show-toplevel"]);
+            const targetCommon = git(realTarget, [
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ]);
+            try {
+                isLinkedWorktree =
+                    targetTop !== null &&
+                        targetCommon !== null &&
+                        fs.realpathSync(targetTop) === realTarget &&
+                        fs.realpathSync(targetCommon) === realCommon;
+            }
+            catch {
+                isLinkedWorktree = false;
+            }
+        }
+    }
+    if (!isMainCheckout && !isLinkedWorktree) {
+        return refuse("target must resolve to the current repository main checkout or a linked worktree under .worktrees/");
+    }
+    const directory = path.join(realTarget, ".serena");
+    try {
+        const local = fs.readFileSync(path.join(directory, "project.local.yml"), "utf-8");
+        if (local.split(/\r?\n/).some((line) => line.trim() && !line.trimStart().startsWith("#"))) {
+            return refuse("project.local.yml overrides have not been verified for activate_project");
+        }
+    }
+    catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+            return refuse("cannot read project.local.yml to verify activate_project");
+        }
+    }
+    let source;
+    try {
+        source = fs.readFileSync(path.join(directory, "project.yml"), "utf-8");
+    }
+    catch {
+        return refuse("cannot read project.yml to verify activate_project");
+    }
+    const lines = source.split(/\r?\n/).map((line) => line.replace(/\s+#.*$/, ""));
+    const keys = new Set();
+    for (const line of lines) {
+        if (!line.trim() || line.trimStart().startsWith("#"))
+            continue;
+        if (/\t|<<:|^[ \t]*(?:---|\.\.\.)/.test(line)) {
+            return refuse("unsupported project YAML for activate_project");
+        }
+        if (/^\S/.test(line)) {
+            const match = /^([a-z_]+):(?:\s|$)/.exec(line);
+            if (!match || keys.has(match[1]))
+                return refuse("ambiguous project YAML for activate_project");
+            keys.add(match[1]);
+        }
+    }
+    const start = lines.findIndex((line) => /^excluded_tools:/.test(line));
+    if (start < 0)
+        return refuse("project.yml has no explicit excluded_tools for activate_project");
+    const value = lines[start].slice("excluded_tools:".length).trim();
+    let entries;
+    if (value.startsWith("[") && value.endsWith("]")) {
+        entries = value.slice(1, -1).trim() ? value.slice(1, -1).split(",") : [];
+    }
+    else if (value === "") {
+        entries = [];
+        for (const line of lines.slice(start + 1)) {
+            if (!line.trim() || line.trimStart().startsWith("#"))
+                continue;
+            if (/^\S/.test(line))
+                break;
+            const item = /^ +-[ ]+(.+)$/.exec(line);
+            if (!item)
+                return refuse("unsupported excluded_tools for activate_project");
+            entries.push(item[1]);
+        }
+    }
+    else {
+        return refuse("unsupported excluded_tools for activate_project");
+    }
+    for (const entry of entries) {
+        const match = /^(?:([a-z_]+)|"([a-z_]+)"|'([a-z_]+)')$/.exec(entry.trim());
+        if (!match)
+            return refuse("unsupported excluded_tools for activate_project");
+        if ((match[1] ?? match[2] ?? match[3]) === "activate_project") {
+            return refuse("target excludes activate_project, preventing a return switch");
+        }
+    }
+    const isEmptyYamlValue = (raw) => /^(?:|null|~|\[\]|\{\}|""|'')$/i.test(raw.trim());
+    let inLsSettings = false;
+    for (const [index, line] of lines.entries()) {
+        if (!line.trim() || line.trimStart().startsWith("#"))
+            continue;
+        if (/^\S/.test(line)) {
+            inLsSettings = /^ls_specific_settings:/.test(line);
+            if (inLsSettings) {
+                const inlineLs = line.slice("ls_specific_settings:".length).trim();
+                if (/(?:^|[\s{,])['"]?(?:ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:/.test(inlineLs)) {
+                    return refuse("ls_specific_settings command overrides are not allowed for activate_project");
+                }
+            }
+        }
+        else if (inLsSettings) {
+            const cmdKey = /^\s*['"]?(ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:(.*)$/.exec(line);
+            if (cmdKey) {
+                const keyIndent = line.length - line.trimStart().length;
+                const val = cmdKey[2].trim();
+                if (!isEmptyYamlValue(val)) {
+                    return refuse(`ls_specific_settings ${cmdKey[1]} is not allowed for activate_project`);
+                }
+                const next = lines
+                    .slice(index + 1)
+                    .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+                if (next) {
+                    const nextIndent = next.length - next.trimStart().length;
+                    if (nextIndent > keyIndent ||
+                        (nextIndent === keyIndent && /^-(?:\s|$)/.test(next.trimStart()))) {
+                        return refuse(`ls_specific_settings ${cmdKey[1]} is not allowed for activate_project`);
+                    }
+                }
+            }
+            else if (/(?:^|[\s{,])['"]?(?:ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:/.test(line)) {
+                return refuse("ls_specific_settings command overrides are not allowed for activate_project");
+            }
+        }
+        if (/^activation_command:/.test(line)) {
+            const val = line.slice("activation_command:".length).trim();
+            if (!isEmptyYamlValue(val)) {
+                return refuse("activation_command is not allowed for activate_project");
+            }
+            const next = lines
+                .slice(index + 1)
+                .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+            if (next && /^\s/.test(next)) {
+                return refuse("activation_command is not allowed for activate_project");
+            }
+        }
+        if (/^initial_prompt:/.test(line)) {
+            const val = line.slice("initial_prompt:".length).trim();
+            if (!isEmptyYamlValue(val)) {
+                return refuse("initial_prompt is not allowed for activate_project");
+            }
+            const next = lines
+                .slice(index + 1)
+                .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+            if (next && /^\s/.test(next)) {
+                return refuse("initial_prompt is not allowed for activate_project");
+            }
+        }
+        if (/^default_modes:\s*$/.test(line)) {
+            const next = lines
+                .slice(index + 1)
+                .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+            if (next && /^\s/.test(next))
+                return refuse("unsupported project mode overrides for activate_project");
+        }
+        if (/^fixed_tools:/.test(line) && !/^fixed_tools:\s*\[\]\s*$/.test(line)) {
+            return refuse("fixed_tools may disable activate_project");
+        }
+        if (/^default_modes:/.test(line) && !/^default_modes:\s*(?:\[\]|null)?\s*$/.test(line)) {
+            return refuse("unsupported project mode overrides for activate_project");
+        }
+        if (/^added_modes:/.test(line) &&
+            !/^added_modes:\s*\[(?:\s*['"]?no-memories['"]?\s*)?\]\s*$/.test(line)) {
+            return refuse("unsupported project tool overrides for activate_project");
+        }
+    }
+    return { canSwitch: true, reason: "target does not exclude activate_project", searchRoot };
+}
 /** `.worktree-owned` is shared across worktrees; session invocation state stays separate. */
 export function ownershipMarker(root, fid) {
     const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
@@ -1714,6 +1914,22 @@ export const worktreesCommand = {
     noun: "worktrees",
     summary: "Set up and remove the per-feature worktrees under .worktrees/.",
     verbs: {
+        "serena-check": {
+            summary: "Check target project switching restrictions without activating Serena.",
+            use: "workflow",
+            flags: [
+                { name: "target", type: "string", required: true, help: "absolute target checkout path" },
+            ],
+            output: {
+                canSwitch: "whether the target permits a return switch; host isolation still required",
+                reason: "eligibility or scoped-search fallback explanation",
+                searchRoot: "absolute text search root",
+            },
+            run(ctx) {
+                ctx.emit(serenaWorktreeCheck(String(ctx.flags.target), ctx.cwd));
+                return EXIT.OK;
+            },
+        },
         setup: {
             summary: "Create, resume or adopt the feature's worktree (Step 2 — Worktree Setup).",
             use: "workflow",

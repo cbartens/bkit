@@ -56,6 +56,7 @@ import {
   hasNewerBkit,
   hasTestLinter,
   hasUnsharedFriction,
+  listMcpServers,
   missingMcpHosts,
   readsBkitText,
   stripUnsafeTipChars,
@@ -127,9 +128,25 @@ function serenaHostTarget(host: ModuleFlag): string | null {
   }
 }
 
+/** True when an enabled Antigravity workspace plugin registers Serena under a workspace alias. */
+function hasAntigravitySerenaPlugin(cwd: string): boolean {
+  return listMcpServers(cwd).some(
+    (s) => s.file.startsWith(".agents/plugins/") && /(?:^|[-_])serena(?:$|[-_])/i.test(s.name),
+  );
+}
+
+/** Installed hosts still missing Serena, treating an Antigravity workspace-alias plugin as wired. */
+function missingSerenaHosts(cwd: string): ModuleFlag[] {
+  const missing = missingMcpHosts(cwd, "serena");
+  if (missing.includes("antigravity") && hasAntigravitySerenaPlugin(cwd)) {
+    return missing.filter((host) => host !== "antigravity");
+  }
+  return missing;
+}
+
 /** The `serena` tip's `ask` / `steps` for the hosts still missing `serena` (or `.serena/project.yml`). */
 function serenaTipText(cwd: string): { ask: string; steps: string } {
-  const targets = missingMcpHosts(cwd, "serena")
+  const targets = missingSerenaHosts(cwd)
     .map(serenaHostTarget)
     .filter((t): t is string => t !== null);
   if (targets.length === 0) {
@@ -435,8 +452,7 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     ask: "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/, then add the `serena` server from scripts/serena/bkit-serena.mcp.json to .mcp.json (details: .bkit/templates.md § Serena).",
     steps: SERENA_STEPS,
     resolve: serenaTipText,
-    fires: (cwd) =>
-      !exists(cwd, ".serena/project.yml") || missingMcpHosts(cwd, "serena").length > 0,
+    fires: (cwd) => !exists(cwd, ".serena/project.yml") || missingSerenaHosts(cwd).length > 0,
   },
   {
     id: "ci-workflow",

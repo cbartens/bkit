@@ -127,11 +127,15 @@ Subscription hosts keep the eager mapping, because on a plan you already paid fo
 **Language-server lookups.** Every agent carrying `Grep` also lists `mcp__serena__*` directly after `Glob`, except `bkit-utility-compress-markdown` and `bkit-build-install-skills`, because neither reads source.
 
 - A Claude subagent with a `tools:` list reaches an MCP tool only when the list names it. An entry for an unwired server is dropped silently, and the agent still starts (probed Claude 2.1.295 + Serena 1.7.0: explicit names, `mcp__serena__*`, and bare `mcp__serena` all grant; omitted → none).
-- The wildcard grants every tool Serena advertises. The shared lookup context blocks edits, shell commands, memory access, project listing and switching even before a project opens. Keep the project read-only too. See `.bkit/templates.md` § Serena.
-- Check the worker's actual checkout before a relative lookup. Two desktop chats with separate servers do not establish isolation for subagents. For an uncertain target, search the intended worktree by absolute path. See `.bkit/providers.md` § Serena worktree isolation.
+- Both contexts exclude edits, shell commands, memories and `get_current_config`. The launcher defaults to the locked context. Keep the project read-only too. See `.bkit/templates.md` § Serena.
+- Switch only in Claude Code or Codex desktop chats with verified per-chat isolation and a passing return-switch check.
+- Keep the opened project on Cursor, OpenCode Desktop and Antigravity (shared), Pi, unknown hosts and unverified modes. Use text search from the first lookup.
+- Subagents use text search unless independently verified for isolation. See `.bkit/providers.md` § Serena worktree isolation.
+- Run text search in `{WORKTREE_PATH}` with `rg` or, if unavailable, `git grep`.
+- **If** neither exists → use host file search in that directory and read matches by absolute path.
 - Serena is named by product only here, because the template ships with bkit (`.bkit/templates.md` § Serena). Prompt bodies and the `.agents/rules.md` `Language server first` / `Code reads` rules stay capability-worded.
 - Codex ignores `tools:`, so a wired server is reachable regardless.
-- Antigravity subagents inherit workspace and user servers. Select the workspace plugin and check for a competing global entry.
+- Antigravity subagents inherit workspace and user servers. Select the workspace plugin `.agents/plugins/bkit-serena/` and check for a competing global entry.
 - Cursor passes the entry through verbatim and ignores `tools:`, so a wired server is reachable regardless.
 - OpenCode respells `mcp__<server>__<tool>` as `<server>_<tool>` (its MCP tool ids) in its `tools` map → `serena_*`.
 

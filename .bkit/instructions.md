@@ -1277,11 +1277,11 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:530`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:541`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-design:219`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-design:229`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-plan:233`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-plan:243`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
 
 ```text
@@ -1488,7 +1488,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-annotations`, `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:664`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:690`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -1731,7 +1731,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:664`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:690`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -7267,6 +7267,148 @@ Your working directory is `{WORKTREE_PATH}`: resolve every path against it, and 
 
 ```retired
 Switch into working directory `cd "{WORKTREE_PATH}"` → verify with `pwd` → use for all subsequent file operations.
+```
+
+### workflow-subagent-search
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+Use only text search there.
+```
+
+```retired
+Follow `.bkit/prompts.md` § Language-server lookups; subagents use text search scoped to this directory.
+Use only text search rooted at `{WORKTREE_PATH}`.
+Use only text search rooted at `{REPO_ROOT}`.
+```
+
+### workflow-language-server-check
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+**Language-server lookups:** Before switching:
+```
+
+```retired
+**Language-server lookups:** Before switching projects, run `"{BKIT}" worktrees serena-check --target="{WORKTREE_PATH}"`.
+**Language-server lookups:** Before any project switch, run `"{BKIT}" worktrees serena-check --target="{WORKTREE_PATH}"`. Only a verified isolated parent chat may switch when `canSwitch` is true, per `.bkit/prompts.md` § Language-server lookups. Otherwise keep the current project unchanged, explain `reason`, and use text search rooted at `searchRoot`. Subagents use that scoped search without switching.
+```
+
+### workflow-language-server-restore
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** this chat switched projects → **Restore `{REPO_ROOT}`**.
+```
+
+```retired
+**If** this parent chat switched projects during this run:
+**If** this chat switched projects during the run → restore the language server to `{REPO_ROOT}` before closing or flushing the worktree.
+**If** this parent chat switched its language server during this run → restore it to `{REPO_ROOT}` before closing or flushing the worktree. Verify the main checkout's project is active. If no switch occurred, leave the current project unchanged. If restoration fails, explain the failure and use text search explicitly rooted at `{REPO_ROOT}` for later lookups.
+**If** this parent chat switched projects → restore the language server to `{REPO_ROOT}` before the close. If no switch occurred, leave it unchanged. If restoration fails, report it and use text search rooted at `{REPO_ROOT}`.
+```
+
+### workflow-lookup-exit
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+**Restore `{REPO_ROOT}`** before close, flush, handover or early exit only after switching projects:
+```
+
+```retired
+**Restore `{REPO_ROOT}`** before any close, flush, handover or early exit only if this parent chat switched projects during the run:
+```
+
+### workflow-lookup-restore
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+Switch the language server back to `{REPO_ROOT}`.
+```
+
+```retired
+Restore the language server to `{REPO_ROOT}` before closing or flushing the worktree.
+```
+
+### workflow-lookup-eligibility
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** this Claude Code or Codex desktop parent chat has verified per-chat isolation **and** `canSwitch` = true → it may switch to `{WORKTREE_PATH}`.
+```
+
+```retired
+**If** this parent chat has verified per-chat isolation (`.bkit/prompts.md` § Language-server lookups) **and** `canSwitch` = true → it may switch to `{WORKTREE_PATH}`.
+```
+
+### workflow-lookup-fallback
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+**Else** → leave the project unchanged.
+```
+
+### workflow-lookup-reason
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+Explain `reason` or unverified isolation.
+```
+
+```retired
+Explain the isolation limit or `reason`.
+```
+
+### workflow-lookup-search
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+Use text search within `searchRoot`.
+```
+
+```retired
+Use text search rooted at `searchRoot`.
+```
+
+### workflow-lookup-verification
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+Verify that `{REPO_ROOT}` is active.
+```
+
+### workflow-lookup-return-failure
+
+- workflow: repeatable
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** either step fails → report why without quoting Serena's `Existing project names` list or other checkouts' paths, and use text search rooted at `{REPO_ROOT}`.
+```
+
+```retired
+**If** either step fails → report why and use text search rooted at `{REPO_ROOT}`.
+**If** restoration or verification fails → report the failure and use text search rooted at `{REPO_ROOT}`.
 ```
 
 ### workflow-parallel

@@ -11,7 +11,9 @@
     "serena": {
       "type": "stdio",
       "command": "${CLAUDE_PROJECT_DIR:-.}/scripts/serena/bkit-serena-mcp.sh",
-      "args": []
+      "args": [
+        "--verified-desktop-chat"
+      ]
     }
   }
 }

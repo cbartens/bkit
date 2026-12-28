@@ -33,7 +33,7 @@ import { buildTrackerSetupAdvisory } from "../after/github.js";
 import { buildDepUpdaterSetupAdvisory, detectProjectDocs } from "../after/tools.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { CONFIG_DEFAULTS, readBkitConfig } from "../../shared/settings.js";
-import { anyWorkflowMentions, claudeSettingsHas, claudeSettingsValue, codexTopLevelValue, codexUnapprovedMcpServers, exists, hasJsTestRunner, hasLintStagedConfig, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, missingMcpHosts, readsBkitText, stripUnsafeTipChars, stripUnsafeTipPath, unlockedMcpServers, } from "./detect.js";
+import { anyWorkflowMentions, claudeSettingsHas, claudeSettingsValue, codexTopLevelValue, codexUnapprovedMcpServers, exists, hasJsTestRunner, hasLintStagedConfig, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, listMcpServers, missingMcpHosts, readsBkitText, stripUnsafeTipChars, stripUnsafeTipPath, unlockedMcpServers, } from "./detect.js";
 const hosts = (cwd) => detectInstalledHostModules(cwd);
 /** Every phase workflow. A value import of `COMPLY_PHASES` would cycle through cli.ts. */
 export const ALL_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
@@ -64,9 +64,21 @@ function serenaHostTarget(host) {
             return null;
     }
 }
+/** True when an enabled Antigravity workspace plugin registers Serena under a workspace alias. */
+function hasAntigravitySerenaPlugin(cwd) {
+    return listMcpServers(cwd).some((s) => s.file.startsWith(".agents/plugins/") && /(?:^|[-_])serena(?:$|[-_])/i.test(s.name));
+}
+/** Installed hosts still missing Serena, treating an Antigravity workspace-alias plugin as wired. */
+function missingSerenaHosts(cwd) {
+    const missing = missingMcpHosts(cwd, "serena");
+    if (missing.includes("antigravity") && hasAntigravitySerenaPlugin(cwd)) {
+        return missing.filter((host) => host !== "antigravity");
+    }
+    return missing;
+}
 /** The `serena` tip's `ask` / `steps` for the hosts still missing `serena` (or `.serena/project.yml`). */
 function serenaTipText(cwd) {
-    const targets = missingMcpHosts(cwd, "serena")
+    const targets = missingSerenaHosts(cwd)
         .map(serenaHostTarget)
         .filter((t) => t !== null);
     if (targets.length === 0) {
@@ -322,7 +334,7 @@ export const SETUP_TIPS = [
         ask: "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/, then add the `serena` server from scripts/serena/bkit-serena.mcp.json to .mcp.json (details: .bkit/templates.md § Serena).",
         steps: SERENA_STEPS,
         resolve: serenaTipText,
-        fires: (cwd) => !exists(cwd, ".serena/project.yml") || missingMcpHosts(cwd, "serena").length > 0,
+        fires: (cwd) => !exists(cwd, ".serena/project.yml") || missingSerenaHosts(cwd).length > 0,
     },
     {
         id: "ci-workflow",

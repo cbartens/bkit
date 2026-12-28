@@ -469,6 +469,25 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("serena").fires(cwd)).toBe(false);
   });
 
+  it("serena tip names the Cursor snippet and the Antigravity workspace plugin", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { serena: { type: "local", command: ["s"] } } }),
+    );
+    write(".cursor/agents/x.md");
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    const { ask } = tip("serena").resolve!(cwd);
+    expect(ask).toContain("bkit-serena.cursor.json");
+    expect(ask).toContain(".cursor/mcp.json");
+    expect(ask).toContain(".agents/plugins/bkit-serena/");
+    expect(ask).not.toContain("bkit-serena.antigravity.json");
+  });
+
   it("serena resolve names only the installed hosts still missing serena with per-host targets including Cursor and Antigravity", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
     write(".serena/project.yml", "project_name: demo\n");
@@ -544,6 +563,33 @@ describe("SETUP_TIPS — detection", () => {
       JSON.stringify({ mcpServers: { serena: { command: "/bin/bash" } } }),
     );
     expect(serenaTip.fires(cwd)).toBe(false);
+  });
+
+  it("serena tip stays quiet when an Antigravity workspace plugin registers serena under the serena_ws alias without a global config", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    expect(tip("serena").fires(cwd)).toBe(true);
+
+    write(".agents/plugins/bkit-serena/plugin.json", JSON.stringify({ name: "bkit-serena" }));
+    write(
+      ".agents/plugins/bkit-serena/mcp_config.json",
+      JSON.stringify({
+        mcpServers: {
+          serena_ws: {
+            command: "/bin/bash",
+            args: [
+              "-c",
+              'root=$(git rev-parse --show-toplevel) && exec "$root/scripts/serena/bkit-serena-mcp.sh"',
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(tip("serena").fires(cwd)).toBe(false);
   });
 
   it("serena resolve prompts only for .serena/project.yml when every installed host already configures serena", () => {
