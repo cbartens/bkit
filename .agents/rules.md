@@ -254,10 +254,11 @@ Goals decide by `Decision order`: no option is picked against one, and the earli
 - **Runs finish unattended:** A run asks the owner only for decisions that need a human. Every other stop, question or hand repair is a defect.
 - **Fewer tokens:** Every line an agent reads is sent again on each later request. Prefer the change that puts fewer lines in front of an agent.
 - **Build on the host:** bkit carries one set of agent-run best practices (workflows, prompts, guards) across hosts, so switching hosts changes nothing the owner sees. Each host's native features come first. Where a feature is missing or falls short, bkit fills the gap where feasible to bring weaker hosts up to the same standard. Before building, check native alternatives and the host's plans. Weigh the benefit of closing the gap now against the cost of building and maintaining the addition.
+- **Same job, same steps:** Workflows and prompts that do the same job use the same command, steps, order and wording on every host, unless the job or a proven host limit requires a difference. Where versions differ, align them all on the best one.
 - **Engine over agents:** Anything with one right answer (counting, routing, resume points, ledger rows, gate checks) belongs in a `bkit <noun> <verb>` command. A model turn is for writing code or for a call that needs judgement (design, review, diagnosis).
 - **Checks over instructions:** Enforce a requirement that matters with a gate that fails, not with a sentence asking the agent to comply.
 - **Agents mean well:** bkit assumes agents follow instructions and try to do the right thing. Build guards and gates for honest mistakes (a misread step, a skipped check, a wrong default), not for an agent trying to get around them. Untrusted input stays in scope: an injected instruction misleads an honest agent.
-- **One home per fact:** Keep each kind of fact in one plain file, ledger or tracker comment, and point to it from everywhere else instead of copying it.
+- **One home per fact:** Keep each kind of fact in one plain file, ledger or tracker comment, and point to it from everywhere else instead of copying it. Exception: `pnpm instructions:sync` copies each instruction agents need inline from its one home.
 - **Nothing is fixed:** No rule, workflow step, prompt, gate or doc is beyond question, these goals included. When changing one would serve a goal better, propose the change with evidence, and follow the current text until the owner approves.
 
 ## Project Settings
