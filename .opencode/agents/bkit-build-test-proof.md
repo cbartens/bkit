@@ -12,7 +12,7 @@ tools:
   write: true
   edit: true
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Independent reviewer verifying pre-fix replay failures and historical test equivalence for unproven planned tests.
 **Scope:** The input and the Read / Update / Create section set the scope.

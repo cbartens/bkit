@@ -2,7 +2,7 @@
 name: bkit-debug
 description: "Debug Feature — Autonomous diagnosis and remediation (Antigravity)"
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Whole prompt:** Read this file in full with `read_file` / `view_file` (`.agents/plugins/bkit/skills/bkit-debug/SKILL.md`) before you do anything else, because the skill loader passes on only its first 24,000 bytes. The last section is § 🔒 Gate 11 — Close Workflow.
 

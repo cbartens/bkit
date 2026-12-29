@@ -8,7 +8,7 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 
 ---
 
-## [Unreleased]
+## [6.4.0] — 2026-12-29
 
 ### Added
 
@@ -19,6 +19,7 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 - **Build asks once before it builds a plan nobody reviewed.** Set `bkit.workflows.build.plan.ask` to `false` in `package.json` to go ahead without the question; the plan is then recorded as unreviewed. See [#909 — Build ignores the plan's unticked human-confirmation boxes](https://github.com/cbartens/bkit/issues/909) and [#1335 — Plan review ignores its ask setting in managed runs and at ship](https://github.com/cbartens/bkit/issues/1335).
 - **In a managed run, the manager answers the workers' routine questions, and each answer is recorded as the manager's own.** `bkit decisions apply --by=manager` records it with the step that decided it, and refuses a question that only you may answer. The manager can also approve a change to a protected file when that change only carries out a decision you already made; the command then needs your exact words (`--words`) and a link to the decision (`--evidence`). It can accept an unproven test when the engine has checked the proof. CI workflows, secrets, environment files, releases, deployment, access and anything that loosens a check stay yours. See [#1153 — Who may answer each ask-the-human rule in a managed run](https://github.com/cbartens/bkit/issues/1153), [#1300 — A manager's answer can only be recorded as headless or owner](https://github.com/cbartens/bkit/issues/1300), [#1360 — Let the manager approve edits that carry out an owner decision](https://github.com/cbartens/bkit/issues/1360) and [#1370 — Managed-run history-equivalence test-proof closure and ship check](https://github.com/cbartens/bkit/issues/1370).
 - **The install guide says what a version number means.** MAJOR is a major feature, MINOR is improvements and PATCH is bug fixes. Any release can hold a breaking change, and this changelog marks each one `BREAKING`. See [#1323 — Write a versioning policy for breaking changes](https://github.com/cbartens/bkit/issues/1323).
+- **Antigravity gets a cloud setup file too.** `bkit install --antigravity` writes `.agents/plugins/bkit/bkit-cloud.md`, with everything to paste into Antigravity Remote Agents. It holds real keys, so Git ignores it, only your user can read it, and uninstall deletes it. See [#1365 — Set up a bkit cloud environment for Claude, Codex and Cursor](https://github.com/cbartens/bkit/issues/1365).
 
 ### Changed
 
@@ -39,6 +40,7 @@ Any release can hold a breaking change, marked `BREAKING` in its entry. What the
 - **Serena lookups no longer read the wrong checkout during a build.** Serena stays on the checkout it opened, and agents use text search in the feature worktree. Only a Claude Code or Codex desktop chat known to have its own Serena may switch, after `bkit worktrees serena-check` allows it. On Antigravity, Serena opens your project through the workspace plugin template `.bkit/templates/.agents/plugins/bkit-serena/`. See [#1308 — Serena lookups fail in build worktrees; Antigravity opens no project](https://github.com/cbartens/bkit/issues/1308).
 - **On Antigravity, a long workflow starts with all of its steps.** An interactive Antigravity CLI chat passes only the first 24,000 bytes of a skill to the agent, and five bkit workflow skills are longer. Each of these now opens with a line that tells the agent to read the whole file first.
 - **The shell guard checks every write it has read in a long command.** It stopped listing a command's writes after 64 files or 200 ms, so a later write to a bkit ledger or a live hook or permission file got advice instead of a refusal. Now the 64-file limit stops only the advice. When the time limit stops the guard before it has read the whole command, the ledger and live-file checks cover the part it read.
+- **The cloud setup files match what the hosts really offer.** The Codex script installs its tools without root access and sends Node's downloads through the Codex proxy, and the steps for Claude, Codex and Cursor follow the current screens. The docs now say that Codex Cloud does not run bkit's agent hooks, so review its changes as unguarded. See [#1365 — Set up a bkit cloud environment for Claude, Codex and Cursor](https://github.com/cbartens/bkit/issues/1365).
 
 ### Upgrade Notes
 

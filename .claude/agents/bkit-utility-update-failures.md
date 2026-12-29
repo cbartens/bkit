@@ -17,7 +17,7 @@ permissionMode: acceptEdits
 maxTurns: 400
 autoCompactWindow: 400000
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior editor closing failures the codebase has already resolved.
 **Scope:** The input or the session prompt sets the scope.

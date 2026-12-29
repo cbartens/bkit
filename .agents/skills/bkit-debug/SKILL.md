@@ -2,7 +2,7 @@
 name: bkit-debug
 description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-debug/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-debug/SKILL.md` instead.
 

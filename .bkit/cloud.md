@@ -1,6 +1,6 @@
 # Cloud agent environments — Claude on the web, Codex Cloud, Cursor Cloud Agents, Antigravity Remote Agents and OpenCode
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
 > **Purpose:** The canonical reference for Claude on the web, Codex Cloud, Cursor Cloud Agents, Antigravity Remote Agents and OpenCode cloud runners. Install writes one setup file per installed host, which holds the steps, the scripts and the resolved keys (§ Generated setup files). This file holds what those files leave out. Environments do not depend on the tracker. Claude, OpenCode and Codex runs dispatch from one unified `bkit-cloud.yml` (one agent per run), and Cursor uses its native triggers. You start Codex Cloud and Antigravity sessions by hand (§ Cloud-agent support matrix).

@@ -1,7 +1,7 @@
 ---
 description: "Design Feature — Autonomous design phase"
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 # Design Feature (Workflow 1/5)
 
