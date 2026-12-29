@@ -36,6 +36,7 @@ Dropped (issue comment, 27 December 2026): "The guard fails if the crash comes b
 | --- | --- | --- | --- |
 | `engines.node`, `.nvmrc` and `engineStrict` agree on the 24.22.0 floor | unit | `.bkit/core/engine/audits/repo/package-json.test.ts` | 1 |
 | The pinned cloud Node version satisfies the full `engines.node` floor | unit | `.bkit/core/engine/install/cloud-env.test.ts` | 1 |
+| the Cursor install command runs pnpm on the pinned Node when another Node comes first on PATH | Unit | `.bkit/core/engine/audits/templates/templates-content.test.ts` | 3 |
 
 ## Out of Scope
 
@@ -157,3 +158,18 @@ None open.
 <!-- bkit:task 2 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 3 start -->
+
+- [ ] **TASK 3:** A new Cursor Cloud Build may stop at `pnpm install`, because Cursor's own Node 22.24.0 can come first on the search path and pnpm now refuses it
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.cursor/environment.json:5` · **Round:** 1
+  - **DONE WHEN:** the `install` command in `.bkit/templates/.cursor/environment.json` and its identical copy `.cursor/environment.json` runs pnpm on the image's pinned Node whatever `PATH` Cursor sets (for example by putting `/usr/local/bin` first). Both are environment files, so the owner approves the exact change first. A Cursor Build of a commit that holds `engineStrict: true` and passes its `install` command closes this finding with no change.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/templates/templates-content.test.ts` `the Cursor install command runs pnpm on the pinned Node when another Node comes first on PATH` fails on the command setting no `PATH`, so a stub Node placed first is the one pnpm starts on
+
+<!-- bkit:task 3 end -->
+<!-- bkit:group 2 end -->
