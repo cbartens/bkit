@@ -13,31 +13,16 @@ export function loopFixture(ask = true, max = 2) {
     return result.stdout.trim();
   };
   git("init", "-q");
-  git(
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "--allow-empty",
-    "-qm",
-    "base",
-  );
+  git("config", "user.name", "test");
+  git("config", "user.email", "test@example.invalid");
+  git("commit", "--allow-empty", "-qm", "base");
   const logs = path.join(root, "docs/plans/202612/logs/7-loop");
   fs.mkdirSync(logs, { recursive: true });
   const file = path.join(logs, "status.jsonl");
   const plan = path.join(root, "docs/plans/202612/7-loop-plan.md");
   fs.writeFileSync(plan, "- [ ] **TASK 1:** repair\n");
   git("add", plan);
-  git(
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "-qm",
-    "initial plan",
-  );
+  git("commit", "-qm", "initial plan");
   const sha = git("rev-parse", "HEAD");
   let clock = 0;
   const at = () => new Date(Date.UTC(2026, 11, 1, 0, 0, clock++)).toISOString();

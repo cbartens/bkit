@@ -1483,13 +1483,25 @@ describe("multi-host Serena and harness ignore templates", () => {
     );
     fs.writeFileSync(path.join(root, ".serena/project.yml"), pythonProject);
 
+    // The machine may hold a real node or serena in a system folder, so PATH holds only the
+    // tools the wrapper calls, and its fixed fallback folders point at one that does not exist.
+    for (const tool of ["bash", "dirname", "awk"]) {
+      const real = ["/usr/bin", "/bin"].map((dir) => path.join(dir, tool)).find(fs.existsSync);
+      expect(real, tool).toBeDefined();
+      fs.symlinkSync(real!, path.join(serenaBin, tool));
+    }
     const wrapper = path.join(root, "scripts/serena/bkit-serena-mcp.sh");
-    const envNoNode = { HOME: homeDir, PATH: `${serenaBin}:/usr/bin:/bin` };
+    const noHostBin = path.join(homeDir, "no-host-bin");
+    const isolated = wrapperTemplate.replace(/\/opt\/homebrew\/bin|\/usr\/local\/bin/g, noHostBin);
+    expect(isolated).toContain(`${noHostBin} ${noHostBin}; do`);
+    expect(isolated).toContain(`${noHostBin}/serena; do`);
+    fs.writeFileSync(wrapper, isolated);
+    const envNoNode = { HOME: homeDir, PATH: serenaBin };
     const pyRun = spawnSync(wrapper, [], { cwd: root, env: envNoNode, encoding: "utf-8" });
     expect(pyRun.status, pyRun.stderr).toBe(0);
     expect(pyRun.stdout).toContain("LAUNCHED");
 
-    const envNoHome = { PATH: `${serenaBin}:/usr/bin:/bin` };
+    const envNoHome = { PATH: serenaBin };
     const noHomeRun = spawnSync(wrapper, [], { cwd: root, env: envNoHome, encoding: "utf-8" });
     expect(noHomeRun.status, noHomeRun.stderr).toBe(0);
     expect(noHomeRun.stderr).not.toContain("unbound variable");

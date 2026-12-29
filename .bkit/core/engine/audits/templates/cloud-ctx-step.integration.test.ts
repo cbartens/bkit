@@ -2013,97 +2013,94 @@ describe.skipIf(!hasTools)("bkit-cloud.yml waiting-question gate and build resum
     expect(assertAnsweredBuildResumesOnce("failure")).toBe("build");
   });
 
-  it("neither trigger accepts a stale, unrelated or unauthorized answer", () => {
-    const baseMs = Date.parse("2026-07-01T00:00:00Z");
-    const cases: Array<{ name: string; extraRows: object[] }> = [
-      { name: "stale answer only on dev", extraRows: [] },
-      {
-        name: "automatic Stop answer",
-        extraRows: [
-          {
-            type: "decision-answer",
-            workflow: "build",
-            at: isoAt(baseMs, 5),
-            file: DECISION_REL,
-            q: 1,
-            answer: "Stop",
-            by: "worker",
-            assumed: true,
-          },
-        ],
-      },
-      {
-        name: "answer for another decision file",
-        extraRows: [
-          {
-            type: "decision-answer",
-            workflow: "build",
-            at: isoAt(baseMs, 5),
-            file: `${REL}/build-decision-1-9.md`,
-            q: 1,
-            answer: "Try again",
-            by: "owner",
-            assumed: false,
-          },
-        ],
-      },
-      {
-        name: "rerun answer",
-        extraRows: [
-          {
-            type: "decision-answer",
-            workflow: "build",
-            at: isoAt(baseMs, 5),
-            file: DECISION_REL,
-            q: 1,
-            answer: "Try again",
-            by: "owner",
-            assumed: false,
-            why: "rerun",
-          },
-        ],
-      },
-      {
-        name: "manager answer in CI",
-        extraRows: [
-          {
-            type: "decision-answer",
-            workflow: "build",
-            at: isoAt(baseMs, 5),
-            file: DECISION_REL,
-            q: 1,
-            answer: "Try again",
-            by: "manager",
-            assumed: true,
-            step: 3,
-          },
-        ],
-      },
-    ];
+  const refusedBaseMs = Date.parse("2026-07-01T00:00:00Z");
+  const refusedAnswers: Array<{ name: string; extraRows: object[] }> = [
+    { name: "stale answer only on dev", extraRows: [] },
+    {
+      name: "automatic Stop answer",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Stop",
+          by: "worker",
+          assumed: true,
+        },
+      ],
+    },
+    {
+      name: "answer for another decision file",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: `${REL}/build-decision-1-9.md`,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+        },
+      ],
+    },
+    {
+      name: "rerun answer",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
+          why: "rerun",
+        },
+      ],
+    },
+    {
+      name: "manager answer in CI",
+      extraRows: [
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: isoAt(refusedBaseMs, 5),
+          file: DECISION_REL,
+          q: 1,
+          answer: "Try again",
+          by: "manager",
+          assumed: true,
+          step: 3,
+        },
+      ],
+    },
+  ];
 
-    for (const testCase of cases) {
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
-      tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-cloud-wait-case-"));
-      fixture = setupFixture(tmpRoot);
-      const { prHeadDir, headSha } = setupWaitingBuild({ baseMs, extraRows: testCase.extraRows });
+  it.each(refusedAnswers)(
+    "neither trigger accepts a stale, unrelated or unauthorized answer: $name",
+    ({ extraRows }) => {
+      const { prHeadDir, headSha } = setupWaitingBuild({ baseMs: refusedBaseMs, extraRows });
       const statusBefore = fs.readFileSync(path.join(prHeadDir, `${REL}/status.jsonl`), "utf8");
 
       for (const conclusion of ["success", "failure"] as const) {
         const result = runWaitingCtx(conclusion, headSha);
-        expect(result.status, `${testCase.name} (${conclusion}): ${result.stderr}`).toBe(0);
-        expect(result.outputs.skip, `${testCase.name} (${conclusion})`).toBe("true");
-        expect(result.outputs.phase, `${testCase.name} (${conclusion})`).toBeUndefined();
-        expect(
-          verdictMatches(result.summary, "waiting"),
-          `${testCase.name} (${conclusion}): ${result.summary}`,
-        ).toBe(true);
+        expect(result.status, `${conclusion}: ${result.stderr}`).toBe(0);
+        expect(result.outputs.skip, conclusion).toBe("true");
+        expect(result.outputs.phase, conclusion).toBeUndefined();
+        expect(verdictMatches(result.summary, "waiting"), `${conclusion}: ${result.summary}`).toBe(
+          true,
+        );
         expect(
           fs.readFileSync(path.join(prHeadDir, `${REL}/status.jsonl`), "utf8"),
-          `${testCase.name} (${conclusion})`,
+          conclusion,
         ).toBe(statusBefore);
       }
-    }
-  });
+    },
+  );
 
   it("recent activity permits only a released and answered build to resume", () => {
     // Part 1: released + answered build within the 30-minute window resumes on both triggers.

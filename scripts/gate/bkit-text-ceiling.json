@@ -1,7 +1,7 @@
 {
   "rules": {
-    "ceiling": 5945,
-    "reason": "1360: merge dev + carried-out-decision approvals (Q225 A, Q228 B, Q232 A)"
+    "ceiling": 5968,
+    "reason": "owner approved the CI rule for skipped runs in chat, 2026-12-29"
   },
   "prompts": {
     "ceiling": 89857,

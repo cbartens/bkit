@@ -1507,9 +1507,20 @@ it("secretFileKind evaluates repeated wildcards and brace alternations within th
   expect(secretFileKind("~/.ssh/*.pub")).toBeNull();
 
   for (const crafted of ["*".repeat(15) + "z", "{*,*}".repeat(8) + "z"]) {
-    const start = performance.now();
-    expect(secretFileKind(crafted), crafted).toBeNull();
-    expect(performance.now() - start, crafted).toBeLessThan(100);
+    // The fastest of five calls: a pattern whose run time explodes is slow on every call, a cold
+    // start or a busy machine is not. Each call adds one `z`, because V8 caches a compiled RegExp
+    // by its source and repeats of one name would skip a slow compile.
+    const times: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const name = crafted + "z".repeat(i);
+      const start = performance.now();
+      const kind = secretFileKind(name);
+      times.push(performance.now() - start);
+      expect(kind, name).toBeNull();
+    }
+    expect(Math.min(...times), `${crafted}, all times in ms: ${times.join(", ")}`).toBeLessThan(
+      100,
+    );
   }
 });
 

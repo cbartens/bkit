@@ -7585,8 +7585,15 @@ describe("touchedTests across build runs", () => {
 
 describe("Step 7 red-failure capture and red-replayed folding", () => {
   const STATUS = "logs/status.jsonl";
-  const git = (...args: string[]) =>
-    spawnSync("git", args, { cwd, encoding: "utf-8" }).stdout.trim();
+  const git = (...args: string[]) => {
+    const res = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf-8" },
+    );
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout.trim();
+  };
   const sha256 = (text: string) => createHash("sha256").update(text, "utf-8").digest("hex");
   const isRedRow = (row: Record<string, unknown>) =>
     row.type === "step-done" && row.step === "build-tests-red";
@@ -8148,10 +8155,7 @@ describe("Step 7 red-failure capture and red-replayed folding", () => {
     const outsideFile = path.join(outsideDir, "outside.test.ts");
     fs.writeFileSync(outsideFile, "OUTSIDE_CONTENT\n");
     try {
-      const outsideBlob = spawnSync("git", ["hash-object", "-w", "--", outsideFile], {
-        cwd,
-        encoding: "utf-8",
-      }).stdout.trim();
+      const outsideBlob = git("hash-object", "-w", "--", outsideFile);
       fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
       const symPath = "tests/escape-link.test.ts";
       fs.symlinkSync(outsideFile, path.join(cwd, symPath));

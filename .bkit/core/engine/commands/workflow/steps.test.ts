@@ -6763,7 +6763,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     }
   });
 
-  it("steps finish rejects non-object JSON or deleted package.json left by bkit:generate for both HEAD workflow shapes", async () => {
+  describe("steps finish rejects non-object JSON or deleted package.json left by bkit:generate for both HEAD workflow shapes", () => {
     const cases: Array<[string, string]> = [
       ["null", "printf 'null\\n' > package.json"],
       ["array", "printf '[]\\n' > package.json"],
@@ -6777,37 +6777,39 @@ describe("bkit steps finish — a build code step makes the generated output cur
     for (const [kind, cmd] of cases) {
       for (const [shapeName, bkit] of shapes) {
         const label = `${kind}/${shapeName}`;
-        const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
-        const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
-        Object.assign(pkg, bkit);
-        write(cwd, "package.json", JSON.stringify(pkg) + "\n");
-        git(cwd, "add", "package.json");
-        git(cwd, "commit", "-qm", "package shape");
-        const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
-        const head = git(cwd, "rev-parse", "HEAD");
-        vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
-        let result: Awaited<ReturnType<typeof run>>;
-        try {
-          result = await run(cwd, EXECUTE);
-        } finally {
-          vi.unstubAllEnvs();
-        }
-        expect(result.code, `${label}: ${result.err}`).toBe(1);
-        expect(result.err, label).not.toContain("changed bkit.workflows");
-        expect(result.err, label).toMatch(
-          /package\.json.*(malformed|missing|object|deleted|invalid|JSON)|(malformed|missing|deleted).*package\.json/i,
-        );
-        expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
-        expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
-        expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
-        expect(frictionRows(cwd), label).toEqual([
-          expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
-        ]);
+        it(label, async () => {
+          const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
+          const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+          Object.assign(pkg, bkit);
+          write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+          git(cwd, "add", "package.json");
+          git(cwd, "commit", "-qm", "package shape");
+          const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
+          const head = git(cwd, "rev-parse", "HEAD");
+          vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+          let result: Awaited<ReturnType<typeof run>>;
+          try {
+            result = await run(cwd, EXECUTE);
+          } finally {
+            vi.unstubAllEnvs();
+          }
+          expect(result.code, `${label}: ${result.err}`).toBe(1);
+          expect(result.err, label).not.toContain("changed bkit.workflows");
+          expect(result.err, label).toMatch(
+            /package\.json.*(malformed|missing|object|deleted|invalid|JSON)|(malformed|missing|deleted).*package\.json/i,
+          );
+          expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
+          expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
+          expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
+          expect(frictionRows(cwd), label).toEqual([
+            expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+          ]);
+        });
       }
     }
   });
 
-  it("steps finish rejects deleted or non-object post-generation package.json for both HEAD workflow shapes", async () => {
+  describe("steps finish rejects deleted or non-object post-generation package.json for both HEAD workflow shapes", () => {
     const cases: Array<[string, string]> = [
       ["deleted", "rm -f package.json"],
       ["null", "printf 'null\\n' > package.json"],
@@ -6822,32 +6824,34 @@ describe("bkit steps finish — a build code step makes the generated output cur
     for (const [kind, cmd] of cases) {
       for (const [shapeName, bkit] of shapes) {
         const label = `${kind}/${shapeName}`;
-        const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
-        const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
-        Object.assign(pkg, bkit);
-        write(cwd, "package.json", JSON.stringify(pkg) + "\n");
-        git(cwd, "add", "package.json");
-        git(cwd, "commit", "-qm", "package shape");
-        const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
-        const head = git(cwd, "rev-parse", "HEAD");
-        vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
-        let result: Awaited<ReturnType<typeof run>>;
-        try {
-          result = await run(cwd, EXECUTE);
-        } finally {
-          vi.unstubAllEnvs();
-        }
-        expect(result.code, `${label}: ${result.err}`).toBe(1);
-        expect(result.err, label).not.toContain("changed bkit.workflows");
-        expect(result.err, label).toMatch(
-          /package\.json.*(malformed|deleted|object|invalid|JSON)|(malformed|deleted).*package\.json/i,
-        );
-        expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
-        expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
-        expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
-        expect(frictionRows(cwd), label).toEqual([
-          expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
-        ]);
+        it(label, async () => {
+          const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
+          const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+          Object.assign(pkg, bkit);
+          write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+          git(cwd, "add", "package.json");
+          git(cwd, "commit", "-qm", "package shape");
+          const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
+          const head = git(cwd, "rev-parse", "HEAD");
+          vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+          let result: Awaited<ReturnType<typeof run>>;
+          try {
+            result = await run(cwd, EXECUTE);
+          } finally {
+            vi.unstubAllEnvs();
+          }
+          expect(result.code, `${label}: ${result.err}`).toBe(1);
+          expect(result.err, label).not.toContain("changed bkit.workflows");
+          expect(result.err, label).toMatch(
+            /package\.json.*(malformed|deleted|object|invalid|JSON)|(malformed|deleted).*package\.json/i,
+          );
+          expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
+          expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
+          expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
+          expect(frictionRows(cwd), label).toEqual([
+            expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+          ]);
+        });
       }
     }
   });

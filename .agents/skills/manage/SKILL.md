@@ -422,9 +422,10 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 1. In `ship` mode, push after roughly five local landings or at wave end. Reserve one test slot and 15-20 minutes for pre-push, start with no test running, and suspend landings and main-checkout edits until the hook exits.
 2. Right before the push, inspect `git log origin/dev..dev`. **If** a commit is neither a landing from this run nor the run's own records → stop, list it and ask the owner.
 3. Check `bkit ci skip-token --ref=HEAD`. **If** code sits under a trailing docs-only `[skip ci]` commit → add a bare `chore: trigger CI` commit.
-4. **If** the push fails → stop the batch and keep the local history. Never retry automatically, even for a known flaky test. Name the batch's landings, so that each can be tested alone. The guard's one-time refusal of a push is not a failure.
-5. Keep each landing on the unpushed list, across restarts too, until `origin/dev` contains it. Its issue is already closed, so the list is the only place that shows it.
-6. Check the pushed run with the repo's CI CLI (e.g. `gh run list`). **If** the push or CI exposes a defect → find the landing with `git log {OLD}..{NEW} -- {FAILING_FILE}`, reopen only that issue and fix it next. A network or CI outage alone reopens nothing.
+4. Push the checked commit by SHA (`git push origin {SHA}:refs/heads/dev`), because other chats can commit on `dev` while the pre-push hook runs.
+5. **If** the push fails → stop the batch and keep the local history. Never retry automatically, even for a known flaky test. Name the batch's landings, so that each can be tested alone. The guard's one-time refusal of a push is not a failure.
+6. Keep each landing on the unpushed list, across restarts too, until `origin/dev` contains it. Its issue is already closed, so the list is the only place that shows it.
+7. Check the pushed run with the repo's CI CLI (e.g. `gh run list`). **If** the push or CI exposes a defect → find the landing with `git log {OLD}..{NEW} -- {FAILING_FILE}`, reopen only that issue and fix it next. A network or CI outage alone reopens nothing.
 
 ## Recovery cases
 

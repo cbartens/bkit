@@ -617,34 +617,73 @@ describe("readguard parity — secret files and Codex subagents", () => {
     }
   });
 
-  it("ReadGuard returns promptly on a wildcard-heavy non-secret filename", async () => {
-    const start = performance.now();
-    const out = await run("opencode", {
-      session: newSession(),
-      read: { file: path.join(WORK, "*".repeat(15) + "z"), start: 1, end: 20 },
+  /**
+   * Milliseconds each of five ReadGuard calls takes on `name`, which grows by one `z` per call.
+   * The fastest is the one to hold against a limit: a pattern whose run time explodes is slow on
+   * every call, a cold start or a busy machine is not. The names must differ: V8 caches a compiled
+   * RegExp by its source, so repeats of one name would skip the slow compile.
+   *
+   * The calls run in one plain `node` process, because coverage slows every call in this one. The
+   * child times the hook call alone, so starting node does not count.
+   */
+  function promptReadTimes(name: string): number[] {
+    const child = `
+      import { readFileSync } from "node:fs";
+      const { plugin, reads } = JSON.parse(readFileSync(0, "utf-8"));
+      const hooks = {};
+      await (await import(plugin)).default.setup({
+        tool: { hook: async (name, cb) => { hooks[name] = cb; } },
+      });
+      const calls = [];
+      for (const { file, session } of reads) {
+        const result = { content: [] };
+        const event = {
+          tool: "read",
+          sessionID: session,
+          id: "rg-parity-call",
+          input: { path: file, offset: 1, limit: 20 },
+          status: "completed",
+          result,
+        };
+        const start = performance.now();
+        await hooks["execute.after"](event);
+        const ms = performance.now() - start;
+        calls.push({ ms, out: result.content.map((part) => part.text).join("") });
+      }
+      process.stdout.write(JSON.stringify(calls));
+    `;
+    const env = { ...process.env };
+    for (const key of ["NODE_V8_COVERAGE", "NODE_OPTIONS", "BKIT_READGUARD"]) delete env[key];
+    const res = spawnSync(process.execPath, ["--input-type=module", "-e", child], {
+      input: JSON.stringify({
+        plugin: pathToFileURL(OPENCODE_PLUGIN).href,
+        reads: Array.from({ length: 5 }, (_, i) => ({
+          file: path.join(WORK, name + "z".repeat(i)),
+          session: newSession(),
+        })),
+      }),
+      encoding: "utf-8",
+      env,
     });
-    expect(out).toBe("");
-    expect(performance.now() - start).toBeLessThan(100);
+    expect(res.status, res.stderr).toBe(0);
+    const calls = JSON.parse(res.stdout) as { ms: number; out: string }[];
+    expect(calls.map((call) => call.out)).toEqual(["", "", "", "", ""]);
+    return calls.map((call) => call.ms);
+  }
+
+  it("ReadGuard returns promptly on a wildcard-heavy non-secret filename", () => {
+    const times = promptReadTimes("*".repeat(15) + "z");
+    expect(Math.min(...times), `all times in ms: ${times.join(", ")}`).toBeLessThan(100);
   });
 
-  it("ReadGuard returns promptly on a large brace-bracket non-secret filename", async () => {
-    const start = performance.now();
-    const out = await run("opencode", {
-      session: newSession(),
-      read: { file: path.join(WORK, "{" + "*[,".repeat(40000) + "}"), start: 1, end: 20 },
-    });
-    expect(out).toBe("");
-    expect(performance.now() - start).toBeLessThan(200);
+  it("ReadGuard returns promptly on a large brace-bracket non-secret filename", () => {
+    const times = promptReadTimes("{" + "*[,".repeat(40000) + "}");
+    expect(Math.min(...times), `all times in ms: ${times.join(", ")}`).toBeLessThan(200);
   });
 
-  it("ReadGuard returns promptly on a brace-separated unclosed-bracket filename", async () => {
-    const start = performance.now();
-    const out = await run("opencode", {
-      session: newSession(),
-      read: { file: path.join(WORK, "{" + "*[,".repeat(17000) + "}"), start: 1, end: 20 },
-    });
-    expect(out).toBe("");
-    expect(performance.now() - start).toBeLessThan(100);
+  it("ReadGuard returns promptly on a brace-separated unclosed-bracket filename", () => {
+    const times = promptReadTimes("{" + "*[,".repeat(17000) + "}");
+    expect(Math.min(...times), `all times in ms: ${times.join(", ")}`).toBeLessThan(100);
   });
 
   it("ReadGuard skips uppercase .env reads as secret files", async () => {

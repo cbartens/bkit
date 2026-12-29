@@ -1493,10 +1493,11 @@ Clause section lines:
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
-**CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` § Run-level decision matrix for the commit tags that change a run.
+**CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. **If** `[skip ci]` suppressed CI for code already on `dev` → start it with `gh workflow run {WORKFLOW} --ref dev`, not another push. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` § Run-level decision matrix for the commit tags that change a run.
 ```
 
 ```retired
+**CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` § Run-level decision matrix for the commit tags that change a run.
 **CI:** Pushes trigger CI automatically; do not trigger it manually. Any push carrying code, and any PR push that needs a CI run, MUST have a HEAD without `[skip ci]`: batch doc commits into such pushes, or add a bare trigger commit. See `docs/deployments.md` for the enforcement contract and the full tag taxonomy.
 **CI:** Pushes trigger CI automatically; NEVER trigger it manually. Any push carrying code MUST have a HEAD without `[skip ci]` so CI runs; batch doc commits into pushes, or add bare trigger commits. NEVER leave `[skip ci]` at the HEAD of any PR push that requires a CI run. See `docs/deployments.md` for the enforcement contract and the full tag taxonomy.
 **CI:** Pushes auto-trigger; NEVER manually. any push carrying code MUST have HEAD without `[skip ci]` so CI runs; batch doc commits into pushes or add bare trigger commits. NEVER leave `[skip ci]` at HEAD of any PR pushes that require CI runs. See `docs/deployments.md` for enforcement contract and full tag taxonomy.
