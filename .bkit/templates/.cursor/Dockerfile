@@ -16,7 +16,7 @@
 FROM ubuntu:26.04@sha256:2260313b31c8c011cd2eebe728008efac1b3982be73eb71348ea2648d2c0e09b
 
 # --- Consumer-owned: base system + Node ------------------------------------
-# bkit's toolchain assumes curl, ca-certificates, and Node >=24 are on PATH
+# bkit's toolchain assumes curl, ca-certificates, and Node >=24.22.0 are on PATH
 # before the bkit toolchain section runs. Pin Node to match your repo's `engines.node`.
 # apt packages here and below carry no version: they track the pinned base release,
 # security updates included. `pkg=<version>` pins break rebuilds once Ubuntu drops

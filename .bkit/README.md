@@ -95,7 +95,7 @@ Each template's `Purpose` is its scope. The main ones cover security, privacy, a
 <!-- prettier-ignore -->
 | Tool | Version | Used for |
 | --- | --- | --- |
-| Node | >= 24 (`engines.node`) | Runs the bkit CLI. |
+| Node | >= 24.22.0 (`engines.node`) | Runs the bkit CLI. |
 | `pnpm` | matches `package.json` `packageManager` | Required in every consumer repo, whatever the stack: bkit installs and upgrades itself with pnpm, which makes the repo a pnpm repo. Runs the worktree install (`pnpm install --frozen-lockfile`) and the `bkit:gate:*` scripts. A non-Node stack uses a stub `package.json` whose `bkit:gate:*` scripts wrap the stack's own commands (e.g. `ruff check && pytest`). It also runs the bkit CLI (`bkit install`, or `pnpm tsx .bkit/core/engine/cli.ts` in bkit dev). |
 | `gh` | latest, authenticated | PR create / view / merge in `/bkit-build`, `/bkit-debug`, `/bkit-ship` |
 | `git` >= 2.5 | — | Worktree operations |

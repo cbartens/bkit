@@ -19,7 +19,7 @@
 | Tool | Needed for | Version from |
 | --- | --- | --- |
 | Git | Clone the repository, install hooks and create worktrees. | [.bkit/README.md](../.bkit/README.md#required-tools) gives the worktree minimum. |
-| Node.js | Build and run the CLI. | [.nvmrc](../.nvmrc) selects the development major. [package.json](../package.json) declares the supported range in `engines.node`. |
+| Node.js | Build and run the CLI. | [.nvmrc](../.nvmrc) pins the development version. [package.json](../package.json) declares the supported range in `engines.node`. |
 | pnpm | Install dependencies and run package scripts. With Corepack, run `corepack enable` once on the machine. | `packageManager` in [package.json](../package.json) pins the version. |
 | Vale | Check Markdown prose. Install the binary before syncing styles. | `VALE_VERSION` in [the CI workflow](../.github/workflows/bkit-ci.yml) pins the CI release. |
 | GitHub CLI and jq | Run tracker and pull request workflows. Sign in with `gh auth login` for interactive GitHub commands. | [The operator guide](../.bkit/README.md#required-tools) calls for current versions. |
