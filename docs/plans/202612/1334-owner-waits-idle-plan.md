@@ -73,8 +73,7 @@ None. No row type or field is added or renamed.
   - Owner choice (suggestion, verbatim): "Answered: A) Accept both tasks, by owner, 2026-12-29 23:05 UTC"
   - The option chosen (suggestion, verbatim): "A) Accept both tasks, with the one added instruction in the five `manage` files. If the plan that the build writes goes beyond this, I ask you again."
 - **A new `bkit` command that writes the pause row (rejected):** it would add a part without removing the instruction. Deciding step: `Decision order` 5.
-- **Added after the plan review:** the manager decided on 2026-12-29 that this build also corrects the wording of two comments and one report note in `scripts/harvest/bkit-harvest.mjs`, which name only `owner-answer` as the end of a stop. TASK 1 holds that change.
-- **Separate proposal, not in this plan:** `docs/observability.md` (`:435`) also names only `owner-answer` as the end of a stop. It is outside the run's allowed files.
+- **Added after the plan review:** the manager decided on 2026-12-29 that this build also corrects the wording of two comments and one report note in `scripts/harvest/bkit-harvest.mjs`, which name only `owner-answer` as the end of a stop. TASK 1 holds that change. The manager also approved the same correction of one sentence in `docs/observability.md` (`:435`), under the rule `Keep current`.
 
 ## Documentation Consultation
 
@@ -116,6 +115,7 @@ None. No row type or field is added or renamed.
   - **UPDATE:** `scripts/harvest/bkit-harvest.test.mjs`: cover a run whose pause ends in a `decision-answer`
   - **UPDATE:** `scripts/harvest/bkit-harvest.mjs`: only the wording of the `owner` lines in the header comment (`:96-97`), the `ownerBlock` comment (`:1457-1461`) and the report's `Owner stops` note (`:3613`), so that they name both ways a wait ends
   - **UPDATE:** `scripts/harvest/fixtures/five-hosts-stats.md`: the expected report follows the new `Owner stops` note, and nothing else in it changes
+  - **UPDATE:** `docs/observability.md`: only the `Owner waits` sentence (`:435`): a stop runs from an `owner-pause` row to the next `owner-answer`, or to the next `decision-answer` by the owner or the manager that is not an automatic re-run, whichever comes first
   - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: the line on `owner-pause` and `owner-answer` (`:440`) names the second way a wait ends
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the `owner-pause` and `owner-answer` rows say the same
   - **UPDATE:** `.bkit/jsonl.md`: installed copy, re-rendered by `pnpm tsx .bkit/core/engine/cli.ts upgrade`

@@ -12,7 +12,7 @@ Plan: `docs/plans/202612/1334-owner-waits-idle-plan.md`. Caps: 5 tasks and 25 TE
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Count every owner wait | 2 | 3 | 4.4 |
+| 1 | Count every owner wait | 2 | 3 | 4.6 |
 
 ## Tasks
 
