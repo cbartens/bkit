@@ -12,7 +12,7 @@ Plan: `docs/plans/202612/1320-set-node-floor-plan.md`. Caps: 5 tasks and 25 TEST
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Raise and enforce the Node floor | 2 | 2 | 3.3 |
+| 1 | Raise and enforce the Node floor | 2 | 2 | 3.5 |
 
 ## Tasks
 
