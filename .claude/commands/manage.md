@@ -209,6 +209,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
      - Word each predicted question as a condition with a limit. Anything beyond the limit is a new question.
      - Never ask for a word-limit raise in advance, or for acceptance of a finding, gap or failed check that nobody has seen yet.
      - Close with one line per build: `should run to landing` or `will probably stop at {point}`. Run the builds with no open question first.
+   - Before asking the owner a question that holds a worker, write `bkit status row --file={STATUS} --workflow={WORKFLOW} --type=owner-pause --field=reason=decision`, unless that file already has an open `owner-pause`.
    - Post one new comment per issue concerned, never in the status comment. Questions on several issues or the whole run go on the parent.
      - Do the same for a one-off request made during the run and for a later approval of a protected edit. **If** no child issue owns the question → say so in the comment.
      - Post the comment before you ask in chat. Open each question in chat with `Q7 — {issue link and full title} → {question comment link}`, ahead of its options or diff.

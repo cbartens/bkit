@@ -94,8 +94,9 @@
  *            time.totalMinutes only
  *   owner    waitBeforeMinutes (since the folder's previous run's last row; null for its first),
  *            total {stops, minutes}, stops [{minutes, open, reason}]: one stop per `owner-pause`
- *            up to the next `owner-answer`, a pause inside an open stop joining it; an open stop
- *            has null minutes
+ *            up to the next `owner-answer`, or to the next `decision-answer` by the owner or the
+ *            manager that is not an automatic re-run, whichever comes first; a pause inside an
+ *            open stop joins it; an open stop has null minutes
  *   usage    {total, main, agents}, each {turns, tokens}: the sum of the `usage.byRun` entries
  *            of the chats that worked on it; null when none did or one has no split
  *   lines    build and debug runs: total {added, deleted, changed, files}, code, tests, docs
@@ -1454,10 +1455,11 @@ const runSessions = (run) =>
   uniq(run.rows.filter((r) => r.type === "session" && r.session).map((r) => r.session));
 
 /**
- * The owner's waits in a run, from its `owner-pause` / `owner-answer` rows. A stop runs from a
- * pause to the next answer; a pause while a stop is open is the same stop. A stop still open
- * has `minutes: null`. `waitBeforeMinutes` = time since the folder's previous run's last row,
- * null for the folder's first run.
+ * The owner's waits in a run. A stop runs from an `owner-pause` row to the next `owner-answer`,
+ * or to the next `decision-answer` by the owner or the manager that is not an automatic re-run,
+ * whichever comes first; a pause while a stop is open is the same stop. A stop still open has
+ * `minutes: null`. `waitBeforeMinutes` = time since the folder's previous run's last row, null
+ * for the folder's first run.
  */
 export function ownerBlock(run, prev) {
   const failedAt = run.end?.type === "workflow-failed" ? msOf(run.end.at) : undefined;
@@ -3610,7 +3612,7 @@ export function renderReport(ledgerRows, names, now = Date.now(), logDirs = new 
   out.push(
     "### Tokens and owner waits per run\n\n" +
       "The last 30 runs. **Tokens read, M**: the run's own model calls in the chats that worked on it, each call counted by its own time (`-` = a chat without that split, or a host that records no call times). " +
-      "**Owner stops**: waits for the owner's answers, from the run's `owner-pause` / `owner-answer` rows (`+ open` = still waiting). **Wait before**: minutes since the feature's previous run ended.\n",
+      "**Owner stops**: waits for the owner's answers, from the run's `owner-pause` row to the next `owner-answer`, or to the next `decision-answer` by the owner or the manager that is not an automatic re-run, whichever comes first (`+ open` = still waiting). **Wait before**: minutes since the feature's previous run ended.\n",
   );
   const mOf = (u) => (u ? M(u.tokens.read) : "-");
   out.push(
