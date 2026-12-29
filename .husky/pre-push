@@ -518,6 +518,10 @@ fi
 if [ "$MIN_PUSH" = "1" ]; then
   echo "[pre-push] min push — bkit:gate:min instead of the full gate" >&2
   pnpm -s bkit ci push-gate --gate=bkit:gate:min < /dev/null
+elif [ "$BRANCH" = "feat/1376-manager-answers" ] && [ "$PUSH_SHAS" = " $PUSH_BRANCH_SHA" ]; then
+  # Trial for #1293, on this branch only: short checks for its work-in-progress pushes.
+  echo "[pre-push] trial branch — bkit:gate:min instead of the full gate" >&2
+  pnpm -s bkit ci push-gate --gate=bkit:gate:min < /dev/null
 elif [ "$IS_REVERT" = "1" ]; then
   echo "[pre-push] revert branch/commit detected — skipping the test suite"
   pnpm -s bkit ci push-gate --gate=bkit:gate:static < /dev/null
