@@ -665,13 +665,28 @@ export function applyAntigravityPrompt(content, modelLookup, effortMap) {
     newFm += "---\n";
     return newFm + afterFm;
 }
+/** Bytes of a skill body that an interactive Antigravity CLI chat loads for `/<skill>`. */
+const ANTIGRAVITY_SKILL_LOAD_BYTES = 24_000;
+/**
+ * The line that tells the agent to read a skill the CLI loader would cut, or `""` for a skill
+ * that fits. `skill` is the whole rendered file: its frontmatter outweighs the version marker
+ * that install adds to the body afterwards, so a skill that fits here still fits once stamped.
+ */
+function antigravityReadInFullLine(skill, skillName) {
+    if (Buffer.byteLength(skill) <= ANTIGRAVITY_SKILL_LOAD_BYTES)
+        return "";
+    const lastSection = [...skill.matchAll(/^#{2,6} (.+)$/gm)].at(-1)?.[1];
+    const last = lastSection ? ` The last section is § ${lastSection.trim()}.` : "";
+    return `\n**Whole prompt:** Read this file in full with \`read_file\` / \`view_file\` (\`.agents/plugins/bkit/skills/${skillName}/SKILL.md\`) before you do anything else, because the skill loader passes on only its first 24,000 bytes.${last}\n`;
+}
 /**
  * Convert a workflow orchestrator (`.bkit/core/workflows/*.md`) into an Antigravity
  * SKILL.md (`.agents/plugins/bkit/skills/<name>/SKILL.md`). Antigravity auto-discovers
  * skills under a workspace plugin's `skills/`; `name` and `description` are frontmatter
  * keys, and the body is the workflow steps with subagent calls rewritten to the
  * `invoke_subagent` / `swarm` effective-pin route and fresh-shell `run_command` cwd guidance
- * (see applyAntigravityToolRewrites).
+ * (see applyAntigravityToolRewrites). A skill over the CLI's loader limit opens with a line
+ * that tells the agent to read the whole file first.
  */
 export function applyAntigravitySkill(content, skillName, agentsDir = ANTIGRAVITY_AGENTS_DIR) {
     const fmMatch = content.match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/);
@@ -689,5 +704,8 @@ export function applyAntigravitySkill(content, skillName, agentsDir = ANTIGRAVIT
         description = `${description} (Antigravity)`;
     }
     const rewritten = applyAntigravityToolRewrites(body, agentsDir);
-    return `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n${rewritten}`;
+    const frontmatter = `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n`;
+    const readInFull = antigravityReadInFullLine(frontmatter + rewritten, skillName);
+    const gap = readInFull && !/^\r?\n/.test(rewritten) ? "\n" : "";
+    return `${frontmatter}${readInFull}${gap}${rewritten}`;
 }

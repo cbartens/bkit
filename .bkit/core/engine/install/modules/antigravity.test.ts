@@ -203,6 +203,26 @@ describe("renderAntigravityAgentsSkills", () => {
     expect(ctx.ws.writes.length).toBeGreaterThan(0);
   });
 
+  it("gives every installed skill the CLI would cut a read-in-full line, and no other", () => {
+    renderAntigravityAgentsSkills(makeCtx());
+    const skillsDir = path.join(tmpDir, ANTIGRAVITY_SKILLS_DIR);
+    const skills = fs.readdirSync(skillsDir).map((name) => {
+      const text = fs.readFileSync(path.join(skillsDir, name, "SKILL.md"), "utf-8");
+      const body = text.replace(/^---\n[\s\S]*?\n---\n/, "");
+      const lastGate = [...body.matchAll(/^### (🔒 Gate \d+ — .+)$/gm)].at(-1)?.[1];
+      return { name, body, lastGate, line: body.match(/^\*\*Whole prompt:\*\* .*$/m)?.[0] };
+    });
+    const cut = skills.filter(({ body }) => Buffer.byteLength(body) > 24_000);
+
+    expect(cut.map(({ name }) => name)).toContain("bkit-build");
+    expect(skills.filter(({ line }) => line !== undefined)).toEqual(cut);
+    for (const { name, body, lastGate, line } of cut) {
+      expect(line, name).toContain(`\`${ANTIGRAVITY_SKILLS_DIR}/${name}/SKILL.md\``);
+      expect(line, name).toContain(`The last section is § ${lastGate}.`);
+      expect(body.indexOf("**Whole prompt:**"), name).toBeLessThan(body.indexOf("\n# "));
+    }
+  });
+
   it("never writes Codex's `.agents/skills/`", () => {
     renderAntigravityAgentsSkills(makeCtx());
     expect(fs.existsSync(path.join(tmpDir, ".agents", "skills"))).toBe(false);

@@ -4,6 +4,8 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
+**Whole prompt:** Read this file in full with `read_file` / `view_file` (`.agents/plugins/bkit/skills/bkit-design/SKILL.md`) before you do anything else, because the skill loader passes on only its first 24,000 bytes. The last section is § 🔒 Gate 12 — Close Workflow.
+
 # Design Feature (Workflow 1/5)
 
 **Role:** Orchestrator managing workflow with subagents.

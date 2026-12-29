@@ -4,6 +4,8 @@ description: "Build Feature — Autonomous implementation (Antigravity)"
 ---
 <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
+**Whole prompt:** Read this file in full with `read_file` / `view_file` (`.agents/plugins/bkit/skills/bkit-build/SKILL.md`) before you do anything else, because the skill loader passes on only its first 24,000 bytes. The last section is § 🔒 Gate 16 — Close Workflow & Create PR.
+
 # Build Feature (Workflow 3/5)
 
 **Role:** Orchestrator managing workflow with subagents.

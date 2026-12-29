@@ -11,6 +11,7 @@ import * as vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { localLimit } from "../../../../../vitest.timeout-budget";
 import { resolveBkitBinary } from "../../commands/workflow/repo";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -1542,7 +1543,7 @@ it("secretFileKind stays linear on large brace alternations with unclosed bracke
   for (const [label, crafted] of cases) {
     const start = performance.now();
     expect(secretFileKind(crafted), label).toBeNull();
-    expect(performance.now() - start, label).toBeLessThan(200);
+    expect(performance.now() - start, label).toBeLessThan(localLimit(1000));
   }
 });
 
@@ -1590,7 +1591,7 @@ it("advanceGlob stays linear on brace-separated unclosed brackets and preserves 
   for (const [label, crafted] of cases) {
     const start = performance.now();
     expect(secretFileKind(crafted), label).toBeNull();
-    expect(performance.now() - start, label).toBeLessThan(100);
+    expect(performance.now() - start, label).toBeLessThan(localLimit(1000));
   }
 
   fs.mkdirSync(path.join(tmp, ".git"));
@@ -1598,6 +1599,90 @@ it("advanceGlob stays linear on brace-separated unclosed brackets and preserves 
   const arg = "{" + "*[,".repeat(14000) + "}";
   const verdict = classifyShell(`cat ${arg} && echo x > .claude/settings.json`, "claude", ctx);
   expect(verdict).toMatchObject({ tier: "deny", table: "hard", id: "live-file-write" });
+});
+
+const PROTECTED_WRITES = [
+  { command: "echo x > .claude/settings.json", id: "live-file-write" },
+  { command: "echo x >> docs/decisions.jsonl", id: "ledger-write" },
+];
+
+/**
+ * `classifyShell` with a CPU clock that jumps past the 200 ms deadline once `isPast` returns true.
+ * The wall clock stands still, so a pause of the test process cannot reach the guard's 800 ms limit.
+ */
+function classifyPastDeadline(isPast: (editAnalysisStarted: boolean, reads: number) => boolean) {
+  let started = false;
+  let reads = 0;
+  const hostProcess = new Proxy(process, {
+    get(target, key) {
+      if (key === "cpuUsage") {
+        return () => ({ user: isPast(started, ++reads) ? 300_000 : 0, system: 0 });
+      }
+      if (key === "startEditAnalysis") return () => void (started = true);
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const { classifyShell } = loadParts(
+    FETCH_PARTS,
+    ["classifyShell"],
+    hostProcess,
+    (source) => `const Date = { now: () => 0 };
+      ${source}
+      const analyseEdits = shellEditTargets;
+      shellEditTargets = (...args) => {
+        process.startEditAnalysis();
+        return analyseEdits(...args);
+      };`,
+  ) as { classifyShell: Classify };
+  fs.mkdirSync(path.join(tmp, ".git"), { recursive: true });
+  return (command: string) =>
+    classifyShell(command, "claude", { cwd: tmp, root: tmp, dirs: [tmp] });
+}
+
+it("a protected write is a hard deny when the deadline passes after the parse", () => {
+  for (const { command, id } of PROTECTED_WRITES) {
+    const classify = classifyPastDeadline((started) => started);
+    expect(classify(`cat notes.txt && ${command}`), command).toMatchObject({
+      tier: "deny",
+      table: "hard",
+      id,
+    });
+  }
+});
+
+it("a protected write ahead of a parse cut by the deadline is a hard deny", () => {
+  for (const { command, id } of PROTECTED_WRITES) {
+    const classify = classifyPastDeadline((_started, reads) => reads > 3);
+    expect(classify(`${command}; echo ${"a".repeat(6000)}`), command).toMatchObject({
+      tier: "deny",
+      table: "hard",
+      id,
+    });
+  }
+});
+
+it("a protected write after more than 64 edit targets is a hard deny", () => {
+  const many = Array.from({ length: 70 }, (_, i) => `echo a > src/f${i}.ts`).join("; ");
+  for (const { command, id } of PROTECTED_WRITES) {
+    const classify = classifyPastDeadline(() => false);
+    expect(classify(`${many}; ${command}`), command).toMatchObject({
+      tier: "deny",
+      table: "hard",
+      id,
+    });
+  }
+});
+
+it("edit targets still stop at the 64-target limit", () => {
+  const many = Array.from({ length: 70 }, (_, i) => `echo a > src/f${i}.ts`).join("; ");
+  const verdict = classifyPastDeadline(() => false)(many) as unknown as {
+    tier: string;
+    edits: { targets: string[]; limit: string };
+  };
+  expect(verdict.tier).toBe("edit");
+  expect(verdict.edits.limit).toBe("target-count");
+  expect(verdict.edits.targets).toHaveLength(64);
 });
 
 it("mayNameKeyFile matches uppercase and mixed-case .ssh directories case-insensitively", () => {

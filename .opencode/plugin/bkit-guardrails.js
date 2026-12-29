@@ -2627,7 +2627,8 @@ const LIMIT_REASONS = {
  * that matches no writer returns empty `targets` and `uncertain` and a null `limit`.
  * `st.written` gets `{ path, removes }` for the ledger and live-file checks: every absolute path
  * a redirect (numbered ones too), a writer or a `REMOVERS` program writes or deletes, whatever
- * its extension; it never reaches the advisory.
+ * its extension; it never reaches the advisory, and it covers every command in `cmds` even when a
+ * limit is reached.
  *
  * Quiet on `> /dev/null`, `>> "$GITHUB_ENV"`, `mktemp` handoff files and log capture.
  * `st` is the `newEvidence(ctx)` state `shellCommands` filled while it parsed `cmds`;
@@ -2639,7 +2640,6 @@ function shellEditTargets(
   places = commandPlaces(cmds, { cwd: st.baseCwd, top: st.top }),
 ) {
   for (let i = 0; i < cmds.length; i++) {
-    if (evidenceExpired(st)) break;
     for (const dirs of places[i].options) {
       addCommandEdits(st, cmds[i], dirs === null ? null : path.resolve(st.baseCwd, ...dirs));
     }

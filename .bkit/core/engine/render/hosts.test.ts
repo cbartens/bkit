@@ -1489,6 +1489,34 @@ describe("applyAntigravitySkill", () => {
     const out = applyAntigravitySkill("# Bare\n", "bkit-x");
     expect(out).toMatch(/^---\nname: bkit-x\ndescription: .+\n---\n/);
   });
+
+  it("opens a skill over the loader limit with a read-in-full line naming its last section", () => {
+    const steps = "Step text.\n".repeat(2_500);
+    const out = applyAntigravitySkill(
+      `---\ndescription: "Build"\n---\n\n# Build\n\n## Step 1\n\n${steps}\n### Gate 9 — Close\n\n- [ ] Done\n`,
+      "bkit-build",
+    );
+    expect(out).toContain(
+      '(Antigravity)"\n---\n\n**Whole prompt:** Read this file in full with `read_file` / `view_file` (`.agents/plugins/bkit/skills/bkit-build/SKILL.md`) before you do anything else, because the skill loader passes on only its first 24,000 bytes. The last section is § Gate 9 — Close.\n\n# Build\n',
+    );
+    expect(out.match(/\*\*Whole prompt:\*\*/g)).toHaveLength(1);
+  });
+
+  it("measures the loader limit in bytes and leaves a shorter skill unchanged", () => {
+    const skill = (text: string) => applyAntigravitySkill(`# Bare\n\n${text}\n`, "bkit-x");
+    expect(skill("a".repeat(12_000))).not.toContain("**Whole prompt:**");
+    // Same character count, three bytes per character.
+    expect(skill("→".repeat(12_000))).toContain("**Whole prompt:**");
+  });
+
+  it("gives a rendered skill of 24,001 bytes the read-in-full line, and one of 24,000 bytes none", () => {
+    const skill = (length: number) => applyAntigravitySkill("a".repeat(length), "bkit-x");
+    const rest = Buffer.byteLength(skill(0));
+    const atLimit = skill(24_000 - rest);
+    expect(Buffer.byteLength(atLimit)).toBe(24_000);
+    expect(atLimit).not.toContain("**Whole prompt:**");
+    expect(skill(24_001 - rest)).toContain("**Whole prompt:**");
+  });
 });
 
 describe("subagent renderers — shared opening (name required, model looked up, exit 1)", () => {
