@@ -220,7 +220,8 @@ describe("source derivation", () => {
       expect(
         contract.steps.reduce((n, s) => n + s.calls.length, 0) + contract.workflowCalls.length,
         name,
-      ).toBe(md.split('"{BKIT}"').length - 1);
+        // A "{BKIT}" that is a flag's value (`--bkit="{BKIT}"`) starts no call.
+      ).toBe(md.split(/(?<!=)"\{BKIT\}"/).length - 1);
       expect(inSteps, name).toBeGreaterThan(0);
     }
     expect(callWords('steps finish --a="x y" | tee')).toEqual(["steps", "finish", '--a="x y"']);

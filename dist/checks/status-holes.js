@@ -138,11 +138,13 @@ export function stepSections(text) {
     });
     return out;
 }
+/** Splits text at each `"{BKIT}"` that starts a call, not one that is a flag's value. */
+const CALL_SPLIT = /(?<!=)"\{BKIT\}"/;
 /** Each `"{BKIT}"` call in `text` as noun / verb / flag names. */
 function requiredCalls(text) {
     const joined = text.replace(/\\\n\s*/g, " ");
     return joined
-        .split('"{BKIT}"')
+        .split(CALL_SPLIT)
         .slice(1)
         .map((call) => {
         const [noun = "", verb = "", ...rest] = callWords(call.replace(/^ /, ""));
@@ -206,7 +208,7 @@ function branchLines(lines) {
  * below such a line stays required: there the condition may only change the call.
  */
 function inlineArms(text) {
-    const parts = text.split('"{BKIT}"');
+    const parts = text.split(CALL_SPLIT);
     return parts.slice(1).map((_, i) => {
         const before = parts.slice(0, i + 1).join('"{BKIT}"');
         const lead = [...before.matchAll(/\*\*(?:If|Else)\*\*/g)].at(-1);
@@ -214,6 +216,70 @@ function inlineArms(text) {
             return false;
         const clause = before.slice(lead.index).replace(/`[^`]*`/g, "");
         return clause.includes("→") && !/\.\s/.test(clause);
+    });
+}
+/**
+ * For a section with one unconditional row writer and, below its finish line, one writer
+ * that only a routed numbered sub-step reaches (build Step 8's group gate, Step 10's
+ * holistic gate): which writer each logical line's calls belong to. Undefined otherwise.
+ * The second writer's segment is its finish sub-step and the sub-steps routing to it;
+ * lines past its finish belong to neither.
+ */
+function writerSplit(logical, plain, branchFinishes) {
+    const keysAt = (lines) => [
+        ...new Set(lines.flatMap((i) => stepWrites(logical[i].text))),
+    ];
+    const primary = keysAt(plain);
+    const second = keysAt(branchFinishes);
+    const end = branchFinishes.at(-1) ?? -1;
+    const lastPlain = plain.at(-1) ?? -1;
+    if (primary.length !== 1 || second.length !== 1 || primary[0] === second[0] || end < lastPlain) {
+        return undefined;
+    }
+    let sub = null;
+    const subOf = logical.map(({ text }) => {
+        const m = /^(\d+)\. /.exec(text);
+        if (m)
+            sub = Number(m[1]);
+        else if (text.startsWith("#"))
+            sub = null;
+        return sub;
+    });
+    const finishSub = subOf[end];
+    if (finishSub === null || finishSub === undefined)
+        return undefined;
+    const routes = new RegExp(`sub-step ${finishSub}\\b`);
+    const segment = new Set([finishSub]);
+    logical.forEach(({ text }, i) => {
+        const from = subOf[i];
+        if (typeof from !== "number" || from >= finishSub)
+            return;
+        if (/\*\*(If|Else)\*\*/.test(text) && routes.test(text))
+            segment.add(from);
+    });
+    let lead = "";
+    let fence = false;
+    let guarded = false;
+    return logical.map(({ text }, i) => {
+        if (text.trimStart().startsWith("```")) {
+            fence = !fence;
+            guarded = fence && /\*\*If\*\* `[^`]*` is not held →/.test(lead);
+        }
+        else if (!fence) {
+            guarded = false;
+            if (text.trim() !== "")
+                lead = text;
+        }
+        if (i > end)
+            return {};
+        const inSegment = i > lastPlain && segment.has(subOf[i] ?? -1);
+        if (!inSegment)
+            return { writer: primary[0] };
+        return {
+            writer: second[0],
+            secondary: true,
+            ...(guarded ? { guarded: true } : {}),
+        };
     });
 }
 /** The `"{BKIT}"` calls of one step section, each tagged with its position (R3) and branch flag (R1). */
@@ -238,6 +304,7 @@ function sectionCalls(body) {
     const branchFinishes = finishes.filter((i) => logical[i].branch);
     const firstBranchFinish = branchFinishes[0] ?? -1;
     const lastFinish = (plain.length > 0 ? plain : finishes).at(-1) ?? -1;
+    const split = writerSplit(logical, plain, branchFinishes);
     return perLine.flatMap((calls, i) => {
         const inline = inlineArms(logical[i].text);
         const afterBranchFinish = firstBranchFinish !== -1 && plain.length > 0 && i > firstBranchFinish;
@@ -251,6 +318,7 @@ function sectionCalls(body) {
                 : "pre",
             branch: logical[i].branch || inline[j],
             ...(afterBranchFinish ? { afterBranchFinish: true } : {}),
+            ...split?.[i],
             line: i,
         }));
     });
@@ -419,8 +487,10 @@ export function contractUnits(contract) {
  * visit (a repeat of a key starts a new one, so each group-loop repeat owns its own
  * gaps). A visit owns the calls before its first row and between its rows, and the
  * calls after its last row that are one of its `post` calls (R3); the rest belong to
- * the next visit. Matching is on noun + verb (R2). `holey` keys on `evidenceHoles` +
- * `stepHoles` only. Never throws and never filters by age.
+ * the next visit. Matching is on noun + verb (R2). A unit with two writers
+ * (`writerSplit`) judges each writer's calls on its own, and a group's repeat verify
+ * round owes no `status route` once an earlier round journaled it. `holey` keys on
+ * `evidenceHoles` + `stepHoles` only. Never throws and never filters by age.
  */
 export function check(rows, contract, options = {}) {
     const workflow = contract.workflow;
@@ -512,6 +582,7 @@ export function check(rows, contract, options = {}) {
         return n > 0;
     };
     const stepIdx = items.flatMap((it, i) => (it.kind === "step" ? [i] : []));
+    /** Per visit, each journaled call it owns: its noun + verb and its item index. */
     const owned = new Map();
     const unexpectedCalls = new Map();
     const unattributable = new Map();
@@ -546,7 +617,7 @@ export function check(rows, contract, options = {}) {
         const owner = insideVisit ?? (claimsPost ? prevVisit : nextVisit);
         const required = owner?.unit.calls.some((c) => callKey(c) === key) === true;
         if (owner && required) {
-            owned.set(owner, (owned.get(owner) ?? new Set()).add(key));
+            owned.set(owner, [...(owned.get(owner) ?? []), { key, at: i }]);
         }
         else if (workflowKeys.has(key)) {
             // R4: a workflow-level call is never charged to a step and never unexpected.
@@ -622,15 +693,66 @@ export function check(rows, contract, options = {}) {
                 });
         });
     }
+    const rowKey = (i) => {
+        const item = items[i];
+        return item?.kind === "step" ? item.key : "";
+    };
+    const groupOf = (stepRows) => stepRows.map((r) => r["group"]).find((g) => typeof g === "number");
+    /** True when the run paused or restarted after `key`'s last row before item `before`, and no group started since. */
+    const resumedSince = (key, before) => {
+        let last = before - 1;
+        while (last >= 0 && rowKey(last) !== key)
+            last -= 1;
+        if (last < 0)
+            return false;
+        const since = items.slice(last + 1, before).map((_, i) => rowKey(last + 1 + i));
+        return ((since.includes(`${workflow}-decision`) || since.includes(`${workflow}-start-workflow`)) &&
+            !since.includes(`${workflow}-group-start`));
+    };
+    // Groups whose verify round already journaled `status route`, until the group starts again.
+    const routedGroups = new Set();
+    let scanned = 0;
     const occurrence = new Map();
     const exercised = new Map();
     for (const v of visits) {
         const index = (occurrence.get(v.unit) ?? 0) + 1;
         occurrence.set(v.unit, index);
+        const firstRow = v.rows[0];
+        for (; scanned < firstRow; scanned += 1) {
+            const item = items[scanned];
+            if (item?.kind !== "step" || item.key !== `${workflow}-group-start`)
+                continue;
+            const group = groupOf([item.row]);
+            if (group !== undefined)
+                routedGroups.delete(group);
+        }
+        const rowsOf = v.rows.map((i) => items[i]).flatMap((x) => (x?.kind === "step" ? [x.row] : []));
+        const calls = owned.get(v) ?? [];
+        const got = new Set(calls.map((c) => c.key));
+        // A unit with two writers judges each writer's calls on its own.
+        const primary = v.unit.calls.find((c) => c.writer !== undefined && !c.secondary)?.writer;
+        const secondary = v.unit.calls.find((c) => c.secondary)?.writer;
+        const primaryRow = v.rows.find((i) => rowKey(i) === primary);
+        const hasSecondary = v.rows.some((i) => rowKey(i) === secondary);
+        const names = (writer, key) => v.unit.calls.some((c) => c.writer === writer && callKey(c) === key);
+        // Before the primary's row a call both name is the primary's, else the secondary's.
+        const writerOf = ({ key, at }) => {
+            const order = primaryRow !== undefined && at < primaryRow ? [primary, secondary] : [secondary, primary];
+            return order.find((w) => names(w, key));
+        };
+        const gotBy = new Map();
+        for (const c of calls) {
+            const writer = secondary === undefined ? undefined : writerOf(c);
+            gotBy.set(writer, (gotBy.get(writer) ?? new Set()).add(c.key));
+        }
+        const group = groupOf(primaryRow === undefined ? rowsOf : [rowsOf[v.rows.indexOf(primaryRow)]]);
+        const routed = group !== undefined && routedGroups.has(group);
+        if (primary !== undefined && group !== undefined && gotBy.get(primary)?.has("status route")) {
+            routedGroups.add(group);
+        }
         const beforeJournal = firstCall !== -1 && v.rows.every((r) => r < firstCall);
         if (beforeJournal)
             continue;
-        const got = owned.get(v) ?? new Set();
         // A visit whose own row-writing call (`steps finish` / `steps done`) left no journaled
         // call is judged on its step row alone: the journal did not see this visit's commands.
         // A writer outside the journal window is never required, so there a visit with no
@@ -643,33 +765,49 @@ export function check(rows, contract, options = {}) {
         for (const k of got)
             pool.add(k);
         exercised.set(v.unit, pool);
-        const rowsOf = v.rows.map((i) => items[i]).flatMap((x) => (x?.kind === "step" ? [x.row] : []));
         const done = rowsOf.some((r) => r.status === undefined || r.status === "DONE");
         if (preJournal || !done)
             continue;
         const branchOnly = new Set(v.unit.branchOnlyKeys);
-        const branchOnlyVisit = branchOnly.size > 0 &&
+        const branchOnlyVisit = secondary === undefined &&
+            branchOnly.size > 0 &&
             v.unit.keys.some((k) => !branchOnly.has(k)) &&
             rowsOf.length > 0 &&
             rowsOf.every((r) => typeof r.step === "string" && branchOnly.has(r.step));
+        // A gate re-run after a pause or restart owes none of the verify step's calls.
+        const verifyNotOwed = primary !== undefined && primaryRow === undefined && resumedSince(primary, firstRow);
+        const required = (c) => {
+            if (c.secondary)
+                return !c.branch || (hasSecondary && !c.guarded);
+            if (c.writer !== undefined && verifyNotOwed)
+                return false;
+            return !c.branch;
+        };
+        // The calls after both writers' segments are reported under the last writer present.
+        const last = hasSecondary ? secondary : primary;
         const missing = new Map();
         for (const c of v.unit.calls) {
             if (branchOnlyVisit && c.afterBranchFinish)
                 continue;
-            if (!c.branch && !got.has(callKey(c)) && !missing.has(callKey(c))) {
-                missing.set(callKey(c), { noun: c.noun, verb: c.verb, flags: c.flags });
-            }
+            const key = callKey(c);
+            const seen = c.writer === undefined ? got : (gotBy.get(c.writer) ?? new Set());
+            if (!required(c) || seen.has(key) || (routed && key === "status route"))
+                continue;
+            const writer = c.writer ?? last;
+            const found = missing.get(writer) ?? new Map();
+            missing.set(writer, found);
+            if (!found.has(key))
+                found.set(key, { noun: c.noun, verb: c.verb, flags: c.flags });
         }
-        if (missing.size === 0)
-            continue;
-        const group = rowsOf.map((r) => r["group"]).find((g) => typeof g === "number");
-        evidenceHoles.push({
-            step: rowsOf[0]?.step ?? v.unit.keys[0] ?? "",
-            number: v.unit.number,
-            index,
-            ...(typeof group === "number" ? { group } : {}),
-            missing: [...missing.values()],
-        });
+        for (const [writer, found] of missing) {
+            evidenceHoles.push({
+                step: writer ?? rowsOf[0]?.step ?? v.unit.keys[0] ?? "",
+                number: v.unit.number,
+                index,
+                ...(group === undefined ? {} : { group }),
+                missing: [...found.values()],
+            });
+        }
     }
     const unexercised = [];
     if (!preJournal) {
