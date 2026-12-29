@@ -1,4 +1,4 @@
-Problems: 0
+Problems: 1
 Existence: 0
 
 <!-- verdict:end -->
@@ -13,6 +13,7 @@ Plan: `docs/plans/202612/1399-cloud-code-push-plan.md`. Caps: 5 tasks and 25 TES
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
 | 1 | Remove the causes | 5 | 4 | 10.7 |
+| 2 | Fix what the landing review found | 1 | 3 | 3.6 |
 
 ## Tasks
 
@@ -24,10 +25,11 @@ Plan: `docs/plans/202612/1399-cloud-code-push-plan.md`. Caps: 5 tasks and 25 TES
 | 3 | 1 | 0 | 0 |
 | 4 | 1 | 0 | 0 |
 | 5 | 1 | 2 | 1 |
+| 6 | 2 | 3 | 2 |
 
 ## Problems
 
-None.
+- `docs/plans/202612/1399-cloud-code-push-plan.md:305` `format` — TASK 6: UPDATE is neither `symbol` in `file`: what nor `file`: what
 
 ## Existence (reported only)
 

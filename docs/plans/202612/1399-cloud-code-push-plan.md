@@ -93,6 +93,12 @@ The owner accepted these edits on 29 December 2026: ["Q19 A, Q20 A"](https://git
   - `scripts/gate/bkit-gate-changed.test.mjs` (TASK 5): the fixture's file list gains the new script.
   - `.bkit/core/engine/audits/repo/package-json.test.ts` (TASK 5): the `bkit:generate` fixture gains `node` and the two scripts. No assertion changes.
 
+Corrections from the landing review of `6376d83ab` (TASK 6). The manager of run #1147 approved them on 29 December 2026, because they stay in files the owner accepted ("Q19 A, Q20 A", same link) and make the wrapper do what was accepted:
+
+- `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs` (TASK 6), the same bytes: a `PATH` folder that cannot be read counts as not holding `ps`; `readTable` gives `null` on any error; the process list also reads the process group; on a Ctrl-C at a terminal, the recorded processes outside the wrapper's own group get `SIGINT`.
+- `scripts/ci/bkit-test-powers.mjs` (TASK 6): it searches for `setpriv` only on Linux as `root`, and a `PATH` folder that cannot be read counts as not holding it.
+- `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs`, `scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-powers.test.mjs` (TASK 6): three new tests. No existing assertion or time limit changes.
+
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
 ## Edge Cases
@@ -107,6 +113,8 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | `root` on Linux without `setpriv` | The command starts unchanged |
 | A process already started without the two powers starts another through the script | It starts (checked on this machine: nested `setpriv` exits 0) |
 | macOS, Windows or a non-`root` user | The command starts unchanged |
+| A `PATH` folder may not be entered | The run and its exit code are the same as without that folder (TASK 6) |
+| Ctrl-C at a terminal while a helper runs in its own session | The helper gets `SIGINT` from the wrapper, and the wrapper waits only for processes that got a signal (TASK 6) |
 
 ## Derived Test Matrix
 
@@ -121,6 +129,9 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | A finished process that is not cleared yet counts as stopped | Integration | `.bkit/core/engine/audits/templates/machine-lock.integration.test.ts` | 4 |
 | As `root` on Linux bkit's own test commands start without the two file-permission powers, and for any other user or system the command is unchanged | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 5 |
 | A full check runs the new script's test | Manual | none: the output of `pnpm bkit:test:awake` names both tests | 5 |
+| a PATH folder that may not be entered changes nothing about a --shell run | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
+| a Ctrl-C at a terminal also stops a recorded process outside the terminal's group | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
+| starts the command when a PATH folder may not be entered | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 6 |
 
 ## Open Questions & Assumptions
 
@@ -279,3 +290,37 @@ Found while planning:
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Fix what the landing review found
+
+This is this plan's second group. It is not the issue's TASK GROUP 2, which stays out of this build.
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for
+  - **UPDATE:** `psBinary` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: a `PATH` folder whose lookup throws counts as not holding `ps` (`statSync` with `throwIfNoEntry: false` still throws `EACCES` and `ELOOP`)
+  - **UPDATE:** `readTable` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: resolve `null` on any error, a throw from starting `ps` included
+  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`, with its call in `forward`: read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to the recorded processes outside the wrapper's own group, and send nothing to those in it. Take a smaller way if one keeps both rules in `DONE WHEN`
+  - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the comment above `cancelShell` is true for a Ctrl-C at a terminal and for a passed-on signal
+  - **UPDATE:** `scripts/ci/bkit-test-awake.mjs`: the same bytes as the template
+  - **UPDATE:** `scripts/ci/bkit-test-awake.test.mjs`: the same bytes as the template's test
+  - **UPDATE:** `scripts/ci/bkit-test-powers.mjs`: search for `setpriv` only on Linux as `root`, and count a folder whose lookup throws as not holding it
+  - **UPDATE:** `docs/testing.md`: § Local test sleep prevention is true for both ways of cancelling
+  - **DEPENDS ON:** 5
+  - **DONE WHEN:**
+    - keeping the record can never end a run or change its result: as a user without `root`'s file powers, `mkdir locked && chmod 000 locked`, then `PATH="$PWD/locked:$PATH" node scripts/ci/bkit-test-awake.mjs --shell "echo start; sleep 1; echo end"` prints both words and exits 0
+    - a cancel stops every recorded process, on a Ctrl-C at a terminal as with `kill -TERM`, and the wrapper never waits for a process that got no signal: on a pseudo-terminal, a chain that starts a detached 25-second helper and then runs `sleep 60` ends within 2 seconds of a Ctrl-C with exit 130, and the helper is gone
+    - a process in the wrapper's own group still gets the Ctrl-C once, and a normal end still leaves background processes alone
+    - every existing test in both test files passes with its lines and time limits unchanged; both copies of the wrapper and of its test are identical; `pnpm bkit:test:awake` passes
+    - `SHIPPED_AWAKE_HASHES` is unchanged, because `6376d83ab` was never released
+    - a `ps` that hangs after the chain has ended (a LOW finding) is fixed only if the changes above fix it; otherwise it has one row in `docs/deferrals.jsonl`
+  - **TEST FIRST:**
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a PATH folder that may not be entered changes nothing about a --shell run` fails on the wrapper ending with exit 1 while its chain goes on (the folders on `PATH` are one with mode 000 and one link to itself, which throws for `root` too)
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper getting no signal and the wrapper waiting for it (a real pseudo-terminal; where the system has no tool for one, the skip names the missing tool)
+    - `scripts/ci/bkit-test-powers.test.mjs` `starts the command when a PATH folder may not be entered` fails on the script ending with an error instead of starting the command (the same two folders)
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:group 2 end -->
