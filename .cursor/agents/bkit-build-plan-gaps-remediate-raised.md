@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-gaps-remediate-raised
 description: Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
-model: claude-opus-5-6
+model: grok-4.7-medium
 effort: medium
 tools:
   - Read

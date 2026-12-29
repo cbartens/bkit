@@ -1,7 +1,7 @@
 ---
 name: bkit-debug-failure-diagnose-raised
 description: Senior debug engineer specialising in CI / runtime failure root-cause analysis.
-model: claude-opus-5-6
+model: grok-4.7-xhigh
 effort: xhigh
 tools:
   - Read

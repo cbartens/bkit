@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-build-plan-convert
 description: Senior engineer turning an issue or a free-form plan into a plan in task-block form.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-sonnet-5.6
+variant: high
 tools:
   read: true
   grep: true

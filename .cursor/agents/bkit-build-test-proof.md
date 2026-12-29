@@ -1,7 +1,7 @@
 ---
 name: bkit-build-test-proof
 description: Independent reviewer verifying pre-fix replay failures and historical test equivalence for unproven planned tests.
-model: claude-opus-5-6
+model: grok-4.7-xhigh
 effort: xhigh
 tools:
   - Read

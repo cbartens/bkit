@@ -1,7 +1,7 @@
 ---
 name: bkit-plan-update
 description: Senior editor merging review and scope critiques into the plan, no scope expansion.
-model: claude-opus-5-6
+model: grok-4.7-high
 effort: high
 tools:
   - Read

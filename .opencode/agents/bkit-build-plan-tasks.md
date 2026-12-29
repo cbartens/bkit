@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-build-plan-tasks
 description: Senior engineer implementing plan tasks step-by-step against checklists and gates.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-sonnet-5.6
+variant: medium
 tools:
   read: true
   grep: true

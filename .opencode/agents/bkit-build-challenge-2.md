@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-challenge-2
 description: Veteran security researcher probing diffs for auth holes, exploits and data exposure.
-model: openrouter/openai/gpt-6.2-sol
+model: openrouter/anthropic/claude-opus-5.6
 variant: xhigh
 tools:
   read: true

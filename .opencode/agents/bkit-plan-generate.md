@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-plan-generate
 description: Senior architect translating design docs into chronological implementation plans.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-opus-5.6
+variant: high
 tools:
   read: true
   grep: true

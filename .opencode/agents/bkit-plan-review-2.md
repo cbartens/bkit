@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-plan-review-2
 description: Senior reviewer surfacing regression risk and design-coverage for plan task surfaces.
-model: openrouter/openai/gpt-6.2-sol
+model: openrouter/anthropic/claude-opus-5.6
 variant: xhigh
 tools:
   read: true

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-plan-gaps-remediate-raised
 description: Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
-model: openrouter/openai/gpt-6.2-sol
+model: openrouter/anthropic/claude-opus-5.6
 variant: medium
 tools:
   read: true

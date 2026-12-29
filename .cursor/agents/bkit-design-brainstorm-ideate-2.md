@@ -1,7 +1,7 @@
 ---
 name: bkit-design-brainstorm-ideate-2
 description: Senior architect proposing 2-3 long-term design approaches with explicit trade-offs.
-model: claude-sonnet-5-6
+model: composer-2.5
 effort: high
 tools:
   - Read

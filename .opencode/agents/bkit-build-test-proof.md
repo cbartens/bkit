@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-build-test-proof
 description: Independent reviewer verifying pre-fix replay failures and historical test equivalence for unproven planned tests.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-opus-5.6
+variant: xhigh
 tools:
   read: true
   grep: true

@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-design-generate
 description: Senior architect generating a unified design doc from parallel exploration brainstorms.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-opus-5.6
+variant: high
 tools:
   read: true
   grep: true

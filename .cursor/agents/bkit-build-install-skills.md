@@ -1,7 +1,7 @@
 ---
 name: bkit-build-install-skills
 description: Senior technical lead matching feature requirements to relevant installable skills.
-model: claude-sonnet-5-6
+model: composer-2.5
 effort: medium
 tools:
   - Read

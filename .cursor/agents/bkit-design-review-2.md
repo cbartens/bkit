@@ -1,7 +1,7 @@
 ---
 name: bkit-design-review-2
 description: Senior engineer assessing operability of designs — failure modes, observability, on-call ergonomics.
-model: claude-sonnet-5-6
+model: composer-2.5
 effort: xhigh
 tools:
   - Read

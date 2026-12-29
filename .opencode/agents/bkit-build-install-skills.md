@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-build-install-skills
 description: Senior technical lead matching feature requirements to relevant installable skills.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-sonnet-5.6
+variant: medium
 tools:
   read: true
   grep: true

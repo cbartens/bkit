@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-utility-update-tracker
 description: Senior PM bringing open tracker issues in line with tracker rules.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-opus-5.6
+variant: medium
 tools:
   read: true
   grep: true

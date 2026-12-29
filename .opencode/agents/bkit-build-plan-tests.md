@@ -2,8 +2,8 @@
 mode: subagent
 name: bkit-build-plan-tests
 description: Senior test engineer writing one task group's planned tests before any of its code exists.
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
-variant: max
+model: openrouter/anthropic/claude-sonnet-5.6
+variant: medium
 tools:
   read: true
   grep: true
