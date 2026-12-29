@@ -45,7 +45,19 @@ a change to the file.
 
 ## 3 · Network access
 
-@@CURSOR_NETWORK@@
+Cursor has one network setting for your whole account, so it applies to every Cloud Agent you
+start, in every repo.
+
+1. On https://cursor.com/dashboard/cloud-agents, select **Permissions**, then find **Network
+   access**.
+2. Choose **Allow all sites**, so that an agent can reach any domain.
+
+bkit's guard keeps its own list of known domains in `.bkit/allowlist.json`. It refuses a `curl` or
+`wget` to any other domain once, and the same command then runs. To add a domain, declare it in
+`allowed-domains` in `.agents/context.md`, then run `bkit upgrade`.
+
+A team admin can lock this setting for everyone. The locked setting then wins, so ask the admin
+to open it.
 @@CURSOR_CONTEXT_FETCH@@
 ## 4 · Secrets
 
@@ -109,7 +121,7 @@ repo. The ID is not a secret.
 After a `bkit upgrade` that changes this file, or a change to one of the two files in § 1:
 
 1. Commit and push the changed files to the default branch.
-2. Change the secrets and the network list that differ.
+2. Change the secrets that differ.
 3. Select **Trigger build** on the environment's page, turn off **Draft build**, and wait as in § 5.
 
 ---

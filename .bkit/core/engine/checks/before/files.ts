@@ -146,27 +146,6 @@ export function detectOpencodeSubstringFetchGrants(cwd: string): PreflightFindin
   };
 }
 
-const CLOUD_BOOTSTRAP_REL = ".claude/hooks/bkit-cloud-bootstrap.sh";
-const CLOUD_BOOTSTRAP_TEMPLATE_REL = ".bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh";
-
-/**
- * Advisory: an adopted `.claude/hooks/bkit-cloud-bootstrap.sh` never reads
- * `BKIT_CLOUD_ALLOWLIST_FINGERPRINT`, so a stale cloud network allowlist goes unwarned.
- * Matches the variable name, never byte identity, so a customised bootstrap that compares
- * the variable its own way is accepted. Silent when no bootstrap is adopted. Reads only.
- */
-export function detectCloudBootstrapFingerprintMissing(cwd: string): PreflightFinding | null {
-  const abs = path.join(cwd, CLOUD_BOOTSTRAP_REL);
-  if (!fs.existsSync(abs)) return null;
-  if (fs.readFileSync(abs, "utf-8").includes("BKIT_CLOUD_ALLOWLIST_FINGERPRINT")) return null;
-  return {
-    id: "cloud-bootstrap-fingerprint-missing",
-    severity: "advisory",
-    detect: `${CLOUD_BOOTSTRAP_REL} never reads \`BKIT_CLOUD_ALLOWLIST_FINGERPRINT\`, so a cloud session cannot warn when the network allowlist pasted into the cloud dashboard is stale.`,
-    action: `Copy the fingerprint block (the \`EXPECTED_FP\` section after the workspace-trust check) from ${CLOUD_BOOTSTRAP_TEMPLATE_REL} into ${CLOUD_BOOTSTRAP_REL}, or compare \`BKIT_CLOUD_ALLOWLIST_FINGERPRINT\` with the \`fingerprint\` in \`.bkit/allowlist.json\` your own way. Then set the variable in the cloud environment to the fingerprint printed in \`.claude/bkit-cloud.md\` § Network access.`,
-  };
-}
-
 const CLAUDE_SETTINGS_REL = path.join(".claude", "settings.json");
 
 /**

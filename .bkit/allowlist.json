@@ -162,7 +162,5 @@
     "*.w3.org",
     "yaml.org",
     "*.yaml.org"
-  ],
-  "fingerprint": "5b7f786f",
-  "widenedFingerprint": "062dad0b"
+  ]
 }

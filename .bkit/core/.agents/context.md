@@ -39,7 +39,7 @@ An unnamed block's artifact leaves out the name segment (`context-runtime-{DEBUG
 
 **Loudness:**
 
-- An `exit 0` self-skip (a missing CLI / token, an API / auth error, or a host unreachable behind Trusted-egress, § Allowed domains) means the source was not checked. Never report it as "no errors".
+- An `exit 0` self-skip (a missing CLI / token, an API / auth error, or an unreachable host) means the source was not checked. Never report it as "no errors".
 - A `TRUNCATED` line means the window was only partly read. Narrate the unread part.
 - Narrate each block as `CHECKED` / `SELF-SKIPPED` / `NOT CONFIGURED`, per context, on every attempt.
 - A self-skip means the source is unavailable.
@@ -115,10 +115,9 @@ Provision block rules:
 
 ## Allowed domains
 
-Cloud sessions (Claude on the web, Codex Cloud, Cursor Cloud Agents) run behind an egress proxy. Without a domain list it reaches package registries and common SDK hosts only. Log-backend / observability API hosts and app domains are not reachable, so cloud `/bkit-debug` gets no runtime logs and e2e cannot reach the deployment. Declare domains in `<!-- allowed-domains:start --> … <!-- allowed-domains:end -->` after `<!-- bkit:end -->`. `bkit install` expands each one to `<domain>` and `*.<domain>`, then:
+bkit's guard refuses a `curl` or `wget` to a domain off the network allowlist once, and the identical retry runs. A listed domain is never refused. The rule is the same locally and in a cloud session, whose own network access is open. Declare domains in `<!-- allowed-domains:start --> … <!-- allowed-domains:end -->` after `<!-- bkit:end -->`.
 
-1. Renders a copy-paste domain list into § Network access of `.claude/bkit-cloud.md`, `.codex/bkit-cloud.md` and `.cursor/bkit-cloud.md`, with the steps to apply it. The list extends the host's defaults and never replaces them.
-2. On `bkit install` and `bkit upgrade`, merges those consumer domains with the stack-agnostic tooling defaults into each host's local permissions: OpenCode `curl`/`wget` allows (in `opencode.json`), Claude `WebFetch` (in `settings.json`), and `.bkit/allowlist.json`, which every host's `bkit-guardrails.cjs` hook reads at runtime (for hosts with no settings-native curl host map). The policy is the same across them. The full matrix is in `.bkit/providers.md` § Network allowlist. bkit never ships Vercel/Supabase/Sentry/etc. into every consumer, only what you list here.
+`bkit install` and `bkit upgrade` expand each one to `<domain>` and `*.<domain>`, and merge them with the stack-agnostic tooling defaults into Claude's `WebFetch` rules (in `settings.json`) and `.bkit/allowlist.json`, which every host's bkit guard reads at runtime. The full matrix is in `.bkit/providers.md` § Network allowlist. bkit never ships Vercel/Supabase/Sentry/etc. into every consumer, only what you list here.
 
 Declare apex domains only, one bare domain per line, with no `#` group headers and no trailing paths.
 
@@ -127,7 +126,6 @@ Declare apex domains only, one bare domain per line, with no `#` group headers a
 - Include every host the context-fetch blocks reach, including the implicit CLI hosts (`vercel` / `gcloud`), plus the app's production and preview / dev domains.
 - Declare only what bkit cannot see: your app and log-backend hosts, and the implicit hosts a CLI-based block reaches (`vercel` / `gcloud`).
 - bkit's own shipped hosts (trackers, registries, agent and provider APIs, the `context=web` search host, and the standards bodies and model makers' prompting guides the audit templates read) are derived from its egress registry. Do not declare them again here.
-- The cloud domain list renders as the derived hosts plus this block. A host of yours that is not declared self-skips with `HTTP 000`.
 - **If** you declare no domain → add `<!-- allowed-domains:none intentional -->` after `<!-- bkit:end -->`.
 - Each `.bkit/templates/context/` file lists the domains its block needs beyond the derived set. Several `allowed-domains` blocks merge.
 

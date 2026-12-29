@@ -22,24 +22,19 @@ import {
   writeCursorCliPermissionsArtifact,
   extractMcpServers,
   resolveClaudeDerivedAllows,
-  renderCloudNetworkAllowlist,
   resolveNetworkAllowlist,
-  resolveWidenedNetworkAllowlist,
   cloudRepoPath,
   renderCloudWorkspaceTrust,
   cloudAutoModeEnvironment,
   renderCloudUserSettings,
   BKIT_SHIPPED_NETWORK_DOMAINS,
-  BKIT_SHIPPED_NETWORK_HOSTS,
   deriveEgressEntries,
   proposeEgressBase,
   isIpLiteral,
   writeClaudeCloudDoc,
   extractCloudToolchainScript,
   renderCursorContextFetchProvision,
-  renderCursorNetworkAllowlist,
   writeCursorCloudDoc,
-  renderCodexNetworkAllowlist,
   writeCodexCloudDoc,
   writeAntigravityCloudDoc,
   ANTIGRAVITY_CLOUD_RELPATH,
@@ -47,7 +42,6 @@ import {
   CODEX_CLOUD_RELPATH,
   CURSOR_CLOUD_RELPATH,
   SESSION_HIJACK_KEYS,
-  egressFingerprint,
 } from "./cloud-env";
 import {
   OPENCODE_PROVIDER_DEFAULTS,
@@ -302,7 +296,7 @@ describe("renderCloudEnvBlock", () => {
   const tracker = (name: string) =>
     write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: name } } }));
 
-  it("splits needed from optional keys and opens with the network-list check value", () => {
+  it("splits needed from optional keys, with the Codex proxy switch first", () => {
     tracker("linear");
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(
@@ -315,9 +309,8 @@ describe("renderCloudEnvBlock", () => {
         "BKIT_GH_TOKEN=real",
       ].join("\n"),
     );
-    const block = renderCloudEnvBlock("codex", resolveCloudEnvVars(tmpDir), "abcd1234");
+    const block = renderCloudEnvBlock("codex", resolveCloudEnvVars(tmpDir));
     expect(envSection(block, "Needed")).toEqual([
-      "BKIT_CLOUD_ALLOWLIST_FINGERPRINT=abcd1234",
       "NODE_USE_ENV_PROXY=1",
       "BKIT_GH_TOKEN=real",
       "BKIT_LINEAR_API_KEY=lin",
@@ -326,23 +319,14 @@ describe("renderCloudEnvBlock", () => {
     expect(envSection(block, "Optional")).toEqual(["BKIT_JIRA_API_KEY=jira", "BKIT_OTHER=o"]);
   });
 
-  it("carries the current check value once when an env file holds an old one", () => {
-    write(".envrc", "dotenv_if_exists .bkit/.env");
-    write(".bkit/.env", "BKIT_GH_TOKEN=real\nBKIT_CLOUD_ALLOWLIST_FINGERPRINT=00000000");
-    const block = renderCloudEnvBlock("codex", resolveCloudEnvVars(tmpDir), "abcd1234");
-    expect(block.match(/^BKIT_CLOUD_ALLOWLIST_FINGERPRINT=.*$/gm)).toEqual([
-      "BKIT_CLOUD_ALLOWLIST_FINGERPRINT=abcd1234",
-    ]);
-  });
-
   it("emits a placeholder line for an absent baseline token, and no empty optional section", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", "APP_URL=https://x");
-    const block = renderCloudEnvBlock("codex", resolveCloudEnvVars(tmpDir), "abcd1234");
+    const block = renderCloudEnvBlock("codex", resolveCloudEnvVars(tmpDir));
     const lines = envSection(block, "Needed")!;
-    expect(lines[2]).toMatch(/^BKIT_GH_TOKEN=<PAT/);
-    expect(lines[3]).toBe("APP_URL=https://x");
-    expect(lines).toHaveLength(4);
+    expect(lines[1]).toMatch(/^BKIT_GH_TOKEN=<PAT/);
+    expect(lines[2]).toBe("APP_URL=https://x");
+    expect(lines).toHaveLength(3);
     expect(envSection(block, "Optional")).toBeNull();
   });
 
@@ -352,7 +336,7 @@ describe("renderCloudEnvBlock", () => {
     ["codex", /anyone who can start a task in this environment/],
     ["antigravity", /Code and commands that run in the environment can read/],
   ] as const)("%s: says the first check needs no keys and who can read them", (host, readers) => {
-    const block = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir), "abcd1234");
+    const block = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir));
     const prose = block.replaceAll("\n", " ");
     expect(prose).toMatch(/first check[^.]*needs no keys/i);
     expect(prose).toMatch(readers);
@@ -361,19 +345,10 @@ describe("renderCloudEnvBlock", () => {
   it.each(["claude", "cursor", "antigravity"] as const)(
     "%s: carries no proxy switch, which only Codex needs",
     (host) => {
-      const block = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir), "abcd1234");
+      const block = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir));
       expect(block).not.toContain("NODE_USE_ENV_PROXY");
     },
   );
-
-  it("carries no check value for a host with no network list", () => {
-    write(".envrc", "dotenv_if_exists .bkit/.env");
-    write(".bkit/.env", "BKIT_GH_TOKEN=real\nBKIT_CLOUD_ALLOWLIST_FINGERPRINT=00000000");
-    const block = renderCloudEnvBlock("antigravity", resolveCloudEnvVars(tmpDir), null);
-    expect(envSection(block, "Needed")).toEqual(["BKIT_GH_TOKEN=real"]);
-    expect(block).not.toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(block).not.toContain("network list");
-  });
 });
 
 describe("cloud env values that need care", () => {
@@ -509,7 +484,6 @@ describe("template generation sentinels", () => {
 
   it("template carries the generation sentinels the module substitutes", () => {
     expect(template).toContain("@@CLOUD_CACHE_BUST@@");
-    expect(template).toContain("@@CLOUD_NETWORK_ALLOWLIST@@");
     expect(template).toContain("@@CLOUD_ENV_VARS@@");
     expect(template).toContain("@@CLOUD_ENV_NOTES@@");
     expect(template).toContain("@@CLOUD_COREPACK@@");
@@ -723,32 +697,9 @@ describe("writeClaudeCloudDoc — end-to-end render (real template)", () => {
     const out = fs.readFileSync(path.join(tmpDir, ".claude", "bkit-cloud.md"), "utf-8");
     expect(out).toMatch(/# cache-bust \d{4}-\d{2}-\d{2}-2\n/);
   });
-
-  it("lists the shipped hosts when no allowed-domains are declared", () => {
-    writeClaudeCloudDoc(tmpDir, TOKENS);
-    const out = fs.readFileSync(path.join(tmpDir, ".claude", "bkit-cloud.md"), "utf-8");
-    // The checkbox keeps PyPI, crates.io, the Go proxy and the cloud SDK hosts reachable,
-    // so the zero-declared path names it too.
-    expect(out).toContain("**Allow package managers**");
-    expect(out).toContain("githubcopilot.com");
-  });
-
-  it("adds the declared allowed-domains to the list", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        "<!-- allowed-domains:start -->\nsentry.io\n*.vercel.com\n<!-- allowed-domains:end -->\n",
-    );
-    writeClaudeCloudDoc(tmpDir, TOKENS);
-    const out = fs.readFileSync(path.join(tmpDir, ".claude", "bkit-cloud.md"), "utf-8");
-    expect(out).toContain("Choose **Limited**");
-    expect(out).toContain("**Allow package managers**");
-    expect(out).toMatch(/sentry\.io\n\*\.sentry\.io/);
-    expect(out).toMatch(/vercel\.com\n\*\.vercel\.com/);
-  });
 });
 
-describe("extractAllowedDomains / expandAllowedDomains / renderCloudNetworkAllowlist", () => {
+describe("extractAllowedDomains / expandAllowedDomains / resolveNetworkAllowlist", () => {
   it("returns [] when context.md is absent or has no allowed-domains block", () => {
     expect(extractAllowedDomains(tmpDir)).toEqual([]);
     write(".agents/context.md", "<!-- bkit:end -->\nno domains here\n");
@@ -797,32 +748,6 @@ describe("extractAllowedDomains / expandAllowedDomains / renderCloudNetworkAllow
 
   it("networkAllowlistBases returns [] for an empty input", () => {
     expect(networkAllowlistBases([])).toEqual([]);
-  });
-
-  it("names the current network levels, with a pointer when nothing is declared", () => {
-    const out = renderCloudNetworkAllowlist(tmpDir);
-    expect(out).toContain("Choose **Limited**");
-    expect(out).toContain("**Allowed domains**");
-    expect(out).toContain("**Full**");
-    expect(out).not.toMatch(/\*\*(Custom|Trusted)\*\*|Also include default/);
-    expect(out).toContain("No `allowed-domains` block is declared");
-    expect(out).toContain("```text");
-  });
-
-  it("renderCloudNetworkAllowlist names the .bkit/allowlist.json fingerprint and the BKIT_CLOUD_ALLOWLIST_FINGERPRINT step", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    const stamp = egressFingerprint(resolveNetworkAllowlist(tmpDir));
-    const out = renderCloudNetworkAllowlist(tmpDir);
-    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
-    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(out).toContain("operator");
-    expect(out).toContain("unverified");
-    expect(out).not.toContain("Derived set fingerprint");
-    // the stamp covers the consumer union: it differs from the derived-set stamp
-    expect(stamp).not.toBe(egressFingerprint());
   });
 
   it("resolveNetworkAllowlist stays stack-agnostic until consumer declares domains", () => {
@@ -875,9 +800,11 @@ describe("cloudAutoModeEnvironment / renderCloudUserSettings", () => {
     expect(cloudAutoModeEnvironment(tmpDir)[0]).toBe("$defaults");
   });
 
-  it("names the sandbox in a Host containment entry (default assumes an open-internet dev box)", () => {
+  it("names the sandbox and its open network in a Host containment entry", () => {
     const entries = cloudAutoModeEnvironment(tmpDir);
-    expect(entries.some((e) => e.startsWith("Host containment:"))).toBe(true);
+    const containment = entries.find((e) => e.startsWith("Host containment:"));
+    expect(containment).toContain("open internet access");
+    expect(entries.join("\n")).not.toMatch(/egress|restricted to/);
   });
 
   it("lists every allowlist host exactly once, from the same resolver the other consumers use", () => {
@@ -893,7 +820,7 @@ describe("cloudAutoModeEnvironment / renderCloudUserSettings", () => {
     for (const host of networkAllowlistBases(resolveNetworkAllowlist(tmpDir))) {
       expect(domains!.split(host).length - 1).toBe(1);
     }
-    // Apex-only: the `*.` wildcard forms are an egress-allowlist concern, not prose
+    // Apex-only: the `*.` wildcard forms are for the host match, not prose
     // the classifier reads.
     expect(domains).not.toContain("*.");
   });
@@ -956,53 +883,43 @@ describe("cloud docs — the parts every host shares", () => {
     return fs.readFileSync(path.join(tmpDir, rel), "utf-8");
   };
 
-  /** The lines that are not keys, which open a host's Needed block; Antigravity has none. */
-  const stampLines = (host: (typeof docs)[number][0]): string[] => {
-    if (host === "antigravity") return [];
-    const list = host === "claude" ? resolveNetworkAllowlist : resolveWidenedNetworkAllowlist;
-    const stamp = `BKIT_CLOUD_ALLOWLIST_FINGERPRINT=${egressFingerprint(list(tmpDir))}`;
-    return host === "codex" ? [stamp, "NODE_USE_ENV_PROXY=1"] : [stamp];
-  };
+  /** The lines that are not keys, which open a host's Needed block; only Codex has one. */
+  const switchLines = (host: (typeof docs)[number][0]): string[] =>
+    host === "codex" ? ["NODE_USE_ENV_PROXY=1"] : [];
 
-  it.each(docs)(
-    "%s: splits needed from optional keys and carries the network-list check value",
-    (host, rel, render) => {
-      write(
-        ".agents/context.md",
-        "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
+  it.each(docs)("%s: splits needed from optional keys", (host, rel, render) => {
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
+    );
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(
+      ".bkit/.env",
+      "BKIT_GH_TOKEN=real\nBKIT_LINEAR_API_KEY=lin\nBKIT_JIRA_API_KEY=jira\nAPP_KEY=app\n",
+    );
+    const trackerKeys: Record<(typeof ISSUE_TRACKERS)[number], string[]> = {
+      github: [],
+      linear: ["BKIT_LINEAR_API_KEY=lin"],
+      jira: ["BKIT_JIRA_API_KEY=jira"],
+      none: [],
+    };
+    for (const tracker of ISSUE_TRACKERS) {
+      write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: tracker } } }));
+      const doc = rendered(rel, render);
+      const own = trackerKeys[tracker];
+      expect(envSection(doc, "Needed"), tracker).toEqual([
+        ...switchLines(host),
+        "BKIT_GH_TOKEN=real",
+        ...own,
+        "APP_KEY=app",
+      ]);
+      expect(envSection(doc, "Optional"), tracker).toEqual(
+        Object.values(trackerKeys)
+          .flat()
+          .filter((line) => !own.includes(line)),
       );
-      write(".envrc", "dotenv_if_exists .bkit/.env");
-      write(
-        ".bkit/.env",
-        "BKIT_GH_TOKEN=real\nBKIT_LINEAR_API_KEY=lin\nBKIT_JIRA_API_KEY=jira\nAPP_KEY=app\n",
-      );
-      const trackerKeys: Record<(typeof ISSUE_TRACKERS)[number], string[]> = {
-        github: [],
-        linear: ["BKIT_LINEAR_API_KEY=lin"],
-        jira: ["BKIT_JIRA_API_KEY=jira"],
-        none: [],
-      };
-      for (const tracker of ISSUE_TRACKERS) {
-        write(
-          "package.json",
-          JSON.stringify({ name: "c", bkit: { tracker: { default: tracker } } }),
-        );
-        const doc = rendered(rel, render);
-        const own = trackerKeys[tracker];
-        expect(envSection(doc, "Needed"), tracker).toEqual([
-          ...stampLines(host),
-          "BKIT_GH_TOKEN=real",
-          ...own,
-          "APP_KEY=app",
-        ]);
-        expect(envSection(doc, "Optional"), tracker).toEqual(
-          Object.values(trackerKeys)
-            .flat()
-            .filter((line) => !own.includes(line)),
-        );
-      }
-    },
-  );
+    }
+  });
 
   it.each(docs)(
     "%s: only BKIT_GH_TOKEN gets a placeholder, no tracker key",
@@ -1013,11 +930,40 @@ describe("cloud docs — the parts every host shares", () => {
       );
       const names = (lines: string[]): string[] => lines.map((l) => l.split("=")[0]!);
       expect(names(envSection(rendered(rel, render), "Needed")!)).toEqual([
-        ...names(stampLines(host)),
+        ...names(switchLines(host)),
         "BKIT_GH_TOKEN",
       ]);
     },
   );
+
+  it.each([
+    ["claude", CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc, "Choose **Full**"],
+    ["cursor", CURSOR_CLOUD_RELPATH, writeCursorCloudDoc, "Choose **Allow all sites**"],
+    [
+      "codex",
+      CODEX_CLOUD_RELPATH,
+      writeCodexCloudDoc,
+      "turn **Allow unrestricted internet access** on",
+    ],
+  ] as const)("%s: opens the network and asks for no domain list", (host, rel, render, step) => {
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
+    );
+    const doc = rendered(rel, render);
+    const network = doc.split(/^## \d+ · Network access$/m)[1]!.split("\n## ")[0]!;
+    expect(network).toContain(step);
+    // Codex Cloud does not run the guard that reads the list.
+    if (host !== "codex") expect(network).toContain("`.bkit/allowlist.json`");
+    expect(network).not.toContain("```");
+    expect(network).not.toMatch(
+      /\*\*(Limited|Defaults \+ my allowlist|Additional allowed domains)\*\*/,
+    );
+  });
+
+  it.each(docs)("%s: carries no stamp of a pasted list", (_host, rel, render) => {
+    expect(rendered(rel, render)).not.toMatch(/fingerprint/i);
+  });
 
   it.each(docs)("%s: carries the shared final check", (host, rel, render) => {
     write("package.json", JSON.stringify({ name: "c", packageManager: "pnpm@10.34.3" }));
@@ -1170,60 +1116,6 @@ describe("renderCursorContextFetchProvision", () => {
   });
 });
 
-describe("renderCursorNetworkAllowlist", () => {
-  it("no allowed-domains → still emits a fence carrying the shipped hosts (T13)", () => {
-    const out = renderCursorNetworkAllowlist(tmpDir);
-    const network = ["**Permissions**", "**Allow all sites**", "**Defaults + my allowlist**"];
-    for (const name of network) expect(out).toContain(name);
-    expect(out).toContain("```text");
-    // bkit's shipped entries are the exact hosts it calls, so they get no wildcard.
-    expect(out).toContain("api.githubcopilot.com");
-    expect(out).toContain("registry.npmjs.org");
-    expect(out).not.toContain("*.githubcopilot.com");
-  });
-
-  it("declared domains → each as the domain and a *. wildcard, so its subdomains are reachable", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        "<!-- allowed-domains:start -->\nsentry.io\nexample.com\n<!-- allowed-domains:end -->\n",
-    );
-    const fence = /```text\n([\s\S]*?)\n```/.exec(renderCursorNetworkAllowlist(tmpDir))![1];
-    const lines = fence.split("\n");
-    expect(lines).toEqual(expect.arrayContaining(["sentry.io", "*.sentry.io"]));
-    expect(lines.indexOf("*.example.com")).toBe(lines.indexOf("example.com") + 1);
-  });
-
-  it("a declared shared hosting platform is widened too, with a note that it reaches every tenant", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        "<!-- allowed-domains:start -->\nsupabase.co\nexample.com\n<!-- allowed-domains:end -->\n",
-    );
-    const out = renderCursorNetworkAllowlist(tmpDir);
-    const lines = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
-    expect(lines).toEqual(expect.arrayContaining(["supabase.co", "*.supabase.co"]));
-    expect(out).toContain("`supabase.co`: shared by many tenants");
-    expect(out).not.toContain("`example.com`: shared");
-  });
-
-  it("renderCursorNetworkAllowlist prints the fingerprint of the listed entries and names BKIT_CLOUD_ALLOWLIST_FINGERPRINT", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    const out = renderCursorNetworkAllowlist(tmpDir);
-    const listed = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
-    const stamp = egressFingerprint(listed);
-    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
-    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(out).toContain("widenedFingerprint");
-    expect(out).toContain("operator");
-    expect(out).toContain("unverified");
-    expect(stamp).not.toBe(egressFingerprint());
-  });
-});
-
 describe("cursor template generation sentinels", () => {
   const pkgRoot = path.resolve(
     path.dirname(new URL(import.meta.url).pathname),
@@ -1240,12 +1132,10 @@ describe("cursor template generation sentinels", () => {
   it("carries the sentinels writeCursorCloudDoc substitutes, and NO Claude-only ones", () => {
     expect(template).toContain("@@CLOUD_ENV_VARS@@");
     expect(template).toContain("@@CLOUD_ENV_NOTES@@");
-    expect(template).toContain("@@CURSOR_NETWORK@@");
     expect(template).toContain("@@CURSOR_CONTEXT_FETCH@@");
     expect(template).toContain("{{PROJECT_NAME}}");
-    // Cursor uses its own network sentinel + no pasted setup script — Claude-only ones absent.
+    // Cursor has no pasted setup script — Claude-only sentinels absent.
     expect(template).not.toContain("@@CLOUD_CACHE_BUST@@");
-    expect(template).not.toContain("@@CLOUD_NETWORK_ALLOWLIST@@");
     expect(template).not.toContain("@@CLOUD_COREPACK@@");
     expect(template).not.toContain("@@CLOUD_CONTEXT_FETCH_PROVISION@@");
   });
@@ -1262,7 +1152,7 @@ describe("cursor template generation sentinels", () => {
       "**New environment**",
       "**environment.json location**",
       "**None (skip environment.json)**",
-      "@@CURSOR_NETWORK@@",
+      "**Allow all sites**",
       "**Secrets**",
       "**New secret**",
       "**Runtime secret**",
@@ -1314,6 +1204,7 @@ describe("claude template", () => {
       "https://claude.ai/code",
       "**New environment**",
       "## 2 · Network access",
+      "**Full**",
       "## 3 · Setup script",
       "**Setup script**",
       "## 4 · Environment variables",
@@ -1335,7 +1226,7 @@ describe("claude template", () => {
     const doc = fs.readFileSync(path.join(tmpDir, CLAUDE_CLOUD_RELPATH), "utf-8");
     const script = setupScript(doc);
     const pasted = [...envSection(doc, "Needed")!, ...envSection(doc, "Optional")!];
-    expect(pasted).toHaveLength(4);
+    expect(pasted).toHaveLength(3);
     for (const line of pasted) expect(script).not.toContain(line.split("=")[0]);
   });
 });
@@ -1352,120 +1243,6 @@ describe("extractCloudToolchainScript", () => {
     expect(script).not.toContain("hasTrustDialogAccepted");
     expect(script).not.toContain("cache-bust");
     expect(script).not.toContain("@@");
-  });
-});
-
-describe("renderCodexNetworkAllowlist", () => {
-  const declare = (...domains: string[]) =>
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n## Cloud\n\n" +
-        `<!-- allowed-domains:start -->\n${domains.join("\n")}\n<!-- allowed-domains:end -->\n`,
-    );
-
-  it("lists the same entries as the Cursor doc under the Codex network controls", () => {
-    declare("sentry.io", "vercel.app");
-    const out = renderCodexNetworkAllowlist(tmpDir);
-    const fence = (s: string) => /```text\n([\s\S]*?)\n```/.exec(s)![1];
-    for (const label of [
-      "**Network access**",
-      "**Allow unrestricted internet access**",
-      "**Allow package manager domains**",
-      "**Additional allowed domains**",
-    ]) {
-      expect(out, label).toContain(label);
-    }
-    expect(fence(out)).toBe(fence(renderCursorNetworkAllowlist(tmpDir)));
-    expect(fence(out).split("\n")).toEqual(
-      expect.arrayContaining(["sentry.io", "*.sentry.io", "vercel.app", "*.vercel.app"]),
-    );
-    expect(out).toContain("`vercel.app`: shared by many tenants");
-  });
-
-  it("renderCodexNetworkAllowlist prints the fingerprint of the listed entries and names BKIT_CLOUD_ALLOWLIST_FINGERPRINT", () => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    const out = renderCodexNetworkAllowlist(tmpDir);
-    const listed = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
-    const stamp = egressFingerprint(listed);
-    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
-    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
-    expect(out).toContain("widenedFingerprint");
-    expect(out).toContain("operator");
-    expect(out).toContain("unverified");
-    expect(stamp).not.toBe(egressFingerprint());
-  });
-
-  it("neither Cursor nor Codex render prints a derived set fingerprint", () => {
-    for (const out of [renderCursorNetworkAllowlist(tmpDir), renderCodexNetworkAllowlist(tmpDir)]) {
-      expect(out).not.toContain("Derived set fingerprint");
-    }
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
-    );
-    for (const out of [renderCursorNetworkAllowlist(tmpDir), renderCodexNetworkAllowlist(tmpDir)]) {
-      expect(out).not.toContain("Derived set fingerprint");
-    }
-  });
-});
-
-/** The pasted list's line count and the numbers its count note gives. */
-function readCountNote(out: string): {
-  listed: number;
-  total: number;
-  shipped: number;
-  added: number;
-} {
-  const fence = /```text\n([\s\S]*?)\n```/.exec(out);
-  const note =
-    /(\d+) (?:host\(s\)|domains|hosts and domains)[^:]*: (\d+) from bkit's shipped egress registry and (\d+) more from/.exec(
-      out,
-    );
-  return {
-    listed: fence === null ? 0 : fence[1].split("\n").length,
-    total: Number(note?.[1]),
-    shipped: Number(note?.[2]),
-    added: Number(note?.[3]),
-  };
-}
-
-describe("network allowlist count note", () => {
-  // Pasted lines per counted entry: Claude widens every entry, Cursor and Codex only the
-  // one declared entry they add.
-  it.each([
-    ["claude", renderCloudNetworkAllowlist, BKIT_SHIPPED_NETWORK_DOMAINS[0], (n: number) => n * 2],
-    ["cursor", renderCursorNetworkAllowlist, BKIT_SHIPPED_NETWORK_HOSTS[0], (n: number) => n + 1],
-    ["codex", renderCodexNetworkAllowlist, BKIT_SHIPPED_NETWORK_HOSTS[0], (n: number) => n + 1],
-  ] as const)(
-    "%s: a declared entry bkit already ships is counted once, and the numbers add up",
-    (_host, render, alreadyShipped, linesFor) => {
-      write(
-        ".agents/context.md",
-        "<!-- bkit:end -->\n<!-- allowed-domains:start -->\n" +
-          `${alreadyShipped}\nnew-app.example\n<!-- allowed-domains:end -->\n`,
-      );
-      const out = render(tmpDir);
-      const { listed, total, shipped, added } = readCountNote(out);
-      expect(added).toBe(1);
-      expect(total).toBe(shipped + added);
-      expect(listed).toBe(linesFor(total));
-      expect(out).toContain("(1 of its 2 entries already shipped)");
-    },
-  );
-
-  it.each([
-    ["claude", renderCloudNetworkAllowlist],
-    ["cursor", renderCursorNetworkAllowlist],
-    ["codex", renderCodexNetworkAllowlist],
-  ] as const)("%s: no overlap note when every declared entry is new", (_host, render) => {
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
-    );
-    expect(render(tmpDir)).not.toContain("already shipped");
   });
 });
 
@@ -1486,7 +1263,6 @@ describe("codex template generation sentinels", () => {
     for (const s of [
       "@@CLOUD_ENV_VARS@@",
       "@@CLOUD_ENV_NOTES@@",
-      "@@CODEX_NETWORK@@",
       "@@CLOUD_TOOLCHAIN@@",
       "@@CLOUD_COREPACK@@",
       "@@CLOUD_CONTEXT_FETCH_PROVISION@@",
@@ -1510,6 +1286,7 @@ describe("codex template generation sentinels", () => {
       "**Get started**",
       "**Install script**",
       "## 4 · Network access",
+      "**Allow unrestricted internet access**",
       "**Environment variables**",
       "**Continue setup**",
       "**Apply to this chat**",
@@ -1693,7 +1470,6 @@ describe("antigravity template", () => {
 
   it("invents no network setting and says that none is documented", () => {
     expect(prose).toMatch(/Google's docs name no list of allowed domains/);
-    expect(template).not.toContain("@@CURSOR_NETWORK@@");
   });
 
   it("says that the agent hooks do not run and why the tokens are not network secrets", () => {
@@ -2126,8 +1902,9 @@ describe("egress registry — completeness, invariants and the anti-widening gat
     ];
     for (const base of previous) expect(BKIT_SHIPPED_NETWORK_DOMAINS).toContain(base);
     expect(BKIT_SHIPPED_NETWORK_DOMAINS).toEqual([...BKIT_SHIPPED_NETWORK_DOMAINS].sort());
-    expect(BKIT_SHIPPED_NETWORK_HOSTS).toContain("api.tavily.com");
-    expect(BKIT_SHIPPED_NETWORK_HOSTS).toContain("api.githubcopilot.com");
+    const { hosts } = deriveEgressEntries(BKIT_EGRESS_SOURCES);
+    expect(hosts).toContain("api.tavily.com");
+    expect(hosts).toContain("api.githubcopilot.com");
   });
 
   // T7 — the rejection CHANNEL, not merely the outcome: nothing throws, everything returns "".

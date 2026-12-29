@@ -37,7 +37,6 @@ import {
   detectGitignoreBlockDuplicates,
   detectPlaywrightReporterHostile,
   detectOpencodeSubstringFetchGrants,
-  detectCloudBootstrapFingerprintMissing,
   detectCursorHooksUnknownEvent,
   detectTier2JsonDrift,
   detectTier2TextDrift,
@@ -173,9 +172,6 @@ export function runPreflight(
 
   const opencodeSubstringGrants = detectOpencodeSubstringFetchGrants(cwd);
   if (opencodeSubstringGrants) advisories.push(opencodeSubstringGrants);
-
-  const cloudBootstrapFingerprint = detectCloudBootstrapFingerprintMissing(cwd);
-  if (cloudBootstrapFingerprint) advisories.push(cloudBootstrapFingerprint);
 
   const contextFetch = detectContextFetchMissing(cwd);
   if (contextFetch) advisories.push(contextFetch);

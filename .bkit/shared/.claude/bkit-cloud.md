@@ -27,7 +27,11 @@ The next three sections each fill one row of this form. Save it in § 5.
 
 ## 2 · Network access
 
-@@CLOUD_NETWORK_ALLOWLIST@@
+Select the **Network access** row. Choose **Full**, so that a session can reach any domain.
+
+bkit's guard keeps its own list of known domains in `.bkit/allowlist.json`. It refuses a `curl` or
+`wget` to any other domain once, and the same command then runs. To add a domain, declare it in
+`allowed-domains` in `.agents/context.md`, then run `bkit upgrade`.
 
 ## 3 · Setup script
 
@@ -128,7 +132,7 @@ echo "cloud setup done: node $(node --version), $(vale --version), $(gh --versio
 - The script runs as root, before Claude Code starts and before the environment's variables are
   set, so it reads none of them.
 - Anthropic saves the finished machine, and later sessions start from it. The script runs again
-  after roughly two days, and when you change the script or the allowed domains.
+  after roughly two days, and when you change the script or the network access.
 - Keep the script under roughly five minutes. A slower one is not saved, so every session runs it.
 - `pnpm install` and `vale sync` run at the start of each session instead, from
   `.claude/hooks/bkit-cloud-bootstrap.sh`. `bkit install --auto=claude` tells you how to add that

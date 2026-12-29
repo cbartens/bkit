@@ -101,7 +101,7 @@ Installation comes in two halves:
 
 **Failed provision recipes:** Every host runs each `context-fetch:provision` recipe on its own. The Claude, Codex and Antigravity scripts run them inline, and the Claude session hook and the Cursor `install` run them through `bkit context provision`. A failing recipe never fails setup. Setup names it, with its last error line, in the setup log and in the closing `cloud setup done` line, and lists it in `.bkit/.unavailable`, one `<name>: <reason>` line per recipe. The file is removed when no recipe fails. The Claude session hook prints that file into the session's context, and `.agents/rules.md` § Cloud setup gaps tells every agent to read it.
 
-**Network list fingerprint:** bkit cannot read a host's network settings, so a pasted list is your own statement. `BKIT_CLOUD_ALLOWLIST_FINGERPRINT`, part of the pasted keys on Claude, Codex and Cursor, records which list you pasted. Setup compares it with `.bkit/allowlist.json` (`fingerprint` on Claude, `widenedFingerprint` on Cursor and Codex) and warns, without blocking, when it is unset, malformed or stale. After any `allowed-domains` change, run `bkit upgrade`, then paste the list and the fingerprint again. Antigravity has no fingerprint, because Google documents no network list.
+**Network access:** Every host's network is open, as on a local machine: **Full** on Claude, **Allow unrestricted internet access** on Codex, **Allow all sites** on Cursor. Antigravity documents no domain setting. bkit's guard, not the host, checks domains: it refuses a `curl` or `wget` to a domain off `.bkit/allowlist.json` once, and the identical retry runs (`.bkit/providers.md` § Network allowlist). Where a host does not run bkit's hooks, as in Codex Cloud, no check happens; keep the network open there too.
 
 # Claude on the web
 
@@ -110,20 +110,20 @@ Setup steps: `.claude/bkit-cloud.md`.
 ## In-repo side
 
 - `.claude/hooks/bkit-preflight.sh` — the tracker opt-in guard plus the rules-read advisory, as one JSON document (`.bkit/providers.md` § Rules-read advisory). When the tracker issue ID env var is unset, as in an IDE session, it prints the advisory alone and exits 0. On Claude a non-zero exit is informational only, because `SessionStart` cannot block. The agent reads the `HARD STOP` text from `additionalContext`.
-- `.claude/hooks/bkit-cloud-bootstrap.sh` — when `CLAUDE_CODE_REMOTE=true`, runs `pnpm install --frozen-lockfile` and `vale sync`, then gh auth, then context-fetch CLI provisioning through the just-installed bkit (`bkit context provision`). When bkit is missing, it skips provisioning with a loud log line. Its warnings, the fingerprint comparison included, go to stdout and so into the session's context; a malformed fingerprint value is never printed. Locally the hook does nothing. `bkit check` reports `cloud-bootstrap-fingerprint-missing` when an adopted copy never reads the variable.
+- `.claude/hooks/bkit-cloud-bootstrap.sh` — when `CLAUDE_CODE_REMOTE=true`, runs `pnpm install --frozen-lockfile` and `vale sync`, then gh auth, then context-fetch CLI provisioning through the just-installed bkit (`bkit context provision`). When bkit is missing, it skips provisioning with a loud log line. Its provisioning warnings go to stdout and so into the session's context. Locally the hook does nothing.
 - Both are registered in `.claude/settings.json` under `hooks.SessionStart`. They ship with the repo, so do not paste them into the app.
 
 ## What the setup file fills in
 
 ### Network access
 
-The file uses **Limited** with **Allow package managers** and a list of domains. The list carries bkit's own hosts (trackers, registries, agent and provider APIs, and the search host a `context=web` block calls), so a repo needs it even when it declares no `allowed-domains`. Declare only what bkit cannot see (`.agents/context.md` § Allowed domains). A host that is not on the list is unreachable, so a cloud `/bkit-debug` gets no runtime logs and e2e tests cannot reach the deployment. Use **Full** only for open-internet tasks.
+The file uses **Full**, so a session reaches any domain and there is no list to paste. Declare your app and log-backend domains in `allowed-domains` (`.agents/context.md` § Allowed domains), so that the guard does not refuse the first call to them.
 
 ### Setup script
 
 Paste the script from the file, not a hand-copied snippet, because a stale copy drifts.
 
-- **`# cache-bust <date>-<n>`** is the first line, and `bkit install` / `bkit upgrade` stamp it again. Claude saves the finished machine and reuses it until the script or the allowed domains change, or for roughly two days. A new stamp forces a fresh machine on the next paste, which picks up any unpinned tool a `context-fetch:provision` recipe installs. Do not edit the line by hand.
+- **`# cache-bust <date>-<n>`** is the first line, and `bkit install` / `bkit upgrade` stamp it again. Claude saves the finished machine and reuses it until the script or the network access changes, or for roughly two days. A new stamp forces a fresh machine on the next paste, which picks up any unpinned tool a `context-fetch:provision` recipe installs. Do not edit the line by hand.
 - Changing the environment variables or an in-repo hook does not run the script again.
 - `pnpm install` and `vale sync` are not in the script. They belong in `.claude/hooks/bkit-cloud-bootstrap.sh`, so a resumed session picks up a changed lockfile or styles.
 
@@ -379,7 +379,7 @@ Each repo gets its own Claude environment, named after the repo. The reason is s
 Shared across repos (copy, don't re-derive), non-secret only:
 
 - **Setup script** — generic binaries only (Node, vale, gh, jq, pnpm via corepack). The repo-specific install is left to the committed `bkit-cloud-bootstrap.sh` (lockfile → `pnpm install`, `.vale.ini` → `vale sync`). One body fits every repo.
-- **bkit baseline token name** (`BKIT_GH_TOKEN`) + **network level** (**Limited**) — the same everywhere, while the values differ. The repo's other env vars are not shared (§ Tokens by session type).
+- **bkit baseline token name** (`BKIT_GH_TOKEN`) + **network level** (**Full**) — the same everywhere, while the values differ. The repo's other env vars are not shared (§ Tokens by session type).
 - **Non-secret selectors** (`VERCEL_SCOPE`, `SUPABASE_PROJECT_ID`) stay committed in the repo (§ Tokens by session type), never in the dashboard.
 
 ## Codex and Antigravity — one environment per repo
