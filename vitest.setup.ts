@@ -94,6 +94,10 @@ delete process.env.BKIT_COMPACTION_ADVICE;
 // write into the live run. A test of the journal sets `BKIT_ENGINE_JOURNAL` itself.
 process.env.BKIT_ENGINE_JOURNAL = "off";
 
+// `.husky/pre-push` sets `FORCE_COLOR`. With an inherited `NO_COLOR` as well, every Node child prints
+// a warning about the pair to stderr, which fails each test that reads a child's exact stderr.
+delete process.env.NO_COLOR;
+
 // Fixture CLI calls never wait on the machine's real 1-minute load (`commands/workflow/junit.ts`),
 // and never inherit an outer gate's `LOCAL_STACK_LOCK_WAIT_S` over a test's own `BKIT_LOCK_WAIT_S`.
 // Tests of the load check delete `BKIT_LOAD_CHECKED` or pass an explicit environment without it.
