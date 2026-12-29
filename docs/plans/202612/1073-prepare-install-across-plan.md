@@ -187,10 +187,11 @@ The first twelve rows are the #260 design's Key Edge Cases, word for word. Where
 | The Codex copy of `bkit-manage` sends a Claude, Cursor, OpenCode or Antigravity session to its own host's copy. | Unit | `.bkit/core/engine/render/hosts.test.ts` | 2 |
 | Every host row of the router names an existing `bkit-manage` command file. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 5 |
 | Install and upgrade all five hosts without missing or duplicate entries. | Integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 5 |
+| Install and upgrade put `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` in Claude's settings and keep the consumer's own `env` entries. | Integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 5 |
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-29)_
 
 ---
 
@@ -223,10 +224,11 @@ No breaking change for a consumer. A workflow source with no host block renders 
 **Sensitive-file changes:**
 
 - `scripts/gate/bkit-text-ceiling.json`: the `workflows` word ceiling rises by the words the new workflow adds. The agent runs `pnpm bkit:text:ceiling update --reason "..."`, which writes nothing and prints the old and new counts. It shows them to the owner, and runs the printed command with `--approved` only after the owner's yes in chat (`docs/security.md` § Word ceiling update). No agent edits the file by hand. The owner approved the raise itself in answer to Q3 (the Q3 A assumption in `Open Questions & Assumptions`).
+- `.bkit/shared/.claude/settings.json`: `env` gains `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1`, and nothing else changes. The owner approved the edit in answer to Q5 (the Q5 A assumption in `Open Questions & Assumptions`).
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above. _(Confirmed by owner on 2026-12-29)_
 
 ---
 
@@ -245,14 +247,11 @@ No breaking change for a consumer. A workflow source with no host block renders 
 - **Assumption (Q1 — How a local run lands work before #938 exists, answered by the owner on 2026-12-26):** The manager squash-lands local builds by hand, as the `manage` prompts do today, and `local` is the default. #938 removes that workaround, and local builds then land through `/bkit-ship`. This replaces the answer of 2026-12-24, under which a local run landed nothing before #924. Decision: `1073-bkit-manage-non-step-workflow-on-existing-commands`. → If it is wrong, a plain `/bkit-manage` run delivers nothing until local mode exists.
 - **Assumption (Q3 A — Raising the word ceiling, answered by the owner):** The new workflow adds about 9,000 to 10,000 counted words, which is roughly 15 to 17% of the 59,159-word `workflows` ceiling, so the real-repo ceiling test fails until the ceiling rises. The owner answered "Q122-A" (Q3 was posted on the issue as Q122): raise it, with no cuts elsewhere. After the last workflow-text edit in Group 1, including any challenge remediation, the agent runs `pnpm bkit:text:ceiling update --reason "bkit-manage workflow (#1073)"`, shows the owner the printed counts, and runs the printed `--approved` command after the owner's yes in chat. The build pauses at Task 3 for that yes. A later edit to `.bkit/core/workflows/*.md` changes the count again, so it needs both steps again. → If it is wrong, the real-repo ceiling test in Task 3 stays red, and the shared text must be cut to fit today's ceiling, which removes settled #260 guidance that the issue says to keep.
 - **Assumption (Q4 — How the workflow learns that `/bkit-ship` can land locally):** It does not check. The workflow and `/bkit-ship` ship in the same bkit version, so #938 swaps the hand landing for `/bkit-ship` in the change that adds local mode. Step: 5 (fewest moving parts). → If it is wrong, a run could land by hand although `/bkit-ship` can do it, and the result on local `dev` is the same.
-- **Open question (Q5 — Shipping the agent-teams setting, waiting for the owner):** Does this plan add `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` to `env` in `.bkit/shared/.claude/settings.json`? A manager on the Claude CLI needs it to start workers. The owner asked for it to ship with `/bkit-manage`, after a check ([comment 8082671245](https://github.com/cbartens/bkit/issues/1073#issuecomment-8082671245)). It is not in this plan's tasks yet.
-  - **A (recommended):** Yes, in this plan. First run one ordinary `/bkit-build` on the Claude CLI with the setting on, because the setting reaches every Claude chat in the repo and turns named subagents into teammates. Add the line only when its agents start and report back as usual. A yes also approves the edit to `.bkit/shared/.claude/settings.json`, which then joins **Sensitive-file changes**, and adds one install and upgrade test for the line to Task 5. Deciding step: 7 (it keeps the owner's earlier decision).
-  - **B:** No, in a separate issue. `/bkit-manage` then ships without the line, and tells an owner on the Claude CLI to add it to `.claude/settings.local.json`, as the `manage` prompt does today.
-  - Until the owner answers, the build follows B's behaviour and leaves the settings file alone.
+- **Assumption (Q5 A — Shipping the agent-teams setting, answered by the owner on 2026-12-29):** `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` joins `env` in `.bkit/shared/.claude/settings.json` (Task 5), because a manager on the Claude CLI needs it to start workers. The setting reaches every Claude chat in the repo and turns named subagents into teammates. So one ordinary `/bkit-build` on the Claude CLI, with the setting on, first has to show that its agents start and report back as usual (Gate 1, **Agent-teams check**; [comment 8082671245](https://github.com/cbartens/bkit/issues/1073#issuecomment-8082671245)). Decision: `1073-agent-teams-setting-ships-with-bkit-manage`. → If that build shows a problem, the line cannot ship as approved, and the owner decides again.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-29)_
 
 ---
 
@@ -293,7 +292,7 @@ No breaking change for a consumer. A workflow source with no host block renders 
 | Manager due item and verdict on guard retries | `docs/deferrals.jsonl` `1143-manager-due-item-and-verdict-on-guard-retries` (TRIAGED to #1073) | Task 2 recovery section | Re-point to #1347. It needs a guard change, which `Out of Scope` excludes. |
 | Guard-tier permission verb and stale `active` diagnostics | `docs/deferrals.jsonl` `1153-managed-run-guard-tier-permission-verb-and-stale-active-diagnostics` (TRIAGED to #1073) | `active` marker use | Re-point to #1352. It is a new CLI verb. |
 | Wire managed-run ask flows into the phase workflows | `docs/deferrals.jsonl` `1153-wire-managed-run-ask-flows-into-phase-workflows` (TRIAGED to #1073) | Worker pauses | Re-point to #1347. It rewrites phase workflows, which `Out of Scope` excludes. |
-| Hard-deny the owner answer in managed runs on every host | `docs/deferrals.jsonl` `1188-guardrails-hard-deny-owner-answer-in-managed-run` (TRIAGED to #1073) | Guards | Close it once the owner agrees. #1358 removed the guard's prompt and refusal for the owner's answer on every host, so a hard deny would undo that decision. |
+| Hard-deny the owner answer in managed runs on every host | `docs/deferrals.jsonl` `1188-guardrails-hard-deny-owner-answer-in-managed-run` (CLOSED) | Guards | Not built. The owner closed it on 2026-12-29. #1358 removed the guard's prompt and refusal for the owner's answer on every host, so a hard deny would undo that decision. |
 | Manager briefs drop the load rule | `docs/deferrals.jsonl` `1225-manager-briefs-drop-load-rule` | Task 2 worker briefs | Fold in only if the owner says so. The #260 prompt of 24 December already carries its own load wording. |
 | Manager grants challenge rounds | `docs/deferrals.jsonl` `883-oos-manager-grants-challenge-rounds` | Task 2 review section | Keep deferred (#1347). |
 | Antigravity skill rewrite LOW findings in `hosts.ts` | `docs/deferrals.jsonl` `1119-fix-antigravity-skill-challenge-low-…` (`applyAntigravityToolRewrites` and the `applyAntigravitySkill` doc comment in `hosts.ts`) | Task 1 edits `applyAntigravitySkill` | Keep deferred. These are LOW, and fixing them is unrelated to host blocks. |
@@ -308,7 +307,7 @@ No breaking change for a consumer. A workflow source with no host block renders 
 | Compaction re-read in the session rules advisory | `docs/deferrals.jsonl` `947-compaction-agents-skip-challenge-low-bkit-core-hooks-session-rules-advisory-js-79` (OPEN, LOW) | The compaction re-read the manager relies on | Keep with #1305. |
 | Run workers on other hosts by a configured order | #1294 (open) | The `Host tools` sections of `bkit-manage.md` | Keep separate. |
 
-**TRIAGED rows at close:** the 2026-12-21 ledger-check comment on #1073 asks that the rows TRIAGED to #1073 be closed in the change that lands it. The recommendations above re-point `1143-manager-due-item-and-verdict-on-guard-retries`, `1153-managed-run-guard-tier-permission-verb-and-stale-active-diagnostics` and `1153-wire-managed-run-ask-flows-into-phase-workflows`, close `1188-guardrails-hard-deny-owner-answer-in-managed-run`, and close `885-oos-manager-row-six` once Task 2 lands. Row six joined the plan by an owner decision: on 2026-12-21 the owner approved writing it into #1073's description (the "smaller fix" bullet under Manager prompt requirements), so Task 2 delivers it (`Decision order` step 2). It is "Row 6" of #885's simplicity check, not the `.bkit/prompts.md` Manager row. These are same-`key` ledger updates for the orchestrator to write once the owner accepts them. The 2026-12-21 plan-revision comment leaves `1188-…` TRIAGED until the owner decides it, so that row needs the owner's answer first.
+**TRIAGED rows at close:** the 2026-12-21 ledger-check comment on #1073 asks that the rows TRIAGED to #1073 be closed in the change that lands it. The recommendations above re-point `1143-manager-due-item-and-verdict-on-guard-retries`, `1153-managed-run-guard-tier-permission-verb-and-stale-active-diagnostics` and `1153-wire-managed-run-ask-flows-into-phase-workflows`, and close `885-oos-manager-row-six` once Task 2 lands. `1188-guardrails-hard-deny-owner-answer-in-managed-run` is closed already. Row six joined the plan by an owner decision: on 2026-12-21 the owner approved writing it into #1073's description (the "smaller fix" bullet under Manager prompt requirements), so Task 2 delivers it (`Decision order` step 2). It is "Row 6" of #885's simplicity check, not the `.bkit/prompts.md` Manager row. These are same-`key` ledger updates for the orchestrator to write.
 
 `related-failures.md` was truncated for this plan (2 of 5 lines kept, both CLOSED). The dropped lines were not read, so failure-ledger candidates beyond the two rows above are unknown, not absent.
 
@@ -367,6 +366,7 @@ Only a recorded owner `decision-answer` row counts as reviewed.
 - [x] **Reuse Inventory complete:** every capability has a row with `Search performed` and `Decision` filled in.
 - [x] **Reuse reasons:** every `NEW` row cites its reason.
 - [ ] **Build base:** `git grep -n '^### Manager Rules' -- .bkit/core/.agents/rules.md` hits in the build worktree, so the build was cut from local `dev` at or after `abf000cb2`, not from a base that has only `### Managed-Run Rules`.
+- [ ] **Agent-teams check:** a comment on #1073 names one ordinary `/bkit-build` that ran on the Claude CLI with `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, and says that its agents started and reported back as usual. **If** no comment does, or the build showed a problem → **STOP** and ask the owner about Q5.
 - [ ] **Gate 1 — Verified:** every item above, every Core item and every applicable Conditional item is checked.
 
 ## Documentation Consultation
@@ -586,7 +586,13 @@ The renderer gains host-only blocks. Every per-host workflow render keeps the bl
 
 #### [MODIFY] `.bkit/core/engine/install/modules/index.integration.test.ts`
 
-- Add `install and upgrade the manager once per host` (Task 5).
+- Add `install and upgrade the manager once per host` and `install and upgrade turn on Claude agent teams` (Task 5).
+
+### Claude settings
+
+#### [MODIFY] `.bkit/shared/.claude/settings.json`
+
+- Add `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` to `env`, beside `BKIT_LOCK_WAIT_S`. The install merge already delivers template `env` keys and keeps the consumer's own (Task 5).
 
 ### Generated mirrors
 
@@ -642,7 +648,7 @@ No test file becomes obsolete. The tests whose workflow counts, lists or Claude 
 | Doc | Change required |
 | --- | --- |
 | `docs/knowledge.jsonl` | Any gotcha the build meets with host blocks or the mirror render, through `bkit ledgers append`. |
-| `docs/decisions.jsonl` | Written by this plan: `1073-host-blocks-select-per-host-at-render`, `1073-bkit-manage-non-step-workflow-on-existing-commands`, `1073-bkit-manage-reports-through-tracker-mcp` and `1073-host-limits-in-run-report-no-agent-friction-rows`. |
+| `docs/decisions.jsonl` | Written by this plan: `1073-host-blocks-select-per-host-at-render`, `1073-bkit-manage-non-step-workflow-on-existing-commands`, `1073-bkit-manage-reports-through-tracker-mcp`, `1073-host-limits-in-run-report-no-agent-friction-rows` and `1073-agent-teams-setting-ships-with-bkit-manage`. |
 | `docs/architecture.md` | None. § File placement already places workflow sources and render code. |
 | `docs/technology.md` | None. |
 | `docs/data-schema.md` | None. |
@@ -655,7 +661,7 @@ No test file becomes obsolete. The tests whose workflow counts, lists or Claude 
 | `.bkit/core/.bkit/router.md` | `manage` command (Task 3). |
 | `.bkit/core/.bkit/workflows.md` | File Layout, When to Run, the `/bkit-manage` section, the workflow counts, and the host-block authoring note (Task 3). |
 | `.bkit/core/.bkit/prompts.md` | § Orchestrators Manager entry (Task 3). |
-| `.bkit/core/.bkit/providers.md` | The marker contract (Task 1); per-host invocation and recovery (Task 4). |
+| `.bkit/core/.bkit/providers.md` | The marker contract (Task 1); per-host invocation and recovery (Task 4); Agent Teams turned on by the shipped settings (Task 5). |
 | `.bkit/core/.bkit/README.md` | § Triggering workflows (Task 4). |
 | `README.md` | Command table row (Task 4). |
 | `DETAILS.md` | A pointer to the `/bkit-manage` recovery guidance and live status in `.bkit/providers.md` (Task 4). |
@@ -725,7 +731,7 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
   - **READ:** `commentRunProof` in `.bkit/core/engine/commands/workflow/tracker.ts`: why the manager cannot call `bkit issues comment`.
   - **READ:** `COMMANDS` in `.bkit/core/engine/commands/registry.ts`: the nouns the command test checks against.
   - **READ:** `TIPS_CONTEXTS` in `.bkit/core/engine/cli.ts`: the `tips --workflow=` values, beside the top-level commands, that the command test checks against.
-  - **CREATE:** `.bkit/core/workflows/bkit-manage.md`: with the opening round, worker handoffs, owner questions, review, landing as `Landing` says, batch push, reporting and close using available tools. Take the run settings, landing and push behaviour from the `manage` prompts on `dev`. Remove a workaround only when its replacement works. Host-only lines sit in `bkit:host` blocks, never inside or between tracker blocks. The standard **Rules file:** clause stays word for word, and a header bullet after it points to § Manager Rules and § Managed-run ask-point authority, with no restated bullet. A second header bullet tells the manager what to re-read after a compaction, in order: `.agents/rules.md`, its own host's `bkit-manage` file in full (named in each host's block), then the top and tail of the manager notes. Step 1 saves the owner's starting message, word for word, and the resolved settings at the top of those notes. Step 1 writes the host's name into the run's `host` file inside each host's block, as one line in the format of #1300's plan (Assumption 8, on local `dev`). A `codex` block sends other hosts' sessions to their own copy. Claude's `Host tools` block has the CLI manager read its own quota with `claude -p "/usage"`, and ask the owner only when that fails. Reports go through the tracker's comment tool, with no `bkit issues comment`. The Proportionality and simplicity check carries the "smaller fix" question and landing-review flag. No red push gate is re-run as flaky. Owner questions use no phase-workflow pause marker. The Q1 and Q4 assumptions apply. `Architecture & Component Changes` › Workflow source lists each of these.
+  - **CREATE:** `.bkit/core/workflows/bkit-manage.md`: with the opening round, worker handoffs, owner questions, review, landing as `Landing` says, batch push, reporting and close using available tools. Take the run settings, landing and push behaviour from the `manage` prompts on `dev`. Remove a workaround only when its replacement works. Host-only lines sit in `bkit:host` blocks, never inside or between tracker blocks. The Claude block's CLI start command leaves out `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, because Task 5 ships it in Claude's settings. The standard **Rules file:** clause stays word for word, and a header bullet after it points to § Manager Rules and § Managed-run ask-point authority, with no restated bullet. A second header bullet tells the manager what to re-read after a compaction, in order: `.agents/rules.md`, its own host's `bkit-manage` file in full (named in each host's block), then the top and tail of the manager notes. Step 1 saves the owner's starting message, word for word, and the resolved settings at the top of those notes. Step 1 writes the host's name into the run's `host` file inside each host's block, as one line in the format of #1300's plan (Assumption 8, on local `dev`). A `codex` block sends other hosts' sessions to their own copy. Claude's `Host tools` block has the CLI manager read its own quota with `claude -p "/usage"`, and ask the owner only when that fails. Reports go through the tracker's comment tool, with no `bkit issues comment`. The Proportionality and simplicity check carries the "smaller fix" question and landing-review flag. No red push gate is re-run as flaky. Owner questions use no phase-workflow pause marker. The Q1 and Q4 assumptions apply. `Architecture & Component Changes` › Workflow source lists each of these.
   - **UPDATE:** `.bkit/instructions.md`: carrier and `except` lists for `bkit-manage.md`, and the "all 6" carrier counts that now cover it, after the `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` report shows the expected change, then `pnpm instructions:sync`.
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: `manage` in `ALL`, with phase-only `ALL` tests narrowed by name to `["auto", ...PHASES]`; the `ALL`-driven header-ceiling test measures each host's render for each tracker; plus the manager cases below.
   - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: `toHaveLength(6)` to 7; `bkit-manage` joins the `bkit-auto` exclusion of the `--progress-number=1` first-step gate; plus the manager per-host cases below.
@@ -801,6 +807,8 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
   - **READ:** `renderManagedOutputs` in `.bkit/core/engine/install/modules/index.ts`: the upgrade path.
   - **UPDATE:** `.bkit/core/engine/install/modules/index.integration.test.ts`: to check the generated copies. Use the existing installer and regenerate the mirrors with `pnpm tsx .bkit/core/engine/cli.ts upgrade`.
   - **UPDATE:** `ROUTED` in `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: gains `manage`, after the upgrade has written the five mirrors.
+  - **UPDATE:** `.bkit/shared/.claude/settings.json`: add `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` to `env`, before the upgrade run.
+  - **UPDATE:** `.bkit/core/.bkit/providers.md`: the Claude row that says Agent Teams are off by default also says that bkit's shipped settings turn them on.
   - **DELETE:** `.claude/commands/manage.md`: after the upgrade has written the five mirrors. Before deleting this file and the four below, compare each with its host's `bkit-manage` copy, and carry over any instruction that is missing without a reason in this plan.
   - **DELETE:** `.cursor/commands/manage.md`: the same.
   - **DELETE:** `.opencode/commands/manage.md`: the same.
@@ -809,7 +817,7 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
   - **UPDATE:** `.agents/skills.md`: delete the `manage` row from § Project Skills, below `bkit:end`, and the table when no other row is left.
   - **DEPENDS ON:** 4
   - **DONE WHEN:**
-    - The two tests below pass.
+    - The three tests below pass.
     - `git ls-files | grep -E '(^|/)manage(\.md|/SKILL\.md)$'` and `git grep -nw manage -- .agents/skills.md` both print nothing.
     - `pnpm tsx .bkit/core/engine/cli.ts upgrade` has written the five `bkit-manage` mirrors listed in `Architecture & Component Changes` and the root `AGENTS.md`, and `bkit check` reports no drift.
     - A dogfood run of the packed tarball (`pnpm build`, `pnpm pack`, then `bkit install` with all five host flags in a fresh scratch consumer, then `bkit upgrade`) leaves exactly one `bkit-manage` entry per host on disk, with no `bkit:host` marker in any copy. A host's entry is the file at its own path; a host that also lists the Codex copy under `.agents/skills/` does not count as a second entry.
@@ -820,6 +828,7 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
       - `.bkit/core/engine/install/modules/index.integration.test.ts`.
   - **TEST FIRST:**
     - `.bkit/core/engine/install/modules/index.integration.test.ts` `install and upgrade the manager once per host` fails on missing or duplicate entries: a fresh five-host install or the following upgrade leaving any of the five manager paths missing, a second `bkit-manage` file in one host's own command or skill folder, another host's `Host tools` lines in a copy, or a leftover `bkit:host` marker.
+    - `.bkit/core/engine/install/modules/index.integration.test.ts` `install and upgrade turn on Claude agent teams` fails on `.claude/settings.json` lacking `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` = `1` after a fresh install, or after an upgrade of a repo whose settings file lacks the key, or on the upgrade dropping the consumer's own `env` entry.
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `router.md names an existing command file for every host and command` fails on a router host row whose `bkit-manage` command file does not exist. It is an existing test, updated: it turns red when `manage` joins `ROUTED` and green once the upgrade writes the five mirrors.
 
 <!-- bkit:task 5 end -->
@@ -858,7 +867,7 @@ Integration shape (advice only): one PR for Group 1 is fine. If review is easier
 - [ ] **Test Synchronization:** the workflow counts in `.bkit/core/engine/audits/workflows/catalog-parity.test.ts` and `.bkit/core/engine/render/hosts.test.ts`, the `ALL` and `ROUTED` lists in `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`, and the workflow lists in `trackers.test.ts`, `workflow-fence-syntax.test.ts`, `runtime-prose-audit.test.ts` and `generated-marker.test.ts` include `bkit-manage`. The Claude entry of every render matrix is `applyClaudeCommand`. No E2E suite exists in this repo.
 - [ ] **Build Configuration:** test files stay out of `dist/` through the existing build config, with no change.
 - [ ] **Unit (`.bkit/core/engine/render/hosts.test.ts`, `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`):** the seven host-block cases, the nine manager cases and the router command-file case pass, and they need no fixtures outside the test files.
-- [ ] **Integration (`.bkit/core/engine/install/modules/index.integration.test.ts`):** `install and upgrade the manager once per host` passes in a temporary repo that the test removes.
+- [ ] **Integration (`.bkit/core/engine/install/modules/index.integration.test.ts`):** `install and upgrade the manager once per host` and `install and upgrade turn on Claude agent teams` pass in temporary repos that the tests remove.
 - [ ] **Apply local migrations:** not applicable, because there is no database.
 
 ### 🔒 Gate 4: Automated Verification Check
