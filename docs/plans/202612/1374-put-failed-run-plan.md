@@ -132,7 +132,7 @@ The run's `Session Prompt` records the owner's "Q6 A" (29 December 2026) for the
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Rebuild and refresh the installed copies
+- [x] **TASK 2:** Rebuild and refresh the installed copies
   - **UPDATE:** `dist/cli.js`: run `pnpm build`, then `pnpm tsx .bkit/core/engine/cli.ts upgrade`, which renders the installed copies named under `Sensitive-file changes`
   - **UPDATE:** `.bkit/version`: as `upgrade` writes it
   - **UPDATE:** `CHANGELOG.md`: one line for the fix under `## [Unreleased]`
