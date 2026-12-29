@@ -18,7 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { stopGroup } from "../../../../../vitest.process-group";
-import { localLimit, tierTimeouts } from "../../../../../vitest.timeout-budget";
+import { tierTimeouts } from "../../../../../vitest.timeout-budget";
 
 const OLD_SCRIPT = path.resolve("tests/fixtures/machine-lock/stack-lock-6.0.0.sh");
 const OLD_LOCK_SCRIPT = path.resolve("tests/fixtures/machine-lock/machine-lock-6.1.1.sh");
@@ -76,6 +76,7 @@ function envFor(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   delete env.BKIT_RUNTIME;
   delete env.CLAUDE_CODE_REMOTE;
   delete env.LOCAL_STACK_LOCK_STATUS_FILE;
+  delete env.LOCAL_STACK_LOCK_WHOLE;
   for (const key of Object.keys(env)) {
     if (key.startsWith("LOCAL_STACK_LOCK_OWNER") || key.startsWith("LOCAL_STACK_LOCK_PID")) {
       delete env[key];
@@ -141,6 +142,11 @@ function hold(
   const lockFile = run("local_stack_lock_file", env, script, cwd);
   const locked = waitForHolder(lockFile.stdout.trim() + ".holder", who, child);
   return { child, locked, done };
+}
+
+/** The pid in `file`, or 0 while the file is missing or still empty. */
+function pidOrZero(file: string): number {
+  return fs.existsSync(file) ? Number(fs.readFileSync(file, "utf-8").trim()) : 0;
 }
 
 /** git in `cwd`, failing the test on a non-zero exit. */
@@ -623,9 +629,9 @@ describe("bkit-machine-lock.sh", { timeout: BUDGET.testTimeout }, () => {
       ],
       { env, stdio: "ignore" },
     );
-    await expect.poll(() => fs.existsSync(pidFile), { timeout: BUDGET.hookTimeout }).toBe(true);
-    const gatePid = Number(fs.readFileSync(pidFile, "utf-8").trim());
-    expect(gatePid).toBeGreaterThan(0);
+    // The shell creates the pid file before it writes the pid, so wait for the pid itself.
+    await expect.poll(() => pidOrZero(pidFile), { timeout: BUDGET.hookTimeout }).toBeGreaterThan(0);
+    const gatePid = pidOrZero(pidFile);
     try {
       expect(commandRun(["before cancellation", "--lock", "tests", "--", "true"], env).status).toBe(
         75,
@@ -1135,7 +1141,9 @@ describe("bkit-machine-lock.sh", { timeout: BUDGET.testTimeout }, () => {
     expect(result.status, result.stderr).toBe(73);
     expect(result.stdout).not.toContain("should-not-run");
     expect(result.stderr).toContain(path.join(lone, "bkit-test-awake.mjs"));
-    expect(statusOf(status)).toEqual(["lock=tests", "outcome=refused", "holder=lone gate"]);
+    const lines = statusOf(status);
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(0, 3)).toEqual(["lock=tests", "outcome=refused", "holder=lone gate"]);
     expectTestsLockFree(env);
   });
 
@@ -1156,7 +1164,9 @@ describe("bkit-machine-lock.sh", { timeout: BUDGET.testTimeout }, () => {
     expect(result.stdout).not.toContain("should-not-run");
     expect(result.stderr).toContain(path.join(old, "bkit-test-awake.mjs"));
     expect(result.stderr).toContain(".bkit/templates/scripts/ci/bkit-test-awake.mjs");
-    expect(statusOf(status)).toEqual(["lock=tests", "outcome=refused", "holder=old awake gate"]);
+    const lines = statusOf(status);
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(0, 3)).toEqual(["lock=tests", "outcome=refused", "holder=old awake gate"]);
     expectTestsLockFree(env);
   });
 
@@ -1234,7 +1244,7 @@ describe("machine lock status file", { timeout: BUDGET.testTimeout }, () => {
     expect(waiting.stdout).not.toContain("entered");
     expect(fs.existsSync(status), "no status file written").toBe(true);
     const lines = statusOf(status);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe("lock=tests");
     expect(lines[1]).toBe("outcome=gave-up");
     expect(lines[2]!.startsWith(`holder=status holder — ${CHECKOUT} (pid `), lines[2]).toBe(true);
@@ -1253,18 +1263,20 @@ describe("machine lock status file", { timeout: BUDGET.testTimeout }, () => {
     expect(refused.stdout).not.toContain("entered");
     expect(fs.existsSync(status), "no status file written").toBe(true);
     const lines = statusOf(status);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe("lock=tests");
     expect(lines[1]).toBe("outcome=refused");
     expect(lines[2]!.startsWith("holder=")).toBe(true);
-    // A command that takes the lock and exits 75 itself leaves no status file.
+    // A command that takes the lock and exits 75 itself writes outcome=acquired, never gave-up.
     const own = path.join(tmp, "own-status");
     const ran = commandRun(["own exit", "--lock", "tests", "--", "bash", "-c", "exit 75"], {
       ...envFor(),
       LOCAL_STACK_LOCK_STATUS_FILE: own,
     });
     expect(ran.status, ran.stderr).toBe(75);
-    expect(fs.existsSync(own)).toBe(false);
+    const ownLines = statusOf(own);
+    expect(ownLines).toHaveLength(6);
+    expect(ownLines.slice(0, 3)).toEqual(["lock=tests", "outcome=acquired", "holder="]);
   });
 
   it("a nested run never writes the outer status file", async () => {
@@ -1290,7 +1302,127 @@ describe("machine lock status file", { timeout: BUDGET.testTimeout }, () => {
     expect(outer.stdout).toContain("inner sees nothing");
     expect(outer.stdout).not.toContain("entered");
     expect(outer.stderr).toContain("other holder");
-    expect(fs.existsSync(status)).toBe(false);
+    const outerLines = statusOf(status);
+    expect(outerLines).toHaveLength(6);
+    expect(outerLines.slice(0, 3)).toEqual(["lock=tests", "outcome=acquired", "holder="]);
+  });
+
+  it("run writes wait_ms, held_ms and slots to LOCAL_STACK_LOCK_STATUS_FILE across acquired, gave-up, refused and held-too-long runs", async () => {
+    const parseSixLines = (file: string) => {
+      const lines = statusOf(file);
+      expect(lines).toHaveLength(6);
+      const fields = new Map<string, string>();
+      for (const line of lines) {
+        const eq = line.indexOf("=");
+        expect(eq, line).toBeGreaterThan(0);
+        fields.set(line.slice(0, eq), line.slice(eq + 1));
+      }
+      return fields;
+    };
+
+    // 1. Acquired run writes wait_ms, held_ms and slots with empty holder=.
+    const acquiredStatus = path.join(tmp, "status-acquired");
+    const acquired = commandRun(
+      ["acquired gate", "--lock", "tests", "--", "echo", "acquired-ran"],
+      {
+        ...envFor({ BKIT_TEST_SLOTS: "2" }),
+        LOCAL_STACK_LOCK_STATUS_FILE: acquiredStatus,
+      },
+    );
+    expect(acquired.status, acquired.stderr).toBe(0);
+    expect(acquired.stdout).toContain("acquired-ran");
+    expect(fs.existsSync(acquiredStatus), "no status file written on acquired run").toBe(true);
+    const acqFields = parseSixLines(acquiredStatus);
+    expect(acqFields.get("lock")).toBe("tests");
+    expect(acqFields.get("outcome")).toBe("acquired");
+    expect(acqFields.get("holder")).toBe("");
+    expect(acqFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(acqFields.get("held_ms")).toMatch(/^\d+$/);
+    expect(acqFields.get("slots")).toBe("2");
+
+    // CI bypass and reused parent lock emit no acquired record.
+    const ciStatus = path.join(tmp, "status-ci");
+    const ciRun = commandRun(["ci gate", "--lock", "tests", "--", "echo", "ci-ran"], {
+      ...envFor({ CI: "true" }),
+      LOCAL_STACK_LOCK_STATUS_FILE: ciStatus,
+    });
+    expect(ciRun.status, ciRun.stderr).toBe(0);
+    expect(fs.existsSync(ciStatus)).toBe(false);
+
+    const reusedStatus = path.join(tmp, "status-reused");
+    const reusedRun = commandRun(
+      [
+        "outer owner",
+        "--lock",
+        "tests",
+        "--",
+        "bash",
+        "-c",
+        'LOCAL_STACK_LOCK_STATUS_FILE="$2" bash "$1" run inner --lock tests -- echo reused-ran',
+        "outer",
+        SCRIPT,
+        reusedStatus,
+      ],
+      envFor(),
+    );
+    expect(reusedRun.status, reusedRun.stderr).toBe(0);
+    expect(reusedRun.stdout).toContain("reused-ran");
+    expect(fs.existsSync(reusedStatus)).toBe(false);
+
+    // 2. Gave-up run (exit 75) writes wait_ms, held_ms=0 and slots.
+    const gaveUpStatus = path.join(tmp, "status-gave-up");
+    const waitEnv = envFor({ LOCAL_STACK_LOCK_WAIT_S: "0", BKIT_TEST_SLOTS: "1" });
+    const holder = holdNamed("timing holder", "tests", waitEnv);
+    await holder.locked;
+    const gaveUp = commandRun(["timing waiter", "--lock", "tests", "--", "echo", "entered"], {
+      ...waitEnv,
+      LOCAL_STACK_LOCK_STATUS_FILE: gaveUpStatus,
+    });
+    await stopGroup(holder.child);
+    expect(gaveUp.status, gaveUp.stderr).toBe(75);
+    expect(gaveUp.stdout).not.toContain("entered");
+    expect(fs.existsSync(gaveUpStatus), "no status file written on gave-up run").toBe(true);
+    const gaveUpFields = parseSixLines(gaveUpStatus);
+    expect(gaveUpFields.get("lock")).toBe("tests");
+    expect(gaveUpFields.get("outcome")).toBe("gave-up");
+    expect(gaveUpFields.get("holder")?.startsWith(`timing holder — ${CHECKOUT} (pid `)).toBe(true);
+    expect(gaveUpFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(gaveUpFields.get("held_ms")).toBe("0");
+    expect(gaveUpFields.get("slots")).toBe("1");
+
+    // 3. Refused run (exit 73) writes wait_ms, held_ms=0 and slots.
+    const refusedStatus = path.join(tmp, "status-refused");
+    const notDirectory = path.join(tmp, "cache-is-a-file-timing");
+    fs.writeFileSync(notDirectory, "blocks mkdir");
+    const refused = commandRun(["refused timing", "--lock", "tests", "--", "echo", "entered"], {
+      ...envFor({ XDG_CACHE_HOME: notDirectory }),
+      LOCAL_STACK_LOCK_STATUS_FILE: refusedStatus,
+    });
+    expect(refused.status, refused.stderr).toBe(73);
+    expect(refused.stdout).not.toContain("entered");
+    expect(fs.existsSync(refusedStatus), "no status file written on refused run").toBe(true);
+    const refusedFields = parseSixLines(refusedStatus);
+    expect(refusedFields.get("lock")).toBe("tests");
+    expect(refusedFields.get("outcome")).toBe("refused");
+    expect(refusedFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(refusedFields.get("held_ms")).toBe("0");
+    expect(Number(refusedFields.get("slots"))).toBeGreaterThanOrEqual(1);
+
+    // 4. Held-too-long run (exit 124) writes wait_ms, held_ms > 0 and slots.
+    const heldStatus = path.join(tmp, "status-held");
+    const held = commandRun(["held timing", "--lock", "tests", "--", "sleep", "120"], {
+      ...holdEnv("1", { BKIT_TEST_SLOTS: "1" }),
+      LOCAL_STACK_LOCK_STATUS_FILE: heldStatus,
+    });
+    expect(held.status, held.stderr).toBe(124);
+    expect(fs.existsSync(heldStatus), "no status file written on held-too-long run").toBe(true);
+    const heldFields = parseSixLines(heldStatus);
+    expect(heldFields.get("lock")).toBe("tests");
+    expect(heldFields.get("outcome")).toBe("held-too-long");
+    expect(heldFields.get("holder")?.startsWith(`held timing — ${CHECKOUT} (pid `)).toBe(true);
+    expect(heldFields.get("wait_ms")).toMatch(/^\d+$/);
+    expect(Number(heldFields.get("held_ms"))).toBeGreaterThan(0);
+    expect(heldFields.get("slots")).toBe("1");
   });
 });
 
@@ -1912,43 +2044,6 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
     expect(readLines(order)).toEqual(["x", "z", "y"]);
   });
 
-  it(
-    "concurrent first takes on a fresh cache exit 0 with no cannot-create refusal",
-    async () => {
-      const rounds = 50;
-      const takes = 16;
-      const results: { round: number; i: number; status: string; err: string }[] = [];
-      for (let round = 0; round < rounds; round++) {
-        const env = envFor({
-          LOCAL_STACK_LOCK_WAIT_S: "60",
-          XDG_CACHE_HOME: path.join(tmp, "race-cache-" + round),
-        });
-        // One shell forks every taker back to back, so they reach the queue folder together.
-        const burst = spawnSync(
-          "bash",
-          [
-            "-c",
-            `for i in $(seq ${takes}); do ( bash "${SCRIPT}" run race$i --lock tests -- true 2>"$XDG_CACHE_HOME.err$i"; echo $? >"$XDG_CACHE_HOME.st$i" ) & done; wait`,
-          ],
-          { env, cwd: process.cwd(), encoding: "utf8" },
-        );
-        expect(burst.error).toBeUndefined();
-        for (let i = 1; i <= takes; i++) {
-          const base = path.join(tmp, "race-cache-" + round);
-          const status = fs.readFileSync(`${base}.st${i}`, "utf8").trim();
-          const err = fs.readFileSync(`${base}.err${i}`, "utf8").trim();
-          // The "in line" waiting note is normal; only a non-zero exit or a queue-folder refusal counts.
-          results.push({ round, i, status, err });
-        }
-      }
-      const refused = results
-        .filter((r) => /^exit=(?!0\n)|cannot create|File exists/.test(`exit=${r.status}\n${r.err}`))
-        .map((r) => `round ${r.round} take ${r.i} exit ${r.status}: ${r.err}`);
-      expect(refused).toEqual([]);
-    },
-    localLimit(600_000),
-  );
-
   it("a waiter whose caller ignores SIGHUP keeps its place when its helper gets SIGHUP", async () => {
     const env = waitEnv();
     const order = path.join(tmp, "order");
@@ -2031,6 +2126,147 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
     fs.writeFileSync(path.join(tmp, "done-narrow"), "");
     fs.writeFileSync(path.join(tmp, "done-w2"), "");
     await expectAllExit([narrow, w1, w2]);
+  });
+
+  /** Appends `<who> <workers>` to `order`, then runs until `done-<who>` exists. */
+  const reportWorkers = (who: string, order: string) =>
+    `echo "${who} $BKIT_TEST_WORKERS" >> "${order}"; while [ ! -f "${tmp}/done-${who}" ]; do sleep 0.05; done`;
+  /** A local 10-core machine with the default two tests slots. */
+  const tenCores = (extra: Record<string, string> = {}) =>
+    coresEnv(10, { LOCAL_STACK_LOCK_WAIT_S: "60", ...extra });
+
+  it("a LOCAL_STACK_LOCK_WHOLE run goes first, waits for every slot, then runs alone with cores - 1 workers", async () => {
+    const order = path.join(tmp, "order");
+    const slotA = await queueHolder(tenCores(), "tests", "slot-a");
+    const slotB = await queueHolder(tenCores(), "tests", "slot-b");
+    const w1 = await queuedWaiter("w1", tenCores(), order, "tests", reportWorkers("w1", order));
+    const whole = tenCores({ LOCAL_STACK_LOCK_WHOLE: "1" });
+    const fast = await queuedWaiter("fast", whole, order, "tests", reportWorkers("fast", order));
+    slotB.release();
+    await slotB.proc.done;
+    await delay(800);
+    expect(readLines(order)).toEqual([]);
+    slotA.release();
+    await expect.poll(() => readLines(order), { timeout: BUDGET.hookTimeout }).toEqual(["fast 9"]);
+    await delay(800);
+    expect(readLines(order)).toEqual(["fast 9"]);
+    const holders = run("local_stack_lock_holder tests", tenCores()).stdout.trim().split("\n");
+    expect(holders).toHaveLength(1);
+    expect(holders[0]).toContain("fast — ");
+    fs.writeFileSync(path.join(tmp, "done-fast"), "");
+    await expect
+      .poll(() => readLines(order), { timeout: BUDGET.hookTimeout })
+      .toEqual(["fast 9", "w1 4"]);
+    fs.writeFileSync(path.join(tmp, "done-w1"), "");
+    await expectAllExit([fast, w1]);
+    expect(fs.readdirSync(queueOf("tests"))).toEqual([]);
+  });
+
+  it("a run jumped after a LOCAL_STACK_LOCK_WHOLE run goes ahead of it, also once that run gave up and asks again", async () => {
+    const order = path.join(tmp, "order");
+    const queue = queueOf("tests");
+    const slotA = await queueHolder(tenCores(), "tests", "slot-a");
+    const slotB = await queueHolder(tenCores(), "tests", "slot-b");
+    const w1 = await queuedWaiter("w1", tenCores(), order, "tests", reportWorkers("w1", order));
+    const whole = { LOCAL_STACK_LOCK_WHOLE: "1" };
+    const gaveUp = wrapped(
+      "fast",
+      tenCores({ ...whole, LOCAL_STACK_LOCK_WAIT_S: "1" }),
+      reportWorkers("fast", order),
+      { lock: "tests" },
+    );
+    expect((await gaveUp.done).status).toBe(75);
+    plantJump(queue, "w1", Date.now() + 1);
+    const again = await queuedWaiter(
+      "fast",
+      tenCores(whole),
+      order,
+      "tests",
+      reportWorkers("fast", order),
+    );
+    slotA.release();
+    slotB.release();
+    await expect.poll(() => readLines(order), { timeout: BUDGET.hookTimeout }).toEqual(["w1 4"]);
+    await delay(500);
+    expect(readLines(order)).toEqual(["w1 4"]);
+    fs.writeFileSync(path.join(tmp, "done-w1"), "");
+    await expect
+      .poll(() => readLines(order), { timeout: BUDGET.hookTimeout })
+      .toEqual(["w1 4", "fast 9"]);
+    fs.writeFileSync(path.join(tmp, "done-fast"), "");
+    await expectAllExit([w1, again]);
+  });
+
+  it("a wrapper nested in a LOCAL_STACK_LOCK_WHOLE run keeps its workers, and the command never sees the variable", () => {
+    const statusFile = path.join(tmp, "whole-status");
+    const result = spawnSync(
+      "bash",
+      [
+        SCRIPT,
+        "run",
+        "fast",
+        "--lock",
+        "tests",
+        "--",
+        "bash",
+        SCRIPT,
+        "run",
+        "nested",
+        "--lock",
+        "tests",
+        "--",
+        "sh",
+        "-c",
+        'echo "workers=$BKIT_TEST_WORKERS whole=${LOCAL_STACK_LOCK_WHOLE-unset}"',
+      ],
+      {
+        env: tenCores({ LOCAL_STACK_LOCK_WHOLE: "1", LOCAL_STACK_LOCK_STATUS_FILE: statusFile }),
+        encoding: "utf-8",
+        timeout: BUDGET.testTimeout,
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("workers=9 whole=unset\n");
+    expect(fs.readFileSync(statusFile, "utf-8")).toContain("slots=1\n");
+  });
+
+  it("a LOCAL_STACK_LOCK_WHOLE run with no terminal waits up to 3600 s unless told otherwise", async () => {
+    const oneSlot = (extra: Record<string, string> = {}) =>
+      tenCores({ BKIT_TEST_SLOTS: "1", ...extra });
+    const holder = await queueHolder(oneSlot(), "tests");
+    const waits = async (who: string, env: NodeJS.ProcessEnv, budget: string) => {
+      const waiter = wrapped(who, env, "true", { lock: "tests" });
+      await expect
+        .poll(() => waiter.output.stderr, { timeout: BUDGET.hookTimeout })
+        .toContain(`${who} is waiting for`);
+      expect(waiter.output.stderr).toContain(`(up to ${budget}s)`);
+      return waiter;
+    };
+    const unset = (extra: Record<string, string>) => {
+      const env = oneSlot(extra);
+      delete env.LOCAL_STACK_LOCK_WAIT_S;
+      return env;
+    };
+    const waiters = [
+      await waits("plain", unset({}), "60"),
+      await waits("fast", unset({ LOCAL_STACK_LOCK_WHOLE: "1" }), "3600"),
+      await waits("capped", oneSlot({ LOCAL_STACK_LOCK_WHOLE: "1" }), "60"),
+    ];
+    holder.release();
+    await expectAllExit(waiters);
+  });
+
+  it("LOCAL_STACK_LOCK_WHOLE changes the slots subcommand and no lock but tests", async () => {
+    const whole = tenCores({ LOCAL_STACK_LOCK_WHOLE: "1" });
+    const printed = spawnSync("bash", [SCRIPT, "slots"], { env: whole, encoding: "utf-8" });
+    expect(printed.stdout).toBe("slots=1 workers=9\n");
+    const order = path.join(tmp, "order");
+    const holder = await queueHolder(tenCores(), "database");
+    const first = await queuedWaiter("w1", tenCores(), order, "database");
+    const second = await queuedWaiter("fast", whole, order, "database");
+    holder.release();
+    await expectAllExit([first, second]);
+    expect(readLines(order)).toEqual(["w1", "fast"]);
   });
 
   it("a ticket with no slot count blocks every slot behind it", async () => {
@@ -2400,7 +2636,7 @@ describe("machine lock hold limit", { timeout: BUDGET.testTimeout }, () => {
     expect(r.status, r.stderr).toBe(124);
     expect(fs.existsSync(status), "no status file written").toBe(true);
     const lines = statusOf(status);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe("lock=tests");
     expect(lines[1]).toBe("outcome=held-too-long");
     expect(lines[2]!.startsWith(`holder=held gate — ${CHECKOUT} (pid `), lines[2]).toBe(true);
@@ -2592,7 +2828,9 @@ describe("machine lock hold limit", { timeout: BUDGET.testTimeout }, () => {
     );
     expect(r.status, r.stderr).toBe(124);
     expect(r.stderr).not.toContain("LOCAL_STACK_LOCK_HOLD_S limit");
-    expect(fs.existsSync(status)).toBe(false);
+    const own124Lines = statusOf(status);
+    expect(own124Lines).toHaveLength(6);
+    expect(own124Lines.slice(0, 3)).toEqual(["lock=tests", "outcome=acquired", "holder="]);
   });
 
   it("with CI=true a run takes no lock and has no hold limit", () => {

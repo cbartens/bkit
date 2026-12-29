@@ -10,6 +10,9 @@ import {
   buildOpencodeModelLookup,
   parseEffortMap,
   parseModelLookup,
+  configuredModel,
+  parseModelLookupForColumn,
+  formatModelPin,
 } from "../../render/models";
 import { listFilesRecursive, remapTemplateDest } from "../template-copies";
 import { getBkitDocsRoot, getTemplatesRoot } from "../../shared/package-roots";
@@ -29,6 +32,7 @@ import { enrichClaudeSettingsAllows, runClaudeModule } from "./claude";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 import { buildCodexRules } from "../shell-permissions";
+import * as candidateContext from "../../commands/workflow/context";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -68,6 +72,294 @@ function flushPostDispatch(ctx: ModuleContext): void {
     cb();
   }
 }
+
+describe("installed disabled candidate lifecycle", () => {
+  it("disabled candidate lifecycle survives all five host renders", () => {
+    const catalog = path.join(getBkitDocsRoot(), "prompts.md");
+    const cli = path.join(originalCwd, ".bkit/core/engine/cli.ts");
+    const hosts = [
+      {
+        host: "claude",
+        verifier: ".claude/agents/bkit-build-plan-verify.md",
+        workflow: ".claude/commands/bkit-build.md",
+      },
+      {
+        host: "opencode",
+        verifier: ".opencode/agents/bkit-build-plan-verify.md",
+        workflow: ".opencode/commands/bkit-build.md",
+      },
+      {
+        host: "codex",
+        verifier: ".codex/agents/bkit-build-plan-verify.toml",
+        workflow: ".agents/skills/bkit-build/SKILL.md",
+      },
+      {
+        host: "cursor",
+        verifier: ".cursor/agents/bkit-build-plan-verify.md",
+        workflow: ".cursor/commands/bkit-build.md",
+      },
+      {
+        host: "antigravity",
+        verifier: ".agents/plugins/bkit/agents/bkit-build-plan-verify.md",
+        workflow: ".agents/plugins/bkit/skills/bkit-build/SKILL.md",
+      },
+    ] as const;
+    for (const { host, verifier, workflow } of hosts) {
+      const root = path.join(tmpDir, host);
+      fs.mkdirSync(root);
+      process.chdir(root);
+      fs.writeFileSync(
+        "package.json",
+        JSON.stringify({ name: "fixture", packageManager: "pnpm@10.4.1" }),
+      );
+      const ctx = makeCtx({
+        modelLookup: parseModelLookup(catalog),
+        effortMap: parseEffortMap(catalog),
+        opencodeProvider: "openrouter",
+        opencodeModelLookup: buildOpencodeModelLookup(catalog, "openrouter"),
+        codexModelLookup: buildOpencodeModelLookup(catalog, "openai"),
+        antigravityModelLookup: buildAntigravityModelLookup(catalog),
+      });
+      dispatchModules(new Set(["core", host]), ctx);
+      const prompt = fs.readFileSync(verifier, "utf-8");
+      const build = fs.readFileSync(workflow, "utf-8");
+      for (const text of [prompt, build]) {
+        expect(text, host).toMatch(/production[^.\n]{0,180}full/i);
+        expect(text, host).toMatch(
+          /candidate[^.\n]{0,180}(?:cannot|never|must not|does not)[^.\n]{0,180}(?:tick|complet)/i,
+        );
+        expect(text, host).toMatch(
+          /retained[^.\n]{0,240}(?:actual|original|source)[^.\n]{0,120}revision/i,
+        );
+        expect(text, host).toMatch(/pending[^.\n]{0,180}full/i);
+        expect(text, host).toMatch(/Decision Pause|owner[^.\n]{0,120}pause/i);
+      }
+      expect(prompt, host).toContain("Loosened");
+      expect(prompt, host).toContain("## Identified Gaps Log");
+      const commandEnv = {
+        ...process.env,
+        BKIT_ENGINE_JOURNAL: "off",
+        GIT_AUTHOR_NAME: "test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      };
+      const git = (...args: string[]) => {
+        const result = spawnSync("git", args, { cwd: root, env: commandEnv, encoding: "utf-8" });
+        expect(result.status, result.stderr).toBe(0);
+        return result.stdout.trim();
+      };
+      const run = (...args: string[]) =>
+        spawnSync(requireTsx(), [cli, ...args, "--json"], {
+          cwd: root,
+          env: commandEnv,
+          encoding: "utf-8",
+          timeout: localLimit(180_000),
+        });
+      const write = (file: string, body: string) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, body);
+      };
+      git("init", "-q", "-b", "dev");
+      git("config", "commit.gpgsign", "false");
+      const plan = "docs/plans/202612/1237-installed-plan.md";
+      const logs = "docs/plans/202612/logs/1237-installed";
+      const status = `${logs}/status.jsonl`;
+      const source = `${logs}/build-plan-verify-1-1.md`;
+      const destinationReport = `${logs}/build-plan-verify-1-2.md`;
+      const artifact = `${logs}/build-verify-context.md`;
+      const diff = `${logs}/build-group-diff.md`;
+      write("src/a.ts", "export const a = 1;\n");
+      write("src/b.ts", "export const b = 2;\n");
+      write(
+        "src/core.test.ts",
+        "import { expect, it } from 'vitest';\nimport { a } from './a';\nimport { b } from './b';\nit('exports a', () => expect(a).toBe(1));\nit('exports b', () => expect(b).toBe(3));\n",
+      );
+      write(
+        plan,
+        [
+          "# Fixture",
+          "## Agent Execution Runbook",
+          "<!-- bkit:group 1 start -->",
+          "### TASK GROUP 1: Exports",
+          ...[
+            { task: 1, symbol: "a" },
+            { task: 2, symbol: "b" },
+          ].flatMap(({ task, symbol }) => [
+            `<!-- bkit:task ${task} start -->`,
+            `- [ ] **TASK ${task}:** Preserve ${task}`,
+            `  - **UPDATE:** \`src/${symbol}.ts\`: Preserve value.`,
+            `  - **DONE WHEN:** Export ${task} exists.`,
+            `  - **TEST FIRST:** \`src/core.test.ts\` \`exports ${symbol}\``,
+            `<!-- bkit:task ${task} end -->`,
+          ]),
+          "<!-- bkit:group 1 end -->",
+          "## Derived Test Matrix",
+          "| Test description | Type | Target file | Task |",
+          "| --- | --- | --- | --- |",
+          "| exports a | Unit | `src/core.test.ts` | 1 |",
+          "| exports b | Unit | `src/core.test.ts` | 2 |",
+          "",
+        ].join("\n"),
+      );
+      git("add", ".");
+      git("commit", "-q", "-m", "review base");
+      git("update-ref", "refs/remotes/origin/dev", "dev");
+      git("checkout", "-q", "-b", "feat/1237-installed");
+      const reviewed = git("rev-parse", "HEAD");
+      const baseline = {
+        run: 1,
+        attempt: 1,
+        invocation: "installed-1",
+        plan,
+        planRevision: reviewed,
+        reviewedRevision: reviewed,
+        currentRevision: reviewed,
+        scope: "full",
+        observational: false,
+        fresh: [1, 2].map((task) => ({ task, revision: reviewed, source })),
+        retained: [],
+        unresolved: [{ task: 2, gap: "TASK 2: binding — Fixable: true" }],
+      };
+      write(
+        source,
+        `Verdict: FAIL\nFailures: 1\nFixable: true\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\n\nGroup 1\n\n## Groups Verified\n\n- Group 1: Tasks 1, 2\n\n## Integration Gaps\n\nNone\n\n## Previously Attempted\n\nNone\n\n## Notes\n\nFixture.\n\n## Review Coverage\n\n\`\`\`json\n${JSON.stringify(baseline)}\n\`\`\`\n\n## Identified Gaps Log\n\nTASK 2: binding — Fixable: true\n`,
+      );
+      write(
+        status,
+        [
+          { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+          {
+            type: "step-done",
+            workflow: "build",
+            step: "build-plan-verify",
+            status: "DONE",
+            at: "2026-12-14T10:05:00Z",
+            parentSha: reviewed,
+            group: 1,
+            attempt: 1,
+            verdict: "FAIL",
+            failures: 1,
+            tasks: "1",
+            artifacts: [source],
+          },
+        ]
+          .map((row) => JSON.stringify(row))
+          .join("\n") + "\n",
+      );
+      write("src/b.ts", "export const b = 3;\n");
+      git("add", ".");
+      git("commit", "-q", "-m", "binding fix");
+      const currentRevision = git("rev-parse", "HEAD");
+      const result = run("context", "diff", `--base=${reviewed}`, `--artifact=${diff}`);
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(diff, "utf-8")).toContain("+export const b = 3;");
+      const input = {
+        cwd: root,
+        run: 1,
+        attempt: 2,
+        invocation: "installed-2",
+        plan,
+        planRevision: reviewed,
+        reviewedRevision: reviewed,
+        currentRevision,
+        group: 1,
+        mode: "group" as const,
+        requestedScope: "candidate" as const,
+        status,
+        sourceReport: source,
+        artifact,
+        destinationReport,
+        diff,
+      };
+      expect(candidateContext.selectCandidateReview).toBeTypeOf("function");
+      const selected = candidateContext.selectCandidateReview(input);
+      expect(selected.scope, host).toBe("candidate");
+      expect(selected.retained, host).toEqual([
+        expect.objectContaining({ task: 1, revision: reviewed, source }),
+      ]);
+      expect(selected.fresh, host).toEqual(
+        expect.arrayContaining([expect.objectContaining({ task: 2, revision: currentRevision })]),
+      );
+      const pending = { ...input, reason: "uncertain wider impact", requiredScope: "full" };
+      expect(candidateContext.persistCandidateFullReview).toBeTypeOf("function");
+      candidateContext.persistCandidateFullReview(pending);
+      const before = fs.readFileSync(status, "utf-8");
+      const resumed = run("status", "resume", `--file=${status}`, "--workflow=build");
+      expect(resumed.status, resumed.stderr).toBe(0);
+      const resumedJson: unknown = JSON.parse(resumed.stdout);
+      expect(resumedJson, host).toMatchObject({ step: "build-plan-verify", group: 1 });
+      expect(fs.readFileSync(artifact, "utf-8"), host).toContain("## Pending Full Review");
+      expect(fs.readFileSync(status, "utf-8"), host).toBe(before);
+      expect(fs.readFileSync(plan, "utf-8"), host).not.toContain("- [x] **TASK");
+      const candidate = {
+        ...baseline,
+        attempt: 2,
+        invocation: "installed-2",
+        currentRevision,
+        scope: "candidate",
+        observational: true,
+        fresh: [{ task: 2, revision: currentRevision, source: destinationReport }],
+        retained: [
+          {
+            task: 1,
+            revision: reviewed,
+            source,
+            reason: "unchanged obligation across complete range",
+          },
+        ],
+        unresolved: [],
+      };
+      const report = (coverage: object) =>
+        fs
+          .readFileSync(source, "utf-8")
+          .replace("Verdict: FAIL", "Verdict: PASS")
+          .replace("Failures: 1", "Failures: 0")
+          .replace("Fixable: true", "Fixable: false")
+          .replace("Tasks: 1\n", "Tasks: 1, 2\n")
+          .replace(JSON.stringify(baseline), JSON.stringify(coverage))
+          .replace("TASK 2: binding — Fixable: true\n", "None\n");
+      write(destinationReport, report(candidate));
+      const finish = () =>
+        run(
+          "steps",
+          "finish",
+          `--file=${status}`,
+          "--workflow=build",
+          "--step=build-plan-verify",
+          "--attempt=2",
+          "--group=1",
+          "--agent=bkit-build-plan-verify",
+          `--artifact=${destinationReport}`,
+          `--plan=${plan}`,
+          "--commit=none",
+        );
+      const refused = finish();
+      expect(refused.status, host).not.toBe(0);
+      expect(refused.stderr + refused.stdout, host).toMatch(/candidate|observational/i);
+      expect(fs.readFileSync(status, "utf-8"), host).toBe(before);
+      write(
+        destinationReport,
+        report({
+          ...candidate,
+          scope: "full",
+          observational: false,
+          retained: [],
+          fresh: [1, 2].map((task) => ({
+            task,
+            revision: currentRevision,
+            source: destinationReport,
+          })),
+        }),
+      );
+      const completed = finish();
+      expect(completed.status, completed.stderr).toBe(0);
+      expect(fs.readFileSync(artifact, "utf-8"), host).not.toContain("## Pending Full Review");
+      expect(fs.readFileSync(plan, "utf-8"), host).toContain("- [x] **TASK 1:**");
+      expect(fs.readFileSync(plan, "utf-8"), host).toContain("- [x] **TASK 2:**");
+    }
+  });
+});
 
 beforeEach(() => {
   originalCwd = process.cwd();
@@ -2014,6 +2306,261 @@ describe("codex rules", () => {
       expect(uninstall.status, `uninstall failed:\n${uninstall.out}`).toBe(0);
       expect(fs.existsSync(rulesPath)).toBe(false);
       expect(fs.readFileSync(own, "utf-8")).toBe("# the consumer's own rule file\n");
+    },
+    localLimit(180_000),
+  );
+});
+
+describe("raised fix-loop twin installation", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  const prompts = path.join(getBkitDocsRoot(), "prompts.md");
+  const gaps = "bkit-build-plan-gaps-remediate";
+  const diagnose = "bkit-debug-failure-diagnose";
+  const allHosts = ["--claude", "--cursor", "--codex", "--antigravity"];
+
+  function runTwinCli(args: string[]): { status: number | null; output: string } {
+    const result = spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+    return { status: result.status, output: `${result.stdout ?? ""}\n${result.stderr ?? ""}` };
+  }
+
+  function pins(column: string): { gapsModel: string; diagnoseModel: string } {
+    const models = parseModelLookupForColumn(prompts, column);
+    return {
+      gapsModel: models.get("bkit-build-plan-verify") ?? "",
+      diagnoseModel: models.get(diagnose) ?? "",
+    };
+  }
+
+  function agentBody(file: string): string {
+    const text = fs.readFileSync(path.join(tmpDir, file), "utf-8");
+    if (file.endsWith(".toml"))
+      return text.match(/^developer_instructions = """\n([\s\S]*)\n"""/m)?.[1] ?? "";
+    return text.replace(/^(?:[^\n]*\n)*?---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+  }
+
+  it(
+    "install renders raised twin agent files matching live prompts.md pins on all five hosts and omits variant on ollama",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      const gateways = [
+        {
+          provider: "openrouter",
+          column: "OpenRouter",
+          gapsEffort: "medium",
+          diagnoseEffort: "xhigh",
+        },
+        {
+          provider: "opencode-zen",
+          column: "OpenCode Zen",
+          gapsEffort: "medium",
+          diagnoseEffort: "xhigh",
+        },
+        {
+          provider: "opencode-go",
+          column: "OpenCode Go",
+          gapsEffort: "high",
+          diagnoseEffort: "high",
+        },
+        { provider: "ollama", column: "Ollama", gapsEffort: null, diagnoseEffort: null },
+      ];
+      for (const gateway of gateways) {
+        const installed = runTwinCli(["install", ...allHosts, `--opencode=${gateway.provider}`]);
+        expect(installed.status, installed.output).toBe(0);
+        const cursor = pins("Cursor");
+        const opencode = pins(gateway.column);
+        const hosts = [
+          {
+            platform: "claude-code",
+            dir: ".claude/agents",
+            ext: "md",
+            ...pins("Anthropic"),
+            gapsEffort: "medium",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "codex",
+            dir: ".codex/agents",
+            ext: "toml",
+            ...pins("OpenAI"),
+            gapsEffort: "medium",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "cursor",
+            dir: ".cursor/agents",
+            ext: "md",
+            gapsModel: cursor.gapsModel.replace(/-(low|medium|high|xhigh)$/, "-medium"),
+            diagnoseModel: cursor.diagnoseModel.replace(/-(low|medium|high|xhigh)$/, "-xhigh"),
+            gapsEffort: "medium",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "antigravity",
+            dir: ".agents/plugins/bkit/agents",
+            ext: "md",
+            ...pins("Google"),
+            gapsEffort: "high",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "opencode",
+            dir: ".opencode/agents",
+            ext: "md",
+            gapsModel: formatModelPin("opencode", gateway.provider, opencode.gapsModel),
+            diagnoseModel: formatModelPin("opencode", gateway.provider, opencode.diagnoseModel),
+            gapsEffort: gateway.gapsEffort,
+            diagnoseEffort: gateway.diagnoseEffort,
+          },
+        ];
+        for (const host of hosts) {
+          const twins = [
+            { base: gaps, model: host.gapsModel, effort: host.gapsEffort },
+            { base: diagnose, model: host.diagnoseModel, effort: host.diagnoseEffort },
+          ];
+          for (const twin of twins) {
+            const file = `${host.dir}/${twin.base}-raised.${host.ext}`;
+            expect(fs.existsSync(path.join(tmpDir, file)), file).toBe(true);
+            expect(configuredModel(tmpDir, host.platform, `${twin.base}-raised`)).toEqual({
+              model: twin.model,
+              effort: twin.effort,
+            });
+            const baseBody = agentBody(`${host.dir}/${twin.base}.${host.ext}`);
+            expect(baseBody).not.toBe("");
+            expect(agentBody(file)).toBe(baseBody);
+          }
+        }
+        const ollamaResult = runTwinCli(["install", "--opencode=ollama"]);
+        expect(ollamaResult.status, ollamaResult.output).toBe(0);
+        for (const base of [gaps, diagnose]) {
+          expect(
+            fs.readFileSync(path.join(tmpDir, `.opencode/agents/${base}-raised.md`), "utf-8"),
+          ).not.toMatch(/^variant:/m);
+        }
+      }
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "bkit check reports zero drift after install with raised twin agent files and preserves raised Model Overrides",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      const installed = runTwinCli(["install", ...allHosts, "--opencode=openrouter"]);
+      expect(installed.status, installed.output).toBe(0);
+      const claudeBefore = [gaps, diagnose].map((base) =>
+        configuredModel(tmpDir, "claude-code", base),
+      );
+      const clean = runTwinCli(["check"]);
+      expect(clean.status, clean.output).toBe(0);
+      expect(clean.output).toContain("0 write(s) would occur");
+      const overrides = [
+        "",
+        "## Model Overrides",
+        "",
+        "| Prompt | Provider | Model |",
+        "| --- | --- | --- |",
+        "| bkit-build-plan-verify | openai | gpt-6.1-sol |",
+        "| bkit-debug-failure-diagnose-raised | openai | gpt-6.1-sol |",
+        "| bkit-build-plan-verify | google | gemini-4-carbon |",
+        "| bkit-debug-failure-diagnose-raised | google | gemini-4-carbon |",
+        "| bkit-build-plan-verify | cursor | composer-2.5 |",
+        "| bkit-debug-failure-diagnose-raised | cursor | composer-2.5 |",
+        "| bkit-build-plan-verify | openrouter | deepseek/deepseek-v4.1-flash-1214 |",
+        "| bkit-debug-failure-diagnose-raised | openrouter | deepseek/deepseek-v4.1-flash-1214 |",
+        "",
+      ].join("\n");
+      const installedPrompts = path.join(tmpDir, ".bkit/prompts.md");
+      fs.appendFileSync(installedPrompts, overrides);
+      const rerendered = runTwinCli(["install", ...allHosts, "--opencode=openrouter"]);
+      expect(rerendered.status, rerendered.output).toBe(0);
+      expect(rerendered.output).not.toMatch(/unknown.*(?:agent|prompt|override)/i);
+      const expected = [
+        { platform: "codex", model: "gpt-6.1-sol" },
+        { platform: "antigravity", model: "gemini-4-carbon" },
+        { platform: "cursor", model: "composer-2.5" },
+        { platform: "opencode", model: "openrouter/deepseek/deepseek-v4.1-flash-1214" },
+      ];
+      for (const host of expected) {
+        for (const base of [gaps, diagnose]) {
+          expect(configuredModel(tmpDir, host.platform, `${base}-raised`)).toEqual(
+            expect.objectContaining({ model: host.model }),
+          );
+        }
+      }
+      expect([gaps, diagnose].map((base) => configuredModel(tmpDir, "claude-code", base))).toEqual(
+        claudeBefore,
+      );
+      expect(fs.readFileSync(installedPrompts, "utf-8")).toContain(overrides);
+      const checked = runTwinCli(["check"]);
+      expect(checked.status, checked.output).toBe(0);
+      expect(checked.output).toContain("0 write(s) would occur");
+      expect(checked.output).not.toMatch(/unknown.*(?:agent|prompt|override)/i);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "bkit upgrade synthesizes raised twins and uninstall rerenderOpencodeMirrors preserves them on provider switch",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      const installed = runTwinCli(["install", ...allHosts, "--opencode=openrouter"]);
+      expect(installed.status, installed.output).toBe(0);
+      const dirs = [
+        { dir: ".claude/agents", ext: "md" },
+        { dir: ".cursor/agents", ext: "md" },
+        { dir: ".codex/agents", ext: "toml" },
+        { dir: ".agents/plugins/bkit/agents", ext: "md" },
+        { dir: ".opencode/agents", ext: "md" },
+      ];
+      const twins = dirs.flatMap((host) =>
+        [gaps, diagnose].map((base) => ({
+          file: `${host.dir}/${base}-raised.${host.ext}`,
+          base: `${host.dir}/${base}.${host.ext}`,
+        })),
+      );
+      // An existing installation predating the synthesized twins has every base file.
+      for (const twin of twins) {
+        expect(fs.existsSync(path.join(tmpDir, twin.base))).toBe(true);
+        fs.rmSync(path.join(tmpDir, twin.file), { force: true });
+      }
+      const upgraded = runTwinCli(["upgrade", "--auto-apply"]);
+      expect(upgraded.status, upgraded.output).toBe(0);
+      for (const twin of twins) {
+        expect(fs.existsSync(path.join(tmpDir, twin.file)), twin.file).toBe(true);
+        expect(agentBody(twin.file)).toBe(agentBody(twin.base));
+      }
+      const afterUpgrade = runTwinCli(["check"]);
+      expect(afterUpgrade.status, afterUpgrade.output).toBe(0);
+      expect(afterUpgrade.output).toContain("0 write(s) would occur");
+      const added = runTwinCli(["install", "--opencode=ollama"]);
+      expect(added.status, added.output).toBe(0);
+      for (const base of [gaps, diagnose]) {
+        expect(configuredModel(tmpDir, "opencode", `${base}-raised`)).toEqual(
+          expect.objectContaining({ effort: null }),
+        );
+      }
+      const removed = runTwinCli(["uninstall", "--opencode=ollama"]);
+      expect(removed.status, removed.output).toBe(0);
+      const expectedModels = [
+        { base: gaps, model: pins("OpenRouter").gapsModel },
+        { base: diagnose, model: pins("OpenRouter").diagnoseModel },
+      ];
+      for (const expected of expectedModels) {
+        expect(configuredModel(tmpDir, "opencode", `${expected.base}-raised`)).toEqual(
+          expect.objectContaining({
+            model: formatModelPin("opencode", "openrouter", expected.model),
+          }),
+        );
+      }
+      for (const twin of twins) expect(fs.existsSync(path.join(tmpDir, twin.file))).toBe(true);
+      const checked = runTwinCli(["check"]);
+      expect(checked.status, checked.output).toBe(0);
+      expect(checked.output).toContain("0 write(s) would occur");
     },
     localLimit(180_000),
   );

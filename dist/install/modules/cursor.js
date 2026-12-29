@@ -3,9 +3,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { stampManagedVersion } from "../version-file.js";
-import { applyT1, applyT2, applyT3 } from "../../render/hosts.js";
+import { applyT1, applyT2, applyT3, rewritePromptFrontmatter } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
+export { CURSOR_HOOK_EVENTS } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { writeCursorCloudDoc, writeCursorCliPermissionsArtifact } from "../cloud-env.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -51,6 +52,28 @@ export function renderCursorAgentsCommands(ctx) {
                 const rel = path.join(dest, f);
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
+            }
+        }
+        if (ctx.raisedSubagents?.length) {
+            const raisedEfforts = ctx.raisedEffortByHost?.cursor ?? ctx.raisedEffortLookup;
+            for (const spec of ctx.raisedSubagents) {
+                const baseFile = `${spec.base}.md`;
+                const raisedFile = `${spec.raised}.md`;
+                sourceSet.add(raisedFile);
+                const raisedEffort = raisedEfforts?.get(spec.raised);
+                const transform = (c) => {
+                    const resolved = substituteWorkflow(c, issueTracker).output;
+                    const rewritten = rewritePromptFrontmatter(resolved, {
+                        name: spec.raised,
+                        ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+                    });
+                    return stampManagedVersion(applyT3(rewritten, modelLookup, effortMap), version);
+                };
+                if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+                    const rel = path.join(dest, raisedFile);
+                    console.log(`${logPrefix} ${tag}write: ${rel}`);
+                    trackMirrorWrite(ctx, rel, written);
+                }
             }
         }
         for (const f of removeOrphans(dest, sourceSet, dryRun, BKIT_PREFIX)) {

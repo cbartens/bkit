@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "serena_ws": {
+      "command": "/bin/bash",
+      "args": [
+        "-c",
+        "root=$(git rev-parse --show-toplevel) && exec \"$root/scripts/serena/bkit-serena-mcp.sh\""
+      ]
+    }
+  }
+}

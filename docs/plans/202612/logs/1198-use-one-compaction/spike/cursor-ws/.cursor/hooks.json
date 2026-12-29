@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "node .cursor/hooks/probe.cjs"
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "node .cursor/hooks/probe.cjs"
+      }
+    ],
+    "afterShellExecution": [
+      {
+        "command": "node .cursor/hooks/probe.cjs"
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "node .cursor/hooks/probe.cjs"
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "node .cursor/hooks/probe.cjs"
+      }
+    ],
+    "stop": [
+      {
+        "command": "node .cursor/hooks/probe.cjs"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "node .cursor/hooks/probe.cjs"
+      }
+    ]
+  }
+}

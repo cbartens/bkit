@@ -1,7 +1,7 @@
 // --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
 // source). Each host maps a tier to its own output shape and wording. Needs `fs` and `path`
 // in scope; `shellCommands`, `commandPlaces`, `newEvidence`, `checkoutTop`, `operands`,
-// `VALUE_OPTIONS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
+// `VALUE_OPTIONS`, `ASSIGNING_HEADS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
 // `nearestFolder`, `realPathOf` and `FRESH_FOLDER` from `guardrails-cmd.js` (plus optional
 // `shellEditTargets` and `hasEditEvidence` from `guardrails-shell.js`); and `parseGit`,
 // `runsWords` and `denyRule` from `guardrails-deny.js`, above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
@@ -204,18 +204,6 @@ const SHELL_TIER_TABLE = [
     what: "a branch switch in the main checkout",
   },
   {
-    id: "decisions-apply-owner",
-    tier: "allow",
-    backstop: false,
-    kind: "decisions-owner",
-    programs: ["bkit"],
-    cliScripts: ["cli.js", "cli.ts"],
-    subwords: ["decisions", "apply"],
-    flag: "--by",
-    value: "owner",
-    what: "bkit decisions apply --by=owner",
-  },
-  {
     id: "git-stash",
     tier: "refuse-once",
     backstop: false,
@@ -231,6 +219,13 @@ const SHELL_TIER_TABLE = [
     sub: "push",
     productionPush: true,
     what: "a git push to the default branch or a release tag",
+  },
+  {
+    id: "push-fast",
+    tier: "refuse-once",
+    kind: "assigns",
+    assignment: "BKIT_PUSH_FAST=1",
+    what: "BKIT_PUSH_FAST=1, which makes every other test run on this machine wait",
   },
   {
     id: "git-push",
@@ -460,19 +455,6 @@ function gitRuleHits(rule, g, ctx, target) {
   return rule.kind === "git-rebase" && (g.short.has(rule.shortFlag) || g.long.has(rule.longFlag));
 }
 
-/**
- * Whether `words` carry `flag` (`--by=owner` or `--by owner`, the two forms the CLI parses) with
- * `value`, or with a value the guard cannot read (`$WHO`, a command substitution).
- */
-function flagValueIs(words, flag, value) {
-  return words.some((w, i) => {
-    let given = null;
-    if (w === flag) given = words[i + 1];
-    else if (w.startsWith(flag + "=")) given = w.slice(flag.length + 1);
-    return given !== null && given !== undefined && (given === value || /[$`]/.test(given));
-  });
-}
-
 /** Whether one parsed command (`c`, its git parse `g`, its operands `ops`) matches a `SHELL_TIER_TABLE` row. */
 function tierRuleHits(rule, c, g, ops, ctx, target) {
   switch (rule.kind) {
@@ -483,15 +465,6 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
     case "git-switch":
     case "git-rebase":
       return Boolean(g) && gitRuleHits(rule, g, ctx, target);
-    case "decisions-owner":
-      return (
-        flagValueIs(c.words, rule.flag, rule.value) &&
-        c.words.some((w, i) => {
-          const base = programName(w);
-          const head = rule.programs.includes(base) || rule.cliScripts.includes(base);
-          return head && rule.subwords.every((sw, k) => c.words[i + 1 + k] === sw);
-        })
-      );
     case "program-ops":
       return rule.programs.includes(c.program) && ops[0] === rule.operand;
     case "global-install":
@@ -510,6 +483,11 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
       );
     case "tests-jump":
       return isTestsJump(c.words);
+    case "assigns":
+      return (
+        (c.prefix || []).includes(rule.assignment) ||
+        (ASSIGNING_HEADS.has(c.program) && c.words.includes(rule.assignment))
+      );
     default:
       return false;
   }
@@ -668,19 +646,6 @@ function hitTier(hit, location, ctx) {
   return risk || hitLocation(hit, location, ctx) === "main" ? "refuse-once" : "allow";
 }
 
-/**
- * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
- * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
- */
-function secretFileKind(filePath) {
-  const p = String(filePath || "").replace(/\\/g, "/");
-  if (!p) return null;
-  if (mayNameKeyFile(p)) return "key";
-  const base = p.split("/").pop() || p;
-  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
-  return null;
-}
-
 /** Programs that only stat, create or remove a file — naming a secret file reads nothing. */
 const NON_READING_HEADS = new Set([
   "ls",
@@ -767,8 +732,6 @@ function shellSecretRead(cmds) {
   return null;
 }
 
-/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
-const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
 /** Programs that print the content of the files they are given. */
 const CONTENT_READERS = new Set(
   "cat tac nl head tail less more bat base64 base32 xxd od hexdump strings cut sort uniq fold rev paste column diff grep egrep fgrep rg ag sed awk".split(
@@ -779,77 +742,6 @@ const CONTENT_READERS = new Set(
 const OPENSSL_KEY_PRINTERS = new Set(["rsa", "dsa", "ec", "pkey", "pkcs8", "pkcs12", "storeutl"]);
 /** `openssl` subcommands that print an encoding of whatever file they read with `-in`. */
 const OPENSSL_ENCODERS = new Set(["base64", "enc", "asn1parse"]);
-/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
-const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
-  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
-);
-const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
-
-/** Sanitize the inside of a `[...]` glob class so `new RegExp` never throws `SyntaxError`. */
-function globClassSource(raw) {
-  const negated = raw.startsWith("!") || raw.startsWith("^");
-  const body = negated ? raw.slice(1) : raw;
-  const esc = (c) => c.replace(/[\\\]^-]/g, "\\$&");
-  if (!body) return "\\[" + esc(raw) + "\\]";
-  let out = "";
-  for (let i = 0; i < body.length; i++) {
-    if (i + 2 < body.length && body[i + 1] === "-") {
-      const lo = body[i];
-      const hi = body[i + 2];
-      if (lo.charCodeAt(0) <= hi.charCodeAt(0)) out += `${esc(lo)}-${esc(hi)}`;
-      i += 2;
-    } else {
-      out += esc(body[i]);
-    }
-  }
-  if (!out) return negated ? "." : "(?!.)";
-  return `[${negated ? "^" : ""}${out}]`;
-}
-
-/** The regex source for one shell glob: `*`, `?`, `[...]` and `{a,b}`. */
-function globSource(glob) {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    const close = ch === "[" ? glob.indexOf("]", i + 2) : ch === "{" ? glob.indexOf("}", i) : -1;
-    if (ch === "*") re += ".*";
-    else if (ch === "?") re += ".";
-    else if (ch === "[" && close > 0) re += globClassSource(glob.slice(i + 1, close));
-    else if (ch === "{" && close > 0) {
-      re +=
-        "(?:" +
-        glob
-          .slice(i + 1, close)
-          .split(",")
-          .map(globSource)
-          .join("|") +
-        ")";
-    } else re += ch.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-    if (close > 0 && (ch === "[" || ch === "{")) i = close;
-  }
-  return re;
-}
-
-/**
- * Whether a file word names a private-key file, or is a glob that can match one: a glob
- * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
- * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
- */
-function mayNameKeyFile(word) {
-  const p = String(word || "").replace(/\\/g, "/");
-  if (PRIVATE_KEY_RE.test(p)) return true;
-  if (!/[*?[{]/.test(p)) return false;
-  let base = null;
-  try {
-    base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
-  } catch {
-    base = null;
-  }
-  if (!base) return false;
-  if (!KEY_NAME_SAMPLES.some((n) => base.test(n))) return false;
-  return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
-}
-
 /** Whether a file word names an env / secrets file (`.env`, `.env.*` except `.env.example`). */
 function namesEnvFile(word) {
   return secretFileKind(word) === "env";
@@ -1297,7 +1189,7 @@ function hardVerdict(parts) {
  *                                   retry; `kind` is `secret` (adds `path`) or `fetch` (adds
  *                                   the same command's edit evidence `edits`);
  *   `{ tier: "ask", id, what }`   — the production tier in a direct chat on a host that can
- *                                   prompt (`PROMPTING_HOSTS`); a hard deny everywhere else;
+ *                                   prompt (`PROMPTING_HOSTS`), a hard deny everywhere else;
  *   `{ tier: "edit", edits }`     — the shell used as an edit channel (advisory only);
  *   null                          — nothing to say (the allow tier).
  * A lost-work row is hard unless `ctx.workAtRisk(paths, flags)` is false (`branchAtRisk` for
@@ -1343,14 +1235,6 @@ function classifyShell(c, host, ctx) {
   const rows = hits.map((h) => h.rule);
   const checks = sharedChecks(ctx);
   const tiers = hits.map((h) => hitTier(h, guard.location, checks));
-  const ownerApply = rows.find((r) => r.kind === "decisions-owner");
-  if (ownerApply && guard.mode === "managed") {
-    return hardVerdict({
-      id: ownerApply.id,
-      what: ownerApply.what,
-      fix: "NEVER apply a decision as the owner from a bkit-manage run. Ask the owner to run it.",
-    });
-  }
   const lostAt = tiers.indexOf("hard");
   if (lostAt >= 0) {
     // every hard hit is hard only because its checkout is unknown: committing would not help

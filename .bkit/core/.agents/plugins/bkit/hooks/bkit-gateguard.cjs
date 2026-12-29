@@ -99,7 +99,7 @@ function bkitGateguard(payload) {
     // reuse checklist; the replace / edit tools always edit an existing file in place.
     const isNew =
       (p.tool_name === "write_to_file" || p.tool_name === "write_file") && !fs.existsSync(t.file);
-    const prepared = prepareAdvice(t.file, sessionId, isNew, cwd);
+    const prepared = prepareAdvice(t.file, sessionId, isNew, cwd, "antigravity", p.session_id);
     if (!prepared || seen.has(prepared.key)) continue;
     seen.add(prepared.key);
     blocks.push(prepared);

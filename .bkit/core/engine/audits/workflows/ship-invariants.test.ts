@@ -21,6 +21,67 @@ function readShip(): string {
   return fs.readFileSync(SHIP_MD, "utf-8");
 }
 
+it("Step 7 runs skills recommend before skills prune --artifact, records ship-prune-skills.md and refreshes ship-summary.md", () => {
+  const source = readShip();
+  const step = source.split(/## .*Step 7 —/)[1]!.split(/^## /m)[0]!;
+  const recommend = step.indexOf("skills recommend");
+  const prune = step.indexOf("skills prune");
+  const finish = step.indexOf("steps finish");
+  const summary = step.indexOf("workflows summary --workflow=ship");
+  expect(recommend).toBeGreaterThanOrEqual(0);
+  expect(prune).toBeGreaterThan(recommend);
+  expect(finish).toBeGreaterThan(prune);
+  expect(summary).toBeGreaterThan(finish);
+  expect(step.slice(recommend, prune)).toContain('--fid="{FID}"');
+  expect(step.slice(recommend, prune)).toContain('--month="{YYYYMM}"');
+  expect(step.slice(prune, finish)).toContain(
+    '--artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"',
+  );
+  expect(step).toMatch(
+    /if \[ -s [^\n]*ship-prune-skills\.md|\*\*If\*\*[^\n]*(?:non-empty|nonempty)/,
+  );
+  expect(step).toContain("--step=ship-prune-skills");
+  expect(step.slice(recommend, prune)).toMatch(/warn|warning/i);
+  expect(step.slice(summary)).toMatch(/warn|warning/i);
+  expect(step).toContain(
+    "**If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.",
+  );
+  const keys = writtenStepKeys(fences(source).flatMap((fence) => fence.split("\n")));
+  expect([...new Set(keys)].sort()).toEqual([...CANONICAL_SHIP_STEP_KEYS].sort());
+});
+
+it("reports current recommendations and reasons only on successful evaluation", () => {
+  const step = readShip()
+    .split(/## .*Step 7 —/)[1]!
+    .split(/^## /m)[0]!;
+  const recommend = step.slice(0, step.indexOf("skills prune"));
+  const command = fences(recommend).join("\n");
+  expect(command).toContain("skills recommend");
+  const narration = recommend
+    .split(/\n\s*\n/)
+    .filter((paragraph) => /\breasons?\b/i.test(paragraph));
+  expect(narration.length).toBeGreaterThan(0);
+  for (const paragraph of narration) {
+    expect(paragraph).toMatch(/\*\*If\*\*[^\n]*(?:exit[ =`]*0\b|success|succeed)/i);
+    expect(paragraph).toMatch(/skipped[^\n]*\bnull\b/i);
+    expect(paragraph).toMatch(/recommendations?/i);
+    expect(paragraph).toMatch(/\bskill\b/i);
+    expect(paragraph).toMatch(/\breason\b/i);
+  }
+  expect(recommend).toMatch(
+    /skipped[^\n]*(?:non-null|not null|no-registry)[^\n]*(?:warn|warning)[^\n]*continue/i,
+  );
+  expect(recommend).toMatch(
+    /skills recommend[^\n]*\|\|[^\n]*(?:warn|WARNING)|(?:non-zero|nonzero|fail(?:s|ure)?)[^\n]*(?:warn|warning)[^\n]*continue/i,
+  );
+  expect(recommend.replace(/```bash[\s\S]*?```/g, "")).not.toMatch(
+    /^\s*(?:Narrate|Report|Show)\b[^\n]*recommendations?[^\n]*reasons?/im,
+  );
+  const finish = step.slice(step.indexOf("steps finish"));
+  expect(finish).toMatch(/steps finish[^\n]*\|\| exit 1/);
+  expect(finish).toMatch(/workflows summary[^\n]*\|\|[^\n]*(?:warn|WARNING)/i);
+});
+
 describe("deferred sweep — disabled-test evidence", () => {
   const sweep = fs.readFileSync(
     path.join(REPO_ROOT, ".bkit/core/prompts/bkit-ship-deferred-sweep.md"),
@@ -637,7 +698,7 @@ describe("bkit-ship.md — canonical 12 ship-* step-key set", () => {
   it("bkit-ship.md — canonical 12 ship-* step-key set publishes the canonical 12 ship-* step-key set (no invented names)", () => {
     // Finding 7: agents invent step names. Every canonical key is written, and
     // nothing else is. `ship-close-workflow` is written by `workflows close --flush`
-    // (commands/workflow/workflows.test.ts); every other key by a
+    // (commands/workflow/workflows-close.test.ts); every other key by a
     // `bkit steps done|finish --step=<key>` call.
     const lines = fencedLinesByStep(readShip()).map((l) => l.line);
     const written = writtenStepKeys(lines);
@@ -808,7 +869,7 @@ describe("bkit-ship.md — Failure Path single-write contract", () => {
   // clearing) is `bkit workflows fail`; the one-commit, one-push flush (reconcile
   // through a throwaway origin/dev checkout, keeping the record in the book root
   // when the push is refused) is `bkit workflows handover
-  // --flush` — both in commands/workflow/workflows.test.ts.
+  // --flush` — in commands/workflow/workflows-close.test.ts and workflows.test.ts.
   it("records the failure through bkit workflows fail, booked where the runtime books", () => {
     const fence = fences(failurePathBlock(readShip())).find((f) =>
       /"\{BKIT\}" workflows fail --post --issue="\{ISSUE_ID\}" --workflow=ship\b/.test(f),
@@ -1007,7 +1068,7 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
     }
     const regenerable = red.find((a) => /regenerable.*= true/.test(a))!;
     expect(regenerable).toMatch(/unchanged[^\n]*NEXT_STEP|NEXT_STEP[^\n]*unchanged/);
-    expect(regenerable).toMatch(/MERGE_ASK[^\n]*NEXT_STEP|NEXT_STEP[^\n]*MERGE_ASK/);
+    expect(regenerable).toMatch(/exit 1[^\n]*NEXT_STEP[^\n]*Merge Question/);
     for (const arm of arms.filter((a) => !red.includes(a))) {
       expect(arm, "a non-red arm holds NEXT_STEP").not.toMatch(/NEXT_STEP/);
     }
@@ -1108,10 +1169,12 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
       /^ {3}- \*\*If\*\* the answer is `Stop`/,
     );
     expect(tryAgain).toMatch(/clear[^.\n]*NEXT_STEP/);
-    const stop = section(mq, /^ {3}- \*\*If\*\* the answer is `Stop`/, /^ {3}- \*\*Else\*\*/);
-    expect(stop, "Stop handover lacks Next step line").toMatch(/Next step: \{NEXT_STEP\}/);
-    expect(stop).toMatch(/final message/);
-    expect(stop).toMatch(/NEXT_STEP[^\n]*held|held[^\n]*NEXT_STEP/);
+    const stopArm = section(mq, /^ {3}- \*\*If\*\* the answer is `Stop`/, /^ {3}- \*\*Else\*\*/);
+    expect(stopArm).toContain("step 3");
+    const stopSteps = mq.slice(mq.search(/^3\. /m));
+    expect(stopSteps, "Stop handover lacks Next step line").toMatch(/Next step: \{NEXT_STEP\}/);
+    expect(stopSteps).toMatch(/final message/);
+    expect(stopSteps).toMatch(/NEXT_STEP[^\n]*held|held[^\n]*NEXT_STEP/);
   });
 
   it("Close Workflow routes a red squash capstone to the Failure Path holding NEXT_STEP", () => {
@@ -1221,5 +1284,45 @@ describe("ship conflict sentinel coverage", () => {
     expect(lines).toEqual([
       'mkdir -p "$(dirname "{STATUS}")" && touch "$(dirname "{STATUS}")/.rebase-failed"',
     ]);
+  });
+});
+
+describe("ship merge limit follows the Decision order when ask is false", () => {
+  const mergeQuestion = () => section(readShip(), /^## .*Merge Question$/, /^### /);
+
+  it("a used-up merge limit with ask false stops with a handover", () => {
+    const ship = readShip();
+    expect(ship, "no unattended Failure Path for a used-up merge limit").not.toMatch(
+      /max-retry exhaustion/,
+    );
+    const mq = mergeQuestion();
+    expect(mq, "the Merge Question takes its recommendation when ask is false").toMatch(
+      /`MERGE_ASK` = false/,
+    );
+    const unattended = mq.slice(mq.search(/`MERGE_ASK` = false/));
+    expect(unattended, "the recommended Stop writes the handover").toMatch(/ship-handover\.md/);
+    expect(unattended).toMatch(/workflows handover --post/);
+    expect(unattended, "it stops, and never goes through workflows fail").toMatch(/\*\*STOP\*\*/);
+  });
+
+  it("recommended merge Stop records its deciding step without confirming assumed items", () => {
+    const mq = mergeQuestion();
+    expect(mq, "the asked recommendation names its step").toMatch(
+      /Recommended: A\) Stop — step (?:\d|\{n\})[^\n]*:/,
+    );
+    const unattended = mq.slice(mq.search(/`MERGE_ASK` = false/));
+    const record = unattended.search(/decisions record[^\n]*--point=ship\.merge/);
+    expect(record, "the unasked Stop is recorded as a decision").toBeGreaterThan(-1);
+    expect(unattended).toMatch(/decisions record[^\n]*--step=/);
+    expect(record, "the record comes before the handover is pushed").toBeLessThan(
+      unattended.search(/workflows handover --post/),
+    );
+    // Regression: the unasked route never confirms an assumed item or touches a test exception.
+    expect(unattended).not.toMatch(/--confirm|--reject|TEST EXCEPTION|test exception/i);
+    const ship = readShip();
+    expect(ship, "assumed items are deferred, never asked").toContain(
+      "Ask nothing and wait for nothing",
+    );
+    expect(ship).toMatch(/decisions pending[^\n]*--defer/);
   });
 });

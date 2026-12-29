@@ -17,13 +17,13 @@ Verdict: PASS
 
 In `.bkit/core/workflows/bkit-debug.md`, `{DEBUG_ATTEMPT}` numbers the debug workflow invocation (`1` for the first run, `2` for a later run), while `{NORMAL_ATTEMPT}` numbers the test round inside the active invocation (`1`, `2`, `3`, derived from `debug-run-tests` rows). Today Step 3 (`Run Tests`) and Step 4 (`Fetch Context`) name `context-tests-local-{DEBUG_ATTEMPT}.md`, `context-fetch-{DEBUG_ATTEMPT}-{IDX}.sh`, `context-*-{DEBUG_ATTEMPT}.md`, `context-related-{DEBUG_ATTEMPT}.md`, and `tmp/bkit-clamp-{FID}-context-fetch-{DEBUG_ATTEMPT}.jsonl` after `{DEBUG_ATTEMPT}` alone, and Step 4 gates customisation variation on `{DEBUG_ATTEMPT} > 1`. Inside a single multi-round `/bkit-debug` run (`DEBUG_ATTEMPT = 1`, `NORMAL_ATTEMPT = 1 -> 2 -> 3`), Step 4 never varies its queries, every later round overwrites round 1's scripts and fetched evidence, and `@bkit-debug-failure-diagnose` has no structured section to tell the next Step 4 pass which log window or filter missed the failure.
 
-Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1` would overwrite run 1 round 1, especially alongside `#979` resetting fix/soak budgets per run). Per `#1138` (`### What should happen`) and the 2026-12-01 build-readiness audit comment, Step 4 must key per-round variation and artifacts on `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}`, Step 3's `context-tests-local` capture must use `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` so `context finalise` globs only the current round, `bkit-debug-failure-diagnose.md` must expose `## Context Gaps` so Step 4 adjusts missed windows/filters on the next round, and selected-CI blocks must preserve pinned evidence within the same `ciGeneration`. This plan implements that contract across `clamp-log.ts`, `steps.ts`, `context.ts`, `bkit-debug.md` Steps 3, 4, 5, 6 and 8, `bkit-debug-failure-diagnose.md`, and `.bkit/core/.agents/context.md`.
+Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1` would overwrite run 1 round 1, because fix and soak budgets reset per run since `#979`). Per `#1138` (`### What should happen`) and the 2026-12-01 build-readiness audit comment, Step 4 must key per-round variation and artifacts on `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}`, Step 3's `context-tests-local` capture must use `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` so `context finalise` globs only the current round, `bkit-debug-failure-diagnose.md` must expose `## Context Gaps` so Step 4 adjusts missed windows/filters on the next round, and selected-CI blocks must preserve pinned evidence within the same `ciGeneration`. This plan implements that contract across `clamp-log.ts`, `steps.ts`, `context.ts`, `bkit-debug.md` Steps 3, 4, 5, 6 and 8, `bkit-debug-failure-diagnose.md`, and `.bkit/core/.agents/context.md`.
 
 **Related Issues:**
 
 - #1138 — Debug Fetch Context does not vary or re-fetch on later fix rounds (open) — https://github.com/cbartens/bkit/issues/1138
 - #906 — Fetch Context: agents pick the search terms and log queries (closed) — https://github.com/cbartens/bkit/issues/906
-- #979 — Debug: fix attempts never reset when a later run starts (open) — https://github.com/cbartens/bkit/issues/979
+- #979 — Debug: fix attempts never reset when a later run starts (closed) — https://github.com/cbartens/bkit/issues/979
 
 ---
 
@@ -37,11 +37,21 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 
 ### Narrative
 
-⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds
+_Drafted by an agent on 2026-12-29 from issue #1138. The owner has not confirmed this text: the tick in § Human Confirmation below is dated 2026-12-16, when this section was still empty._
+
+When a `/bkit-debug` run needs a second fix round, it should look at the failure again with better questions. Today it does not. Every round of the same run uses the same file names and the same queries, so round 2 overwrites what round 1 fetched and fetches the same thing again. The diagnosis also has no place to say that a fetched log missed the moment of the failure.
+
+After this change, each round keeps its own evidence. The diagnosis names what the fetched logs missed, and the next round widens or changes its queries to match. When the run started from a chosen CI run, its logs are kept and reused, because a finished CI run does not change.
 
 ### Success Criteria
 
-⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds
+_Drafted by an agent on 2026-12-29 from issue #1138. The owner has not confirmed this text: the tick in § Human Confirmation below is dated 2026-12-16, when this section was still empty._
+
+- After a debug run with two or more rounds, the fetched context, the fetch scripts and the test output of every round are still on disk, and a later debug run on the same issue overwrites none of them.
+- From round 2 on, the fetch step changes its queries (time window, severity, filter or search words) instead of repeating those of round 1. The logs of a chosen CI run are the exception (last bullet).
+- When a fetched log missed the failure, the diagnosis says so under `## Context Gaps`, and the next round's fetch script contains that change.
+- Each round's record lists only the files that round fetched.
+- When the run started from a chosen CI run, a later round reuses the logs already checked for it, and downloads them again only when the diagnosis asks for more or another CI run is chosen.
 
 ### Process Sketch
 
@@ -50,7 +60,7 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 - **WHEN** Step 3 fails on round 2+ (`NORMAL_ATTEMPT > 1`) and loops to Step 4 (`Fetch Context`) **→ THEN** Step 4 reads `## Context Gaps` (and soak logs in `SOAK` mode), varies unpinned block customisations, writes `context-fetch-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}-{IDX}.sh` and `context-*-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md`, and `context finalise` records `step-done` with `attempt = NORMAL_ATTEMPT` and only that round's non-empty `context-*-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md` artifacts.
 - **WHEN** CI is selected and Step 4 runs on round 2+ within the same `ciGeneration` with an unchanged `context=ci` script **→ THEN** `bkit context fetch` re-validates the prior artifact's payload against the active selection (`ciSelectionIdentity`, `ciEvidenceProblem`) and reuses it into `context-ci-<name>-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md` without a redundant remote API fetch; **IF** `## Context Gaps` widened the `ci` script's log tail or filter (keeping `BKIT_CI_*` pins and receipt), `ciGeneration` advanced, **or** the prior artifact is missing, empty or fails re-validation **→ THEN** `bkit context fetch` executes the script and validates the receipt fresh.
 - **IF** a caller passes both `--round` and `--attempt` (with or without `--log`), a malformed `--round` value, or a `--round` that disagrees with the active run in `--file` **→ THEN** the command exits `2` (`EXIT.USAGE`) with stderr naming that refusal reason, before writing any artifact or clamping any file.
-- **IF** a second `/bkit-debug` invocation starts (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1`) **→ THEN** its artifacts key on `2-1`, leaving run 1's `1-1` and `1-2` artifacts untouched regardless of whether fix/soak budgets reset per run (`#979`).
+- **IF** a second `/bkit-debug` invocation starts (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1`) **→ THEN** its artifacts key on `2-1`, leaving run 1's `1-1` and `1-2` artifacts untouched while fix and soak budgets start fresh in the new run (`#979`).
 
 ### Concrete Example
 
@@ -71,7 +81,7 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 | Scenario | Expected Behavior |
 | --- | --- |
 | Round 2+ in run 1 (`DEBUG_ATTEMPT = 1`, `NORMAL_ATTEMPT = 2`) | Writes `context-*-1-2.md` and `context-fetch-1-2-{IDX}.sh`; `context finalise` globs `^context-.*-1-2\.md$` and ignores `1-1` artifacts. |
-| Fresh run 2 after run 1 (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1`, with or without `#979` budget reset) | Writes `context-*-2-1.md` and `context-fetch-2-1-{IDX}.sh`; run 1's `1-1` and `1-2` files remain untouched. |
+| Fresh run 2 after run 1 (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1`) | Writes `context-*-2-1.md` and `context-fetch-2-1-{IDX}.sh`; run 1's `1-1` and `1-2` files remain untouched. |
 | Resumed `IN_PROGRESS` run after Step 3 round 2 (`status resume` restores `NORMAL_ATTEMPT = 2`) | Step 4 uses `1-2` (`--round=1-2` matching `--file`); no round skew or duplicate counter increment. |
 | Escalation to `SOAK` mid-run (round 3, `DEBUG_MODE = SOAK`) | Step 4 keys on `1-3`, reads `## Context Gaps` and `debug-failure-soak-*-log.md` to vary unpinned blocks, and Step 8 reads the `1-3` artifacts plus accumulated active-run history. |
 | Selected CI on round 2+ within same `ciGeneration`, `context=ci` script unchanged | `context fetch` verifies an earlier `DONE` `context-fetch` row for the same `ciGeneration` and `ciSelectionIdentity`, a clamp record whose basename matches this block exactly with matching script `source` and compatible `render` (`undefined` matches `undefined`; `"raw"` matches `"raw"`; `"table"` accepts `"raw"` or `"table"` and emits `render: record.render`), and a prior payload that passes `ciEvidenceProblem` against the active selection, then copies the validated `context-ci` artifact to `1-2` without hitting the remote CI API, and emits `outcome: "checked"`. |
@@ -105,14 +115,13 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 | `bkit-debug.md` keys Step 3 `context-tests-local` and Step 4 scripts, `context-related`, `clamp-log`, `fetch` and `finalise` on `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` and varies on `{NORMAL_ATTEMPT} > 1` using `## Context Gaps` | Unit | `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` | 3 |
 | `bkit-debug.md` Step 3 `tests run` writes `--artifact` to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 3 |
 | `bkit-debug-failure-diagnose.md` defines `## Context Gaps` in Process and Output format | Unit | `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` | 3 |
-| Compound `context-related-1-2.md` stays excluded from summary documentation warnings | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 3 |
 | Compound `context-tests-local-1-2.md` keeps the log-file template classification of `context-tests-local-1.md` | Unit | `.bkit/core/engine/audits/templates/templates-content.test.ts` | 3 |
 | Multi-round `/bkit-debug` run (`DEBUG_ATTEMPT = 1`, `NORMAL_ATTEMPT = 1 -> 2`) preserves `1-1` and `1-2` `context-tests-local` and `context-ci` artifacts without mutating `DEBUG_ATTEMPT` | Integration | `.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` | 3 |
 | Run 2 (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1`) and `ciGeneration` replacement (`1 -> 2`) write isolated `2-1` and `1-3` context artifacts and pass `status-holes` evidence checks | Integration | `.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` | 3 |
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-16)_
 
 ---
 
@@ -127,7 +136,7 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-16)_
 
 ---
 
@@ -139,8 +148,8 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 
 - **Assumption:** Existing single-number `--attempt` callers of `bkit context` keep their current behaviour unchanged when `--round` is omitted and no active-run `debug-run-tests` row exists in `--file` → if a caller passed `--attempt` expecting compound naming, its artifacts would still carry a single number.
 - **Assumption:** Subagent report filenames in Steps 5, 6, 7 and 8 (`debug-failure-reproduce-{NORMAL_ATTEMPT}.md`, `debug-failure-diagnose-{NORMAL_ATTEMPT}.md`, `debug-failure-remediate-{NORMAL_ATTEMPT}-log.md`, `debug-failure-soak-{NORMAL_ATTEMPT}-log.md`) remain unchanged → if those filenames change independently of this plan, Step 4's lookup of the active run's previous-round `debug-failure-diagnose-*.md` and `debug-failure-soak-*-log.md` would miss `## Context Gaps` or read a report from the wrong run.
-- **Assumption:** The build can add the new `bkit-debug.md` and `bkit-debug-failure-diagnose.md` prose word-neutrally, trimming an equal number of filler words in the same files, so `pnpm bkit:text:ceiling check` stays at `scripts/gate/bkit-text-ceiling.json` without an owner-run `raise` → if the edit cannot stay word-neutral without losing an instruction, the build step records a `BLOCKED` line asking the owner to run the interactive ceiling `raise`.
-- **Assumption:** `#979 — Debug: fix attempts never reset when a later run starts` (https://github.com/cbartens/bkit/issues/979) keeps `DEBUG_ATTEMPT` as the 1-based run number while resetting `FIX_ATTEMPT` and `SOAK_ATTEMPT` per run → if `#979` ever reset `DEBUG_ATTEMPT` to `1` on every run, run 2 round 1 would collide with run 1 round 1 under `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}`.
+- **Assumption:** The build can add the new `bkit-debug.md` and `bkit-debug-failure-diagnose.md` prose word-neutrally, trimming an equal number of filler words in the same files, so `pnpm bkit:text:ceiling check` stays at `scripts/gate/bkit-text-ceiling.json` without a raise → if the edit cannot stay word-neutral without losing an instruction, the build step records a `BLOCKED` line with the old and new word counts, and after the owner's yes in chat the agent runs `pnpm bkit:text:ceiling update --reason "<why>" --approved <source>=<count>`.
+- **Assumption:** `DEBUG_ATTEMPT` stays the 1-based run number while `FIX_ATTEMPT` and `SOAK_ATTEMPT` reset per run, as `#979 — Debug: fix attempts never reset when a later run starts` (https://github.com/cbartens/bkit/issues/979) landed it → if a later change ever reset `DEBUG_ATTEMPT` to `1` on every run, run 2 round 1 would collide with run 1 round 1 under `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}`.
 - **Q1 — Reusing checked CI logs on later rounds:** When a debug run starts from a pinned failing CI run and loops to a second fix round without changing which CI run is selected, should the context step reuse the already-checked CI log capture unless the diagnosis asked to widen or change the CI log query? → The owner confirms at Gate 1, or the default applies.
   - A) Reuse the checked CI log capture when the CI script is unchanged — avoids redundant network calls and rate-limit failures against an immutable completed CI run, while still re-fetching whenever the diagnosis asks for more CI log lines or the selected CI run changes
   - B) Re-download the pinned CI run logs over the network on every round — exercises the remote CI fetch on every pass, at the cost of extra API calls and aborting the run if the CI host has a transient outage during a local-test round
@@ -149,13 +158,13 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-16: Q1:A)_
 
 ---
 
 ## Alternative Approaches & Recommendations
 
-- **Keying on `{NORMAL_ATTEMPT}` alone (`context-*-{NORMAL_ATTEMPT}.md`):** Rejected because a second `/bkit-debug` invocation (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1`, especially once `#979` resets per-run budgets) starts `NORMAL_ATTEMPT` at `1` again and would overwrite run 1's round-1 scripts and fetched context. Compound `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` follows the `{RUN}-{HOLISTIC_ATTEMPT}` precedent in `bkit-build.md` and keeps every run and every round distinct.
+- **Keying on `{NORMAL_ATTEMPT}` alone (`context-*-{NORMAL_ATTEMPT}.md`):** Rejected because a second `/bkit-debug` invocation (`DEBUG_ATTEMPT = 2`, `NORMAL_ATTEMPT = 1`, since fix and soak budgets reset per run) starts `NORMAL_ATTEMPT` at `1` again and would overwrite run 1's round-1 scripts and fetched context. Compound `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` follows the `{RUN}-{HOLISTIC_ATTEMPT}` precedent in `bkit-build.md` and keeps every run and every round distinct.
 - **Leaving Step 3's `context-tests-local` artifact keyed on `{DEBUG_ATTEMPT}` alone:** Rejected because round 2+ in run 1 would still overwrite round 1's test capture, and `context finalise --round={DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` globs `^context-.*-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}\.md$` to assemble the current round's complete context set.
 - **Passing context gaps as a parsed header field above `<!-- verdict:end -->` in `bkit-debug-failure-diagnose.md`:** Rejected because multiple consumer blocks (`runtime`, `ci`, `diff`, `e2e`, `web`) can miss different windows or filters in one round; a prose `## Context Gaps` section carries concrete per-source adjustments without complicating `steps finish` header parsing (`steps.ts`).
 - **Skipping `bkit context fetch` altogether in prose on round 2+ when CI is selected:** Rejected because `status-holes.ts` requires a journaled `context fetch` call before each `context-fetch` `step-done` row in a selected-CI run, and omitting `context-ci-*-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md` from round 2's finalized artifacts would starve Steps 6 and 8 of the CI failure logs. Reusing the validated generation artifact inside `context fetch` when the `ci` script is unchanged satisfies both constraints (`Q1`).
@@ -167,19 +176,14 @@ Keying on `{NORMAL_ATTEMPT}` alone would invert the collision across runs (`DEBU
 | --- | --- | --- | --- |
 | Keying Steps 5-8 subagent report filenames (`debug-failure-reproduce-{NORMAL_ATTEMPT}.md`, `debug-failure-diagnose-{NORMAL_ATTEMPT}.md`, `debug-failure-remediate-{NORMAL_ATTEMPT}-log.md`, `debug-failure-soak-{NORMAL_ATTEMPT}-log.md`) on `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` | Exempt | No `Success Criteria`, `Acceptance Scenario` line or `Derived Test Matrix` row needs it; `#1138` covers context artifacts only, and Step 4 reads the active run's previous-round report, which run 2 rewrites before it is read | A separate issue; deferral `1138-debug-subagent-report-filenames-compound-round` |
 | Keying `bkit tests run`'s gitignored temporary clamp log (`tmp/bkit-clamp-{fid}-debug-run-tests-{NORMAL_ATTEMPT}.jsonl`, Step 3 `{CLAMP_FLAG}`) on `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` | Exempt | No acceptance item needs it; the file is temporary, read by the same round's `steps finish`, and safely overwritten across sequential runs | A separate issue; deferral `1138-debug-tests-run-clamp-log-compound-round` |
-| Resetting debug fix and soak attempt budgets per `/bkit-debug` run | Exempt | No acceptance item needs it; compound keying holds whether or not budgets reset | `#979 — Debug: fix attempts never reset when a later run starts` (https://github.com/cbartens/bkit/issues/979); deferral `1138-debug-fix-soak-budget-reset-via-979` |
 
 ## Suggested Scope Expansion
 
 <!-- prettier-ignore -->
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
-| Reset debug fix and soak attempt budgets on each new `/bkit-debug` run | `#979 — Debug: fix attempts never reset when a later run starts` (open) — https://github.com/cbartens/bkit/issues/979 | `.bkit/core/workflows/bkit-debug.md` Step 3, `.bkit/core/.bkit/workflows.md`, `counter-prose-audit.test.ts` | Keep separate on `#979` — its change-shape tasks touch disjoint budget-counting lines and compose cleanly with `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` |
-| Triage stale `gh run list` missing-`--workflow` failure entry | `docs/failures.jsonl` key `context-ci-fetch-picks-newest-run-any-workflow` (`OPEN`) | `.agents/context.md` `context=ci` block | Keep deferred for `@bkit-utility-update-failures` — shipped `bkit-github.md` and `.agents/context.md` already pass `--workflow "$CI_WORKFLOW"` |
-| Step 3 `parentSha` advancing only transitively via Step 4+ commits | `docs/deferrals.jsonl` key `58-debug-run-tests-parentsha-advances-only-transitively` (`OPEN`) | `.bkit/core/workflows/bkit-debug.md` Steps 3 and 4 | Keep deferred — Step 4's `context finalise --record` commit continues to advance `parentSha` on every failing round |
-| Clear a `debug-failure-diagnose` `FAIL` verdict on a later passing `debug-run-tests` run | `docs/deferrals.jsonl` key `903-diagnose-fail-resolved-by-later-passing-run` (`TRIAGED`) | `.bkit/core/workflows/bkit-debug.md` Step 6, `.bkit/core/.bkit/workflows.md` | Keep separate — belongs to `summary.ts` `RESOLVED_BY` work |
+| Clear a `debug-failure-diagnose` `FAIL` verdict on a later passing `debug-run-tests` run | `docs/deferrals.jsonl` key `903-diagnose-fail-resolved-by-later-passing-run` (`OPEN`) | `.bkit/core/workflows/bkit-debug.md` Step 6, `.bkit/core/.bkit/workflows.md` | Keep separate — belongs to `summary.ts` `RESOLVED_BY` work |
 | Treat `source: ci` test rounds with different `ciGeneration` values as distinct scopes in `loopProgress` | `docs/deferrals.jsonl` key `912-debug-loop-question-challenge-low-bkit-core-engine-commands-workflow-counters-ts-435` (`OPEN`, `LOW`) | `/bkit-debug` multi-round `ciGeneration` handling | Keep separate — disjoint `counters.ts` surface |
-| Remove the `Strategy` field from build / debug fix loops and `bkit-debug-failure-diagnose.md` | `docs/deferrals.jsonl` key `911-ship-strategy-field-removal-via-907` (`OPEN`) | `.bkit/core/prompts/bkit-debug-failure-diagnose.md` | Keep separate — orthogonal to adding `## Context Gaps` |
 
 `related-failures.md` was clamped to 5 of 15 lines during review, so the 10 unread `docs/failures.jsonl` lines were not cross-checked for overlap.
 
@@ -194,18 +198,18 @@ No new API routes, database tables, role-gated mutations, PII logging, redirect 
 ### Core
 
 - [ ] **Package Management:** No new packages added; `package.json` and `pnpm-lock.yaml` stay unchanged.
-- [ ] **Dependency Versions:** Checked Node `v24.16.0`, pnpm `10.34.9`, and `pnpm run bkit:deps:outdated` (dev-only minor/major updates on `vitest`, `@vitest/coverage-v8`, `lint-staged`, `oxlint`, `oxlint-tsgolint`, `prettier`, `@types/node`, `vite`; none block this TypeScript/Markdown change).
+- [ ] **Dependency Versions:** Checked Node `v24.22.0`, pnpm `10.34.9`, and `pnpm run bkit:deps:outdated` (dev-only minor/major updates on `vitest`, `@vitest/coverage-v8`, `lint-staged`, `oxlint`, `oxlint-tsgolint`, `prettier`, `@types/node`, `vite`; none block this TypeScript/Markdown change).
 - [ ] **Existing-Solution Search (reuse over duplicate):** In-repo symbol/text searches and `docs/capabilities.md` checks are recorded in `Reuse Inventory`.
 - [ ] **User Context:** Access confirmed to `.bkit/core/engine/ledgers/clamp-log.ts`, `.bkit/core/engine/commands/workflow/context.ts`, `.bkit/core/engine/commands/workflow/steps.ts`, `.bkit/core/workflows/bkit-debug.md`, `.bkit/core/prompts/bkit-debug-failure-diagnose.md`, `.bkit/core/.agents/context.md`, and their test/doc files; `Q1` is recorded in `Open Questions & Assumptions`.
 - [ ] **Project Context:** Queried `docs/knowledge.jsonl`, `docs/decisions.jsonl`, `docs/deferrals.jsonl`, and `docs/failures.jsonl` (`status-ci-evidence-identity-needs-generation-with-second-resolution-timestamps`, `58-workflow-attempt-counters-derived-from-status-jsonl-not-stored`, `58-prose-audit-bans-bare-attempt-names-allows-brace-placeholders`, `489-one-context-fetch-parser`, `467-gate-checks-run-inside-steps-finish`).
 - [ ] **Project Documents:** Assessed `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md`, `docs/components.md`, `docs/capabilities.md`, `docs/observability.md`, `docs/deployments.md`, `.agents/context.md`, `.bkit/workflows.md`, `.bkit/prompts.md`, and `.bkit/cli.md` via `.agents/docs.md`; recorded in `Documentation Consultation`.
-- [ ] **Prerequisite Plans:** None (`#979 — Debug: fix attempts never reset when a later run starts` — https://github.com/cbartens/bkit/issues/979 touches disjoint Step 1 / Step 3 budget-counting lines and composes cleanly in either merge order).
+- [ ] **Prerequisite Plans:** None. `#979 — Debug: fix attempts never reset when a later run starts` (https://github.com/cbartens/bkit/issues/979) has landed.
 
 ### Conditional
 
 - [ ] **Architecture & UI:** File placement follows `docs/architecture.md` § File placement (`.bkit/core/engine/`, `.bkit/core/workflows/`, `.bkit/core/prompts/`, `.bkit/core/.agents/`, `.bkit/core/.bkit/`); no UI surface.
 - [ ] **Observability:** Correlation and evidence rules follow `docs/observability.md` § Correlation and `.agents/context.md` § Selected CI evidence.
-- [ ] **Deployments & Setup:** `dist/`, CLI docs, shared instructions, host mirrors, and render snapshots refresh via `pnpm bkit:generate` in TASK 4 per `docs/technology.md` § Build & Output and `.agents/rules.md` § Repo Authoring. Because `pnpm bkit:generate` refreshes the capability graph from the staged index (knowledge row `bkit-generate-graph-refresh-reads-index-not-worktree`), TASK 4 rebuilds and registers the graph from the working tree before `pnpm bkit:graph:check` when `graphify` is installed.
+- [ ] **Deployments & Setup:** `dist/`, CLI docs, shared instructions, host mirrors, and render snapshots refresh via `pnpm bkit:generate` in TASK 4 per `docs/technology.md` § Build & Output and `.agents/rules.md` § Repo Authoring. `pnpm bkit:generate` rebuilds the capability graph from the working tree (`pnpm bkit:graph:refresh --worktree`) when `graphify` is installed, so TASK 4 only runs `pnpm bkit:graph:check` after it.
 
 ### 🔒 Gate 1: Prerequisites Check
 
@@ -223,9 +227,9 @@ No new API routes, database tables, role-gated mutations, PII logging, redirect 
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
 | --- | --- | --- | --- | --- | --- |
 | architecture | `docs/architecture.md` | yes | `docs/architecture.md` § Package boundaries, § File placement | covered | None. Changes stay inside existing engine, workflow, prompt and managed-doc boundaries. |
-| technology | `docs/technology.md` | yes | `docs/technology.md` § Stack, § Build & Output, § Conventions | covered | Rebuild `dist/` and refresh mirrors via `pnpm bkit:generate`, then run `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm bkit:graph:check` when `graphify` is installed (TASK 4), because the generate-time graph refresh reads the staged index. |
+| technology | `docs/technology.md` | yes | `docs/technology.md` § Stack, § Build & Output, § Conventions | covered | Rebuild `dist/` and refresh mirrors via `pnpm bkit:generate`, then run `pnpm bkit:graph:check` when `graphify` is installed (TASK 4). |
 | security | `docs/security.md` | yes | `docs/security.md` § Input validation, § Untrusted Content & Prompt Injection | covered | None. Validate `--round` strictly (`^[1-9][0-9]*-[1-9][0-9]*$`) to prevent path traversal or regex injection, and preserve untrusted-content fencing on every reused or fetched `context-*` artifact. |
-| testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Where tests live, and test-inventory rows (lines 752, 797, 982, 986) | covered | Update `clamp-log.test.ts`, `context.test.ts`, `counter-prose-audit.test.ts`, and `debug-ci-evidence.integration.test.ts` descriptions in `docs/testing.md` in TASK 4. TASK 3 also updates `workflow-shape.test.ts` (Step 3 `tests run` artifact path) and must keep `agent-text-ceiling.test.ts` (`pnpm bkit:text:ceiling check`) green through word-neutral prose edits. |
+| testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Where tests live, § Debug CI evidence verification, § Counter derivation test coverage, § Key test files | covered | Update `clamp-log.test.ts`, `context.test.ts`, `counter-prose-audit.test.ts`, and `debug-ci-evidence.integration.test.ts` descriptions in `docs/testing.md` in TASK 4. TASK 3 also updates `workflow-shape.test.ts` (Step 3 `tests run` artifact path) and must keep `agent-text-ceiling.test.ts` (`pnpm bkit:text:ceiling check`) green through word-neutral prose edits. |
 | components | `docs/components.md` | yes | `docs/components.md` § Primary workflows, § Delivery and ownership | covered | None. High-level Debug workflow purpose is unchanged. |
 | capabilities | `docs/capabilities.md` | yes | `docs/capabilities.md` § Register, § Import-time side effects | covered | None. No new capability owner or module-scope side effect added. |
 | data-schema | `docs/data-schema.md` | no — no database or new persistent schema table; `status.jsonl` `context-fetch` `step-done` keeps its existing `attempt` integer field | `none` | none | None. Not applicable. |
@@ -255,8 +259,8 @@ None
 | Capability | File | Search performed | Existing candidates | Decision | Justification |
 | --- | --- | --- | --- | --- | --- |
 | Validate compound `{debugAttempt}-{normalAttempt}` round keys and build clamp-log paths | `.bkit/core/engine/ledgers/clamp-log.ts` | `git grep -n clampLogPath .bkit/core/engine/`; checked `docs/capabilities.md`, `clamp-log.ts`, Node `path.join` | `clampLogPath` in `.bkit/core/engine/ledgers/clamp-log.ts` — builds `tmp/bkit-clamp-{fid}-{step}[-{attempt}].jsonl` for numeric `attempt` | EXTEND | Add `roundKey(value, label)` validator (`^[1-9][0-9]*-[1-9][0-9]*$`) and widen `clampLogPath`'s suffix parameter to `number \| string` |
-| Accept compound clamp-log suffixes on `bkit steps finish --clamp-log` | `.bkit/core/engine/commands/workflow/steps.ts` | `git grep -n clampLog .bkit/core/engine/commands/workflow/steps.ts`; read `steps.ts:1590-1600` | `--clamp-log=<step>:<attempt>` handling in `.bkit/core/engine/commands/workflow/steps.ts` — parses integer suffix only | EXTEND | Accept either `positiveInt` or `roundKey` after `:` so `steps finish` reads compound clamp logs without a second flag |
-| Resolve `--round` and `--file` active-round keys across `bkit context` verbs and reuse validated same-generation selected-CI artifacts | `.bkit/core/engine/commands/workflow/context.ts` | `git grep -n -E 'debugAttempt\|ATTEMPT_FLAGS\|LOG_FLAGS\|runBlock\|finalise' .bkit/core/engine/commands/workflow/context.ts`; read `context.ts:620-835, 1355-2185`; checked `docs/capabilities.md` | `LOG_FLAGS`, `logPath`, `ATTEMPT_FLAGS`, `debugAttempt`, `runBlock`, and `finalise` in `.bkit/core/engine/commands/workflow/context.ts` | EXTEND | Extend `LOG_FLAGS` and `ATTEMPT_FLAGS` with `--round`, replace `debugAttempt` with `resolveContextRound` (deriving `{debugAttempt}-{normalAttempt}` from `--round` or `--file` and checking agreement), and reuse same-`ciGeneration` checked `context-ci` output in `runBlock` when `--script` matches prior `source` and the prior payload re-passes `ciEvidenceProblem` (reusing `ciSelectionIdentity` from `.bkit/core/engine/ledgers/status.ts` for the selection check) |
+| Accept compound clamp-log suffixes on `bkit steps finish --clamp-log` | `.bkit/core/engine/commands/workflow/steps.ts` | `git grep -n clampLog .bkit/core/engine/commands/workflow/steps.ts`; read the `clampLog` parsing in `finishBody` | `--clamp-log=<step>:<attempt>` handling in `.bkit/core/engine/commands/workflow/steps.ts` — parses integer suffix only | EXTEND | Accept either `positiveInt` or `roundKey` after `:` so `steps finish` reads compound clamp logs without a second flag |
+| Resolve `--round` and `--file` active-round keys across `bkit context` verbs and reuse validated same-generation selected-CI artifacts | `.bkit/core/engine/commands/workflow/context.ts` | `git grep -n -E 'debugAttempt\|ATTEMPT_FLAGS\|LOG_FLAGS\|runBlock\|finalise' .bkit/core/engine/commands/workflow/context.ts`; read `logPath`, `debugAttempt`, `runBlock`, `ciEvidenceProblem` and the `finalise` verb in `context.ts`; checked `docs/capabilities.md` | `LOG_FLAGS`, `logPath`, `ATTEMPT_FLAGS`, `debugAttempt`, `runBlock`, and `finalise` in `.bkit/core/engine/commands/workflow/context.ts` | EXTEND | Extend `LOG_FLAGS` and `ATTEMPT_FLAGS` with `--round`, replace `debugAttempt` with `resolveContextRound` (deriving `{debugAttempt}-{normalAttempt}` from `--round` or `--file` and checking agreement), and reuse same-`ciGeneration` checked `context-ci` output in `runBlock` when `--script` matches prior `source` and the prior payload re-passes `ciEvidenceProblem` (reusing `ciSelectionIdentity` from `.bkit/core/engine/ledgers/status.ts` for the selection check) |
 | Signal missed log windows, severities, filters or queries from diagnosis to the next context-fetch round | `.bkit/core/prompts/bkit-debug-failure-diagnose.md` | `git grep -l context- .bkit/core/prompts/`; read `bkit-debug-failure-diagnose.md` and `bkit-debug-failure-soak.md` in full | `bkit-debug-failure-diagnose.md` (`Process` step 8, `Output format`) | EXTEND | Add `## Context Gaps` to `bkit-debug-failure-diagnose.md` while keeping shared `context-web-*.md` clauses unchanged |
 | Wire `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` keying and round-2+ variation across `/bkit-debug` Steps 3, 4, 5, 6 and 8 | `.bkit/core/workflows/bkit-debug.md` | `git grep -n -E 'DEBUG_ATTEMPT\|NORMAL_ATTEMPT\|context-' .bkit/core/workflows/bkit-debug.md`; read `bkit-debug.md` in full and `bkit-build.md` `{RUN}-{HOLISTIC_ATTEMPT}` precedent | Steps 3, 4, 5, 6 and 8 in `.bkit/core/workflows/bkit-debug.md` | EXTEND | Key Step 3 `context-tests-local` and Step 4 `clamp-log`, `context-fetch` scripts, `fetch`, `context-related`, and `finalise` on `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}`, trigger Step 4 variation on `{NORMAL_ATTEMPT} > 1` **or** `{DEBUG_ATTEMPT} > 1`, applying `## Context Gaps` only from the active run's previous-round diagnosis, and update Steps 5, 6 and 8 `Read:` lines |
 | Document compound `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` context artifacts and `--round` CLI flags | `.bkit/core/.agents/context.md` | `git grep -n DEBUG_ATTEMPT .bkit/core/.agents/context.md .bkit/core/.bkit/workflows.md .bkit/core/.bkit/cli.md`; read all three | `.bkit/core/.agents/context.md`, `.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/prompts.md`, `.bkit/core/.bkit/cli.md` | EXTEND | Update artifact patterns in `.bkit/core/.agents/context.md` and `.bkit/core/.bkit/workflows.md`, note `## Context Gaps` in `.bkit/core/.bkit/prompts.md`, and run `pnpm bkit:generate` |
@@ -267,7 +271,7 @@ Engine clamp-log and `bkit context` CLI commands gain compound `{debugAttempt}-{
 
 High-risk shared surfaces for build review: `clamp-log.ts` (used by `context.ts`, `steps.ts` and `tests.ts`), `steps.ts` `--clamp-log` (used by `/bkit-build`, `/bkit-debug` and `/bkit-plan`), `context.ts` (used by `/bkit-debug`, `/bkit-build` and `/bkit-plan`), and `bkit-debug-failure-diagnose.md` (used by `/bkit-debug` Step 6 and `/bkit-build` Step 13).
 
-**Ledger rows:** `debug-context-fetch-compound-round-keying`, `1138-debug-subagent-report-filenames-compound-round`, `1138-debug-tests-run-clamp-log-compound-round`, `1138-debug-fix-soak-budget-reset-via-979`
+**Ledger rows:** `debug-context-fetch-compound-round-keying`, `1138-debug-subagent-report-filenames-compound-round`, `1138-debug-tests-run-clamp-log-compound-round`
 
 ### Database Migrations
 
@@ -283,13 +287,13 @@ None
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/steps.ts`
 
-- **Existence Check:** the file exists (2802 lines).
-- In `stepsCommand` (`finish` verb `--clamp-log` parsing around line 1592), accept either a positive integer or `roundKey(clampAttempt, "clamp-log attempt")?.key` when resolving `clampLogPath`; keep a suffix-less `--clamp-log=<step>` (as `bkit-plan.md` passes) resolving to no suffix, and reject malformed suffixes (`abc`, `0-1`) with `EXIT.USAGE`.
-- Update the `--clamp-log` flag help (around line 2439) to `<step>[:<attempt|round>]`, so `pnpm cli:sync` documents the compound suffix in `.bkit/core/.bkit/cli.md`. The compound suffix keeps parity with `clampLogPath`; no workflow caller passes it yet.
+- **Existence Check:** the file exists (3774 lines).
+- In `finishBody` (the `const clampLog = str(f.clampLog)` parsing), accept either a positive integer or `roundKey(clampAttempt, "clamp-log attempt")?.key` when resolving `clampLogPath`; keep a suffix-less `--clamp-log=<step>` (as `bkit-plan.md` passes) resolving to no suffix, and reject malformed suffixes (`abc`, `0-1`) with `EXIT.USAGE`.
+- Update the `--clamp-log` flag help of the `finish` verb to `<step>[:<attempt|round>]`, so `pnpm cli:sync` documents the compound suffix in `.bkit/core/.bkit/cli.md`. The compound suffix keeps parity with `clampLogPath`; no workflow caller passes it yet.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/context.ts`
 
-- **Existence Check:** the file exists (2225 lines).
+- **Existence Check:** the file exists (3937 lines).
 - Add `--round` (`{debugAttempt}-{normalAttempt}`, mutually exclusive with `--attempt`) to `LOG_FLAGS` and `ATTEMPT_FLAGS`. In `logPath(ctx)`, first throw `CommandError(EXIT.USAGE, ...)` naming the `--round` / `--attempt` conflict whenever both flags are given and validate `roundKey(ctx.flags.round)` up front (before both the `--log` explicit-path branch and the `fid === undefined && step === undefined` early return), then pass that validated key `?? positiveInt(ctx.flags.attempt, "attempt")` to `clampLogPath`. In `context clamp`, resolve `logPath(ctx)` before `clampFile(...)`, so a refused call leaves the target file unchanged.
 - Replace `debugAttempt(ctx)` with `resolveContextRound(ctx): { key: string; debugAttempt: number; normalAttempt: number | null; attempt: number }`:
   - Rejects passing both `--round` and `--attempt` (`EXIT.USAGE`, stderr naming the conflict).
@@ -302,7 +306,7 @@ None
   - Same-generation selected-CI reuse: when `selection?.mode === "ci"`, `block.context === "ci"`, and `str(ctx.flags.file)` is provided, inspect the active `debug` run for an earlier `DONE` `context-fetch` row and reuse its artifact only when every check holds:
     - The row's `ciGeneration === active.ciGeneration`, and `ciSelectionIdentity(active.ciSelection) === ciSelectionIdentity(selection)`.
     - Its `clamped` array holds a record whose artifact basename matches this block exactly, `^{regex-escaped block.prefix-block.suffix}(?:[1-9][0-9]*-[1-9][0-9]*|[1-9][0-9]*)\.md$` (so an unnamed `context-ci-` block never matches a named `context-ci-github-*` record), with `source === fs.readFileSync(script, "utf-8")` and compatible `render` (`render === undefined` for `run-block` requires `record.render === undefined`; `render === "raw"` requires `record.render === "raw"`; `render === "table"` accepts `record.render === "raw" || record.render === "table"`).
-    - The artifact on disk is non-empty, has no `[context-fetch:` skip line, and its unfenced payload (resolving `record.raw` relative to `path.dirname(path.dirname(outboxRoot(ctx.cwd)))`, the main checkout root, rather than `ctx.cwd`, so linked worktrees where `.git` is a file still locate `.git/bkit-outbox/<fid>/...` when the record is clamped) passes `ciEvidenceProblem(..., selection)` with no problem.
+    - The artifact on disk is non-empty, has no `[context-fetch:` skip line, and its unfenced payload (resolving `record.raw` relative to `path.dirname(path.dirname(outboxRoot(ctx.cwd)))`, with `outboxRoot` from `.bkit/core/engine/commands/lib.ts`, the main checkout root, rather than `ctx.cwd`, so linked worktrees where `.git` is a file still locate `.git/bkit-outbox/<fid>/...` when the record is clamped) passes `ciEvidenceProblem(..., selection)` with no problem.
     - When reused: copy that artifact to `out` when `priorAbs !== out` (and copy its resolved outbox `.raw` file if present and distinct to the new round's raw path), append a `ClampRecord` carrying the new `artifact` and `raw` paths and the prior `fetchedAt`, `source` and `render`, log `${shown} CHECKED — reused validated generation ${active.ciGeneration} evidence`, and emit `outcome: "checked"` and `render: record.render` without spawning `bash`.
     - Otherwise (no candidate, missing or empty artifact, failed re-validation): execute `bash [script]` and validate `ciEvidenceProblem` as today.
 - In `finalise`:
@@ -321,12 +325,12 @@ None
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/steps.test.ts`
 
-- **Existence Check:** the file exists (4858 lines).
+- **Existence Check:** the file exists (9361 lines).
 - Add a unit test verifying `steps finish --clamp-log` reads records from a compound `{debugAttempt}-{normalAttempt}` clamp log.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/context.test.ts`
 
-- **Existence Check:** the file exists (2247 lines).
+- **Existence Check:** the file exists (3002 lines).
 - Add unit tests for `--round` across `clamp-log`, `run-block` and `finalise`, `--file` compound derivation vs bare `debugAttempt` fallback, flag conflict/mismatch refusals (stderr reasons across `LOG_FLAGS` and `ATTEMPT_FLAGS` verbs, `context clamp` target unchanged), bare-key `finalise` exclusion of compound artifacts, and `DEBUG_ATTEMPT` / `NORMAL_ATTEMPT` / `DEBUG_ROUND` child env vars.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/context-fetch.test.ts`
@@ -338,14 +342,14 @@ None
 
 #### [MODIFY] `.bkit/core/prompts/bkit-debug-failure-diagnose.md`
 
-- **Existence Check:** the file exists (208 lines).
+- **Existence Check:** the file exists (210 lines).
 - In `**Process:**` step 8, add a sub-bullet instructing the agent to record each fetched `context-*` source whose time window, severity, filter, limit or query missed the failure (with the concrete adjustment for the next round) under `## Context Gaps`, or `None` when none missed or when no `context-*` source was supplied (as in `/bkit-build` Step 13).
 - In `**Output format:**`, add `## Context Gaps` right after `## Related Issues` (leaving the shared `context-web-*.md` clauses in step 10 untouched so `.bkit/instructions.md` § Clauses stays clean).
 - Keep the edit word-neutral against `scripts/gate/bkit-text-ceiling.json` (`prompts`) by trimming an equal number of filler words in this file, and update each matching local line in `.bkit/instructions.md`.
 
 #### [MODIFY] `.bkit/core/workflows/bkit-debug.md`
 
-- **Existence Check:** the file exists (968 lines).
+- **Existence Check:** the file exists (1067 lines).
 - Step 3 (`Run Tests`, sub-steps 1–2): key `--log` and `--artifact` / `{TEST_ARTIFACT_FLAG}` on `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.{log,md}`.
 - Step 4 (`Fetch Context`, sub-steps 1–5):
   - Sub-step 1: pass `--round={DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` to `bkit context clamp-log --reset`.
@@ -359,28 +363,23 @@ None
 #### [MODIFY] `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`
 
 - **Existence Check:** the file exists.
-- Update the `debug` entry of the `tests run --artifact` table (around lines 358-361) to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md`, matching Step 3.
-
-#### [MODIFY] `.bkit/core/engine/commands/workflow/summary.test.ts`
-
-- **Existence Check:** the file exists.
-- Add a compound `context-related-1-2.md` case beside the `context-related-1.md` case of `excludes the debug tracker sweep context-related-N.md from documentation warnings` (around line 2136).
+- Update the `debug` entry of the `tests run --artifact` table (`ARTIFACTS`) to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md`, matching Step 3.
 
 #### [MODIFY] `.bkit/core/engine/audits/templates/templates-content.test.ts`
 
 - **Existence Check:** the file exists.
-- Add a compound `context-tests-local-1-2.md` row beside the `context-tests-local-1.md` row (around line 765).
+- Add a compound `context-tests-local-1-2.md` row beside the `context-tests-local-1.md` row of the `prettier ignores the committed run log` table.
 
 #### [MODIFY] `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts`
 
-- **Existence Check:** the file exists (834 lines).
+- **Existence Check:** the file exists (1083 lines).
 - Add unit assertions verifying Step 3/4 `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` wiring and variation trigger in `bkit-debug.md` and `## Context Gaps` presence in `bkit-debug-failure-diagnose.md`.
 
 #### [MODIFY] `.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts`
 
-- **Existence Check:** the file exists (668 lines).
-- Update the Step 3/4 harness for `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` script/clamp paths, drop synthetic `DEBUG_ATTEMPT` mutations on in-run round 2+, and add integration assertions proving round `1-1` -> `1-2`, run `2-1`, and `ciGeneration` `1 -> 2` (`1-3`) preserve separate artifacts and pass `status-holes` checks.
-- Fix the existing harness spots the change exposes: `vars.CLAMP_FLAG` (around line 290) uses `${vars.NORMAL_ATTEMPT}` as `bkit-debug.md` Step 3 does, not `${vars.DEBUG_ATTEMPT}`; `vars.ROUND` (around lines 191, 215 and 320) tracks `NORMAL_ATTEMPT` instead of staying `"1"`; rounds 2 and 3 (around lines 553-583) call `f.finishRound()` before `f.context()`, and `blocks missing logs and wrong-branch evidence before source edits` (around lines 639-642) calls `missing.finishRound()` between `missing.round()` and `missing.context()`, so the `DONE` `debug-run-tests` count matches `--round`.
+- **Existence Check:** the file exists (740 lines).
+- Update the Step 3/4 harness for `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` script/clamp paths, drop synthetic `DEBUG_ATTEMPT` mutations on in-run round 2+ (keep the one in `finishes the first CI evidence round of the second debug run`, which is a real second run), and add integration assertions proving round `1-1` -> `1-2`, run `2-1`, and `ciGeneration` `1 -> 2` (`1-3`) preserve separate artifacts and pass `status-holes` checks.
+- Fix the existing harness spots the change exposes: `vars.CLAMP_FLAG` (set in `round`) uses `${vars.NORMAL_ATTEMPT}` as `bkit-debug.md` Step 3 does, not `${vars.DEBUG_ATTEMPT}`; `vars.ROUND` (the initial `vars`, `runLine` and `agent`) tracks `NORMAL_ATTEMPT` instead of staying `"1"`; rounds 2 and 3 of `reloads saved fixes and recollects explicitly replaced evidence generations` call `f.finishRound()` before `f.context()`, and `blocks missing logs and wrong-branch evidence before source edits` calls `missing.finishRound()` between `missing.round()` and `missing.context()`, so the `DONE` `debug-run-tests` count matches `--round`.
 
 #### [MODIFY] `.bkit/core/.agents/context.md`
 
@@ -389,7 +388,7 @@ None
 
 #### [MODIFY] `.bkit/core/.bkit/workflows.md`
 
-- **Existence Check:** the file exists (1965 lines).
+- **Existence Check:** the file exists (2108 lines).
 - Update § Related-issues scan, § Context artifact clamping, and § `/bkit-debug` (`Test round identity`, `Context fetch (Step 4)`, Step 4 and Step 6 rows) for `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` artifacts, `## Context Gaps`, and same-generation selected-CI reuse.
 
 #### [MODIFY] `.bkit/core/.bkit/prompts.md`
@@ -399,17 +398,17 @@ None
 
 #### [MODIFY] `.bkit/core/.bkit/cli.md`
 
-- **Existence Check:** the file exists (421 lines).
+- **Existence Check:** the file exists (459 lines).
 - Regenerate the `context` verb table via `pnpm cli:sync` so `--round` appears on `clamp`, `clamp-log`, `ledger-scan`, `diff`, `run-block`, `fetch` and `finalise`.
 
 #### [MODIFY] `.bkit/core/.bkit/authoring.md`
 
 - **Existence Check:** the file exists.
-- Update the shortened Step 3 example (around line 609) from `context-tests-local-{DEBUG_ATTEMPT}` to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` (both `--log` and `--artifact`) and align its trailing `--attempt={DEBUG_ATTEMPT}` to `--attempt={NORMAL_ATTEMPT}` (matching `bkit-debug.md:423`), mirrored to `.bkit/authoring.md` via `bkit upgrade`.
+- Update the shortened Step 3 example (`bkit-debug.md` § Step 3 — Run Tests, step 1) from `context-tests-local-{DEBUG_ATTEMPT}` to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` (both `--log` and `--artifact`) and align its trailing `--attempt={DEBUG_ATTEMPT}` to `--attempt={NORMAL_ATTEMPT}` (matching `bkit-debug.md` Step 3), mirrored to `.bkit/authoring.md` via `bkit upgrade`.
 
 #### [MODIFY] `docs/testing.md`
 
-- **Existence Check:** the file exists (1143 lines).
+- **Existence Check:** the file exists (1198 lines).
 - Update the inventory rows for `clamp-log.test.ts`, `context.test.ts`, `counter-prose-audit.test.ts`, and `debug-ci-evidence.integration.test.ts`.
 
 ### Cron Jobs & Scheduled Tasks
@@ -458,7 +457,7 @@ Code-only — `git revert` sufficient.
 
 - [ ] **TASK 1:** Support compound `{debugAttempt}-{normalAttempt}` round keys in clamp-log paths and `steps finish --clamp-log`
   - **UPDATE:** `clampLogPath` in `.bkit/core/engine/ledgers/clamp-log.ts`: add and export `roundKey(value, label)` validating `/^([1-9][0-9]*)-([1-9][0-9]*)$/` (throwing `CommandError(EXIT.USAGE, ...)` on malformed input) and widen `clampLogPath`'s suffix parameter to accept a positive integer or validated compound round string
-  - **UPDATE:** `stepsCommand` in `.bkit/core/engine/commands/workflow/steps.ts`: accept either `positiveInt` or `roundKey(... )?.key` after `:` in `--clamp-log=<step>:<key>`, keep a suffix-less `--clamp-log=<step>` unsuffixed, reject malformed suffixes with exit `2`, and update the `--clamp-log` help to `<step>[:<attempt|round>]`
+  - **UPDATE:** `finishBody` in `.bkit/core/engine/commands/workflow/steps.ts`: accept either `positiveInt` or `roundKey(... )?.key` after `:` in `--clamp-log=<step>:<key>`, keep a suffix-less `--clamp-log=<step>` unsuffixed, reject malformed suffixes with exit `2`, and update the `--clamp-log` help to `<step>[:<attempt|round>]`
   - **UPDATE:** `.bkit/core/engine/ledgers/clamp-log.test.ts`: add unit cases for compound round suffixes and invalid `roundKey` inputs
   - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.test.ts`: add a unit case proving `steps finish --clamp-log` reads records from a compound `1-2` clamp log
   - **READ:** `docs/architecture.md`: package and ledger helper boundaries
@@ -513,7 +512,6 @@ Code-only — `git revert` sufficient.
   - **UPDATE:** `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts`: add unit assertions checking Step 3/4 `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` wiring and `## Context Gaps` in `bkit-debug-failure-diagnose.md`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: change the `debug` entry of the `tests run --artifact` table to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}.md`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts`: update Step 3/4 fixture script paths to `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}`, remove manual `DEBUG_ATTEMPT` mutations on in-run round 2+, set `vars.CLAMP_FLAG` from `vars.NORMAL_ATTEMPT`, make `vars.ROUND` track `NORMAL_ATTEMPT`, call `f.finishRound()` before `f.context()` on rounds 2 and 3 and `missing.finishRound()` before `missing.context()` in `blocks missing logs and wrong-branch evidence before source edits`, and prove round `1-1 -> 1-2`, run `2-1`, and `ciGeneration` `1 -> 2` (`1-3`) artifact preservation and `status-holes` cleanliness
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.test.ts`: add a compound `context-related-1-2.md` case to the `context-related-N.md` documentation-warning exclusion test (regression pin; passes before the change)
   - **UPDATE:** `.bkit/core/engine/audits/templates/templates-content.test.ts`: add a compound `context-tests-local-1-2.md` row beside `context-tests-local-1.md` (regression pin; passes before the change)
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Prompts and Workflows, § Output Formatting, § Prompts Only, and § Workflows Only
   - **READ:** `.bkit/core/engine/tools/instructions-coverage.test.ts`: two-way standing-line coverage contract on `.bkit/instructions.md`
@@ -523,7 +521,7 @@ Code-only — `git revert` sufficient.
   - **READ:** `docs/security.md`: untrusted `Read:` spawn-line contract
   - **READ:** `docs/testing.md`: integration fixture rules for `debug-ci-evidence.integration.test.ts`
   - **DEPENDS ON:** 2
-  - **DONE WHEN:** `bkit-debug.md` has no `{DEBUG_ATTEMPT}`-only `context-tests-local`, `context-fetch`, or `context-related` paths, `bkit-debug-failure-diagnose.md` defines `## Context Gaps`, `pnpm bkit:text:ceiling check` exits `0` with `scripts/gate/bkit-text-ceiling.json` unchanged, and `pnpm bkit:test:file .bkit/core/engine/audits/workflows/counter-prose-audit.test.ts .bkit/core/engine/audits/workflows/workflow-shape.test.ts .bkit/core/engine/audits/repo/agent-text-ceiling.test.ts .bkit/core/engine/tools/instructions.test.ts .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/tools/instructions-sources.test.ts .bkit/core/engine/commands/workflow/summary.test.ts .bkit/core/engine/audits/templates/templates-content.test.ts` and `pnpm bkit:test:file .bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` pass
+  - **DONE WHEN:** `bkit-debug.md` has no `{DEBUG_ATTEMPT}`-only `context-tests-local`, `context-fetch`, or `context-related` paths, `bkit-debug-failure-diagnose.md` defines `## Context Gaps`, `pnpm bkit:text:ceiling check` exits `0` with `scripts/gate/bkit-text-ceiling.json` unchanged, and `pnpm bkit:test:file .bkit/core/engine/audits/workflows/counter-prose-audit.test.ts .bkit/core/engine/audits/workflows/workflow-shape.test.ts .bkit/core/engine/audits/repo/agent-text-ceiling.test.ts .bkit/core/engine/tools/instructions.test.ts .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/tools/instructions-sources.test.ts .bkit/core/engine/audits/templates/templates-content.test.ts` and `pnpm bkit:test:file .bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` pass
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` `debug Step 3 and Step 4 key context artifacts on DEBUG_ATTEMPT-NORMAL_ATTEMPT and vary after round 1` fails on `bkit-debug.md` still writing `context-tests-local-{DEBUG_ATTEMPT}.md`, `context-fetch-{DEBUG_ATTEMPT}-{IDX}.sh` and `**If** {DEBUG_ATTEMPT} > 1`
     - `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` `debug-failure-diagnose prompt defines Context Gaps in Process and Output format` fails on `bkit-debug-failure-diagnose.md` lacking `## Context Gaps`
@@ -541,14 +539,14 @@ Code-only — `git revert` sufficient.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: update § Related-issues scan, § Context artifact clamping, and § `/bkit-debug` (`Test round identity`, `Context fetch (Step 4)`, Step 4 and Step 6 rows) for `{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` keying, `## Context Gaps`, and same-generation selected-CI reuse
   - **UPDATE:** `.bkit/core/.bkit/prompts.md`: update § Special Behaviors (`Loop context accumulation`) to note `bkit-debug-failure-diagnose` emitting `## Context Gaps` for Step 4
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerate `context` verb flags (`--round`) and the `steps finish` `--clamp-log` help via `pnpm cli:sync`
-  - **UPDATE:** `.bkit/core/.bkit/authoring.md`: update the shortened Step 3 example (around line 609) to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` for both `--log` and `--artifact` and align its trailing `--attempt={DEBUG_ATTEMPT}` to `--attempt={NORMAL_ATTEMPT}`
+  - **UPDATE:** `.bkit/core/.bkit/authoring.md`: update the shortened Step 3 example to `context-tests-local-{DEBUG_ATTEMPT}-{NORMAL_ATTEMPT}` for both `--log` and `--artifact` and align its trailing `--attempt={DEBUG_ATTEMPT}` to `--attempt={NORMAL_ATTEMPT}`
   - **UPDATE:** `.bkit/instructions.md`: sync per-file prompt and workflow blocks via `pnpm instructions:sync`
   - **UPDATE:** `docs/testing.md`: update inventory rows for `clamp-log.test.ts`, `context.test.ts`, `counter-prose-audit.test.ts`, and `debug-ci-evidence.integration.test.ts`
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files and § Docs
   - **READ:** `docs/technology.md`: canonical source and `pnpm bkit:generate` conventions
   - **READ:** `docs/deployments.md`: local gate verification rules
   - **DEPENDS ON:** 1, 2, 3
-  - **DONE WHEN:** `pnpm bkit:generate` exits `0` (refreshing `dist/`, `.bkit/core/.bkit/cli.md`, `.bkit/instructions.md`, `.agents/context.md`, host mirrors, and `.bkit/core/engine/render/__snapshots__/bkit-debug.*.txt`); when `graphify` is installed, `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm bkit:graph:check` then exits `0`, so `docs/capabilities.md` and `DETAILS.md` match the working tree rather than the staged index; `pnpm bkit:test:file .bkit/core/engine/tools/cli-doc.test.ts .bkit/core/engine/audits/templates/context-fetch-contexts.test.ts .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/tools/instructions-sources.test.ts`, `pnpm exec vitest run .bkit/core/engine/tools/instructions.test.ts .bkit/core/engine/render`, and `pnpm bkit check` all exit `0`
+  - **DONE WHEN:** `pnpm bkit:generate` exits `0` (refreshing `dist/`, `.bkit/core/.bkit/cli.md`, `.bkit/instructions.md`, `.agents/context.md`, host mirrors, and `.bkit/core/engine/render/__snapshots__/bkit-debug.*.txt`); when `graphify` is installed, `pnpm bkit:graph:check` then exits `0`; `pnpm bkit:test:file .bkit/core/engine/tools/cli-doc.test.ts .bkit/core/engine/audits/templates/context-fetch-contexts.test.ts .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/tools/instructions-sources.test.ts`, `pnpm exec vitest run .bkit/core/engine/tools/instructions.test.ts .bkit/core/engine/render`, and `pnpm bkit check` all exit `0`
   - **TEST FIRST:** n/a — documentation, generated CLI table, shared-instruction register, rendered host mirrors and snapshots; verified by existing drift suites (`cli-doc.test.ts`, `context-fetch-contexts.test.ts`, `instructions.test.ts`, `render`, and `bkit check`)
 
 <!-- bkit:task 4 end -->
@@ -586,7 +584,7 @@ Code-only — `git revert` sufficient.
 - [ ] **Full Local Gate Suite:** `pnpm bkit:gate:static-unit-integration` and `pnpm bkit check` pass cleanly.
 - [ ] **Unit — Clamp Log & Steps (`.bkit/core/engine/ledgers/clamp-log.test.ts`, `.bkit/core/engine/commands/workflow/steps.test.ts`):** `pnpm bkit:test:file .bkit/core/engine/ledgers/clamp-log.test.ts .bkit/core/engine/commands/workflow/steps.test.ts` passes with compound `{debugAttempt}-{normalAttempt}` validation and `--clamp-log` reading.
 - [ ] **Unit — Context Verbs & Selected CI Reuse (`.bkit/core/engine/commands/workflow/context.test.ts`, `.bkit/core/engine/commands/workflow/context-fetch.test.ts`):** `pnpm bkit:test:file .bkit/core/engine/commands/workflow/context.test.ts .bkit/core/engine/commands/workflow/context-fetch.test.ts` passes with `--round`, `--file` active-round derivation, and same-`ciGeneration` reuse vs re-fetch.
-- [ ] **Unit — Workflow & Prompt Audit (`.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts`, `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`, `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts`, `.bkit/core/engine/tools/cli-doc.test.ts`, `.bkit/core/engine/tools/instructions.test.ts`, `.bkit/core/engine/tools/instructions-coverage.test.ts`, `.bkit/core/engine/tools/instructions-sources.test.ts`, `.bkit/core/engine/audits/templates/context-fetch-contexts.test.ts`, `.bkit/core/engine/commands/workflow/summary.test.ts`, `.bkit/core/engine/audits/templates/templates-content.test.ts`):** all workflow prose, Step 3 `tests run` shape, word-ceiling, CLI doc sync, shared-instruction, standing-line coverage, `.agents/context.md` vocabulary and compound-filename checks pass, and `pnpm bkit:text:ceiling check` exits `0`.
+- [ ] **Unit — Workflow & Prompt Audit (`.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts`, `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`, `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts`, `.bkit/core/engine/tools/cli-doc.test.ts`, `.bkit/core/engine/tools/instructions.test.ts`, `.bkit/core/engine/tools/instructions-coverage.test.ts`, `.bkit/core/engine/tools/instructions-sources.test.ts`, `.bkit/core/engine/audits/templates/context-fetch-contexts.test.ts`, `.bkit/core/engine/audits/templates/templates-content.test.ts`):** all workflow prose, Step 3 `tests run` shape, word-ceiling, CLI doc sync, shared-instruction, standing-line coverage, `.agents/context.md` vocabulary and compound-filename checks pass, and `pnpm bkit:text:ceiling check` exits `0`.
 - [ ] **Integration — Multi-Round Debug CI Evidence (`.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts`):** `pnpm bkit:test:file .bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` passes against compiled `dist/cli.js` across round `1-1 -> 1-2`, run `2-1`, and `ciGeneration` `1 -> 2` (`1-3`).
 - [ ] **Build Configuration:** `tsconfig.test.json` continues to type-check `*.test.ts` and `*.integration.test.ts` without emitting test files into `dist/` (`pnpm bkit:check:dist`).
 

@@ -40,6 +40,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+const RULES_HOST = "codex";
+
 // {{BKIT_PART session-rules-advisory.js}}
 
 // bkit:end
@@ -56,11 +58,11 @@ try {
     if (eventName === "SessionStart") {
       const advisory =
         payload?.source === "compact"
-          ? rulesCompactAdvice(payload?.session_id)
-          : rulesReadAdviceOnce(payload?.session_id);
+          ? rulesCompactAdvice(payload?.session_id, "codex")
+          : rulesReadAdviceOnce(payload?.session_id, "codex");
       if (advisory) emit({ hookEventName: "SessionStart", additionalContext: advisory });
     } else {
-      const advisory = rulesReadAdviceOnce(payload?.session_id);
+      const advisory = rulesReadAdviceOnce(payload?.session_id, "codex");
       if (advisory) emit({ hookEventName: "PreToolUse", additionalContext: advisory });
     }
   }

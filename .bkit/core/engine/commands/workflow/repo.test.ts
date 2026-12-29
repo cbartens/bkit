@@ -358,8 +358,8 @@ describe("bkit repo info — where the wired tracker's issues live", () => {
     expect(json.buildPublishLocal).toBe(true);
   });
 
-  it("prints the plan caps from bkit.workflows.tasks, defaults for a key left unset", async () => {
-    pkg({ workflows: { tasks: { maxPerGroup: 4, maxTestsPerTask: 0 } } });
+  it("prints the plan caps from bkit.workflows.plan.tasks, defaults for a key left unset", async () => {
+    pkg({ workflows: { plan: { tasks: { maxPerGroup: 4, maxTestsPerTask: 0 } } } });
     expect((await run([])).json.tasks).toEqual({
       maxPerGroup: 4,
       maxTestsPerGroup: 25,

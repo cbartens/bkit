@@ -18,7 +18,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Stores change their rules on their own schedule. A new target API, a higher upload SDK, a privacy manifest or in-app account deletion arrives with a deadline. A missed deadline blocks the next release when it is needed, or hides the listing from new users. Nothing else watches the store side of the app. Native builds on a hosted builder, where one is used, can fail without raising an error-tracker issue. Review notices, policy notices and certificate expiry notices go by email to the account holder. The failure this audit targets is a release blocked, or a listing hidden, by a deadline, declaration or credential that nobody tracked.
 

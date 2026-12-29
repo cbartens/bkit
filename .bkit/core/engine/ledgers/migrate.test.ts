@@ -4,7 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { isSchemaLedger, migrateLedgerText, migrateLedgers, SCHEMA_LEDGERS } from "./migrate.js";
+import {
+  isSchemaLedger,
+  migrateLedgerText,
+  migrateLedgers,
+  migrateStatusAnswerText,
+  migrateStatusLogs,
+  SCHEMA_LEDGERS,
+} from "./migrate.js";
 import { ledgerOperationsFile } from "./status.js";
 import { normalize } from "./telemetry.js";
 
@@ -152,5 +159,88 @@ describe("isSchemaLedger", () => {
     for (const f of SCHEMA_LEDGERS) expect(isSchemaLedger(f)).toBe(true);
     expect(isSchemaLedger("docs/roadmap.md")).toBe(false);
     expect(isSchemaLedger(".bkit/status.jsonl")).toBe(false);
+  });
+});
+
+describe("migrateStatusAnswerText", () => {
+  const base = {
+    workflow: "build",
+    at: "2026-12-01T13:42:29Z",
+    file: "docs/plans/202611/logs/1019-x/build-decision-1-2.md",
+    type: "decision-answer",
+    q: 1,
+  };
+  const headless = {
+    ...base,
+    answer: "Try again",
+    by: "headless",
+    assumed: false,
+    runtime: "LOCAL",
+  };
+  const rerun = { ...base, answer: "Try again — the owner resumed the run", by: "rerun" };
+  const parse = (text: string): Array<Record<string, unknown>> =>
+    text
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+  it("migrateStatusAnswerText rewrites old decision-answer by values to worker and owner with why rerun", () => {
+    const result = migrateStatusAnswerText(`${line(headless)}\n${line(rerun)}\n`);
+    expect(result.rewritten).toBe(2);
+    const rows = parse(result.text);
+    expect(rows[0]).toMatchObject({ type: "decision-answer", by: "worker", answer: "Try again" });
+    expect(rows[1]).toMatchObject({ type: "decision-answer", by: "owner", why: "rerun" });
+    expect(rows.map((r) => r["by"])).toEqual(["worker", "owner"]);
+  });
+
+  it("migrateStatusAnswerText leaves other rows, by ship and rewritten rows unchanged and drops an old copy of a rewritten row", () => {
+    const other = `${line({ workflow: "build", type: "owner-answer", by: "headless" })}`;
+    const ship = `${line({ ...base, by: "ship" })}`;
+    const worker = `${line({ ...headless, by: "worker" })}`;
+    const unchanged = `{not json\n${other}\n${ship}\n${worker}\n`;
+    expect(migrateStatusAnswerText(unchanged).text).toBe(unchanged);
+    expect(migrateStatusAnswerText(unchanged).rewritten).toBe(0);
+    const withOld = migrateStatusAnswerText(`${worker}\n${line(headless)}\n`);
+    expect(withOld.text).toBe(`${worker}\n`);
+    expect(withOld.dropped).toBe(1);
+  });
+});
+
+describe("migrateStatusLogs", () => {
+  let root: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-migrate-logs-"));
+    spawnSync("git", ["init", "-q"], { cwd: root });
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it("migrateStatusLogs leaves the target of a symbolic link at its temporary path unchanged", () => {
+    const logs = path.join(root, "docs/plans/202612/logs/7-x");
+    fs.mkdirSync(logs, { recursive: true });
+    const status = path.join(logs, "status.jsonl");
+    const old = `${line({
+      workflow: "build",
+      at: "2026-12-01T13:42:29Z",
+      file: "docs/plans/202612/logs/7-x/build-decision-1-1.md",
+      type: "decision-answer",
+      q: 1,
+      answer: "Try again",
+      by: "headless",
+    })}\n`;
+    fs.writeFileSync(status, old);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-migrate-outside-"));
+    try {
+      const target = path.join(outside, "victim.txt");
+      fs.writeFileSync(target, "OUTSIDE\n");
+      const tmp = `${status}.bkit-migrate.tmp`;
+      fs.symlinkSync(target, tmp);
+      expect(() => migrateStatusLogs(root, false)).toThrow(/bkit-migrate\.tmp/);
+      expect(fs.readFileSync(target, "utf-8")).toBe("OUTSIDE\n");
+      expect(fs.lstatSync(tmp).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(tmp)).toBe(target);
+      expect(fs.readFileSync(status, "utf-8")).toBe(old);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

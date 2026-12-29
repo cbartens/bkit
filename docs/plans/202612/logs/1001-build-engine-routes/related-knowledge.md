@@ -1873,7 +1873,7 @@ rows:
       - .opencode/agents/utility-new-release.md step 10
     summary: A release squash merge whose message lists the dev commits carries their [skip ci] markers, so neither main CI nor the Release workflow on the tag starts
     rootCause: GitHub skips push-triggered workflows when the pushed commit message contains [skip ci] (or [ci skip], [no ci], [skip actions], [actions skip]) anywhere, body included. The repo squash default COMMIT_MESSAGES pasted every dev commit message into the release merge, 48 of them with [skip ci]. The push to main started no bkit-ci run, and the v5.5.0 tag on that commit started no Release run, so nothing published and no run failed to flag it.
-    remediation: Squash merges take the PR title and body (squash_merge_commit_title=PR_TITLE, squash_merge_commit_message=PR_BODY) on cbartens/bkit, gether-life/app-gether-life and fcte-com-au/visitfrasercoast-com. utility-new-release step 10 stops before tagging when the main merge message carries a skip marker. A tag already on such a commit is fixed by re-cutting through a new release PR and moving the tag, never by re-pushing the tag on the same commit.
+    remediation: Squash merges take the PR title and body (squash_merge_commit_title=PR_TITLE, squash_merge_commit_message=PR_BODY) on cbartens/bkit and a consumer. utility-new-release step 10 stops before tagging when the main merge message carries a skip marker. A tag already on such a commit is fixed by re-cutting through a new release PR and moving the tag, never by re-pushing the tag on the same commit.
     status: ACTIVE
   -
     schema: 2
@@ -3565,12 +3565,58 @@ rows:
     rootCause: A planned test title containing an inequality such as 'NORMAL_ATTEMPT > 1' splits on ' > ' into leaf '1', which matches any standalone '1' in the target file and classifies a brand-new test as an existing test to edit in place.
     remediation: Avoid literal ' > ' in TEST FIRST test titles (write 'after round 1' or 'greater than 1' instead) unless intentionally naming a JUnit suite hierarchy, and inspect the 'existing' array of 'bkit tests plan-check --json'.
     status: ACTIVE
+  -
+    schema: 3
+    ts: 1796207152747
+    firstTs: 1796207152747
+    updates: 1
+    kind: knowledge
+    key: changed-generated-shell-permission-rows-linger-as-consumer-rows
+    repo: cbartens/bkit
+    bkit:
+      version: 6.2.0
+    by:
+      workflow: build
+      step: build-plan-tasks
+      subagent: bkit-build-plan-tasks
+      model: gemini-4-carbon
+    references:
+      - .bkit/core/engine/install/write.ts
+      - .bkit/core/engine/install/modules/opencode.ts
+      - .bkit/core/engine/install/shell-permissions.ts
+    summary: Changing a hook rule table leaves the old generated Bash(...) and permission.bash rows in an existing .claude/settings.json and .opencode/opencode.json
+    description: After SHELL_DENY_TABLE rootGlobs moved from `~*` / `$HOME*` / `${HOME}*` back to delimited globs, `bkit upgrade` added the new rows but kept the six un-delimited rows in bkit's own .claude/settings.json and .opencode/opencode.json, so the over-deny the change fixed stayed in force.
+    rootCause: Install merges with the existing file as base: a row the rendered template no longer carries is indistinguishable from a consumer-added row, and only exact values registered in RETIRED_SETTINGS_ENTRIES / RETIRED_OPENCODE_BASH_ENTRIES are pruned.
+    remediation: When a released generator output changes, register each dropped row as retired (with a docs/migrations.md row). For rows only an unreleased branch generated, remove them from the dogfood mirrors in the same change and confirm with `bkit check` (0 writes).
+    status: ACTIVE
+  -
+    schema: 3
+    ts: 1796601328005
+    firstTs: 1796601328005
+    updates: 1
+    kind: knowledge
+    key: live-host-deny-checks-need-hook-free-config-and-stdin-prompt
+    repo: cbartens/bkit
+    bkit:
+      version: 6.2.0
+    by:
+      workflow: build
+      step: build-plan-gaps-remediate
+      subagent: bkit-build-plan-gaps-remediate
+      model: claude-opus-5-5
+    references:
+      - .bkit/core/.bkit/providers.md
+    summary: A live host-deny check proves nothing unless the scratch repo loads no hook, and `claude -p --allowedTools "Bash" "<prompt>"` swallows the prompt
+    description: Checking that Claude Code or OpenCode refuses a hard-deny command on its own needs a scratch repo outside the bkit checkout whose rendered config carries no hook. A copied `.claude/settings.json` still holds the `hooks` key and `.opencode/opencode.json` still holds the `plugin` list, and user-level Claude settings can add hooks. Separately, `--allowedTools` takes a variadic list, so a prompt passed after it is read as a tool name and the run exits with 'Input must be provided either through stdin or as a prompt argument'.
+    rootCause: Rendered host config bundles hooks or plugins with the deny rows, and the Claude CLI parses `--allowedTools <tools...>` greedily.
+    remediation: In the scratch copy run `jq 'del(.hooks)'` on .claude/settings.json and `jq 'del(.plugin)'` on .opencode/opencode.json, run Claude with `--setting-sources project`, and pipe the prompt on stdin (`echo "<prompt>" | claude -p ... --allowedTools "Bash" --output-format stream-json --verbose`). Create the bare origin with `git clone --bare` instead of a push, because the bkit guard refuses a push to a default branch even to a local folder.
+    status: ACTIVE
 nextCursor: null
-snapshot: 84ccdddca73e5ee5
-total: 149
+snapshot: 70929c657f9783f7
+total: 151
 diagnostics: []
 coverage:
   status: clean
   clean: true
   malformedLines: 0
-  lines: 196
+  lines: 198

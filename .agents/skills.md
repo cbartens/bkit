@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 # Skills
 
@@ -91,3 +91,8 @@ Permanent skills for every project, installed through § Install / Update and lo
 <!-- bkit:end -->
 
 ## Project Skills
+
+<!-- prettier-ignore -->
+| Package | Skills | Purpose |
+| --- | --- | --- |
+| None (hand-added file) | manage | Manager prompt for a managed run. Load it only when the owner asks for it. |

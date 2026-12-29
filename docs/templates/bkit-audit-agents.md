@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -19,7 +19,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Each agent host reads its own permissions, hooks, tool servers and model picks, and nobody reviews them as config. A broad allow rule lands in a one-line diff, a local override lives on one laptop, and a tool server holds a write token nobody scoped. The failure this audit targets is an agent doing something that one host's config would have blocked, because the host it ran in was configured differently. Examples: force-push is denied in one host and allowed in another; a tool server holds an admin token where read access would do; a hook is wired, but its script is not executable, so it never fires; or an issue body tells an agent with push rights to push, and nothing but prompt text stops it.
 

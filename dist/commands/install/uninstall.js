@@ -16,7 +16,8 @@
 // Flags:
 //   --dry-run       print decision table (FILE / DECISION / REASON) without writes
 //   --force         override the byte-equal-text hash guard (delete even if consumer modified)
-//   --nuke          confirm prompt then wipe ALL bkit-managed files regardless of format
+//   --nuke          confirm prompt then wipe ALL bkit-managed files regardless of format;
+//                   exit 1 when stdin ends without an answer
 //   --yes           skip interactive confirm for --nuke
 //
 // Observability: console.error("[bkit-uninstall] …") for all error paths.
@@ -35,11 +36,11 @@ import { getBkitDocsRoot, isBkitOwnRepo, findTemplateSource, TEMPLATE_COPIES_DIR
 import { PAYLOAD_LINKS } from "../../install/payload-links.js";
 import { CANONICAL_AREA_MAP_PATH, PROJECT_INDEX_PATH, isPristineAreaMap, removeAreaIndexRow, } from "../../install/project-docs.js";
 import { removeOpencodeProviderBlock, renderOpencodeAgentsCommands, renderOpencodeJson, } from "../../install/modules/opencode.js";
-import { applyModelOverrides, buildOpencodeModelLookup, parseEffortMap, } from "../../render/models.js";
+import { applyModelOverrides, buildOpencodeModelLookup, extendLookupsWithRaised, parseAgentEffortLookup, parseEffortMap, } from "../../render/models.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { SEEDED_BKIT_DEFAULTS } from "../../install/modules/core.js";
-import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, } from "../../install/cloud-env.js";
+import { ANTIGRAVITY_CLOUD_RELPATH, CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, } from "../../install/cloud-env.js";
 import { LOG_PREFIX, setLogPrefix } from "../../shared/log-prefix.js";
 import { isOpencodeSubstringFetchKey, redactUrlParts } from "../../checks/before/files.js";
 import { unusedTrackerMcpServers } from "../../checks/before/mcp.js";
@@ -465,12 +466,14 @@ export function formatDecisionTable(table) {
 // ---------------------------------------------------------------------------
 // Prompt helper (--nuke confirmation)
 // ---------------------------------------------------------------------------
+/** The answer to the --nuke question, or null when stdin ends without one. */
 async function confirmNuke() {
     return new Promise((resolve) => {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        rl.once("close", () => resolve(null));
         rl.question("[bkit-uninstall] --nuke will delete ALL bkit-managed files. Type 'yes' to confirm: ", (answer) => {
-            rl.close();
             resolve(answer.trim().toLowerCase() === "yes");
+            rl.close();
         });
     });
 }
@@ -498,6 +501,10 @@ export async function runUninstall(modules, ctx) {
     // Nuke confirmation
     if (ctx.nuke && !ctx.yes && !ctx.dryRun) {
         const confirmed = await confirmNuke();
+        if (confirmed === null) {
+            console.error(`\n${ctx.logPrefix} --nuke got no answer, so nothing was deleted. To delete without the question, run \`bkit uninstall --nuke --yes\`.`);
+            process.exit(1);
+        }
         if (!confirmed) {
             console.log(`${ctx.logPrefix} --nuke cancelled.`);
             return result;
@@ -795,7 +802,7 @@ export async function runUninstall(modules, ctx) {
             }
         }
     }
-    // Remove each uninstalled host's generated `<host>/bkit-cloud.md` (untracked,
+    // Remove each uninstalled host's generated `bkit-cloud.md` (untracked,
     // gitignored — holds resolved secrets). Not in the manifest, so the table-driven pass
     // never sees them; delete explicitly so a live-secrets file is never left behind.
     // Pushed to result.deleted so a dry-run reports them too.
@@ -803,6 +810,7 @@ export async function runUninstall(modules, ctx) {
         ["claude", CLAUDE_CLOUD_RELPATH],
         ["cursor", CURSOR_CLOUD_RELPATH],
         ["codex", CODEX_CLOUD_RELPATH],
+        ["antigravity", ANTIGRAVITY_CLOUD_RELPATH],
     ];
     for (const [host, relPath] of cloudDocs) {
         if (!moduleList.includes(host))
@@ -901,8 +909,12 @@ export async function runUninstall(modules, ctx) {
     }
     return result;
 }
-/** `package.json` `bkit.*` keys (dotted paths) each module records on install. */
+/** `package.json` `bkit.*` keys (dotted paths) that belong to each module. */
 const MODULE_BKIT_KEYS = {
+    // Each host's cloud environment ID, recorded by a person; the setup doc says how.
+    claude: ["cloud.environments.claude"],
+    cursor: ["cloud.environments.cursor"],
+    codex: ["cloud.environments.codex"],
     cloud: ["cloud.agent"],
     opencode: ["providers.opencode.default", "providers.opencode.installed"],
 };
@@ -926,7 +938,8 @@ function seededValue(key) {
 /**
  * Reset the `bkit.*` keys recorded by the modules in `moduleList` to the value install
  * seeds (`""` / `[]`, read as unset), keeping the package.json indent. Deleting them
- * would leave `bkit check` reporting the seeded key as missing. Lists each reset key in
+ * would leave `bkit check` reporting the seeded key as missing. A key install does not seed
+ * is deleted, with its parent once that is empty. Lists each reset key in
  * `result.stripped`; a dry run lists without writing.
  */
 function stripModuleBkitKeys(moduleList, ctx, result) {
@@ -954,7 +967,17 @@ function stripModuleBkitKeys(moduleList, ctx, result) {
         return;
     for (const k of reset) {
         const segs = k.split(".");
-        objectAt(bkit, segs.slice(0, -1))[segs[segs.length - 1]] = seededValue(k);
+        const parent = objectAt(bkit, segs.slice(0, -1));
+        const seeded = seededValue(k);
+        if (seeded === undefined) {
+            delete parent[segs.at(-1)];
+            if (Object.keys(parent).length === 0) {
+                delete objectAt(bkit, segs.slice(0, -2))[segs.at(-2)];
+            }
+        }
+        else {
+            parent[segs.at(-1)] = seeded;
+        }
         result.stripped.push(`package.json#bkit.${k}`);
     }
     console.log(`${ctx.logPrefix}${ctx.dryRun ? " [dry-run]" : ""} package.json: reset bkit.${reset.join(", bkit.")} to unset`);
@@ -1073,14 +1096,25 @@ export async function runSurgicalOpencodeUninstall(providerKey, dryRun, cwd) {
 function rerenderOpencodeMirrors(provider, logPrefix) {
     const cwd = process.cwd();
     const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
-    const opencodeModelLookup = buildOpencodeModelLookup(promptsMd, provider);
-    applyModelOverrides(opencodeModelLookup, provider, path.join(cwd, ".bkit", "prompts.md"));
+    const consumerPromptsMd = path.join(cwd, ".bkit", "prompts.md");
+    const baseOpencodeLookup = buildOpencodeModelLookup(promptsMd, provider);
+    applyModelOverrides(baseOpencodeLookup, provider, consumerPromptsMd);
+    const opencodeRaised = extendLookupsWithRaised(promptsMd, {
+        program: "opencode",
+        provider,
+        modelLookup: baseOpencodeLookup,
+        effortLookup: parseAgentEffortLookup(promptsMd),
+        overridesPath: consumerPromptsMd,
+    });
     const written = renderOpencodeAgentsCommands({
         dryRun: false,
         tokens: { DEFAULT_BRANCH: "", PROJECT_NAME: "", REPO_SLUG: "" },
         modelLookup: new Map(),
-        opencodeModelLookup,
+        opencodeModelLookup: opencodeRaised.modelLookup,
         effortMap: parseEffortMap(promptsMd),
+        raisedSubagents: opencodeRaised.specs,
+        raisedEffortLookup: opencodeRaised.effortLookup,
+        raisedEffortByHost: { opencode: opencodeRaised.effortLookup },
         opencodeProvider: provider,
         advisories: [],
         ws: { writes: [] },

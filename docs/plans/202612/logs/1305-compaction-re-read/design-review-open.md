@@ -1,0 +1,42 @@
+# Open Review Findings (design-review, round 1)
+
+## Open Findings
+
+- **D1-1** [CRITICAL] `design § Decisions D12, D17; § Architecture, Host drivers row; § Risks & Open Questions, Sensitive-file changes` — Driver edits outside the managed blocks do not reach existing installs. D12 puts the OpenCode 2.x read-guard reset in `setup(ctx)` of `.bkit/core/.opencode/plugin/bkit-readguard.js:117-119`, which sits below `// bkit:end` (:71) in the consumer-owned driver.
+  - **Status:** open
+- **D1-2** [CRITICAL] `design § Decisions D10; § Architecture, Delivery per host, Cursor row; § Components / Flows, Flow 2 and Flow 6.1; § Risks & Open Questions, Sensitive-file changes (Cursor entry)` — The Cursor fallback delivers through an output field that Cursor's `preToolUse` hook does not have. D10, Flow 2 and the delivery table send `additional_context` on an allow from `preToolUse`.
+  - **Status:** open
+- **D1-3** [OPTIONAL] `design § Components / Flows, Flow 3; § Decisions D7` — Flow 3 should rewrite the record for the confirmed chat at every `steps finish` of the active run. Today it rewrites only when the record already names the run, and that leaves holes:
+  - **Status:** open
+- **D1-4** [OPTIONAL] `design § Architecture, Engine writer row; § Components / Flows, Flow 1` — `hostChat` cannot report whether its chat id is confirmed. It also returns an id from the nearest host process (`run-facts.ts:853-858`) or from a single set variable (`:859-863`), with no hook record behind it.
+  - **Status:** open
+- **D1-5** [OPTIONAL] `design § Architecture, Hook part `preflight-rules.sh` row` — The shell reader must be fail-open under `set -euo pipefail`. It also runs inside a Cursor hook registered `failClosed: true`, so one non-zero status refuses the whole Cursor session.
+  - **Status:** open
+- **D1-6** [OPTIONAL] `design § Decisions D11; § Components / Flows, Flow 6.2; § Reuse & Prior Art, Antigravity row` — Antigravity: recheck the host's `PreInvocation` event before moving the transcript parser. The hooks page documents `PreInvocation` ("Fires before the model is called"), with `initialNumSteps` as input and `injectSteps` as output.
+  - **Status:** open
+- **D1-7** [OPTIONAL] `design § Components / Flows, Flow 6.2; § Decisions D11` — The size-drop check needs a false-positive test. Flow 6.2 asks whether the size drops after `/compact`, but not whether it ever drops without one.
+  - **Status:** open
+- **D1-8** [OPTIONAL] `design § Decisions D12; § Components / Flows, Flow 2 (Antigravity)` — Say how the Antigravity stand-in reaches the read guard's log. The stand-in runs in `bkit-rules.cjs`, but `resetReadLog` (`readguard-engine.js:189`) is part of another hook process.
+  - **Status:** open
+- **D1-9** [OPTIONAL] `design § Reuse & Prior Art, Per-chat run record row` — Name `guardContext` in Reuse & Prior Art. `guardContext` (`guardrails-context.js:131`) already tells a `/bkit-*` workflow from a chat, reads the FID from the worktree path, and reads the workflow from the `.lock` line.
+  - **Status:** open
+- **D1-10** [OPTIONAL] `design § Components / Flows, Flow 6.1` — Add Cursor-with-Claude to Flow 6.1. `providers.md:589` says that in a repo that also installs Claude, Cursor shows the read-guard note from the `.claude/settings.json` hook.
+  - **Status:** open
+- **D1-11** [CRITICAL] `.bkit/core/.cursor/hooks/bkit-preflight.sh:24` — C1. The shell reader has no stated fail-open rule, and on Cursor a fault in it refuses the session. D2 puts the `compactAdvice` reader in `preflight-rules.sh`, which both the Claude and Cursor drivers splice in under `set -euo pipefail`.
+  - **Status:** open
+- **D1-12** [CRITICAL] ``design-v1-draft.md` Flow 2 (Antigravity bullet), D11, Open question 3; code `.bkit/core/hooks/antigravity-hook.js` (`adviseOnceDelivery`), `.bkit/core/.agents/plugins/bkit/hooks/bkit-rules.cjs`` — C2. The Antigravity stand-in can block tool calls, and the design fixes no acknowledge order, no fail-open rule, no debounce and no off switch. Flow 2 says deny once, reset the read guard, then clear `compactPending` and store `agSize`.
+  - **Status:** open
+- **D1-13** [CRITICAL] ``design-v1-draft.md` D8, Trade-offs "Whole-file re-read with line counts", Risks "Token cost per compaction (Q2)"` — C3. The whole-file re-read has no size shown, no bound and no signal, and it can exceed the window floor bkit allows. D8 and the Trade-offs name the cost as "about 32k tokens" for `bkit-build.md` plus an input file of unstated size, and defer counting to #1301 (open).
+  - **Status:** open
+- **D1-14** [OPTIONAL] ``design-v1-draft.md` D20, Flow 1 steps 3-4` — O1. `rereadRecord` is a lone stdout field: give it closed reason codes, a durable row and an `observability.md` entry. D20 emits `rereadRecord` from `workflows start` only.
+  - **Status:** open
+- **D1-15** [OPTIONAL] ``design-v1-draft.md` D7, Flow 3, Flow 1 step 1` — O2. The 24h clean-up can delete an active run's record, and Flow 3 cannot put it back. D7 says a run that waits on the owner for over 24h keeps its record once it moves again.
+  - **Status:** open
+- **D1-16** [OPTIONAL] ``design-v1-draft.md` Flow 4, D6, Data Model `run`` — O3. Bound a leftover record, and log a failed clear. (a) A run abandoned without `workflows close` or `fail` leaves a record that tells a later compaction in the same chat to "follow" the old workflow, for up to 24h after the last refresh (F7).
+  - **Status:** open
+- **D1-17** [OPTIONAL] ``design-v1-draft.md` Flow 6, D20, Trade-offs "Antigravity stand-in"` — O4. Add one run-time signal that a verified route still works, and cover the old-driver case. Flow 6 proves each route once, on a named version, and the design asks for an Antigravity recheck per release only.
+  - **Status:** open
+- **D1-18** [OPTIONAL] ``design-v1-draft.md` Delivery per host table, Open question 3 (B), Sensitive-file list (Cursor and Antigravity entries)` — O5. State the failure policy and per-call cost of the new registrations. (a) Antigravity: "stat-gated" does not help, because the transcript grows on every step, so each matched `PreToolUse` call starts a `node` process and reads a 256 KiB tail (`TAIL_READ_BUDGET`).
+  - **Status:** open
+- **D1-19** [OPTIONAL] ``design-v1-draft.md` Flow 1 step 3, Data Model` — O6. Cap the stored message's byte length. The reader returns at most 4096 bytes and the merge path `JSON.parse`s that text (`session-rules-advisory.js:204-207`), so a file that grows past the cap reads as damaged and is also unparseable for every later hook merge.
+  - **Status:** open

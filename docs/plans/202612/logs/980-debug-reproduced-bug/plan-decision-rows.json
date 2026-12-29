@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "decision",
+    "key": "980-ordinary-reproduction-engine-proof",
+    "references": ["980", "docs/plans/202612/logs/980-debug-reproduced-bug/plan-v1-draft.md", "docs/plans/202612/927-build-debug-prove-plan.md"],
+    "summary": "Verify ordinary debug reproduction in the engine before accepting YES, reusing the shared proof runner.",
+    "description": "Extend tests prove to execute the named candidate test against the engine-captured pre-fix revision with the test present. Require the named assertion's expected signal. Keep ordinary reproduction-check evidence distinct from older-commit-check already-fixed evidence, bound to run, attempt, revision and artifact/test contents. Unavailable, passing, missing, load-only and unrelated failures remain unproven and follow NO routing.",
+    "rationale": "The 9 December issue scope approves ordinary reproduction proof alongside the no-fix verdict corrections. Shared execution avoids a parallel runner while separate evidence prevents an ordinary red result from claiming an already-fixed success.",
+    "alternatives": ["Trust the worker's YES or a suite-wide exit code", "Create a separate ordinary reproduction runner"],
+    "status": "ACTIVE"
+  }
+]

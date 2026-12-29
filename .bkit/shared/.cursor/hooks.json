@@ -4,7 +4,7 @@
     "sessionStart": [
       { "command": ".cursor/hooks/bkit-preflight.sh", "failClosed": true }
     ],
-    "sessionStop": [{ "command": "echo '[bkit] session stopped'" }],
+    "sessionEnd": [{ "command": "echo '[bkit] session stopped'" }],
     "beforeShellExecution": [
       {
         "command": "node .cursor/hooks/bkit-guardrails.cjs",

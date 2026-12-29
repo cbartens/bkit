@@ -421,6 +421,39 @@ describe("none render baselines", () => {
       await expect(out).toMatchFileSnapshot(path.join(BASELINES, `${wf}.none.txt`));
     });
   }
+
+  const sectionOf = (text: string, heading: RegExp) => {
+    const start = text.search(heading);
+    const rest = text.slice(start + 1);
+    const next = rest.search(/^## /m);
+    return start < 0 ? "" : text.slice(start, next < 0 ? undefined : start + 1 + next);
+  };
+
+  it("rendered debug, build, and ship snapshots reflect owner Stop abort-handover and split ship lock release", () => {
+    const snap = (wf: string) => fs.readFileSync(path.join(BASELINES, `${wf}.none.txt`), "utf-8");
+
+    const debugLoop = sectionOf(snap("bkit-debug"), /^## .*Loop Question$/m);
+    expect(debugLoop).toContain("Invoke `@bkit-debug-abort-handover`");
+    expect(debugLoop.indexOf("Invoke `@bkit-debug-abort-handover`")).toBeLessThan(
+      debugLoop.indexOf("workflows handover --post"),
+    );
+
+    const buildPause = sectionOf(snap("bkit-build"), /^## .*Decision Pause$/m);
+    expect(buildPause).toContain("Invoke `@bkit-debug-abort-handover`");
+    expect(buildPause.indexOf("Invoke `@bkit-debug-abort-handover`")).toBeLessThan(
+      buildPause.indexOf("workflows handover --post"),
+    );
+
+    const shipMerge = sectionOf(snap("bkit-ship"), /^## .*Merge Question$/m);
+    expect(shipMerge).toContain("Invoke `@bkit-debug-abort-handover`");
+    const blocks = [...shipMerge.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]!);
+    const handoverBlock = blocks.find((b) => b.includes("workflows handover --post"));
+    const lockBlock = blocks.find((b) => b.includes("locks release"));
+    expect(handoverBlock).toBeDefined();
+    expect(lockBlock).toBeDefined();
+    expect(handoverBlock).not.toContain("locks release");
+    expect(shipMerge).not.toContain("**Failure Path**");
+  });
 });
 
 // ---------------------------------------------------------------------------

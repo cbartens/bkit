@@ -8,7 +8,7 @@ import { readPackageJson } from "../../shared/package-json.js";
 import { scriptCommand } from "../../shared/package-manager.js";
 import { EXIT, git, LOCK_STATUS_FILE_ENV, outboxRoot, runGit } from "../lib.js";
 import { pidAlive } from "../workflow/disk.js";
-import { type LockedRun, runGateUnderLock } from "../workflow/junit.js";
+import { BKIT_LOAD_CHECKED, type LockedRun, runGateUnderLock } from "../workflow/junit.js";
 
 const UNIT = "bkit:gate:static-unit";
 const INTEGRATION = "bkit:gate:static-unit-integration";
@@ -30,6 +30,28 @@ function gateDefinition(pkg: unknown): { gate: string; fingerprint: string } | n
     .update(JSON.stringify(Object.entries(values).sort(([a], [b]) => a.localeCompare(b))))
     .digest("hex");
   return { gate, fingerprint };
+}
+
+/** The human's switch for one push: `BKIT_PUSH_FAST=1 git push`. */
+const PUSH_FAST_ENV = "BKIT_PUSH_FAST";
+/** The lock script's variable for taking the `tests` lock whole. */
+const LOCK_WHOLE_ENV = "LOCAL_STACK_LOCK_WHOLE";
+const LOCK_SCRIPT = "scripts/ci/bkit-machine-lock.sh";
+
+/** Whether a push with `BKIT_PUSH_FAST=1` takes the machine whole; says which through `log`. */
+function takesWholeMachine(cwd: string, env: NodeJS.ProcessEnv, log: (line: string) => void) {
+  if (env[PUSH_FAST_ENV] !== "1") return false;
+  const file = path.join(cwd, LOCK_SCRIPT);
+  if (fs.existsSync(file) && fs.readFileSync(file, "utf8").includes(LOCK_WHOLE_ENV)) {
+    log(
+      `${PUSH_FAST_ENV}=1: taking the whole machine — running tests finish first, later runs wait for this push`,
+    );
+    return true;
+  }
+  log(
+    `${PUSH_FAST_ENV}=1 has no effect: ${LOCK_SCRIPT} is missing or too old to support it — run bkit upgrade, or merge the current template by hand if it leaves an edited copy alone`,
+  );
+  return false;
 }
 
 /** The deepest full push gate declared by this checkout. */
@@ -157,15 +179,29 @@ export function runWithReceipt(
  * Execute a consumer gate; only a successful deepest full gate on an unchanged clean tree earns
  * proof. A tests-lock wait (the lock wrapper gave up, exit 75) leaves the receipt and its
  * markers as they were, and its status file is handed on to a caller that asked for one.
+ * `BKIT_PUSH_FAST=1` skips the load wait and has the lock wrapper take the `tests` lock whole;
+ * the gate's own commands never see that variable.
  */
-export function runPushGate(cwd: string, gate: string, log: (message: string) => void): number {
+export function runPushGate(
+  cwd: string,
+  gate: string,
+  log: (message: string) => void,
+  opts: { skipLoadCheck?: boolean; env?: Record<string, string> } = {},
+): number {
   const pkg = readPackageJson(cwd);
   const script = pkg.ok ? scriptsOf(pkg.pkg)?.[gate] : null;
   if (typeof script !== "string" || script.trim() === "") {
     log(`package.json must declare a non-empty ${gate} script`);
     return EXIT.USAGE;
   }
-  const env = gitEnv();
+  const env: NodeJS.ProcessEnv = {
+    ...gitEnv(),
+    ...opts.env,
+  };
+  const whole = takesWholeMachine(cwd, env, log);
+  delete env[PUSH_FAST_ENV];
+  if (whole) env[LOCK_WHOLE_ENV] = "1";
+  if (whole || opts.skipLoadCheck) env[BKIT_LOAD_CHECKED] = "1";
   const lock: { run?: LockedRun } = {};
   return runWithReceipt(
     cwd,
@@ -178,7 +214,7 @@ export function runPushGate(cwd: string, gate: string, log: (message: string) =>
         cwd,
         2,
         { LOCAL_STACK_LOCK_WHO: env.LOCAL_STACK_LOCK_WHO || `bkit ci push-gate ${gate}` },
-        { base: env, forwardStatusTo: env[LOCK_STATUS_FILE_ENV] },
+        { base: env, forwardStatusTo: env[LOCK_STATUS_FILE_ENV], note: log },
       );
       return lock.run.exitCode;
     },

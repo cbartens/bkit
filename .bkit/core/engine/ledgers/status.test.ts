@@ -6,20 +6,27 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  type Step,
   type StatusEvent,
+  type StatusRow,
   actionHash,
   actionHistory,
   actionKey,
   activeDoneSteps,
+  activeRunStatusRows,
   alreadyDone,
   appendLine,
+  DIRECTED_ROW_TYPES,
+  directedRowProblems,
   fold,
   ledgerEffect,
   ledgerOperation,
   ledgerOperationsFile,
+  managerUnstickEpisodes,
   recordLedgerIntent,
   recordAction,
   recordLedgerOperation,
+  repeatTests,
   testRunProblem,
   validateCiSelection,
   ciSelectionIdentity,
@@ -29,6 +36,74 @@ import {
 } from "./status";
 import { appendLedgerRows } from "../commands/workflow/ledgers";
 import { readStatusEvents, readStatusRows } from "../commands/workflow/status";
+
+it("fold handles mixed historical and new step-done rows with trend, tier, model, and effort", () => {
+  const legacy: Step = {
+    step: "build-plan-gaps-remediate",
+    status: "DONE",
+    at: "2026-12-01T00:01:00Z",
+    parentSha: "first",
+    artifacts: ["fix-1.md"],
+    attempt: 1,
+    group: 1,
+  };
+  const raised: Step = {
+    ...legacy,
+    at: "2026-12-01T00:02:00Z",
+    parentSha: "second",
+    artifacts: ["fix-2.md"],
+    attempt: 2,
+    trend: "stuck",
+    tier: "raised",
+    model: "claude-opus-5-5",
+    effort: "medium",
+  };
+  const normal: Step = {
+    ...legacy,
+    at: "2026-12-01T00:03:00Z",
+    parentSha: "third",
+    artifacts: ["fix-3.md"],
+    attempt: 3,
+    trend: "closing",
+    tier: "normal",
+    model: null,
+    effort: null,
+  };
+  const raisedEvent: StatusEvent = { type: "step-done", workflow: "build", ...raised };
+  const rows: StatusEvent[] = [
+    { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" },
+    { type: "step-done", workflow: "build", ...legacy },
+    raisedEvent,
+    { type: "step-done", workflow: "build", ...normal },
+    raisedEvent,
+    { type: "workflow-done", workflow: "build", at: "2026-12-01T00:04:00Z" },
+  ];
+  const runs = fold(rows);
+  expect(runs).toEqual([
+    {
+      workflow: "build",
+      startedAt: "2026-12-01T00:00:00Z",
+      status: "DONE",
+      steps: [legacy, raised, normal],
+    },
+  ]);
+  expect(runs[0]!.steps[0]).not.toHaveProperty("trend");
+  expect(runs[0]!.steps[0]).not.toHaveProperty("tier");
+  expect(runs[0]!.steps[0]).not.toHaveProperty("model");
+  expect(runs[0]!.steps[0]).not.toHaveProperty("effort");
+  expect(runs[0]!.steps[1]).toMatchObject({
+    trend: "stuck",
+    tier: "raised",
+    model: "claude-opus-5-5",
+    effort: "medium",
+  });
+  expect(runs[0]!.steps[2]).toMatchObject({
+    trend: "closing",
+    tier: "normal",
+    model: null,
+    effort: null,
+  });
+});
 
 describe("CI evidence selection contract", () => {
   it("validates atomic CI and local selections with stable evidence identities", () => {
@@ -829,5 +904,531 @@ describe("CI handoff events", () => {
       ciSelectionIdentity(selection),
     );
     expect(ciHandoffIdentity(target)).not.toBe(ciSelectionIdentity(selection));
+  });
+});
+
+describe("directed status rows", () => {
+  const validOwnerFix = {
+    by: "owner",
+    via: "direct",
+    words: "fix the typo",
+    episode: "2026-12-08T10:00:00Z",
+    step: "build-plan-verify",
+    attempt: 1,
+    why: "typo broke test",
+    commit: "abc1234",
+    files: ["src/a.ts"],
+    fix: "fixed typo and reran unit test",
+    resume: "build-plan-verify attempt 2",
+  };
+
+  const validManagerFix = {
+    by: "manager",
+    words: "unstick repeated red verify",
+    episode: "2026-12-08T10:00:00Z",
+    step: "build-plan-verify",
+    attempt: 2,
+    why: "missing null check",
+    commit: "def5678",
+    files: ["src/b.ts"],
+    fix: "added null check",
+    resume: "build-plan-verify attempt 3",
+    effortBefore: "medium",
+    effortAfter: "high",
+    modelBefore: "claude-sonnet-5-5",
+    modelAfter: "claude-opus-5-5",
+    redTest: "src/b.test.ts",
+  };
+
+  it("DIRECTED_ROW_TYPES holds exactly directed-fix, directed-signoff and directed-change", () => {
+    expect(Object.keys(DIRECTED_ROW_TYPES.types)).toEqual([
+      "directed-fix",
+      "directed-signoff",
+      "directed-change",
+    ]);
+    expect(DIRECTED_ROW_TYPES.types["directed-fix"]).toEqual({
+      required: [
+        "by",
+        "words",
+        "episode",
+        "step",
+        "attempt",
+        "why",
+        "commit",
+        "files",
+        "fix",
+        "resume",
+      ],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: ["effortBefore", "effortAfter", "modelBefore", "modelAfter", "redTest"],
+      optional: ["group", "limit"],
+    });
+    expect(DIRECTED_ROW_TYPES.types["directed-signoff"]).toEqual({
+      required: ["by", "words", "episode", "boxes"],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: [],
+      optional: [],
+    });
+    expect(DIRECTED_ROW_TYPES.types["directed-change"]).toEqual({
+      required: ["by", "words", "episode", "supersedes", "why"],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: [],
+      optional: ["task"],
+    });
+    expect(DIRECTED_ROW_TYPES.by).toEqual(["owner", "manager"]);
+    expect(DIRECTED_ROW_TYPES.via).toEqual(["direct", "manager"]);
+    expect(DIRECTED_ROW_TYPES.reservedPrefixes).toEqual([
+      "directed-",
+      "owner-",
+      "manager-",
+      "manage-",
+    ]);
+    expect(DIRECTED_ROW_TYPES.allowedOwnerTypes).toEqual(["owner-pause", "owner-answer"]);
+  });
+
+  it("directedRowProblems refuses each old owner and manager row name", () => {
+    const oldNames = [
+      "owner-directed-fix",
+      "owner-directed-fix-detail",
+      "owner-authorized-continuation",
+      "owner-signoff-verbal",
+      "owner-direction-change",
+      "manager-directed-fix",
+    ];
+    for (const name of oldNames) {
+      const problems = directedRowProblems(name, {});
+      expect(problems.length, name).toBeGreaterThan(0);
+      expect(problems.join(" "), name).toContain("directed-fix");
+    }
+    expect(directedRowProblems("manager-directed-fix", {}).join(" ")).toContain("manager-");
+    expect(directedRowProblems("manager-directed-fix", {}).join(" ")).not.toContain("manage-");
+  });
+
+  it("directedRowProblems refuses an unlisted directed- name", () => {
+    const problems = directedRowProblems("directed-fixx", {});
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.join(" ")).toContain("directed-");
+  });
+
+  it("directedRowProblems refuses a manage- row", () => {
+    const problems = directedRowProblems("manage-run", {});
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.join(" ")).toContain("manage-");
+    expect(problems.join(" ")).not.toContain("manager-");
+  });
+
+  it("directedRowProblems passes owner-pause, owner-answer and free types", () => {
+    expect(directedRowProblems("owner-pause", { reason: "decision" })).toEqual([]);
+    expect(directedRowProblems("owner-answer", {})).toEqual([]);
+    expect(directedRowProblems("owner-answer", { by: "owner" })).toEqual([]);
+    expect(directedRowProblems("owner-answer", { by: "manager" })).toEqual([]);
+    expect(directedRowProblems("ship-merge-ci", { head: "abc123" })).toEqual([]);
+  });
+
+  it("directedRowProblems names every missing directed-fix field", () => {
+    const problems = directedRowProblems("directed-fix", {});
+    const joined = problems.join("\n");
+    for (const field of [
+      "by",
+      "words",
+      "episode",
+      "step",
+      "attempt",
+      "why",
+      "commit",
+      "files",
+      "fix",
+      "resume",
+    ]) {
+      expect(joined).toContain(field);
+    }
+    const emptyStr = directedRowProblems("directed-fix", { ...validOwnerFix, episode: "" });
+    expect(emptyStr.length).toBeGreaterThan(0);
+    expect(emptyStr.join("\n")).toContain("episode");
+  });
+
+  it("directedRowProblems requires via when by is owner", () => {
+    const { via: _v, ...noVia } = validOwnerFix;
+    expect(directedRowProblems("directed-fix", noVia).join("\n")).toContain("via");
+    expect(directedRowProblems("directed-fix", { ...validOwnerFix, via: "" }).join("\n")).toContain(
+      "via",
+    );
+    expect(directedRowProblems("directed-fix", validOwnerFix)).toEqual([]);
+    expect(directedRowProblems("directed-fix", { ...validOwnerFix, via: "manager" })).toEqual([]);
+
+    expect(
+      directedRowProblems("directed-signoff", {
+        by: "owner",
+        words: "looks good",
+        episode: "2026-12-08T10:00:00Z",
+        boxes: ["box-1"],
+      }).join("\n"),
+    ).toContain("via");
+    expect(
+      directedRowProblems("directed-change", {
+        by: "owner",
+        words: "drop task 3",
+        episode: "2026-12-08T10:00:00Z",
+        supersedes: "task 3",
+        why: "out of scope",
+      }).join("\n"),
+    ).toContain("via");
+  });
+
+  it("directedRowProblems requires the raise fields when by is manager", () => {
+    const {
+      effortBefore: _eb,
+      effortAfter: _ea,
+      modelBefore: _mb,
+      modelAfter: _ma,
+      redTest: _rt,
+      ...baseManagerFix
+    } = validManagerFix;
+    const problems = directedRowProblems("directed-fix", baseManagerFix);
+    const joined = problems.join("\n");
+    for (const field of ["effortBefore", "effortAfter", "modelBefore", "modelAfter", "redTest"]) {
+      expect(joined).toContain(field);
+    }
+    expect(directedRowProblems("directed-fix", validManagerFix)).toEqual([]);
+    expect(directedRowProblems("directed-fix", { ...validManagerFix, via: "manager" })).toEqual([]);
+  });
+
+  it("directedRowProblems refuses by and via values outside their sets", () => {
+    const badBy = directedRowProblems("directed-fix", { ...validOwnerFix, by: "worker" });
+    expect(badBy.length).toBeGreaterThan(0);
+    expect(badBy.join("\n")).toContain("by");
+
+    const badVia = directedRowProblems("directed-fix", { ...validOwnerFix, via: "session-123" });
+    expect(badVia.length).toBeGreaterThan(0);
+    expect(badVia.join("\n")).toContain("via");
+  });
+
+  it("directedRowProblems refuses an owner-answer by outside owner and manager", () => {
+    const problems = directedRowProblems("owner-answer", { by: "worker" });
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.join("\n")).toContain("by");
+  });
+
+  it("managerUnstickEpisodes groups multiple directed-fix commits by episode, ignores owner rows, and throws in strict mode on missing episode", () => {
+    const rows = [
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:00:00Z",
+        ...validOwnerFix,
+        episode: "owner-ep-1",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:01:00Z",
+        ...validManagerFix,
+        episode: "ep-1",
+        commit: "aaa1111",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        ...validManagerFix,
+        episode: "ep-1",
+        commit: "bbb2222",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        ...validManagerFix,
+        episode: "ep-2",
+        commit: "ccc3333",
+      },
+    ];
+    const episodes = managerUnstickEpisodes(rows);
+    expect(episodes).toHaveLength(2);
+    expect(episodes.map((e) => e.episode)).toEqual(["ep-1", "ep-2"]);
+    expect(episodes[0]!.commits).toEqual(["aaa1111", "bbb2222"]);
+    expect(episodes[1]!.commits).toEqual(["ccc3333"]);
+
+    const missingEpisodeRow = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2026-12-08T10:04:00Z",
+      ...validManagerFix,
+      episode: "",
+    };
+    expect(() => managerUnstickEpisodes([missingEpisodeRow], { strict: true })).toThrow(/episode/i);
+    const { episode: _e, ...noEpisode } = validManagerFix;
+    expect(() =>
+      managerUnstickEpisodes(
+        [{ type: "directed-fix", workflow: "build", at: "2026-12-08T10:05:00Z", ...noEpisode }],
+        { strict: true },
+      ),
+    ).toThrow(/episode/i);
+  });
+
+  it("managerUnstickEpisodes captures first effortBefore/modelBefore, last effortAfter/modelAfter, and string or array files across commits", () => {
+    const rows = [
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:01:00Z",
+        ...validManagerFix,
+        episode: "ep-multi",
+        commit: "aaa1111",
+        files: "src/a.ts",
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "claude-sonnet-5-5",
+        modelAfter: "claude-sonnet-5-5",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:05:00Z",
+        ...validManagerFix,
+        episode: "ep-multi",
+        commit: "bbb2222",
+        files: ["src/a.ts", "src/b.ts"],
+        effortBefore: "high",
+        effortAfter: "xhigh",
+        modelBefore: "claude-sonnet-5-5",
+        modelAfter: "claude-opus-5-5",
+      },
+    ];
+    const episodes = managerUnstickEpisodes(rows);
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      episode: "ep-multi",
+      commits: ["aaa1111", "bbb2222"],
+      files: ["src/a.ts", "src/b.ts"],
+      effortBefore: "medium",
+      effortAfter: "xhigh",
+      modelBefore: "claude-sonnet-5-5",
+      modelAfter: "claude-opus-5-5",
+    });
+  });
+
+  it("managerUnstickEpisodes preserves numeric episode and all-digit commit values written via status row and tracks row counts", () => {
+    const rows = [
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:01:00Z",
+        ...validManagerFix,
+        episode: 1,
+        commit: 1234567,
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        ...validManagerFix,
+        episode: 1,
+        commit: "",
+      },
+    ];
+    const episodes = managerUnstickEpisodes(rows, { strict: true });
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      episode: "1",
+      commits: ["1234567"],
+      rows: 2,
+    });
+
+    // Non-finite numeric episode values must still be rejected in strict mode.
+    expect(() =>
+      managerUnstickEpisodes(
+        [
+          {
+            type: "directed-fix",
+            workflow: "build",
+            at: "2026-12-08T10:03:00Z",
+            ...validManagerFix,
+            episode: Number.NaN,
+          },
+        ],
+        { strict: true },
+      ),
+    ).toThrow(/episode/i);
+  });
+
+  it("activeRunStatusRows and managerUnstickEpisodes keep chronological order across rows lacking or carrying unparseable timestamps", () => {
+    const laterFix = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2026-12-08T10:02:00Z",
+      ...validManagerFix,
+      episode: "ep-order",
+      commit: "bbb2222",
+      effortBefore: "high",
+      effortAfter: "xhigh",
+    };
+    const noAtRow = {
+      type: "note",
+      workflow: "build",
+    };
+    const earlierFix = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2026-12-08T10:01:00Z",
+      ...validManagerFix,
+      episode: "ep-order",
+      commit: "aaa1111",
+      effortBefore: "medium",
+      effortAfter: "high",
+    };
+
+    // managerUnstickEpisodes must sort timestamped rows chronologically even when a row without `at` sits between them.
+    const episodes = managerUnstickEpisodes([laterFix, noAtRow, earlierFix]);
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      episode: "ep-order",
+      commits: ["aaa1111", "bbb2222"],
+      effortBefore: "medium",
+      effortAfter: "xhigh",
+    });
+
+    // activeRunStatusRows must exclude a prior-run row carrying an unparseable `at` string
+    // and sort active timestamped rows chronologically across a row lacking `at`.
+    const priorUnparseable = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "not-a-timestamp",
+      ...validManagerFix,
+      episode: "ep-prior-bad-at",
+    };
+    const active = activeRunStatusRows(
+      [
+        priorUnparseable,
+        { type: "workflow-started", workflow: "build", at: "2026-12-08T10:00:00Z" },
+        laterFix,
+        noAtRow,
+        earlierFix,
+      ],
+      "build",
+    );
+    expect(active.some((r) => r.episode === "ep-prior-bad-at")).toBe(false);
+    const fixCommits = active.filter((r) => r.type === "directed-fix").map((r) => r.commit);
+    expect(fixCommits).toEqual(["aaa1111", "bbb2222"]);
+  });
+
+  it("activeRunStatusRows excludes prior-run rows that share the exact whole-second timestamp of a later workflow-started", () => {
+    const sameSecond = "2026-12-08T10:00:00Z";
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: sameSecond },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: sameSecond,
+        ...validManagerFix,
+        episode: "ep-run1",
+        commit: "aaa1111",
+      },
+      { type: "workflow-failed", workflow: "build", at: sameSecond },
+      { type: "workflow-started", workflow: "build", at: sameSecond },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: sameSecond,
+        ...validManagerFix,
+        episode: "ep-run2",
+        commit: "bbb2222",
+      },
+    ];
+
+    const active = activeRunStatusRows(rows, "build");
+    expect(active.some((r) => r.episode === "ep-run1")).toBe(false);
+    expect(active.some((r) => r.type === "workflow-failed")).toBe(false);
+    expect(active.filter((r) => r.type === "directed-fix").map((r) => r.episode)).toEqual([
+      "ep-run2",
+    ]);
+  });
+});
+
+describe("repeatTests run and attempt boundaries", () => {
+  it("repeatTests ignores null or empty attempt when current is 0 and returns empty when latest test-run belongs to an earlier run", () => {
+    const nullAttemptRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:02:00Z",
+        attempt: null,
+        failedTests: ["a"],
+      },
+    ];
+    expect(repeatTests(nullAttemptRows, "build", "build-group-gate-1", 0)).toEqual([]);
+
+    const emptyAttemptRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:02:00Z",
+        attempt: "",
+        failedTests: ["a"],
+      },
+    ];
+    expect(repeatTests(emptyAttemptRows, "build", "build-group-gate-1", 0)).toEqual([]);
+
+    const priorRunRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:02:00Z",
+        attempt: 2,
+        failedTests: ["a"],
+      },
+      { type: "workflow-started", workflow: "build", at: "2026-10-02T00:00:00Z" },
+    ];
+    expect(repeatTests(priorRunRows, "build", "build-run-tests")).toEqual([]);
+
+    const syntheticRows: StatusRow[] = [
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:02:00Z",
+        attempt: 2,
+        failedTests: ["a"],
+      },
+    ];
+    expect(repeatTests(syntheticRows, "build", "build-run-tests")).toEqual(["a"]);
   });
 });

@@ -360,7 +360,7 @@ const TIER_PARTS = [
   "guardrails-context.js",
 ];
 
-type Verdict = { tier?: string; table?: string; id?: string } | null;
+type Verdict = { tier?: string; table?: string; id?: string; fix?: string } | null;
 
 /** What a command that no tier touches reports: no verdict, or an `allow` row. */
 const RUNS: (string | undefined)[] = [undefined, "allow"];
@@ -573,13 +573,6 @@ it("main checkout › a branch switch, stash push and plain reset, restore and c
       tier: "refuse-once",
     });
   }
-});
-
-it("context › decisions apply --by=owner is a hard deny in a managed run only", () => {
-  const command = "bkit decisions apply --by=owner";
-  expect(verdictAt(worktree, command)?.tier).not.toBe("deny");
-  writeActiveMarker();
-  expect(verdictAt(worktree, command)).toMatchObject({ tier: "deny", table: "hard" });
 });
 
 /** A fixture probe with `{worktree}` and `{main}` replaced by the temp checkouts' paths. */
@@ -1112,30 +1105,6 @@ it("lost work › fixture rows for --theirs/--ours split on the unmerged state o
       verdict: { tier: "deny", table: "hard" },
     });
   }
-});
-
-it("context › decisions apply --by owner in the space form is a hard deny in a managed run", () => {
-  const commands = [
-    "bkit decisions apply --file=d.md --by owner --answer=Q1=A",
-    'bkit decisions apply --file=d.md --by "$WHO" --answer=Q1=A',
-  ];
-  for (const command of commands) {
-    expect({ command, tier: verdictAt(worktree, command)?.tier }).not.toEqual({
-      command,
-      tier: "deny",
-    });
-  }
-  writeActiveMarker();
-  for (const command of commands) {
-    expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
-      command,
-      verdict: { tier: "deny", table: "hard" },
-    });
-  }
-  // a worker value is not the owner
-  expect(
-    verdictAt(worktree, "bkit decisions apply --file=d.md --by worker --answer=Q1=A")?.tier,
-  ).not.toBe("deny");
 });
 
 it("context › a worktree named for a Linear, Jira or issue-less FID with a live lock is workflow context", () => {

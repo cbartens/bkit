@@ -12,17 +12,17 @@ Plan: `docs/plans/202612/logs/1001-build-engine-routes/plan-v1-draft.md`. Caps: 
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Route Decision Pause answers and Debug Loop Questions in the engine | 5 | 17 | 18.5 |
+| 1 | Route Decision Pause answers and Debug Loop Questions in the engine | 5 | 24 | 29.6 |
 
 ## Tasks
 
 <!-- prettier-ignore -->
 | Task | Group | Tests | Test files |
 | --- | --- | --- | --- |
-| 1 | 1 | 5 | 3 |
-| 2 | 1 | 7 | 3 |
-| 3 | 1 | 2 | 1 |
-| 4 | 1 | 3 | 1 |
+| 1 | 1 | 6 | 3 |
+| 2 | 1 | 10 | 3 |
+| 3 | 1 | 4 | 3 |
+| 4 | 1 | 4 | 1 |
 | 5 | 1 | 0 | 0 |
 
 ## Problems

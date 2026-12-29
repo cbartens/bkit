@@ -9,7 +9,13 @@ import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { runCommand } from "../lib";
 import type { JunitCase } from "./junit";
 import { testsCommand } from "./tests";
-import { baseVerdict, caseFile } from "./tests-base";
+import {
+  baseVerdict,
+  caseFile,
+  proveAtParent,
+  replayTempPrefix,
+  sweepStaleReplayWorktrees,
+} from "./tests-base";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -461,12 +467,22 @@ describe("bound capture manifest identity", () => {
     ]);
     expect(gate.code).toBe(1);
 
-    const statusLines = fs.readFileSync(status, "utf-8").trim().split("\n");
-    const testRunRow = JSON.parse(statusLines.at(-1)!) as {
-      localEvidence: { version: 1; id: string; manifest: string; sha256: string };
-    };
+    const statusRows = fs
+      .readFileSync(status, "utf-8")
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            type?: string;
+            localEvidence?: { version: 1; id: string; manifest: string; sha256: string };
+          },
+      );
+    const testRunRow = statusRows.filter((row) => row.type === "test-run").at(-1);
+    expect(testRunRow?.localEvidence).toBeDefined();
+    const localEvidence = testRunRow!.localEvidence!;
     const outbox = path.join(cwd, ".git", "bkit-outbox");
-    const manifestFile = path.join(outbox, ...testRunRow.localEvidence.manifest.split("/"));
+    const manifestFile = path.join(outbox, ...localEvidence.manifest.split("/"));
     const originalManifest = JSON.parse(fs.readFileSync(manifestFile, "utf-8")) as { id: string };
 
     const runWithTamperedId = async (tamperedId: string) => {
@@ -475,7 +491,7 @@ describe("bound capture manifest identity", () => {
       const sha256 = createHash("sha256").update(body).digest("hex");
       const tamperedRow = {
         ...testRunRow,
-        localEvidence: { ...testRunRow.localEvidence, sha256 },
+        localEvidence: { ...localEvidence, sha256 },
       };
       fs.writeFileSync(status, `${[...headerLines, JSON.stringify(tamperedRow)].join("\n")}\n`);
       const res = await invoke([
@@ -509,7 +525,7 @@ describe("bound capture manifest identity", () => {
     expect(fs.existsSync(path.join(outbox, "escaped-diag"))).toBe(false);
     expect(fs.existsSync(path.join(outbox, "gate-diagnostics", "mismatched-other-id"))).toBe(false);
 
-    const restored = await runWithTamperedId(testRunRow.localEvidence.id);
+    const restored = await runWithTamperedId(localEvidence.id);
     expect(restored).toMatchObject({
       verdict: "PASS",
       evidenceStatus: "complete",
@@ -760,5 +776,769 @@ describe("tests base — --out under a linked folder", () => {
     const atRoot = await invoke(baseArgs(cwd));
     expect(atRoot.code).not.toBe(0);
     expect(atRoot.err).toMatch(/refusing to/);
+  });
+});
+
+describe("tests base — load limit", () => {
+  async function loadLimitFixture() {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-base-load-")));
+    tempDirs.push(root);
+    const cwd = path.join(root, "repo");
+    const bin = path.join(root, "bin");
+    const markerFile = path.join(root, "test-file-ran");
+    fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(cwd, "tests", "a.test.ts"), "// test\n");
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    fs.writeFileSync(
+      path.join(bin, PACKAGE_RUNNER),
+      [
+        "#!/usr/bin/env node",
+        'const fs = require("node:fs"), path = require("node:path");',
+        'if (process.argv[2] === "install") process.exit(0);',
+        'if (process.argv[2] === "bkit:gate:static-unit") {',
+        '  fs.writeFileSync(path.join(process.env.BKIT_TEST_REPORT_DIR, "r.xml"), \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"><failure message="f"/></testcase></testsuite>\');',
+        "  process.exit(1);",
+        "}",
+        'if (process.argv[2] === "bkit:test:file") {',
+        '  fs.writeFileSync(process.env.UNIT_FILE_MARKER, "ran\\n");',
+        '  fs.writeFileSync(process.env.BKIT_TEST_REPORT, \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"/></testsuite>\');',
+        "  process.exit(0);",
+        "}",
+        "process.exit(1);",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const gitArgs = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+    expect(spawnSync("git", [...gitArgs, "init", "-q", "-b", "feat"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "add", "-A"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "commit", "-q", "-m", "base"], { cwd }).status).toBe(0);
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" }).stdout.trim();
+    expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", head], { cwd }).status).toBe(
+      0,
+    );
+
+    const status = path.join(root, "status.jsonl");
+    const log = path.join(root, "gate.log");
+    fs.writeFileSync(
+      status,
+      `${[
+        JSON.stringify({
+          type: "runtime-resolved",
+          workflow: "build",
+          at: "2026-11-09T00:00:00Z",
+          runtime: "LOCAL",
+          runtimeWorktrees: true,
+          baseSha: head,
+        }),
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-09T00:00:01Z" }),
+      ].join("\n")}\n`,
+    );
+
+    vi.stubEnv("PATH", [bin, process.env.PATH].filter(Boolean).join(path.delimiter));
+    vi.stubEnv("UNIT_FILE_MARKER", markerFile);
+    vi.stubEnv("BKIT_LOAD_CHECKED", "1");
+
+    const invoke = async (argv: string[]) => {
+      const stderr: string[] = [];
+      const stdout: string[] = [];
+      const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => stdout.push(t), stderr: (t) => stderr.push(t) },
+      });
+      return {
+        code,
+        json: stdout.length > 0 ? (JSON.parse(stdout.join("")) as Record<string, unknown>) : null,
+        err: stderr.join(""),
+      };
+    };
+
+    const gate = await invoke([
+      "run",
+      "--gate=bkit:gate:static-unit",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${log}`,
+    ]);
+    expect(gate.code).toBe(1);
+
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", "0");
+
+    return { invoke, status, log, markerFile };
+  }
+
+  it("tests base --diagnose gives a file whose load wait gave up a null verdict and still exits 0", async () => {
+    const { invoke, status, log, markerFile } = await loadLimitFixture();
+    const res = await invoke([
+      "base",
+      `--log=${log}`,
+      `--file=${status}`,
+      "--workflow=build",
+      "--diagnose",
+    ]);
+    expect(res.code).toBe(0);
+    expect(fs.existsSync(markerFile)).toBe(false);
+    expect(res.json).toMatchObject({
+      diagnostic: {
+        files: [
+          {
+            file: "tests/a.test.ts",
+            verdict: null,
+            exitCode: 75,
+            lockOutcome: "load-high",
+          },
+        ],
+      },
+    });
+  });
+
+  it("tests base gives a base-commit file whose load wait gave up verdict unknown with a not-run reason", async () => {
+    const { invoke, status, log, markerFile } = await loadLimitFixture();
+    const res = await invoke(["base", `--log=${log}`, `--file=${status}`, "--workflow=build"]);
+    expect(res.code).toBe(0);
+    expect(fs.existsSync(markerFile)).toBe(false);
+    expect(res.json).toMatchObject({
+      verdict: "unknown",
+      reason: expect.stringMatching(/^not run: .*1-minute load/),
+    });
+  });
+
+  async function customLoadFixture(opts: {
+    files: string[];
+    maxLoadPerCore: number;
+    waitS: string;
+    testFileScript?: string[];
+  }) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-base-load-")));
+    tempDirs.push(root);
+    const cwd = path.join(root, "repo");
+    const bin = path.join(root, "bin");
+    const markerFile = path.join(root, "test-file-ran");
+    fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    for (const file of opts.files) {
+      fs.writeFileSync(path.join(cwd, file), "// test\n");
+    }
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" },
+        bkit: { testing: { maxLoadPerCore: opts.maxLoadPerCore } },
+      }),
+    );
+    const failingXml = `<testsuite>${opts.files
+      .map(
+        (file, idx) =>
+          `<testcase file="${file}" classname="S${idx}" name="c${idx}"><failure message="f"/></testcase>`,
+      )
+      .join("")}</testsuite>`;
+    const testFileLines = opts.testFileScript ?? [
+      '  fs.writeFileSync(process.env.UNIT_FILE_MARKER, "ran\\n");',
+      '  fs.writeFileSync(process.env.BKIT_TEST_REPORT, \'<testsuite><testcase file="tests/a.test.ts" classname="S0" name="c0"/></testsuite>\');',
+      "  process.exit(0);",
+    ];
+    fs.writeFileSync(
+      path.join(bin, PACKAGE_RUNNER),
+      [
+        "#!/usr/bin/env node",
+        'const fs = require("node:fs"), path = require("node:path");',
+        'if (process.argv[2] === "install") process.exit(0);',
+        'if (process.argv[2] === "bkit:gate:static-unit") {',
+        `  fs.writeFileSync(path.join(process.env.BKIT_TEST_REPORT_DIR, "r.xml"), ${JSON.stringify(failingXml)});`,
+        "  process.exit(1);",
+        "}",
+        'if (process.argv[2] === "bkit:test:file") {',
+        ...testFileLines,
+        "}",
+        "process.exit(1);",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const gitArgs = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+    expect(spawnSync("git", [...gitArgs, "init", "-q", "-b", "feat"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "add", "-A"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "commit", "-q", "-m", "base"], { cwd }).status).toBe(0);
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" }).stdout.trim();
+    expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", head], { cwd }).status).toBe(
+      0,
+    );
+
+    const status = path.join(root, "status.jsonl");
+    const log = path.join(root, "gate.log");
+    fs.writeFileSync(
+      status,
+      `${[
+        JSON.stringify({
+          type: "runtime-resolved",
+          workflow: "build",
+          at: "2026-11-09T00:00:00Z",
+          runtime: "LOCAL",
+          runtimeWorktrees: true,
+          baseSha: head,
+        }),
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-09T00:00:01Z" }),
+      ].join("\n")}\n`,
+    );
+
+    vi.stubEnv("PATH", [bin, process.env.PATH].filter(Boolean).join(path.delimiter));
+    vi.stubEnv("UNIT_FILE_MARKER", markerFile);
+    vi.stubEnv("BKIT_LOAD_CHECKED", "1");
+
+    const invoke = async (argv: string[]) => {
+      const stderr: string[] = [];
+      const stdout: string[] = [];
+      const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => stdout.push(t), stderr: (t) => stderr.push(t) },
+      });
+      return {
+        code,
+        json: stdout.length > 0 ? (JSON.parse(stdout.join("")) as Record<string, unknown>) : null,
+        err: stderr.join(""),
+      };
+    };
+
+    const gate = await invoke([
+      "run",
+      "--gate=bkit:gate:static-unit",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${log}`,
+    ]);
+    expect(gate.code).toBe(1);
+
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("LOCAL_STACK_LOCK_WAIT_S", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", opts.waitS);
+
+    return { cwd, invoke, status, log, markerFile };
+  }
+
+  it("tests base --diagnose shares one wait budget across multiple failing test files", async () => {
+    const { invoke, status, log, markerFile } = await customLoadFixture({
+      files: ["tests/a.test.ts", "tests/b.test.ts"],
+      maxLoadPerCore: 0.000001,
+      waitS: "1",
+    });
+    const res = await invoke([
+      "base",
+      `--log=${log}`,
+      `--file=${status}`,
+      "--workflow=build",
+      "--diagnose",
+    ]);
+    expect(res.code).toBe(0);
+    expect(fs.existsSync(markerFile)).toBe(false);
+    const diagnostic = res.json?.diagnostic as {
+      files: Array<{
+        file: string;
+        verdict: string | null;
+        exitCode: number;
+        log: string;
+        lockOutcome?: string;
+      }>;
+    };
+    expect(diagnostic.files).toHaveLength(2);
+    expect(diagnostic.files[0]).toMatchObject({
+      file: "tests/a.test.ts",
+      verdict: null,
+      exitCode: 75,
+      lockOutcome: "load-high",
+    });
+    expect(diagnostic.files[1]).toMatchObject({
+      file: "tests/b.test.ts",
+      verdict: null,
+      exitCode: 75,
+      lockOutcome: "load-high",
+    });
+    expect(fs.readFileSync(diagnostic.files[0]!.log, "utf-8")).toContain("waited 1 s");
+    expect(fs.readFileSync(diagnostic.files[1]!.log, "utf-8")).toContain("waited 0 s");
+  });
+
+  it("tests base honours maxLoadPerCore 0 from the current checkout when the base commit enforces a low limit", async () => {
+    const { cwd, invoke, status, log, markerFile } = await customLoadFixture({
+      files: ["tests/a.test.ts"],
+      maxLoadPerCore: 0.000001,
+      waitS: "0",
+    });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      }),
+    );
+    const res = await invoke(["base", `--log=${log}`, `--file=${status}`, "--workflow=build"]);
+    expect(res.code).toBe(0);
+    expect(fs.existsSync(markerFile)).toBe(true);
+    expect(res.json).toMatchObject({
+      verdict: "none",
+      reason: null,
+    });
+  });
+
+  it("tests base redacts a tests-lock gave-up holder path from the base-commit reason", async () => {
+    const { invoke, status, log } = await customLoadFixture({
+      files: ["tests/a.test.ts"],
+      maxLoadPerCore: 0,
+      waitS: "0",
+      testFileScript: [
+        '  fs.writeFileSync(process.env.LOCAL_STACK_LOCK_STATUS_FILE, "lock=tests\\noutcome=gave-up\\nholder=alice — /Users/alice/work/other-repo (pid 4242, since 10:00:00)\\n");',
+        "  process.exit(75);",
+      ],
+    });
+    const res = await invoke(["base", `--log=${log}`, `--file=${status}`, "--workflow=build"]);
+    expect(res.code).toBe(0);
+    expect(res.json).toMatchObject({
+      verdict: "unknown",
+      reason: "not run: tests lock held",
+    });
+    expect(String(res.json?.reason)).not.toContain("/Users/");
+    expect(String(res.json?.reason)).not.toContain("other-repo");
+  });
+
+  it("tests base --diagnose shares one wait budget across the diagnostic pass and the base-commit run", async () => {
+    const { invoke, status, log, markerFile } = await customLoadFixture({
+      files: ["tests/a.test.ts"],
+      maxLoadPerCore: 0.000001,
+      waitS: "1",
+    });
+    const res = await invoke([
+      "base",
+      `--log=${log}`,
+      `--file=${status}`,
+      "--workflow=build",
+      "--diagnose",
+    ]);
+    expect(res.code).toBe(0);
+    expect(fs.existsSync(markerFile)).toBe(false);
+    const diagnostic = res.json?.diagnostic as {
+      files: Array<{
+        file: string;
+        verdict: string | null;
+        exitCode: number;
+        log: string;
+        lockOutcome?: string;
+      }>;
+    };
+    expect(diagnostic.files).toHaveLength(1);
+    expect(diagnostic.files[0]).toMatchObject({
+      file: "tests/a.test.ts",
+      verdict: null,
+      exitCode: 75,
+      lockOutcome: "load-high",
+    });
+    expect(fs.readFileSync(diagnostic.files[0]!.log, "utf-8")).toContain("waited 1 s");
+    expect(res.json).toMatchObject({
+      verdict: "unknown",
+      reason: expect.stringMatching(/^not run: 1-minute load .*, waited 0 s$/),
+    });
+  });
+});
+
+describe("proveAtParent shared detached-worktree runner", () => {
+  const mkRepo = (pkgObj: Record<string, unknown>, runnerScript: string) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-replay-runner-")));
+    tempDirs.push(root);
+    const bin = path.join(root, ".fake-bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, PACKAGE_RUNNER), runnerScript, { mode: 0o755 });
+    const git = (...args: string[]) =>
+      spawnSync("git", args, { cwd: root, encoding: "utf-8" }).stdout.trim();
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    git("config", "commit.gpgsign", "false");
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(pkgObj));
+    return { root, bin, git };
+  };
+
+  it("runs isolated pre-fix replay with safeRelative candidate overlay and dropLandTree cleanup", async () => {
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      "  val=$(cat src/val.txt)",
+      '  want=$(cat "$2")',
+      '  if [ "$val" = "$want" ]; then',
+      '    printf "<testsuite><testcase name=\\"checks value\\"/></testsuite>" > "$BKIT_TEST_REPORT"',
+      "    exit 0",
+      "  else",
+      '    printf "<testsuite><testcase name=\\"checks value\\"><failure message=\\"expected $want got $val\\">mismatch</failure></testcase></testsuite>" > "$BKIT_TEST_REPORT"',
+      "    exit 1",
+      "  fi",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/val.txt"), "old");
+    fs.writeFileSync(path.join(root, "tests/val.test.ts"), "old");
+    git("add", "package.json", "src/val.txt", "tests/val.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Candidate updates both implementation and test; test also has uncommitted local change.
+    fs.writeFileSync(path.join(root, "src/val.txt"), "new");
+    fs.writeFileSync(path.join(root, "tests/val.test.ts"), "new");
+    git("add", "src/val.txt", "tests/val.test.ts");
+    git("commit", "-qm", "post-fix");
+
+    const logDir = path.join(root, ".logs");
+    const baseEnv = { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` };
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/val.test.ts"],
+      overlayFrom: root,
+      logDir,
+      baseEnv,
+    });
+    expect(result.ok).toBe(true);
+    const fileRes = result.files.get("tests/val.test.ts");
+    expect(fileRes?.exitCode).toBe(1);
+    expect(fileRes?.cases?.[0]).toMatchObject({
+      name: "checks value",
+      state: "failure",
+      message: "expected new got old",
+    });
+
+    // Active checkout is untouched and detached worktree is cleaned up.
+    expect(fs.readFileSync(path.join(root, "src/val.txt"), "utf-8")).toBe("new");
+    expect(fs.readFileSync(path.join(root, "tests/val.test.ts"), "utf-8")).toBe("new");
+    const worktrees = git("worktree", "list", "--porcelain")
+      .split("\n")
+      .filter((l) => l.startsWith("worktree "));
+    expect(worktrees).toHaveLength(1);
+  });
+
+  it("filters build-output directories from worktreeCopy and logs replay copy filtered", async () => {
+    const markerFile = path.join(
+      fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-replay-copy-"))),
+      "seen.txt",
+    );
+    tempDirs.push(path.dirname(markerFile));
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      `  ls -a . > "${markerFile}"`,
+      '  printf "<testsuite><testcase name=\\"copy check\\"><failure message=\\"boom\\"/></testcase></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 1",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: {
+          testing: { maxLoadPerCore: 0 },
+          workflows: {
+            worktrees: { copy: [".env.local", "dist", "build", ".next", "out"] },
+          },
+        },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/a.test.ts"), "test");
+    git("add", "package.json", "tests/a.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Populate untracked env file and build-output directories in the main checkout.
+    fs.writeFileSync(path.join(root, ".env.local"), "PORT=3000\n");
+    for (const dir of ["dist", "build", ".next", "out"]) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, "bundle.js"), "compiled");
+    }
+
+    const notes: string[] = [];
+    const baseEnv = { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` };
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/a.test.ts"],
+      overlayFrom: root,
+      filterBuildOutputs: true,
+      logDir: path.join(root, ".logs"),
+      note: (line) => notes.push(line),
+      baseEnv,
+    });
+    expect(result.ok).toBe(true);
+    const seen = fs.readFileSync(markerFile, "utf-8").split("\n");
+    expect(seen).toContain(".env.local");
+    for (const dir of ["dist", "build", ".next", "out"]) {
+      expect(seen).not.toContain(dir);
+    }
+    expect(notes.some((n) => n.includes("[bkit-tests] replay copy filtered"))).toBe(true);
+  });
+
+  it("sweeps dead-PID bkit-replay temp directories scoped to this repo before checkout", () => {
+    const repoA = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-repo-a-")));
+    const repoB = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-repo-b-")));
+    const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-sweep-tmp-")));
+    tempDirs.push(repoA, repoB, tmpRoot);
+
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    const deadPid = exited.pid!;
+
+    const deadForA = path.join(tmpRoot, `${replayTempPrefix(repoA)}${deadPid}-stale`);
+    const liveForA = path.join(tmpRoot, `${replayTempPrefix(repoA)}${process.pid}-active`);
+    const deadForB = path.join(tmpRoot, `${replayTempPrefix(repoB)}${deadPid}-other`);
+    fs.mkdirSync(deadForA, { recursive: true });
+    fs.mkdirSync(liveForA, { recursive: true });
+    fs.mkdirSync(deadForB, { recursive: true });
+
+    sweepStaleReplayWorktrees(repoA, tmpRoot);
+
+    expect(fs.existsSync(deadForA)).toBe(false);
+    expect(fs.existsSync(liveForA)).toBe(true);
+    expect(fs.existsSync(deadForB)).toBe(true);
+  });
+
+  it("refuses pid <= 0 and symlink entries in sweepStaleReplayWorktrees", () => {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-repo-guard-")));
+    const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-sweep-guard-")));
+    const outsideTarget = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-target-")),
+    );
+    tempDirs.push(repo, tmpRoot, outsideTarget);
+
+    const exited = spawnSync(process.execPath, ["-e", ""]);
+    const deadPid = exited.pid!;
+
+    const zeroPidDir = path.join(tmpRoot, `${replayTempPrefix(repo)}0-zero`);
+    const symlinkEntry = path.join(tmpRoot, `${replayTempPrefix(repo)}${deadPid}-link`);
+    fs.mkdirSync(zeroPidDir, { recursive: true });
+    fs.symlinkSync(outsideTarget, symlinkEntry);
+
+    sweepStaleReplayWorktrees(repo, tmpRoot);
+
+    expect(fs.existsSync(zeroPidDir)).toBe(true);
+    expect(fs.lstatSync(symlinkEntry).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(outsideTarget)).toBe(true);
+  });
+
+  it("records tests-replay test-span including load-high contention waitMs", async () => {
+    const runner = "#!/bin/sh\nexit 0\n";
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/a.test.ts"), "test");
+    git("add", "package.json", "tests/a.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    const statusPath = path.join(root, "logs", "status.jsonl");
+    fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+    fs.writeFileSync(
+      statusPath,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 })}\n`,
+    );
+
+    const baseEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}:${String(process.env.PATH)}`,
+      BKIT_RUNTIME: "LOCAL",
+      BKIT_LOCK_WAIT_S: "1",
+    };
+    delete baseEnv.CI;
+    delete baseEnv.BKIT_LOAD_CHECKED;
+    delete baseEnv.LOCAL_STACK_LOCK_WAIT_S;
+
+    await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/a.test.ts"],
+      overlayFrom: root,
+      budgetS: 1,
+      statusPath,
+      workflow: "build",
+      spanStep: "tests-replay",
+      logDir: path.join(root, ".logs"),
+      baseEnv,
+    });
+
+    const rows = fs
+      .readFileSync(statusPath, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const span = rows.find((r) => r.type === "test-span");
+    expect(span).toMatchObject({
+      type: "test-span",
+      step: "tests-replay",
+      outcome: "load-high",
+    });
+    expect(Number(span?.lockWaitMs)).toBeGreaterThan(0);
+  });
+
+  it("refuses symlinked candidate overlay source escaping the checkout in proveAtParent", async () => {
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-")));
+    tempDirs.push(outsideDir);
+    const outsideFile = path.join(outsideDir, "secret-outside.txt");
+    fs.writeFileSync(outsideFile, "OUT_OF_REPO_OVERLAY_CANARY\n");
+
+    const runnerMarker = path.join(outsideDir, "runner-invoked.marker");
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      `  printf "ran" > "${runnerMarker}"`,
+      '  printf "<testsuite><testcase name=\\"escape\\"/></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 0",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/escape.test.ts"), 'it("escape", () => {});\n');
+    git("add", "package.json", "tests/escape.test.ts");
+    git("commit", "-qm", "pre-fix");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Replace candidate file with a symlink pointing outside the checkout.
+    fs.unlinkSync(path.join(root, "tests/escape.test.ts"));
+    fs.symlinkSync(outsideFile, path.join(root, "tests/escape.test.ts"));
+
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/escape.test.ts"],
+      overlayFrom: root,
+      logDir: path.join(root, ".logs"),
+      baseEnv: { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` },
+    });
+    expect(result.ok).toBe(false);
+    expect(fs.existsSync(runnerMarker)).toBe(false);
+  });
+
+  it("refuses dangling symlink overlay destination escaping the worktree in proveAtParent", async () => {
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-")));
+    tempDirs.push(outsideDir);
+    const outsideTarget = path.join(outsideDir, "dangling-write-target.test.ts");
+
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      '  printf "<testsuite><testcase name=\\"dangling\\"/></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 0",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    // Commit a dangling symlink at preFixSha pointing outside the checkout.
+    fs.symlinkSync(outsideTarget, path.join(root, "tests/dangling.test.ts"));
+    git("add", "package.json", "tests/dangling.test.ts");
+    git("commit", "-qm", "pre-fix-dangling");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    // Replace with a normal file in the candidate checkout.
+    fs.unlinkSync(path.join(root, "tests/dangling.test.ts"));
+    fs.writeFileSync(path.join(root, "tests/dangling.test.ts"), 'it("dangling", () => {});\n');
+
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/dangling.test.ts"],
+      overlayFrom: root,
+      logDir: path.join(root, ".logs"),
+      baseEnv: { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` },
+    });
+    expect(result.ok).toBe(false);
+    expect(fs.existsSync(outsideTarget)).toBe(false);
+  });
+
+  it("preserves sibling file replay results when another file in the same preFixSha batch times out", async () => {
+    const runner = [
+      "#!/bin/sh",
+      'if [ "$1" = "install" ]; then exit 0; fi',
+      'if [ "$1" = "bkit:test:file" ]; then',
+      '  if [ "$2" = "tests/slow.test.ts" ]; then',
+      "    sleep 5",
+      "    exit 0",
+      "  fi",
+      '  printf "<testsuite><testcase name=\\"fast case\\"><failure message=\\"pre-fix boom\\"/></testcase></testsuite>" > "$BKIT_TEST_REPORT"',
+      "  exit 1",
+      "fi",
+      "exit 0",
+    ].join("\n");
+    const { root, bin, git } = mkRepo(
+      {
+        scripts: { "bkit:test:file": "sh" },
+        bkit: { testing: { maxLoadPerCore: 0 } },
+      },
+      runner,
+    );
+    fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests/slow.test.ts"), 'it("slow case", () => {});\n');
+    fs.writeFileSync(path.join(root, "tests/fast.test.ts"), 'it("fast case", () => {});\n');
+    git("add", "package.json", "tests/slow.test.ts", "tests/fast.test.ts");
+    git("commit", "-qm", "pre-fix-batch");
+    const preFixSha = git("rev-parse", "HEAD");
+
+    const result = await proveAtParent({
+      top: root,
+      sha: preFixSha,
+      files: ["tests/slow.test.ts", "tests/fast.test.ts"],
+      overlayFrom: root,
+      logDir: path.join(root, ".logs"),
+      testTimeoutMs: 250,
+      baseEnv: { ...process.env, PATH: `${bin}:${String(process.env.PATH)}` },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.files.get("tests/slow.test.ts")?.timedOut).toBe(true);
+    const fast = result.files.get("tests/fast.test.ts");
+    expect(fast).toBeDefined();
+    expect(fast?.timedOut).toBe(false);
+    expect(fast?.exitCode).toBe(1);
+    expect(fast?.cases).toEqual([
+      expect.objectContaining({ name: "fast case", state: "failure", message: "pre-fix boom" }),
+    ]);
   });
 });

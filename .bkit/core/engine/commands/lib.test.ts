@@ -16,8 +16,12 @@ import {
   classifyLockOutcome,
   commandHelp,
   ghUnavailable,
+  isManagedRun,
   lockStatusFile,
+  managedRunFor,
+  outboxRoot,
   parseFlags,
+  readAncestry,
   readLockStatus,
   repoRoot,
   resolveActiveRun,
@@ -718,6 +722,31 @@ describe("repo facts on a real repository", () => {
     expect(statusLocation({ ...base, cwd: worktree }).bookRoot).toBe(worktree);
     expect(statusLocation({ ...base, cwd: root }).bookRoot).toBe(root);
   });
+
+  it("statusLocation resolves status.jsonl in a registered linked worktree holding feat/{fid} outside .worktrees when called from main checkout", () => {
+    const { root } = repoWithWorktree();
+    const host = path.join(
+      fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-host-"))),
+      "wt",
+    );
+    dirs.push(path.dirname(host));
+    sh(root, "worktree", "add", "-q", "-b", "feat/7-host", host);
+    const rel = path.join("docs", "plans", "202610", "logs", "7-host", "status.jsonl");
+    touch(path.join(host, rel));
+
+    expect(
+      statusLocation({ cwd: root, workflow: "debug", fid: "7-host", month: "202610" }),
+    ).toEqual({
+      bookRoot: host,
+      path: path.join(host, rel),
+    });
+    expect(
+      statusLocation({ cwd: root, workflow: "build", fid: "7-host", month: "202610" }),
+    ).toEqual({
+      bookRoot: host,
+      path: path.join(host, rel),
+    });
+  });
 });
 
 describe("runGit / runTool output limit", () => {
@@ -1237,6 +1266,98 @@ describe("tests-lock status file", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("readLockStatus parses wait_ms, held_ms and slots and keeps outcome=acquired as gate", () => {
+    const file = lockStatusFile();
+    const acquired = readLockStatus(
+      write(file, "lock=tests\noutcome=acquired\nholder=\nwait_ms=120\nheld_ms=450\nslots=2\n"),
+    );
+    expect(acquired).toEqual({
+      lock: "tests",
+      outcome: "acquired",
+      holder: "",
+      waitMs: 120,
+      heldMs: 450,
+      slots: 2,
+    });
+    for (const code of [0, 1, 75, 73, 124, null]) {
+      expect(classifyLockOutcome(code, acquired)).toBe("gate");
+    }
+
+    const gaveUp = readLockStatus(
+      write(
+        file,
+        `lock=tests\noutcome=gave-up\nholder=${holder}\nwait_ms=500\nheld_ms=0\nslots=1\n`,
+      ),
+    );
+    expect(gaveUp).toEqual({
+      lock: "tests",
+      outcome: "gave-up",
+      holder,
+      waitMs: 500,
+      heldMs: 0,
+      slots: 1,
+    });
+    expect(classifyLockOutcome(75, gaveUp)).toBe("lock-wait");
+
+    const refused = readLockStatus(
+      write(file, "lock=tests\noutcome=refused\nholder=\nwait_ms=0\nheld_ms=0\nslots=2\n"),
+    );
+    expect(refused).toEqual({
+      lock: "tests",
+      outcome: "refused",
+      holder: "",
+      waitMs: 0,
+      heldMs: 0,
+      slots: 2,
+    });
+    expect(classifyLockOutcome(73, refused)).toBe("could-not-run");
+
+    const held = readLockStatus(
+      write(
+        file,
+        `lock=tests\noutcome=held-too-long\nholder=${holder}\nwait_ms=15\nheld_ms=1200\nslots=1\n`,
+      ),
+    );
+    expect(held).toEqual({
+      lock: "tests",
+      outcome: "held-too-long",
+      holder,
+      waitMs: 15,
+      heldMs: 1200,
+      slots: 1,
+    });
+    expect(classifyLockOutcome(124, held)).toBe("could-not-run");
+
+    const legacy = readLockStatus(write(file, `lock=tests\noutcome=gave-up\nholder=${holder}\n`));
+    expect(legacy).toEqual({ lock: "tests", outcome: "gave-up", holder });
+    expect("waitMs" in legacy!).toBe(false);
+    expect("heldMs" in legacy!).toBe(false);
+    expect("slots" in legacy!).toBe(false);
+
+    const invalidNumbers = readLockStatus(
+      write(file, "lock=tests\noutcome=acquired\nholder=\nwait_ms=-1\nheld_ms=abc\nslots=0\n"),
+    );
+    expect(invalidNumbers).toEqual({ lock: "tests", outcome: "acquired", holder: "" });
+  });
+
+  it("tests-lock status file a load-high give-up is a lock wait only with exit 75 or a collapsed exit", () => {
+    const file = lockStatusFile();
+    const reading = "1-minute load 12.27, limit 10.00, waited 60 s";
+    const loadHigh = readLockStatus(
+      write(file, `lock=tests\noutcome=load-high\nholder=${reading}\n`),
+    );
+    expect(loadHigh).toEqual({ lock: "tests", outcome: "load-high", holder: reading });
+    expect(classifyLockOutcome(75, loadHigh)).toBe("lock-wait");
+    expect(classifyLockOutcome(null, loadHigh)).toBe("lock-wait");
+    expect(classifyLockOutcome(1, loadHigh)).toBe("gate");
+    expect(classifyLockOutcome(0, loadHigh)).toBe("gate");
+    expect(classifyLockOutcome(73, loadHigh)).toBe("gate");
+    const otherLock = readLockStatus(
+      write(file, `lock=database\noutcome=load-high\nholder=${reading}\n`),
+    );
+    expect(classifyLockOutcome(75, otherLock)).toBe("gate");
+  });
 });
 
 describe("writeInvocation folder mode", () => {
@@ -1290,5 +1411,183 @@ describe("writeInvocation folder mode", () => {
     expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
     writeInvocation(r, invocation(r));
     expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+  });
+});
+
+describe("readAncestry", () => {
+  /**
+   * Put a `ps` script first on PATH that prints `lines` (or exits 1 with none), run `fn`, then
+   * restore PATH. `readAncestry` runs `ps` by name, so it reads this script's output. The script
+   * runs once first, untimed: macOS can take over 250 ms to start a program it has not run before,
+   * which would hit `readAncestry`'s limit.
+   */
+  function withPs<T>(lines: string[] | null, fn: () => T): T {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-ps-"));
+    const body =
+      lines === null
+        ? "#!/bin/sh\necho 'ps: failed' >&2\nexit 1\n"
+        : `#!/bin/sh\ncat <<'PS'\n${lines.join("\n")}\nPS\n`;
+    fs.writeFileSync(path.join(dir, "ps"), body, { mode: 0o755 });
+    spawnSync(path.join(dir, "ps"), { encoding: "utf-8" });
+    const saved = process.env.PATH;
+    process.env.PATH = `${dir}${path.delimiter}${saved ?? ""}`;
+    try {
+      return fn();
+    } finally {
+      process.env.PATH = saved;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const START = "Sat Dec 12 10:00:00 2026";
+  const psLine = (pid: number, ppid: number, name: string) =>
+    `${String(pid).padStart(6)} ${String(ppid).padStart(6)} ${START}     ${name}`;
+
+  it("readAncestry lists ancestor names nearest first and is empty when ps fails", () => {
+    const parent = process.ppid;
+    const tree = [
+      psLine(1, 0, "/sbin/launchd"),
+      psLine(900_003, 1, "/Applications/Claude.app/Contents/MacOS/claude"),
+      psLine(900_002, 900_003, "/bin/zsh"),
+      psLine(900_001, 900_002, "/opt/homebrew/bin/codex"),
+      psLine(parent, 900_001, "/bin/sh"),
+      // A process outside the chain is never listed.
+      psLine(900_009, 1, "/usr/local/bin/opencode"),
+    ];
+    const ancestry = withPs(tree, () => readAncestry());
+    expect(ancestry.map((a) => a.name)).toEqual([
+      "/bin/sh",
+      "/opt/homebrew/bin/codex",
+      "/bin/zsh",
+      "/Applications/Claude.app/Contents/MacOS/claude",
+    ]);
+    expect(ancestry[0]?.start).toBe(START);
+
+    // At most 16 ancestors, however long the chain.
+    const long = [psLine(1, 0, "/sbin/launchd"), psLine(800_000, 1, "p0")];
+    for (let i = 1; i < 30; i++) long.push(psLine(800_000 + i, 800_000 + i - 1, `p${i}`));
+    long.push(psLine(parent, 800_029, "/bin/sh"));
+    expect(withPs(long, () => readAncestry())).toHaveLength(16);
+
+    // ps fails, or prints nothing it can read: empty, never a throw.
+    expect(withPs(null, () => readAncestry())).toEqual([]);
+    expect(withPs(["garbage"], () => readAncestry())).toEqual([]);
+  });
+});
+
+describe("isManagedRun", () => {
+  const dirs: string[] = [];
+  const chmodRestore: string[] = [];
+  afterEach(() => {
+    for (const p of chmodRestore.splice(0)) {
+      if (fs.existsSync(p)) fs.chmodSync(p, 0o755);
+    }
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  const makeGitRepo = () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-managed-")));
+    dirs.push(root);
+    spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root });
+    return root;
+  };
+
+  it("isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked run dirs", () => {
+    const root = makeGitRepo();
+    const outbox = outboxRoot(root);
+    expect(outbox).not.toBeNull();
+    const manageDir = path.join(outbox!, "manage");
+
+    // Absent manage dir returns false.
+    expect(isManagedRun(root)).toBe(false);
+
+    // Non-directory child under manage/ is ignored (ENOTDIR -> false).
+    fs.mkdirSync(manageDir, { recursive: true });
+    fs.writeFileSync(path.join(manageDir, "not-a-dir"), "x");
+    expect(isManagedRun(root)).toBe(false);
+
+    // Symlinked manage run directory containing an active marker returns true.
+    const externalRun = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-managed-ext-")),
+    );
+    dirs.push(externalRun);
+    fs.writeFileSync(path.join(externalRun, "active"), "1\n");
+    const linkPath = path.join(manageDir, "symlink-run");
+    fs.symlinkSync(externalRun, linkPath);
+    expect(isManagedRun(root)).toBe(true);
+    fs.unlinkSync(linkPath);
+    expect(isManagedRun(root)).toBe(false);
+
+    // Unreadable manage run directory fails closed (true) without throwing EACCES.
+    const unreadable = path.join(manageDir, "unreadable-run");
+    fs.mkdirSync(unreadable, { recursive: true });
+    fs.chmodSync(unreadable, 0o000);
+    chmodRestore.push(unreadable);
+    expect(() => isManagedRun(root)).not.toThrow();
+    expect(isManagedRun(root)).toBe(true);
+    fs.chmodSync(unreadable, 0o755);
+    fs.rmSync(unreadable, { recursive: true, force: true });
+    expect(isManagedRun(root)).toBe(false);
+
+    // Symlink loop under manage/ fails closed (true) without throwing ELOOP.
+    const loopA = path.join(manageDir, "loop-a");
+    const loopB = path.join(manageDir, "loop-b");
+    fs.symlinkSync(loopB, loopA);
+    fs.symlinkSync(loopA, loopB);
+    expect(() => isManagedRun(root)).not.toThrow();
+    expect(isManagedRun(root)).toBe(true);
+  });
+});
+
+describe("managedRunFor", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  const makeGitRepo = () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-run-for-")));
+    dirs.push(root);
+    spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root });
+    return root;
+  };
+  const marker = (root: string, run: string, text: string) => {
+    const dir = path.join(outboxRoot(root)!, "manage", run);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "active"), text);
+    return dir;
+  };
+
+  it("managedRunFor matches a marker line naming the FID or its issue number", () => {
+    const root = makeGitRepo();
+    expect(managedRunFor(root, "7-x")).toBeNull();
+    const byFid = marker(root, "1", "3-other\n7-x\n");
+    const byNumber = marker(root, "2", "12\n9\n");
+    expect(managedRunFor(root, "7-x")).toBe(byFid);
+    expect(managedRunFor(root, "9-y")).toBe(byNumber);
+    // A line that merely starts with the number, or a longer number, is no match.
+    expect(managedRunFor(root, "1-z")).toBeNull();
+    expect(managedRunFor(root, "70-x")).toBeNull();
+    // A run folder with no marker file matches nothing.
+    fs.mkdirSync(path.join(outboxRoot(root)!, "manage", "3"), { recursive: true });
+    expect(managedRunFor(root, "3-other")).toBe(byFid);
+    expect(managedRunFor(root, "4-none")).toBeNull();
+  });
+
+  it("managedRunFor finds the marker from a linked worktree", () => {
+    const root = makeGitRepo();
+    spawnSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"],
+      { cwd: root },
+    );
+    const linked = path.join(root, ".worktrees", "7-x");
+    const added = spawnSync("git", ["worktree", "add", "-q", "-b", "feat/7-x", linked], {
+      cwd: root,
+      encoding: "utf-8",
+    });
+    expect(added.status, added.stderr).toBe(0);
+    const dir = marker(root, "1", "7-x\n");
+    expect(managedRunFor(linked, "7-x")).toBe(dir);
+    expect(managedRunFor(linked, "8-y")).toBeNull();
   });
 });

@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { useGateRunner } from "../../../../vitest.gate-fixture";
 import { tierTimeouts } from "../../../../vitest.timeout-budget";
+import { requireTsx } from "../../../../vitest.tsx-bin";
 
+import { ciCommand } from "./ci/ci";
+import { runCommand } from "./lib";
 import { replayBuild } from "./workflow/branches";
 import {
   devMoved,
@@ -80,6 +83,10 @@ function buildTemplate(options: FixtureOptions) {
   const root = mkTmp("template-main");
   git(remote, "init", "-q", "--bare", "-b", "dev");
   git(root, "init", "-q", "-b", "dev");
+  // No detached auto-maintenance to hold objects/maintenance.lock during a copy
+  // (docs/testing.md § Fixture git repositories).
+  git(remote, "config", "maintenance.auto", "false");
+  git(root, "config", "maintenance.auto", "false");
   // The engine's own git calls (the replay's cherry-pick) carry no -c identity.
   git(root, "config", "user.email", "t@t");
   git(root, "config", "user.name", "t");
@@ -134,6 +141,68 @@ const race = (remote: string) => {
 
 /** The repo's stable fixture executable; a per-test hook body runs through it. */
 const DISPATCHER = fileURLToPath(new URL("../../../../tests/fixtures/gh/bin/gh", import.meta.url));
+const CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
+
+/** Put fake `vale` and `slop-scan` binaries first on PATH so landing checks run end to end. */
+function stubGateTools() {
+  const bin = tmp("gate-tools");
+  const checkLog = path.join(bin, "checks.log");
+  const checkOut = path.join(bin, "checks.jsonl");
+  fs.writeFileSync(
+    path.join(bin, "vale"),
+    '#!/bin/sh\nprintf "vale:%s\\n" "$*" >> "$BKIT_TEST_CHECK_LOG"\nexit 0\n',
+    { mode: 0o755 },
+  );
+  fs.writeFileSync(
+    path.join(bin, "slop-scan"),
+    [
+      "#!/bin/sh",
+      'printf "slop:%s\\n" "$*" >> "$BKIT_TEST_CHECK_LOG"',
+      'printf \'%s\\n\' \'{"schemaVersion":2,"summary":{"addedCount":0,"resolvedCount":0,"worsenedCount":0,"netFindingCount":0,"netRepoScore":0},"changes":[]}\'',
+      "exit 0",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+  vi.stubEnv("BKIT_TEST_CHECK_LOG", checkLog);
+  vi.stubEnv("BKIT_TEST_CHECK_OUT", checkOut);
+  return { checkLog, checkOut };
+}
+
+/** Gate script body that runs real `bkit ci prose` and `bkit ci slop` in the landing checkout. */
+const LANDING_CHECKS_SCRIPT = `
+const { spawnSync } = require('node:child_process');
+for (const args of [
+  ['ci', 'prose', '--glob=docs/plans/*.md', '--json'],
+  ['ci', 'slop', '--base=origin/dev', '--json'],
+]) {
+  const r = spawnSync(${JSON.stringify(requireTsx())}, [${JSON.stringify(CLI)}, ...args], {
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) {
+    process.stderr.write((r.stderr || '') + (r.stdout || ''));
+    process.exit(r.status || 1);
+  }
+  fs.appendFileSync(process.env.BKIT_TEST_CHECK_OUT, r.stdout);
+}
+`;
+
+const ACTIVE_STATUS_ROW = `${JSON.stringify({
+  type: "workflow-started",
+  workflow: "design",
+  at: "2026-11-01T00:00:00Z",
+})}\n`;
+
+const CLOSED_STATUS_ROWS =
+  [
+    JSON.stringify({ type: "workflow-started", workflow: "ship", at: "2026-11-01T00:00:00Z" }),
+    JSON.stringify({ type: "workflow-done", workflow: "ship", at: "2026-11-01T00:05:00Z" }),
+  ].join("\n") + "\n";
+
+/** Raw `git show` stdout without trailing-newline trimming, for byte-for-byte assertions. */
+const gitRaw = (cwd: string, ...args: string[]) =>
+  spawnSync("git", args, { cwd, encoding: "utf8" }).stdout;
 
 /**
  * Install `body` as the remote's `hook`. The hook is a link to the stable dispatcher
@@ -353,7 +422,7 @@ describe("pushToDev", { timeout: tierTimeouts(true).testTimeout }, () => {
       dir,
       build: (d) => {
         const pkg = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8"));
-        pkg.bkit = { workflows: { worktree: { copy: [".env", "notes.txt"] } } };
+        pkg.bkit = { workflows: { worktrees: { copy: [".env", "notes.txt"] } } };
         commitIn(d, "package.json", JSON.stringify(pkg));
         commitIn(d, "notes.txt", "target");
       },
@@ -716,5 +785,159 @@ describe("pushToDev", { timeout: tierTimeouts(true).testTimeout }, () => {
     ).rejects.toThrow("refused by the build");
     expect(git(remote, "rev-parse", "dev")).toBe(before);
     expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it("pushToDev runs the landing gate and pushes while the load is above the limit, because landing skips the load check", async () => {
+    const { root, remote, dir } = fixture();
+    const pkgPath = path.join(root, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
+    pkg.bkit = { testing: { maxLoadPerCore: 0.000001 } };
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg));
+    git(root, "add", "package.json");
+    git(root, "commit", "-qm", "set low load limit");
+    git(root, "push", "-q", "origin", "dev");
+    const before = git(remote, "rev-parse", "dev");
+
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", "0");
+
+    const res = await pushToDev({
+      root,
+      dir,
+      build: (d) => commitIn(d, "code.ts", "changed\n"),
+      log: () => {},
+    });
+    expect(res.kind).toBe("landed");
+    expect(fs.readFileSync(path.join(root, ".git", "gate-runs"), "utf8")).toBe("unit\n");
+    expect(git(remote, "rev-parse", "dev")).not.toBe(before);
+  });
+
+  it.each([0, 1, 2])(
+    "runs bkit ci prose and bkit ci slop cleanly during landing with %d other active run(s)",
+    async (activeRuns) => {
+      vi.stubEnv("BKIT_ENGINE_JOURNAL", undefined);
+      const { checkLog, checkOut } = stubGateTools();
+      const { root, remote, dir } = fixture({ script: LANDING_CHECKS_SCRIPT });
+
+      fs.mkdirSync(path.join(root, ".vale", "styles", "write-good"), { recursive: true });
+      fs.writeFileSync(path.join(root, ".vale", "styles", "write-good", ".keep"), "");
+      fs.mkdirSync(path.join(root, "docs", "plans"), { recursive: true });
+      fs.writeFileSync(path.join(root, "docs", "plans", "notes.md"), "# Plan\n");
+
+      const statusFiles: string[] = [];
+      for (let i = 1; i <= activeRuns; i++) {
+        const rel = path.join("docs", "plans", "202611", "logs", `active-${i}`, "status.jsonl");
+        fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+        fs.writeFileSync(path.join(root, rel), ACTIVE_STATUS_ROW);
+        statusFiles.push(rel);
+      }
+      git(root, "add", "-A");
+      git(root, "commit", "-qm", `seed ${activeRuns} active run(s)`);
+      git(root, "push", "-q", "origin", "dev");
+
+      const closeRel = path.join("docs", "plans", "202611", "logs", "ship-close", "status.jsonl");
+      const res = await pushToDev({
+        root,
+        dir,
+        build: (d) => {
+          fs.mkdirSync(path.dirname(path.join(d, closeRel)), { recursive: true });
+          commitIn(d, closeRel, CLOSED_STATUS_ROWS);
+        },
+        log: () => {},
+      });
+
+      expect(res.kind).toBe("landed");
+      expect(fs.readFileSync(path.join(root, ".git", "gate-runs"), "utf8")).toBe("min\n");
+      const invoked = fs.readFileSync(checkLog, "utf8");
+      expect(invoked).toContain("vale:docs/plans/notes.md");
+      expect(invoked).toContain("slop:delta ");
+      const outputs = fs
+        .readFileSync(checkOut, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(outputs).toHaveLength(2);
+      expect(outputs[0]).toMatchObject({ passed: true, skipped: null, files: 1 });
+      expect(outputs[1]).toMatchObject({ passed: true, skipped: null });
+
+      for (const rel of statusFiles) {
+        const posixRel = rel.split(path.sep).join("/");
+        expect(fs.readFileSync(path.join(root, rel), "utf8")).toBe(ACTIVE_STATUS_ROW);
+        expect(gitRaw(remote, "show", `dev:${posixRel}`)).toBe(ACTIVE_STATUS_ROW);
+      }
+      expect(process.env.BKIT_ENGINE_JOURNAL).toBeUndefined();
+    },
+  );
+
+  it("still blocks the push when a landing gate exits 0 after modifying a tracked file", async () => {
+    const { root, remote, dir } = fixture({
+      script: "fs.writeFileSync('notes.txt', 'gate mutation\\n');",
+    });
+    const before = git(remote, "rev-parse", "dev");
+    await expect(
+      pushToDev({
+        root,
+        dir,
+        build: (d) => {
+          fs.mkdirSync(path.join(d, "docs", "plans"), { recursive: true });
+          commitIn(d, "docs/plans/notes.md", "# Plan\n");
+        },
+        log: () => {},
+      }),
+    ).rejects.toThrow("landing gate changed the checkout");
+    expect(git(remote, "rev-parse", "dev")).toBe(before);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it("keeps engine journaling enabled for normal bkit calls outside the landing gate", async () => {
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", undefined);
+    stubGateTools();
+    const { root, dir } = fixture({ script: LANDING_CHECKS_SCRIPT });
+
+    fs.mkdirSync(path.join(root, ".vale", "styles", "write-good"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".vale", "styles", "write-good", ".keep"), "");
+    fs.mkdirSync(path.join(root, "docs", "plans"), { recursive: true });
+    fs.writeFileSync(path.join(root, "docs", "plans", "notes.md"), "# Plan\n");
+    const activeRel = path.join("docs", "plans", "202611", "logs", "active-1", "status.jsonl");
+    fs.mkdirSync(path.dirname(path.join(root, activeRel)), { recursive: true });
+    fs.writeFileSync(path.join(root, activeRel), ACTIVE_STATUS_ROW);
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "seed sole active run");
+    git(root, "push", "-q", "origin", "dev");
+
+    const closeRel = path.join("docs", "plans", "202611", "logs", "ship-close", "status.jsonl");
+    const res = await pushToDev({
+      root,
+      dir,
+      build: (d) => {
+        fs.mkdirSync(path.dirname(path.join(d, closeRel)), { recursive: true });
+        commitIn(d, closeRel, CLOSED_STATUS_ROWS);
+      },
+      log: () => {},
+    });
+    expect(res.kind).toBe("landed");
+    expect(process.env.BKIT_ENGINE_JOURNAL).toBeUndefined();
+    expect(fs.readFileSync(path.join(root, activeRel), "utf8")).toBe(ACTIVE_STATUS_ROW);
+
+    const status = await runCommand(
+      ["ci", "prose", "--glob=docs/plans/*.md", "--json"],
+      [ciCommand],
+      {
+        cwd: root,
+        classicVerbs: new Set(),
+        io: { stdout: () => {}, stderr: () => {} },
+      },
+    );
+    expect(status).toBe(0);
+    const lines = fs.readFileSync(path.join(root, activeRel), "utf8").trim().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[1]!)).toMatchObject({
+      type: "engine-call",
+      workflow: "design",
+      noun: "ci",
+      verb: "prose",
+    });
   });
 });

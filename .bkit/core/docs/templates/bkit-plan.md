@@ -9,7 +9,7 @@
 > [!CAUTION]
 > **Purpose:** The implementation plan: pre-flight checks, gates, the runbook, verification and rollback.
 
-## Context & Goals
+## Context
 
 [The problem or feature, and why it is needed. Initially set to `PENDING`.]
 
@@ -90,9 +90,11 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 [Each proposed name (page, file, database table, route, API contract) and each breaking change (database structure, global layout). **If** none → `None`. Initially set to `PENDING`.]
 
+**Sensitive-file changes:** [One line per sensitive file the plan changes (`.agents/rules.md` § Sensitive files) and what changes in it. **If** none → `None`. Initially set to `PENDING`.]
+
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
 ---
 
@@ -118,7 +120,7 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 ## Alternative Approaches & Recommendations
 
-[The paths rejected and why, and recommendations for a future phase. Initially set to `PENDING`.]
+[The paths rejected and why, and recommendations for a future phase, each naming its `Decision order` step and goal. The first entry names the smallest approach, what it leaves out, what it gives up and whether the plan takes it. Initially set to `PENDING`.]
 
 ## Out of Scope
 
@@ -176,9 +178,11 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 ### 🔒 Gate 1: Prerequisites Check
 
-- [ ] **Acceptance Scenario confirmed:** the `👤 ⚠️ Acceptance Scenario` checkbox is `[x]`, ticked by a human.
-- [ ] **Breaking Changes confirmed:** the `👤 ⚠️ Breaking Changes & Naming Review` checkbox is `[x]`, ticked by a human.
-- [ ] **Open Questions confirmed:** the `👤 ⚠️ Open Questions & Assumptions` checkbox is `[x]`, ticked by a human.
+Only a recorded owner `decision-answer` row counts as reviewed.
+
+- [ ] **Acceptance Scenario confirmed:** the `👤 ⚠️ Acceptance Scenario` box records owner review and does not stop the build.
+- [ ] **Breaking Changes confirmed:** the `👤 ⚠️ Breaking Changes & Naming Review` box records owner review and does not stop the build.
+- [ ] **Open Questions confirmed:** the `👤 ⚠️ Open Questions & Assumptions` box records owner review and does not stop the build.
 - [ ] **Security & Privacy checked:** every applicable row is verified, or `None` is justified.
 - [ ] **Reuse Inventory complete:** every capability has a row with `Search performed` and `Decision` filled in.
 - [ ] **Reuse reasons:** every `NEW` row cites its reason.

@@ -5,17 +5,19 @@
 // Allow-list for cross-module imports (BAR-167 Phase 1+2):
 //   readBkitVersion       — from install/version-file.ts (version pin reader)
 //   deepContains          — from install/write.ts (JSON containment primitive)
+//   detectMarkerStyle     — from install/managed-block.ts (whether a file holds a managed block)
 //   extractManagedBlock   — from install/managed-block.ts (marker block extraction)
 //   renderClaudeSettingsJson — from install/shell-permissions.ts (settings with generated Bash rows)
 //   findTemplateSource    — from shared/package-roots.ts (dest → payload source, the dotfile remap)
 //   readBkitConfig        — from shared/settings.ts (the consumer's `bkit` settings)
 //   readInstallingVersion — from shared/package-json.ts (the version of the bkit doing the install)
 //   readTemplate          — from render/parts.ts (template with its shared parts spliced in)
+//   CURSOR_HOOK_EVENTS    — from install/manifest.ts (the hook events Cursor documents)
 //   parsePlanBlocks       — from commands/workflow/plan-blocks.ts (a plan's group and task blocks)
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { detectBkitNotOnPath, detectMalformedPackageJson, detectNoPackageJson, detectNotGitRepo, detectInvalidAskSettings, detectBuildPublish, detectInvalidTaskCaps, detectTaskCapFormStale, detectUnmarkedPlans, } from "./repo.js";
-import { MARKERED_TEXT_DRIFT_PATHS, detectGitignoreBlockDuplicates, detectPlaywrightReporterHostile, detectOpencodeSubstringFetchGrants, detectCloudBootstrapFingerprintMissing, detectTier2JsonDrift, detectTier2TextDrift, } from "./files.js";
+import { detectBkitNotOnPath, detectMalformedPackageJson, detectNoPackageJson, detectNotGitRepo, detectInvalidAskSettings, detectInvalidAutoCompactWindow, detectInvalidEscalateSettings, detectBuildPublish, detectInvalidTaskCaps, detectTaskCapFormStale, detectUnmarkedPlans, } from "./repo.js";
+import { MARKERED_TEXT_DRIFT_PATHS, detectGitignoreBlockDuplicates, detectPlaywrightReporterHostile, detectOpencodeSubstringFetchGrants, detectCloudBootstrapFingerprintMissing, detectCursorHooksUnknownEvent, detectTier2JsonDrift, detectTier2TextDrift, JSON_DRIFT_PATHS, } from "./files.js";
 import { detectBkitVersionMajorDowngrade, detectBkitVersionPinStale } from "./version.js";
 import { detectContextFetchContextMissing, detectContextFetchMissing, detectContextFetchProvisionMissing, detectContextFetchSourceNotEnabled, detectContextFetchUnbounded, } from "./context-fetch.js";
 import { detectExtraMcpServers, detectMissingMcpServers } from "./mcp.js";
@@ -31,6 +33,14 @@ export function dedupeById(findings) {
         seen.add(f.id);
         return true;
     });
+}
+/** The repo preconditions every write needs: a readable package.json and a git repo. */
+export function detectRepoBlockers(modules, cwd) {
+    return [
+        detectNoPackageJson(cwd),
+        detectMalformedPackageJson(cwd),
+        detectNotGitRepo(cwd, modules),
+    ].filter((f) => f !== null);
 }
 // ---------------------------------------------------------------------------
 // runPreflight — main Phase 1 entry point
@@ -55,25 +65,18 @@ export function runPreflight(modules, cwd = process.cwd(), installingVersion, is
     // GitHub tracker gate: when issueTracker === "github", Linear preflight is a no-op
     // (the GitHub gate is enforced by workflow Step 1 via MCP — hook is no-op).
     const resolvedTracker = issueTracker ?? readBkitConfig(cwd).issueTracker;
-    const blockers = [];
+    const blockers = detectRepoBlockers(modules, cwd);
     const advisories = [];
-    // --- Blocker detectors ---
-    const noPackageJson = detectNoPackageJson(cwd);
-    if (noPackageJson)
-        blockers.push(noPackageJson);
-    const malformedPackageJson = detectMalformedPackageJson(cwd);
-    if (malformedPackageJson)
-        blockers.push(malformedPackageJson);
-    const notGitRepo = detectNotGitRepo(cwd, modules);
-    if (notGitRepo)
-        blockers.push(notGitRepo);
     // --- Advisory detectors ---
     // Phase 1: JSON containment drift advisory
-    for (const relPath of [".claude/settings.json", ".cursor/hooks.json"]) {
+    for (const relPath of JSON_DRIFT_PATHS) {
         const driftAdvisory = detectTier2JsonDrift(cwd, relPath);
         if (driftAdvisory)
             advisories.push(driftAdvisory);
     }
+    const cursorUnknownEvent = detectCursorHooksUnknownEvent(cwd);
+    if (cursorUnknownEvent)
+        advisories.push(cursorUnknownEvent);
     // Phase 2: markered-text block drift advisory (BAR-167)
     for (const relPath of MARKERED_TEXT_DRIFT_PATHS) {
         const textDriftAdvisory = detectTier2TextDrift(cwd, relPath);
@@ -89,6 +92,9 @@ export function runPreflight(modules, cwd = process.cwd(), installingVersion, is
     const versionPinStale = detectBkitVersionPinStale(cwd);
     if (versionPinStale)
         advisories.push(versionPinStale);
+    const invalidAutoCompactWindow = detectInvalidAutoCompactWindow(cwd);
+    if (invalidAutoCompactWindow)
+        advisories.push(invalidAutoCompactWindow);
     const invalidTaskCaps = detectInvalidTaskCaps(cwd);
     if (invalidTaskCaps)
         advisories.push(invalidTaskCaps);
@@ -99,6 +105,9 @@ export function runPreflight(modules, cwd = process.cwd(), installingVersion, is
     const invalidAsks = detectInvalidAskSettings(cwd);
     if (invalidAsks)
         advisories.push(invalidAsks);
+    const invalidEscalate = detectInvalidEscalateSettings(cwd);
+    if (invalidEscalate)
+        advisories.push(invalidEscalate);
     const unmarkedPlans = detectUnmarkedPlans(cwd);
     if (unmarkedPlans)
         advisories.push(unmarkedPlans);

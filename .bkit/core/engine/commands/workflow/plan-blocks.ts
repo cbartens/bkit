@@ -31,6 +31,9 @@ export const PLAN_FIELDS = [
 ] as const;
 export type PlanField = (typeof PLAN_FIELDS)[number];
 
+/** A challenge or review task's `**Severity:**` meta value. */
+export const SEVERITY = /\*\*Severity:\*\*\s*(CRITICAL|HIGH|MEDIUM|LOW)\b/;
+
 /** Why every plan reader (`tests`, `tasks`, `ledgers triage`) refuses a plan with no task blocks. */
 export const NO_MARKERS_REASON =
   "this plan has no task markers; run /bkit-build again to convert it";
@@ -40,6 +43,12 @@ export const TAKEOVER_GROUP_TITLE = "Planned tests the build took over";
 
 /** Heading title of an engine-appended build-challenge group for `round`. */
 export const challengeGroupTitle = (round: number): string => `Challenge round ${round} findings`;
+
+/** Round number of a `Challenge round R findings` group title, or null for any other group title. */
+export const challengeGroupRound = (title: string): number | null => {
+  const m = /^Challenge round (\d+) findings$/.exec(title);
+  return m ? Number(m[1]) : null;
+};
 
 /** True when `title` names an engine-appended takeover or build-challenge group. */
 export const isEngineAppendedGroupTitle = (title: string): boolean =>
@@ -166,7 +175,9 @@ export const testTier = (file: string) =>
     ? "Integration"
     : /\.live\.test\./.test(file)
       ? "@live (golden)"
-      : "Unit";
+      : /\.e2e\.(?:test|spec)\.|(?:^|\/)e2e\//i.test(file)
+        ? "E2E"
+        : "Unit";
 
 /**
  * The plan's Reuse Inventory: the first table under the first heading naming Reuse
@@ -192,7 +203,7 @@ export function reuseInventory(text: string): ReuseInventory | null {
   return { head: lines.slice(table.head, table.head + 2), rows };
 }
 
-/** One `Derived Test Matrix` row: its cells, its line, and the tasks its `Task` cell names. */
+/** One `Derived Test Matrix` row: its cells, its line, its parsed tier, and the tasks its `Task` cell names. */
 export interface MatrixRow {
   /** The row as written. */
   line: string;
@@ -200,16 +211,20 @@ export interface MatrixRow {
   number: number;
   /** The row's cells, in header order. */
   cells: string[];
+  /** The row's `Type` cell when the header carries a `Type` column; null otherwise. */
+  tier: string | null;
   /** The task numbers its `Task` cell names. */
   tasks: number[];
 }
 
-/** The plan's `Derived Test Matrix` table: its header, the `Task` column and its rows. */
+/** The plan's `Derived Test Matrix` table: its header, the `Type` and `Task` columns and its rows. */
 export interface DerivedTestMatrix {
   /** The header and separator lines. */
   head: string[];
   /** 1-based line of the header row. */
   line: number;
+  /** The `Type` column's index; null when the header carries none. */
+  typeColumn: number | null;
   /** The `Task` column's index; null when the header carries none. */
   taskColumn: number | null;
   rows: MatrixRow[];
@@ -230,20 +245,24 @@ export function derivedTestMatrix(text: string): DerivedTestMatrix | null {
   const lines = text.split(/\r?\n/);
   const table = firstTable(lines, /^#{2,4} .*Derived Test Matrix/i);
   if (table === null) return null;
+  const typeColumn = table.cols.findIndex((c) => /^type\b/i.test(c));
   const column = table.cols.findIndex((c) => /^task\b/i.test(c));
   const rows: MatrixRow[] = [];
   for (let i = table.head + 2; i < lines.length && /^\s*\|/.test(lines[i]!); i++) {
     const cells = tableCells(lines[i]!);
+    const rawTier = typeColumn < 0 ? "" : (cells[typeColumn] ?? "").trim();
     rows.push({
       line: lines[i]!,
       number: i + 1,
       cells,
+      tier: rawTier === "" ? null : rawTier,
       tasks: column < 0 ? [] : [...(cells[column] ?? "").matchAll(/\d+/g)].map((m) => Number(m[0])),
     });
   }
   return {
     head: lines.slice(table.head, table.head + 2),
     line: table.head + 1,
+    typeColumn: typeColumn < 0 ? null : typeColumn,
     taskColumn: column < 0 ? null : column,
     rows,
   };
@@ -265,6 +284,25 @@ export function supersessionInventory(text: string): SupersessionRow[] | null {
     });
   }
   return rows;
+}
+
+/** One `Documentation Updates` row: the line as written and its cells. */
+export interface DocumentationRow {
+  line: string;
+  cells: string[];
+}
+
+/** The plan's `Documentation Updates` header lines and rows over `tableCells`; null when the plan has no such table. */
+export function documentationUpdates(
+  text: string,
+): { head: string[]; rows: DocumentationRow[] } | null {
+  const lines = text.split(/\r?\n/);
+  const table = firstTable(lines, /^#{2,4} .*Documentation Updates/i);
+  if (table === null) return null;
+  const rows: DocumentationRow[] = [];
+  for (let i = table.head + 2; i < lines.length && /^\s*\|/.test(lines[i]!); i++)
+    rows.push({ line: lines[i]!, cells: tableCells(lines[i]!) });
+  return { head: lines.slice(table.head, table.head + 2), rows };
 }
 
 /** One `Out of Scope` row: the line as written, its 1-based line, and its cells. */
@@ -305,15 +343,22 @@ const GROUP_HEAD = /^###\s+(?:TASK\s+)?GROUP\s+(\d+):\s*(.*)$/;
 export const TASK_HEAD = /^\s*- \[([ xX])\] \*\*TASK (\d+):\*\*\s*(.*)$/;
 const LABEL_LINE = /^(\s*)(?:- )?\*\*([A-Za-z][A-Za-z -]*?):\*\*\s*(.*)$/;
 const SUB_BULLET = /^(\s*)- (.*)$/;
-const FENCE = /^\s*(`{3,}|~{3,})/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 
 /** The open fence after a line; closing fences match its character and minimum length. */
 export function nextFence(line: string, open: string | null): string | null {
-  const mark = FENCE.exec(line)?.[1];
+  const m = FENCE.exec(line);
+  const mark = m?.[1];
+  if (mark === undefined) return open;
+  if (open === null) {
+    // CommonMark: backtick fence info strings cannot contain backticks.
+    if (mark[0] === "`" && m![2]!.includes("`")) return null;
+    return mark;
+  }
   // A closing fence carries no info string: only the fence characters and spaces.
-  const closes = open !== null && mark?.startsWith(open) === true && FENCE_CLOSE.test(line);
-  return mark !== undefined && (open === null || closes) ? (open === null ? mark : null) : open;
+  const closes = mark.startsWith(open) && FENCE_CLOSE.test(line);
+  return closes ? null : open;
 }
 
 const STRAY_TASK = /\*\*\s*task\s+\d+/i;
@@ -742,4 +787,218 @@ export function parsePlanBlocks(text: string): PlanBlocks {
   return fence === null
     ? { groups, tasks, errors }
     : { groups, tasks, errors, fenceOpen: fenceLine };
+}
+
+/**
+ * The task numbers a plan-execute log records `DONE — TASK N` for, in log order. `verbs`
+ * widens the reader to the log's other closing lines (`BLOCKED`), so one parser serves
+ * every caller; the default reads `DONE` only, which is what "the task is done" means.
+ */
+export function doneTasks(log: string, verbs: readonly string[] = ["DONE"]): number[] {
+  const closing = verbs.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return [...log.matchAll(new RegExp(`^(?:${closing})\\s*[—–-]+\\s*TASK\\s+(\\d+)\\b`, "gim"))].map(
+    (m) => Number(m[1]),
+  );
+}
+
+const BREAKING_HEADING = /^breaking changes\b/i;
+const HUMAN_CONFIRMATION_HEADING = /^human confirmation\b/i;
+const BREAKING_CONFIRMED_BOX = /^[-*]\s+\[[xX]\]\s+\*\*Breaking Changes confirmed\b/i;
+/** The `Sensitive-file changes` label, with or without a suffix such as `(Task 2)`. */
+export const SENSITIVE_LABEL_SOURCE = String.raw`(?:\*\*Sensitive-file changes\b[^*]*?(?::\*\*|\*\*:)|Sensitive-file changes(?:\s*\([^)]*\))?:)`;
+const SENSITIVE_LABEL = new RegExp(String.raw`^(?:[-*]\s+)?${SENSITIVE_LABEL_SOURCE}`, "i");
+const SENSITIVE_LABEL_PREFIX = new RegExp(
+  String.raw`^[ \t]*(?:[-*]\s+)?${SENSITIVE_LABEL_SOURCE}[ \t]*`,
+  "i",
+);
+const BREAKING_BOX = /^[-*]\s+\[[ xX]\]\s+\*{0,2}Breaking Changes confirmed\b/i;
+const NONE_BARE = /^(?:[-*]\s+)?\(?none\)?\.?$/i;
+const NONE_EXPLAINED = /^\(?none\)?\s*(?:$|[.—(-])/i;
+/** A list item, table row, code fence or HTML comment. */
+const STRUCTURE = /^\s*(?:(?:[-*+]|\d+[.)])\s|\||`{3,}|~{3,})|<!--/m;
+
+/**
+ * Words that name a change a leading `None` does not cover; `only` and `but` count only straight
+ * after it.
+ */
+const EXCEPTION =
+  /^\(?none\)?[\s.—(-]*(?:only|but)\b|\b(?:except|exception|apart\s+from|aside\s+from|other\s+than|besides|save\s+for|however)\b/i;
+
+/** Whether a `Sensitive-file changes` body says there are none. */
+export const isNoSensitiveChange = (body: string): boolean =>
+  NONE_BARE.test(body) ||
+  (NONE_EXPLAINED.test(body) && !STRUCTURE.test(body) && !EXCEPTION.test(body));
+
+const stripHeadingPrefix = (text: string) => text.replace(/^[^A-Za-z0-9]+/, "").trim();
+
+/**
+ * Strips fenced code blocks and HTML comments from `lines`, returning the
+ * non-comment, non-fenced text of each line (blank string for skipped lines).
+ */
+function stripFencesAndComments(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  let fence: string | null = null;
+  let inComment = false;
+  for (const raw of lines) {
+    if (!inComment) {
+      const afterFence = nextFence(raw, fence);
+      if (fence !== null || afterFence !== null) {
+        fence = afterFence;
+        out.push("");
+        continue;
+      }
+    }
+    let line = "";
+    let i = 0;
+    while (i < raw.length) {
+      if (inComment) {
+        const end = raw.indexOf("-->", i);
+        if (end < 0) {
+          i = raw.length;
+        } else {
+          inComment = false;
+          i = end + 3;
+        }
+        continue;
+      }
+      if (raw.startsWith("<!--", i)) {
+        inComment = true;
+        i += 4;
+        continue;
+      }
+      if (raw[i] === "`") {
+        let len = 1;
+        while (i + len < raw.length && raw[i + len] === "`") len += 1;
+        let close = -1;
+        let j = i + len;
+        while (j < raw.length) {
+          if (raw[j] === "`") {
+            let run = 1;
+            while (j + run < raw.length && raw[j + run] === "`") run += 1;
+            if (run === len) {
+              close = j;
+              break;
+            }
+            j += run;
+            continue;
+          }
+          j += 1;
+        }
+        if (close >= 0) {
+          line += raw.slice(i, close + len);
+          i = close + len;
+          continue;
+        }
+        line += raw.slice(i, i + len);
+        i += len;
+        continue;
+      }
+      line += raw[i]!;
+      i += 1;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * The first `## Breaking Changes...` / `### Breaking Changes...` section up to the next heading of
+ * the same or higher level: its lines as written (`raw`) beside their text outside code fences and
+ * HTML comments (`clean`).
+ */
+function breakingChangesSection(
+  lines: readonly string[],
+): { raw: string[]; clean: string[] } | undefined {
+  const clean = stripFencesAndComments(lines);
+  let start = -1;
+  let level = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const m = /^(#{2,3})\s+(.*?)\s*$/.exec(clean[i]!);
+    if (m === null) continue;
+    if (BREAKING_HEADING.test(stripHeadingPrefix(m[2]!))) {
+      start = i + 1;
+      level = m[1]!.length;
+      break;
+    }
+  }
+  if (start < 0) return undefined;
+  let end = start;
+  while (end < clean.length) {
+    const h = /^(#{1,6})\s+/.exec(clean[end]!);
+    if (h !== null && h[1]!.length <= level) break;
+    end++;
+  }
+  return { raw: lines.slice(start, end), clean: clean.slice(start, end) };
+}
+
+/** True when the plan's `Breaking Changes` section has a ticked `Breaking Changes confirmed` box. */
+export function isBreakingChangesConfirmed(lines: readonly string[]): boolean {
+  const section = breakingChangesSection(lines)?.clean;
+  if (section === undefined) return false;
+  return section.some((line) => BREAKING_CONFIRMED_BOX.test(line.trim()));
+}
+
+/**
+ * Each label's text as written, up to the next label, the `Breaking Changes confirmed` box, the
+ * `Human Confirmation` heading or the section's end; a bulleted label's text also ends at a bullet
+ * of its indent or lower.
+ */
+function sensitiveFileChangeBlocks(lines: readonly string[]): string[] {
+  const section = breakingChangesSection(lines);
+  if (section === undefined) return [];
+  const { raw, clean } = section;
+  const blocks: string[] = [];
+  let from: number | undefined;
+  let bulletIndent: number | undefined;
+  for (let i = 0; i <= clean.length; i++) {
+    const line = clean[i] ?? "";
+    const trimmed = line.trim();
+    const indent = line.length - line.trimStart().length;
+    const isBullet = /^[-*]\s+/.test(trimmed);
+    const heading = /^#{1,6}\s+(.*)$/.exec(line);
+    const isEnd =
+      i === clean.length ||
+      (heading !== null && HUMAN_CONFIRMATION_HEADING.test(stripHeadingPrefix(heading[1]!)));
+    const isLabel = SENSITIVE_LABEL.test(trimmed);
+    const isSibling = bulletIndent !== undefined && isBullet && indent <= bulletIndent;
+    if (from !== undefined && (isEnd || isLabel || isSibling || BREAKING_BOX.test(trimmed))) {
+      blocks.push(raw.slice(from, i).join("\n").trim());
+      from = undefined;
+    }
+    if (isEnd) break;
+    if (isLabel) {
+      from = i;
+      bulletIndent = isBullet ? indent : undefined;
+    }
+  }
+  return blocks;
+}
+
+/** The plan's `Sensitive-file changes:` entries from `Breaking Changes`, each as written. */
+export function sensitiveFileChanges(lines: readonly string[]): string | undefined {
+  const blocks = sensitiveFileChangeBlocks(lines);
+  return blocks.length > 0 ? blocks.join("\n") : undefined;
+}
+
+/** The entries' text without their labels, entries that mean none left out; `""` when none remain. */
+export function extractSensitiveChanges(planText: string): string {
+  return sensitiveFileChangeBlocks(planText.split(/\r?\n/))
+    .map((block) => block.replace(SENSITIVE_LABEL_PREFIX, "").trim())
+    .filter((body) => body !== "" && !isNoSensitiveChange(body))
+    .join("\n");
+}
+
+/** Normalises non-empty sensitive-file change lines for cross-checking between plan and pause. */
+export function normalizeSensitiveLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^[-*]\s+/, "")
+        .replace(/\s+/g, " ")
+        .replace(/\.$/, "")
+        .trim(),
+    )
+    .filter((line) => line !== "");
 }

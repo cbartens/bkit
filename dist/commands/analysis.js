@@ -20,6 +20,7 @@
 // All computation is advisory + inform-only; never gates any workflow.
 // See DE-34 for the shared-entrypoint + crash-isolation contract.
 import { AGENT_CONTEXT_CAP, UNJUSTIFIED_REASON, compactionBoundsProblem, foldFrom, } from "../ledgers/telemetry.js";
+import { mergeSpans } from "./workflow/time-split.js";
 // ---------------------------------------------------------------------------
 // Counts / rates summary
 // ---------------------------------------------------------------------------
@@ -67,6 +68,35 @@ export function computeElapsedStats(rows) {
         p50Minutes: durations[Math.floor(durations.length / 2)] ?? 0,
     };
 }
+/** Counts, rate, and ranked cause/workflow breakdowns for `ending: "failed"` outcome rows. */
+export function computeFailureStats(rows) {
+    const causeCounts = {};
+    const workflowCounts = {};
+    let failedRuns = 0;
+    for (const r of rows) {
+        if (r.ending !== "failed")
+            continue;
+        failedRuns++;
+        const cause = r.cause ?? "unknown";
+        causeCounts[cause] = (causeCounts[cause] ?? 0) + 1;
+        const wf = r.by?.workflow ?? "unknown";
+        workflowCounts[wf] = (workflowCounts[wf] ?? 0) + 1;
+    }
+    const totalRuns = rows.length;
+    const byCause = Object.entries(causeCounts)
+        .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+        .map(([cause, count]) => ({ cause, count }));
+    const byWorkflow = Object.entries(workflowCounts)
+        .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+        .map(([workflow, count]) => ({ workflow, count }));
+    return {
+        failedRuns,
+        totalRuns,
+        failureRate: totalRuns === 0 ? 0 : failedRuns / totalRuns,
+        byCause,
+        byWorkflow,
+    };
+}
 /** Over the outcome rows whose `build.challenge.gate` is set. */
 export function computeChallengeGate(rows) {
     const out = { runs: 0, small: 0, large: 0 };
@@ -82,6 +112,60 @@ export function computeChallengeGate(rows) {
     }
     return out;
 }
+/** Over the outcome rows whose `build.planReviewed` is a boolean. */
+export function computePlanReviewStats(rows) {
+    const out = { unreviewed: 0, total: 0 };
+    for (const r of rows) {
+        const reviewed = r.build?.planReviewed;
+        if (typeof reviewed !== "boolean")
+            continue;
+        out.total++;
+        if (!reviewed)
+            out.unreviewed++;
+    }
+    return out;
+}
+/** Aggregate `outcome.build.testProof` counters across outcome rows carrying them. */
+export function computeTestProofStats(rows) {
+    const out = {
+        runs: 0,
+        unprovenInput: 0,
+        replayAttempted: 0,
+        replayRed: 0,
+        replayRejectedFloor: 0,
+        replaySkippedByReason: {},
+        verdictReplayProven: 0,
+        verdictHistoryEquivalent: 0,
+        verdictOwnerRequired: 0,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 0,
+    };
+    for (const r of rows) {
+        const tp = r.build?.testProof;
+        if (tp === undefined)
+            continue;
+        out.runs++;
+        out.unprovenInput += tp.unprovenInput ?? 0;
+        out.replayAttempted += tp.replayAttempted ?? 0;
+        out.replayRed += tp.replayRed ?? 0;
+        out.replayRejectedFloor += tp.replayRejectedFloor ?? 0;
+        out.verdictReplayProven += tp.verdictReplayProven ?? 0;
+        out.verdictHistoryEquivalent += tp.verdictHistoryEquivalent ?? 0;
+        out.verdictOwnerRequired += tp.verdictOwnerRequired ?? 0;
+        out.reviewerErrors += tp.reviewerErrors ?? 0;
+        out.hashDriftRefusals += tp.hashDriftRefusals ?? 0;
+        out.managerVerifiedClosures += tp.managerVerifiedClosures ?? 0;
+        out.ownerWaivers += tp.ownerWaivers ?? 0;
+        if (tp.replaySkippedByReason) {
+            for (const [reason, count] of Object.entries(tp.replaySkippedByReason)) {
+                out.replaySkippedByReason[reason] = (out.replaySkippedByReason[reason] ?? 0) + count;
+            }
+        }
+    }
+    return out;
+}
 /** Each agent type's context peak over the outcome rows' `context` blocks, against `cap`. */
 export function computeAgentContext(rows, cap = AGENT_CONTEXT_CAP) {
     const by = {};
@@ -89,8 +173,11 @@ export function computeAgentContext(rows, cap = AGENT_CONTEXT_CAP) {
     for (const r of rows) {
         if (r.context === undefined)
             continue;
+        const entries = Object.entries(r.context.byAgent);
+        if (entries.length === 0)
+            continue;
         recorded++;
-        for (const [agent, a] of Object.entries(r.context.byAgent)) {
+        for (const [agent, a] of entries) {
             const e = (by[agent] ??= { agent, subagents: 0, runs: 0, peak: 0, overCap: 0 });
             e.subagents += a.runs;
             e.runs++;
@@ -104,6 +191,43 @@ export function computeAgentContext(rows, cap = AGENT_CONTEXT_CAP) {
         outcomes: rows.length,
         recorded,
         byAgent: Object.values(by).sort((a, b) => b.peak - a.peak || a.agent.localeCompare(b.agent)),
+    };
+}
+const COMPACTION_RECENT_WINDOW = 20;
+/**
+ * Sums advised, unadvised, and unreadable compaction counts across outcome rows and flags
+ * `midStepDecisionNeeded` when strictly more than 1 in 5 window-crossing chats went unadvised
+ * across the newest 20 `recommend-once` runs (ordered by `ts`).
+ */
+export function computeCompactionAdvice(rows) {
+    const counted = rows.filter((r) => r.context !== undefined &&
+        (typeof r.context.windowCrossedAdvised === "number" ||
+            typeof r.context.windowCrossedUnadvised === "number" ||
+            typeof r.context.sizeUnreadable === "number"));
+    let advised = 0;
+    let unadvised = 0;
+    let unreadable = 0;
+    for (const r of counted) {
+        advised += r.context?.windowCrossedAdvised ?? 0;
+        unadvised += r.context?.windowCrossedUnadvised ?? 0;
+        unreadable += r.context?.sizeUnreadable ?? 0;
+    }
+    const recent = [...counted].sort((a, b) => a.ts - b.ts).slice(-COMPACTION_RECENT_WINDOW);
+    let recentAdvised = 0;
+    let recentUnadvised = 0;
+    for (const r of recent) {
+        recentAdvised += r.context?.windowCrossedAdvised ?? 0;
+        recentUnadvised += r.context?.windowCrossedUnadvised ?? 0;
+    }
+    return {
+        runs: counted.length,
+        advised,
+        unadvised,
+        unreadable,
+        recentRuns: recent.length,
+        recentAdvised,
+        recentUnadvised,
+        midStepDecisionNeeded: recentUnadvised * 5 > recentAdvised + recentUnadvised,
     };
 }
 const SIZE_BUCKETS = [
@@ -419,25 +543,247 @@ export function computeCompactionRereads(outcomeRows, chatRows = []) {
         rate: compactions > 0 ? rereads / compactions : null,
     };
 }
+/** One row per outcome row whose `models` holds a `main` entry, from its first one. */
+export function computeRunHosts(rows) {
+    const out = [];
+    for (const r of rows) {
+        const main = (r.models ?? []).find((m) => m.role === "main");
+        if (main === undefined)
+            continue;
+        out.push({
+            workflow: r.by?.workflow ?? "",
+            run: r.run?.parentSha ?? "",
+            host: main.host,
+            model: main.model,
+            effort: main.effort,
+            source: main.source,
+        });
+    }
+    return out;
+}
+/** Aggregate manager unstick episodes, commit rows, and before/after transitions. */
+export function computeUnstickStats(outcomeRows) {
+    let runs = 0;
+    let episodes = 0;
+    let rows = 0;
+    const byKey = new Map();
+    for (const r of outcomeRows) {
+        const raw = r.unsticks;
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+            continue;
+        const u = raw;
+        if (typeof u.episodes !== "number" ||
+            !Number.isInteger(u.episodes) ||
+            u.episodes <= 0 ||
+            typeof u.rows !== "number" ||
+            !Number.isInteger(u.rows) ||
+            u.rows < 0 ||
+            !Array.isArray(u.list)) {
+            continue;
+        }
+        runs += 1;
+        episodes += u.episodes;
+        rows += u.rows;
+        for (const item of u.list) {
+            if (item === null || typeof item !== "object" || Array.isArray(item))
+                continue;
+            const ep = item;
+            if (typeof ep.effortBefore !== "string" ||
+                typeof ep.effortAfter !== "string" ||
+                typeof ep.modelBefore !== "string" ||
+                typeof ep.modelAfter !== "string") {
+                continue;
+            }
+            const key = `${ep.effortBefore}\0${ep.effortAfter}\0${ep.modelBefore}\0${ep.modelAfter}`;
+            const cur = byKey.get(key);
+            if (cur) {
+                cur.episodes += 1;
+            }
+            else {
+                byKey.set(key, {
+                    effortBefore: ep.effortBefore,
+                    effortAfter: ep.effortAfter,
+                    modelBefore: ep.modelBefore,
+                    modelAfter: ep.modelAfter,
+                    episodes: 1,
+                });
+            }
+        }
+    }
+    const transitions = [...byKey.values()].sort((a, b) => b.episodes - a.episodes ||
+        a.effortBefore.localeCompare(b.effortBefore) ||
+        a.effortAfter.localeCompare(b.effortAfter) ||
+        a.modelBefore.localeCompare(b.modelBefore) ||
+        a.modelAfter.localeCompare(b.modelAfter));
+    return { runs, episodes, rows, transitions };
+}
+function percentiles(values) {
+    if (values.length === 0)
+        return { p50: null, p90: null };
+    const sorted = [...values].sort((a, b) => a - b);
+    const p50 = sorted[Math.floor(sorted.length / 2)];
+    const p90 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.9) - 1)];
+    return { p50, p90 };
+}
+/** Per-kind p50/p90 across non-failed `build` outcome rows that carry `time.split`. */
+export function computeBuildTimeSplit(rows) {
+    const splitRows = rows.filter((r) => r.by?.workflow === "build" && r.ending !== "failed" && r.time?.split !== undefined);
+    const agentWork = [];
+    const tests = [];
+    const lockWait = [];
+    const ownerWait = [];
+    const idle = [];
+    const idleByHost = Object.create(null);
+    for (const r of splitRows) {
+        const s = r.time.split;
+        const host = (r.models ?? []).find((m) => m.role === "main")?.host ?? "unknown";
+        const byHost = (idleByHost[host] ??= { runs: 0, idleMeasuredRuns: 0 });
+        byHost.runs++;
+        if (typeof s.idle === "number")
+            byHost.idleMeasuredRuns++;
+        agentWork.push(s.agentWork);
+        tests.push(s.tests);
+        lockWait.push(s.lockWait);
+        ownerWait.push(s.ownerWait);
+        if (typeof s.idle === "number")
+            idle.push(s.idle);
+    }
+    return {
+        runs: splitRows.length,
+        idleMeasuredRuns: idle.length,
+        idleByHost: { ...idleByHost },
+        agentWork: percentiles(agentWork),
+        tests: percentiles(tests),
+        lockWait: percentiles(lockWait),
+        ownerWait: percentiles(ownerWait),
+        idle: percentiles(idle),
+    };
+}
+/** Machine-level `tests` lock busy share, queue time, peak concurrency and advice across all split build runs. */
+export function computeTestsLockBusy(rows) {
+    const splitBuilds = rows
+        .filter((r) => r.by?.workflow === "build" && r.time?.split !== undefined && r.testsLock !== undefined)
+        .sort((a, b) => a.ts - b.ts);
+    if (splitBuilds.length === 0) {
+        return {
+            runs: 0,
+            slots: null,
+            activeWindowMinutes: 0,
+            heldMinutes: 0,
+            busyShare: null,
+            queueMinutes: 0,
+            giveUps: 0,
+            peakConcurrentBuilds: 0,
+            queueingStartsAtBuilds: null,
+            adviceLine: "No split build runs with tests-lock timings recorded yet.",
+        };
+    }
+    let slots = null;
+    let heldMinutes = 0;
+    let queueMinutes = 0;
+    let giveUps = 0;
+    let workAndTests = 0;
+    const allSpans = [];
+    const sweepEvents = [];
+    for (const r of splitBuilds) {
+        const lock = r.testsLock;
+        const time = r.time;
+        const split = time.split;
+        if (typeof lock.slots === "number" && Number.isInteger(lock.slots) && lock.slots >= 1) {
+            slots = lock.slots;
+        }
+        heldMinutes += lock.heldMinutes;
+        queueMinutes += lock.waitMinutes;
+        giveUps += lock.giveUps;
+        workAndTests += split.agentWork + split.tests;
+        const runSpans = Array.isArray(time.activeSpans)
+            ? time.activeSpans
+            : time.end > time.start
+                ? [[time.start, time.end]]
+                : [];
+        for (const [a, b] of mergeSpans(runSpans)) {
+            allSpans.push([a, b]);
+            sweepEvents.push({ t: a, delta: 1 }, { t: b, delta: -1 });
+        }
+    }
+    const mergedWindow = mergeSpans(allSpans);
+    const activeWindowMs = mergedWindow.reduce((sum, [a, b]) => sum + (b - a), 0);
+    const activeWindowMinutes = Math.round((activeWindowMs / 60_000) * 10) / 10;
+    sweepEvents.sort((a, b) => a.t - b.t || a.delta - b.delta);
+    let cur = 0;
+    let peakConcurrentBuilds = 0;
+    for (const ev of sweepEvents) {
+        cur += ev.delta;
+        if (cur > peakConcurrentBuilds)
+            peakConcurrentBuilds = cur;
+    }
+    heldMinutes = Math.round(heldMinutes * 10) / 10;
+    queueMinutes = Math.round(queueMinutes * 10) / 10;
+    const busyShare = activeWindowMinutes > 0 && slots !== null && slots > 0
+        ? heldMinutes / (activeWindowMinutes * slots)
+        : null;
+    const testShare = workAndTests > 0 ? heldMinutes / workAndTests : 0;
+    const queueingStartsAtBuilds = slots !== null && slots > 0 && testShare > 0
+        ? Math.max(1, Math.floor(slots / testShare))
+        : null;
+    let adviceLine;
+    if (slots === null || slots <= 0) {
+        adviceLine = "Tests-lock slot count is unrecorded; concurrency threshold unavailable.";
+    }
+    else if (testShare <= 0 || queueingStartsAtBuilds === null) {
+        adviceLine = "No tests-lock hold time recorded; concurrency threshold unavailable.";
+    }
+    else {
+        const slotWord = slots === 1 ? "slot" : "slots";
+        const buildWord = queueingStartsAtBuilds === 1 ? "build" : "builds";
+        adviceLine = `With ${slots} tests-lock ${slotWord} and tests taking ${(testShare * 100).toFixed(0)}% of build work+test time, queueing starts at about ${queueingStartsAtBuilds} concurrent ${buildWord}.`;
+    }
+    return {
+        runs: splitBuilds.length,
+        slots,
+        activeWindowMinutes,
+        heldMinutes,
+        busyShare,
+        queueMinutes,
+        giveUps,
+        peakConcurrentBuilds,
+        queueingStartsAtBuilds,
+        adviceLine,
+    };
+}
 export function computeRunFigures(outcomeRows, counterRows, complianceRows, chatRows = []) {
+    const completedRows = outcomeRows.filter((r) => r.ending !== "failed");
     return {
         outcomes: outcomeRows.length,
         compliance: complianceRows.length,
-        elapsed: computeElapsedStats(outcomeRows),
-        regression: computeRegression(outcomeRows, counterRows),
+        elapsed: computeElapsedStats(completedRows),
+        regression: computeRegression(completedRows, counterRows),
+        failures: computeFailureStats(outcomeRows),
         complianceRates: computeComplianceRates(complianceRows),
         versionCompliance: computeVersionCompliance(complianceRows),
         challengeGate: computeChallengeGate(outcomeRows),
+        planReview: computePlanReviewStats(outcomeRows),
+        testProof: computeTestProofStats(outcomeRows),
         agentContext: computeAgentContext(outcomeRows),
+        compactionAdvice: computeCompactionAdvice(outcomeRows),
         compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
+        hosts: computeRunHosts(outcomeRows),
+        unsticks: computeUnstickStats(outcomeRows),
+        buildTimeSplit: computeBuildTimeSplit(completedRows),
+        testsLockBusy: computeTestsLockBusy(outcomeRows),
     };
 }
 function runFigureLines(label, f) {
     const p = `[bkit-analysis] [${label}]`;
     const lines = [`${p} Run outcomes: ${f.outcomes} | Compliance rows: ${f.compliance}`];
-    const { elapsed, regression, challengeGate, complianceRates, versionCompliance } = f;
+    const { elapsed, regression, failures, challengeGate, complianceRates, versionCompliance } = f;
     if (elapsed.count > 0) {
         lines.push(`${p} Duration (min): mean=${elapsed.meanMinutes.toFixed(1)} | p50=${elapsed.p50Minutes.toFixed(1)} | min=${elapsed.minMinutes} | max=${elapsed.maxMinutes}`);
+    }
+    if (failures.failedRuns > 0) {
+        const causes = failures.byCause.map((c) => `${c.cause}=${c.count}`).join(", ");
+        const causePart = causes ? ` (${causes})` : "";
+        lines.push(`${p} Failed runs: ${failures.failedRuns}/${failures.totalRuns} (${(failures.failureRate * 100).toFixed(1)}%)${causePart}`);
     }
     lines.push(`${p} #183 Size↔outcome regression (dispatch-size threshold: ${regression.dispatchSizeThreshold} lines added):`);
     for (const b of regression.buckets) {
@@ -461,8 +807,23 @@ function runFigureLines(label, f) {
             lines.push(`  v${v.version}: ${(v.passRate * 100).toFixed(1)}% pass (${v.totalRuns} runs)`);
         }
     }
+    if (f.testProof.runs > 0) {
+        const tp = f.testProof;
+        const skips = Object.entries(tp.replaySkippedByReason)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}=${v}`)
+            .join(", ");
+        lines.push(`${p} Test proof: runs=${tp.runs} | unproven=${tp.unprovenInput} | attempted=${tp.replayAttempted} | red=${tp.replayRed} | rejectedFloor=${tp.replayRejectedFloor} | replayProven=${tp.verdictReplayProven} | historyEquivalent=${tp.verdictHistoryEquivalent} | ownerRequired=${tp.verdictOwnerRequired} | reviewerErrors=${tp.reviewerErrors} | hashDriftRefusals=${tp.hashDriftRefusals} | managerVerifiedClosures=${tp.managerVerifiedClosures} | ownerWaivers=${tp.ownerWaivers}${skips ? ` | skipped(${skips})` : ""}`);
+    }
+    if (f.unsticks.episodes > 0) {
+        lines.push(`${p} Manager unsticks: ${f.unsticks.episodes} episodes across ${f.unsticks.runs} runs (${f.unsticks.rows} commit rows)`);
+    }
     const { compactions, rereads, rate } = f.compactionRereads;
     lines.push(`[bkit-analysis] (${label}) Post-compaction rules re-reads: ${rereads}/${compactions} (${rate !== null ? `${(rate * 100).toFixed(1)}%` : "n/a"})`);
+    const { compactionAdvice } = f;
+    if (compactionAdvice.runs > 0) {
+        lines.push(`${p} Compaction recommendations: runs=${compactionAdvice.runs} | advised=${compactionAdvice.advised} | unadvised=${compactionAdvice.unadvised} | unreadable=${compactionAdvice.unreadable}${compactionAdvice.midStepDecisionNeeded ? " | mid-step hook decision needed" : ""}`);
+    }
     return lines;
 }
 /**

@@ -69,6 +69,7 @@ beforeEach(() => {
   fs.writeFileSync(
     path.join(bin, PACKAGE_RUNNER),
     '#!/bin/sh\nfor a in "$@"; do echo "$a" >> "$FAKE_ARGS"; done\necho "ran $1"\n' +
+      'if [ -n "$SLOP_BASE_REF" ]; then echo "slop-base=$SLOP_BASE_REF"; fi\n' +
       'if [ -n "$FAKE_LOCK_GIVEUP" ]; then echo "[machine-lock] a reworded line the engine never reads"; printf "lock=tests\\noutcome=gave-up\\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\\n" > "$LOCAL_STACK_LOCK_STATUS_FILE"; exit 75; fi\n' +
       'if [ -n "$FAKE_LOCK_HELD" ]; then printf "lock=tests\\noutcome=held-too-long\\nholder=this gate — /tmp/here (pid 9, since 12:00:00)\\n" > "$LOCAL_STACK_LOCK_STATUS_FILE"; exit 124; fi\n' +
       'exit "${FAKE_EXIT:-0}"\n',
@@ -76,6 +77,7 @@ beforeEach(() => {
   );
   vi.stubEnv("FAKE_ARGS", argsFile);
   vi.stubEnv("FAKE_EXIT", "0");
+  vi.stubEnv("SLOP_BASE_REF", undefined);
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
 });
 afterEach(() => {
@@ -278,11 +280,12 @@ describe("deletedFiles", () => {
 });
 
 describe("importersOf", () => {
-  it("importersOf lists the unchanged files that mention a deleted file's name", () => {
+  it("importersOf lists the unchanged files that import or reference a deleted file's path", () => {
     checkout({});
     write("src/widget.ts", "export const w = 1;\n");
     write("src/user.ts", 'import { w } from "./widget";\n');
-    write("docs/notes.md", "see widget for details\n");
+    write("docs/notes.md", "see src/widget.ts for details\n");
+    write("docs/prose.md", "see widget for details\n");
     write("src/other.ts", "export const o = 2;\n");
     const base = commit("widget");
     fs.rmSync(path.join(cwd, "src/widget.ts"));
@@ -332,13 +335,76 @@ describe("importersOf", () => {
     checkout({});
     write("src/widget.ts", "export const w = 1;\n");
     write("src/user.ts", 'import { w } from "./widget";\n');
-    write("docs/plans/202611/1-widget-plan.md", "delete widget\n");
-    write("docs/decisions.jsonl", '{"summary":"widget"}\n');
-    write(".bkit/friction.jsonl", '{"summary":"widget"}\n');
+    write("docs/plans/202611/1-widget-plan.md", "delete src/widget.ts\n");
+    write("docs/decisions.jsonl", '{"summary":"src/widget.ts"}\n');
+    write(".bkit/friction.jsonl", '{"summary":"src/widget.ts"}\n');
     const base = commit("widget");
     fs.rmSync(path.join(cwd, "src/widget.ts"));
     expect(importersOf(cwd, base, ["src/widget.ts"])).toEqual(
       new Map([["src/widget.ts", ["src/user.ts"]]]),
+    );
+  });
+
+  it("importersOf ignores bare common stems like config or user while finding real importers", () => {
+    checkout({});
+    write("packages/ai/src/prompts/error-analysis/config.ts", "export const cfg = 1;\n");
+    write("packages/ai/src/prompts/error-analysis/user.ts", "export const usr = 1;\n");
+    write(
+      "packages/ai/src/prompts/error-analysis/runner.ts",
+      'import { cfg } from "./config.js";\nimport { usr } from "./user";\n',
+    );
+    write(
+      "packages/ai/src/prompts/error-analysis/sub/helper.ts",
+      'import { cfg } from "../config";\n',
+    );
+    write("packages/ai/src/prompts/index.ts", 'import { cfg } from "./error-analysis/config";\n');
+    write("packages/ai/src/app.ts", 'import { usr } from "@/prompts/error-analysis/user";\n');
+    write("packages/web/src/app.ts", 'export const config = { user: "alice" };\n');
+    write("packages/web/src/other.ts", 'import { c } from "./config";\n');
+    write(
+      "packages/ai/src/prompts/error-analysis/other.ts",
+      'import { s } from "./config-schema";\n',
+    );
+    write("packages/ai/src/prompts/error-analysis/sub/local.ts", 'import { c } from "./config";\n');
+    const base = commit("prompts");
+    fs.rmSync(path.join(cwd, "packages/ai/src/prompts/error-analysis/config.ts"));
+    fs.rmSync(path.join(cwd, "packages/ai/src/prompts/error-analysis/user.ts"));
+    expect(
+      importersOf(cwd, base, [
+        "packages/ai/src/prompts/error-analysis/config.ts",
+        "packages/ai/src/prompts/error-analysis/user.ts",
+      ]),
+    ).toEqual(
+      new Map([
+        [
+          "packages/ai/src/prompts/error-analysis/config.ts",
+          [
+            "packages/ai/src/prompts/error-analysis/runner.ts",
+            "packages/ai/src/prompts/error-analysis/sub/helper.ts",
+            "packages/ai/src/prompts/index.ts",
+          ],
+        ],
+        [
+          "packages/ai/src/prompts/error-analysis/user.ts",
+          ["packages/ai/src/app.ts", "packages/ai/src/prompts/error-analysis/runner.ts"],
+        ],
+      ]),
+    );
+  });
+
+  it("importersOf matches relative and filename references for root-level deleted files without matching bare words", () => {
+    checkout({});
+    write("config.ts", "export const rootCfg = 1;\n");
+    write("index.ts", 'import { rootCfg } from "./config";\n');
+    write("src/app.ts", 'import { rootCfg } from "../config.js";\n');
+    write("scripts/run.sh", "tsx config.ts\n");
+    write("src/other.ts", 'import { localCfg } from "./config";\n');
+    write("src/prose.ts", "export const config = 1;\n");
+    write("docs/nested.md", "see packages/a/config.ts\n");
+    const base = commit("root-config");
+    fs.rmSync(path.join(cwd, "config.ts"));
+    expect(importersOf(cwd, base, ["config.ts"])).toEqual(
+      new Map([["config.ts", ["index.ts", "scripts/run.sh", "src/app.ts"]]]),
     );
   });
 });
@@ -488,6 +554,50 @@ describe("tests changed", () => {
     expect(r.code).toBe(2);
     expect(ranWith()).toBeNull();
   });
+
+  it("tests changed changed-since exits 81 with the load reading as lockHolder and runs no gate", async () => {
+    checkout({ [BKIT_GATE_CHANGED_SCRIPT]: "x" });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_GATE_CHANGED_SCRIPT]: "x" },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    commit("set low load limit");
+    write("src/a.ts", "changed\n");
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    const r = await changed(["--lock-wait-s=0"]);
+    expect(r.code).toBe(81);
+    expect(ranWith()).toBeNull();
+    expect(r.json).toMatchObject({
+      verdict: null,
+      exitCode: 75,
+      lockHolder: expect.stringContaining("1-minute load"),
+    });
+  });
+
+  it("tests changed prints the waiting-for-room note while it waits", async () => {
+    checkout({ [BKIT_GATE_CHANGED_SCRIPT]: "x" });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_GATE_CHANGED_SCRIPT]: "x" },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    commit("set low load limit");
+    write("src/a.ts", "changed\n");
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    const r = await changed(["--lock-wait-s=0"]);
+    expect(r.code).toBe(81);
+    expect(r.err).toContain("waiting for room");
+    expect(ranWith()).toBeNull();
+  });
 });
 
 describe("tests changed default base", () => {
@@ -497,6 +607,92 @@ describe("tests changed default base", () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
   };
+
+  it("a feature without an active run does not inherit the sole foreign run slop base", async () => {
+    const a = checkout({ [STATIC]: "x" });
+    write("src/b.ts", "local dev\n");
+    const b = commit("local dev start");
+    git("checkout", "-qb", "feat/current");
+    expect(git("branch", "--show-current")).toBe("feat/current");
+    expect(spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd }).status).toBe(0);
+    vi.stubEnv("SLOP_BASE_REF", undefined);
+    vi.stubEnv("BKIT_SLOP_RUN_START_BASE", undefined);
+    const current = "docs/plans/202612/logs/current/status.jsonl";
+    const foreign = "docs/plans/202612/logs/foreign/status.jsonl";
+    const started = (parentSha: string) => ({
+      type: "workflow-started",
+      workflow: "build",
+      parentSha,
+      at: "2026-12-01T00:00:00Z",
+    });
+    write(foreign, JSON.stringify(started(a)) + "\n");
+    write(
+      current,
+      [started(b), { type: "workflow-done", workflow: "build", at: "2026-12-01T00:01:00Z" }]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+    write("src/a.ts", "feature edit\n");
+
+    const closed = await changed([`--fallback=${STATIC}`]);
+    expect(closed.code).toBe(0);
+    expect(closed.json).toMatchObject({ files: ["src/a.ts"], gate: STATIC, verdict: "PASS" });
+    expect(closed.err).toContain(`ran ${STATIC}`);
+    expect.soft(closed.err, "completed current run").not.toContain("slop-base=");
+    fs.rmSync(path.join(cwd, current));
+    const absent = await changed([`--fallback=${STATIC}`]);
+    expect(absent.code).toBe(0);
+    expect(absent.json).toMatchObject({ files: ["src/a.ts"], gate: STATIC, verdict: "PASS" });
+    expect(absent.err).toContain(`ran ${STATIC}`);
+    expect.soft(absent.err, "absent current journal").not.toContain("slop-base=");
+
+    write(current, JSON.stringify(started(b)) + "\n");
+    const active = await changed([`--fallback=${STATIC}`]);
+    expect(active.code).toBe(0);
+    expect(active.json).toMatchObject({ files: ["src/a.ts"], gate: STATIC, verdict: "PASS" });
+    expect(active.err).toContain(`slop-base=${b}`);
+    expect(active.err).not.toContain(`slop-base=${a}`);
+  });
+
+  it("tests changed passes the active run's start commit to the gate as SLOP_BASE_REF", async () => {
+    const start = checkout({ [STATIC]: "x" });
+    git("checkout", "-qb", "feat/1-x");
+    appendRow({
+      type: "workflow-started",
+      workflow: "build",
+      parentSha: start,
+      at: "2026-12-01T00:00:00Z",
+    });
+    write("src/a.ts", "feature edit\n");
+    const head = commit("feature changes after run start");
+    expect(spawnSync("git", ["merge-base", "--is-ancestor", start, "HEAD"], { cwd }).status).toBe(
+      0,
+    );
+    const first = await changed([`--fallback=${STATIC}`]);
+    expect(first.code).toBe(0);
+    expect(first.json).toMatchObject({ gate: STATIC, verdict: "PASS", exitCode: 0 });
+    expect(first.err).toContain(`slop-base=${start}`);
+    expect(first.err.split(`slop base: ${start} — the run's start commit`)).toHaveLength(2);
+
+    // --base remains the changed-file selector, independently of the scanner's base.
+    const selection = await changed([`--fallback=${STATIC}`, `--base=${head}`]);
+    expect(selection.code).toBe(0);
+    expect(selection.err).toContain(`slop-base=${start}`);
+    vi.stubEnv("SLOP_BASE_REF", head);
+    const override = await changed([`--fallback=${STATIC}`]);
+    expect(override.code).toBe(0);
+    expect(override.err).toContain(`slop-base=${head}`);
+    expect(override.err).not.toContain("slop base:");
+    vi.stubEnv("SLOP_BASE_REF", "");
+    expect((await changed([`--fallback=${STATIC}`])).err).toContain(`slop-base=${start}`);
+    vi.stubEnv("SLOP_BASE_REF", undefined);
+    fs.rmSync(path.join(cwd, STATUS_REL));
+    const noRun = await changed([`--fallback=${STATIC}`]);
+    expect(noRun.code).toBe(0);
+    expect(noRun.json).toMatchObject({ gate: STATIC, verdict: "PASS" });
+    expect(noRun.err).not.toContain("slop-base=");
+    expect(noRun.err).not.toContain("slop base:");
+  });
   /**
    * A run in flight: its start row in one commit, then a previous step that committed
    * `src/prev.ts` together with its `step-done` row. Returns nothing; HEAD is that commit.

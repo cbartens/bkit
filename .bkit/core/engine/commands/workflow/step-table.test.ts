@@ -6,9 +6,43 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
-import { WORKFLOW_STEPS, runProgress, type ResumableWorkflow } from "./step-table";
+import type { Step, WorkflowRun } from "../../ledgers/status";
+import {
+  DECISION_ROUTES,
+  WORKFLOW_STEPS,
+  resolveDecisionTarget,
+  resumePoint,
+  runProgress,
+  type ResumableWorkflow,
+} from "./step-table";
 
 const dirs: string[] = [];
+it("resumePoint places holistic retry decisions at Step 9 Plan Gaps Remediate and runProgress keeps holistic fixes ungrouped after all groups", async () => {
+  const file = log([
+    ...setUp("build"),
+    done("build", "build-plan-verify-holistic", { verdict: "FAIL" }),
+    done("build", "build-decision", { route: "retry" }),
+  ]);
+  expect((await resume("build", file)).json).toMatchObject({
+    step: "build-plan-gaps-remediate-holistic",
+    number: 9,
+    title: "Plan Gaps Remediate",
+    group: null,
+  });
+  const progress = runProgress({
+    workflow: "build",
+    step: "build-plan-gaps-remediate-holistic",
+    number: 9,
+    groups: [1, 2, 3],
+    group: 1,
+  });
+  expect(progress.progressLine).toContain("Step 9/16 Plan Gaps Remediate");
+  expect(progress.progressLine).not.toContain("Group 1 of");
+  expect(progress.percent).toBeGreaterThan(
+    runProgress({ workflow: "build", step: "build-plan-verify", groups: [1, 2, 3], group: 3 })
+      .percent,
+  );
+});
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -37,7 +71,7 @@ function log(rows: object[]) {
   return file;
 }
 
-async function resume(workflow: string, file: string) {
+async function resume(workflow: string, file: string, cwd = process.cwd()) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCommand(
@@ -45,6 +79,7 @@ async function resume(workflow: string, file: string) {
     COMMANDS,
     {
       classicVerbs: new Set(["status"]),
+      cwd,
       io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
     },
   );
@@ -56,6 +91,10 @@ const setUp = (workflow: ResumableWorkflow) => [
   started(workflow),
   ...WORKFLOW_STEPS[workflow].filter((s) => s.setup).map((s) => done(workflow, s.step!)),
 ];
+
+function expectedProgressStep(position: { step?: string; number: number }): number {
+  return position.step === "build-plan-gaps-remediate-holistic" ? 10 : position.number;
+}
 
 describe("workflow progress", () => {
   it("workflow progress runProgress flat workflow", () => {
@@ -120,8 +159,9 @@ describe("workflow progress", () => {
     const totals = { design: 12, plan: 8, build: 16, debug: 11, ship: 12 };
     for (const workflow of Object.keys(totals) as ResumableWorkflow[]) {
       for (const position of WORKFLOW_STEPS[workflow]) {
-        const result = runProgress({ workflow, number: position.number });
-        expect(result.percent).toBe(Math.round((100 * position.number) / totals[workflow]));
+        const result = runProgress({ workflow, step: position.step, number: position.number });
+        const progressStep = expectedProgressStep(position);
+        expect(result.percent).toBe(Math.round((100 * progressStep) / totals[workflow]));
         expect(result.progressLine).toContain(
           `Step ${position.number}/${totals[workflow]} ${position.title}`,
         );
@@ -130,9 +170,15 @@ describe("workflow progress", () => {
     expect(runProgress({ workflow: "ship", number: 3 }).progressLine).toBe(
       "Progress: ███░░░░░░░ 25% · Step 3/12 Base Check",
     );
+    expect(
+      runProgress({ workflow: "ship", step: "ship-regression-guard", number: 3 }).progressLine,
+    ).toBe("Progress: ███░░░░░░░ 25% · Step 3/12 Base Check");
     expect(runProgress({ workflow: "ship", number: 9 }).progressLine).toBe(
       "Progress: ████████░░ 75% · Step 9/12 Re-validate",
     );
+    expect(
+      runProgress({ workflow: "ship", step: "ship-bookkeeping-push", number: 9 }).progressLine,
+    ).toBe("Progress: ████████░░ 75% · Step 9/12 Re-validate");
     expect(runProgress({ workflow: "build", step: "build-plan-tests" }).percent).toBe(
       runProgress({ workflow: "build", step: "build-plan-tasks" }).percent,
     );
@@ -225,6 +271,83 @@ describe("bkit status resume", () => {
     });
   });
 
+  it("a passing build-group-gate after a PASS verify resumes at Plan Execute (Step 7) with no group", async () => {
+    for (const verdict of ["PASS", "CONCERNS", "SKIPPED"]) {
+      const file = log([
+        ...setUp("build"),
+        done("build", "build-plan-verify", { group: 1, verdict: "FAIL" }),
+        done("build", "build-plan-gaps-remediate", { group: 1 }),
+        done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+        done("build", "build-group-gate", { group: 1, verdict }),
+      ]);
+      expect((await resume("build", file)).json, verdict).toMatchObject({
+        step: "build-plan-tasks",
+        number: 7,
+        title: "Plan Execute",
+        after: "build-group-gate",
+        group: null,
+      });
+    }
+  });
+
+  it("a failed build-group-gate or a non-PASS verify resumes at Plan Verify (Step 8) for the same group", async () => {
+    const cases: Array<[string, () => object[], number]> = [
+      [
+        "gate FAIL after verify PASS",
+        () => [
+          done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+          done("build", "build-group-gate", { group: 1, verdict: "FAIL" }),
+        ],
+        1,
+      ],
+      [
+        "gate PASS after verify CONCERNS",
+        () => [
+          done("build", "build-plan-verify", { group: 2, verdict: "CONCERNS" }),
+          done("build", "build-group-gate", { group: 2, verdict: "PASS" }),
+        ],
+        2,
+      ],
+      [
+        "gate PASS after verify FAIL",
+        () => [
+          done("build", "build-plan-verify", { group: 2, verdict: "FAIL" }),
+          done("build", "build-group-gate", { group: 2, verdict: "PASS" }),
+        ],
+        2,
+      ],
+      [
+        "gate PASS with no verify row for that group",
+        () => [
+          done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+          done("build", "build-group-gate", { group: 2, verdict: "PASS" }),
+        ],
+        2,
+      ],
+      [
+        "gate PASS when latest verify for that group regressed from PASS to CONCERNS",
+        () => [
+          done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+          done("build", "build-group-gate", { group: 1, verdict: "FAIL" }),
+          done("build", "build-plan-gaps-remediate", { group: 1 }),
+          done("build", "build-plan-verify", { group: 1, verdict: "CONCERNS" }),
+          done("build", "build-group-gate", { group: 1, verdict: "PASS" }),
+        ],
+        1,
+      ],
+    ];
+    for (const [label, rows, group] of cases) {
+      const file = log([...setUp("build"), ...rows()]);
+      expect((await resume("build", file)).json, label).toMatchObject({
+        step: "build-plan-verify",
+        number: 8,
+        title: "Plan Verify",
+        after: "build-group-gate",
+        group,
+      });
+    }
+  });
+
   it("the challenge round comes from status.jsonl, not the plan files", async () => {
     // No plan file exists here: the round is read from the build-challenge row alone.
     const round = async (rows: object[]) => (await resume("build", log(rows))).json.challengeRound;
@@ -295,6 +418,23 @@ describe("bkit status resume", () => {
     });
   });
 
+  it.each([
+    ["FAIL", "design-summary", 10],
+    ["CONCERNS", "design-workstream-suggest", 11],
+    ["PASS", "design-workstream-suggest", 11],
+  ])("a design summary with verdict %s resumes at %s (Step %i)", async (verdict, step, number) => {
+    const file = log([
+      ...setUp("design"),
+      done("design", "design-organise", { verdict: "PASS" }),
+      done("design", "design-summary", { verdict, attempt: 1 }),
+    ]);
+    expect((await resume("design", file)).json).toMatchObject({
+      step,
+      number,
+      after: "design-summary",
+    });
+  });
+
   it("bkit status resume ignores ship rows for the removed failure steps", async () => {
     const file = log([
       ...setUp("ship"),
@@ -352,21 +492,39 @@ describe("bkit status resume", () => {
   });
 
   it.each([
-    ["build-plan-verify-holistic", "retry", "build-plan-gaps-remediate-holistic"],
-    ["build-plan-gaps-remediate-holistic", "retry", "build-plan-gaps-remediate-holistic"],
-    ["build-plan-verify-holistic", "holistic", "build-plan-verify-holistic"],
-  ])("a decision after %s with route %s resumes at %s", async (prior, route, step) => {
-    const file = log([
-      ...setUp("build"),
-      done("build", prior, { verdict: "FAIL" }),
-      done("build", "build-decision", { route }),
-    ]);
-    expect((await resume("build", file)).json).toMatchObject({
-      step,
+    {
+      prior: "build-plan-verify-holistic",
+      route: "retry",
+      step: "build-plan-gaps-remediate-holistic",
+      number: 9,
+    },
+    {
+      prior: "build-plan-gaps-remediate-holistic",
+      route: "retry",
+      step: "build-plan-gaps-remediate-holistic",
+      number: 9,
+    },
+    {
+      prior: "build-plan-verify-holistic",
+      route: "holistic",
+      step: "build-plan-verify-holistic",
       number: 10,
-      after: "build-decision",
-    });
-  });
+    },
+  ])(
+    "a decision after $prior with route $route resumes at $step",
+    async ({ prior, route, step, number }) => {
+      const file = log([
+        ...setUp("build"),
+        done("build", prior, { verdict: "FAIL" }),
+        done("build", "build-decision", { route }),
+      ]);
+      expect((await resume("build", file)).json).toMatchObject({
+        step,
+        number,
+        after: "build-decision",
+      });
+    },
+  );
 
   it("a continue decision after a holistic round resumes at Build Challenge", async () => {
     for (const prior of ["build-plan-verify-holistic", "build-plan-gaps-remediate-holistic"]) {
@@ -408,7 +566,7 @@ describe("bkit status resume", () => {
     ]);
     expect((await resume("build", file)).json).toMatchObject({
       step: "build-plan-gaps-remediate-holistic",
-      number: 10,
+      number: 9,
       after: "build-decision",
     });
   });
@@ -443,7 +601,14 @@ describe("bkit status resume", () => {
   });
 
   it("challengeDone is true once a round-2 challenge has merged", async () => {
-    const doneOf = async (rows: object[]) => (await resume("build", log(rows))).json.challengeDone;
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-resume-limits-")));
+    dirs.push(cwd);
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ bkit: { workflows: { build: { challenge: { maxAttempts: 2 } } } } }),
+    );
+    const doneOf = async (rows: object[]) =>
+      (await resume("build", log(rows), cwd)).json.challengeDone;
     const r1 = [...setUp("build"), done("build", "build-challenge", { round: 1 })];
     expect(await doneOf(r1)).toBe(false);
     const r2 = [
@@ -630,5 +795,95 @@ describe("bkit status resume", () => {
     const bad = log([]);
     fs.writeFileSync(bad, "not json\n");
     expect((await resume("build", bad)).code).toBe(3);
+  });
+});
+
+describe("Decision Pause routing table", () => {
+  /** An active build run whose DONE rows are `rows`. */
+  const buildRun = (rows: Array<{ step: string } & Record<string, unknown>>): WorkflowRun[] => [
+    {
+      workflow: "build",
+      startedAt: "2026-10-01T00:00:00Z",
+      status: "IN_PROGRESS",
+      steps: rows.map((r, i) => ({
+        status: "DONE",
+        at: `2026-10-01T00:00:${String(i + 1).padStart(2, "0")}Z`,
+        parentSha: SHA,
+        artifacts: [],
+        ...r,
+      })) as Step[],
+    },
+  ];
+  const stepsOf = (route: string, step?: string) =>
+    buildRun([
+      ...setUp("build")
+        .slice(1)
+        .flatMap((r) => ("step" in r && typeof r.step === "string" ? [{ step: r.step }] : [])),
+      { step: step ?? "build-plan-verify-holistic" },
+      { step: "build-decision", route },
+    ]);
+
+  it("DECISION_ROUTES and resolveDecisionTarget resolve summary and route holistic, holistic continue, and holistic resume to build-plan-tasks when openTakeover is true", () => {
+    expect(DECISION_ROUTES.build?.routes.summary).toBe("build-summary");
+    expect(DECISION_ROUTES.build?.routes.fix).toBe("build-plan-tasks");
+
+    const resolve = (
+      route: string,
+      prior: string | undefined,
+      flags: { pendingTakeover?: boolean; openTakeover?: boolean } = {},
+    ) => resolveDecisionTarget("build", route, prior, flags);
+    expect(resolve("summary", undefined)).toBe("build-summary");
+    expect(resolve("fix", undefined)).toBe("build-plan-tasks");
+    expect(resolve("verify", undefined)).toBe("build-plan-verify");
+    expect(resolve("tests", undefined)).toBe("build-run-tests");
+    expect(resolve("retry", "build-plan-verify")).toBe("build-plan-gaps-remediate");
+    expect(resolve("nonsense", undefined)).toBeUndefined();
+
+    // Without an unticked takeover task, holistic and holistic continue keep their routes.
+    expect(resolve("holistic", undefined)).toBe("build-plan-verify-holistic");
+    expect(resolve("continue", "build-plan-verify-holistic")).toBe("build-challenge");
+    expect(resolve("continue", "build-holistic-gate")).toBe("build-challenge");
+    expect(resolve("continue", "build-plan-verify")).toBe("build-plan-tasks");
+
+    // An unticked takeover task sends the holistic routes to Step 7 first.
+    expect(resolve("holistic", undefined, { openTakeover: true })).toBe("build-plan-tasks");
+    expect(resolve("continue", "build-plan-verify-holistic", { openTakeover: true })).toBe(
+      "build-plan-tasks",
+    );
+    expect(resolve("continue", "build-holistic-gate", { openTakeover: true })).toBe(
+      "build-plan-tasks",
+    );
+    // Other routes are untouched by it.
+    expect(resolve("tests", undefined, { openTakeover: true })).toBe("build-run-tests");
+    expect(resolve("summary", undefined, { openTakeover: true })).toBe("build-summary");
+
+    // pendingTakeover is only about unrecorded red tests: alone it moves nothing.
+    expect(resolve("holistic", undefined, { pendingTakeover: true })).toBe(
+      "build-plan-verify-holistic",
+    );
+    expect(resolve("continue", "build-plan-verify-holistic", { pendingTakeover: true })).toBe(
+      "build-challenge",
+    );
+
+    // resumePoint reads the recorded row the same way.
+    const point = (route: string, openTakeover?: boolean) =>
+      resumePoint(stepsOf(route), "build", undefined, openTakeover);
+    expect(point("holistic", true)).toMatchObject({ step: "build-plan-tasks", number: 7 });
+    expect(point("continue", true)).toMatchObject({ step: "build-plan-tasks", number: 7 });
+    expect(point("holistic", false)).toMatchObject({
+      step: "build-plan-verify-holistic",
+      number: 10,
+    });
+    expect(point("continue", false)).toMatchObject({ step: "build-challenge", number: 11 });
+  });
+
+  it("resolves build decision route plan to build-plan-current", () => {
+    expect(DECISION_ROUTES.build?.routes.plan).toBe("build-plan-current");
+    expect(resolveDecisionTarget("build", "plan", undefined)).toBe("build-plan-current");
+    expect(resolveDecisionTarget("build", "plan", "build-plan-convert")).toBe("build-plan-current");
+    expect(resumePoint(stepsOf("plan", "build-plan-convert"), "build")).toMatchObject({
+      step: "build-plan-current",
+      number: 5,
+    });
   });
 });

@@ -9,6 +9,7 @@ import {
   ANY_WRITER,
   APPEND_LEDGERS,
   DEFERRAL_REASONS,
+  FAILURE_CAUSES,
   FEATURE_STATUSES,
   KIND_WRITERS,
   MAX_ROWS_BEFORE_ROLLUP,
@@ -1549,6 +1550,88 @@ describe("outcome — shape and inline-jq parity", () => {
     expect(validate(outcomeEvent({ ending: "paused" })).reason).toBe(
       `outcome ending must be ${[...OUTCOME_ENDINGS].join("|")} (got: paused)`,
     );
+  });
+
+  it("validate accepts outcome.models entries and refuses an unknown role or source", () => {
+    const main = {
+      role: "main",
+      host: "claude-code",
+      model: "claude-opus-5-5",
+      effort: "medium",
+      agent: null,
+      source: "read",
+    };
+    const sub = {
+      role: "subagent",
+      host: "claude-code",
+      model: "claude-sonnet-5-5",
+      effort: null,
+      agent: "bkit-build-plan-tests",
+      source: "matched",
+    };
+    const configured = { ...sub, model: "claude-opus-5-5", effort: "high", source: "configured" };
+    const unread = { ...main, host: "antigravity", model: null, effort: null };
+    expect(validate(outcomeEvent({ models: [main, sub, configured, unread] }))).toEqual({
+      ok: true,
+    });
+    expect(validate(outcomeEvent({ models: [] }))).toEqual({ ok: true });
+    // A row without models still validates, as every older row does.
+    expect(validate(outcomeEvent())).toEqual({ ok: true });
+
+    const refused: unknown[] = [
+      "not an array",
+      [{ ...main, role: "orchestrator" }],
+      [{ ...main, source: "guessed" }],
+      [{ ...main, host: 7 }],
+      [{ ...main, host: undefined }],
+      [{ ...main, model: 5 }],
+      [{ ...main, effort: false }],
+      [{ ...sub, agent: ["bkit-build-plan-tests"] }],
+      ["main"],
+      [main, null],
+    ];
+    for (const models of refused) {
+      const result = validate(outcomeEvent({ models }));
+      expect(result.ok, JSON.stringify(models)).toBe(false);
+      expect(result.reason, JSON.stringify(models)).toContain("models");
+    }
+  });
+
+  it("validate refuses an outcome models entry whose agent is over 128 characters or holds a control character, without echoing it", () => {
+    const sub = {
+      role: "subagent",
+      host: "claude-code",
+      model: "claude-sonnet-5-5",
+      effort: "medium",
+      agent: "bkit-build-plan-tests",
+      source: "configured",
+    };
+    const accepted = [
+      sub,
+      { ...sub, agent: "a".repeat(128) },
+      { ...sub, agent: "plugin:agent.v2-x" },
+      { ...sub, model: "openrouter/deepseek/deepseek-v4.1-flash-1214", effort: "max" },
+    ];
+    for (const m of accepted) {
+      expect(validate(outcomeEvent({ models: [m] })), JSON.stringify(m)).toEqual({ ok: true });
+    }
+    const refused = [
+      { ...sub, agent: "a".repeat(129) },
+      { ...sub, agent: `${"x".repeat(5000)}\n\u001b[31m` },
+      { ...sub, agent: "bkit\u001b]0;title\u0007" },
+      { ...sub, agent: "two words" },
+      { ...sub, agent: "" },
+      { ...sub, model: `claude\u001b[2J` },
+      { ...sub, model: "m".repeat(129) },
+      { ...sub, effort: "high\nlow" },
+    ];
+    for (const m of refused) {
+      const result = validate(outcomeEvent({ models: [m] }));
+      expect(result.ok, JSON.stringify(m)).toBe(false);
+      expect(result.reason, JSON.stringify(m)).toContain("models[0]");
+      expect(result.reason).not.toContain("\u001b");
+      expect(result.reason).not.toContain("xxxxxxxxxx");
+    }
   });
 
   it("keeps publish false on the outcome row", () => {
@@ -3518,5 +3601,711 @@ describe("validate — chat usage.byRun object maps and sub-blocks", () => {
     expect(validate(okNull)).toEqual({ ok: true });
     expect(validate(okEmpty)).toEqual({ ok: true });
     expect(validate(okMap)).toEqual({ ok: true });
+  });
+});
+
+describe("decision rows: decided provenance", () => {
+  const orchestrator = { workflow: "build", step: "build-close-workflow" };
+  const subagent = {
+    workflow: "build",
+    step: "build-plan-tests",
+    subagent: "bkit-plan-generate",
+    model: "m",
+  };
+  const decided = (by: Row, over: Row = {}) =>
+    decisionEvent("k", { by, decided: { step: 3, ...over } });
+
+  it("decided.by follows the writer kind", () => {
+    // A subagent writes on its own: agent. An orchestrator relays the owner's call: owner.
+    expect(validate(decided(subagent, { by: "agent" })).ok).toBe(true);
+    expect(validate(decided(orchestrator, { by: "owner" })).ok).toBe(true);
+    const wrongAgent = validate(decided(subagent, { by: "owner" }));
+    expect(wrongAgent.ok).toBe(false);
+    expect(wrongAgent.reason).toContain("decided.by");
+    const wrongOwner = validate(decided(orchestrator, { by: "agent" }));
+    expect(wrongOwner.ok).toBe(false);
+    expect(wrongOwner.reason).toContain("decided.by");
+  });
+
+  it("a hand-written decided.by is refused", () => {
+    for (const by of ["manager", "headless", "", 5, null, ["agent"]]) {
+      const r = validate(decided(subagent, { by }));
+      expect(r.ok, JSON.stringify(by)).toBe(false);
+      expect(r.reason, JSON.stringify(by)).toContain("decided.by");
+    }
+    // A block that names no writer kind at all is not a valid attribution either.
+    const missing = validate(decisionEvent("k", { by: subagent, decided: { step: 3 } }));
+    expect(missing.ok).toBe(false);
+    expect(missing.reason).toContain("decided.by");
+  });
+
+  it("optional decided provenance validates its new fields without requiring a legacy backfill", () => {
+    const row = (d: unknown) => validate(decisionEvent("k", { by: subagent, decided: d }));
+    expect(row({ by: "agent", step: 1 }).ok).toBe(true);
+    expect(row({ by: "agent", step: 4, goal: "Fewer tokens" }).ok).toBe(true);
+    expect(row({ by: "agent", step: 7 }).ok).toBe(true);
+    for (const step of [0, 8, 2.5, "3", null, -1]) {
+      const r = row({ by: "agent", step });
+      expect(r.ok, `step ${JSON.stringify(step)}`).toBe(false);
+      expect(r.reason, `step ${JSON.stringify(step)}`).toContain("decided.step");
+    }
+    for (const goal of ["", 4, null, ["a"]]) {
+      const r = row({ by: "agent", step: 4, goal });
+      expect(r.ok, `goal ${JSON.stringify(goal)}`).toBe(false);
+      expect(r.reason, `goal ${JSON.stringify(goal)}`).toContain("decided.goal");
+    }
+    expect(row({ by: "agent", step: 3, extra: true }).ok).toBe(false);
+    expect(row("agent").ok).toBe(false);
+    // Legacy rows written before `decided` existed still validate, whoever wrote them.
+    expect(validate(decisionEvent("legacy")).ok).toBe(true);
+    expect(validate(decisionEvent("legacy", { by: subagent })).ok).toBe(true);
+  });
+});
+
+describe("outcome rows: build.planReviewed", () => {
+  it("validate accepts boolean build.planReviewed, rejects non-boolean values, and accepts legacy rows omitting planReviewed", () => {
+    expect(validate(outcomeEvent({ build: { planReviewed: true } }))).toEqual({ ok: true });
+    expect(validate(outcomeEvent({ build: { planReviewed: false } }))).toEqual({ ok: true });
+    expect(validate(outcomeEvent({ build: { redTests: 2 } }))).toEqual({ ok: true });
+    expect(validate(outcomeEvent({}))).toEqual({ ok: true });
+
+    for (const bad of ["true", 1, 0, null, {}]) {
+      const r = validate(outcomeEvent({ build: { planReviewed: bad } }));
+      expect(r.ok, JSON.stringify(bad)).toBe(false);
+      expect(r.reason, JSON.stringify(bad)).toContain("planReviewed");
+    }
+
+    const normalized = normalize(outcomeEvent({ build: { planReviewed: false } }));
+    expect((normalized as { build?: { planReviewed?: unknown } }).build?.planReviewed).toBe(false);
+  });
+});
+
+describe("failed outcome rows", () => {
+  it("validates failed outcome cause against FAILURE_CAUSES", () => {
+    const expectedCauses = [
+      "max-attempts",
+      "rebase-conflict",
+      "deferred-blocked",
+      "ci-failed",
+      "lock-failed",
+      "summary-failed",
+      "step-error",
+    ];
+    expect(OUTCOME_ENDINGS.has("failed")).toBe(true);
+    expect([...FAILURE_CAUSES].sort()).toEqual([...expectedCauses].sort());
+
+    for (const cause of expectedCauses) {
+      expect(
+        validate(
+          outcomeEvent({
+            ending: "failed",
+            cause,
+            failedStep: "build-verify",
+            summary: `Workflow build failed (${cause}) at step build-verify.`,
+          }),
+        ),
+        cause,
+      ).toEqual({ ok: true });
+    }
+
+    expect(
+      validate(
+        outcomeEvent({
+          ending: "failed",
+          cause: "step-error",
+          summary: "Workflow build failed (step-error).",
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    expect(validate(outcomeEvent({ ending: "failed" })).ok).toBe(false);
+    expect(validate(outcomeEvent({ ending: "failed", cause: "not-a-cause" })).ok).toBe(false);
+    expect(
+      validate(outcomeEvent({ ending: "failed", cause: "step-error", failedStep: "" })).ok,
+    ).toBe(false);
+    expect(
+      validate(outcomeEvent({ ending: "failed", cause: "step-error", failedStep: "   " })).ok,
+    ).toBe(false);
+    expect(validate(outcomeEvent({ ending: "done", cause: "step-error" })).ok).toBe(false);
+    expect(validate(outcomeEvent({ ending: "done", failedStep: "build-verify" })).ok).toBe(false);
+    expect(validate(outcomeEvent({ ending: "close-failed", cause: "ci-failed" })).ok).toBe(false);
+  });
+
+  it("keys failed outcome identity on time.start without changing done restatement", () => {
+    const sha = "a".repeat(40);
+    const failA = outcomeEvent({
+      ts: 1_700_000_060_000,
+      run: { parentSha: sha },
+      time: { start: 1_700_000_000_000, end: 1_700_000_060_000, totalMinutes: 1 },
+      ending: "failed",
+      cause: "step-error",
+      summary: "Workflow build failed (step-error) on first attempt.",
+    });
+    const failB = outcomeEvent({
+      ts: 1_700_000_660_000,
+      run: { parentSha: sha },
+      time: { start: 1_700_000_600_000, end: 1_700_000_660_000, totalMinutes: 1 },
+      ending: "failed",
+      cause: "max-attempts",
+      summary: "Workflow build failed (max-attempts) on second attempt.",
+    });
+    const failNoTime = outcomeEvent({
+      ts: 1_700_000_900_000,
+      run: { parentSha: sha },
+      time: null,
+      ending: "failed",
+      cause: "lock-failed",
+      summary: "Workflow build failed (lock-failed) with no start time.",
+    });
+
+    expect(identity(failA)).toBe(`outcome ${failA.repo} build failed:1700000000000`);
+    expect(identity(failB)).toBe(`outcome ${failB.repo} build failed:1700000600000`);
+    expect(identity(failNoTime)).toBe(`outcome ${failNoTime.repo} build failed:${sha}`);
+    expect(fold([failA, failB, failNoTime]).size).toBe(3);
+
+    const done = outcomeEvent({
+      ts: 1_700_001_000_000,
+      run: { parentSha: sha },
+      ending: "done",
+      summary: `Workflow build close ended done at ${sha}.`,
+    });
+    const closeFailed = outcomeEvent({
+      ts: 1_700_001_100_000,
+      run: { parentSha: sha },
+      ending: "close-failed",
+      summary: `Workflow build close restated as close-failed at ${sha}.`,
+    });
+    expect(identity(done)).toBe(`outcome ${done.repo} build ${sha}`);
+    expect(identity(closeFailed)).toBe(identity(done));
+    const foldedDone = fold([done, closeFailed]);
+    expect(foldedDone.size).toBe(1);
+    expect([...foldedDone.values()][0]).toMatchObject({ ending: "close-failed" });
+  });
+
+  it("workflowTelemetry excludes failed outcome rows from close baseline and current close row", () => {
+    const done1 = outcomeEvent({
+      ts: 1_700_000_100_000,
+      run: { parentSha: "1".repeat(40) },
+      time: timeOf(30),
+      ending: "done",
+    });
+    const done2 = outcomeEvent({
+      ts: 1_700_000_200_000,
+      run: { parentSha: "2".repeat(40) },
+      time: timeOf(30),
+      ending: "done",
+    });
+    const done3 = outcomeEvent({
+      ts: 1_700_000_300_000,
+      run: { parentSha: "3".repeat(40) },
+      time: timeOf(30),
+      ending: "done",
+    });
+    const failedEarly = outcomeEvent({
+      ts: 1_700_000_350_000,
+      run: { parentSha: "4".repeat(40) },
+      time: { start: 1_700_000_340_000, end: 1_700_000_350_000, totalMinutes: 1 },
+      ending: "failed",
+      cause: "step-error",
+      summary: "Workflow build failed (step-error) early.",
+    });
+    const currentDone = outcomeEvent({
+      ts: 1_700_000_400_000,
+      run: { parentSha: "5".repeat(40) },
+      time: timeOf(40),
+      ending: "done",
+    });
+    const failedNewer = outcomeEvent({
+      ts: 1_700_000_500_000,
+      run: { parentSha: "5".repeat(40) },
+      time: { start: 1_700_000_450_000, end: 1_700_000_500_000, totalMinutes: 5 },
+      ending: "failed",
+      cause: "max-attempts",
+      summary: "Workflow build failed (max-attempts) after close.",
+    });
+
+    const rows = [done1, done2, done3, failedEarly, currentDone, failedNewer];
+    const summary = workflowTelemetry(
+      {
+        state: fold(rows),
+        rowCount: rows.length,
+        malformedLineCount: 0,
+        versionCounts: { "6.3.0": rows.length },
+        maxRowsWarning: false,
+      },
+      "build",
+    );
+    const timeLine = summary.lines.find((line) => line.startsWith("| time.totalMinutes |"));
+    expect(timeLine).toBeDefined();
+    expect(timeLine).toContain("| 40 (");
+    expect(timeLine).toContain("| 30 (");
+    expect(timeLine).not.toContain("| 5 (");
+  });
+
+  it("enforces time.split, activeSpans and steps.split totals against totalMinutes and accepts idle null", () => {
+    const start = 1_700_000_000_000;
+    const min = 60_000;
+    const end = start + 20 * min;
+
+    const validMeasured = outcomeEvent({
+      summary: "Build run with valid five-way split and activeSpans.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [
+          [start, start + 10 * min],
+          [start + 14 * min, start + 18 * min],
+        ],
+      },
+      steps: {
+        total: {
+          n: 2,
+          totalMinutes: 20,
+          split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 4, tests: 4, lockWait: 2, ownerWait: 0, idle: 0 },
+          },
+          "build-decision": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 4, tests: 0, lockWait: 0, ownerWait: 4, idle: 2 },
+          },
+        },
+      },
+      testsLock: { slots: 2, heldMinutes: 4, waitMinutes: 2, giveUps: 0 },
+    });
+    expect(validate(validMeasured)).toEqual({ ok: true });
+
+    // idle: null is valid when transcripts are unmeasured, and testsLock.slots may be null.
+    const validNullIdle = outcomeEvent({
+      summary: "Build run with unmeasured idle null and null lock slots.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 10, tests: 4, lockWait: 2, ownerWait: 4, idle: null },
+        activeSpans: [
+          [start, start + 12 * min],
+          [start + 16 * min, start + 20 * min],
+        ],
+      },
+      steps: {
+        total: {
+          n: 1,
+          totalMinutes: 20,
+          split: { agentWork: 10, tests: 4, lockWait: 2, ownerWait: 4, idle: null },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 20,
+            split: { agentWork: 10, tests: 4, lockWait: 2, ownerWait: 4, idle: null },
+          },
+        },
+      },
+      testsLock: { slots: null, heldMinutes: 4, waitMinutes: 2, giveUps: 1 },
+    });
+    expect(validate(validNullIdle)).toEqual({ ok: true });
+
+    // Mismatched time.split sum (> 0.5 min off totalMinutes) is rejected.
+    const badTimeSplit = outcomeEvent({
+      summary: "Build run with mismatched time.split.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 5, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+      },
+    });
+    expect(validate(badTimeSplit).ok).toBe(false);
+    expect(totalsProblem({ ...badTimeSplit })).toBeDefined();
+
+    // Unsorted / overlapping / out-of-bounds / wrong-sum activeSpans are rejected.
+    const badActiveSum = outcomeEvent({
+      summary: "Build run with activeSpans duration mismatch.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [[start, start + 5 * min]],
+      },
+    });
+    expect(validate(badActiveSum).ok).toBe(false);
+
+    const overlappingActiveSpans = outcomeEvent({
+      summary: "Build run with overlapping activeSpans.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [
+          [start, start + 10 * min],
+          [start + 8 * min, start + 14 * min],
+        ],
+      },
+    });
+    expect(validate(overlappingActiveSpans).ok).toBe(false);
+
+    const outOfBoundsActiveSpans = outcomeEvent({
+      summary: "Build run with out-of-bounds activeSpans.",
+      time: {
+        start,
+        end,
+        totalMinutes: 20,
+        split: { agentWork: 8, tests: 4, lockWait: 2, ownerWait: 4, idle: 2 },
+        activeSpans: [[start - min, start + 13 * min]],
+      },
+    });
+    expect(validate(outOfBoundsActiveSpans).ok).toBe(false);
+
+    // Mismatched steps.byStep[*].split sum is rejected.
+    const badStepSplit = outcomeEvent({
+      summary: "Build run with mismatched step split.",
+      time: { start, end, totalMinutes: 20 },
+      steps: {
+        total: {
+          n: 1,
+          totalMinutes: 20,
+          split: { agentWork: 10, tests: 0, lockWait: 0, ownerWait: 0, idle: 0 },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 20,
+            split: { agentWork: 10, tests: 0, lockWait: 0, ownerWait: 0, idle: 0 },
+          },
+        },
+      },
+    });
+    expect(validate(badStepSplit).ok).toBe(false);
+
+    // Mismatched steps.total.split vs sum of byStep[*].split is rejected.
+    const badTotalStepSplit = outcomeEvent({
+      summary: "Build run with mismatched steps.total.split.",
+      time: { start, end, totalMinutes: 20 },
+      steps: {
+        total: {
+          n: 2,
+          totalMinutes: 20,
+          split: { agentWork: 15, tests: 5, lockWait: 0, ownerWait: 0, idle: 0 },
+        },
+        byStep: {
+          "build-plan-tasks": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 8, tests: 2, lockWait: 0, ownerWait: 0, idle: 0 },
+          },
+          "build-verify": {
+            n: 1,
+            totalMinutes: 10,
+            split: { agentWork: 10, tests: 0, lockWait: 0, ownerWait: 0, idle: 0 },
+          },
+        },
+      },
+    });
+    expect(validate(badTotalStepSplit).ok).toBe(false);
+
+    // Invalid testsLock fields are rejected.
+    const badTestsLock = outcomeEvent({
+      summary: "Build run with negative testsLock waitMinutes.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: 2, heldMinutes: 4, waitMinutes: -1, giveUps: 0 },
+    });
+    expect(validate(badTestsLock).ok).toBe(false);
+  });
+
+  it("validate rejects outcome testsLock.slots equal to 0", () => {
+    const start = 1_700_000_000_000;
+    const end = start + 20 * 60_000;
+
+    const zeroSlots = outcomeEvent({
+      summary: "Build run with zero testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: 0, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    const zeroResult = validate(zeroSlots);
+    expect(zeroResult.ok).toBe(false);
+    expect(zeroResult.reason).toMatch(/testsLock\.slots/i);
+
+    const negativeSlots = outcomeEvent({
+      summary: "Build run with negative testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: -1, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    expect(validate(negativeSlots).ok).toBe(false);
+
+    const positiveSlots = outcomeEvent({
+      summary: "Build run with positive testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: 1, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    expect(validate(positiveSlots)).toEqual({ ok: true });
+
+    const nullSlots = outcomeEvent({
+      summary: "Build run with null testsLock.slots.",
+      time: { start, end, totalMinutes: 20 },
+      testsLock: { slots: null, heldMinutes: 4, waitMinutes: 1, giveUps: 0 },
+    });
+    expect(validate(nullSlots)).toEqual({ ok: true });
+  });
+});
+
+describe("validate — outcome context host and compaction advice counts", () => {
+  it("validate accepts outcome context with opencode host and compaction advice counts, keeps legacy rows valid, and rejects unknown host", () => {
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_301,
+          run: { parentSha: "sha-opencode-ok" },
+          context: {
+            host: "opencode",
+            byAgent: { orchestrator: { peak: 320_000, runs: 1 } },
+            windowCrossedAdvised: 1,
+            windowCrossedUnadvised: 0,
+            sizeUnreadable: 0,
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_302,
+          run: { parentSha: "sha-antigravity-counts" },
+          context: {
+            host: "antigravity",
+            byAgent: {},
+            windowCrossedAdvised: 0,
+            windowCrossedUnadvised: 2,
+            sizeUnreadable: 1,
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    // Legacy rows without compaction advice counts remain valid.
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_303,
+          run: { parentSha: "sha-legacy-ctx" },
+          context: {
+            host: "claude-code",
+            byAgent: { planner: { peak: 50_000, runs: 1 } },
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    // Codex records per-call tokens, so its context block is accepted.
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_306,
+          run: { parentSha: "sha-codex-ok" },
+          context: {
+            host: "codex",
+            byAgent: {
+              orchestrator: { peak: 20_000, runs: 1 },
+              "codex-guardian": { peak: 7000, runs: 1 },
+            },
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    for (const host of ["cursor", "unknown-host", ""]) {
+      const res = validate(
+        outcomeEvent({
+          ts: 6_304,
+          run: { parentSha: `sha-bad-host-${host}` },
+          context: { host, byAgent: {} },
+        }),
+      );
+      expect(res.ok, `host=${JSON.stringify(host)}`).toBe(false);
+    }
+  });
+
+  it("validate rejects negative or non-integer compaction advice counts on outcome context", () => {
+    const fields = ["windowCrossedAdvised", "windowCrossedUnadvised", "sizeUnreadable"] as const;
+    const badValues: unknown[] = [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "1", null];
+
+    for (const field of fields) {
+      for (const value of badValues) {
+        const res = validate(
+          outcomeEvent({
+            ts: 6_305,
+            run: { parentSha: `sha-bad-${field}` },
+            context: {
+              host: "antigravity",
+              byAgent: {},
+              [field]: value,
+            },
+          }),
+        );
+        expect(res.ok, `${field}=${String(value)}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe("outcome.unsticks", () => {
+  const validList = [
+    {
+      episode: "ep-1",
+      commits: 2,
+      effortBefore: "medium",
+      effortAfter: "high",
+      modelBefore: "claude-opus-4-7",
+      modelAfter: "claude-opus-4-7",
+    },
+    {
+      episode: "ep-2",
+      commits: 1,
+      effortBefore: "high",
+      effortAfter: "xhigh",
+      modelBefore: "gpt-5.4",
+      modelAfter: "gpt-5.4",
+    },
+  ];
+
+  it("validates outcome.unsticks totals and rejects mismatched episode or commit row counts", () => {
+    expect(validate(outcomeEvent())).toEqual({ ok: true });
+    expect(
+      validate(
+        outcomeEvent({
+          unsticks: { episodes: 2, rows: 3, list: validList },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    const badEpisodes = validate(
+      outcomeEvent({
+        unsticks: { episodes: 1, rows: 3, list: validList },
+      }),
+    );
+    expect(badEpisodes.ok).toBe(false);
+    expect(badEpisodes.reason).toContain("unsticks");
+
+    const badRows = validate(
+      outcomeEvent({
+        unsticks: { episodes: 2, rows: 2, list: validList },
+      }),
+    );
+    expect(badRows.ok).toBe(false);
+    expect(badRows.reason).toContain("unsticks");
+
+    const badCommits = validate(
+      outcomeEvent({
+        unsticks: {
+          episodes: 1,
+          rows: 0,
+          list: [{ ...validList[0], commits: 0 }],
+        },
+      }),
+    );
+    expect(badCommits.ok).toBe(false);
+
+    const badNonAscii = validate(
+      outcomeEvent({
+        unsticks: {
+          episodes: 1,
+          rows: 1,
+          list: [{ ...validList[0], commits: 1, episode: "ep-🚀" }],
+        },
+      }),
+    );
+    expect(badNonAscii.ok).toBe(false);
+
+    const badLong = validate(
+      outcomeEvent({
+        unsticks: {
+          episodes: 1,
+          rows: 1,
+          list: [{ ...validList[0], commits: 1, modelAfter: "m".repeat(129) }],
+        },
+      }),
+    );
+    expect(badLong.ok).toBe(false);
+  });
+
+  it("workflowTelemetry includes manager unstick count when outcome carries unsticks", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-unsticks-wft-"));
+    try {
+      const withPath = path.join(dir, "with.jsonl");
+      const withRow = outcomeEvent({
+        ts: 5000,
+        run: { parentSha: "sha-u1" },
+        unsticks: { episodes: 2, rows: 3, list: validList },
+      });
+      fs.writeFileSync(withPath, `${JSON.stringify(withRow)}\n`);
+      const withSummary = workflowTelemetry(foldFrom([withPath]), "build");
+      const unsticksLine = withSummary.lines.find((l) => l.startsWith("| unsticks.episodes "));
+      expect(unsticksLine).toBeDefined();
+      expect(unsticksLine).toContain("| 2 |");
+
+      const withoutPath = path.join(dir, "without.jsonl");
+      const withoutRow = outcomeEvent({
+        ts: 5001,
+        run: { parentSha: "sha-u2" },
+      });
+      fs.writeFileSync(withoutPath, `${JSON.stringify(withoutRow)}\n`);
+      const withoutSummary = workflowTelemetry(foldFrom([withoutPath]), "build");
+      expect(withoutSummary.lines.some((l) => l.startsWith("| unsticks.episodes "))).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("validates outcome.build.testProof counters and rejects unknown replaySkippedByReason keys", () => {
+    const validTestProof = {
+      unprovenInput: 3,
+      replayAttempted: 2,
+      replayRed: 1,
+      replayRejectedFloor: 1,
+      replaySkippedByReason: { "shared-stack": 1 },
+      verdictReplayProven: 1,
+      verdictHistoryEquivalent: 1,
+      verdictOwnerRequired: 0,
+      reviewerErrors: 0,
+      hashDriftRefusals: 0,
+      managerVerifiedClosures: 0,
+      ownerWaivers: 0,
+    };
+
+    expect(validate(outcomeEvent({ build: { testProof: validTestProof } })).ok).toBe(true);
+
+    const badSkipKey = validate(
+      outcomeEvent({
+        build: {
+          testProof: {
+            ...validTestProof,
+            replaySkippedByReason: { "unknown-skip-reason": 1 },
+          },
+        },
+      }),
+    );
+    expect(badSkipKey.ok).toBe(false);
+
+    const badNegative = validate(
+      outcomeEvent({
+        build: {
+          testProof: {
+            ...validTestProof,
+            replayRed: -1,
+          },
+        },
+      }),
+    );
+    expect(badNegative.ok).toBe(false);
   });
 });

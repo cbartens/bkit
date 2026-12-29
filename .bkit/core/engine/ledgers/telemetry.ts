@@ -20,6 +20,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 
+import { isDecisionStep, LAST_DECISION_STEP } from "../shared/decision-order.js";
 import { parseJson } from "../shared/json.js";
 
 // ---------------------------------------------------------------------------
@@ -449,7 +450,8 @@ export const KIND_WRITERS: Record<AppendKind, KindWriters> = {
     // Build: Decision Pause accept; plan: an open question answered after close; design: an
     // open question answered by the owner at close (the human decides, the orchestrator
     // records); ship: an assumed accept the owner confirms (`bkit decisions apply --by=owner`);
-    // utility: a direct chat outside any workflow (`by.step` `manual`), the owner deciding in it.
+    // utility: a direct chat outside any workflow, the owner deciding in it (appended with a
+    // `--standalone=utility` invocation, `by.step` `utility:{name}`).
     // All ONLY after explicit human approval.
     orchestrators: new Set(["design", "build", "plan", "ship", "utility"]),
   },
@@ -534,6 +536,23 @@ export interface CoverageStats {
   statements?: number;
 }
 
+/** Five-way wall-clock split (minutes, tenths). `idle` is null when chat transcripts are unmeasured. */
+export interface TimeSplit {
+  agentWork: number;
+  tests: number;
+  lockWait: number;
+  ownerWait: number;
+  idle: number | null;
+}
+
+/** Machine-level `tests` lock timings recorded for a workflow run. */
+export interface TestsLockBlock {
+  slots: number | null;
+  heldMinutes: number;
+  waitMinutes: number;
+  giveUps: number;
+}
+
 /** `start` / `end` unix ms; `totalMinutes` = end - start. `chat` and `run` rows add active time. */
 export interface TimeBlock {
   start: number;
@@ -541,6 +560,8 @@ export interface TimeBlock {
   totalMinutes: number;
   activeMinutes?: number | null;
   lastActivity?: number;
+  split?: TimeSplit;
+  activeSpans?: Array<[number, number]>;
   [field: string]: unknown;
 }
 
@@ -564,6 +585,7 @@ export interface StepTime {
   n: number;
   totalMinutes: number;
   activeMinutes?: number | null;
+  split?: TimeSplit;
 }
 
 /** Step-done rows per step; `total` = the sum of `byStep`. */
@@ -604,6 +626,36 @@ export interface StoredPlanBlock {
   complexity?: { verdict: string | null; tasksChecked: number | null; reasons: string[] };
 }
 
+/** Closed enum of deterministic safe-skip reasons for Step 15 pre-fix replay. */
+export const REPLAY_SKIP_REASONS: ReadonlySet<string> = new Set([
+  "file-missing",
+  "script-undeclared",
+  "no-safe-base",
+  "worktree-install-off",
+  "adopt-mode",
+  "shared-stack",
+  "install-failed",
+  "replay-budget-exceeded",
+  "replay-timeout",
+  "lock-refused",
+  "wait-budget-exceeded",
+]);
+
+export interface TestProofCounters {
+  unprovenInput: number;
+  replayAttempted: number;
+  replayRed: number;
+  replayRejectedFloor: number;
+  replaySkippedByReason: Record<string, number>;
+  verdictReplayProven: number;
+  verdictHistoryEquivalent: number;
+  verdictOwnerRequired: number;
+  reviewerErrors: number;
+  hashDriftRefusals: number;
+  managerVerifiedClosures: number;
+  ownerWaivers: number;
+}
+
 export interface BuildBlock {
   verify?: Array<Record<string, unknown>>;
   gapsRemediate?: Array<Record<string, unknown>>;
@@ -620,6 +672,8 @@ export interface BuildBlock {
     };
   } | null;
   redTests?: number;
+  planReviewed?: boolean;
+  testProof?: TestProofCounters;
 }
 
 /**
@@ -628,24 +682,94 @@ export interface BuildBlock {
  */
 export const AGENT_CONTEXT_CAP = 160_000;
 
+/** Allowed `outcome.context.host` values. */
+export const CONTEXT_HOSTS: ReadonlySet<string> = new Set([
+  "claude-code",
+  "antigravity",
+  "opencode",
+  "codex",
+]);
+
 /**
- * The run's subagents, per agent type: `runs` = subagents of that type with a model call in
- * the run, `peak` = the largest context (input + cache write + cache read tokens of one model
- * call) any of them reached in it. On Antigravity 2.0, `byAgent.orchestrator` records the
- * orchestrator conversation's peak `PLANNER_RESPONSE` context (`input_tokens + cache_read_tokens`).
- * `host` = where the counts came from.
+ * The run's context peaks, per agent type: `runs` = chats of that type with a model call in
+ * the run, `peak` = the largest context of one model call any of them reached in it.
+ * `byAgent.orchestrator` is the run's orchestrator chats: on Claude Code, input + cache write +
+ * cache read of the main chat's calls; on Codex, Antigravity 2.0 and OpenCode, `input +
+ * cacheRead`. Every other key is a subagent type (`unknown` for a name outside
+ * `MODEL_ENTRY_AGENT`); a descendant of a chat the run names is a subagent; an unnamed sibling
+ * and its children are left out.
+ * `host` = where the counts came from. On `recommend-once` hosts, the three optional
+ * compaction-advice counts record distinct chats in the run.
  */
 export interface ContextBlock {
-  host: "claude-code" | "antigravity";
+  host: "claude-code" | "antigravity" | "opencode" | "codex";
   byAgent: Record<string, { peak: number; runs: number }>;
   compactions?: number;
   compactionRulesRereads?: number;
+  windowCrossedAdvised?: number;
+  windowCrossedUnadvised?: number;
+  sizeUnreadable?: number;
 }
 
-export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "held"]);
+/**
+ * The host, model and effort of the run's main chat (`main`) or of one subagent prompt
+ * (`subagent`). `source`: `read` = from a chat the run's `session` rows or the closing chat
+ * name; `matched` = from a chat in the run's repo that starts the run's workflow for the run's
+ * issue at a time inside the run; `configured` = from the agent
+ * file bkit installed, for an agent call whose chat could not be read. A value the host's files
+ * do not hold is null. `agent` matches `MODEL_ENTRY_AGENT`, and `model` and `effort` match
+ * `MODEL_ENTRY_TEXT`, or each is null.
+ */
+export interface ModelEntry {
+  role: "main" | "subagent";
+  host: string;
+  model: string | null;
+  effort: string | null;
+  agent: string | null;
+  source: "read" | "matched" | "configured";
+}
+
+export const MODEL_ENTRY_ROLES: ReadonlySet<string> = new Set(["main", "subagent"]);
+export const MODEL_ENTRY_SOURCES: ReadonlySet<string> = new Set(["read", "matched", "configured"]);
+/** A `ModelEntry` agent: letters, digits and `._:-`, 1-128 characters. */
+export const MODEL_ENTRY_AGENT = /^[A-Za-z0-9._:-]{1,128}$/;
+/** A `ModelEntry` model or effort: printable ASCII, 1-128 characters. */
+export const MODEL_ENTRY_TEXT = /^[\x20-\x7e]{1,128}$/;
+
+export interface UnstickEpisodeStat {
+  episode: string;
+  commits: number;
+  effortBefore: string;
+  effortAfter: string;
+  modelBefore: string;
+  modelAfter: string;
+}
+
+export interface UnsticksBlock {
+  episodes: number;
+  rows: number;
+  list: UnstickEpisodeStat[];
+}
+
+export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "held", "failed"]);
+
+export const FAILURE_CAUSES_LIST = [
+  "max-attempts",
+  "rebase-conflict",
+  "deferred-blocked",
+  "ci-failed",
+  "lock-failed",
+  "summary-failed",
+  "step-error",
+] as const;
+
+export type FailureCause = (typeof FAILURE_CAUSES_LIST)[number];
+
+export const FAILURE_CAUSES: ReadonlySet<string> = new Set(FAILURE_CAUSES_LIST);
 
 // outcome — one row per WORKFLOW RUN, keyed by (repo, by.workflow, run.parentSha), written
-// by `bkit workflows close`. Blocks that do not apply to the workflow are absent.
+// by `bkit workflows close` (or `bkit workflows fail` with ending "failed"). Blocks that do
+// not apply to the workflow are absent.
 export interface OutcomePayload {
   summary: string;
   run: RunRef;
@@ -653,9 +777,14 @@ export interface OutcomePayload {
   time: TimeBlock | null;
   /**
    * `close-failed` = the work finished and the close after it did not (its CI never started);
-   * `held` = a local build that published nothing.
+   * `held` = a local build that published nothing;
+   * `failed` = the workflow stopped via `bkit workflows fail`.
    */
-  ending: "done" | "close-failed" | "held";
+  ending: "done" | "close-failed" | "held" | "failed";
+  /** Required when `ending === "failed"`; forbidden otherwise. */
+  cause?: FailureCause;
+  /** Optional failing step identifier when `ending === "failed"`; forbidden otherwise. */
+  failedStep?: string;
   /** A build's resolved publish value; `false` with `held`. */
   publish?: boolean;
   lines?: LinesBlock | null;
@@ -673,11 +802,17 @@ export interface OutcomePayload {
   };
   plan?: PlanBlock | StoredPlanBlock;
   build?: BuildBlock;
+  /** Machine-level `tests` lock timings aggregated over the run. */
+  testsLock?: TestsLockBlock;
   /** Optional run-level compaction and post-compaction `.agents/rules.md` re-read counts. */
   compactions?: number;
   compactionRulesRereads?: number;
   /** Absent when the host keeps no transcript bkit can tie to the run. */
   context?: ContextBlock;
+  /** One entry for the main chat and one per subagent prompt; absent on older rows. */
+  models?: ModelEntry[];
+  /** Manager unstick episodes recorded in `status.jsonl` during this run; omitted when 0. */
+  unsticks?: UnsticksBlock;
   ship?: { coverage?: { unit?: CoverageStats; integration?: CoverageStats; e2e?: CoverageStats } };
 }
 
@@ -784,6 +919,22 @@ export interface DecisionPayload {
   rationale?: string;
   alternatives?: string;
   status?: "ACTIVE" | "SUPERSEDED";
+  /** Who decided and by which `Decision order` step; `by` is derived from the writer, never supplied. */
+  decided?: DecidedBlock;
+}
+
+/** The `decided` block of a decision row: `by` `agent` for a subagent writer, `owner` for an orchestrator relaying the owner. */
+export interface DecidedBlock {
+  by: "owner" | "agent";
+  /** The `Decision order` step that decided. */
+  step?: number;
+  /** The `Project Goals` goal, when one decided. */
+  goal?: string;
+}
+
+/** The `decided.by` a row's writer implies: a subagent writes on its own (`agent`), an orchestrator relays the owner (`owner`). */
+export function decidedByWriter(by: unknown): "owner" | "agent" {
+  return isObj(by) && typeof by["subagent"] === "string" ? "agent" : "owner";
 }
 
 // feature — keyed by explicit `key` field (the FID). The canonical row for
@@ -890,10 +1041,14 @@ export function identity(event: TelemetryEvent): string {
     case "outcome": {
       // One run row per workflow run: keyed by (repo, workflow, run.parentSha).
       // A ship row with no parentSha falls back to run.pr (then ts), so it stays
-      // uniquely keyed per PR.
+      // uniquely keyed per PR. Failed rows key on time.start (falling back to
+      // anchor) so pre-commit failures sharing parentSha stay distinct.
       const anchor =
         event.run?.parentSha ??
         (event.run?.pr !== undefined ? `pr${event.run.pr}` : `ts${event.ts}`);
+      if (event.ending === "failed") {
+        return `outcome ${event.repo} ${workflow} failed:${event.time?.start ?? anchor}`;
+      }
       return `outcome ${event.repo} ${workflow} ${anchor}`;
     }
     case "counter":
@@ -1267,7 +1422,15 @@ function oldRun(r: Obj): Obj {
   const parts = steps.map(([, st]) => st);
   const isBuild =
     r["workflow"] === "build" ||
-    ["verify", "gapsRemediate", "holistic", "challenge", "redTests"].some((k) => k in r);
+    [
+      "verify",
+      "gapsRemediate",
+      "holistic",
+      "challenge",
+      "redTests",
+      "planReviewed",
+      "testProof",
+    ].some((k) => k in r);
   const ch = isObj(r["challenge"]) ? r["challenge"] : undefined;
   const f = isObj(ch?.["findings"]) ? (ch!["findings"] as Obj) : undefined;
   const lines = objOf(r["lines"]);
@@ -1340,6 +1503,8 @@ function oldRun(r: Obj): Obj {
               }
             : undefined,
           redTests: numOr(r["redTests"]),
+          planReviewed: typeof r["planReviewed"] === "boolean" ? r["planReviewed"] : undefined,
+          testProof: isObj(r["testProof"]) ? r["testProof"] : undefined,
         })
       : undefined,
     scan: defined({ rows: r["sourceRows"], afterEnd: r["afterEnd"], settled: r["settled"] }),
@@ -1389,6 +1554,14 @@ export function totalsProblem(row: Obj): string | undefined {
   }
 
   const time = row["time"];
+  const splitSum = (split: Obj): number =>
+    sumOf([
+      split["agentWork"],
+      split["tests"],
+      split["lockWait"],
+      split["ownerWait"],
+      split["idle"] === null ? 0 : split["idle"],
+    ]);
   if (isObj(time) && typeof time["start"] === "number" && typeof time["end"] === "number") {
     checks.push(() =>
       eq(
@@ -1407,6 +1580,49 @@ export function totalsProblem(row: Obj): string | undefined {
       const ms = sumOf(spans.map((s) => (Array.isArray(s) ? Number(s[1]) - Number(s[0]) : 0)));
       checks.push(() => eq("time.activeMinutes", time["activeMinutes"], ms / 60000, 0.1));
     }
+    const timeSplit = time["split"];
+    if (isObj(timeSplit)) {
+      checks.push(() => eq("time.split", time["totalMinutes"], splitSum(timeSplit), 0.5));
+    }
+    const activeSpans = time["activeSpans"];
+    if (Array.isArray(activeSpans)) {
+      checks.push(() => {
+        const start = time["start"] as number;
+        const end = time["end"] as number;
+        let prevEnd = -Infinity;
+        let activeMs = 0;
+        for (const [i, span] of activeSpans.entries()) {
+          if (
+            !Array.isArray(span) ||
+            span.length !== 2 ||
+            typeof span[0] !== "number" ||
+            typeof span[1] !== "number" ||
+            !Number.isFinite(span[0]) ||
+            !Number.isFinite(span[1]) ||
+            span[1] <= span[0]
+          ) {
+            return `time.activeSpans[${i}] must be a [start, end] pair with end > start`;
+          }
+          if (span[0] < start || span[1] > end) {
+            return `time.activeSpans[${i}] must lie within [time.start, time.end]`;
+          }
+          if (span[0] < prevEnd) {
+            return "time.activeSpans must be sorted and disjoint";
+          }
+          prevEnd = span[1];
+          activeMs += span[1] - span[0];
+        }
+        if (isObj(timeSplit)) {
+          const expectedActive = sumOf([
+            timeSplit["agentWork"],
+            timeSplit["tests"],
+            timeSplit["lockWait"],
+          ]);
+          return eq("time.activeSpans", expectedActive, activeMs / 60000, 0.5);
+        }
+        return undefined;
+      });
+    }
   }
 
   const steps = row["steps"];
@@ -1417,6 +1633,46 @@ export function totalsProblem(row: Obj): string | undefined {
       if (total === undefined || total === null) continue;
       const tol = f === "n" ? 0 : 0.1 * Math.max(1, parts.length);
       checks.push(() => eq(`steps.total.${f}`, total, sumOf(parts.map((p) => field(p, f))), tol));
+    }
+    for (const [stepName, stepVal] of Object.entries(steps["byStep"])) {
+      if (isObj(stepVal) && isObj(stepVal["split"])) {
+        const s = stepVal["split"];
+        checks.push(() =>
+          eq(`steps.byStep.${stepName}.split`, stepVal["totalMinutes"], splitSum(s), 0.5),
+        );
+      }
+    }
+    const stepsTotal = steps["total"];
+    const totalSplit = stepsTotal["split"];
+    if (isObj(totalSplit)) {
+      checks.push(() =>
+        eq("steps.total.split", stepsTotal["totalMinutes"], splitSum(totalSplit), 0.5),
+      );
+      const splitParts = parts
+        .filter((p): p is Obj => isObj(p) && isObj(p["split"]))
+        .map((p) => p["split"] as Obj);
+      if (splitParts.length > 0) {
+        const tol = 0.1 * Math.max(1, parts.length);
+        for (const f of ["agentWork", "tests", "lockWait", "ownerWait"]) {
+          checks.push(() =>
+            eq(`steps.total.split.${f}`, totalSplit[f], sumOf(splitParts.map((s) => s[f])), tol),
+          );
+        }
+        const anyNullIdle = splitParts.some((s) => s["idle"] === null);
+        checks.push(() => {
+          if (anyNullIdle) {
+            return totalSplit["idle"] === null
+              ? undefined
+              : "steps.total.split.idle must be null when any step split has idle null";
+          }
+          return eq(
+            "steps.total.split.idle",
+            totalSplit["idle"],
+            sumOf(splitParts.map((s) => s["idle"])),
+            tol,
+          );
+        });
+      }
     }
   }
 
@@ -1595,6 +1851,10 @@ function isNonNegInt(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v) && v >= 0;
 }
 
+function isPosInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1;
+}
+
 export function compactionBoundsProblem(
   label: string,
   obj: Record<string, unknown>,
@@ -1751,6 +2011,34 @@ export function validate(event: unknown): ValidationResult {
     return { ok: false, reason: `${kind} rows do not carry status` };
   }
 
+  // decided — who decided a decision row and by which Decision order step. `by` follows the writer.
+  if (kind === "decision" && e["decided"] !== undefined) {
+    const d = e["decided"];
+    if (!isObj(d)) return { ok: false, reason: "decided must be an object with by, step?, goal?" };
+    for (const f of Object.keys(d)) {
+      if (f !== "by" && f !== "step" && f !== "goal")
+        return { ok: false, reason: `decided.${f} is not a decided field (by, step, goal)` };
+    }
+    const want = decidedByWriter(e["by"]);
+    if (d["by"] !== want) {
+      return {
+        ok: false,
+        reason: `decided.by must be ${want} for this writer (got: ${JSON.stringify(d["by"])}); the engine fills it from by.subagent`,
+      };
+    }
+    if (d["step"] !== undefined) {
+      const step = d["step"];
+      if (!isDecisionStep(step))
+        return {
+          ok: false,
+          reason: `decided.step must be a Decision order step from 1 to ${LAST_DECISION_STEP} (got: ${JSON.stringify(step)})`,
+        };
+    }
+    if (d["goal"] !== undefined && (typeof d["goal"] !== "string" || d["goal"].trim() === "")) {
+      return { ok: false, reason: "decided.goal must be a non-empty string" };
+    }
+  }
+
   // reason — the deferral justification (see DeferralReason). Required on write:
   // an unjustifiable deferral is unfinished work, and the whole point of the field
   // is that it cannot be skipped. Enforced on write only; `parse` stays tolerant so
@@ -1842,6 +2130,36 @@ export function validate(event: unknown): ValidationResult {
         reason: `outcome ending must be ${[...OUTCOME_ENDINGS].join("|")} (got: ${String(e["ending"])})`,
       };
     }
+    if (e["ending"] === "failed") {
+      if (typeof e["cause"] !== "string" || !FAILURE_CAUSES.has(e["cause"])) {
+        return {
+          ok: false,
+          reason: `failed outcome cause must be ${[...FAILURE_CAUSES].join("|")} (got: ${String(e["cause"])})`,
+        };
+      }
+      if (
+        e["failedStep"] !== undefined &&
+        (typeof e["failedStep"] !== "string" || e["failedStep"].trim().length === 0)
+      ) {
+        return {
+          ok: false,
+          reason: "outcome failedStep must be a non-empty string when present",
+        };
+      }
+    } else {
+      if (e["cause"] !== undefined) {
+        return {
+          ok: false,
+          reason: `outcome cause is only valid when ending is failed (got ending: ${String(e["ending"])})`,
+        };
+      }
+      if (e["failedStep"] !== undefined) {
+        return {
+          ok: false,
+          reason: `outcome failedStep is only valid when ending is failed (got ending: ${String(e["ending"])})`,
+        };
+      }
+    }
     if (e["publish"] !== undefined && typeof e["publish"] !== "boolean") {
       return {
         ok: false,
@@ -1871,11 +2189,81 @@ export function validate(event: unknown): ValidationResult {
         reason: `outcome plan.source must be file|converted (got: ${String(source)})`,
       };
     }
+    const buildObj = e["build"];
+    if (buildObj !== undefined) {
+      if (!isObj(buildObj)) {
+        return { ok: false, reason: "outcome build must be an object when present" };
+      }
+      if (buildObj["planReviewed"] !== undefined && typeof buildObj["planReviewed"] !== "boolean") {
+        return {
+          ok: false,
+          reason: `outcome build.planReviewed must be a boolean when present (got: ${String(buildObj["planReviewed"])})`,
+        };
+      }
+      const tp = buildObj["testProof"];
+      if (tp !== undefined) {
+        if (!isObj(tp)) {
+          return { ok: false, reason: "outcome build.testProof must be an object when present" };
+        }
+        const numericKeys = [
+          "unprovenInput",
+          "replayAttempted",
+          "replayRed",
+          "replayRejectedFloor",
+          "verdictReplayProven",
+          "verdictHistoryEquivalent",
+          "verdictOwnerRequired",
+          "reviewerErrors",
+          "hashDriftRefusals",
+          "managerVerifiedClosures",
+          "ownerWaivers",
+        ] as const;
+        for (const k of numericKeys) {
+          const v = tp[k];
+          if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+            return {
+              ok: false,
+              reason: `outcome build.testProof.${k} must be a non-negative integer (got: ${String(v)})`,
+            };
+          }
+        }
+        const skipped = tp["replaySkippedByReason"];
+        if (!isObj(skipped)) {
+          return {
+            ok: false,
+            reason: "outcome build.testProof.replaySkippedByReason must be an object",
+          };
+        }
+        for (const [reason, count] of Object.entries(skipped)) {
+          if (!REPLAY_SKIP_REASONS.has(reason)) {
+            return {
+              ok: false,
+              reason: `outcome build.testProof.replaySkippedByReason has unknown key: ${reason}`,
+            };
+          }
+          if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+            return {
+              ok: false,
+              reason: `outcome build.testProof.replaySkippedByReason.${reason} must be a non-negative integer`,
+            };
+          }
+        }
+      }
+    }
     const context = e["context"];
     if (context !== undefined) {
       const byAgent = field(context, "byAgent");
-      if (!isObj(context) || typeof context["host"] !== "string" || !isObj(byAgent)) {
-        return { ok: false, reason: "outcome context needs host and a byAgent object" };
+      if (
+        !isObj(context) ||
+        typeof context["host"] !== "string" ||
+        !CONTEXT_HOSTS.has(context["host"]) ||
+        !isObj(byAgent)
+      ) {
+        return {
+          ok: false,
+          reason:
+            "outcome context needs host claude-code|codex|antigravity|opencode and a byAgent object",
+        };
       }
       for (const [agent, a] of Object.entries(byAgent)) {
         if (typeof field(a, "peak") !== "number" || typeof field(a, "runs") !== "number") {
@@ -1887,9 +2275,159 @@ export function validate(event: unknown): ValidationResult {
       }
       const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
       if (ctxCompProblem !== undefined) return { ok: false, reason: ctxCompProblem };
+      for (const countField of [
+        "windowCrossedAdvised",
+        "windowCrossedUnadvised",
+        "sizeUnreadable",
+      ] as const) {
+        const v = context[countField];
+        if (v !== undefined && !isNonNegInt(v)) {
+          return {
+            ok: false,
+            reason: `outcome.context.${countField} must be a non-negative integer`,
+          };
+        }
+      }
+    }
+    const models = e["models"];
+    if (models !== undefined) {
+      if (!Array.isArray(models)) return { ok: false, reason: "outcome models must be an array" };
+      const nullableMatch = (v: unknown, re: RegExp) =>
+        v === null || (typeof v === "string" && re.test(v));
+      for (const [i, m] of models.entries()) {
+        if (
+          !isObj(m) ||
+          !MODEL_ENTRY_ROLES.has(String(m["role"])) ||
+          !MODEL_ENTRY_SOURCES.has(String(m["source"])) ||
+          typeof m["host"] !== "string" ||
+          !nullableMatch(m["model"], MODEL_ENTRY_TEXT) ||
+          !nullableMatch(m["effort"], MODEL_ENTRY_TEXT) ||
+          !nullableMatch(m["agent"], MODEL_ENTRY_AGENT)
+        ) {
+          return {
+            ok: false,
+            reason: `outcome models[${i}] needs role main|subagent, source read|matched|configured, a host string, model and effort as printable text of 1-128 characters or null, and agent as letters, digits and ._:- of 1-128 characters or null`,
+          };
+        }
+      }
+    }
+    const unsticks = e["unsticks"];
+    if (unsticks !== undefined) {
+      if (!isObj(unsticks) || !Array.isArray(unsticks["list"])) {
+        return {
+          ok: false,
+          reason: "outcome unsticks must be an object with episodes, rows, and a list array",
+        };
+      }
+      const episodes = unsticks["episodes"];
+      const rows = unsticks["rows"];
+      const list = unsticks["list"];
+      if (typeof episodes !== "number" || !Number.isInteger(episodes) || episodes < 0) {
+        return { ok: false, reason: "outcome unsticks.episodes must be a non-negative integer" };
+      }
+      if (typeof rows !== "number" || !Number.isInteger(rows) || rows < 0) {
+        return { ok: false, reason: "outcome unsticks.rows must be a non-negative integer" };
+      }
+      if (episodes !== list.length) {
+        return {
+          ok: false,
+          reason: `outcome unsticks.episodes (${episodes}) must match list.length (${list.length})`,
+        };
+      }
+      let commitSum = 0;
+      for (const [i, item] of list.entries()) {
+        if (!isObj(item)) {
+          return { ok: false, reason: `outcome unsticks.list[${i}] must be an object` };
+        }
+        const commits = item["commits"];
+        if (typeof commits !== "number" || !Number.isInteger(commits) || commits < 1) {
+          return {
+            ok: false,
+            reason: `outcome unsticks.list[${i}].commits must be a positive integer`,
+          };
+        }
+        commitSum += commits;
+        for (const f of ["episode", "effortBefore", "effortAfter", "modelBefore", "modelAfter"]) {
+          const val = item[f];
+          if (typeof val !== "string" || !MODEL_ENTRY_TEXT.test(val)) {
+            return {
+              ok: false,
+              reason: `outcome unsticks.list[${i}].${f} must be printable ASCII of 1-128 characters`,
+            };
+          }
+        }
+      }
+      if (rows !== commitSum) {
+        return {
+          ok: false,
+          reason: `outcome unsticks.rows (${rows}) must match sum of list commits (${commitSum})`,
+        };
+      }
     }
     const outcomeCompProblem = compactionBoundsProblem("outcome", e);
     if (outcomeCompProblem !== undefined) return { ok: false, reason: outcomeCompProblem };
+    const isNonNegFinite = (v: unknown): v is number =>
+      typeof v === "number" && Number.isFinite(v) && v >= 0;
+    const timeSplitProblem = (label: string, split: unknown): string | undefined => {
+      if (!isObj(split)) return `${label} must be an object`;
+      for (const f of ["agentWork", "tests", "lockWait", "ownerWait"]) {
+        if (!isNonNegFinite(split[f])) return `${label}.${f} must be a non-negative finite number`;
+      }
+      if (split["idle"] !== null && !isNonNegFinite(split["idle"])) {
+        return `${label}.idle must be a non-negative finite number or null`;
+      }
+      return undefined;
+    };
+    if (isObj(time)) {
+      if (time["split"] !== undefined) {
+        const prob = timeSplitProblem("outcome time.split", time["split"]);
+        if (prob !== undefined) return { ok: false, reason: prob };
+      }
+      if (time["activeSpans"] !== undefined && !Array.isArray(time["activeSpans"])) {
+        return { ok: false, reason: "outcome time.activeSpans must be an array" };
+      }
+    }
+    const outcomeSteps = e["steps"];
+    if (isObj(outcomeSteps)) {
+      const totalStep = outcomeSteps["total"];
+      if (isObj(totalStep) && totalStep["split"] !== undefined) {
+        const prob = timeSplitProblem("outcome steps.total.split", totalStep["split"]);
+        if (prob !== undefined) return { ok: false, reason: prob };
+      }
+      const byStep = outcomeSteps["byStep"];
+      if (isObj(byStep)) {
+        for (const [stepName, stepVal] of Object.entries(byStep)) {
+          if (isObj(stepVal) && stepVal["split"] !== undefined) {
+            const prob = timeSplitProblem(
+              `outcome steps.byStep.${stepName}.split`,
+              stepVal["split"],
+            );
+            if (prob !== undefined) return { ok: false, reason: prob };
+          }
+        }
+      }
+    }
+    const testsLock = e["testsLock"];
+    if (testsLock !== undefined) {
+      if (!isObj(testsLock)) {
+        return { ok: false, reason: "outcome testsLock must be an object" };
+      }
+      if (testsLock["slots"] !== null && !isPosInt(testsLock["slots"])) {
+        return {
+          ok: false,
+          reason: "outcome testsLock.slots must be a positive integer or null",
+        };
+      }
+      if (!isNonNegFinite(testsLock["heldMinutes"])) {
+        return { ok: false, reason: "outcome testsLock.heldMinutes must be a non-negative number" };
+      }
+      if (!isNonNegFinite(testsLock["waitMinutes"])) {
+        return { ok: false, reason: "outcome testsLock.waitMinutes must be a non-negative number" };
+      }
+      if (!isNonNegInt(testsLock["giveUps"])) {
+        return { ok: false, reason: "outcome testsLock.giveUps must be a non-negative integer" };
+      }
+    }
     const cov = field(e["ship"], "coverage");
     if (cov !== undefined) {
       if (!isObj(cov)) return { ok: false, reason: "outcome ship.coverage must be an object" };
@@ -2421,9 +2959,13 @@ export function workflowTelemetry(result: FoldFromResult, workflow?: string): Te
     return { ...base, lines: [ledgerLine(result), ...maxRowsLines] };
   }
 
-  // This workflow's run rows (generalized outcome), oldest → newest.
+  // This workflow's completed run rows (generalized outcome), oldest → newest.
+  // Exclude failed runs so partial runs neither skew medians nor render as the close row.
   const runs = events
-    .filter((e): e is OutcomeEvent => e.kind === "outcome" && e.by?.workflow === workflow)
+    .filter(
+      (e): e is OutcomeEvent =>
+        e.kind === "outcome" && e.by?.workflow === workflow && e.ending !== "failed",
+    )
     .sort(compareTs);
   const cur = runs.at(-1);
   // Baseline only against runs of the same plan source — a converted run's plan was
@@ -2484,6 +3026,7 @@ export function workflowTelemetry(result: FoldFromResult, workflow?: string): Te
     show("ledgers.friction.added", (r) => r.ledgers?.friction?.added);
     show("ledgers.deferrals.added", (r) => r.ledgers?.deferrals?.added);
     show("ledgers.failures.added", (r) => r.ledgers?.failures?.added);
+    show("unsticks.episodes", (r) => r.unsticks?.episodes);
   }
 
   // Compliance — this run's rows: the run row's run.parentSha, else the newest

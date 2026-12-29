@@ -249,9 +249,28 @@ function slop(ctx) {
     }
     const base = sha.stdout;
     if (base === runGit(ctx.cwd, ["rev-parse", "HEAD"]).stdout) {
-        ctx.log("base resolves to HEAD — no committed delta to check; skipping.");
-        ctx.emit({ passed: true, skipped: "base-is-head", baseRef, base, ...empty });
-        return EXIT.OK;
+        const inferredRunStart = given === undefined &&
+            process.env.SLOP_BASE_REF === base &&
+            process.env.BKIT_SLOP_RUN_START_BASE === base;
+        let dirty = false;
+        if (inferredRunStart) {
+            const status = gitRaw(top.stdout, [
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+            ]);
+            if (status.status !== 0) {
+                ctx.log(`could not read the working tree for the run-start slop base: ${status.stderr}`);
+                return EXIT_SLOP_FAILED;
+            }
+            dirty = status.stdout !== "";
+        }
+        if (!dirty) {
+            ctx.log("base resolves to HEAD — no committed delta to check; skipping.");
+            ctx.emit({ passed: true, skipped: "base-is-head", baseRef, base, ...empty });
+            return EXIT.OK;
+        }
     }
     const wt = fs.mkdtempSync(path.join(os.tmpdir(), "slop-delta."));
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "slop-delta-out."));

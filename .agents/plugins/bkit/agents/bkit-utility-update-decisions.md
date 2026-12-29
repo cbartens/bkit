@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-decisions
 description: Senior editor correcting decisions the docs or codebase have since contradicted.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: medium
 tools:
   - view_file
@@ -12,14 +12,14 @@ tools:
   - replace_file_content
   - run_command
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior editor correcting decisions the docs or codebase have since contradicted.
 **Scope:** The input or the session prompt sets the scope.
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
 
@@ -34,8 +34,9 @@ tools:
 **Rules:** Copied word for word from `.agents/rules.md`.
 
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
-- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
+- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 - **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
+- **Decision order:** List the options before you favour one: the smallest change that gives the outcome (`Smallest change`), reusing or extending what the project or its platform has (`Improve over duplicate`), and what `Project Goals`, best practice (`Research / investigate first`) and earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code and docs) each point to; cite each source, or say it is from memory. Then rank them by the finished system each gives (`End-state over diff-size`), not by what is quickest now (`Completeness over shortcuts`). Earlier steps count more; name the step that decided: 1) Drop any option that breaks a rule. 2) Drop any that loosens security. 3) Drop any that a checked fact shows cannot work; existing code or docs doing it another way is not such a fact. 4) Raise options that clearly serve a goal, the earliest goal most, and lower those that clearly work against one; name the goal. 5) Raise options best practice recommends (official docs first, then widely accepted practice) and lower those it advises against. 6) Raise options better on at least one of reliability, usability, maintainability (fewest moving parts once built), speed or running cost (tokens, compute, money) and worse on none. 7) Raise options that keep earlier decisions; say when one is overturned. 8) Pick an option that is clearly ahead, unless it is a major change, a scope change or a departure from a recorded decision or an owner's answer (`Major changes`, `Scope discipline`). 9) Otherwise the human decides, with your recommendation (`Recommend, do not decide`).
 - **Verify symbols first:** Before using an API, SDK method, CLI flag, config key or import that this work does not create, confirm that it exists and accepts what you pass, in the project code, the installed version, the docs for that version or the live endpoint. Do not invent one.
 - **Narrow text search first:** List the matching files first, with path and file-type filters (`rg -l` or `git grep -l`), then print capped matches for those files only (`-n -m {n}`). Do not run a broad recursive search that prints every match.
 - **Code reads:** Locate source code first (language server, else text search), then read only the line range you need. Read a whole source file only when it has at most 200 lines or you will rewrite it. Do not re-read a file unchanged since your last read, unless the context was summarised since.
@@ -61,6 +62,7 @@ tools:
    - `CONTRADICTED` = docs or code now state otherwise and one replacement is unambiguous → correct the decision, and set `status` to `ACTIVE`, with `references` naming the evidence.
    - `OBSOLETE` = code paths, versions or tools the entry describes are gone with no replacement → set `status` to `SUPERSEDED`, with `references` naming the evidence.
    - `AMBIGUOUS` = cannot be judged from docs or code, lacks one replacement, or describes upstream behaviour → make no change, and record under `Left`. Never retract for absent local evidence.
+   - An owner row (`decided.by` `owner` or legacy accepted-by-owner) is never corrected or appended: record `owner decision {key} looks stale: {evidence}` as a `Left` finding, and go on with the others.
 5. Check each remaining entry's paths, symbols, flags and commands against the codebase:
    - **If** one replacement is unambiguous → replace the locators.
    - **If** a stale locator lacks one replacement → record `unresolved` under `Locators`. Do not guess.
@@ -70,6 +72,7 @@ tools:
    - Keep `status` and `classification` unchanged on a `summary`-only fix.
 7. For each changed `key`, append a same-`key` row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) carrying the updated values.
    - Issue one runless invocation first with `bkit status invocation --standalone=utility --name=bkit-utility-update-decisions` and hold its `invocation`.
+   - Add `--agent=bkit-utility-update-decisions`.
    - Pass it as `--invocation` with a fresh `--operation` on each `bkit ledgers append`, and retry a lost response with the same `--operation`; `receipt.replayed: true` means the rows are already on disk.
    - The engine fills `by` and the model fields from the invocation; never write `by` or a model name into a row.
    - Copy unchanged field values verbatim.

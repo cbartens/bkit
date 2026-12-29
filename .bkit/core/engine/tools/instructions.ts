@@ -30,8 +30,7 @@ import {
 
 export { sectionOf };
 
-export type Surface =
-  "prompt" | "workflow" | "rules" | "audit" | "repo-agent" | "plan-template" | "entry" | "doc";
+export type Surface = "prompt" | "workflow" | "rules" | "audit" | "plan-template" | "entry" | "doc";
 export type Mode =
   | "required"
   | "where-used"
@@ -56,7 +55,7 @@ export interface Clause {
   modes: Partial<Record<Surface, Mode>>;
   /** File basenames (no `.md`) that word this clause differently. */
   except: Set<string>;
-  /** Header block the clause's line sits in (prompts, workflows, repo agents); placed clauses keep wording-file order inside their block. */
+  /** Header block the clause's line sits in (prompts, workflows); placed clauses keep wording-file order inside their block. */
   block?: Block;
   /** `first` = the first bullet of its block. */
   position?: Position;
@@ -96,10 +95,8 @@ export const SHARED_MIN: Partial<Record<Surface, number>> = {
 
 /** Surfaces a clause can set a mode for. */
 const SURFACES: readonly Surface[] = ["prompt", "workflow", "rules", "audit", "doc"];
-/** Surfaces a clause can set a mode for: the shared-sentence surfaces plus the hand-authored repo agents. */
-const MODE_SURFACES: readonly Surface[] = [...SURFACES, "repo-agent"];
 /** Surfaces whose files open with the Protocol / Contract / Rules header blocks. */
-const HEADED: readonly Surface[] = ["prompt", "workflow", "repo-agent"];
+const HEADED: readonly Surface[] = ["prompt", "workflow"];
 /** Surfaces checked inside the `bkit:start` / `bkit:end` block only. */
 const MANAGED: readonly Surface[] = ["rules", "audit", "plan-template", "doc"];
 /** Files a surface's mode and cut-off reach: `doc` also takes the plan template and AGENTS.md. */
@@ -169,7 +166,7 @@ export function parseClauses(md: string): Clause[] {
     };
     for (const m of section.matchAll(/^- ([a-z-]+): (.+)$/gm)) {
       const [key, value] = [m[1]!, m[2]!.trim()];
-      if ((MODE_SURFACES as readonly string[]).includes(key)) {
+      if ((SURFACES as readonly string[]).includes(key)) {
         if (!(MODES as readonly string[]).includes(value)) {
           throw new Error(`[bkit-instructions] ${name}: unknown mode "${value}" for ${key}`);
         }
@@ -239,9 +236,6 @@ const RULES_FILES = [".bkit/core/.agents/rules.md", ".agents/rules.md"];
 /** Audit templates, then the repo's adopted copies (same basenames, same managed block). */
 const AUDIT_DIRS = [".bkit/core/docs/templates", "docs/templates"];
 const AUDIT_FILE = /^bkit-audit-.+\.md$/;
-/** Hand-authored repo-only agents. */
-const REPO_AGENT_DIR = ".claude/agents";
-const REPO_AGENT_FILE = /^utility-.+\.md$/;
 const PLAN_TEMPLATE = ".bkit/core/docs/templates/bkit-plan.md";
 const ENTRY_FILE = ".bkit/core/AGENTS.md";
 /**
@@ -315,15 +309,7 @@ export function loadCorpus(root: string): CorpusFile[] {
         files.push({ surface: "doc", id, name: f.replace(DOC_FILE, ""), content });
     }
   }
-  const agentDir = path.join(root, REPO_AGENT_DIR);
-  const agents = fs.existsSync(agentDir)
-    ? fs
-        .readdirSync(agentDir)
-        .filter((n) => REPO_AGENT_FILE.test(n))
-        .sort()
-    : [];
   const singles: [Surface, string][] = [
-    ...agents.map((f): [Surface, string] => ["repo-agent", path.join(REPO_AGENT_DIR, f)]),
     ["plan-template", PLAN_TEMPLATE],
     ["entry", ENTRY_FILE],
   ];
@@ -717,7 +703,7 @@ function nearCopies(
 }
 
 /**
- * Header shape of a prompt, workflow or repo agent: no `> [!CAUTION]` box, and the
+ * Header shape of a prompt or workflow: no `> [!CAUTION]` box, and the
  * `**Protocol:**`, `**Contract:**` and `**Rules:**` blocks each exactly once, in that order.
  */
 export function checkBlocks(files: CorpusFile[]): Finding[] {
@@ -1022,7 +1008,6 @@ export function syncClauses(clauses: Clause[], files: CorpusFile[]): Map<string,
 const CARRIER_ORDER: readonly Surface[] = [
   "workflow",
   "prompt",
-  "repo-agent",
   "audit",
   "plan-template",
   "entry",
@@ -1134,20 +1119,12 @@ export function syncStore(md: string, files: CorpusFile[]): string {
 // ---------------------------------------------------------------------------
 
 /** Surfaces whose standing lines the store covers; the rules files are `## Rules` itself. */
-const COVERED: readonly Surface[] = [
-  "workflow",
-  "prompt",
-  "repo-agent",
-  "audit",
-  "plan-template",
-  "entry",
-];
+const COVERED: readonly Surface[] = ["workflow", "prompt", "audit", "plan-template", "entry"];
 
 /** `## Local Instructions` sub-section per surface. */
 export const LOCAL_SECTION: Partial<Record<Surface, string>> = {
   workflow: "Workflows",
   prompt: "Prompts",
-  "repo-agent": "Repo agents",
   audit: "Audit templates",
   "plan-template": "Plan template",
   entry: "Entry file",
@@ -1310,7 +1287,7 @@ function coverageIndex(store: string, corpus: CorpusFile[]): CoverageIndex {
         return [f.id, proseLineIndexes(f).map((i) => lines[i]!)];
       }),
     ),
-    rules: [...parseRuleEntries(store, "Rules"), ...parseRuleEntries(store, "Project Rules")],
+    rules: parseRuleEntries(store, "Rules"),
     clauses,
     clauseForms: clauses.flatMap((c) =>
       c.texts.map((t) => ({ clause: c, re: plain(compileText(t).re) })),
@@ -1541,8 +1518,8 @@ export function openFits(store: string): string[] {
 
 /** Drift items with no `kept` reason. */
 export function openDrift(store: string): string[] {
-  return [...parseRuleEntries(store, "Rules"), ...parseRuleEntries(store, "Project Rules")].flatMap(
-    (r) => r.drift.filter((d) => d.kept === undefined).map((d) => `\`${r.name}\`: ${d.raw}`),
+  return parseRuleEntries(store, "Rules").flatMap((r) =>
+    r.drift.filter((d) => d.kept === undefined).map((d) => `\`${r.name}\`: ${d.raw}`),
   );
 }
 
@@ -1601,8 +1578,7 @@ export function checkCarry(
 ): { missing: string[]; undeclared: string[]; empty: string[] } {
   const prompts = corpus.filter((f) => f.surface === "prompt");
   const names = prompts.map((f) => f.name);
-  const bkit = parseRuleEntries(store, "Rules");
-  const rules = [...bkit, ...parseRuleEntries(store, "Project Rules")];
+  const rules = parseRuleEntries(store, "Rules");
   const standing = new Map(prompts.map((f) => [f.name, standingLines(f)]));
   const missing: string[] = [];
   const undeclared: string[] = [];
@@ -1615,7 +1591,6 @@ export function checkCarry(
         missing.push(`\`${r.name}\`: carry \`${n}\` lacks the whole rule bullet`);
       }
     }
-    if (!bkit.includes(r)) continue;
     for (const f of prompts) {
       if (!named.has(f.name) && standing.get(f.name)!.some((l) => l.text.includes(r.text))) {
         undeclared.push(`\`${r.name}\`: \`${f.name}\` holds the rule but no carry line names it`);
@@ -1640,7 +1615,7 @@ export function checkCarry(
 export function syncCarry(store: string, corpus: CorpusFile[]): Map<string, string> {
   const prompts = corpus.filter((f) => f.surface === "prompt");
   const names = prompts.map((f) => f.name);
-  const rules = [...parseRuleEntries(store, "Rules"), ...parseRuleEntries(store, "Project Rules")];
+  const rules = parseRuleEntries(store, "Rules");
   const out = new Map<string, string>();
   for (const f of prompts) {
     const lines = f.content.split("\n");
@@ -1661,10 +1636,8 @@ export function syncCarry(store: string, corpus: CorpusFile[]): Map<string, stri
 /** Rules and clause texts at least `NEAR_COPY` alike, unless a `- distinct-from:` records the pair. */
 export function similarEntries(store: string): string[] {
   const entries: { name: string; text: string; distinct: Set<string> }[] = [];
-  for (const heading of ["Rules", "Project Rules"] as const) {
-    for (const r of parseRuleEntries(store, heading)) {
-      entries.push({ name: r.name, text: r.text, distinct: new Set(r.distinctFrom) });
-    }
+  for (const r of parseRuleEntries(store, "Rules")) {
+    entries.push({ name: r.name, text: r.text, distinct: new Set(r.distinctFrom) });
   }
   const body = sectionOf(store, "Clauses") ?? "";
   for (const section of body.split(/^### /m).slice(1)) {

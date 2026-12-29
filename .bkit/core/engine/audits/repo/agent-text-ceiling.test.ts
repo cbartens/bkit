@@ -1,8 +1,8 @@
 // audits/repo/agent-text-ceiling.test.ts — #1028 — repo-only word ceiling for the text agents read.
 //
 // Runs scripts/gate/bkit-text-ceiling.mjs as a real process against fixture folders under
-// os.tmpdir(). The record holds one ceiling per folder: { workflows: { ceiling, reason },
-// prompts: { ceiling, reason } }.
+// os.tmpdir(). The record holds one ceiling per counted source: { prompts: { ceiling, reason },
+// rules: { ceiling, reason }, workflows: { ceiling, reason } }.
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -25,10 +25,14 @@ interface Fixture {
   record: string;
 }
 
+const RULES_FILE = ".bkit/core/.agents/rules.md";
+/** Words in the fixture's rules file, and its ceiling unless a test names another. */
+const RULES_WORDS = 7;
+
 function makeFixture(
   workflowFiles: Record<string, number>,
   promptFiles: Record<string, number>,
-  ceilings?: { workflows: number; prompts: number },
+  ceilings?: { workflows: number; prompts: number; rules?: number },
 ): Fixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-text-ceiling-"));
   made.push(root);
@@ -40,6 +44,8 @@ function makeFixture(
     fs.writeFileSync(path.join(wf, name), words(n));
   for (const [name, n] of Object.entries(promptFiles))
     fs.writeFileSync(path.join(pr, name), words(n));
+  fs.mkdirSync(path.dirname(path.join(root, RULES_FILE)), { recursive: true });
+  fs.writeFileSync(path.join(root, RULES_FILE), words(RULES_WORDS));
   const sum = (o: Record<string, number>): number => Object.values(o).reduce((a, b) => a + b, 0);
   const c = ceilings ?? { workflows: sum(workflowFiles), prompts: sum(promptFiles) };
   const record = path.join(root, "scripts/gate/bkit-text-ceiling.json");
@@ -49,6 +55,7 @@ function makeFixture(
     JSON.stringify(
       {
         prompts: { ceiling: c.prompts, reason: "prompts reason" },
+        rules: { ceiling: c.rules ?? RULES_WORDS, reason: "rules reason" },
         workflows: { ceiling: c.workflows, reason: "workflows reason" },
       },
       null,
@@ -56,6 +63,13 @@ function makeFixture(
     ) + "\n",
   );
   return { root, record };
+}
+
+/** Rewrites the fixture's record without a `rules` entry: the shape written before rules.md was counted. */
+function dropRulesEntry(fx: Fixture): void {
+  const rec = JSON.parse(fs.readFileSync(fx.record, "utf-8"));
+  delete rec.rules;
+  fs.writeFileSync(fx.record, JSON.stringify(rec, null, 2) + "\n");
 }
 
 /** process.env without the git variables a hook can leak, so git only sees the fixture repo. */
@@ -90,7 +104,7 @@ function gitIn(fx: Fixture) {
 const promptFile = (fx: Fixture, name: string): string =>
   path.join(fx.root, ".bkit/core/prompts", name);
 
-/** `git add` of one prompt file in the fixture repo: lower and raise count the staged text. */
+/** `git add` of one prompt file in the fixture repo: lower and update count the staged text. */
 const stagePrompt = (fx: Fixture, name: string): void => {
   expect(gitIn(fx)("add", "--", `.bkit/core/prompts/${name}`).status).toBe(0);
 };
@@ -139,36 +153,45 @@ const shorten = (name: string, n: number) => (fx: Fixture) => {
 const raiseTo = (name: string, n: number, reason: string) => async (fx: Fixture) => {
   fs.writeFileSync(promptFile(fx, name), words(n));
   stagePrompt(fx, name);
-  await callRaise({ root: fx.root, record: fx.record, reason, confirm: () => true });
+  await callUpdate({ root: fx.root, record: fx.record, reason });
 };
 
 const RECORD = "scripts/gate/bkit-text-ceiling.json";
 
-interface RaiseOptions {
+interface UpdateOptions {
   root: string;
   record: string;
   reason: string;
-  confirm: (...shown: unknown[]) => boolean | Promise<boolean>;
+  approved?: string;
 }
 
-/** The script's exported write path for `raise`: takes the typed confirmation as a callback. */
-async function callRaise(opts: RaiseOptions): Promise<void> {
-  const mod: { raiseCeilings?: (o: RaiseOptions) => unknown } = await import(
+/**
+ * The script's exported write path for `update`, run as an agent runs it: the first try is refused
+ * with the counts, the second carries the approved counts the refusal printed.
+ */
+async function callUpdate(opts: UpdateOptions): Promise<string> {
+  const mod: { updateCeilings?: (o: UpdateOptions) => unknown } = await import(
     pathToFileURL(SCRIPT).href
   );
-  expect(typeof mod.raiseCeilings).toBe("function");
-  await Promise.resolve(mod.raiseCeilings?.(opts));
+  expect(typeof mod.updateCeilings).toBe("function");
+  const attempt = async (o: UpdateOptions) => String(await mod.updateCeilings?.(o));
+  return attempt(opts).catch((e: Error) => {
+    const approved = /--approved (\S+)/.exec(e.message)?.[1];
+    if (approved === undefined) throw e;
+    return attempt({ ...opts, approved });
+  });
 }
 
 function readRecord(fx: Fixture): {
   workflows: { ceiling: number; reason: string };
   prompts: { ceiling: number; reason: string };
+  rules: { ceiling: number; reason: string };
 } {
   return JSON.parse(fs.readFileSync(fx.record, "utf-8"));
 }
 
 describe("bkit-text-ceiling check", () => {
-  it("fails above the ceiling and names total, ceiling, grown files and the raise command", () => {
+  it("fails above the ceiling and names total, ceiling, grown files and the update command", () => {
     const fx = makeFixture(
       { "a.md": 10, "b.md": 10 },
       { "p.md": 5 },
@@ -181,10 +204,10 @@ describe("bkit-text-ceiling check", () => {
     expect(r.out).toMatch(/\b8\b/);
     expect(r.out).toMatch(/a\.md|b\.md/);
     expect(r.out).toContain(".bkit/authoring.md");
-    expect(r.out).not.toContain('raise --reason "<why>"');
-    expect(r.out).toContain("pnpm bkit:text:ceiling raise --reason");
-    expect(r.out.toLowerCase()).toContain("only the owner");
-    expect(r.out.toLowerCase()).toContain("terminal");
+    expect(r.out).not.toContain('update --reason "<why>"');
+    expect(r.out).toContain("pnpm bkit:text:ceiling update --reason");
+    expect(r.out).toContain("Only the owner approves a raise");
+    expect(r.out).toContain("yes in chat");
   });
 
   it("passes when a total equals its ceiling", () => {
@@ -217,29 +240,58 @@ describe("bkit-text-ceiling check", () => {
     expect(r.out).toContain("grew.md");
     expect(r.out).not.toContain("same.md");
   });
+
+  it("check in a shallow clone names the largest files when the record commit is the shallow boundary", () => {
+    const fx = makeFixture({ "big.md": 10, "small.md": 5 }, { "p.md": 5 });
+    const git = gitIn(fx);
+    expect(git("init", "-q", "-b", "main").status).toBe(0);
+    expect(git("add", "-A").status).toBe(0);
+    expect(git("commit", "-q", "-m", "baseline").status).toBe(0);
+    fs.writeFileSync(path.join(fx.root, ".bkit/core/workflows/big.md"), words(20));
+    expect(git("commit", "-q", "-am", "grow workflow above ceiling").status).toBe(0);
+    const parent = scratchDir();
+    const clone = path.join(parent, "shallow");
+    const cloned = spawnSync(
+      "git",
+      ["clone", "-q", "--depth", "1", pathToFileURL(fx.root).href, clone],
+      {
+        encoding: "utf-8",
+        env: cleanEnv(),
+      },
+    );
+    expect(cloned.status, `${cloned.stdout}${cloned.stderr}`).toBe(0);
+    const r = spawnSync("node", [SCRIPT, "check", "--root", clone], {
+      encoding: "utf-8",
+      cwd: clone,
+      env: cleanEnv(),
+    });
+    const out = `${r.stdout}${r.stderr}`;
+    expect(r.status, out).toBe(1);
+    expect(out).toMatch(/Files that grew most:\n\s+\.bkit\/core\//);
+    expect(out).toContain(".bkit/core/workflows/big.md");
+  });
 });
 
-describe("bkit-text-ceiling lower and raise", () => {
-  it("raise without a reason refuses and leaves the record unchanged", async () => {
+describe("bkit-text-ceiling lower and update", () => {
+  it("update without a reason refuses and leaves the record unchanged", async () => {
     const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
     const before = fs.readFileSync(fx.record, "utf-8");
-    await expect(
-      callRaise({ root: fx.root, record: fx.record, reason: "", confirm: () => true }),
-    ).rejects.toThrow(/reason/);
+    await expect(callUpdate({ root: fx.root, record: fx.record, reason: "" })).rejects.toThrow(
+      /reason/,
+    );
     expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
-    await expect(
-      callRaise({ root: fx.root, record: fx.record, reason: "  ", confirm: () => true }),
-    ).rejects.toThrow(/reason/);
+    await expect(callUpdate({ root: fx.root, record: fx.record, reason: "  " })).rejects.toThrow(
+      /reason/,
+    );
     expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
   });
 
-  it("raise with a reason rewrites both ceilings and stores the reason on the folder that grew", async () => {
+  it("update with a reason rewrites both ceilings and stores the reason on the folder that grew", async () => {
     const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
-    await callRaise({
+    await callUpdate({
       root: fx.root,
       record: fx.record,
       reason: "needed for new step",
-      confirm: () => true,
     });
     const rec = readRecord(fx);
     expect(rec.workflows.ceiling).toBe(20);
@@ -249,54 +301,82 @@ describe("bkit-text-ceiling lower and raise", () => {
     expect(run(["check"], fx).status).toBe(0);
   });
 
-  it("raise from a non-interactive caller refuses and leaves the record unchanged", () => {
-    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
-    const before = fs.readFileSync(fx.record, "utf-8");
-    const variants: { extra: string[]; env: Record<string, string> }[] = [
-      { extra: [], env: {} },
-      { extra: ["--yes"], env: {} },
-      { extra: ["--force"], env: {} },
-      { extra: [], env: { CI: "1" } },
-    ];
-    for (const v of variants) {
-      const r = spawnSync(
-        "node",
-        [SCRIPT, "raise", "--reason", "x", ...v.extra, "--root", fx.root, "--record", fx.record],
-        { encoding: "utf-8", cwd: fx.root, env: { ...process.env, ...v.env }, input: "RAISE\n" },
+  it.each([
+    { label: "every total at its ceiling", wf: 10, ceilings: { workflows: 10, prompts: 5 } },
+    { label: "a total below its ceiling", wf: 8, ceilings: { workflows: 10, prompts: 5 } },
+  ])(
+    "update with nothing to raise ($label) refuses and leaves the record unchanged",
+    async ({ wf, ceilings }) => {
+      const fx = makeFixture({ "a.md": wf }, { "p.md": 5 }, ceilings);
+      const before = fs.readFileSync(fx.record, "utf-8");
+      await expect(callUpdate({ root: fx.root, record: fx.record, reason: "why" })).rejects.toThrow(
+        /nothing to raise/,
       );
-      expect(r.status).not.toBe(0);
-      expect(r.status).not.toBeNull();
-      expect(r.stdout + r.stderr).toMatch(/runs only at a terminal/);
       expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
-    }
+    },
+  );
+
+  it("update with a total below its ceiling and none above names the lower command", async () => {
+    const fx = makeFixture({ "a.md": 8 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    await expect(callUpdate({ root: fx.root, record: fx.record, reason: "why" })).rejects.toThrow(
+      /pnpm bkit:text:ceiling lower/,
+    );
   });
 
-  it("raise at a terminal shows the old and new ceilings and writes only after the typed confirmation", async () => {
+  it("update with nothing to raise names the other worktree whose total is above its ceiling, with a cd command", async () => {
+    const { fx, git } = repoFixture();
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-text-ceiling-wt-"));
+    made.push(parent);
+    const wt = path.join(parent, "build");
+    expect(git("worktree", "add", "-q", "-b", "build", wt).status).toBe(0);
+    fs.writeFileSync(path.join(wt, ".bkit/core/prompts/p1.md"), words(8));
+    const err = await callUpdate({ root: fx.root, record: fx.record, reason: "why" }).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).toMatch(/nothing to raise/);
+    expect(err?.message).toContain(fs.realpathSync(wt));
+    expect(err?.message).toContain("prompts +3");
+    expect(err?.message).toContain(`cd '${fs.realpathSync(wt)}' && pnpm bkit:text:ceiling update`);
+    expect(err?.message).not.toContain(`cd '${fs.realpathSync(fx.root)}'`);
+  });
+
+  it("the first update refuses with the counts for the owner, and the printed command then writes the record", () => {
     const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
     const before = fs.readFileSync(fx.record, "utf-8");
-    const shown: string[] = [];
-    await expect(
-      callRaise({
-        root: fx.root,
-        record: fx.record,
-        reason: "needed",
-        confirm: (...a) => {
-          shown.push(JSON.stringify(a));
-          return false;
-        },
-      }),
-    ).rejects.toThrow(/cancelled|confirmation/);
-    expect(shown.length).toBeGreaterThan(0);
-    expect(shown.join("\n")).toContain("10");
-    expect(shown.join("\n")).toContain("20");
+    const first = run(["update", "--reason", "needed"], fx);
+    expect(first.status).toBe(1);
+    expect(first.out).toContain("workflows: ceiling 10 -> +10 -> 20");
+    expect(first.out).toContain("prompts:   ceiling  5 ->  +0 ->  5");
+    expect(first.out).toContain("yes in chat");
+    expect(first.out).toContain(
+      "pnpm bkit:text:ceiling update --reason 'needed' --approved workflows=20",
+    );
     expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
-    await callRaise({
-      root: fx.root,
-      record: fx.record,
-      reason: "needed",
-      confirm: () => true,
-    });
-    expect(readRecord(fx).workflows.ceiling).toBe(20);
+    const r = run(["update", "--reason", "needed", "--approved", "workflows=20"], fx);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("workflows: ceiling 10 -> +10 -> 20");
+    expect(readRecord(fx).workflows).toEqual({ ceiling: 20, reason: "needed" });
+    expect(run(["check"], fx).status).toBe(0);
+  });
+
+  it("update refuses when the text changed after the approval, and prints the new counts", () => {
+    const fx = makeFixture({ "a.md": 21 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const before = fs.readFileSync(fx.record, "utf-8");
+    const r = run(["update", "--reason", "needed", "--approved", "workflows=20"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("approved workflows=20, now workflows=21");
+    expect(r.out).toContain("--approved workflows=21");
+    expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+  });
+
+  it("update without a reason on the command line exits 1 and leaves the record unchanged", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const before = fs.readFileSync(fx.record, "utf-8");
+    const r = run(["update"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("--reason is required");
+    expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
   });
 
   it("check run through a symlinked script path still starts and exits 1 above the ceiling", () => {
@@ -308,6 +388,26 @@ describe("bkit-text-ceiling lower and raise", () => {
       cwd: fx.root,
     });
     expect(r.status).toBe(1);
+  });
+
+  it("check run with --preserve-symlinks-main through a symlinked script path exits 1 above the ceiling", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const link = path.join(fx.root, "linked-script.mjs");
+    fs.symlinkSync(SCRIPT, link);
+    const viaFlag = spawnSync(
+      "node",
+      ["--preserve-symlinks-main", link, "check", "--root", fx.root, "--record", fx.record],
+      { encoding: "utf-8", cwd: fx.root, env: cleanEnv() },
+    );
+    expect(viaFlag.status).toBe(1);
+    expect(`${viaFlag.stdout}${viaFlag.stderr}`).toContain("above the ceiling");
+    const viaEnv = spawnSync("node", [link, "check", "--root", fx.root, "--record", fx.record], {
+      encoding: "utf-8",
+      cwd: fx.root,
+      env: { ...cleanEnv(), NODE_OPTIONS: "--preserve-symlinks-main" },
+    });
+    expect(viaEnv.status).toBe(1);
+    expect(`${viaEnv.stdout}${viaEnv.stderr}`).toContain("above the ceiling");
   });
 
   it("lower rewrites both ceilings and keeps each reason", () => {
@@ -327,13 +427,55 @@ describe("bkit-text-ceiling lower and raise", () => {
     const before = fs.readFileSync(fx.record, "utf-8");
     const r = run(["lower"], fx);
     expect(r.status).toBe(1);
-    expect(r.out).toContain("raise --reason");
+    expect(r.out).toContain("update --reason");
     expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+  });
+
+  it("lower's refusal says the owner approves a raise and holds no ready-to-paste raise line", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 9 });
+    const r = run(["lower"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("Only the owner approves a raise");
+    expect(r.out).toContain("pnpm bkit:text:ceiling update --reason");
+    expect(r.out).not.toContain('"<why>"');
   });
 });
 
 describe("bkit-text-ceiling lower on the staged text", () => {
   const P = ".bkit/core/prompts";
+
+  it("lower --worktree updates ceilings from unstaged prompt edits without git add", () => {
+    const { fx, git } = repoFixture();
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(2));
+    const index = git("write-tree").out;
+    const result = run(["lower", "--worktree"], fx);
+    expect(result.status, result.out).toBe(0);
+    expect(readRecord(fx).prompts).toEqual({ ceiling: 7, reason: "prompts reason" });
+    expect(readRecord(fx).workflows.ceiling).toBe(10);
+    expect(readRecord(fx).rules.ceiling).toBe(RULES_WORDS);
+    expect(git("write-tree").out).toBe(index);
+    expect(git("show", `:${P}/p1.md`).out).toBe(words(5));
+  });
+
+  it("worktree lower preserves staged defaults and refuses increases", () => {
+    const { fx, git } = repoFixture();
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(3));
+    stagePrompt(fx, "p1.md");
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(1));
+    expect(run(["lower"], fx).status).toBe(0);
+    expect(readRecord(fx).prompts.ceiling).toBe(8);
+    const index = git("write-tree").out;
+    const lower = run(["lower", "--worktree"], fx);
+    expect(lower.status, lower.out).toBe(0);
+    expect(readRecord(fx).prompts.ceiling).toBe(6);
+    const before = fs.readFileSync(fx.record, "utf-8");
+    fs.writeFileSync(promptFile(fx, "p1.md"), words(4));
+    const growth = run(["lower", "--worktree"], fx);
+    expect(growth.status).toBe(1);
+    expect(growth.out).toMatch(/above|increase|exceed/i);
+    expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+    expect(git("write-tree").out).toBe(index);
+  });
 
   it("lower with an unstaged edit in another prompt file never leaves a record the committed tree fails", () => {
     const { fx, git } = repoFixture();
@@ -380,8 +522,8 @@ describe("bkit-text-ceiling lower on the staged text", () => {
     const fx = makeFixture({ "a.md": 10 }, { "p1.md": 5 });
     const git = gitIn(fx);
     expect(git("init", "-q", "-b", "main").status).toBe(0);
-    expect(git("add", "--", ".bkit/core/workflows", RECORD).status).toBe(0);
-    expect(git("commit", "-q", "-m", "workflows only").status).toBe(0);
+    expect(git("add", "--", ".bkit/core/workflows", RULES_FILE, RECORD).status).toBe(0);
+    expect(git("commit", "-q", "-m", "workflows and rules only").status).toBe(0);
     const before = fs.readFileSync(fx.record);
     const r = run(["lower"], fx);
     expect(r.status).toBe(1);
@@ -446,14 +588,19 @@ describe("bkit-text-ceiling lower on the staged text", () => {
     expect(readRecord(fx).prompts.ceiling).toBe(8);
   });
 
-  it("raise leaves out an unstaged edit and names it as not counted", async () => {
+  it("update leaves out an unstaged edit and names it as not counted", async () => {
     const { fx } = repoFixture();
     fs.writeFileSync(promptFile(fx, "p1.md"), words(8));
     stagePrompt(fx, "p1.md");
     fs.writeFileSync(promptFile(fx, "p2.md"), words(9));
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
-      await callRaise({ root: fx.root, record: fx.record, reason: "why", confirm: () => true });
+      await callUpdate({
+        root: fx.root,
+        record: fx.record,
+        reason: "why",
+        approved: "prompts=13",
+      });
       const notes = log.mock.calls
         .map((c) => String(c[0]))
         .filter((l) => l.includes("not counted"));
@@ -495,6 +642,57 @@ describe("bkit-text-ceiling lower on the staged text", () => {
     expect(r.out).toContain("still unmerged");
     expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
   });
+
+  it("lower --worktree refuses before counting while a prompt file is unmerged", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p1.md": 30 });
+    const git = gitIn(fx);
+    expect(git("init", "-q", "-b", "main").status).toBe(0);
+    expect(git("add", "-A").status).toBe(0);
+    expect(git("commit", "-q", "-m", "baseline").status).toBe(0);
+    expect(git("branch", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx, "p1.md"), "alpha beta\n");
+    expect(git("commit", "-q", "-am", "main side").status).toBe(0);
+    expect(git("checkout", "-q", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx, "p1.md"), "gamma delta\n");
+    expect(git("commit", "-q", "-am", "b side").status).toBe(0);
+    expect(git("checkout", "-q", "main").status).toBe(0);
+    expect(git("merge", "-q", "--no-edit", "b").status).not.toBe(0);
+    const unmerged = git("diff", "--name-only", "--diff-filter=U").out.trim().split("\n");
+    expect(unmerged).toEqual([`${P}/p1.md`]);
+    const before = fs.readFileSync(fx.record);
+    const r = run(["lower", "--worktree"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("still unmerged");
+    expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
+
+    // Also refuse when both a prompt file and the ceiling record are in conflict.
+    const fx2 = makeFixture({ "a.md": 10 }, { "p1.md": 30 });
+    const git2 = gitIn(fx2);
+    expect(git2("init", "-q", "-b", "main").status).toBe(0);
+    expect(git2("add", "-A").status).toBe(0);
+    expect(git2("commit", "-q", "-m", "baseline").status).toBe(0);
+    expect(git2("branch", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx2, "p1.md"), "alpha beta\n");
+    fs.writeFileSync(
+      fx2.record,
+      `${JSON.stringify({ workflows: { ceiling: 10, reason: "main" }, prompts: { ceiling: 30, reason: "main" } }, null, 2)}\n`,
+    );
+    expect(git2("commit", "-q", "-am", "main side").status).toBe(0);
+    expect(git2("checkout", "-q", "b").status).toBe(0);
+    fs.writeFileSync(promptFile(fx2, "p1.md"), "gamma delta\n");
+    fs.writeFileSync(
+      fx2.record,
+      `${JSON.stringify({ workflows: { ceiling: 10, reason: "b" }, prompts: { ceiling: 30, reason: "b" } }, null, 2)}\n`,
+    );
+    expect(git2("commit", "-q", "-am", "b side").status).toBe(0);
+    expect(git2("checkout", "-q", "main").status).toBe(0);
+    expect(git2("merge", "-q", "--no-edit", "b").status).not.toBe(0);
+    const before2 = fs.readFileSync(fx2.record);
+    const r2 = run(["lower", "--worktree"], fx2);
+    expect(r2.status).toBe(1);
+    expect(r2.out).toContain("still unmerged");
+    expect(fs.readFileSync(fx2.record).equals(before2)).toBe(true);
+  });
 });
 
 describe("bkit-text-ceiling missing folders and a broken record", () => {
@@ -509,7 +707,7 @@ describe("bkit-text-ceiling missing folders and a broken record", () => {
       const c = run(["check"], fx);
       expect(c.status).toBe(1);
       expect(c.out).toContain(".bkit/core/prompts");
-      for (const args of [["lower"], ["raise", "--reason", "why"]]) {
+      for (const args of [["lower"], ["update", "--reason", "why"]]) {
         const r = run(args, fx);
         expect(r.status).not.toBe(0);
         expect(r.out).toContain(".bkit/core/prompts");
@@ -518,14 +716,14 @@ describe("bkit-text-ceiling missing folders and a broken record", () => {
     }
   });
 
-  it("check, lower and raise each fail with one line naming the record when it is not valid JSON", () => {
+  it("check, lower and update each fail with one line naming the record when it is not valid JSON", () => {
     const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
     fs.writeFileSync(
       fx.record,
       '{\n<<<<<<< HEAD\n  "prompts": { "ceiling": 5, "reason": "a" },\n=======\n  "prompts": { "ceiling": 4, "reason": "b" },\n>>>>>>> other\n}\n',
     );
     const before = fs.readFileSync(fx.record, "utf-8");
-    for (const args of [["check"], ["lower"], ["raise", "--reason", "why"]]) {
+    for (const args of [["check"], ["lower"], ["update", "--reason", "why"]]) {
       const r = run(args, fx);
       expect(r.status).not.toBe(0);
       expect(r.status).not.toBeNull();
@@ -655,11 +853,10 @@ describe("bkit-text-ceiling on a record in a merge conflict", () => {
       async (f) => {
         fs.writeFileSync(promptFile(f, "p1.md"), words(8));
         stagePrompt(f, "p1.md");
-        await callRaise({
+        await callUpdate({
           root: f.root,
           record: f.record,
           reason: "owner raise",
-          confirm: () => true,
         });
       },
       shorten("p2.md", 4),
@@ -686,7 +883,7 @@ describe("bkit-text-ceiling on a record in a merge conflict", () => {
     expect(r.out).toContain("10 words");
     expect(r.out).toContain("allowed 7");
     expect(r.out).toContain("ours 8 + theirs 9 - base 10 = 7");
-    expect(r.out).toContain("Only the owner raises the ceiling");
+    expect(r.out).toContain("Only the owner approves a raise");
     expect(r.out).not.toContain('--reason "<why>"');
   });
 
@@ -694,7 +891,7 @@ describe("bkit-text-ceiling on a record in a merge conflict", () => {
     const grow = (name: string, n: number) => async (f: Fixture) => {
       fs.writeFileSync(promptFile(f, name), words(n));
       stagePrompt(f, name);
-      await callRaise({ root: f.root, record: f.record, reason: "raise", confirm: () => true });
+      await callUpdate({ root: f.root, record: f.record, reason: "raise" });
     };
     const { fx, merge, unmerged } = await mergeFixture(grow("p1.md", 8), grow("p2.md", 7));
     expect(merge.status).not.toBe(0);
@@ -723,7 +920,7 @@ describe("bkit-text-ceiling on a record in a merge conflict", () => {
     expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
   });
 
-  it("check and raise on a record in a merge conflict name the lower command", async () => {
+  it("check and update on a record in a merge conflict name the lower command", async () => {
     const { fx, merge } = await mergeFixture(shorten("p1.md", 3), shorten("p2.md", 4));
     expect(merge.status).not.toBe(0);
     const before = fs.readFileSync(fx.record);
@@ -734,9 +931,9 @@ describe("bkit-text-ceiling on a record in a merge conflict", () => {
     expect(c.out).toContain("resolve the text files");
     expect(c.out).toContain("pnpm bkit:text:ceiling lower");
     expect(c.out).not.toContain("Take either side");
-    await expect(
-      callRaise({ root: fx.root, record: fx.record, reason: "why", confirm: () => true }),
-    ).rejects.toThrow(/is in a merge conflict.*pnpm bkit:text:ceiling lower/);
+    await expect(callUpdate({ root: fx.root, record: fx.record, reason: "why" })).rejects.toThrow(
+      /is in a merge conflict.*pnpm bkit:text:ceiling lower/,
+    );
     expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
   });
 });
@@ -786,7 +983,7 @@ describe("bkit-text-ceiling on a record conflict that is not a merge or a rebase
     expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
     expect(r.out).toContain(`allowed ${allowed}`);
     expect(r.out).toContain(OURS_ONLY);
-    expect(r.out).toContain("Only the owner raises the ceiling");
+    expect(r.out).toContain("Only the owner approves a raise");
     return r;
   }
 
@@ -860,10 +1057,145 @@ function scratchDir(): string {
   return dir;
 }
 
+describe("bkit-text-ceiling on the rules file", () => {
+  it("check fails above the rules ceiling and names the rules file", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    fs.writeFileSync(path.join(fx.root, RULES_FILE), words(RULES_WORDS + 4));
+    const r = run(["check"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(
+      /^rules: 11 words is above the ceiling of 7, over the ceiling by 4 words/m,
+    );
+    expect(r.out).toContain(RULES_FILE);
+    expect(r.out).toContain("pnpm bkit:text:ceiling update --reason");
+  });
+
+  it("check passes at the rules ceiling and reports the rules total", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    const r = run(["check"], fx);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("rules 7");
+  });
+
+  it("check fails and lower refuses when the rules file is missing, naming it", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    fs.rmSync(path.join(fx.root, RULES_FILE));
+    const before = fs.readFileSync(fx.record, "utf-8");
+    for (const args of [["check"], ["lower"]]) {
+      const r = run(args, fx);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain(RULES_FILE);
+      expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+    }
+  });
+
+  it("check fails on a record without a rules ceiling, and update adds one at the current total", async () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
+    dropRulesEntry(fx);
+    const c = run(["check"], fx);
+    expect(c.status).toBe(1);
+    expect(c.out).toContain("rules: no ceiling");
+    const preview = await callUpdate({
+      root: fx.root,
+      record: fx.record,
+      reason: "count rules.md",
+    });
+    expect(preview).toContain("rules:     ceiling none -> new ->  7");
+    const at = (row: string) => preview.indexOf(`${row}:`);
+    expect(at("rules")).toBeLessThan(at("prompts"));
+    expect(at("prompts")).toBeLessThan(at("workflows"));
+    const rec = readRecord(fx);
+    expect(Object.keys(rec)).toEqual(["rules", "prompts", "workflows"]);
+    expect(rec.rules).toEqual({ ceiling: RULES_WORDS, reason: "count rules.md" });
+    expect(rec.prompts).toEqual({ ceiling: 5, reason: "prompts reason" });
+    expect(run(["check"], fx).status).toBe(0);
+  });
+
+  it("lower counts a staged edit to the rules file", () => {
+    const { fx, git } = repoFixture();
+    fs.writeFileSync(path.join(fx.root, RULES_FILE), words(4));
+    expect(git("add", "--", RULES_FILE).status).toBe(0);
+    const r = run(["lower"], fx);
+    expect(r.status, r.out).toBe(0);
+    expect(readRecord(fx).rules).toEqual({ ceiling: 4, reason: "rules reason" });
+  });
+
+  it.each([
+    { mode: "merge", flags: ["-q", "--no-edit"] },
+    { mode: "rebase", flags: ["-q"] },
+  ])(
+    "lower settles a $mode between a record without a rules ceiling and one with it",
+    ({ mode, flags }) => {
+      const fx = makeFixture({ "a.md": 10 }, { "p1.md": 5, "p2.md": 5 });
+      dropRulesEntry(fx);
+      const git = gitIn(fx);
+      expect(git("init", "-q", "-b", "main").status).toBe(0);
+      expect(git("add", "-A").status).toBe(0);
+      expect(git("commit", "-q", "-m", "baseline without a rules ceiling").status).toBe(0);
+      expect(git("branch", "old").status).toBe(0);
+      // main: rules gains its ceiling and p1 shrinks; old: p2 shrinks under the old record shape.
+      fs.writeFileSync(promptFile(fx, "p1.md"), words(3));
+      fs.writeFileSync(
+        fx.record,
+        JSON.stringify(
+          {
+            prompts: { ceiling: 8, reason: "prompts reason" },
+            rules: { ceiling: RULES_WORDS, reason: "count rules.md" },
+            workflows: { ceiling: 10, reason: "workflows reason" },
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      expect(git("commit", "-q", "-am", "count rules").status).toBe(0);
+      expect(git("checkout", "-q", "old").status).toBe(0);
+      fs.writeFileSync(promptFile(fx, "p2.md"), words(4));
+      fs.writeFileSync(
+        fx.record,
+        JSON.stringify(
+          {
+            prompts: { ceiling: 9, reason: "prompts reason" },
+            workflows: { ceiling: 10, reason: "workflows reason" },
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      expect(git("commit", "-q", "-am", "old shrink").status).toBe(0);
+      const op = git(mode, ...flags, "main");
+      expect(op.status).not.toBe(0);
+      expect(git("diff", "--name-only", "--diff-filter=U").out.trim()).toBe(RECORD);
+      const r = run(["lower"], fx);
+      expect(r.status, r.out).toBe(0);
+      const rec = readRecord(fx);
+      expect(rec.rules).toEqual({ ceiling: RULES_WORDS, reason: "count rules.md" });
+      expect(rec.prompts.ceiling).toBe(7);
+      expect(rec.workflows.ceiling).toBe(10);
+    },
+  );
+});
+
 describe("bkit-text-ceiling on the real repo", () => {
-  it("bkit's own workflow and prompt folders sit exactly at the committed ceilings", () => {
+  it("bkit's own workflow, prompt and rules text sits exactly at the committed ceilings", () => {
     const r = spawnSync("node", [SCRIPT, "check"], { encoding: "utf-8", cwd: path.resolve(".") });
-    expect(`${r.stdout}${r.stderr}`).not.toContain("raise --reason");
-    expect(r.status, r.stderr).toBe(0);
+    const out = `${r.stdout}${r.stderr}`;
+    expect(out).not.toContain("update --reason");
+    expect(out).not.toMatch(/^prompts: \d+ words is above the ceiling/m);
+    expect(out).not.toMatch(/^rules: \d+ words is above the ceiling/m);
+    expect(out).not.toMatch(/^workflows: \d+ words is above the ceiling/m);
+    expect(r.status, out).toBe(0);
+    expect(r.stdout).toContain("[bkit:text:ceiling] ok");
+  });
+
+  it("the update refusal names the owner, and the manager for wording that carries out a decision", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 8 }, { workflows: 10, prompts: 5 });
+    const r = run(["update", "--reason", "carry out owner decision"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/\bowner\b/i);
+    expect(r.out).toMatch(/managed run/i);
+    expect(r.out).toMatch(/\bmanager\b/i);
+    expect(r.out).toMatch(/carries out|owner decision/i);
+    expect(r.out).toContain("--reason");
+    expect(r.out).toContain("--approved");
   });
 });

@@ -472,6 +472,33 @@ describe("cursor guardrails.cjs — deny, ask and secret rules read parsed words
     }
   });
 
+  it("BKIT_PUSH_FAST=1 is refused once on every host, and text that names it is not", () => {
+    for (const command of [
+      "BKIT_PUSH_FAST=1 git push origin dev",
+      "env BKIT_PUSH_FAST=1 git push origin dev",
+      "export BKIT_PUSH_FAST=1",
+      "BKIT_PUSH_FAST=1 bkit branches land",
+    ]) {
+      expect({
+        command,
+        cursor: run({ command }).permission,
+        antigravity: antigravityDecision(command),
+        codex: codexDecision(command),
+      }).toEqual({ command, cursor: "deny", antigravity: "deny", codex: "deny" });
+    }
+    for (const command of [
+      "BKIT_PUSH_FAST=0 bkit status",
+      'echo "BKIT_PUSH_FAST=1 git push"',
+      "grep -rn BKIT_PUSH_FAST=1 docs",
+    ]) {
+      expect({
+        command,
+        cursor: run({ command }).permission,
+        codex: codexDecision(command),
+      }).toEqual({ command, cursor: "allow", codex: "allow" });
+    }
+  });
+
   it("cat of an env file asks and a grep for the word env in docs does not", () => {
     expect(run({ command: "cat .env" }).permission).toBe("deny");
     expect(run({ command: "timeout 5 cat .bkit/.env" }).permission).toBe("deny");
@@ -629,6 +656,37 @@ describe("cursor guardrails.cjs — read", () => {
     expect(run({ tool_name: "Read", tool_input: { path: ".env.example" } }).permission).toBe(
       "allow",
     );
+  });
+});
+
+describe("cursor guardrails.cjs — subagent holds", () => {
+  it("a subagent's first cat .env is held after the parent's hold", () => {
+    // Field shapes from the live Cursor probe (providers.md § Subagent payload probes):
+    // a Task subagent's shell calls carry their own conversation_id and session_id,
+    // plus parent_agent_id = the parent's id; the parent's calls carry no parent_agent_id.
+    const parentId = `parent-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const subId = `sub-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const parent = {
+      command: "cat .env",
+      cwd: GENERATED,
+      conversation_id: parentId,
+      session_id: parentId,
+      generation_id: parentId,
+    };
+    const sub = {
+      command: "cat .env",
+      cwd: GENERATED,
+      conversation_id: subId,
+      session_id: subId,
+      generation_id: parentId,
+      parent_agent_id: parentId,
+    };
+    const parentFirst = run(parent);
+    expect(parentFirst.permission).not.toBe("allow");
+    const subFirst = run(sub);
+    expect(subFirst.permission).toBe(parentFirst.permission);
+    expect(run(sub).permission).toBe("allow");
+    expect(run(parent).permission).toBe("allow");
   });
 });
 
@@ -982,6 +1040,53 @@ describe("cursor guardrails.cjs — shell edit advice for known writers", () => 
     expect(r.permission).toBe("deny");
     expect(r.text).toContain("edits files through the shell");
     expect(r.text).toContain("src/fetch-edit.ts");
+  });
+
+  it("keeps the fetch hold when package.json cannot be parsed", () => {
+    const dir = workDir("fetchpkg");
+    fs.mkdirSync(path.join(dir, ".bkit", "templates"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".bkit", "templates", "notes.md"), "# notes\n");
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      '{\n<<<<<<< HEAD\n  "name": "x",\n=======\n  "name": "y",\n>>>>>>> feature\n}\n',
+    );
+    const r = advise(
+      "curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md",
+      dir,
+    );
+    expect(r.permission).toBe("deny");
+    expect(r.text).toContain("outbound fetch");
+    expect(r.text).toContain("edits files through the shell");
+  });
+
+  it("keeps the fetch hold when package.json is a FIFO", () => {
+    const dir = workDir("fetchfifo");
+    fs.mkdirSync(path.join(dir, ".bkit", "templates"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".bkit", "templates", "notes.md"), "# notes\n");
+    // A FIFO with no writer: a blocking open of package.json waits forever.
+    expect(spawnSync("mkfifo", [path.join(dir, "package.json")]).status).toBe(0);
+    const r = advise(
+      "curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md",
+      dir,
+    );
+    expect(r.permission).toBe("deny");
+    expect(r.text).toContain("outbound fetch");
+  });
+
+  it("keeps the fetch hold when package.json is a named pipe", () => {
+    const dir = workDir("fetchpipe");
+    fs.mkdirSync(path.join(dir, ".bkit", "templates"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".bkit", "templates", "notes.md"), "# notes\n");
+    expect(spawnSync("mkfifo", [path.join(dir, "package.json")]).status).toBe(0);
+    const r = advise(
+      "curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md",
+      dir,
+    );
+    expect(r.permission).toBe("deny");
+    expect(r.text).toContain("outbound fetch");
+    expect(r.text).toContain("edits files through the shell");
+    // Normal hook time, well inside the helper's 20-second spawn timeout.
+    expect(r.ms).toBeLessThan(10_000);
   });
 
   it("guardrails-shell.js is at most 1433 lines", () => {

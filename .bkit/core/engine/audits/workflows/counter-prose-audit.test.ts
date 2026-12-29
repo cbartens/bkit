@@ -37,13 +37,26 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ASK_POINTS } from "../../shared/settings";
+import { ASK_POINTS, SETTLE_POINTS } from "../../shared/settings";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
+
+it("bkit-build routes verify, holistic, and tests via loops next with zero counters route calls while keeping ask points, exhausted-limit pauses, and attempt counters live", () => {
+  const text = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-build.md"), "utf8");
+  expect(text).not.toContain("counters route");
+  for (const loop of ["verify", "holistic", "tests"]) {
+    expect(text).toMatch(new RegExp(`loops next[^\\n]*--loop=${loop}`));
+    expect(text).toContain(`build.${loop}`);
+  }
+  for (const counter of ["VERIFY_ATTEMPT", "HOLISTIC_ATTEMPT", "TEST_ATTEMPT"])
+    expect(text).toContain(counter);
+  expect(text).not.toMatch(/(?:limit|allowance)[^\n]*(?:used up|exhausted)[^\n]*Failure Path/i);
+  expect(text).toContain("Decision Pause");
+});
 
 /**
  * Strip all fenced code blocks (``` ... ``` or wider). The backreference
@@ -237,14 +250,34 @@ describe("2. ask points: none dead, none unknown", () => {
       .filter((l) => !/^\s*#/.test(l))
       .join("\n");
 
-  const named = () =>
-    realFiles().flatMap((f) =>
-      fencedBlocks(f.content).flatMap((b) =>
-        [...executable(b.block).matchAll(/--point=([\w.]+)/g)].map(firstCapture),
+  /** Points passed to `--point=` in executable fenced lines, direct or via `--point={VAR}` assignments. */
+  const pointsIn = (content: string): string[] => {
+    const execBlocks = fencedBlocks(content).map((b) => executable(b.block));
+    const capture = (m: RegExpMatchArray): string[] => {
+      const value = firstCapture(m);
+      return value === undefined ? [] : [value];
+    };
+    const direct = execBlocks.flatMap((block) => [
+      ...[...block.matchAll(/--point=([\w.]+)/g)].flatMap(capture),
+      ...[...block.matchAll(/\bloops next\b[^\n]*--workflow=(\w+)[^\n]*--loop=(\w+)/g)].map(
+        (m) => `${m[1]}.${m[2]}`,
       ),
+    ]);
+    const vars = new Set(
+      execBlocks.flatMap((block) => [...block.matchAll(/--point=\{([A-Z_]+)\}/g)].flatMap(capture)),
     );
+    const prose = stripFencedBlocks(content);
+    const indirect = [...vars].flatMap((v) =>
+      [...prose.matchAll(new RegExp("`" + v + "`\\s*=\\s*`([\\w.]+)`", "g"))].flatMap(capture),
+    );
+    return [...direct, ...indirect];
+  };
 
-  for (const point of ASK_POINTS) {
+  const named = () => realFiles().flatMap((f) => pointsIn(f.content));
+
+  const knownPoints: readonly string[] = [...ASK_POINTS, ...SETTLE_POINTS];
+
+  for (const point of knownPoints) {
     it(`${point} is read by --point= in a workflow fence`, () => {
       expect(named()).toContain(point);
     });
@@ -253,7 +286,26 @@ describe("2. ask points: none dead, none unknown", () => {
   it("every point a workflow passes by --point= exists", () => {
     const points = named();
     expect(points.length).toBeGreaterThan(0);
-    for (const n of points) expect(ASK_POINTS, `unknown point ${n} exits 2`).toContain(n);
+    for (const n of points) expect(knownPoints, `unknown point ${n} exits 2`).toContain(n);
+  });
+
+  it("resolves --point={VAR} assignments only when an executable fence passes --point={VAR}", () => {
+    const commented = [
+      "- `PAUSE_POINT` = `build.plan`",
+      "```bash",
+      '# "{BKIT}" counters max --point={PAUSE_POINT}',
+      "```",
+    ].join("\n");
+    expect(pointsIn(commented)).toEqual([]);
+
+    const active = [
+      "- `PAUSE_POINT` = `build.plan`",
+      "- `PAUSE_POINT` = `build.typo`",
+      "```bash",
+      '"{BKIT}" counters max --point={PAUSE_POINT}',
+      "```",
+    ].join("\n");
+    expect(pointsIn(active)).toEqual(["build.plan", "build.typo"]);
   });
 
   it("the cloud router reads both debug limits from bkit.workflows", () => {
@@ -458,11 +510,15 @@ function findIncompleteBlocks(files: Corpus, names: string[]): CompletenessViola
 
 describe("4. completeness — every block that routes on or writes a counter derives it in-block", () => {
   const files = realFiles();
-  const names = counterNames(files);
+  // The build loops derive their attempts inside `bkit loops next`, so the corpus names them no more; they stay guarded.
+  const names = [
+    ...new Set([...counterNames(files), "VERIFY_ATTEMPT", "HOLISTIC_ATTEMPT", "TEST_ATTEMPT"]),
+  ].sort();
 
   it("non-vacuity: counters are discovered from the corpus (route names and derive targets)", () => {
-    for (const n of ["VERIFY_ATTEMPT", "TEST_ATTEMPT", "MERGE_ATTEMPT"]) {
-      expect(names).toContain(n);
+    const discovered = counterNames(files);
+    for (const n of ["FIX_ATTEMPT", "SOAK_ATTEMPT", "MERGE_ATTEMPT"]) {
+      expect(discovered).toContain(n);
     }
   });
 
@@ -614,6 +670,7 @@ const COUNTER_STEP_MAP: Record<string, string[]> = {
   "build-run-tests": ["build-run-tests"],
   "build-failure-diagnose": ["build-run-tests"],
   "build-failure-remediate": ["build-run-tests"],
+  "build-test-proof": ["build-test-proof"],
   "debug-run-tests": ["debug-run-tests"],
   "debug-failure-reproduce": ["debug-run-tests"],
   "debug-failure-diagnose": ["debug-run-tests"],
@@ -801,21 +858,20 @@ describe.each([
 describe("9. holistic loop wiring (build Step 10)", () => {
   const build = () => readRepo(".bkit/core/workflows/bkit-build.md");
 
-  it("holistic rounds route and grant on build.holistic within the run", () => {
-    const lines = build()
-      .split("\n")
-      .filter((l) => /counters (?:route|grant)\b.*HOLISTIC_ATTEMPT/.test(l));
-    const route = lines.filter((l) => /counters route\b/.test(l));
-    const grant = lines.filter((l) => /counters grant\b/.test(l));
-    expect(route.length).toBeGreaterThan(0);
-    expect(grant.length).toBeGreaterThan(0);
-    for (const l of [...route, ...grant]) {
-      expect(l).toContain("--of=build-plan-gaps-remediate-holistic:next");
-      expect(l).toContain("--point=build.holistic");
-      expect(l).not.toContain("--since-clean");
-      expect(l).not.toContain("--all-runs");
-    }
-    expect(build()).not.toContain("--since-clean");
+  it("holistic rounds route through loops next and grant on build.holistic within the run", () => {
+    const text = build();
+    expect(text).toMatch(/loops next[^\n]*--loop=holistic/);
+    expect(text).not.toMatch(/counters route\b.*HOLISTIC_ATTEMPT/);
+    expect(text).not.toMatch(/counters grant\b.*HOLISTIC_ATTEMPT/);
+    expect(text).not.toContain("--since-clean");
+    expect(text).not.toContain("--all-runs");
+    // The engine owns the allowance: `loops next` reads it and `decisions route` grants it.
+    expect(readRepo(".bkit/core/engine/commands/workflow/loop-defs.ts")).toMatch(
+      /point: "holistic",\s+sinceClean: true/,
+    );
+    const engine = readRepo(".bkit/core/engine/commands/workflow/decisions.ts");
+    expect(engine).toContain("grantLoopAllowance");
+    expect(engine).toContain('point: "build.holistic"');
   });
 
   it("holistic report and fix log names carry the run number", () => {
@@ -830,5 +886,198 @@ describe("9. holistic loop wiring (build Step 10)", () => {
     expect(text).toContain("build-plan-gaps-remediate-holistic-{RUN}-<attempt>-log.md");
     expect(text).toContain("build-plan-gaps-remediate-holistic-{RUN}-*-log.md");
     expect(text).not.toMatch(/build-plan-gaps-remediate-holistic-\*-log\.md/);
+  });
+});
+
+/** True when the line matches every pattern. */
+function matchesAll(line: string, ...patterns: RegExp[]): boolean {
+  return patterns.every((p) => p.test(line));
+}
+
+describe("10. unattended loops and used-up limits take their recommendation (Decision order)", () => {
+  const wf = (name: string) => readRepo(`.bkit/core/workflows/bkit-${name}.md`);
+  const lines = (text: string) => text.split("\n");
+  /** The fenced blocks of a workflow text, bodies only. */
+  const fenceBodies = (text: string): string[] => fencedBlocks(text).map((b) => b.block);
+
+  /** The Decision Pause section of the build workflow. */
+  const pause = () => {
+    const text = wf("build");
+    const start = text.search(/^## .*Decision Pause$/m);
+    expect(start, "build has a Decision Pause section").toBeGreaterThan(-1);
+    const rest = text.slice(start + 1);
+    const next = rest.search(/^## /m);
+    return text.slice(start, next < 0 ? undefined : start + 1 + next);
+  };
+
+  it("a headless tests-loop Stop reaches the handover", () => {
+    const text = pause();
+    const take = text.slice(
+      text.indexOf("decisions apply --by=worker"),
+      text.indexOf("4. Ask the owner in this session"),
+    );
+    expect(take.length, "step 3 takes the recommendations").toBeGreaterThan(0);
+    const arm = lines(take).find((l) => matchesAll(l, /`TESTS_LOOP`/, /\bStop\b/, /step 7/));
+    expect(
+      arm,
+      "a recommended Stop on TESTS_LOOP goes to step 7, not another test round",
+    ).toBeDefined();
+    // Ahead of the plain exit 0 route, so it is not shadowed.
+    const exit0 = lines(take).findIndex((l) => /\*\*If\*\* exit 0 → narrate/.test(l));
+    expect(lines(take).indexOf(arm!)).toBeLessThan(exit0);
+  });
+
+  it("build exhausted limits take their recommendation without asking", () => {
+    const text = wf("build");
+    expect(text, "no unattended Failure Path for a used-up limit").not.toMatch(
+      /used up, so no round is left/,
+    );
+    const loopPauses = lines(text).filter((l) =>
+      /`LOOP_NEXT` = pause → \*\*Decision Pause\*\*/.test(l),
+    );
+    expect(
+      loopPauses.length,
+      "each loop's pause reaches the Decision Pause",
+    ).toBeGreaterThanOrEqual(3);
+    for (const l of loopPauses) {
+      expect(l, "a used-up limit reaches the pause whether or not ask is true").not.toMatch(
+        /`LIMIT_ASK` = true/,
+      );
+    }
+    expect(text).toMatch(/Exhausted fix-loop allowances enter \*\*Decision Pause\*\*/);
+  });
+
+  it("build and debug unattended loops and used-up limits take their recommendation", () => {
+    const build = wf("build");
+    // Build (Task 6): the used-up limits no longer fall to the Failure Path.
+    expect(build).not.toMatch(/used up, so no round is left/);
+    const debug = wf("debug");
+    // Debug: no hard-coded Try again, no unattended Failure Path on a used-up limit.
+    expect(debug).not.toMatch(/--chose="B\) Try again"/);
+    expect(debug).not.toMatch(/max-retry exhaustion/);
+    const record = fenceBodies(debug).find((b) =>
+      matchesAll(b, /decisions record[^\n]*--workflow=debug/, /LOOP_POINT/),
+    );
+    expect(record, "the loop choice is recorded").toBeDefined();
+    expect(record!, "the loop record carries the deciding step").toMatch(/--step=/);
+    expect(record!, "the chosen answer is the recommended one").toMatch(/--chose="?\{[A-Z_]+\}/);
+    // One recommendation feeds both routes: the engine writes the loop question's line, naming a step.
+    const engine = readRepo(".bkit/core/engine/commands/workflow/decisions.ts");
+    expect(engine).toMatch(
+      /Recommended: A\) Stop — step (?:\d|\{n\}|\$\{DECISION_STEP\.\w+\})[^\n]*:/,
+    );
+    // A used-up soak limit with ask false goes to the Loop Question, not the Failure Path.
+    expect(lines(debug).filter((l) => matchesAll(l, /\bexit 1\b/, /`LOOP_ASK` = true/))).toEqual(
+      [],
+    );
+  });
+
+  it("build Decision Pause routes a decisions counts exit 6 to fix its problem and retry", () => {
+    const text = wf("build");
+    const exit6 = (l: string) => matchesAll(l, /exit 6/i, /fix/i, /retry/i);
+    const names = (l: string) => /`?decisions counts`?/.test(l);
+    // Step 2: the line after the counts and check blocks names counts as well as check.
+    const step2 = pause();
+    const afterBlocks = step2.slice(step2.indexOf("decisions check --file="));
+    const stepLine = lines(afterBlocks.slice(0, afterBlocks.indexOf("3. Read the runtime"))).find(
+      (l) => exit6(l),
+    );
+    expect(stepLine, "step 2 routes an exit 6 to fix and retry").toBeDefined();
+    expect(names(stepLine!), "step 2's exit 6 route names `decisions counts`").toBe(true);
+    // The resume rewrite: the exit 6 line sits under the sub-step that runs counts too.
+    const resume = text.slice(
+      text.indexOf("rewrite using **Decision Pause** step 2's question form"),
+    );
+    const resumeBlock = resume.slice(0, resume.indexOf("**If** `gateRerun` = true"));
+    const resumeLine = lines(resumeBlock).find((l) => exit6(l));
+    expect(resumeLine, "the resume rewrite routes an exit 6 to fix and retry").toBeDefined();
+    expect(names(resumeLine!), "the resume rewrite's exit 6 route names `decisions counts`").toBe(
+      true,
+    );
+  });
+
+  it("build, debug and ship ask the stopped question on a live-session resume with ask false", () => {
+    const live = /live session|not headless|not a headless|interactive session/i;
+    const asks =
+      /ask(?:s|ed)? (?:the |it |that )?(?:stopped |recorded )?(?:question|owner|again)|ask the owner/i;
+    const resumeAsk = (text: string, askVar: RegExp) =>
+      lines(text).filter((l) => matchesAll(l, /resum/i, live, asks, askVar));
+    const build = resumeAsk(wf("build"), /`?ask`? = false|ask: false|`PAUSE_ASK` = false/i);
+    expect(build, "build asks the stopped question on a live-session resume").not.toEqual([]);
+    const debug = resumeAsk(wf("debug"), /`LOOP_ASK` = false/);
+    expect(debug, "debug asks the Loop Question on a live-session resume").not.toEqual([]);
+    const ship = resumeAsk(wf("ship"), /`MERGE_ASK` = false/);
+    expect(ship, "ship asks the Merge Question on a live-session resume").not.toEqual([]);
+    // A resume with nobody to ask (headless) stops again at the same pause.
+    for (const name of ["build", "debug", "ship"]) {
+      expect(
+        lines(wf(name)).some((l) => matchesAll(l, /resum/i, /headless/i, /stops? again/i)),
+        `${name} stops again on a headless resume`,
+      ).toBe(true);
+    }
+  });
+
+  it("the soak switch is recorded as a decision", () => {
+    const debug = wf("debug");
+    const switches = fenceBodies(debug).filter((b) => /--debug-mode=SOAK/.test(b));
+    expect(switches.length, "debug switches to SOAK in two places").toBeGreaterThanOrEqual(2);
+    for (const b of switches) {
+      const rec = b.search(/decisions record[^\n]*--point=debug\.fix/);
+      const meta = b.search(/status meta[^\n]*--debug-mode=SOAK/);
+      expect(rec, "the switch is recorded under debug.fix").toBeGreaterThan(-1);
+      expect(rec, "the record comes before the mode changes").toBeLessThan(meta);
+      expect(b).toMatch(/decisions record[^\n]*--step=/);
+    }
+  });
+});
+
+describe("11. debug per-run counters and Step 1 budget", () => {
+  const debug = () => readRepo(".bkit/core/workflows/bkit-debug.md");
+
+  it("debug fix and soak counters stay within the active run", () => {
+    const text = debug();
+    expect(text).not.toContain("--all-runs");
+    const fixRoutes = text
+      .split("\n")
+      .filter((l) => /counters route\b.*--name=FIX_ATTEMPT\b.*--point=debug\.fix\b/.test(l));
+    expect(fixRoutes).toHaveLength(1);
+    expect(fixRoutes[0]).toContain("--of=debug-failure-remediate:next");
+    expect(fixRoutes[0]).not.toContain("--all-runs");
+
+    const soakRoutes = text
+      .split("\n")
+      .filter((l) => /counters route\b.*--name=SOAK_ATTEMPT\b.*--point=debug\.soak\b/.test(l));
+    expect(soakRoutes).toHaveLength(1);
+    expect(soakRoutes[0]).toContain("--of=debug-failure-soak:next");
+    expect(soakRoutes[0]).not.toContain("--all-runs");
+
+    const soakGrants = text
+      .split("\n")
+      .filter((l) => /counters grant\b.*--name=SOAK_ATTEMPT\b.*--point=debug\.soak\b/.test(l));
+    expect(soakGrants).toHaveLength(1);
+    expect(soakGrants[0]).toContain("--of=debug-failure-soak:next");
+    expect(soakGrants[0]).not.toContain("--all-runs");
+
+    const soakFinish = text
+      .split("\n")
+      .filter((l) => /steps finish\b.*--step=debug-failure-soak\b/.test(l));
+    expect(soakFinish).toHaveLength(1);
+    expect(soakFinish[0]).toMatch(/--count-field=soakAttempt=debug-failure-soak:next(?:\s|$)/);
+    expect(soakFinish[0]).not.toContain("debug-failure-soak:next:all");
+  });
+
+  it("debug Step 1 holds budget and posts it on the first comment", () => {
+    const text = debug();
+    const start = text.indexOf("## 🤖 Step 1 — Start Workflow");
+    const end = text.indexOf("## 🤖 Step 2 — Worktree Setup");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const step1 = text.slice(start, end);
+    expect(step1).toContain("`budget` as `DEBUG_BUDGET`");
+    const commentLine = step1
+      .split("\n")
+      .find((l) => /issues comment\b.*--step-number=1\b/.test(l));
+    expect(commentLine, "Step 1 posts a tracker comment").toBeDefined();
+    expect(commentLine).toContain('--field="Budget={DEBUG_BUDGET}"');
   });
 });

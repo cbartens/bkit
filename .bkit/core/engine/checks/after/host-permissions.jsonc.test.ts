@@ -44,6 +44,26 @@ afterEach(() => {
 });
 
 describe("host-permissions OpenCode user file", () => {
+  it("reads a V2 permissions ask rule from opencode.jsonc with comments and a trailing comma", () => {
+    const file = path.join(home, ".config", "opencode", "opencode.jsonc");
+    const body = `{
+  // V2 rules
+  "permissions": [
+    { "action": "shell", "resource": "git push *", "effect": "ask" /* ask first */ },
+  ],
+}
+`;
+    fs.writeFileSync(file, body);
+
+    const findings = detectUserHostSettings();
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.severity).toBe("advisory");
+    expect(findings[0]?.detect).toContain(file);
+    expect(findings[0]?.detect).toContain("holds 1 ask rule: shell.git push *: ask");
+    expect(fs.readFileSync(file, "utf-8")).toBe(body);
+  });
+
   it("reads an ask rule from opencode.jsonc with comments and a trailing comma", () => {
     fs.writeFileSync(path.join(home, ".config", "opencode", "opencode.jsonc"), JSONC);
     const findings = detectUserHostSettings();

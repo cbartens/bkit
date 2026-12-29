@@ -48,12 +48,12 @@ const TEST_SUFFIX = /\b(?:describe|context|it|test|suite|bench)\.(skip|only)\b/g
 const TEST_GLOBAL = /(?<!\.)\b([xf])(?:it|describe|test|context)\s*\(/g;
 // Blanket linter disable: a whole-file disable block or a bare directive naming no rule.
 // The hyphen-group + lookahead keep it from matching this very line.
-const BLANKET_LINT = /\beslint-(disable(?:-next-line|-line)?)[ \t]*(?=\*\/|\r?$)/gm;
+const BLANKET_LINT = /\b(?:es|ox)lint-(disable(?:-next-line|-line)?)[ \t]*(?=\*\/|\r?$)/gm;
 
 const WEIGHT_GATE = {
   "test-only": 2, // .only / f-prefixed focus — silently disables every sibling test
   "test-skip": 1.5, // .skip / x-prefixed — disables this test
-  "lint-blanket": 1.5, // blanket eslint disable (whole-file or naming no rule)
+  "lint-blanket": 1.5, // blanket eslint/oxlint disable (whole-file or naming no rule)
 };
 
 /** Byte offsets where each line begins, for O(log n) index -> line/column. */
@@ -282,7 +282,7 @@ export default {
             severity: "medium",
             scope: "file",
             path: file.path,
-            message: `Found ${hits.length} gate-suppression${hits.length === 1 ? "" : "s"} (skipped/focused test or blanket lint disable); fix the cause, never silence the gate — see .agents/rules.md § "Fix the code, never the gate"`,
+            message: `Found ${hits.length} gate-suppression${hits.length === 1 ? "" : "s"} (skipped/focused test or blanket lint disable); fix the cause, never silence the gate — see .agents/rules.md § "Fix code not gates"`,
             evidence: hits.map((h) => `line ${h.line}: ${h.kind} — ${h.snippet}`),
             score,
             locations: hits.map((h) => ({ path: file.path, line: h.line, column: h.column })),

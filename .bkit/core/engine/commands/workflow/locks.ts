@@ -38,6 +38,7 @@ import {
 } from "../lib.js";
 import { removeRecord } from "./ledgers.js";
 import { str } from "./status.js";
+import { resolveFeatureWorktree } from "./runtime.js";
 
 /** A workflow lock whose holder shows no sign of life for this long is stale. */
 export const WORKFLOW_LOCK_IDLE_S = 1800;
@@ -267,7 +268,7 @@ function liveReason(
   now: number,
 ): { live: LockHeldBy } | { reason: "finished" | "stale" | "orphaned" } {
   const rel = statusRelPath(month, fid);
-  const worktreeCopy = path.join(root, ".worktrees", fid, rel);
+  const worktreeCopy = path.join(resolveFeatureWorktree(root, fid), rel);
   const own = fs.existsSync(worktreeCopy) ? worktreeCopy : path.join(root, rel);
   const run =
     holder.workflow === undefined ? undefined : lastRun(readRunsLenient(own), holder.workflow);

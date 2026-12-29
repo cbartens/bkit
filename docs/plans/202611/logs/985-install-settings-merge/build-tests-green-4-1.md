@@ -1,7 +1,7 @@
 Enforced: true
-Verdict: PASS
-Gaps: 0
-Unproven: 0
+Verdict: CONCERNS
+Gaps: 1
+Unproven: 1
 
 <!-- verdict:end -->
 
@@ -12,9 +12,13 @@ Plan: `docs/plans/202611/985-install-settings-merge-plan.md`
 <!-- prettier-ignore -->
 | Task | Test | Red | Green |
 | --- | --- | --- | --- |
-| 8 | `.bkit/core/engine/install/write.test.ts` "removes every Linear connector tool grant bkit shipped in v0.4.0-v2.2.3 and reports none as edited" | red | passed |
-| 8 | `.bkit/core/engine/install/modules/claude.integration.test.ts` "dry run over a v2.2.3 settings file names the Linear connector write grants as retired, not kept" | red | passed |
+| 10 | `tests/shell/bkit-rotate-gh-token.bats` "runs no bkit-secrets.mjs from a folder outside the trusted checkouts" | no row | file missing |
+| 11 | `.bkit/core/engine/install/write.test.ts` "writeTier2JsonContained — retired settings entries > a moved bkit hook command holding a Unicode line separator is named on one line in the advisory and the removed line" | red | passed |
 
 ## Gaps
 
-None.
+- Task 10 `not-green` — `tests/shell/bkit-rotate-gh-token.bats` does not exist — Fixable: true — log: TASK 10: `tests/shell/bkit-rotate-gh-token.bats` `runs no bkit-secrets.mjs from a folder outside the trusted checkouts` — not-green — Fixable: true
+
+## Unproven
+
+- Task 10 `tests/shell/bkit-rotate-gh-token.bats` "runs no bkit-secrets.mjs from a folder outside the trusted checkouts" — no tests step recorded a red for it (`bkit tests red --group=4`); the owner answers it at the end of the build

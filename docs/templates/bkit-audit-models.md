@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -20,7 +20,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A config id looks the same on the day it is delisted as on the day it was chosen. The failure this audit targets is a stale entry that looks the same as a working one until a fallback fires, which is the moment it has to work. Examples: a text-only model in a file chain, two chains that share one fallback that then disappears, a floating alias that now names a different model. Pull the live catalogue; do not remember ids, or infer them from version numbers.
 

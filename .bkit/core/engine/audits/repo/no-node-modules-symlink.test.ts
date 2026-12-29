@@ -60,9 +60,15 @@ function isTargetPath(rel: string): boolean {
 }
 
 function trackedTargetFiles(): string[] {
-  const res = spawnSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf-8" });
-  if (res.status !== 0) {
-    throw new Error(`git ls-files failed: ${res.stderr}`);
+  // The file list is larger than Node's default 1 MiB output limit. Past the limit Node sets
+  // `error` and may cut the list, even when git itself exits 0.
+  const res = spawnSync("git", ["ls-files", "-z"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (res.error || res.status !== 0) {
+    throw new Error(`git ls-files failed: ${res.error?.message ?? res.stderr}`);
   }
   return res.stdout
     .split("\0")

@@ -4,10 +4,12 @@
 // allowlist are refused once, a private-key file every time) and before every terminal
 // command (`shell` in v2, `bash` before v2), and evaluates the
 // tiers through `classifyShell` using the shared quote-aware parser (`shell-lex.js`,
-// `guardrails-cmd.js`, `guardrails-deny.js`, `guardrails-tiers.js`). Deny-tier and
+// `guardrails-cmd.js`, `guardrails-shell.js`, `guardrails-deny.js`, `guardrails-tiers.js`). Deny-tier and
 // production-tier commands throw every time; a refuse-once command throws on its first call
 // and its identical retry in the same session runs, through the hold-once store
-// (`antigravity-hook.js`) and the private retry log (`guardrails-retry.js`).
+// (`antigravity-hook.js`) and the private retry log (`guardrails-retry.js`). A shell edit
+// is held once the same way, carrying the shell-edit notice and the per-file authoring
+// checklist (`gateguard-engine.js`), and its identical retry runs.
 //
 // CONTRACT — do not regress:
 //   - REFUSE BY THROWING: the before-execute hook is block-or-allow (return = allow,
@@ -20,7 +22,7 @@
 
 // bkit:start
 
-// bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh
+// bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh
 
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
@@ -30,8 +32,23 @@ import * as crypto from "node:crypto";
 
 const require = createRequire(import.meta.url);
 
+// The repository this plugin file sits in, when it is installed at `<root>/.opencode/plugin/`;
+// undefined for any other location. A detached OpenCode server's own `process.cwd()` is not
+// the repository, so this is the root when no directory arrives with the call.
+const PLUGIN_PROJECT_ROOT = (() => {
+  const dir =
+    import.meta.dirname ?? path.dirname(decodeURIComponent(new URL(import.meta.url).pathname));
+  return path.basename(dir) === "plugin" && path.basename(path.dirname(dir)) === ".opencode"
+    ? path.resolve(dir, "..", "..")
+    : undefined;
+})();
+
 // opencode terminal tool names: `shell` in v2, `bash` before v2.
 const SHELL_TOOLS = new Set(["shell", "bash"]);
+
+// The plugin process outlives a tool call, so a warned file whose state file cannot be
+// written is remembered in process.
+const GATEGUARD_PROCESS_PERSISTS = true;
 
 // --- Shared advice budgets and guardrails text composer: spliced into every GateGuard and
 // guardrails hook so OpenCode's shell plugin carries no file-edit checklists.
@@ -124,8 +141,639 @@ function composeAdvice(v, host, budget, call = {}) {
   return { text: `${fixed}${sep}${context}`, selected };
 }
 
+// --- GateGuard engine: identical in every host's hook (bkit renders it from one source).
+// Needs `fs`, `os` and `path` in scope; the host's own code above declares them.
+
+// Basename patterns for quality-gate configs (lint / format / types / test / slop).
+// A matching path gets the gate-config advisory instead of the first-touch checklist.
+// JS / TS first, then the other ecosystems' gate configs (Python, Go, Rust). Mixed-purpose
+// manifests that also hold dependencies and metadata (package.json, pyproject.toml,
+// setup.cfg, tox.ini) are not matched: routine edits to them are not gate edits.
+const GATE_CONFIG_PATTERNS = [
+  /^tsconfig(\..+)?\.json$/,
+  /^vitest\.config\.[mc]?[jt]s$/,
+  /^vite\.config\.[mc]?[jt]s$/,
+  /^jest\.config\.([mc]?[jt]s|json)$/,
+  /^eslint\.config\.[mc]?[jt]s$/,
+  /^\.eslintrc(\.(json|js|cjs|ya?ml))?$/,
+  /^\.prettierrc(\.(json|js|cjs|mjs|ya?ml|toml))?$/,
+  /^prettier\.config\.[mc]?js$/,
+  /^\.prettierignore$/,
+  /^prettierignore\.example$/,
+  /^biome\.jsonc?$/,
+  /^\.vale\.ini$/,
+  /^slop-scan\.config\.json$/,
+  /^\.lintstagedrc(\.(json|js|cjs|mjs|ya?ml))?$/,
+  /^lintstagedrc\.example\.json$/,
+  /^lint-staged\.config\.[mc]?js$/,
+  /^ruff\.toml$/,
+  /^\.ruff\.toml$/,
+  /^\.flake8$/,
+  /^\.?mypy\.ini$/,
+  /^\.?pylintrc$/,
+  /^pytest\.ini$/,
+  /^\.golangci\.(ya?ml|toml|json)$/,
+  /^\.?clippy\.toml$/,
+  /^\.?rustfmt\.toml$/,
+];
+
+// A path under `.bkit/templates/` (bkit's reference copies, refreshed on every upgrade)
+// is not a gate config, except in bkit's own repo (package name `@cbartens/bkit`), where
+// that folder is the template source and stays guarded.
+const TEMPLATE_COPIES_DIR = ".bkit/templates/";
+
+const PACKAGE_JSON_MAX_BYTES = 64 * 1024;
+
+// Opens without blocking and reads only a regular file of at most 64 KiB, so a FIFO,
+// a device or an oversized package.json never stalls the hook. Null means unreadable.
+function readPackageJson(file) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
+  let fd;
+  try {
+    fd = fs.openSync(file, flags);
+  } catch (err) {
+    // every filesystem error (missing, no permission, symlink loop) means unreadable
+    if (err && typeof err.code === "string") return null;
+    throw err;
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return null;
+    const cap = PACKAGE_JSON_MAX_BYTES + 1;
+    const buf = Buffer.allocUnsafe(cap);
+    let total = 0;
+    while (total < cap) {
+      const bytes = fs.readSync(fd, buf, total, cap - total, total);
+      if (bytes === 0) break;
+      total += bytes;
+    }
+    if (total > PACKAGE_JSON_MAX_BYTES) return null;
+    return buf.toString("utf-8", 0, total);
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function isBkitRepo(root) {
+  const text = readPackageJson(path.join(root, "package.json"));
+  if (text === null) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    // an unparseable package.json (mid-edit, BOM, conflict markers) names no package
+    if (err instanceof SyntaxError) return false;
+    throw err;
+  }
+  return parsed !== null && typeof parsed === "object" && parsed.name === "@cbartens/bkit";
+}
+
+function isTemplateCopy(filePath) {
+  const p = filePath.replace(/\\/g, "/");
+  const at = p.startsWith(TEMPLATE_COPIES_DIR) ? 0 : p.indexOf("/" + TEMPLATE_COPIES_DIR);
+  if (at < 0) return false;
+  return !isBkitRepo(path.resolve(p.slice(0, at) || "."));
+}
+
+function isGateConfig(filePath) {
+  if (isTemplateCopy(filePath)) return false;
+  const base = path.basename(filePath);
+  return GATE_CONFIG_PATTERNS.some((re) => re.test(base));
+}
+
+function investigationChecklist(filePath) {
+  const base = path.basename(filePath);
+  return (
+    `[bkit GateGuard] First edit to \`${base}\` this session. Before you edit, confirm each point below, and investigate any you cannot answer:\n` +
+    `- Confirm you read this file and the exact symbols and lines you are about to change.\n` +
+    `- Confirm the exact field names, types and signatures you are changing.\n` +
+    `- Confirm the callers and importers the change affects, by searching or reading the code.\n` +
+    `- Confirm the symbols, flags and configs the change needs exist, by searching or reading the code.\n` +
+    `- Confirm the external data contracts (database schemas, APIs and SDKs) the change affects, by checking their actual shape.\n` +
+    `- Confirm the change follows the patterns and conventions already in this file or its neighbours where feasible, by reading the code.\n` +
+    `- Confirm the user instructions or plan tasks the change serves, by quoting them, not from memory.\n` +
+    `Advisory: proceed once satisfied.`
+  );
+}
+
+function reuseChecklist(filePath) {
+  const base = path.basename(filePath);
+  return (
+    `[bkit GateGuard] New file \`${base}\` this session. Before you add it, confirm each point below, and investigate any you cannot answer:\n` +
+    `- Confirm existing code does not already provide the capability, by searching or reading the code.\n` +
+    `- Confirm existing code cannot be reused or extended to provide the capability, by searching or reading the code.\n` +
+    `- Confirm anything the new code supersedes is deleted rather than left as duplicate work, by checking the removal.\n` +
+    `- Confirm the location and naming fit the project's architecture, topology and standards, by searching or reading the code.\n` +
+    `- Confirm the structures, patterns and conventions follow the closest equivalent files where feasible, by reading the code.\n` +
+    `Evolve existing code first.\n` +
+    `Advisory: proceed once satisfied.`
+  );
+}
+
+// docs/*.md authoring contract — appended to whichever base advisory applies
+// (first-touch / new-file / gate-config). Matches a `docs/` path segment, not a
+// basename. Excludes docs/plans/ and non-.md files.
+function isDocsPath(filePath) {
+  const p = filePath.replace(/\\/g, "/");
+  if (!p.endsWith(".md")) return false;
+  const inDocs = p.startsWith("docs/") || p.includes("/docs/");
+  if (!inDocs) return false;
+  const inPlans = p.startsWith("docs/plans/") || p.includes("/docs/plans/");
+  return !inPlans;
+}
+
+function docAuthoringAdvisory() {
+  return (
+    `[bkit GateGuard] docs/*.md authoring:\n` +
+    `- Read this file's \`> [!CAUTION]\` header and follow its \`Purpose\` and \`Rules\`.\n` +
+    `- Find the topic's home in the \`.agents/docs.md\` index first, and confirm that it is this doc.\n` +
+    `- Follow \`.bkit/authoring.md\` § All Agent-Read Files and § Docs.\n` +
+    `Advisory: proceed once satisfied.`
+  );
+}
+
+// Agent-read files: the files below `.agents/`, `.bkit/` and `docs/` plus the root agent
+// files, matching the scope `.bkit/authoring.md` states. Plan artifacts under `docs/plans/`
+// keep their own template contract and get no general reminder.
+const AGENT_READ_ROOT_FILES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
+
+function isAgentReadPath(filePath) {
+  const p = filePath.replace(/\\/g, "/");
+  if (AGENT_READ_ROOT_FILES.has(p.split("/").pop() || "")) return true;
+  if (p.startsWith("docs/plans/") || p.includes("/docs/plans/")) return false;
+  return ["docs/", ".agents/", ".bkit/"].some((d) => p.startsWith(d) || p.includes("/" + d));
+}
+
+// The one general authoring reminder, identical for every edit channel and host.
+function authoringReminder() {
+  return (
+    `[bkit GateGuard] Agent-read file. Before you edit it:\n` +
+    `- Find this file in \`.bkit/authoring.md\` § Which Sections Apply, and read the sections its row lists.\n` +
+    `- Follow those rules in the edit.`
+  );
+}
+
+function configAdvisory(filePath) {
+  const base = path.basename(filePath);
+  return (
+    `[bkit GateGuard] \`${base}\` quality-gate config (lint, format, types, tests or slop):\n` +
+    `- Prefer fixing the code over weakening any gate.\n` +
+    `- If a change is genuinely warranted, use targeted opt-outs per file or per rule rather than a blanket disable.\n` +
+    `- ALWAYS get explicit human sign-off for any quality-gate config change.\n` +
+    `- If you are inside a \`/bkit-*\` workflow, where no sign-off is available:\n` +
+    `  - Record the block and continue.\n` +
+    `  - NEVER self-approve the opt-out.\n` +
+    `With BKIT_ALLOW_CONFIG_EDIT=1 set, this file gets the normal first-edit or new-file checklist instead.\n` +
+    `Advisory: proceed once satisfied.`
+  );
+}
+
+// Per user: on a temp dir users share (Linux `/tmp`) another user's copy cannot be written.
+function stateDir() {
+  return path.join(
+    os.tmpdir(),
+    typeof process.getuid === "function" ? `bkit-gateguard-${process.getuid()}` : "bkit-gateguard",
+  );
+}
+
+// (session, file) warnings this process could not write to its state file, standing in
+// for it for the process's life.
+const warnedInProcess = new Set();
+
+function inProcessKey(sessionId, filePath) {
+  return JSON.stringify([sessionId, filePath]);
+}
+
+// Normalized warning identity: an absolute path resolved against the call's effective
+// directory, so a relative, absolute or `..` spelling of one file shares one record.
+function normalizeIdentity(filePath, cwd) {
+  const base = typeof cwd === "string" && cwd ? cwd : process.cwd();
+  return path.resolve(base, filePath);
+}
+
+// Dedup scope: the session, narrowed to one agent when the host names it. A Claude Code
+// subagent shares its parent's session_id and carries its own agent_id.
+function dedupKey(sessionId, agentId) {
+  const sid = typeof sessionId === "string" ? sessionId : "no-session";
+  return typeof agentId === "string" && agentId ? `${sid}.${agentId}` : sid;
+}
+
+function stateFile(sessionId) {
+  const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128) || "no-session";
+  return path.join(stateDir(), safe + ".json");
+}
+
+// Returns the per-session warned-file map. Absent state file is the NORMAL
+// first-touch case (guarded, no throw); a corrupt file reads as empty.
+function readState(sessionId) {
+  const file = stateFile(sessionId);
+  if (!fs.existsSync(file)) return { files: {} };
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf-8"));
+  } catch {
+    // Unparseable state is treated as empty; the in-process set still prevents a deny loop.
+    return { files: {} };
+  }
+  if (parsed && typeof parsed === "object" && parsed.files && typeof parsed.files === "object") {
+    return parsed;
+  }
+  return { files: {} };
+}
+
+function alreadyWarned(sessionId, filePath) {
+  if (warnedInProcess.has(inProcessKey(sessionId, filePath))) return true;
+  return Boolean(readState(sessionId).files[filePath]);
+}
+
+// `spelling` is the path as the host wrote it; it is recorded beside the normalized key so
+// state readers that look a file up by its original spelling still find it.
+function markWarned(sessionId, filePath, spelling) {
+  fs.mkdirSync(stateDir(), { recursive: true });
+  const state = readState(sessionId);
+  state.files[filePath] = true;
+  if (typeof spelling === "string" && spelling) state.files[spelling] = true;
+  fs.writeFileSync(stateFile(sessionId), JSON.stringify(state), "utf-8");
+}
+
+// Opportunistic TTL: drops session state files older than 24h. Runs last, after the
+// advisory is decided; a cleanup race never suppresses the advisory.
+function gcOldState() {
+  const dir = stateDir();
+  if (!fs.existsSync(dir)) return;
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  for (const name of fs.readdirSync(dir)) {
+    const f = path.join(dir, name);
+    // throwIfNoEntry / force: the file can vanish between readdir and here (another
+    // session GCing the same dir); both calls tolerate that without a catch.
+    const stat = fs.statSync(f, { throwIfNoEntry: false });
+    if (stat && stat.mtimeMs < cutoff) fs.rmSync(f, { force: true });
+  }
+}
+
+// Host-declared: true when the hook process outlives one call (the opencode plugin), so a
+// deny whose state file cannot be written is still remembered in process and cannot loop.
+function processPersists() {
+  return typeof GATEGUARD_PROCESS_PERSISTS !== "undefined" && GATEGUARD_PROCESS_PERSISTS === true;
+}
+
+// Pure preparation: the advice for the first touch of `filePath` this session, or null when
+// GateGuard is off, the path is unusable, or the session was already warned about it.
+// Writes nothing; `acknowledgeAdvice` records the touch once the advice is delivered.
+// `isNewFile` picks the reuse checklist over the read-this-file checklist.
+function prepareAdvice(filePath, sessionId, isNewFile, cwd, host, planSessionId) {
+  const mode = process.env.BKIT_GATEGUARD;
+  if (mode === "off") return null;
+  if (!filePath || typeof filePath !== "string") return null;
+
+  if (isScratchPath(filePath, cwd)) return null;
+  if (host) {
+    const planSession = arguments.length >= 6 ? planSessionId : sessionId;
+    if (isHostPlanFile(editRealPath(normalizeIdentity(filePath, cwd)), host, planSession)) {
+      return null;
+    }
+  }
+
+  const sid = typeof sessionId === "string" ? sessionId : "no-session";
+  const key = normalizeIdentity(filePath, cwd);
+
+  // Warn once per (session, file).
+  if (alreadyWarned(sid, key)) return null;
+
+  const gated = isGateConfig(key) && process.env.BKIT_ALLOW_CONFIG_EDIT !== "1";
+  const baseContext = gated
+    ? configAdvisory(key)
+    : isNewFile
+      ? reuseChecklist(key)
+      : investigationChecklist(key);
+  const parts = [baseContext];
+  if (isDocsPath(key)) parts.push(docAuthoringAdvisory());
+  if (isAgentReadPath(key)) parts.push(authoringReminder());
+
+  return {
+    sid,
+    key,
+    mode: mode === "deny" ? "deny" : "advisory",
+    context: parts.join("\n\n"),
+    spelling: filePath,
+    agentRead: isAgentReadPath(key),
+  };
+}
+
+// Records a prepared touch. Fail-open: a state-file write error remembers the touch in
+// this process and returns false (not durable). Only a durable record, or a process that
+// outlives the call, can back a deny: a deny no later call can see was given would block
+// every retry of the edit.
+function acknowledgeAdvice(prepared) {
+  try {
+    markWarned(prepared.sid, prepared.key, prepared.spelling);
+    gcOldState();
+    return true;
+  } catch {
+    warnedInProcess.add(inProcessKey(prepared.sid, prepared.key));
+    return false;
+  }
+}
+
+// The advisory for the first touch of `filePath` this session, or null. Prepares and
+// acknowledges in one step, for callers that deliver the advice themselves.
+function firstTouchAdvice(filePath, sessionId, isNewFile, cwd, host) {
+  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd, host);
+  if (!prepared) return null;
+  const durable = acknowledgeAdvice(prepared);
+  const mode = durable || processPersists() ? prepared.mode : "advisory";
+  return { mode, context: prepared.context };
+}
+
+const ADVICE_NOTICE_RESERVE = 512;
+
+// Selects prepared advice blocks inside `budget`: only whole blocks, in order, with
+// `ADVICE_NOTICE_RESERVE` units kept for the omitted-target notice. Pure: acknowledges
+// nothing. `fixedCost` is the size (in the budget's unit) of text the caller adds around
+// the blocks, so the whole composed advice fits. Returns `{ selected, context }`
+// (`context` includes the omitted-target notice).
+function selectAdvice(blocks, budget, fixedCost = 0) {
+  const sep = "\n\n";
+  const pick = (room) => {
+    const selected = [];
+    const omitted = [];
+    let used = 0;
+    for (const b of blocks) {
+      const cost = adviceSize(b.context, budget.unit) + (selected.length > 0 ? sep.length : 0);
+      if (used + cost <= room) {
+        selected.push(b);
+        used += cost;
+      } else {
+        omitted.push(b);
+      }
+    }
+    return { selected, omitted };
+  };
+  const omittedNotice = (omitted) => {
+    const reminder = omitted.some((b) => b.agentRead)
+      ? " Agent-read files: see `.bkit/authoring.md` § Which Sections Apply."
+      : "";
+    return `[bkit GateGuard] ${omitted.length} target${omitted.length === 1 ? "" : "s"} omitted (output limit); they stay unacknowledged and are advised on a later edit.${reminder}`;
+  };
+  let { selected, omitted } = pick(
+    budget.limit - (fixedCost > 0 ? 0 : ADVICE_NOTICE_RESERVE) - fixedCost,
+  );
+  if (fixedCost > 0 && omitted.length > 0) {
+    // Composed advice counts its own text, so the omitted-target notice is sized exactly
+    // (worst case: every block omitted) instead of by the fixed reserve.
+    const noticeRoom = adviceSize(omittedNotice(blocks), budget.unit) + sep.length;
+    ({ selected, omitted } = pick(budget.limit - fixedCost - noticeRoom));
+  }
+  const texts = selected.map((b) => b.context);
+  if (omitted.length > 0) texts.push(omittedNotice(omitted));
+  return { selected, context: texts.join(sep) };
+}
+
+// Records the selected blocks once their route has delivered them. Returns the mode to
+// report: a deny only when every record is durable (or the process outlives the call).
+function acknowledgeSelected(selected) {
+  if (selected.length === 0) return "advisory";
+  let durable = true;
+  for (const b of selected) if (!acknowledgeAdvice(b)) durable = false;
+  return durable || processPersists() ? selected[0].mode : "advisory";
+}
+
+// Delivers prepared advice blocks inside `budget` (see `selectAdvice`). Acknowledges exactly
+// the selected blocks, and only when `verified` says the route reaches the model. Returns
+// `{ mode, context }` or null when there is nothing to say.
+function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
+  if (blocks.length === 0) return null;
+  const { selected, context } = selectAdvice(blocks, budget, fixedCost);
+  return { mode: verified ? acknowledgeSelected(selected) : "advisory", context };
+}
+
+// Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
+// relative to `root`, the evidence root the shell analysis used; they normalize to the same
+// absolute identity the edit tools record, so both channels share one warning. A shell
+// edit is advisory only and never a new-file reuse check: the file may not exist yet. A target
+// whose block cannot be prepared gets none, so the caller's fetch note and notice still apply.
+function shellTargetBlocks(targets, root, sessionId, agentId) {
+  const base = root || process.cwd();
+  const sid = dedupKey(sessionId, agentId);
+  const blocks = [];
+  const seen = new Set();
+  for (const t of targets || []) {
+    let prepared;
+    try {
+      prepared = prepareAdvice(t, sid, false, base);
+    } catch {
+      // the per-file block is advisory: an unpreparable target is skipped, not fatal
+      continue;
+    }
+    if (!prepared || seen.has(prepared.key)) continue;
+    seen.add(prepared.key);
+    // The record carries only the normalized path: the relative spelling is shell-local.
+    prepared.spelling = prepared.key;
+    blocks.push(prepared);
+  }
+  return blocks;
+}
+
+// Edit tiers. Every pattern is anchored to the repo-root-relative path, never a basename or a
+// substring, so bkit's own sources (`.bkit/core/**`), shipped settings (`.bkit/shared/**`) and
+// template copies (`.bkit/templates/**`) are never live files.
+const EDIT_LIVE_PATTERNS = [
+  /^\.claude\/(?:settings(?:\.local)?\.json|hooks\/.+)$/,
+  /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
+  /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
+  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+];
+// Top-level `docs/*.jsonl` and `.bkit/*.jsonl`; `isLedgerTarget` in `guardrails-tiers.js` carries the same pattern.
+const EDIT_LEDGER_PATTERN = /^(?:docs|\.bkit)\/[^/]+\.jsonl$/;
+const EDIT_ONCE_PATTERN = /^\.github\/workflows\/.+/;
+
+// The nearest directory at or above `dir` that holds a `.git` entry (a folder, or a file in a
+// worktree), or null.
+function editRepoRoot(dir) {
+  let at = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(at, ".git"))) return at;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// `abs` with its symlinks resolved as far as it exists, so a temp dir spelled two ways compares equal.
+function editRealPath(abs) {
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    // the file does not exist yet: resolve its folder instead
+    const dir = path.dirname(abs);
+    return dir === abs ? abs : path.join(editRealPath(dir), path.basename(abs));
+  }
+}
+
+// `filePath` resolved against `cwd` (empty means `process.cwd()`) and made relative to the
+// repository above it: `{ abs, rel }` with real paths, or null when the path is unusable or no
+// repository is found. `rel` starts with `..` or is absolute for a path outside the repository.
+function editRepoRelative(filePath, cwd) {
+  if (!filePath || typeof filePath !== "string") return null;
+  const base = typeof cwd === "string" && cwd ? cwd : process.cwd();
+  const root = editRepoRoot(base);
+  if (!root) return null;
+  const abs = editRealPath(path.resolve(base, filePath));
+  const rel = path.relative(editRealPath(root), abs).replace(/\\/g, "/");
+  return { abs, rel };
+}
+
+function editRelOutside(rel) {
+  return rel === ".." || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
+// True for a scratch path: the repo-root `tmp/` folder of the repository above `cwd` or a path
+// under it, or a path in a system temp folder (`os.tmpdir()`, `/tmp`, `/private/tmp`) or under
+// one, each compared as a real path. False when no repository is found.
+function isScratchPath(filePath, cwd) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return false;
+  if (!editRelOutside(found.rel)) return found.rel === "tmp" || found.rel.startsWith("tmp/");
+  return [os.tmpdir(), "/tmp", "/private/tmp"].some((dir) => {
+    const inTemp = path.relative(editRealPath(dir), found.abs).replace(/\\/g, "/");
+    return !editRelOutside(inTemp);
+  });
+}
+
+// Returns the user's home directory, or null if it cannot be resolved so host plan-file
+// exemptions fail closed instead of breaking GateGuard.
+function hostHomedir() {
+  let home = null;
+  try {
+    home = os.homedir();
+  } catch {
+    // Unresolvable home directory: fail closed so no plan-file exemption applies.
+    home = null;
+  }
+  return home;
+}
+
+// True when `abs` (a real path) is the Antigravity `/swarm` coordinator's plan file for this
+// conversation: `<app data dir>/brain/<sessionId>/.system_generated/swarm/plan.json`, where
+// the app data dir is `ANTIGRAVITY_APP_DATA_DIR` or `~/.gemini/antigravity`. `sessionId` must
+// be a non-empty single path segment (no path separators, drive separator, `.` or `..`).
+function isAntigravityPlanFile(abs, sessionId) {
+  if (
+    typeof sessionId !== "string" ||
+    sessionId.length === 0 ||
+    sessionId === "." ||
+    sessionId === ".." ||
+    /[\\/:]/.test(sessionId)
+  ) {
+    return false;
+  }
+  let dir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  if (!dir) {
+    const home = hostHomedir();
+    if (!home) return false;
+    dir = path.join(home, ".gemini", "antigravity");
+  }
+  const rel = path.relative(editRealPath(path.join(dir, "brain")), abs).replace(/\\/g, "/");
+  return !editRelOutside(rel) && rel === `${sessionId}/.system_generated/swarm/plan.json`;
+}
+
+// True when `abs` (a real path) is the host's own plan file: a path under `~/.claude/plans/` on
+// Claude, or the swarm `plan.json` for `sessionId` on Antigravity. No other host has a verified
+// plan path. The Claude and Cursor hooks share one edit driver that labels both "claude" unless
+// the hook's folder is `.cursor`, so a hook installed under `.cursor/` or named `cursor.*` is
+// never treated as Claude.
+function isHostPlanFile(abs, host, sessionId) {
+  if (host === "antigravity") return isAntigravityPlanFile(abs, sessionId);
+  if (
+    host !== "claude" ||
+    /(?:[\\/]\.cursor[\\/]|[\\/]cursor\.[^\\/]*$)/.test(process.argv[1] || "")
+  )
+    return false;
+  const home = hostHomedir();
+  if (!home) return false;
+  const rel = path.relative(editRealPath(path.join(home, ".claude", "plans")), abs);
+  return rel !== "" && !editRelOutside(rel.replace(/\\/g, "/"));
+}
+
+// The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
+// permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
+// outside the repository, else null. `rel` is the repo-relative path, or the absolute path
+// outside the repository. No repository above `cwd` means no tier, and neither does the
+// host's own plan file (`isHostPlanFile`).
+function editTier(filePath, cwd, host, sessionId) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return null;
+  const { abs, rel } = found;
+  if (rel === "") return null;
+  if (editRelOutside(rel)) {
+    if (isHostPlanFile(abs, host, sessionId)) return null;
+    return { tier: "refuse-once", rel: abs };
+  }
+  if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
+    return { tier: "hard", rel };
+  }
+  return EDIT_ONCE_PATTERN.test(rel) ? { tier: "refuse-once", rel } : null;
+}
+
+function editTierAdvice(tier, rel) {
+  if (tier === "hard") {
+    return (
+      `[bkit GateGuard] \`${rel}\` is a live hook, permission or ledger file, so an edit tool call never changes it.\n` +
+      `- Change a hook or permission file through its source in bkit and \`bkit upgrade\`.\n` +
+      `- Add ledger rows with \`bkit ledgers append\`.\n` +
+      `Repeating the call does not run it.`
+    );
+  }
+  return `[bkit GateGuard] \`${rel}\` is a CI workflow file or lies outside the repository, so this first edit call is refused.\nCheck the change is intended before you repeat it.`;
+}
+
+// The edit-tier decision for one edit: null to go on to the checklist, or `{ reason }` to refuse.
+// A hard tier refuses every call. A refuse-once tier refuses the first call under its own
+// `gateguard-edit` hold and logs the identical retry; the retry is spent for the session, so
+// the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
+// and `guardContext` from the guard parts in scope.
+function editTierGate(filePath, sessionId, agentId, cwd, host) {
+  const found = editTier(filePath, cwd, host, sessionId);
+  if (!found) return null;
+  const text = editTierAdvice(found.tier, found.rel);
+  if (found.tier === "hard") return { reason: text };
+  if (process.env.BKIT_GATEGUARD === "off") return null;
+  const sid = dedupKey(sessionId, agentId);
+  const key = normalizeIdentity(filePath, cwd);
+  const spent = `edit-tier:${key}`;
+  if (alreadyWarned(sid, spent)) return null;
+  const guard = guardContext({ cwd: cwd || process.cwd() });
+  const held = holdOrRetry(
+    "gateguard-edit",
+    sid,
+    JSON.stringify(["edit-tier", key]),
+    text,
+    {
+      host,
+      session: sessionId,
+      agent: agentId,
+      cwd: cwd || process.cwd(),
+      fid: guard.fid,
+      rule: "edit-tier",
+      command: `edit ${found.rel}`,
+    },
+    guard,
+  );
+  if (!held.allow) return { reason: held.reason };
+  try {
+    markWarned(sid, spent);
+  } catch {
+    // the state file cannot be written: remember the spent hold in this process
+    warnedInProcess.add(inProcessKey(sid, spent));
+  }
+  return null;
+}
+
 // --- Shared shell lexer: spliced into every guardrails and ReadGuard hook.
-// Plain quote-aware tokenization with no host imports or runtime dependencies.
+// Plain quote-aware tokenization with no host imports or runtime dependencies, plus the
+// secret-file classification (`secretFileKind`) that guardrails and ReadGuard share.
 
 const SHELL_LEX_MAX_DEPTH = 3;
 
@@ -580,6 +1228,174 @@ function lexShell(text, st = null, depth = 0) {
   endCommand(false);
   readHeredocBodies(text.length);
   return items;
+}
+
+/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
+const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
+
+/**
+ * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
+ * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
+ */
+function secretFileKind(filePath) {
+  const p = String(filePath || "").replace(/\\/g, "/");
+  if (!p) return null;
+  if (mayNameKeyFile(p)) return "key";
+  const base = (p.split("/").pop() || p).toLowerCase();
+  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
+  return null;
+}
+
+/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
+const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
+  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
+);
+const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
+
+/** Precomputed lowercase-character position bitmasks for a glob sample (`sample.length <= 30`). */
+function buildCharMasks(sample) {
+  const masks = Object.create(null);
+  for (let k = 0; k < sample.length; k++) {
+    const lo = sample[k].toLowerCase();
+    masks[lo] = (masks[lo] || 0) | (1 << k);
+  }
+  return masks;
+}
+
+const KEY_NAME_SAMPLE_DATA = KEY_NAME_SAMPLES.map((s) => [s, buildCharMasks(s)]);
+const PLAIN_NAME_SAMPLE_DATA = PLAIN_NAME_SAMPLES.map((s) => [s, buildCharMasks(s)]);
+
+/** Whether a character matches the inside of a `[...]` glob class (case-insensitive). */
+function charInGlobClass(raw, ch) {
+  const negated = raw.startsWith("!") || raw.startsWith("^");
+  const body = negated ? raw.slice(1) : raw;
+  const cLo = ch.toLowerCase().charCodeAt(0);
+  const cHi = ch.toUpperCase().charCodeAt(0);
+  let hasValid = false;
+  let matched = false;
+  for (let i = 0; i < body.length; i++) {
+    if (i + 2 < body.length && body[i + 1] === "-") {
+      const lo = body.charCodeAt(i);
+      const hi = body.charCodeAt(i + 2);
+      if (lo <= hi) {
+        hasValid = true;
+        if ((cLo >= lo && cLo <= hi) || (cHi >= lo && cHi <= hi)) matched = true;
+      }
+      i += 2;
+    } else {
+      hasValid = true;
+      if (cLo === body[i].toLowerCase().charCodeAt(0)) matched = true;
+    }
+  }
+  if (!hasValid) return negated;
+  return negated ? !matched : matched;
+}
+
+/**
+ * Advances NFA position-bitmask states across `glob[start..end)` against `sample`
+ * (case-insensitive, `sample.length <= 30`) in O((end - start) * sample.length) time with
+ * no backtracking, RegExp compilation, or per-step allocations.
+ */
+function advanceGlob(glob, start, end, sample, charMasks, states, noBrace = false) {
+  const n = sample.length;
+  const fullMask = (1 << (n + 1)) - 1;
+  let cur = states;
+  let noBracket = false;
+
+  for (let i = start; i < end; i++) {
+    if (cur === 0) return 0;
+
+    const ch = glob[i];
+    if (ch === "*") {
+      while (i + 1 < end && glob[i + 1] === "*") i++;
+      const lsb = cur & -cur;
+      cur = fullMask & ~(lsb - 1);
+      continue;
+    }
+
+    if (ch === "?") {
+      cur = (cur << 1) & fullMask;
+      continue;
+    }
+
+    if (ch === "[" && !noBracket) {
+      let close = -1;
+      const scanStart = i + 1 < end && (glob[i + 1] === "!" || glob[i + 1] === "^") ? i + 3 : i + 2;
+      for (let j = scanStart; j < end; j++) {
+        if (glob[j] === "]") {
+          close = j;
+          break;
+        }
+      }
+      if (close === -1) {
+        noBracket = true;
+      } else {
+        const raw = glob.slice(i + 1, close);
+        if (raw !== "!" && raw !== "^") {
+          let next = 0;
+          for (let k = 0; k < n; k++) {
+            if (cur & (1 << k) && charInGlobClass(raw, sample[k])) next |= 1 << (k + 1);
+          }
+          cur = next;
+          i = close;
+          continue;
+        }
+      }
+    }
+
+    if (ch === "{" && !noBrace) {
+      let close = -1;
+      for (let j = i + 1; j < end; j++) {
+        if (glob[j] === "}") {
+          close = j;
+          break;
+        }
+      }
+      if (close === -1) {
+        noBrace = true;
+      } else {
+        let merged = 0;
+        let altStart = i + 1;
+        for (let j = i + 1; j <= close; j++) {
+          if (j === close || glob[j] === ",") {
+            merged |= advanceGlob(glob, altStart, j, sample, charMasks, cur, true);
+            altStart = j + 1;
+          }
+        }
+        cur = merged;
+        i = close;
+        continue;
+      }
+    }
+
+    const mask = charMasks[ch.toLowerCase()];
+    cur = mask ? (cur & mask) << 1 : 0;
+  }
+
+  return cur;
+}
+
+/** Whether `glob` matches the whole `sample` string (case-insensitive) in linear time. */
+function globMatches(glob, sample, charMasks = buildCharMasks(sample)) {
+  const final = advanceGlob(glob, 0, glob.length, sample, charMasks, 1);
+  return (final & (1 << sample.length)) !== 0;
+}
+
+/**
+ * Whether a file word names a private-key file, or is a glob that can match one: a glob
+ * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
+ * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
+ */
+function mayNameKeyFile(word) {
+  const p = String(word || "").replace(/\\/g, "/");
+  if (PRIVATE_KEY_RE.test(p)) return true;
+  if (!/[*?[{]/.test(p)) return false;
+  const base = p.split("/").pop() || "";
+  if (!KEY_NAME_SAMPLE_DATA.some(([n, masks]) => globMatches(base, n, masks))) return false;
+  return (
+    /(?:^|\/)\.ssh\//i.test(p) ||
+    !PLAIN_NAME_SAMPLE_DATA.some(([n, masks]) => globMatches(base, n, masks))
+  );
 }
 
 // --- Shell command unwrapping: shared across all five guardrails hooks.
@@ -1811,7 +2627,8 @@ const LIMIT_REASONS = {
  * that matches no writer returns empty `targets` and `uncertain` and a null `limit`.
  * `st.written` gets `{ path, removes }` for the ledger and live-file checks: every absolute path
  * a redirect (numbered ones too), a writer or a `REMOVERS` program writes or deletes, whatever
- * its extension; it never reaches the advisory.
+ * its extension; it never reaches the advisory, and it covers every command in `cmds` even when a
+ * limit is reached.
  *
  * Quiet on `> /dev/null`, `>> "$GITHUB_ENV"`, `mktemp` handoff files and log capture.
  * `st` is the `newEvidence(ctx)` state `shellCommands` filled while it parsed `cmds`;
@@ -1823,7 +2640,6 @@ function shellEditTargets(
   places = commandPlaces(cmds, { cwd: st.baseCwd, top: st.top }),
 ) {
   for (let i = 0; i < cmds.length; i++) {
-    if (evidenceExpired(st)) break;
     for (const dirs of places[i].options) {
       addCommandEdits(st, cmds[i], dirs === null ? null : path.resolve(st.baseCwd, ...dirs));
     }
@@ -1931,15 +2747,6 @@ function shellDenyTable() {
       subcommands: ["repo delete"],
       what: "gh repo delete",
       fix: "NEVER delete a repository from a run.",
-    },
-    {
-      id: "text-ceiling-raise",
-      kind: "words",
-      heads: ["bkit:text:ceiling"],
-      subwords: ["raise"],
-      commands: ["pnpm bkit:text:ceiling raise"],
-      what: "raising the text ceiling",
-      fix: "NEVER raise the text ceiling. Cut words instead.",
     },
     {
       id: "manage-end",
@@ -2215,7 +3022,7 @@ function denyRule(cmds) {
 // --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
 // source). Each host maps a tier to its own output shape and wording. Needs `fs` and `path`
 // in scope; `shellCommands`, `commandPlaces`, `newEvidence`, `checkoutTop`, `operands`,
-// `VALUE_OPTIONS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
+// `VALUE_OPTIONS`, `ASSIGNING_HEADS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
 // `nearestFolder`, `realPathOf` and `FRESH_FOLDER` from `guardrails-cmd.js` (plus optional
 // `shellEditTargets` and `hasEditEvidence` from `guardrails-shell.js`); and `parseGit`,
 // `runsWords` and `denyRule` from `guardrails-deny.js`, above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
@@ -2418,18 +3225,6 @@ const SHELL_TIER_TABLE = [
     what: "a branch switch in the main checkout",
   },
   {
-    id: "decisions-apply-owner",
-    tier: "allow",
-    backstop: false,
-    kind: "decisions-owner",
-    programs: ["bkit"],
-    cliScripts: ["cli.js", "cli.ts"],
-    subwords: ["decisions", "apply"],
-    flag: "--by",
-    value: "owner",
-    what: "bkit decisions apply --by=owner",
-  },
-  {
     id: "git-stash",
     tier: "refuse-once",
     backstop: false,
@@ -2445,6 +3240,13 @@ const SHELL_TIER_TABLE = [
     sub: "push",
     productionPush: true,
     what: "a git push to the default branch or a release tag",
+  },
+  {
+    id: "push-fast",
+    tier: "refuse-once",
+    kind: "assigns",
+    assignment: "BKIT_PUSH_FAST=1",
+    what: "BKIT_PUSH_FAST=1, which makes every other test run on this machine wait",
   },
   {
     id: "git-push",
@@ -2674,19 +3476,6 @@ function gitRuleHits(rule, g, ctx, target) {
   return rule.kind === "git-rebase" && (g.short.has(rule.shortFlag) || g.long.has(rule.longFlag));
 }
 
-/**
- * Whether `words` carry `flag` (`--by=owner` or `--by owner`, the two forms the CLI parses) with
- * `value`, or with a value the guard cannot read (`$WHO`, a command substitution).
- */
-function flagValueIs(words, flag, value) {
-  return words.some((w, i) => {
-    let given = null;
-    if (w === flag) given = words[i + 1];
-    else if (w.startsWith(flag + "=")) given = w.slice(flag.length + 1);
-    return given !== null && given !== undefined && (given === value || /[$`]/.test(given));
-  });
-}
-
 /** Whether one parsed command (`c`, its git parse `g`, its operands `ops`) matches a `SHELL_TIER_TABLE` row. */
 function tierRuleHits(rule, c, g, ops, ctx, target) {
   switch (rule.kind) {
@@ -2697,15 +3486,6 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
     case "git-switch":
     case "git-rebase":
       return Boolean(g) && gitRuleHits(rule, g, ctx, target);
-    case "decisions-owner":
-      return (
-        flagValueIs(c.words, rule.flag, rule.value) &&
-        c.words.some((w, i) => {
-          const base = programName(w);
-          const head = rule.programs.includes(base) || rule.cliScripts.includes(base);
-          return head && rule.subwords.every((sw, k) => c.words[i + 1 + k] === sw);
-        })
-      );
     case "program-ops":
       return rule.programs.includes(c.program) && ops[0] === rule.operand;
     case "global-install":
@@ -2724,6 +3504,11 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
       );
     case "tests-jump":
       return isTestsJump(c.words);
+    case "assigns":
+      return (
+        (c.prefix || []).includes(rule.assignment) ||
+        (ASSIGNING_HEADS.has(c.program) && c.words.includes(rule.assignment))
+      );
     default:
       return false;
   }
@@ -2882,19 +3667,6 @@ function hitTier(hit, location, ctx) {
   return risk || hitLocation(hit, location, ctx) === "main" ? "refuse-once" : "allow";
 }
 
-/**
- * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
- * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
- */
-function secretFileKind(filePath) {
-  const p = String(filePath || "").replace(/\\/g, "/");
-  if (!p) return null;
-  if (mayNameKeyFile(p)) return "key";
-  const base = p.split("/").pop() || p;
-  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
-  return null;
-}
-
 /** Programs that only stat, create or remove a file — naming a secret file reads nothing. */
 const NON_READING_HEADS = new Set([
   "ls",
@@ -2981,8 +3753,6 @@ function shellSecretRead(cmds) {
   return null;
 }
 
-/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
-const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
 /** Programs that print the content of the files they are given. */
 const CONTENT_READERS = new Set(
   "cat tac nl head tail less more bat base64 base32 xxd od hexdump strings cut sort uniq fold rev paste column diff grep egrep fgrep rg ag sed awk".split(
@@ -2993,77 +3763,6 @@ const CONTENT_READERS = new Set(
 const OPENSSL_KEY_PRINTERS = new Set(["rsa", "dsa", "ec", "pkey", "pkcs8", "pkcs12", "storeutl"]);
 /** `openssl` subcommands that print an encoding of whatever file they read with `-in`. */
 const OPENSSL_ENCODERS = new Set(["base64", "enc", "asn1parse"]);
-/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
-const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
-  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
-);
-const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
-
-/** Sanitize the inside of a `[...]` glob class so `new RegExp` never throws `SyntaxError`. */
-function globClassSource(raw) {
-  const negated = raw.startsWith("!") || raw.startsWith("^");
-  const body = negated ? raw.slice(1) : raw;
-  const esc = (c) => c.replace(/[\\\]^-]/g, "\\$&");
-  if (!body) return "\\[" + esc(raw) + "\\]";
-  let out = "";
-  for (let i = 0; i < body.length; i++) {
-    if (i + 2 < body.length && body[i + 1] === "-") {
-      const lo = body[i];
-      const hi = body[i + 2];
-      if (lo.charCodeAt(0) <= hi.charCodeAt(0)) out += `${esc(lo)}-${esc(hi)}`;
-      i += 2;
-    } else {
-      out += esc(body[i]);
-    }
-  }
-  if (!out) return negated ? "." : "(?!.)";
-  return `[${negated ? "^" : ""}${out}]`;
-}
-
-/** The regex source for one shell glob: `*`, `?`, `[...]` and `{a,b}`. */
-function globSource(glob) {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    const close = ch === "[" ? glob.indexOf("]", i + 2) : ch === "{" ? glob.indexOf("}", i) : -1;
-    if (ch === "*") re += ".*";
-    else if (ch === "?") re += ".";
-    else if (ch === "[" && close > 0) re += globClassSource(glob.slice(i + 1, close));
-    else if (ch === "{" && close > 0) {
-      re +=
-        "(?:" +
-        glob
-          .slice(i + 1, close)
-          .split(",")
-          .map(globSource)
-          .join("|") +
-        ")";
-    } else re += ch.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-    if (close > 0 && (ch === "[" || ch === "{")) i = close;
-  }
-  return re;
-}
-
-/**
- * Whether a file word names a private-key file, or is a glob that can match one: a glob
- * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
- * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
- */
-function mayNameKeyFile(word) {
-  const p = String(word || "").replace(/\\/g, "/");
-  if (PRIVATE_KEY_RE.test(p)) return true;
-  if (!/[*?[{]/.test(p)) return false;
-  let base = null;
-  try {
-    base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
-  } catch {
-    base = null;
-  }
-  if (!base) return false;
-  if (!KEY_NAME_SAMPLES.some((n) => base.test(n))) return false;
-  return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
-}
-
 /** Whether a file word names an env / secrets file (`.env`, `.env.*` except `.env.example`). */
 function namesEnvFile(word) {
   return secretFileKind(word) === "env";
@@ -3511,7 +4210,7 @@ function hardVerdict(parts) {
  *                                   retry; `kind` is `secret` (adds `path`) or `fetch` (adds
  *                                   the same command's edit evidence `edits`);
  *   `{ tier: "ask", id, what }`   — the production tier in a direct chat on a host that can
- *                                   prompt (`PROMPTING_HOSTS`); a hard deny everywhere else;
+ *                                   prompt (`PROMPTING_HOSTS`), a hard deny everywhere else;
  *   `{ tier: "edit", edits }`     — the shell used as an edit channel (advisory only);
  *   null                          — nothing to say (the allow tier).
  * A lost-work row is hard unless `ctx.workAtRisk(paths, flags)` is false (`branchAtRisk` for
@@ -3557,14 +4256,6 @@ function classifyShell(c, host, ctx) {
   const rows = hits.map((h) => h.rule);
   const checks = sharedChecks(ctx);
   const tiers = hits.map((h) => hitTier(h, guard.location, checks));
-  const ownerApply = rows.find((r) => r.kind === "decisions-owner");
-  if (ownerApply && guard.mode === "managed") {
-    return hardVerdict({
-      id: ownerApply.id,
-      what: ownerApply.what,
-      fix: "NEVER apply a decision as the owner from a bkit-manage run. Ask the owner to run it.",
-    });
-  }
   const lostAt = tiers.indexOf("hard");
   if (lostAt >= 0) {
     // every hard hit is hard only because its checkout is unknown: committing would not help
@@ -3675,7 +4366,7 @@ function classifyShell(c, host, ctx) {
 // --- Secret-file read tier: shared by the Claude Code, Cursor and Google Antigravity guardrails
 // hooks (bkit renders it from one source). Claude's settings.json `Read(...)` rows and
 // opencode's `permission.read` map list fewer key names; each host maps a verdict to its own
-// output shape. Needs `secretFileKind` from `guardrails-tiers.js` above it, and
+// output shape. Needs `secretFileKind` from `shell-lex.js` above it, and
 // `withGuardContext`, `holdOrRetry` and `ADVICE_HOST_LABELS` from the parts around it, and uses
 // `dedupKey` from `gateguard-engine.js` when the bundle has it.
 
@@ -4434,20 +5125,20 @@ if (typeof lexShell !== "function") {
 }
 
 /** The refusal text for a `read` of a private-key file (every time) or an env file (once), else null. */
-function guardRead(input, sessionID) {
-  const v = classifyRead(input.filePath);
+function guardRead(input, sessionID, root) {
+  const v = classifyRead(input.path ?? input.filePath ?? input.file_path);
   if (!v) return null;
   const read = readVerdict(v, "opencode", {
-    hookCtx: hookContext({}),
+    hookCtx: hookContext({ cwd: root }),
     session: sessionID,
   });
   return read.allow ? null : read.reason;
 }
 
 /** The refusal text for the first `webfetch` of a host off the network allowlist, else null. */
-function guardFetch(input, sessionID) {
+function guardFetch(input, sessionID, root) {
   const url = String(input.url || "");
-  const ctx = withGuardContext(hookContext({}));
+  const ctx = withGuardContext(hookContext({ cwd: root }));
   const cmds = [{ program: "curl", words: ["curl", url] }];
   if (curlWgetHostAllowed(cmds, ctx.dirs)) return null;
   const v = {
@@ -4465,12 +5156,12 @@ function guardFetch(input, sessionID) {
   const held = holdOrRetry(
     "guardrails",
     sessionID,
-    JSON.stringify([process.cwd(), command]),
+    JSON.stringify([root, command]),
     advice.text,
     {
       host: "opencode",
       session: sessionID,
-      cwd: process.cwd(),
+      cwd: root,
       fid: ctx.guard.fid,
       rule: v.id,
       command,
@@ -4482,31 +5173,40 @@ function guardFetch(input, sessionID) {
 
 /**
  * Takes the tool name, its arguments and optional session id; returns the refusal text
- * for a command `classifyShell` blocks or holds once, a `read` or `webfetch` it refuses,
- * or null when allowed.
+ * for a command `classifyShell` blocks or holds once (a shell edit included), a `read` or
+ * `webfetch` it refuses, or null when allowed.
  */
-function bkitGuardrails(toolName, args, sessionID) {
+function bkitGuardrails(toolName, args, sessionID, projectRoot) {
   const input = args && typeof args === "object" ? args : null;
   if (!input) return null;
-  if (toolName === "read") return guardRead(input, sessionID);
-  if (toolName === "webfetch") return guardFetch(input, sessionID);
+  const workdir = typeof input.workdir === "string" && input.workdir ? input.workdir : undefined;
+  const given = typeof projectRoot === "string" && projectRoot ? projectRoot : undefined;
+  const root = path.resolve(workdir ?? given ?? PLUGIN_PROJECT_ROOT ?? process.cwd());
+  if (toolName === "read") return guardRead(input, sessionID, root);
+  if (toolName === "webfetch") return guardFetch(input, sessionID, root);
   if (!SHELL_TOOLS.has(toolName)) return null;
   const cmd = shellCommandText(input.command);
   if (typeof cmd !== "string") return null;
   const c = cmd.trim();
   if (!c) return null;
-  const workdir = typeof input.workdir === "string" && input.workdir ? input.workdir : undefined;
-  const ctx = withGuardContext(hookContext({ cwd: workdir }));
+  const ctx = withGuardContext(hookContext({ cwd: root }));
   const v = classifyShell(c, "opencode", ctx);
   if (!v) return null;
   const advice = composeAdvice(v, "opencode", ADVICE_BUDGETS.opencode, {
     command: c,
     ctx,
+    session: sessionID,
     reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.opencode.unit),
   });
   if (v.tier === "deny") return advice.text;
+  const dir = root;
+  if (v.tier === "edit") {
+    const sent = adviseOnceDelivery("guardrails", sessionID, JSON.stringify([dir, c]), advice.text);
+    if (!sent.delivered) return null;
+    acknowledgeSelected(advice.selected);
+    return sent.decision.reason;
+  }
   if (v.tier !== "refuse-once") return null;
-  const dir = workdir ? path.resolve(workdir) : process.cwd();
   const held = holdOrRetry(
     "guardrails",
     sessionID,
@@ -4515,7 +5215,9 @@ function bkitGuardrails(toolName, args, sessionID) {
     { host: "opencode", session: sessionID, cwd: dir, fid: ctx.guard.fid, rule: v.id, command: c },
     ctx.guard,
   );
-  return held.allow ? null : held.reason;
+  if (held.allow) return null;
+  acknowledgeSelected(advice.selected);
+  return held.reason;
 }
 
 // bkit:end
@@ -4542,24 +5244,29 @@ function isDenyThrow(err) {
 }
 
 /** Throws the refusal for a denied or held command; returns for every other command. */
-function refuseDenied(tool, args, sessionID) {
-  const reason = bkitGuardrails(tool, args, sessionID);
+function refuseDenied(tool, args, sessionID, projectRoot) {
+  const reason = bkitGuardrails(tool, args, sessionID, projectRoot);
   if (reason) throw new BkitGuardrailsDeny(reason);
 }
 
 /** OpenCode 1.x before hook: `(input, output)`, tool args on `output.args`. */
-async function bkitGuardrailsBeforeV1(hookInput, output) {
+async function bkitGuardrailsBeforeV1(rememberedDirectory, hookInput, output) {
   try {
-    refuseDenied(hookInput?.tool, output?.args, hookInput?.sessionID);
+    refuseDenied(hookInput?.tool, output?.args, hookInput?.sessionID, rememberedDirectory);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
 }
 
 /** OpenCode 2.0 before hook: one event, tool args on `event.input`. */
-async function bkitGuardrailsBeforeV2(event) {
+async function bkitGuardrailsBeforeV2(rememberedDirectory, event) {
   try {
-    refuseDenied(event?.tool, event?.input, event?.sessionID);
+    refuseDenied(
+      event?.tool,
+      event?.input,
+      event?.sessionID,
+      event?.directory ?? rememberedDirectory,
+    );
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
@@ -4568,10 +5275,12 @@ async function bkitGuardrailsBeforeV2(event) {
 const bkitGuardrailsPlugin = {
   id: "bkit-guardrails",
   async setup(ctx) {
-    await ctx.tool.hook("execute.before", bkitGuardrailsBeforeV2);
+    const directory = ctx?.directory ?? ctx?.location?.directory;
+    await ctx.tool.hook("execute.before", bkitGuardrailsBeforeV2.bind(null, directory));
   },
-  async server() {
-    return { "tool.execute.before": bkitGuardrailsBeforeV1 };
+  async server(input) {
+    const directory = input?.directory;
+    return { "tool.execute.before": bkitGuardrailsBeforeV1.bind(null, directory) };
   },
 };
 

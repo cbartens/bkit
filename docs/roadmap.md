@@ -23,13 +23,15 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-08T07:51:41Z)_
+_(refreshed 2026-12-29T07:30:30Z)_
 
 ### Design
 
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1005-workflows-close-pull | Feature 1005-workflows-close-pull reached DESIGNED after design close. | 1797464522304 |
+| 1301-warn-hand-manager | Feature 1301-warn-hand-manager reached DESIGNED after design close. | 1798348473743 |
 | 254-add-pi-dev | 254-add-pi-dev | 1794046179322 |
 | 260-milestone-orchestrator-autonomous | 260-milestone-orchestrator-autonomous | 1795084825933 |
 | 764-map-each-five | 764-map-each-five | 1793669052601 |
@@ -41,6 +43,8 @@ _(refreshed 2026-12-08T07:51:41Z)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1156-update-step-engine | Feature 1156-update-step-engine reached PLANNED after plan close. | 1797462631040 |
+| 1168-stop-copying-docs | Feature 1168-stop-copying-docs reached PLANNED after plan close. | 1797461971726 |
 | 504-example-project | 504-example-project | 1791870640742 |
 | 546-knowledge-store-ledger | 546-knowledge-store-ledger | 1793687664562 |
 | 651-sops-env-backup | 651-sops-env-backup | 1792633642892 |
@@ -56,6 +60,7 @@ _(refreshed 2026-12-08T07:51:41Z)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1000-build-one-engine | Feature 1000-build-one-engine reached BUILT after build close. | 1798384023058 |
 | 1002-build-one-planned | 1002-build-one-planned | 1796127785025 |
 | 1006-make-shell-hooks | Feature 1006-make-shell-hooks reached BUILT after build close. | 1796263464774 |
 | 1008-plan-design-owner | 1008-plan-design-owner | 1795009591204 |
@@ -71,7 +76,9 @@ _(refreshed 2026-12-08T07:51:41Z)_
 | 1036-build-resume-commits | 1036-build-resume-commits | 1795164287838 |
 | 1038-retry-failed-gate | 1038-retry-failed-gate | 1795690077292 |
 | 1039-ledger-query-status | 1039-ledger-query-status | 1794984068525 |
+| 1041-host-neutral-install | Feature 1041-host-neutral-install reached BUILT after build close. | 1797741903405 |
 | 1042-ship-s-pr | 1042-ship-s-pr | 1795145667439 |
+| 1046-measure-idle-time | Feature 1046-measure-idle-time reached BUILT after build close. | 1797836124556 |
 | 1048-pre-push-dist | 1048-pre-push-dist | 1795072108927 |
 | 1050-host-made-worktrees | 1050-host-made-worktrees | 1795081458715 |
 | 1051-build-code-step | 1051-build-code-step | 1795136027376 |
@@ -93,31 +100,68 @@ _(refreshed 2026-12-08T07:51:41Z)_
 | 1118-fix-antigravity-readguard | 1118-fix-antigravity-readguard | 1795951794447 |
 | 1119-fix-antigravity-skill | 1119-fix-antigravity-skill | 1795955439717 |
 | 1120-add-bkit-antigravity | 1120-add-bkit-antigravity | 1795961343464 |
-| 1121-enable-tracker-advisories | 1121-enable-tracker-advisories | 1795975641049 |
+| 1121-enable-tracker-advisories | Feature 1121-enable-tracker-advisories reached BUILT after build close. | 1797605258490 |
 | 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
 | 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
+| 1127-build-agents-read | Feature 1127-build-agents-read reached BUILT after build close. | 1798330646414 |
+| 1135-keep-next-labels | Feature 1135-keep-next-labels reached BUILT after build close. | 1796906605513 |
+| 1137-orchestrators-settle-open | Feature 1137-orchestrators-settle-open reached BUILT after build close. | 1797464133435 |
+| 1143-guard-refuse-instead | Feature 1143-guard-refuse-instead reached BUILT after build close. | 1798120054787 |
+| 1148-local-build-quality | Feature 1148-local-build-quality reached BUILT after build close. | 1796859903682 |
 | 1151-rules-say-workflow | Feature 1151-rules-say-workflow reached BUILT after build close. | 1796389535166 |
+| 1153-may-answer-each | Feature 1153-may-answer-each reached BUILT after build close. | 1797469793574 |
+| 1155-ask-owner-change | Feature 1155-ask-owner-change reached BUILT after build close. | 1798529430038 |
+| 1157-challenge-merge-drops | Feature 1157-challenge-merge-drops reached BUILT after build close. | 1796803984389 |
 | 1169-cut-hardening-stops | Feature 1169-cut-hardening-stops reached BUILT after build close. | 1796716301996 |
 | 1171-use-each-host | Feature 1171-use-each-host reached BUILT after build close. | 1796619283249 |
 | 1172-word-agent-instructions | Feature 1172-word-agent-instructions reached BUILT after build close. | 1796564364104 |
 | 1173-skip-gateguard-checklists | Feature 1173-skip-gateguard-checklists reached BUILT after build close. | 1796545004401 |
 | 1177-build-challenge-judge | Feature 1177-build-challenge-judge reached BUILT after build close. | 1796625737126 |
 | 1178-plans-carry-issue | Feature 1178-plans-carry-issue reached BUILT after build close. | 1796617261731 |
+| 1180-rules-one-decision | Feature 1180-rules-one-decision reached BUILT after build close. | 1797051009666 |
+| 1188-engine-enforce-manager | Feature 1188-engine-enforce-manager reached BUILT after build close. | 1797457100307 |
+| 1192-feature-fix-loops | Feature 1192-feature-fix-loops reached BUILT after build close. | 1798516240043 |
+| 1197-task-groups-fail | Feature 1197-task-groups-fail reached BUILT after build close. | 1798390742218 |
+| 1214-build-recording-fix | Feature 1214-build-recording-fix reached BUILT after build close. | 1797235941507 |
+| 1215-verifiers-flag-owner | Feature 1215-verifiers-flag-owner reached BUILT after build close. | 1797247950633 |
+| 1216-holistic-fix-edits | Feature 1216-holistic-fix-edits reached BUILT after build close. | 1797258372098 |
+| 1225-test-commands-enforce | Feature 1225-test-commands-enforce reached BUILT after build close. | 1797327605565 |
+| 1234-owner-answer-chat | Feature 1234-owner-answer-chat reached BUILT after build close. | 1798030505070 |
+| 1236-build-verify-narrower | Feature 1236-build-verify-narrower reached BUILT after build close. | 1798391460988 |
+| 1237-shared-findings-engine | Feature 1237-shared-findings-engine reached BUILT after build close. | 1797359797142 |
+| 1238-plan-design-reviews | Feature 1238-plan-design-reviews reached BUILT after build close. | 1797607282100 |
+| 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
+| 1257-feature-unblock-bkit | Feature 1257-feature-unblock-bkit reached BUILT after build close. | 1797432092619 |
+| 1286-build-rebuilt-issue | Feature 1286-build-rebuilt-issue reached BUILT after build close. | 1797752587231 |
+| 1288-opencode-v2-plugins | Feature 1288-opencode-v2-plugins reached BUILT after build close. | 1797907399946 |
+| 1289-cursor-ignores-bkit | Feature 1289-cursor-ignores-bkit reached BUILT after build close. | 1798208247890 |
+| 1300-manager-s-answer | Feature 1300-manager-s-answer reached BUILT after build close. | 1798296249490 |
+| 1308-serena-lookups-fail | Feature 1308-serena-lookups-fail reached BUILT after build close. | 1798451933015 |
+| 1314-count-plan-fix | Feature 1314-count-plan-fix reached BUILT after build close. | 1798353768931 |
+| 1358-record-owner-answers | Feature 1358-record-owner-answers reached BUILT after build close. | 1798382458670 |
+| 1360-manager-approve-edits | Feature 1360-manager-approve-edits reached BUILT after build close. | 1798470965147 |
+| 1370-managed-run-history | Feature 1370-managed-run-history reached BUILT after build close. | 1798458260092 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
+| 688-stats-run-tokens | Feature 688-stats-run-tokens reached BUILT after build close. | 1797721086060 |
+| 787-show-authoring-rules | Feature 787-show-authoring-rules reached BUILT after build close. | 1797670473132 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |
 | 819-build-pre-commit | 819-build-pre-commit | 1794987291593 |
 | 860-move-deterministic-bookkeeping | 860-move-deterministic-bookkeeping | 1794438325395 |
 | 864-move-project-docs | 864-move-project-docs | 1794355539739 |
+| 885-necessity-simplicity-across | Feature 885-necessity-simplicity-across reached BUILT after build close. | 1797148545819 |
 | 891-build-gate-stuck | 891-build-gate-stuck | 1794381380980 |
 | 901-challenge-merge-breaks | 901-challenge-merge-breaks | 1794380576794 |
 | 902-show-every-choice | Feature 902-show-every-choice reached BUILT after build close. | 1796307424117 |
+| 907-fix-loops-drop | Feature 907-fix-loops-drop reached BUILT after build close. | 1797408383867 |
+| 909-build-ignores-plan | Feature 909-build-ignores-plan reached BUILT after build close. | 1797426958686 |
 | 914-build-planned-test | 914-build-planned-test | 1794815291907 |
 | 918-ad-hoc-agent | 918-ad-hoc-agent | 1794476513474 |
 | 919-worktree-setup-tries | 919-worktree-setup-tries | 1794997902102 |
 | 947-compaction-agents-skip | Feature 947-compaction-agents-skip reached BUILT after build close. | 1796203718464 |
+| 952-stats-split-build | Feature 952-stats-split-build reached BUILT after build close. | 1797412679748 |
 | 958-agents-orchestrator-write | 958-agents-orchestrator-write | 1795096572680 |
-| 985-install-settings-merge | 985-install-settings-merge | 1795102946893 |
+| 985-install-settings-merge | Feature 985-install-settings-merge reached BUILT after build close. | 1797805469911 |
 | 992-ledger-commands-six | 992-ledger-commands-six | 1794952547396 |
 | 994-build-cannot-start | 994-build-cannot-start | 1795100423603 |
 

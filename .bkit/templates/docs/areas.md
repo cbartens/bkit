@@ -132,7 +132,6 @@ flowchart LR
 | --- | --- |
 | `docs/architecture.md`, when present | How is the system implemented and deployed? |
 | `docs/capabilities.md`, when present | Where is a capability implemented, and do callers use its owner? |
-| `floorplan/`, when present | How can I explore the code's files, connections and guided flows? |
 | [e.g., Product guide] | What does the product do, for whom? |
 
 [Links to the available views above and the repository's product guide or specification. Missing views identified as unavailable.]

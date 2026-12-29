@@ -41,7 +41,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.env = originalEnv;
+  // Restore in place, never `process.env = originalEnv`: from Node 24.23 a spawn with no `env`
+  // reads the real environment, which a replaced `process.env` object no longer reaches.
+  for (const k of Object.keys(process.env))
+    if (!Object.hasOwn(originalEnv, k)) delete process.env[k];
+  Object.assign(process.env, originalEnv);
 });
 
 /** Each tracker that needs its own `.bkit/.env` token beside BKIT_GH_TOKEN, with that token. */

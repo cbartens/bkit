@@ -7,6 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { detectHostPermissionAsks, detectUserHostSettings } from "./host-permissions";
+import { renderAdvisoriesMarkdown } from "./index";
 
 const USER_ENV = [
   "BKIT_CLAUDE_USER_CONFIG",
@@ -32,6 +33,9 @@ function writeUser(key: (typeof USER_ENV)[number], text: string): string {
   return file;
 }
 
+/** A line break, C0 or C1 control character, or U+2028 / U+2029. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
 function text(findings: Array<{ detect: string; action: string }>): string {
   return findings.map((f) => `${f.detect}\n${f.action}`).join("\n");
 }
@@ -53,6 +57,166 @@ afterEach(() => {
 });
 
 describe("host-permissions", () => {
+  it('detectUserHostSettings › reports OpenCode V2 permissions rules whose effect is "ask" as an advisory and leaves the file unchanged', () => {
+    const body = JSON.stringify({
+      permissions: [{ action: "shell", resource: "git push *", effect: "ask" }],
+    });
+    const file = writeUser("BKIT_OPENCODE_USER_CONFIG", body);
+    fs.utimesSync(file, new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"));
+    const before = { body: fs.readFileSync(file), mtime: fs.statSync(file).mtimeMs };
+
+    const findings = detectUserHostSettings();
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toMatch(/^host-user-ask-/);
+    expect(findings[0]?.severity).toBe("advisory");
+    expect(findings[0]?.detect).toContain(file);
+    expect(findings[0]?.detect).toContain("holds 1 ask rule: shell.git push *: ask");
+    expect(findings[0]?.action).toContain(file);
+    expect({ body: fs.readFileSync(file), mtime: fs.statSync(file).mtimeMs }).toEqual(before);
+  });
+
+  it("detectHostPermissionAsks › reports V2 permissions ask rules in the repo-root opencode.json", () => {
+    const file = path.join(tmpDir, "opencode.json");
+    const body = JSON.stringify({
+      permissions: [{ action: "shell", resource: "git push *", effect: "ask" }],
+    });
+    fs.writeFileSync(file, body);
+
+    const findings = detectHostPermissionAsks(tmpDir);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe("host-local-ask-opencode-json");
+    expect(findings[0]?.severity).toBe("advisory");
+    expect(findings[0]?.detect).toContain("opencode.json holds 1 ask rule: shell.git push *: ask");
+    expect(findings[0]?.action).toContain("opencode.json");
+    expect(fs.readFileSync(file, "utf-8")).toBe(body);
+  });
+
+  it("keeps a V2 permissions rule with line breaks and control characters on one line of the ask advisory", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "opencode.json"),
+      JSON.stringify({
+        permissions: [
+          {
+            action: "shell\n## Forged\n**Action:** do X",
+            resource: "git\r\npush\u0007\u0085\u2028## Forged two\u2029**Action:** do Y\t*",
+            effect: "ask",
+          },
+        ],
+      }),
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+    const md = renderAdvisoriesMarkdown(findings, { mode: "check", version: "0.0.0" });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe("host-local-ask-opencode-json");
+    expect(findings[0]?.detect).not.toMatch(CONTROL);
+    expect(findings[0]?.action).not.toMatch(CONTROL);
+    expect(md.split("\n").filter((line) => line.startsWith("## "))).toEqual([
+      "## 1/1 [advisory] host-local-ask-opencode-json",
+    ]);
+    expect(md.split("\n").filter((line) => line.startsWith("**Action:**"))).toHaveLength(1);
+  });
+
+  it("keeps a V1 permission key with line breaks and control characters on one line of the user-level ask advisory", () => {
+    writeUser(
+      "BKIT_OPENCODE_USER_CONFIG",
+      JSON.stringify({
+        permission: {
+          bash: { "git push\n## Forged\n**Action:** do X\u2028": "ask" },
+          "edit\r\n## Forged edit\u0085**Action:** do Y": "ask",
+        },
+      }),
+    );
+
+    const findings = detectUserHostSettings();
+    const md = renderAdvisoriesMarkdown(findings, { mode: "check", version: "0.0.0" });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toMatch(/^host-user-ask-/);
+    expect(findings[0]?.detect).toContain("holds 2 ask rules");
+    expect(findings[0]?.detect).not.toMatch(CONTROL);
+    expect(findings[0]?.action).not.toMatch(CONTROL);
+    expect(md.split("\n").filter((line) => line.startsWith("## "))).toHaveLength(1);
+    expect(md.split("\n").filter((line) => line.startsWith("**Action:**"))).toHaveLength(1);
+  });
+
+  it("caps a long V2 permissions resource in the ask advisory", () => {
+    const resource = `git push ${"x".repeat(4000)}`;
+    fs.writeFileSync(
+      path.join(tmpDir, "opencode.json"),
+      JSON.stringify({ permissions: [{ action: "shell", resource, effect: "ask" }] }),
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detect).toContain("holds 1 ask rule: shell.git push x");
+    expect(findings[0]?.detect).not.toContain(resource);
+    expect(findings[0]?.detect).toMatch(/shell\.git push x+…/);
+  });
+
+  it("keeps a Codex rules file name with a line break on one line of the ask advisory", () => {
+    fs.mkdirSync(path.join(tmpDir, ".codex", "rules"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".codex", "rules", "a\n## Forged\r**Action:** do X\u2028.rules"),
+      'prefix_rule(decision="prompt", pattern=["netlify", "deploy"])\n',
+    );
+
+    const findings = detectHostPermissionAsks(tmpDir);
+    const md = renderAdvisoriesMarkdown(findings, { mode: "check", version: "0.0.0" });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toMatch(/^host-local-ask-/);
+    expect(findings[0]?.detect).toContain("holds 1 ask rule");
+    expect(findings[0]?.detect).not.toMatch(CONTROL);
+    expect(findings[0]?.action).not.toMatch(CONTROL);
+    expect(md.split("\n").filter((line) => line.startsWith("## "))).toHaveLength(1);
+    expect(md.split("\n").filter((line) => line.startsWith("**Action:**"))).toHaveLength(1);
+  });
+
+  it("detectUserHostSettings › counts V1 and V2 asks in one OpenCode file, lists a V2 rule without a resource by its action, keeps an ask a later allow overrides, and skips allow, deny and malformed V2 entries", () => {
+    writeUser(
+      "BKIT_OPENCODE_USER_CONFIG",
+      JSON.stringify({
+        permission: { bash: { "git stash drop *": "ask" } },
+        permissions: [
+          { action: "shell", resource: "git push *", effect: "ask" },
+          { action: "shell", resource: "git push *", effect: "allow" },
+          { action: "webfetch", resource: 42, effect: "ask" },
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "write", resource: "*", effect: "deny" },
+          null,
+          "ask",
+          ["ask"],
+          {},
+          { resource: "missing-action", effect: "ask" },
+          { action: 42, resource: "non-string-action", effect: "ask" },
+          { action: "missing-effect", resource: "*" },
+          { action: "invalid-effect", resource: "*", effect: "prompt" },
+        ],
+      }),
+    );
+
+    const findings = detectUserHostSettings();
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.severity).toBe("advisory");
+    expect(findings[0]?.detect).toContain("holds 3 ask rules");
+    expect(findings[0]?.detect).toContain("bash.git stash drop *: ask");
+    expect(findings[0]?.detect).toContain("shell.git push *: ask");
+    expect(findings[0]?.detect).toContain("webfetch: ask");
+    expect(findings[0]?.detect).not.toContain("webfetch.42");
+    expect(findings[0]?.detect).not.toContain("read.*");
+    expect(findings[0]?.detect).not.toContain("write.*");
+    expect(findings[0]?.detect).not.toContain("missing-action");
+    expect(findings[0]?.detect).not.toContain("non-string-action");
+    expect(findings[0]?.detect).not.toContain("missing-effect");
+    expect(findings[0]?.detect).not.toContain("invalid-effect");
+  });
+
   it("detectHostPermissionAsks › reports local ask rules per host", () => {
     fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
     fs.writeFileSync(
@@ -205,4 +369,180 @@ describe("host-permissions", () => {
     }));
     expect(after).toEqual(before);
   });
+
+  it('advises when Codex config sets sandbox_mode = "workspace-write" without a .git-writable permission profile', () => {
+    const file = writeUser(
+      "BKIT_CODEX_USER_CONFIG",
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
+    );
+
+    const findings = detectUserHostSettings();
+    const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
+
+    expect(finding).toBeDefined();
+    expect(finding?.severity).toBe("advisory");
+    expect(finding?.detect).toContain(file);
+    expect(finding?.detect).toContain("workspace-write");
+    expect(finding?.action).toContain('default_permissions = "bkit"');
+    expect(finding?.action).toContain('extends = ":workspace"');
+    expect(finding?.action).toContain('".git" = "write"');
+    expect(finding?.action).toContain('".git/hooks" = "read"');
+    expect(finding?.action).toContain("network.enabled = true");
+    expect(finding?.action).toContain("sandbox_mode");
+  });
+
+  it("advises when Codex config sets both sandbox_mode and default_permissions", () => {
+    const file = writeUser(
+      "BKIT_CODEX_USER_CONFIG",
+      [
+        'approval_policy = "never"',
+        'sandbox_mode = "workspace-write"',
+        'default_permissions = "bkit"',
+        "",
+        '[permissions.bkit.filesystem.":workspace_roots"]',
+        'extends = ":workspace"',
+        '".git" = "write"',
+        '".git/hooks" = "read"',
+        "",
+        "[permissions.bkit.network]",
+        "enabled = true",
+        "",
+      ].join("\n"),
+    );
+
+    const findings = detectUserHostSettings();
+    const finding = findings.find((f) => f.detect.includes("default_permissions"));
+
+    expect(finding).toBeDefined();
+    expect(finding?.severity).toBe("advisory");
+    expect(finding?.detect).toContain(file);
+    expect(finding?.detect).toContain("sandbox_mode");
+    expect(finding?.action).toContain("sandbox_mode");
+    expect(finding?.action).toContain("[permissions.bkit]");
+  });
+
+  it('emits no sandbox advisory when Codex config uses default_permissions with ".git" = "write" and no sandbox_mode', () => {
+    writeUser(
+      "BKIT_CODEX_USER_CONFIG",
+      [
+        'approval_policy = "never"',
+        'default_permissions = "bkit"',
+        "",
+        '[permissions.bkit.filesystem.":workspace_roots"]',
+        'extends = ":workspace"',
+        '".git" = "write"',
+        '".git/hooks" = "read"',
+        "",
+        "[permissions.bkit.network]",
+        "enabled = true",
+        "",
+      ].join("\n"),
+    );
+
+    expect(detectUserHostSettings()).toEqual([]);
+  });
+
+  it('emits no sandbox advisory when Codex config sets sandbox_mode = "danger-full-access"', () => {
+    writeUser(
+      "BKIT_CODEX_USER_CONFIG",
+      'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n',
+    );
+
+    expect(detectUserHostSettings()).toEqual([]);
+  });
+
+  it("advisory for Codex workspace-write keeps .git/config writable and notes the .git/config caveat", () => {
+    writeUser(
+      "BKIT_CODEX_USER_CONFIG",
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
+    );
+
+    const findings = detectUserHostSettings();
+    const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
+
+    expect(finding).toBeDefined();
+    expect(finding?.action).toContain('".git" = "write"');
+    expect(finding?.action).not.toContain('".git/config" = "read"');
+    expect(finding?.action).toContain(".git/config");
+  });
+
+  it("advisory for Codex sandbox keeps network.enabled = true while warning about workstation-wide scope and noting per-project or profile opt-in", () => {
+    writeUser(
+      "BKIT_CODEX_USER_CONFIG",
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
+    );
+
+    const findings = detectUserHostSettings();
+    const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
+
+    expect(finding).toBeDefined();
+    expect(finding?.action).toContain("network.enabled = true");
+    expect(finding?.action).toMatch(/all.*repos|every.*repo|workstation-wide|across all/i);
+    expect(finding?.action).toContain(".codex/config.toml");
+    expect(finding?.action).toContain("--profile");
+  });
+
+  it("advisory for Codex sandbox names ~/.codex/bkit.config.toml or -c default_permissions=bkit for per-session opt-in", () => {
+    for (const content of [
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+    ]) {
+      writeUser("BKIT_CODEX_USER_CONFIG", content);
+      const findings = detectUserHostSettings();
+      const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
+
+      expect(finding).toBeDefined();
+      expect(finding?.action).toMatch(
+        /~\/\.codex\/bkit\.config\.toml|-c\s+default_permissions=bkit/,
+      );
+    }
+  });
+
+  it("advisory for Codex sandbox states the guardrail limit on .git/config without claiming bkit guardrails protect it", () => {
+    for (const content of [
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+    ]) {
+      writeUser("BKIT_CODEX_USER_CONFIG", content);
+      const findings = detectUserHostSettings();
+      const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
+
+      expect(finding).toBeDefined();
+      expect(finding?.action).not.toMatch(/rely on bkit(?:-guardrails| guardrails)/i);
+      expect(finding?.action).toMatch(/trusted repo/i);
+      expect(finding?.action).toMatch(/(?:does not|do not|cannot|won't)\s+block/i);
+      expect(finding?.action).toMatch(
+        /direct\s+`?\.git\/config`?|core\.fsmonitor|core\.sshCommand|credential\.helper|diff\.external/i,
+      );
+    }
+  });
+
+  it("advisory for Codex sandbox names ~/.codex/bkit.config.toml for --profile bkit opt-in", () => {
+    for (const content of [
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
+      'approval_policy = "never"\nsandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+    ]) {
+      writeUser("BKIT_CODEX_USER_CONFIG", content);
+      const findings = detectUserHostSettings();
+      const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
+
+      expect(finding).toBeDefined();
+      expect(finding?.action).toContain("network.enabled = true");
+      expect(finding?.action).toContain(".codex/config.toml");
+      expect(finding?.action).toContain("~/.codex/bkit.config.toml");
+      expect(finding?.action).toContain("codex --profile bkit");
+      expect(finding?.action).toMatch(/~\/\.codex\/bkit\.config\.toml.*codex --profile bkit/);
+    }
+  });
+});
+
+it("a missing Grok owner-answer row raises no advisory", () => {
+  fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
+  expect(detectHostPermissionAsks(tmpDir)).toEqual([]);
+
+  const grokConfig = path.join(tmpDir, ".grok", "config.toml");
+  fs.mkdirSync(path.dirname(grokConfig), { recursive: true });
+  fs.writeFileSync(grokConfig, '[permissions]\nask = ["Bash(git push *)"]\n');
+  const findings = detectHostPermissionAsks(tmpDir);
+  expect(findings.map((f) => f.id)).not.toContain("grok-owner-ask-missing");
 });

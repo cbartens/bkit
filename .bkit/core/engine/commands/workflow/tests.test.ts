@@ -1,4 +1,5 @@
 import childProcessModule, { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fsModule, * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
@@ -22,6 +23,7 @@ import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { CONFIG_DEFAULTS, type TaskCaps } from "../../shared/settings";
 import { getCoreRoot } from "../../shared/package-roots";
 import { taskCapDefaultsNamed } from "../../checks/before/repo";
+import { statusCommand } from "./status";
 import {
   blockHash,
   checkPlanText,
@@ -45,6 +47,7 @@ import {
 import { parseJunit, reportFailures, type JunitCase } from "./junit";
 import { gappedTasks } from "./tasks";
 import * as testsJump from "./tests-jump";
+import { runStartSlopEnv } from "./tests-changed";
 
 const dirs: string[] = [];
 const tmp = (prefix: string) => {
@@ -61,7 +64,7 @@ const scripts = (s: Record<string, string>) => JSON.stringify({ scripts: s });
  * A checkout declaring `scripts`, and a fake package runner on PATH that echoes
  * the script it was asked for on stdout and stderr, writes FAKE_JUNIT to
  * $BKIT_TEST_REPORT when both are set, writes FAKE_REPORT_A / FAKE_REPORT_B into
- * $BKIT_TEST_REPORT_DIR (B one folder down), prints FAKE_LINES numbered lines,
+ * $BKIT_TEST_REPORT_DIR (B one folder down), prints FAKE_LINES numbered lines and FAKE_OUTPUT,
  * then exits FAKE_EXIT. It appends its arguments to FAKE_ARGS_LOG when set. With FAKE_LOCK_GIVEUP it
  * writes a tests-lock give-up to $LOCAL_STACK_LOCK_STATUS_FILE and exits 75; with FAKE_LOCK_REFUSED it
  * writes a tests-lock refusal there and exits 73; with FAKE_LOCK_HELD it writes a hold-limit stop there and exits 124. Asked for bkit:lint:file, it exits FAKE_LINT_EXIT (default 0) after the echoes.
@@ -78,6 +81,7 @@ beforeEach(() => {
   fs.writeFileSync(
     path.join(bin, PACKAGE_RUNNER),
     '#!/bin/sh\necho "out: $1 in $(pwd)"\necho "err: $1" >&2\necho "arg: $2"\n' +
+      'if [ -n "$SLOP_BASE_REF" ]; then echo "slop-base=$SLOP_BASE_REF"; fi\n' +
       'printf "wait=%s who=%s\\n" "$LOCAL_STACK_LOCK_WAIT_S" "$LOCAL_STACK_LOCK_WHO"\n' +
       'if [ -n "$FAKE_ARGS_LOG" ]; then echo "$*" >> "$FAKE_ARGS_LOG"; fi\n' +
       'if [ -n "$FAKE_LOCK_GIVEUP" ]; then echo "[machine-lock] a reworded line the engine never reads"; printf "lock=tests\\noutcome=gave-up\\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\\n" > "$LOCAL_STACK_LOCK_STATUS_FILE"; exit 75; fi\n' +
@@ -88,10 +92,12 @@ beforeEach(() => {
       'if [ -n "$FAKE_REPORT_A" ]; then printf "%s" "$FAKE_REPORT_A" > "$BKIT_TEST_REPORT_DIR/a.xml"; fi\n' +
       'if [ -n "$FAKE_REPORT_B" ]; then mkdir -p "$BKIT_TEST_REPORT_DIR/tier" && printf "%s" "$FAKE_REPORT_B" > "$BKIT_TEST_REPORT_DIR/tier/b.xml"; fi\n' +
       'if [ -n "$FAKE_LINES" ]; then seq 1 "$FAKE_LINES" | sed "s/$/ quiet runner line/"; fi\n' +
+      'if [ -n "$FAKE_OUTPUT" ]; then printf "%s\\n" "$FAKE_OUTPUT"; fi\n' +
       'exit "${FAKE_EXIT:-0}"\n',
     { mode: 0o755 },
   );
   vi.stubEnv("FAKE_EXIT", "0");
+  vi.stubEnv("SLOP_BASE_REF", undefined);
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   checkout(scripts({ [SHALLOW]: "x", [DEEP]: "y" }));
 });
@@ -113,6 +119,200 @@ async function run(argv: string[], at = cwd, verb = "run") {
 
 const BUILD = [...BKIT_BUILD_GATES.map((g) => `--gate=${g}`), "--log=logs/test.md"];
 const readLog = () => fs.readFileSync(path.join(cwd, "logs/test.md"), "utf-8");
+
+function slopRunFixture() {
+  const git = (...args: string[]) => {
+    const result = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  fs.writeFileSync(path.join(cwd, ".gitignore"), "/status.jsonl\n/logs/\n");
+  git("add", "-A");
+  git("commit", "-qm", "run start");
+  const b = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(cwd, "feature.txt"), "feature\n");
+  git("add", "-A");
+  git("commit", "-qm", "debug start");
+  const c = git("rev-parse", "HEAD");
+  const status = path.join(cwd, "status.jsonl");
+  const invoke = (workflow: string) =>
+    run([
+      `--gate=${SHALLOW}`,
+      "--log=logs/test.md",
+      `--workflow=${workflow}`,
+      `--step=${workflow}-gate`,
+      `--file=${status}`,
+    ]);
+  return { b, c, status, invoke };
+}
+
+it("closed workflow runs do not supply a slop base to the full gate", async () => {
+  const { b, status, invoke } = slopRunFixture();
+  vi.stubEnv("SLOP_BASE_REF", undefined);
+  vi.stubEnv("BKIT_SLOP_RUN_START_BASE", undefined);
+  for (const type of ["workflow-done", "workflow-failed"]) {
+    fs.writeFileSync(
+      status,
+      [
+        { type: "workflow-started", workflow: "build", parentSha: b, at: "2026-12-01T00:00:00Z" },
+        { type, workflow: "build", at: "2026-12-01T00:01:00Z" },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+    const result = await invoke("build");
+    expect(result.code).toBe(0);
+    expect(readLog()).toContain(`out: ${SHALLOW}`);
+    expect.soft(readLog(), type).not.toContain("slop-base=");
+    expect.soft(result.err, type).not.toContain("slop base:");
+  }
+});
+
+it("a newer debug run prevents a completed build from supplying its slop base", async () => {
+  const { b, c, status, invoke } = slopRunFixture();
+  vi.stubEnv("SLOP_BASE_REF", undefined);
+  vi.stubEnv("BKIT_SLOP_RUN_START_BASE", undefined);
+  fs.writeFileSync(
+    status,
+    [
+      { type: "workflow-started", workflow: "build", parentSha: b, at: "2026-12-01T00:00:00Z" },
+      { type: "workflow-done", workflow: "build", at: "2026-12-01T00:01:00Z" },
+      { type: "workflow-started", workflow: "debug", parentSha: c, at: "2026-12-01T00:02:00Z" },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n") + "\n",
+  );
+  const build = await invoke("build");
+  expect(build.code).toBe(0);
+  expect(readLog()).toContain(`out: ${SHALLOW}`);
+  expect.soft(readLog()).not.toContain("slop-base=");
+  expect.soft(build.err).not.toContain("slop base:");
+  const debug = await invoke("debug");
+  expect(debug.code).toBe(0);
+  expect(
+    readLog()
+      .split("\n")
+      .filter((line) => line.startsWith("slop-base=")),
+  ).toEqual([`slop-base=${c}`]);
+});
+
+it("a gate run inside a workflow run gets the run's start commit as SLOP_BASE_REF, and a set SLOP_BASE_REF wins", async () => {
+  const git = (...args: string[]) => {
+    const result = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  const commit = (message: string) => {
+    git("add", "-A");
+    git("commit", "-qm", message);
+    return git("rev-parse", "HEAD");
+  };
+  fs.writeFileSync(path.join(cwd, ".gitignore"), "/status.jsonl\n/logs/\n");
+  const a = commit("remote base");
+  git("update-ref", "refs/remotes/origin/dev", a);
+  fs.writeFileSync(path.join(cwd, "inherited.txt"), "inherited\n");
+  const b = commit("local dev start");
+  git("branch", "dev", b);
+  fs.writeFileSync(path.join(cwd, "feature.txt"), "feature\n");
+  const c = commit("feature work");
+  const status = path.join(cwd, "status.jsonl");
+  const startRow = (parent: unknown, workflow = "build") => {
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({ type: "workflow-started", workflow, parentSha: parent, at: "2026-12-01T00:00:00Z" })}\n`,
+    );
+  };
+  const expectBase = async (
+    expected: string[],
+    workflow = "build",
+    fileArgs = [`--file=${status}`],
+  ) => {
+    const result = await run([
+      `--gate=${SHALLOW}`,
+      "--log=logs/test.md",
+      `--workflow=${workflow}`,
+      `--step=${workflow}-gate`,
+      ...fileArgs,
+    ]);
+    expect(result.code).toBe(0);
+    const baseLines = readLog()
+      .split("\n")
+      .filter((line) => line.startsWith("slop-base="));
+    expect(baseLines).toEqual(expected.map((base) => `slop-base=${base}`));
+    return result;
+  };
+
+  startRow(b);
+  const injected = await expectBase([b]);
+  expect(injected.err.split(`slop base: ${b} — the run's start commit`)).toHaveLength(2);
+  vi.stubEnv("SLOP_BASE_REF", a);
+  const overridden = await expectBase([a]);
+  expect(overridden.err).not.toContain("slop base:");
+  vi.stubEnv("SLOP_BASE_REF", "");
+  await expectBase([b]);
+  vi.stubEnv("SLOP_BASE_REF", undefined);
+  startRow(b, "debug");
+  await expectBase([b], "debug");
+
+  // Moving local dev does not move this run's recorded base, including after a merge.
+  git("checkout", "-qb", "dev-later", b);
+  fs.writeFileSync(path.join(cwd, "later.txt"), "later\n");
+  const later = commit("advance local dev");
+  git("update-ref", "refs/heads/dev", later);
+  git("checkout", "--detach", c);
+  startRow(b);
+  await expectBase([b]);
+  git("merge", "--no-edit", "dev");
+  await expectBase([b]);
+
+  git("checkout", "-qb", "unrelated", a);
+  fs.writeFileSync(path.join(cwd, "other.txt"), "other branch\n");
+  const unrelated = commit("not an ancestor");
+  git("checkout", "--detach", c);
+  for (const invalid of [unrelated, undefined, "", 7]) {
+    startRow(invalid);
+    const guarded = await expectBase([]);
+    expect(guarded.err).not.toContain("slop base:");
+  }
+  startRow(b);
+  await expectBase([], "build", []);
+  fs.writeFileSync(status, "");
+  await expectBase([]);
+});
+
+it("run-start slop defaults reject mutable refs even when they name an ancestor", () => {
+  const committed = spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "base",
+    ],
+    { cwd },
+  );
+  expect(committed.status).toBe(0);
+  const status = path.join(cwd, "status.jsonl");
+  for (const parentSha of ["HEAD", "HEAD~0", "--help"]) {
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", parentSha, at: "2026-12-01T00:00:00Z" })}\n`,
+    );
+    expect(runStartSlopEnv(cwd, { file: status, workflow: "build" })).toEqual({});
+  }
+});
 
 it("a passing diagnostic leaves the original gate failed and its counts unchanged", async () => {
   fs.appendFileSync(path.join(cwd, ".gitignore"), "\n/status.jsonl\n/gate.log*\n");
@@ -1492,6 +1692,109 @@ describe("bkit tests run --changed-since", () => {
   );
 
   it(
+    "rebased build-group-start parentSha from status route scopes --changed-since to the group's own commits even after pruning",
+    async () => {
+      checkout(scripts({ [SHALLOW]: "x", [CHANGED]: "z" }));
+      fs.writeFileSync(path.join(cwd, ".gitignore"), "/logs/\n");
+      fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+      fs.writeFileSync(path.join(cwd, "src/base.ts"), "export const base = 0;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "base");
+      const devBranch = gitIn("rev-parse", "--abbrev-ref", "HEAD");
+      gitIn("checkout", "-q", "-b", "feat/rebase-gate");
+
+      const statusRel = "docs/plans/202612/logs/1-rebase/status.jsonl";
+      const statusAbs = path.join(cwd, statusRel);
+      fs.mkdirSync(path.dirname(statusAbs), { recursive: true });
+      const append = (row: object) => fs.appendFileSync(statusAbs, `${JSON.stringify(row)}\n`);
+      append({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" });
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "chore: start build");
+      const g1Start = gitIn("rev-parse", "HEAD");
+
+      append({
+        type: "step-done",
+        workflow: "build",
+        step: "build-group-start",
+        status: "DONE",
+        at: "2026-12-01T00:01:00Z",
+        group: 1,
+        parentSha: g1Start,
+      });
+      fs.writeFileSync(path.join(cwd, "src/group1.ts"), "export const g1 = 1;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "feat: group 1");
+      const g2Start = gitIn("rev-parse", "HEAD");
+
+      append({
+        type: "step-done",
+        workflow: "build",
+        step: "build-group-start",
+        status: "DONE",
+        at: "2026-12-01T00:02:00Z",
+        group: 2,
+        parentSha: g2Start,
+      });
+      fs.writeFileSync(path.join(cwd, "src/group2.ts"), "export const g2 = 2;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "feat: group 2");
+
+      // Advance dev and rebase the feature branch, then prune the old pre-rebase commits.
+      gitIn("checkout", "-q", devBranch);
+      fs.writeFileSync(path.join(cwd, "src/dev-only.ts"), "export const devOnly = true;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "feat: dev change");
+      gitIn("checkout", "-q", "feat/rebase-gate");
+      gitIn("rebase", "-q", devBranch);
+      gitIn("reflog", "expire", "--expire=now", "--all");
+      gitIn("gc", "--prune=now", "-q");
+
+      const rebasedG2Base = gitIn("rev-parse", "HEAD~1");
+      const out: string[] = [];
+      const err: string[] = [];
+      const routeCode = await runCommand(
+        [
+          "status",
+          "route",
+          `--file=${statusRel}`,
+          "--workflow=build",
+          "--step=build-group-start",
+          "--group=2",
+          "--json",
+        ],
+        [statusCommand],
+        {
+          classicVerbs: new Set(["status"]),
+          cwd,
+          io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+        },
+      );
+      expect(routeCode, err.join("")).toBe(0);
+      const routed = JSON.parse(out.join("")) as { parentSha: string };
+      expect(routed.parentSha).toBe(rebasedG2Base);
+
+      argsLog = path.join(bin, "args.log");
+      vi.stubEnv("FAKE_ARGS_LOG", argsLog);
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      const r = await run([
+        `--gate=${SHALLOW}`,
+        "--log=logs/test.md",
+        `--file=${statusRel}`,
+        "--workflow=build",
+        "--step=build-group-gate-2",
+        `--changed-since=${routed.parentSha}`,
+      ]);
+      expect(r.code, r.err).toBe(0);
+      expect(r.json).toMatchObject({ verdict: "PASS", gate: CHANGED, failures: 0 });
+      const handed = fs.readFileSync(argsLog, "utf-8");
+      expect(handed).toContain("src/group2.ts");
+      expect(handed).not.toContain("src/dev-only.ts");
+      expect(handed).not.toContain("src/group1.ts");
+    },
+    timeout,
+  );
+
+  it(
     "changed-since runs the --gate whole when bkit:gate:changed is undeclared",
     async () => {
       repo({ [SHALLOW]: "x" });
@@ -2263,6 +2566,43 @@ describe("judgeRed / judgeGreen — the named test, never the exit code alone", 
     expect(judgeRed(p(failed(`clamp > re${NAME}`)), NAME, FILE).state).toBe("missing");
   });
 
+  describe("a failing case named after the file", () => {
+    const names = [NAME, "second", "third"];
+    const fileLevel = p(failed(FILE, "test failed"));
+
+    it("is missing when the run printed a planned test name: the file ran", () => {
+      const output = `ok ${NAME}\nFAIL second\nFAIL third\n`;
+      for (const want of names) {
+        const judged = judgeRed(fileLevel, want, FILE, { output, names });
+        expect(judged.state).toBe("missing");
+        expect(judged.detail).toContain(`"${want}"`);
+        expect(judged.detail).toContain(`"${FILE}"`);
+      }
+    });
+
+    it("stays red-not-loaded when the output names no planned test: a load error", () => {
+      const output = "Error: Cannot find module './clamp' imported from src/clamp.test.ts\n";
+      const judged = judgeRed(p(failed(FILE, "Cannot find module './clamp'")), NAME, FILE, {
+        output,
+        names,
+      });
+      expect(judged.state).toBe("red-not-loaded");
+      expect(judged.detail).toContain("did not load");
+    });
+
+    it("an error element is judged the same way", () => {
+      const errored = p(`<testcase name="${FILE}"><error message="boom"/></testcase>`);
+      expect(judgeRed(errored, NAME, FILE, { output: "", names }).state).toBe("red-not-loaded");
+      expect(judgeRed(errored, NAME, FILE, { output: `ok ${NAME}`, names }).state).toBe("missing");
+    });
+
+    it("a report with no cases stays red-not-loaded whatever the run printed", () => {
+      expect(judgeRed([], NAME, FILE, { output: `ok ${NAME}`, names }).state).toBe(
+        "red-not-loaded",
+      );
+    });
+  });
+
   it("green needs every case of the named test to pass", () => {
     expect(judgeGreen(p(passed(`a > ${NAME}`)), NAME)).toBeNull();
     expect(judgeGreen(p(skipped(NAME)), NAME)).toContain("skipped");
@@ -2876,10 +3216,10 @@ describe("shipped task examples", () => {
     for (const field of PLAN_FIELDS) expect(description).toContain(`**${field}**`);
     const { maxPerGroup, maxTestsPerGroup } = CONFIG_DEFAULTS.tasks;
     expect(description).toContain(
-      `\`bkit.workflows.tasks.maxPerGroup\` tasks (default ${maxPerGroup})`,
+      `\`bkit.workflows.plan.tasks.maxPerGroup\` tasks (default ${maxPerGroup})`,
     );
     expect(description).toContain(
-      `\`bkit.workflows.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default ${maxTestsPerGroup})`,
+      `\`bkit.workflows.plan.tasks.maxTestsPerGroup\` **TEST FIRST** tests (default ${maxTestsPerGroup})`,
     );
   });
 
@@ -2898,7 +3238,7 @@ describe("shipped task examples", () => {
       "the shipped task form",
       path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-task.yml"),
     ],
-    ["this repo's change form", path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-change.yml")],
+    ["this repo's task form", path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-task.yml")],
   ])("%s shows every plan cap with its settings default", (_name, file) => {
     const named = capsNamed(file);
     expect([...new Set(named.map((n) => n.key))].sort()).toEqual(CAP_KEYS);
@@ -2915,12 +3255,14 @@ describe("shipped task examples", () => {
     expect(named).toEqual(defaultsOf(named));
   });
 
-  it("this repo's change form shows the caps this repo's package.json sets", () => {
+  it("this repo's task form shows the caps this repo's package.json sets", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf-8")) as {
-      bkit: { workflows: { tasks: Record<string, number> } };
+      bkit: { workflows: { plan: { tasks: Record<string, number> } } };
     };
-    const named = capsNamed(path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-change.yml"));
-    expect(named).toEqual(named.map(({ key }) => ({ key, value: pkg.bkit.workflows.tasks[key] })));
+    const named = capsNamed(path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-task.yml"));
+    expect(named).toEqual(
+      named.map(({ key }) => ({ key, value: pkg.bkit.workflows.plan.tasks[key] })),
+    );
   });
 });
 
@@ -3097,7 +3439,7 @@ describe("bkit tests plan-check", () => {
         .filter(
           (v) =>
             !v.context.includes(
-              "Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.",
+              "Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.",
             ),
         )
         .map((v) => v.at),
@@ -3119,7 +3461,7 @@ describe("bkit tests plan-check", () => {
   it("plan-check refuses DEPENDS ON a later group", async () => {
     fs.writeFileSync(
       path.join(cwd, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 1 } } } } }),
     );
     write(
       "plan.md",
@@ -3630,7 +3972,7 @@ describe("bkit tests plan-check", () => {
   it("plan-check report lists groups, not a verdict", async () => {
     fs.writeFileSync(
       path.join(cwd, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 2 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 2 } } } } }),
     );
     write("plan.md", groupBlock(1, okTask(1), okTask(2)), groupBlock(2, okTask(3)));
     const r = await check();
@@ -3651,7 +3993,7 @@ describe("bkit tests plan-check", () => {
     expect(report()).toContain("TASK 2 names 4 test files, over the cap of 3");
   });
 
-  it("plan-check follows bkit.workflows.tasks", async () => {
+  it("plan-check follows bkit.workflows.plan.tasks", async () => {
     const tasks = {
       maxPerGroup: 4,
       maxTestsPerGroup: 20,
@@ -3660,7 +4002,7 @@ describe("bkit tests plan-check", () => {
     };
     fs.writeFileSync(
       path.join(cwd, "package.json"),
-      JSON.stringify({ bkit: { workflows: { tasks } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks } } } }),
     );
     // Each raised value is accepted: 4 tasks and 20 tests in a group, 12 tests and 4 files in a task.
     write(
@@ -4533,6 +4875,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
       {
         task: 1,
@@ -4541,6 +4885,8 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
       {
         task: 2,
@@ -4549,10 +4895,13 @@ describe("bkit tests red / green", () => {
         state: "red",
         blob: expect.stringMatching(/^[0-9a-f]{40}$/),
         block: null,
+        failureMessage: "expected 0 to be 5",
+        failureDetail: "trace",
       },
     ]);
-    const [row] = rows();
-    expect(rows()).toHaveLength(1);
+    const stepRows = rows().filter((entry) => entry.type === "step-done");
+    const [row] = stepRows;
+    expect(stepRows).toHaveLength(1);
     expect(row).toMatchObject({
       type: "step-done",
       workflow: "build",
@@ -4585,7 +4934,8 @@ describe("bkit tests red / green", () => {
     ]);
     expect(states(r)).toEqual([`${NAME}:vacuous`]);
     expect(r.err).toContain("vacuous");
-    expect(rows()[0]!.tests).toMatchObject([{ state: "vacuous" }]);
+    const stepRows = rows().filter((entry) => entry.type === "step-done");
+    expect(stepRows[0]!.tests).toMatchObject([{ state: "vacuous" }]);
     expect(redReport()).toContain("Gaps: 1");
     expect(redReport()).toContain("`vacuous`");
   });
@@ -4613,6 +4963,33 @@ describe("bkit tests red / green", () => {
     expect(r.code).toBe(0);
     expect(states(r)).toEqual([`${NAME}:red-not-loaded`]);
     expect(redReport()).toContain("red-not-loaded");
+  });
+
+  it("a file that ran but whose report holds only a case named after the file is a missing gap per planned test", async () => {
+    writePlan([
+      testTask(1, [
+        [TEST, NAME],
+        [TEST, "second"],
+        [TEST, "third"],
+      ]),
+    ]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_OUTPUT", `ok ${NAME}\nFAIL second\nFAIL third`);
+    vi.stubEnv("FAKE_JUNIT", junit(failed(TEST, "test failed")));
+    const r = await red();
+    expect(r.code).toBe(1);
+    expect(states(r)).toEqual([`${NAME}:missing`, "second:missing", "third:missing"]);
+    expect(kinds(r)).toEqual(["missing", "missing", "missing"]);
+    expect(r.json.gaps[0].detail).toContain(`"${TEST}"`);
+  });
+
+  it("a report with no cases is red-not-loaded even when the run printed a planned name", async () => {
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_OUTPUT", `ok ${NAME}`);
+    vi.stubEnv("FAKE_JUNIT", junit());
+    const r = await red();
+    expect(r.code).toBe(0);
+    expect(states(r)).toEqual([`${NAME}:red-not-loaded`]);
   });
 
   it("a PASSES line in the writer's log turns a passing test into passed-accepted", async () => {
@@ -4743,7 +5120,11 @@ describe("bkit tests red / green", () => {
     expect(second.json).toMatchObject({ attempt: 2, skipped: 1, gaps: [] });
     expect(states(second)).toEqual(["third:red"]);
     expect(second.err).toContain("1 planned test(s) already red, not run again");
-    expect(rows().map((r) => (r.tests as unknown[]).length)).toEqual([1, 1]);
+    expect(
+      rows()
+        .filter((r) => r.type === "step-done")
+        .map((r) => (r.tests as unknown[]).length),
+    ).toEqual([1, 1]);
     // Green sees both rows: neither test is no-red.
     vi.stubEnv("FAKE_EXIT", "0");
     vi.stubEnv("FAKE_JUNIT", junit(passed(NAME), passed("third")));
@@ -4904,6 +5285,55 @@ describe("bkit tests red / green", () => {
       ]);
       expect(g.json.updated[0].diff).not.toContain("\n-");
       expect(report()).toContain("additive: no line of the test was removed");
+    });
+
+    it("groupStartSha maps a rebased build-group-start parentSha to the rebased commit's parent so updated tests keep their base even after pruning", async () => {
+      const gitIn = (...args: string[]) => {
+        const res = spawnSync("git", ["-C", cwd, ...args], { env: GIT_ENV, encoding: "utf-8" });
+        expect(res.status, res.stderr).toBe(0);
+        return res.stdout.trim();
+      };
+      fs.writeFileSync(path.join(cwd, TEST), body("5", "1"));
+      commitAll("existing tests");
+      const devBranch = gitIn("rev-parse", "--abbrev-ref", "HEAD");
+      gitIn("checkout", "-q", "-b", "feat/rebase-red");
+
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      const statusAbs = path.join(cwd, STATUS);
+      fs.writeFileSync(
+        statusAbs,
+        `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" })}\n`,
+      );
+      const start = commitAll("start build");
+
+      fs.appendFileSync(
+        statusAbs,
+        `${JSON.stringify({ type: "step-done", workflow: "build", step: "build-group-start", status: "DONE", at: "2026-12-01T00:01:00Z", group: 1, parentSha: start })}\n` +
+          `${JSON.stringify({ type: "step-done", workflow: "build", step: "build-plan-tests", status: "DONE", at: "2026-12-01T00:01:10Z", group: 1, attempt: 1, parentSha: start })}\n`,
+      );
+      fs.writeFileSync(path.join(cwd, TEST), body("5).not.toBe(6", "1"));
+      commitAll("plan tests");
+
+      // Advance dev, rebase the feature branch onto dev, and prune the old pre-rebase commits.
+      gitIn("checkout", "-q", devBranch);
+      fs.writeFileSync(path.join(cwd, "src/dev.ts"), "export const dev = 1;\n");
+      commitAll("dev advances");
+      gitIn("checkout", "-q", "feat/rebase-red");
+      gitIn("rebase", "-q", devBranch);
+      gitIn("reflog", "expire", "--expire=now", "--all");
+      gitIn("gc", "--prune=now", "-q");
+
+      const rebasedStart = gitIn("rev-parse", "HEAD~1");
+      expect(rebasedStart).not.toBe(start);
+
+      vi.stubEnv("FAKE_EXIT", "0");
+      vi.stubEnv("FAKE_JUNIT", junit(passed(`clamp > ${NAME}`)));
+      const r = await red();
+      expect(r.code).toBe(0);
+      expect(r.json.tests).toEqual([
+        expect.objectContaining({ testName: NAME, state: "updated", base: rebasedStart }),
+      ]);
+      expect(r.json.gaps).toEqual([]);
     });
   });
 
@@ -5407,6 +5837,130 @@ describe("bkit tests red / green", () => {
     ]);
   });
 
+  it("green: a DELETE named only in a superseded keyed-ledger row is not a reference; the current row still is", async () => {
+    fs.mkdirSync(path.join(cwd, "docs"), { recursive: true });
+    const ledger = path.join(cwd, "docs/decisions.jsonl");
+    const row = (ts: number, references: string[]) =>
+      JSON.stringify({
+        schema: 3,
+        ts,
+        kind: "decision",
+        key: "drop-the-shim",
+        repo: "o/r",
+        references,
+        summary: "Drop the shim",
+      });
+    fs.writeFileSync(
+      ledger,
+      `${row(1793000000001, ["src/legacyShim.ts"])}\n${row(1793000000002, [])}\n`,
+    );
+    writePlan([testTask(1, [[TEST, NAME]], ["  - **DELETE:** `src/legacyShim.ts`: gone"])]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    let r = await green();
+    expect(r.json.gaps).toEqual([]);
+    fs.appendFileSync(ledger, `${row(1793000000003, ["src/legacyShim.ts"])}\n`);
+    r = await green();
+    expect(r.json.gaps).toEqual([
+      {
+        task: 1,
+        kind: "delete-still-referenced",
+        detail:
+          "DELETE `src/legacyShim.ts` is still referenced as `legacyShim`: `docs/decisions.jsonl:3`",
+        fixable: null,
+        logLine: "TASK 1: delete-still-referenced — Fixable: null",
+      },
+    ]);
+  });
+
+  it("green: DELETE file check ignores bare-word mentions and historical docs/plans/**/logs/** while catching real imports", async () => {
+    fs.mkdirSync(path.join(cwd, "packages/web/src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, "packages/web/src/app.ts"),
+      "export const config = loadConfig();\n",
+    );
+    fs.writeFileSync(
+      path.join(cwd, "packages/web/src/other.ts"),
+      'import { config } from "./config";\n',
+    );
+    fs.mkdirSync(path.join(cwd, "docs/plans/202611/logs/other-fid"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, "docs/plans/202611/logs/other-fid/log.md"),
+      "deleted packages/ai/src/prompts/error-analysis/config.ts\n",
+    );
+    writePlan([
+      testTask(
+        1,
+        [[TEST, NAME]],
+        ["  - **DELETE:** `packages/ai/src/prompts/error-analysis/config.ts`: gone"],
+      ),
+    ]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    let r = await green();
+    expect(r.code).toBe(0);
+    expect(r.json.gaps).toEqual([]);
+    expect(r.json.verdict).toBe("PASS");
+
+    fs.mkdirSync(path.join(cwd, "packages/ai/src/prompts/error-analysis"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, "packages/ai/src/prompts/error-analysis/runner.ts"),
+      'import { cfg } from "./config.js";\n',
+    );
+    fs.writeFileSync(
+      path.join(cwd, "packages/ai/src/prompts/index.ts"),
+      'import { cfg } from "./error-analysis/config";\n',
+    );
+    r = await green();
+    expect(r.code).toBe(1);
+    expect(r.json.gaps).toEqual([
+      {
+        task: 1,
+        kind: "delete-still-referenced",
+        detail:
+          "DELETE `packages/ai/src/prompts/error-analysis/config.ts` is still referenced as `config`: `packages/ai/src/prompts/error-analysis/runner.ts:1`, `packages/ai/src/prompts/index.ts:1`",
+        fixable: null,
+        logLine: "TASK 1: delete-still-referenced — Fixable: null",
+      },
+    ]);
+  });
+
+  it("green: a killed git grep during DELETE check exits 4 as a tool failure, not a delete-still-referenced gap", async () => {
+    writePlan([
+      testTask(
+        1,
+        [[TEST, NAME]],
+        ["  - **DELETE:** `packages/ai/src/prompts/error-analysis/config.ts`: gone"],
+      ),
+    ]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    const realGit = spawnSync("which", ["git"], { encoding: "utf-8" }).stdout.trim();
+    const fakeBin = tmp("bkit-fake-git-grep-");
+    fs.writeFileSync(
+      path.join(fakeBin, "git"),
+      `#!/bin/sh\nif [ "$1" = "grep" ]; then kill -TERM $$; fi\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${fakeBin}:${process.env.PATH}`);
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    const r = await green();
+    expect(r.code).toBe(4);
+    expect(r.json).toBeUndefined();
+    expect(r.err).toContain("tool failure");
+    expect(r.err).toContain("SIGTERM");
+    expect(r.err).not.toContain("delete-still-referenced");
+  });
+
   it("green with no gaps prints verdict PASS and an empty gaps", async () => {
     writePlan([
       TASK_1,
@@ -5535,6 +6089,63 @@ describe("bkit tests red / green", () => {
       vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
       r = await green();
       expect(kinds(r)).toEqual(["not-green"]);
+    });
+
+    const UNWRITTEN = "never written";
+    const UNWRITTEN_EXCEPTION = `  - **TEST EXCEPTION:** \`${OTHER}\` \`${UNWRITTEN}\` — the planned test stays unwritten; approved by the owner.`;
+    const unprovenNames = (r: { json: Record<string, unknown> }) =>
+      (r.json.unproven as Array<{ name: string }>).map((u) => u.name);
+
+    it("green accepts an honoured exception for a never-written test file", async () => {
+      writePlan([testTask(1, [[OTHER, UNWRITTEN]], [UNWRITTEN_EXCEPTION])]);
+      commit("docs(1-x): accept the unwritten test for TASK 1", ["plan.md"]);
+      const r = await green();
+      expect(kinds(r)).toEqual([]);
+      expect(r.code).toBe(0);
+      expect(r.json.verdict).toBe("PASS");
+      expect(unprovenNames(r)).toEqual([]);
+      expect(report()).toContain(
+        `| 1 | \`${OTHER}\` "${UNWRITTEN}" | no row | accepted unwritten |`,
+      );
+      expect(report()).toContain(
+        `- Task 1 — honoured; cleared the red for \`${OTHER}\` "${UNWRITTEN}", the unwritten test \`${OTHER}\` "${UNWRITTEN}"`,
+      );
+    });
+
+    it("green keeps a missing test file with no exception as not-green", async () => {
+      writePlan([testTask(1, [[OTHER, UNWRITTEN]])]);
+      commit("docs(1-x): plan", ["plan.md"]);
+      const r = await green();
+      expect(kinds(r)).toEqual(["not-green"]);
+      expect(r.json.gaps[0].detail).toBe(`\`${OTHER}\` does not exist`);
+      expect(unprovenNames(r)).toEqual([UNWRITTEN]);
+      expect(report()).not.toContain("accepted unwritten");
+    });
+
+    it("green keeps a missing test file excepted from a step commit as not-green", async () => {
+      writePlan([testTask(1, [[OTHER, UNWRITTEN]], [UNWRITTEN_EXCEPTION])]);
+      statusRow({ step: "build-plan-verify", artifacts: [] });
+      const stepCommit = commit("chore(1-x): plan-verify group 1 attempt 1");
+      const r = await green();
+      expect(kinds(r)).toEqual(["not-green"]);
+      expect(r.json.gaps[0].detail).toBe(`\`${OTHER}\` does not exist`);
+      expect(unprovenNames(r)).toEqual([UNWRITTEN]);
+      expect(report()).toContain(stepCommit.slice(0, 7));
+      expect(report()).toContain("workflow step commit");
+      expect(report()).not.toContain("accepted unwritten");
+    });
+
+    it("green keeps an excepted existing test that fails as not-green", async () => {
+      writePlan([testTask(1, [[TEST, NAME]], [EXCEPTION])]);
+      commit("docs(1-x): accept test order for TASK 1", ["plan.md"]);
+      vi.stubEnv("FAKE_EXIT", "1");
+      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+      const r = await green();
+      expect(kinds(r)).toEqual(["not-green"]);
+      expect(unprovenNames(r)).toEqual([]);
+      expect(report()).toContain(`- Task 1 — honoured; cleared the red for \`${TEST}\` "${NAME}"`);
+      expect(report()).not.toContain("accepted unwritten");
+      expect(report()).not.toContain("the unwritten test");
     });
 
     const EXCEPTION_ONLY = taskBlock(1, [
@@ -6069,6 +6680,145 @@ describe("bkit tests red / green", () => {
     expect(closedByFailed.code).toBe(2);
     expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-same-second-failed.md"))).toBe(false);
     expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(failedSnapshot);
+  });
+
+  it("tests red and tests green preserve lockWaitMs and zero testMs when the file runner hits a tests-lock wait or refusal", async () => {
+    const lockBin = tmp("bkit-tests-lock-bin-");
+    fs.writeFileSync(
+      path.join(lockBin, PACKAGE_RUNNER),
+      "#!/bin/sh\n" +
+        'if [ -n "$FAKE_LOCK_STATUS" ] && [ -n "$LOCAL_STACK_LOCK_STATUS_FILE" ]; then printf "%s" "$FAKE_LOCK_STATUS" > "$LOCAL_STACK_LOCK_STATUS_FILE"; fi\n' +
+        'if [ -n "$FAKE_DELAY_S" ]; then sleep "$FAKE_DELAY_S"; fi\n' +
+        'if [ -n "$BKIT_TEST_REPORT" ] && [ -n "$FAKE_JUNIT" ]; then printf "%s" "$FAKE_JUNIT" > "$BKIT_TEST_REPORT"; fi\n' +
+        'exit "${FAKE_EXIT:-0}"\n',
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${lockBin}:${process.env.PATH}`);
+
+    const testSpans = () => rows().filter((r) => r.type === "test-span");
+
+    // 1. tests red hits a tests-lock give-up (exit 75, wait_ms=3200, slots=2, no held_ms).
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=gave-up\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\nwait_ms=3200\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "75");
+    await red([], "logs/build-tests-red-lock-giveup.md");
+
+    // 2. tests red hits a legacy 3-line tests-lock refusal (exit 73, no wait_ms/held_ms/slots).
+    vi.stubEnv("FAKE_LOCK_STATUS", "lock=tests\noutcome=refused\nholder=\n");
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "73");
+    await red([], "logs/build-tests-red-lock-refused.md");
+
+    // 3. tests red waits for the tests lock, then acquires it and proves the red test.
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=acquired\nholder=\nwait_ms=1400\nheld_ms=250\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", undefined);
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    vi.stubEnv("FAKE_EXIT", "1");
+    expect((await red([], "logs/build-tests-red-lock-acquired.md")).code).toBe(0);
+
+    // 4. tests green hits a tests-lock give-up (exit 75, wait_ms=2700, slots=2, no held_ms).
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=gave-up\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\nwait_ms=2700\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "75");
+    await green();
+
+    // 5. tests green hits a legacy 3-line tests-lock refusal (exit 73, no wait_ms/held_ms/slots).
+    vi.stubEnv("FAKE_LOCK_STATUS", "lock=tests\noutcome=refused\nholder=\n");
+    vi.stubEnv("FAKE_DELAY_S", "0.02");
+    vi.stubEnv("FAKE_JUNIT", undefined);
+    vi.stubEnv("FAKE_EXIT", "73");
+    await green();
+
+    // 6. tests green waits for the tests lock, then acquires it and passes.
+    vi.stubEnv(
+      "FAKE_LOCK_STATUS",
+      "lock=tests\noutcome=acquired\nholder=\nwait_ms=900\nheld_ms=180\nslots=2\n",
+    );
+    vi.stubEnv("FAKE_DELAY_S", undefined);
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    vi.stubEnv("FAKE_EXIT", "0");
+    expect((await green()).code).toBe(0);
+
+    const spans = testSpans().map((s) => ({
+      step: s.step,
+      outcome: s.outcome,
+      lockWaitMs: s.lockWaitMs,
+      testMs: s.testMs,
+      slots: s.slots,
+    }));
+    expect(spans).toEqual([
+      { step: "tests-red", outcome: "gave-up", lockWaitMs: 3200, testMs: 0, slots: 2 },
+      { step: "tests-red", outcome: "refused", lockWaitMs: 0, testMs: 0, slots: null },
+      { step: "tests-red", outcome: "acquired", lockWaitMs: 1400, testMs: 250, slots: 2 },
+      { step: "tests-green", outcome: "gave-up", lockWaitMs: 2700, testMs: 0, slots: 2 },
+      { step: "tests-green", outcome: "refused", lockWaitMs: 0, testMs: 0, slots: null },
+      { step: "tests-green", outcome: "acquired", lockWaitMs: 900, testMs: 180, slots: 2 },
+    ]);
+  });
+
+  it("bkit tests red / green red exits 81 on a load give-up, runs no lint or test file and writes no red row", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_TEST_FILE_SCRIPT]: "runner", [BKIT_LINT_FILE_SCRIPT]: "linter" },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    const argsLog = path.join(tmp("bkit-red-load-args-"), "args.log");
+    vi.stubEnv("FAKE_ARGS_LOG", argsLog);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", "0");
+
+    const r = await red();
+    expect(r.code).toBe(81);
+    expect(fs.existsSync(argsLog)).toBe(false);
+    expect(fs.existsSync(path.join(cwd, STATUS))).toBe(false);
+    expect(r.err).toContain("waiting for room");
+  });
+
+  it("bkit tests red / green green exits 81 on a load give-up and writes no audit row", async () => {
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    const first = await red();
+    expect(first.code).toBe(0);
+    const beforeRows = rows();
+
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_TEST_FILE_SCRIPT]: "runner" },
+        bkit: { testing: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    const argsLog = path.join(tmp("bkit-green-load-args-"), "args.log");
+    vi.stubEnv("FAKE_ARGS_LOG", argsLog);
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", "0");
+
+    const r = await green();
+    expect(r.code).toBe(81);
+    expect(fs.existsSync(argsLog)).toBe(false);
+    expect(fs.existsSync(path.join(cwd, "logs/green.md"))).toBe(false);
+    expect(rows()).toEqual(beforeRows);
+    expect(r.err).toContain("waiting for room");
   });
 });
 
@@ -6638,5 +7388,844 @@ describe("lockBaselines across build restarts", () => {
       reasons: [],
       block: blockHash(body(2), NAME),
     });
+  });
+});
+
+describe("touchedTests across build runs", () => {
+  const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const git = (...args: string[]) => {
+    const res = spawnSync("git", args, { cwd, env: GIT_ENV, encoding: "utf-8" });
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout.trim();
+  };
+  const TEST = "src/a.test.ts";
+  const NAME = "adds a row";
+  const STATUS = "logs/status.jsonl";
+  const body = (n: number) => `it('${NAME}', () => {\n  expect(rows()).toBe(${n});\n});\n`;
+  const started = (at: string, parentSha = git("rev-parse", "HEAD")) =>
+    JSON.stringify({
+      type: "workflow-started",
+      workflow: "build",
+      at,
+      parentSha,
+      decisionLayout: "rows",
+    });
+  const red = (at: string, n: number, name = NAME) =>
+    JSON.stringify({
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      status: "DONE",
+      at,
+      parentSha: git("rev-parse", "HEAD"),
+      group: 1,
+      attempt: 1,
+      enforced: true,
+      artifacts: ["logs/build-tests-red-1-1.md"],
+      tests: [
+        {
+          task: 1,
+          test: TEST,
+          testName: name,
+          state: "red",
+          blob: git("hash-object", "-w", TEST),
+          block: blockHash(body(n), name),
+        },
+      ],
+    });
+  const append = (...lines: string[]) =>
+    fs.appendFileSync(path.join(cwd, STATUS), `${lines.join("\n")}\n`);
+  const commit = (message: string) => {
+    git("add", "-A");
+    git("commit", "-q", "-m", message);
+  };
+  /** Run 1 records the red of body(1); `dev` then lands body(2) before run 2 starts. */
+  const reopened = () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    commit("feat: landed on dev");
+    append(started("2026-11-02T04:00:00Z"));
+    commit("chore(1-x): run 2 start");
+  };
+  /** Run 1 records the red of body(1); run 2 starts at a commit this clone does not hold. */
+  const reopenedAtMissingCommit = () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    append(started("2026-11-02T04:00:00Z", "1".repeat(40)));
+    commit("chore(1-x): run 2 start");
+  };
+
+  it("an earlier run's planned test that dev changed before this run started is not touched", () => {
+    reopened();
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+  });
+
+  it("an earlier run's planned test this run then edits is touched, against its run-start lines", () => {
+    reopened();
+    const runStartBlob = git("rev-parse", `HEAD:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), body(3));
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([NAME]);
+    expect(touched[0]).toMatchObject({ task: 1, test: TEST, text: runStartBlob, runStart: true });
+  });
+
+  it("an earlier run's planned test this run puts back to its recorded red lines is touched", () => {
+    reopened();
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    expect(touchedTests(cwd, STATUS, "build").map((t) => t.name)).toEqual([NAME]);
+  });
+
+  it("within one run, a change after the red is touched even when it is committed", () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    commit("feat(1-x): code step");
+    expect(touchedTests(cwd, STATUS, "build").map((t) => t.name)).toEqual([NAME]);
+  });
+
+  it("within one run, a red that updated a test the run start held stays the baseline", () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    append(red("2026-11-01T05:00:00Z", 2));
+    commit("chore(1-x): tests-red group 1");
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    expect(touchedTests(cwd, STATUS, "build").map((t) => t.name)).toEqual([NAME]);
+  });
+
+  it("an earlier run that failed after its red keeps the red as the baseline for the edit its abort committed", () => {
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1));
+    commit("chore(1-x): tests-red group 1");
+    const redBlob = git("rev-parse", `HEAD:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    append(
+      JSON.stringify({ type: "workflow-failed", workflow: "build", at: "2026-11-01T06:00:00Z" }),
+    );
+    commit("docs(1-x): build aborted");
+    append(started("2026-11-02T04:00:00Z"));
+    commit("chore(1-x): run 2 start");
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([NAME]);
+    expect(touched[0]).toMatchObject({ text: redBlob, runStart: false });
+  });
+
+  it("an unreadable run-start commit keeps the red as the baseline of an unchanged test", () => {
+    reopenedAtMissingCommit();
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+  });
+
+  it("an unreadable run-start commit keeps the red as the baseline of a test this run deletes", () => {
+    reopenedAtMissingCommit();
+    const redBlob = git("rev-parse", `HEAD~1:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), "it('other', () => {});\n");
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([NAME]);
+    expect(touched[0]).toMatchObject({ text: redBlob, runStart: false });
+  });
+
+  it("a whole-file lock from an earlier run follows the file dev changed before this run started", () => {
+    const UNNAMED = "a name no line carries";
+    git("config", "commit.gpgsign", "false");
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    commit("initial");
+    append(started("2026-11-01T04:00:00Z"));
+    append(red("2026-11-01T05:00:00Z", 1, UNNAMED));
+    commit("chore(1-x): tests-red group 1");
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    commit("feat: landed on dev");
+    append(started("2026-11-02T04:00:00Z"));
+    commit("chore(1-x): run 2 start");
+    expect(touchedTests(cwd, STATUS, "build")).toEqual([]);
+    const runStartBlob = git("rev-parse", `HEAD:${TEST}`);
+    fs.writeFileSync(path.join(cwd, TEST), body(3));
+    const touched = touchedTests(cwd, STATUS, "build");
+    expect(touched.map((t) => t.name)).toEqual([UNNAMED]);
+    expect(touched[0]).toMatchObject({ wholeFile: true, text: runStartBlob, runStart: true });
+  });
+});
+
+describe("Step 7 red-failure capture and red-replayed folding", () => {
+  const STATUS = "logs/status.jsonl";
+  const git = (...args: string[]) => {
+    const res = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf-8" },
+    );
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout.trim();
+  };
+  const sha256 = (text: string) => createHash("sha256").update(text, "utf-8").digest("hex");
+  const isRedRow = (row: Record<string, unknown>) =>
+    row.type === "step-done" && row.step === "build-tests-red";
+
+  it("captures scrubbed bounded failureMessage and failureDetail on tests red", async () => {
+    spawnSync("git", ["-C", cwd, "commit", "-q", "--allow-empty", "-m", "base"], {
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@t",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@t",
+      },
+    });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/token.test.ts";
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      'it("rejects bad token", () => {\n  expect(false).toBe(true);\n});\n',
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`rejects bad token\` fails on invalid token`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-12-01T00:00:10Z",
+          group: 1,
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+
+    const longMsg = `sk-secret1234567890 ${"m".repeat(700)}`;
+    const longDetail = `Authorization: Bearer supersecret99999 ${"d".repeat(2500)}`;
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      `<testsuite><testcase name="rejects bad token"><failure message="${longMsg}">${longDetail}</failure></testcase></testsuite>`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+
+    const r = await run(
+      [`--file=${STATUS}`, "--workflow=build", "--group=1", "--plan=plan.md", "--log=logs/red.md"],
+      cwd,
+      "red",
+    );
+    expect(r.code).toBe(0);
+
+    const rows = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const redRow = rows.find(isRedRow);
+    const entry = (redRow?.tests as Array<Record<string, unknown>> | undefined)?.[0];
+    expect(typeof entry?.failureMessage).toBe("string");
+    expect(typeof entry?.failureDetail).toBe("string");
+    expect((entry?.failureMessage as string).length).toBeLessThanOrEqual(500);
+    expect((entry?.failureDetail as string).length).toBeLessThanOrEqual(2000);
+    expect(entry?.failureMessage as string).not.toContain("sk-secret1234567890");
+    expect(entry?.failureMessage as string).toContain("<redacted>");
+    expect(entry?.failureDetail as string).not.toContain("supersecret99999");
+    expect(entry?.failureDetail as string).toContain("<redacted>");
+  });
+
+  it("folds live-matching red-replayed test-proof rows and updates newestBlob without rewriting build-tests-red", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/fold.test.ts";
+    const oldBody = [
+      'it("named proof", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      'it("history only", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "// unnamed parameterized placeholder",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), oldBody);
+    const oldBlob = git("hash-object", "-w", TEST);
+
+    const newBody = [
+      'it("named proof", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+      'it("history only", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+      "// updated unnamed parameterized placeholder",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), newBody);
+    const newBlob = git("hash-object", "-w", TEST);
+    const newSha256 = sha256(newBody);
+    const namedBlock = blockHash(newBody, "named proof");
+    const histBlock = blockHash(newBody, "history only");
+
+    const redRow = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      group: 1,
+      at: "2026-12-01T00:01:00Z",
+      tests: [
+        {
+          task: 1,
+          test: TEST,
+          testName: "named proof",
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "named proof"),
+        },
+        {
+          task: 1,
+          test: TEST,
+          testName: "unnamed proof",
+          state: "vacuous",
+          blob: oldBlob,
+          block: null,
+        },
+        {
+          task: 1,
+          test: TEST,
+          testName: "history only",
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "history only"),
+        },
+      ],
+    };
+    const proofNamed = {
+      type: "test-proof",
+      workflow: "build",
+      run: 1,
+      at: "2026-12-01T00:05:00Z",
+      proofId: "proof-named",
+      evidenceHash: "e".repeat(64),
+      task: 1,
+      test: TEST,
+      testName: "named proof",
+      candidateBlob: newBlob,
+      candidateFileSha256: newSha256,
+      candidateBlock: namedBlock,
+      outcome: "red-replayed",
+      originalRed: { state: "vacuous", blob: oldBlob, block: blockHash(oldBody, "named proof") },
+      testDiff: "+  expect(2).toBe(2);",
+      preFixSha: "a".repeat(40),
+      replayFailure: { message: "expected 2" },
+      candidatePassed: true,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "REPLAY_PROVEN",
+        assertion: "expect(2).toBe(2)",
+        rationale: "fails on pre-fix",
+      },
+    };
+    const proofUnnamed = {
+      ...proofNamed,
+      proofId: "proof-unnamed",
+      evidenceHash: "f".repeat(64),
+      testName: "unnamed proof",
+      candidateBlock: null,
+      originalRed: { state: "vacuous", blob: oldBlob, block: null },
+    };
+    const proofHistory = {
+      ...proofNamed,
+      proofId: "proof-history",
+      evidenceHash: "c".repeat(64),
+      testName: "history only",
+      candidateBlock: histBlock,
+      outcome: "history-equivalent",
+      preFixSha: null,
+      replayFailure: null,
+      reviewer: {
+        artifact: "logs/build-test-proof-1.md",
+        verdict: "HISTORY_EQUIVALENT",
+        assertion: "expect(2).toBe(2)",
+        rationale: "equivalent to original",
+      },
+    };
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      redRow,
+      proofNamed,
+      proofUnnamed,
+      proofHistory,
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`named proof\` fails on old`,
+        `    - \`${TEST}\` \`unnamed proof\` fails on old`,
+        `    - \`${TEST}\` \`history only\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    const baselines = lockBaselines(statusRows, null);
+    expect(baselines.get(redKey(1, TEST, "named proof"))?.state).toBe("red-replayed");
+    const unnamedBase = baselines.get(redKey(1, TEST, "unnamed proof"));
+    expect(unnamedBase?.state).toBe("red-replayed");
+    expect(unnamedBase?.blob).toBe(newBlob);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="named proof"/><testcase name="unnamed proof"/><testcase name="history only"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["history only"]);
+
+    // Original build-tests-red row remains untouched.
+    const persistedRed = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find(isRedRow);
+    expect(persistedRed).toEqual(redRow);
+  });
+
+  it("invalidates red-replayed proof when proven test edits while preserving sibling block-hashed proofs", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/siblings.test.ts";
+    const initialBody = [
+      'it("first check", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "",
+      'it("second check", () => {',
+      "  expect(2).toBe(2);",
+      "});",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, TEST), initialBody);
+    const blob = git("hash-object", "-w", TEST);
+    const fileSha = sha256(initialBody);
+    const firstBlock = blockHash(initialBody, "first check");
+    const secondBlock = blockHash(initialBody, "second check");
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        group: 1,
+        at: "2026-12-01T00:01:00Z",
+        tests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: "first check",
+            state: "vacuous",
+            blob,
+            block: firstBlock,
+          },
+          {
+            task: 1,
+            test: TEST,
+            testName: "second check",
+            state: "vacuous",
+            blob,
+            block: secondBlock,
+          },
+        ],
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-first",
+        evidenceHash: "1".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "first check",
+        candidateBlob: blob,
+        candidateFileSha256: fileSha,
+        candidateBlock: firstBlock,
+        outcome: "red-replayed",
+        originalRed: { state: "vacuous", blob, block: firstBlock },
+        testDiff: "",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "failed on pre-fix" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(1).toBe(1)",
+          rationale: "proven",
+        },
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-second",
+        evidenceHash: "2".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "second check",
+        candidateBlob: blob,
+        candidateFileSha256: fileSha,
+        candidateBlock: secondBlock,
+        outcome: "red-replayed",
+        originalRed: { state: "vacuous", blob, block: secondBlock },
+        testDiff: "",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "failed on pre-fix" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(2).toBe(2)",
+          rationale: "proven",
+        },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`first check\` fails on old`,
+        `    - \`${TEST}\` \`second check\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    // Edit ONLY first check; second check stays untouched.
+    const editedBody = initialBody.replace("expect(1).toBe(1);", "expect(10).toBe(10);");
+    fs.writeFileSync(path.join(cwd, TEST), editedBody);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="first check"/><testcase name="second check"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["first check"]);
+  });
+
+  it("keeps unproved block-null test drifted and unproven when a sibling test in the same file clears as red-replayed", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const TEST = "src/block-null-sibling.test.ts";
+    const oldBody = [
+      'it("sibling proved", () => {',
+      "  expect(1).toBe(1);",
+      "});",
+      "",
+      'const label = "unproved dynamic";',
+      "it(label, () => {",
+      "  expect(2).toBe(2);",
+      "});",
+    ].join("\n");
+    const newBody = oldBody
+      .replace("expect(1).toBe(1);", "expect(10).toBe(10);")
+      .replace("expect(2).toBe(2);", "expect(20).toBe(20);");
+    fs.writeFileSync(path.join(cwd, TEST), oldBody);
+    const oldBlob = git("hash-object", "-w", TEST);
+    fs.writeFileSync(path.join(cwd, TEST), newBody);
+    const newBlob = git("hash-object", "-w", TEST);
+    const newSha256 = sha256(newBody);
+
+    const statusRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        group: 1,
+        at: "2026-12-01T00:01:00Z",
+        tests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: "sibling proved",
+            state: "vacuous",
+            blob: oldBlob,
+            block: blockHash(oldBody, "sibling proved"),
+          },
+          {
+            task: 2,
+            test: TEST,
+            testName: "unproved dynamic",
+            state: "red",
+            blob: oldBlob,
+            block: null,
+          },
+        ],
+      },
+      {
+        type: "test-proof",
+        workflow: "build",
+        run: 1,
+        at: "2026-12-01T00:05:00Z",
+        proofId: "proof-sibling",
+        evidenceHash: "d".repeat(64),
+        task: 1,
+        test: TEST,
+        testName: "sibling proved",
+        candidateBlob: newBlob,
+        candidateFileSha256: newSha256,
+        candidateBlock: blockHash(newBody, "sibling proved"),
+        outcome: "red-replayed",
+        originalRed: {
+          state: "vacuous",
+          blob: oldBlob,
+          block: blockHash(oldBody, "sibling proved"),
+        },
+        testDiff: "+  expect(10).toBe(10);",
+        preFixSha: "a".repeat(40),
+        replayFailure: { message: "expected 10" },
+        candidatePassed: true,
+        reviewer: {
+          artifact: "logs/build-test-proof-1.md",
+          verdict: "REPLAY_PROVEN",
+          assertion: "expect(10).toBe(10)",
+          rationale: "fails on pre-fix",
+        },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T1.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`sibling proved\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** T2.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`unproved dynamic\` fails on old`,
+        "<!-- bkit:task 2 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n"),
+    );
+
+    const baselines = lockBaselines(statusRows, null);
+    expect(baselines.get(redKey(1, TEST, "sibling proved"))?.state).toBe("red-replayed");
+    expect(baselines.get(redKey(1, TEST, "sibling proved"))?.blob).toBe(newBlob);
+    expect(baselines.get(redKey(2, TEST, "unproved dynamic"))?.blob).toBe(oldBlob);
+
+    vi.stubEnv(
+      "FAKE_JUNIT",
+      '<testsuite><testcase name="sibling proved"/><testcase name="unproved dynamic"/></testsuite>',
+    );
+    const g = await run(
+      [
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=1",
+        "--plan=plan.md",
+        "--log=logs/green.md",
+      ],
+      cwd,
+      "green",
+    );
+    const unprovenNames = (g.json.unproven as Array<{ name: string }>).map((u) => u.name);
+    expect(unprovenNames).toEqual(["unproved dynamic"]);
+  });
+
+  it("refuses uncontained symlink paths on block-null live-hash checks in touchedTests and standing", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      scripts({ [BKIT_TEST_FILE_SCRIPT]: "x", [SHALLOW]: "y" }),
+    );
+    git("add", "package.json");
+    git("commit", "-qm", "init");
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-out-hash-")));
+    const outsideFile = path.join(outsideDir, "outside.test.ts");
+    fs.writeFileSync(outsideFile, "OUTSIDE_CONTENT\n");
+    try {
+      const outsideBlob = git("hash-object", "-w", "--", outsideFile);
+      fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+      const symPath = "tests/escape-link.test.ts";
+      fs.symlinkSync(outsideFile, path.join(cwd, symPath));
+
+      const plan = [
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: G",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** T1.",
+        "  - **DONE WHEN:** done",
+        "  - **TEST FIRST:**",
+        `    - \`${symPath}\` \`dynamic case\` fails on old`,
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+      ].join("\n");
+      fs.writeFileSync(path.join(cwd, "plan.md"), plan);
+      const statusRows = [
+        { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z", run: 1 },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          group: 1,
+          at: "2026-12-01T00:01:00Z",
+          tests: [
+            {
+              task: 1,
+              test: symPath,
+              testName: "dynamic case",
+              state: "red",
+              blob: outsideBlob,
+              block: null,
+            },
+          ],
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          group: 1,
+          at: "2026-12-01T00:02:00Z",
+        },
+      ];
+      fs.writeFileSync(
+        path.join(cwd, STATUS),
+        `${statusRows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+      );
+
+      // touchedTests must NOT treat the symlink escaping the repo as matching outsideBlob.
+      const drifted = touchedTests(cwd, STATUS, "build", plan);
+      expect(drifted).toHaveLength(1);
+      expect(drifted[0]?.test).toBe(symPath);
+
+      // standing in `bkit tests red` must NOT skip the escaping symlink as still standing.
+      const redRes = await run(
+        [
+          `--file=${STATUS}`,
+          "--workflow=build",
+          "--group=1",
+          "--plan=plan.md",
+          "--log=logs/red.md",
+        ],
+        cwd,
+        "red",
+      );
+      expect(redRes.json, redRes.err).toBeDefined();
+      expect(redRes.json.skipped).toBe(0);
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 });

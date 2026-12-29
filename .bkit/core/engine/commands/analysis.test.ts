@@ -9,12 +9,18 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  computeAgentContext,
   computeChallengeGate,
+  computeCompactionAdvice,
   computeComplianceRates,
   computeCounts,
   computeDeferralDiscipline,
   computeElapsedStats,
+  computePlanReviewStats,
   computeRegression,
+  computeRunFigures,
+  computeTestsLockBusy,
+  computeUnstickStats,
   computeVersionCompliance,
   newFailuresThisRun,
   runAnalysis,
@@ -541,6 +547,84 @@ describe("computeChallengeGate", () => {
         outcomeRow(5, 10, 1),
       ]),
     ).toEqual({ runs: 3, small: 2, large: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computeRunFigures — host, model and effort per run
+// ---------------------------------------------------------------------------
+
+describe("computeRunFigures — hosts", () => {
+  type Models = NonNullable<OutcomeRow["models"]>;
+  const withModels = (ts: number, workflow: string, models: Models): OutcomeRow => ({
+    ...outcomeRow(ts, 10, 1),
+    by: { workflow, step: `${workflow}-close-workflow` },
+    models,
+  });
+
+  it("computeRunFigures lists one host row per run from outcome.models and none when no row has models", () => {
+    const build = withModels(1_700_000_000_000, "build", [
+      {
+        role: "subagent",
+        host: "codex",
+        model: "gpt-6.2-sol",
+        effort: "medium",
+        agent: "bkit-build-plan-tests",
+        source: "read",
+      },
+      {
+        role: "main",
+        host: "codex",
+        model: "gpt-6.1",
+        effort: "high",
+        agent: null,
+        source: "read",
+      },
+      {
+        role: "subagent",
+        host: "codex",
+        model: "gpt-6.2-sol",
+        effort: "low",
+        agent: "bkit-build-plan-verify",
+        source: "configured",
+      },
+    ]);
+    const plan = withModels(1_700_000_100_000, "plan", [
+      {
+        role: "main",
+        host: "antigravity",
+        model: null,
+        effort: null,
+        agent: null,
+        source: "matched",
+      },
+    ]);
+    const older = outcomeRow(1_700_000_200_000, 10, 1);
+
+    const figures = computeRunFigures([build, plan, older], [], []);
+    expect(figures.hosts).toEqual([
+      {
+        workflow: "build",
+        run: "sha-1700000000000",
+        host: "codex",
+        model: "gpt-6.1",
+        effort: "high",
+        source: "read",
+      },
+      {
+        workflow: "plan",
+        run: "sha-1700000100000",
+        host: "antigravity",
+        model: null,
+        effort: null,
+        source: "matched",
+      },
+    ]);
+
+    expect(computeRunFigures([older, outcomeRow(1_700_000_300_000, 5, 1)], [], []).hosts).toEqual(
+      [],
+    );
+    expect(computeRunFigures([], [], []).hosts).toEqual([]);
   });
 });
 
@@ -1096,5 +1180,1029 @@ describe("runAnalysis — full report (WS4-T3)", () => {
     expect(byRunReport.reportLines.join("\n")).toContain(
       "[bkit-analysis] (workflow) Post-compaction rules re-reads: 4/6 (66.7%)",
     );
+  });
+});
+
+describe("computePlanReviewStats", () => {
+  it("computePlanReviewStats counts unreviewed builds out of total builds recording planReviewed and excludes legacy rows", () => {
+    const buildOutcome = (ts: number, extra: Record<string, unknown> = {}): OutcomeRow => ({
+      ...outcomeRow(ts, 10, 1),
+      by: { workflow: "build", step: "build-close-workflow" },
+      ...extra,
+    });
+    const rows: OutcomeRow[] = [
+      buildOutcome(1_700_000_001_000, { build: { planReviewed: false } }),
+      buildOutcome(1_700_000_002_000, { build: { planReviewed: false } }),
+      buildOutcome(1_700_000_003_000, { build: { planReviewed: true } }),
+      buildOutcome(1_700_000_004_000, { build: { redTests: 2 } }),
+      buildOutcome(1_700_000_005_000),
+      outcomeRow(1_700_000_006_000, 10, 1),
+    ];
+
+    expect(computePlanReviewStats(rows)).toEqual({ unreviewed: 2, total: 3 });
+    expect(computePlanReviewStats([])).toEqual({ unreviewed: 0, total: 0 });
+  });
+});
+
+function rankedEntries(value: unknown, keyField: string): Array<[string, number]> {
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      const rec = item as Record<string, unknown>;
+      return [String(rec[keyField]), Number(rec["count"])];
+    });
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value as Record<string, number>);
+  }
+  return [];
+}
+
+function makeSplitBuildOutcome(
+  t0: number,
+  idx: number,
+  startMin: number,
+  endMin: number,
+  ending: "done" | "failed",
+  split?: {
+    agentWork: number;
+    tests: number;
+    lockWait: number;
+    ownerWait: number;
+    idle: number | null;
+  },
+  testsLock?: {
+    slots: number | null;
+    heldMinutes: number;
+    waitMinutes: number;
+    giveUps: number;
+  },
+) {
+  const min = 60_000;
+  return {
+    schema: 3,
+    ts: t0 + endMin * min + idx,
+    kind: "outcome",
+    repo: "cbartens/bkit",
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: ending === "failed" ? "build-fail" : "build-close-workflow" },
+    summary: `Build #${idx} ended ${ending}.`,
+    run: { parentSha: `${idx}`.repeat(40).slice(0, 40) },
+    time: {
+      start: t0 + startMin * min,
+      end: t0 + endMin * min,
+      totalMinutes: endMin - startMin,
+      ...(split ? { split, activeSpans: [[t0 + startMin * min, t0 + endMin * min]] } : {}),
+    },
+    ending,
+    ...(ending === "failed" ? { cause: "lock-failed" } : {}),
+    ...(testsLock ? { testsLock } : {}),
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+}
+
+function makeGuardBuildOutcome(
+  t0: number,
+  idx: number,
+  ending: "done" | "failed",
+  slots: number | null,
+  heldMinutes: number,
+) {
+  const min = 60_000;
+  return {
+    schema: 3,
+    ts: t0 + idx * 10 * min,
+    kind: "outcome",
+    repo: "cbartens/bkit",
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: ending === "failed" ? "build-fail" : "build-close-workflow" },
+    summary: `Build guard #${idx}.`,
+    run: { parentSha: `${idx}`.repeat(40).slice(0, 40) },
+    time: {
+      start: t0 + (idx - 1) * 10 * min,
+      end: t0 + idx * 10 * min,
+      totalMinutes: 10,
+      split: {
+        agentWork: 10 - heldMinutes,
+        tests: heldMinutes,
+        lockWait: 0,
+        ownerWait: 0,
+        idle: null,
+      },
+      activeSpans: [[t0 + (idx - 1) * 10 * min, t0 + idx * 10 * min]],
+    },
+    ending,
+    ...(ending === "failed" ? { cause: "step-error" } : {}),
+    testsLock: { slots, heldMinutes, waitMinutes: 0, giveUps: 0 },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+}
+
+const adviceLineOf = (busy: Record<string, unknown> | undefined) =>
+  String(busy?.["adviceLine"] ?? "");
+
+describe("computeRunFigures — failed-run aggregation", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-analysis-failed-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("computes failed-run rate and cause breakdown separately from completed-run elapsed stats", () => {
+    const makeOutcome = (
+      ts: number,
+      workflow: string,
+      ending: string,
+      totalMinutes: number,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      schema: 3,
+      ts,
+      kind: "outcome",
+      repo: "cbartens/bkit",
+      bkit: { version: "6.3.0" },
+      by: { workflow, step: `${workflow}-close-workflow` },
+      summary: `Workflow ${workflow} ended ${ending}.`,
+      run: { parentSha: `${ts}`.padEnd(40, "a").slice(0, 40) },
+      time: { start: ts - totalMinutes * 60_000, end: ts, totalMinutes },
+      ending,
+      ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      ...extra,
+    });
+
+    const statsPath = path.join(tmpDir, "stats.jsonl");
+    const rows = [
+      makeOutcome(1_700_000_100_001, "build", "done", 40),
+      makeOutcome(1_700_000_200_001, "build", "done", 60),
+      makeOutcome(1_700_000_300_001, "build", "failed", 2, { cause: "max-attempts" }),
+      makeOutcome(1_700_000_400_001, "ship", "failed", 3, { cause: "ci-failed" }),
+      makeOutcome(1_700_000_500_001, "build", "failed", 4, { cause: "max-attempts" }),
+      makeOutcome(1_700_000_600_001, "utility", "failed", 1, {
+        by: { workflow: "utility", step: "manual" },
+        cause: "step-error",
+      }),
+    ];
+    fs.writeFileSync(statsPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+
+    const report = runAnalysis([statsPath]);
+
+    // Completed-run elapsed stats exclude failed runs (only 40 and 60 min).
+    expect(report.runs.workflow.elapsed).toMatchObject({
+      count: 2,
+      meanMinutes: 50,
+      minMinutes: 40,
+      maxMinutes: 60,
+    });
+
+    const wfFailures = Reflect.get(report.runs.workflow, "failures") as
+      Record<string, unknown> | undefined;
+    expect(wfFailures).toBeDefined();
+    expect(wfFailures).toMatchObject({
+      failedRuns: 3,
+      totalRuns: 5,
+      failureRate: 3 / 5,
+    });
+    expect(rankedEntries(wfFailures?.["byCause"], "cause")).toEqual([
+      ["max-attempts", 2],
+      ["ci-failed", 1],
+    ]);
+    expect(rankedEntries(wfFailures?.["byWorkflow"], "workflow")).toEqual(
+      expect.arrayContaining([
+        ["build", 2],
+        ["ship", 1],
+      ]),
+    );
+
+    const utilFailures = Reflect.get(report.runs.utility, "failures") as
+      Record<string, unknown> | undefined;
+    expect(utilFailures).toMatchObject({
+      failedRuns: 1,
+      totalRuns: 1,
+      failureRate: 1,
+    });
+    expect(rankedEntries(utilFailures?.["byCause"], "cause")).toEqual([["step-error", 1]]);
+
+    const failLine = report.reportLines.find((line) =>
+      /^\[bkit-analysis\] \[workflow\].*failed/i.test(line),
+    );
+    expect(failLine).toBeDefined();
+    expect(failLine).toContain("3");
+    expect(failLine).toContain("5");
+  });
+
+  it("computeBuildTimeSplit counts measured idle runs per host and overall", () => {
+    const T0 = 1_700_000_000_000;
+    const statsPath = path.join(tmpDir, "stats-split-hosts.jsonl");
+    const split = (idle: number | null) => ({
+      agentWork: 10,
+      tests: 2,
+      lockWait: 0,
+      ownerWait: 0,
+      idle,
+    });
+    const sub = {
+      role: "subagent",
+      host: "other",
+      model: null,
+      effort: null,
+      agent: "bkit-build-plan-tasks",
+      source: "read",
+    };
+    const main = (host: string) => ({
+      role: "main",
+      host,
+      model: null,
+      effort: null,
+      source: "read",
+    });
+    const onHost = (models: unknown[], idx: number, idle: number | null) => ({
+      ...makeSplitBuildOutcome(T0, idx, idx * 30, idx * 30 + 20, "done", split(idle)),
+      models,
+    });
+    const rows = [
+      onHost([sub, main("codex")], 1, 3),
+      onHost([main("codex")], 2, 4),
+      onHost([main("codex")], 3, null),
+      onHost([main("claude-code")], 4, 5),
+      // Cursor holds no per-call times, so its idle is unmeasured.
+      onHost([main("cursor")], 5, null),
+      // No main model entry: counted under unknown.
+      onHost([sub], 6, 6),
+    ];
+    fs.writeFileSync(statsPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+
+    const stats = Reflect.get(runAnalysis([statsPath]).runs.workflow, "buildTimeSplit") as Record<
+      string,
+      unknown
+    >;
+    // Overall counts stay as they were.
+    expect(stats).toMatchObject({ runs: 6, idleMeasuredRuns: 4 });
+    // Per host: split build runs and the ones with measured idle; the subagent's host is ignored.
+    expect(stats["idleByHost"]).toEqual({
+      codex: { runs: 3, idleMeasuredRuns: 2 },
+      "claude-code": { runs: 1, idleMeasuredRuns: 1 },
+      cursor: { runs: 1, idleMeasuredRuns: 0 },
+      unknown: { runs: 1, idleMeasuredRuns: 1 },
+    });
+  });
+
+  it("computes build five-way p50/p90, idle coverage, tests-lock busy share and concurrency advice", () => {
+    const T0 = 1_700_000_000_000;
+    const statsPath = path.join(tmpDir, "stats-split.jsonl");
+    const rows = [
+      // 3 non-failed split builds (2 with numeric idle, 1 with idle: null)
+      makeSplitBuildOutcome(
+        T0,
+        1,
+        0,
+        20,
+        "done",
+        { agentWork: 10, tests: 5, lockWait: 1, ownerWait: 2, idle: 2 },
+        { slots: 2, heldMinutes: 5, waitMinutes: 1, giveUps: 0 },
+      ),
+      makeSplitBuildOutcome(
+        T0,
+        2,
+        10,
+        30,
+        "done",
+        { agentWork: 12, tests: 4, lockWait: 2, ownerWait: 0, idle: 2 },
+        { slots: 2, heldMinutes: 4, waitMinutes: 2, giveUps: 0 },
+      ),
+      makeSplitBuildOutcome(
+        T0,
+        3,
+        40,
+        60,
+        "done",
+        { agentWork: 14, tests: 6, lockWait: 0, ownerWait: 0, idle: null },
+        { slots: 2, heldMinutes: 6, waitMinutes: 0, giveUps: 0 },
+      ),
+      // Older unsplit build row: excluded from both buildTimeSplit and testsLockBusy.
+      makeSplitBuildOutcome(T0, 4, 70, 90, "done"),
+      // Failed split build: excluded from buildTimeSplit, INCLUDED in testsLockBusy.
+      makeSplitBuildOutcome(
+        T0,
+        5,
+        50,
+        60,
+        "failed",
+        { agentWork: 2, tests: 5, lockWait: 3, ownerWait: 0, idle: 0 },
+        { slots: 2, heldMinutes: 5, waitMinutes: 3, giveUps: 1 },
+      ),
+    ];
+    fs.writeFileSync(statsPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+
+    const report = runAnalysis([statsPath]);
+    const split = Reflect.get(report.runs.workflow, "buildTimeSplit") as
+      Record<string, unknown> | undefined;
+    expect(split).toBeDefined();
+    expect(split).toMatchObject({
+      runs: 3,
+      idleMeasuredRuns: 2,
+      agentWork: { p50: 12, p90: 14 },
+      tests: { p50: 5, p90: 6 },
+      lockWait: { p50: 1, p90: 2 },
+      ownerWait: { p50: 0, p90: 2 },
+      idle: { p50: 2, p90: 2 },
+    });
+
+    const lockBusy = Reflect.get(report.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(lockBusy).toBeDefined();
+    expect(lockBusy).toMatchObject({
+      runs: 4,
+      slots: 2,
+      activeWindowMinutes: 50,
+      heldMinutes: 20,
+      queueMinutes: 6,
+      giveUps: 1,
+      peakConcurrentBuilds: 2,
+      queueingStartsAtBuilds: 5,
+    });
+    expect(lockBusy?.["busyShare"]).toBeCloseTo(0.2, 5);
+    expect(adviceLineOf(lockBusy)).toMatch(/queueing starts at about/i);
+    expect(adviceLineOf(lockBusy)).toContain("5");
+  });
+
+  it("guards testsLockBusy against null slots and zero testShare and scopes buildTimeSplit to non-failed runs", () => {
+    const T0 = 1_700_000_000_000;
+
+    // Case 1: slots === null
+    const nullSlotsPath = path.join(tmpDir, "null-slots.jsonl");
+    fs.writeFileSync(
+      nullSlotsPath,
+      JSON.stringify(makeGuardBuildOutcome(T0, 1, "done", null, 4)) + "\n",
+      "utf-8",
+    );
+    const nullSlotsReport = runAnalysis([nullSlotsPath]);
+    const nullSlotsBusy = Reflect.get(nullSlotsReport.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(nullSlotsBusy).toMatchObject({
+      runs: 1,
+      slots: null,
+      busyShare: null,
+      queueingStartsAtBuilds: null,
+    });
+    const nullAdvice = adviceLineOf(nullSlotsBusy);
+    expect(nullAdvice.length).toBeGreaterThan(0);
+    expect(nullAdvice).not.toMatch(/NaN|Infinity/);
+
+    // Case 2: testShare === 0 (heldMinutes === 0) with slots === 2
+    const zeroTestPath = path.join(tmpDir, "zero-test.jsonl");
+    fs.writeFileSync(
+      zeroTestPath,
+      JSON.stringify(makeGuardBuildOutcome(T0, 2, "done", 2, 0)) + "\n",
+      "utf-8",
+    );
+    const zeroTestReport = runAnalysis([zeroTestPath]);
+    const zeroTestBusy = Reflect.get(zeroTestReport.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(zeroTestBusy).toMatchObject({
+      runs: 1,
+      slots: 2,
+      busyShare: 0,
+      queueingStartsAtBuilds: null,
+    });
+    const zeroAdvice = adviceLineOf(zeroTestBusy);
+    expect(zeroAdvice.length).toBeGreaterThan(0);
+    expect(zeroAdvice).not.toMatch(/NaN|Infinity/);
+
+    // Case 3: only failed split build -> excluded from buildTimeSplit, included in testsLockBusy.
+    const failedOnlyPath = path.join(tmpDir, "failed-only.jsonl");
+    fs.writeFileSync(
+      failedOnlyPath,
+      JSON.stringify(makeGuardBuildOutcome(T0, 3, "failed", 2, 5)) + "\n",
+      "utf-8",
+    );
+    const failedOnlyReport = runAnalysis([failedOnlyPath]);
+    const failedSplit = Reflect.get(failedOnlyReport.runs.workflow, "buildTimeSplit") as
+      Record<string, unknown> | undefined;
+    const failedBusy = Reflect.get(failedOnlyReport.runs.workflow, "testsLockBusy") as
+      Record<string, unknown> | undefined;
+    expect(failedSplit).toMatchObject({ runs: 0, idleMeasuredRuns: 0 });
+    expect(failedBusy).toMatchObject({ runs: 1, heldMinutes: 5 });
+  });
+
+  it("computeTestsLockBusy ignores non-positive slots and keeps queueingStartsAtBuilds consistent with adviceLine when activeWindowMinutes is zero", () => {
+    const T0 = 1_700_000_000_000;
+    const min = 60_000;
+
+    const makeRow = (
+      idx: number,
+      slots: number | null,
+      heldMinutes: number,
+      activeSpans: Array<[number, number]>,
+    ): OutcomeRow => ({
+      schema: 3,
+      ts: T0 + idx * 10 * min,
+      kind: "outcome",
+      repo: "cbartens/bkit",
+      bkit: { version: "6.3.0" },
+      by: { workflow: "build", step: "build-close-workflow" },
+      summary: `Build lock case #${idx}.`,
+      run: { parentSha: `${idx}`.repeat(40).slice(0, 40) },
+      time: {
+        start: T0 + (idx - 1) * 10 * min,
+        end: T0 + idx * 10 * min,
+        totalMinutes: 10,
+        split: {
+          agentWork: 10 - heldMinutes,
+          tests: heldMinutes,
+          lockWait: 0,
+          ownerWait: 0,
+          idle: 0,
+        },
+        activeSpans,
+      },
+      ending: "done",
+      testsLock: { slots, heldMinutes, waitMinutes: 0, giveUps: 0 },
+      ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+    });
+
+    // Later rows with slots: 0 or slots: -1 must not overwrite an earlier valid slots: 2.
+    const nonPositiveSlots = computeTestsLockBusy([
+      makeRow(1, 2, 4, [[T0, T0 + 10 * min]]),
+      makeRow(2, 0, 4, [[T0 + 10 * min, T0 + 20 * min]]),
+      makeRow(3, -1, 2, [[T0 + 20 * min, T0 + 30 * min]]),
+    ]);
+    expect(nonPositiveSlots.slots).toBe(2);
+    expect(nonPositiveSlots.activeWindowMinutes).toBe(30);
+    expect(nonPositiveSlots.heldMinutes).toBe(10);
+    expect(nonPositiveSlots.busyShare).toBeCloseTo(10 / 60, 5);
+    expect(nonPositiveSlots.queueingStartsAtBuilds).toBe(6);
+    expect(nonPositiveSlots.adviceLine).toMatch(/queueing starts at about 6 concurrent builds/i);
+
+    // activeWindowMinutes === 0 with heldMinutes > 0 must not claim "No tests-lock hold time recorded"
+    // or return a non-null queueingStartsAtBuilds alongside an "unavailable" adviceLine.
+    const zeroWindow = computeTestsLockBusy([makeRow(1, 2, 4, [])]);
+    expect(zeroWindow.slots).toBe(2);
+    expect(zeroWindow.activeWindowMinutes).toBe(0);
+    expect(zeroWindow.heldMinutes).toBe(4);
+    expect(zeroWindow.busyShare).toBeNull();
+    expect(zeroWindow.adviceLine).not.toMatch(/No tests-lock hold time recorded/i);
+    expect(zeroWindow.adviceLine).not.toMatch(/NaN|Infinity/);
+    const claimsUnavailable = /unavailable/i.test(zeroWindow.adviceLine);
+    expect(zeroWindow.queueingStartsAtBuilds === null).toBe(claimsUnavailable);
+    expect([null, 5]).toContain(zeroWindow.queueingStartsAtBuilds);
+    expect(/queueing starts at about 5 concurrent builds/i.test(zeroWindow.adviceLine)).toBe(
+      zeroWindow.queueingStartsAtBuilds === 5,
+    );
+  });
+});
+
+describe("computeCompactionAdvice and computeAgentContext empty-byAgent guard", () => {
+  const compactionOutcome = (ts: number, context: OutcomeRow["context"]): OutcomeRow => ({
+    ...outcomeRow(ts, 10, 1),
+    by: { workflow: "build", step: "build-close-workflow" },
+    context,
+  });
+
+  it("computeCompactionAdvice sums advised, unadvised, and unreadable counts across outcome rows and surfaces runFigureLines", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-compaction-advice-"));
+    try {
+      const rows: OutcomeRow[] = [
+        compactionOutcome(1_700_000_001_000, {
+          host: "antigravity",
+          byAgent: { orchestrator: { peak: 340_000, runs: 2 } },
+          windowCrossedAdvised: 2,
+          windowCrossedUnadvised: 1,
+          sizeUnreadable: 0,
+        }),
+        compactionOutcome(1_700_000_002_000, {
+          host: "opencode",
+          byAgent: { orchestrator: { peak: 310_000, runs: 1 } },
+          windowCrossedAdvised: 1,
+          windowCrossedUnadvised: 0,
+          sizeUnreadable: 2,
+        }),
+        compactionOutcome(1_700_000_003_000, {
+          host: "claude-code",
+          byAgent: { planner: { peak: 80_000, runs: 1 } },
+        }),
+      ];
+
+      const summary = computeCompactionAdvice(rows);
+      expect(summary).toMatchObject({
+        runs: 2,
+        advised: 3,
+        unadvised: 1,
+        unreadable: 2,
+      });
+
+      const ledgerPath = path.join(tmpDir, "stats.jsonl");
+      fs.writeFileSync(ledgerPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+      const report = runAnalysis([ledgerPath]);
+      expect(report.runs.workflow.compactionAdvice).toMatchObject({
+        runs: 2,
+        advised: 3,
+        unadvised: 1,
+        unreadable: 2,
+      });
+      const adviceLine = report.reportLines.find((l) =>
+        /compaction.*advised.*unadvised.*unreadable/i.test(l),
+      );
+      expect(adviceLine).toBeDefined();
+      expect(adviceLine).toContain("3");
+      expect(adviceLine).toContain("1");
+      expect(adviceLine).toContain("2");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("computeCompactionAdvice flags midStepDecisionNeeded only when more than 1 in 5 crossing chats went unadvised over the last 20 runs", () => {
+    const exactBoundary = computeCompactionAdvice([
+      compactionOutcome(1_700_000_010_000, {
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 350_000, runs: 5 } },
+        windowCrossedAdvised: 4,
+        windowCrossedUnadvised: 1,
+        sizeUnreadable: 0,
+      }),
+    ]);
+    expect(exactBoundary.midStepDecisionNeeded).toBe(false);
+
+    const noCrossings = computeCompactionAdvice([
+      compactionOutcome(1_700_000_011_000, {
+        host: "antigravity",
+        byAgent: {},
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 2,
+      }),
+    ]);
+    expect(noCrossings.midStepDecisionNeeded).toBe(false);
+
+    const aboveBoundary = computeCompactionAdvice([
+      compactionOutcome(1_700_000_012_000, {
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 350_000, runs: 9 } },
+        windowCrossedAdvised: 7,
+        windowCrossedUnadvised: 2,
+        sizeUnreadable: 0,
+      }),
+    ]);
+    expect(aboveBoundary.midStepDecisionNeeded).toBe(true);
+  });
+
+  it("computeCompactionAdvice ignores runs older than the last 20 recommend-once runs for the mid-step flag", () => {
+    const rows: OutcomeRow[] = [];
+    for (let i = 0; i < 5; i++) {
+      rows.push(
+        compactionOutcome(1_700_000_100_000 + i * 1000, {
+          host: "antigravity",
+          byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+          windowCrossedAdvised: 0,
+          windowCrossedUnadvised: 10,
+          sizeUnreadable: 0,
+        }),
+      );
+    }
+    for (let i = 0; i < 20; i++) {
+      rows.push(
+        compactionOutcome(1_700_000_200_000 + i * 1000, {
+          host: "antigravity",
+          byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+          windowCrossedAdvised: 1,
+          windowCrossedUnadvised: 0,
+          sizeUnreadable: 0,
+        }),
+      );
+    }
+
+    const summary = computeCompactionAdvice(rows);
+    expect(summary).toMatchObject({
+      runs: 25,
+      advised: 20,
+      unadvised: 50,
+      unreadable: 0,
+      midStepDecisionNeeded: false,
+    });
+  });
+
+  it("computeAgentContext skips unreadable-only empty byAgent runs when counting recorded agent context runs", () => {
+    const rows: OutcomeRow[] = [
+      compactionOutcome(1_700_000_300_000, {
+        host: "antigravity",
+        byAgent: {},
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 1,
+      }),
+      compactionOutcome(1_700_000_301_000, {
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 120_000, runs: 1 } },
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 0,
+      }),
+    ];
+
+    const report = computeAgentContext(rows);
+    expect(report.outcomes).toBe(2);
+    expect(report.recorded).toBe(1);
+    expect(report.byAgent).toEqual([
+      { agent: "orchestrator", subagents: 1, runs: 1, peak: 120_000, overCap: 0 },
+    ]);
+  });
+});
+
+describe("computeUnstickStats", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-analysis-unsticks-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("computeUnstickStats aggregates episodes, runs, rows, and effort/model transitions", () => {
+    const r1 = {
+      ...outcomeRow(1_700_000_010_000, 120, 3),
+      unsticks: {
+        episodes: 2,
+        rows: 3,
+        list: [
+          {
+            episode: "ep-1",
+            commits: 2,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+          {
+            episode: "ep-2",
+            commits: 1,
+            effortBefore: "high",
+            effortAfter: "xhigh",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+        ],
+      },
+    } as OutcomeRow;
+    const r2 = {
+      ...outcomeRow(1_700_000_020_000, 80, 2),
+      unsticks: {
+        episodes: 1,
+        rows: 1,
+        list: [
+          {
+            episode: "ep-3",
+            commits: 1,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+        ],
+      },
+    } as OutcomeRow;
+    const r3 = outcomeRow(1_700_000_030_000, 40, 1);
+
+    const stats = computeUnstickStats([r1, r2, r3]);
+    expect(stats.runs).toBe(2);
+    expect(stats.episodes).toBe(3);
+    expect(stats.rows).toBe(4);
+    expect(stats.transitions).toHaveLength(2);
+    expect(stats.transitions).toEqual(
+      expect.arrayContaining([
+        {
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 2,
+        },
+        {
+          effortBefore: "high",
+          effortAfter: "xhigh",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 1,
+        },
+      ]),
+    );
+
+    const figures = computeRunFigures([r1, r2, r3], [], []);
+    expect(figures.unsticks).toEqual(stats);
+  });
+
+  it("computeUnstickStats ignores outcomes without unsticks and keeps workflow and utility apart", () => {
+    const empty = computeUnstickStats([outcomeRow(1_700_000_000_001, 100, 2)]);
+    expect(empty).toEqual({ runs: 0, episodes: 0, rows: 0, transitions: [] });
+
+    const wfWithUnsticks = {
+      ...outcomeRow(1_700_000_040_000, 100, 2),
+      by: { workflow: "build", step: "build-close-workflow" },
+      unsticks: {
+        episodes: 2,
+        rows: 3,
+        list: [
+          {
+            episode: "wf-ep-1",
+            commits: 2,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+          {
+            episode: "wf-ep-2",
+            commits: 1,
+            effortBefore: "high",
+            effortAfter: "xhigh",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+        ],
+      },
+    };
+    const wfWithoutUnsticks = {
+      ...outcomeRow(1_700_000_045_000, 50, 1),
+      by: { workflow: "ship", step: "ship-close-workflow" },
+    };
+    const utilWithUnsticks = {
+      ...outcomeRow(1_700_000_050_000, 60, 1),
+      by: { workflow: "utility", step: "utility-close" },
+      unsticks: {
+        episodes: 1,
+        rows: 1,
+        list: [
+          {
+            episode: "util-ep-1",
+            commits: 1,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "gpt-5.4",
+            modelAfter: "gpt-5.4",
+          },
+        ],
+      },
+    };
+
+    const statsPath = path.join(tmpDir, "stats.jsonl");
+    fs.writeFileSync(
+      statsPath,
+      [wfWithUnsticks, wfWithoutUnsticks, utilWithUnsticks]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+      "utf-8",
+    );
+
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow.unsticks.runs).toBe(1);
+    expect(report.runs.workflow.unsticks.episodes).toBe(2);
+    expect(report.runs.workflow.unsticks.rows).toBe(3);
+    expect(report.runs.utility.unsticks.runs).toBe(1);
+    expect(report.runs.utility.unsticks.episodes).toBe(1);
+    expect(report.runs.utility.unsticks.rows).toBe(1);
+    expect(report.runs.utility.unsticks.transitions).toEqual([
+      {
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "gpt-5.4",
+        modelAfter: "gpt-5.4",
+        episodes: 1,
+      },
+    ]);
+  });
+
+  it("computeUnstickStats skips null, non-array list, missing string fields, and non-finite unsticks payloads without throwing or poisoning totals", () => {
+    const withUnsticks = (ts: number, unsticks: unknown): OutcomeRow => {
+      const row = outcomeRow(ts, 60, 1);
+      Object.defineProperty(row, "unsticks", { value: unsticks, enumerable: true });
+      return row;
+    };
+
+    const validWithMixedList = withUnsticks(1_700_000_060_000, {
+      episodes: 1,
+      rows: 2,
+      list: [
+        null,
+        { effortBefore: "medium" },
+        { effortBefore: 1, effortAfter: "high", modelBefore: "m", modelAfter: "m" },
+        {
+          episode: "ep-ok",
+          commits: 2,
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+        },
+      ],
+    });
+
+    const stats = computeUnstickStats([
+      withUnsticks(1_700_000_051_000, null),
+      withUnsticks(1_700_000_052_000, "malformed"),
+      withUnsticks(1_700_000_053_000, []),
+      withUnsticks(1_700_000_054_000, { episodes: 1, rows: 1 }),
+      withUnsticks(1_700_000_055_000, { episodes: 1, rows: 1, list: "not-an-array" }),
+      withUnsticks(1_700_000_056_000, { episodes: Number.NaN, rows: 1, list: [] }),
+      withUnsticks(1_700_000_057_000, { episodes: Number.POSITIVE_INFINITY, rows: 1, list: [] }),
+      withUnsticks(1_700_000_058_000, { episodes: 1, rows: Number.NaN, list: [] }),
+      withUnsticks(1_700_000_059_000, { episodes: 1.5, rows: 1, list: [] }),
+      withUnsticks(1_700_000_059_500, { episodes: 1, rows: -1, list: [] }),
+      validWithMixedList,
+    ]);
+
+    expect(stats).toEqual({
+      runs: 1,
+      episodes: 1,
+      rows: 2,
+      transitions: [
+        {
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 1,
+        },
+      ],
+    });
+
+    const statsPath = path.join(tmpDir, "malformed-unsticks.jsonl");
+    fs.writeFileSync(
+      statsPath,
+      [
+        { ...outcomeRow(1_700_000_061_000, 50, 1), unsticks: null },
+        { ...outcomeRow(1_700_000_062_000, 50, 1), unsticks: { episodes: 1, rows: 1 } },
+        validWithMixedList,
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+      "utf-8",
+    );
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow.unsticks).toEqual(stats);
+  });
+
+  it("computeUnstickStats skips malformed unsticks blocks without crashing runAnalysis", () => {
+    const statsPath = path.join(tmpDir, "malformed-unsticks-run-analysis.jsonl");
+    const validRow = {
+      ...outcomeRow(1_700_000_070_000, 90, 2),
+      unsticks: {
+        episodes: 1,
+        rows: 1,
+        list: [
+          {
+            episode: "ep-valid",
+            commits: 1,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+          { effortBefore: "medium", effortAfter: 42, modelBefore: "m", modelAfter: "m" },
+        ],
+      },
+    };
+    fs.writeFileSync(
+      statsPath,
+      [
+        { ...outcomeRow(1_700_000_071_000, 50, 1), unsticks: null },
+        {
+          ...outcomeRow(1_700_000_072_000, 50, 1),
+          unsticks: { episodes: 1, rows: 1, list: "not-an-array" },
+        },
+        { ...outcomeRow(1_700_000_073_000, 50, 1), unsticks: { episodes: 0, rows: 0, list: [] } },
+        validRow,
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+      "utf-8",
+    );
+
+    expect(() => runAnalysis([statsPath])).not.toThrow();
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow.unsticks).toEqual({
+      runs: 1,
+      episodes: 1,
+      rows: 1,
+      transitions: [
+        {
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 1,
+        },
+      ],
+    });
+  });
+
+  it("aggregates and surfaces outcome.build.testProof counters in bkit stats output", () => {
+    const statsPath = path.join(tmpDir, "test-proof-stats.jsonl");
+    const run1 = {
+      ...outcomeRow(1_700_000_080_000, 120, 3),
+      build: {
+        testProof: {
+          unprovenInput: 2,
+          replayAttempted: 2,
+          replayRed: 1,
+          replayRejectedFloor: 1,
+          replaySkippedByReason: {},
+          verdictReplayProven: 1,
+          verdictHistoryEquivalent: 1,
+          verdictOwnerRequired: 0,
+          reviewerErrors: 0,
+          hashDriftRefusals: 0,
+          managerVerifiedClosures: 0,
+          ownerWaivers: 0,
+        },
+      },
+    };
+    const run2 = {
+      ...outcomeRow(1_700_000_090_000, 80, 2),
+      build: {
+        testProof: {
+          unprovenInput: 1,
+          replayAttempted: 0,
+          replayRed: 0,
+          replayRejectedFloor: 0,
+          replaySkippedByReason: { "shared-stack": 1 },
+          verdictReplayProven: 0,
+          verdictHistoryEquivalent: 0,
+          verdictOwnerRequired: 1,
+          reviewerErrors: 0,
+          hashDriftRefusals: 0,
+          managerVerifiedClosures: 0,
+          ownerWaivers: 1,
+        },
+      },
+    };
+    fs.writeFileSync(
+      statsPath,
+      [run1, run2].map((r) => JSON.stringify(r)).join("\n") + "\n",
+      "utf-8",
+    );
+
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow).toMatchObject({
+      testProof: {
+        runs: 2,
+        unprovenInput: 3,
+        replayAttempted: 2,
+        replayRed: 1,
+        replayRejectedFloor: 1,
+        replaySkippedByReason: { "shared-stack": 1 },
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 1,
+        verdictOwnerRequired: 1,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 1,
+      },
+    });
+    expect(report.reportLines.join("\n")).toMatch(/test[- ]?proof/i);
+  });
+
+  it("prints all 12 outcome.build.testProof counters in runFigureLines", () => {
+    const statsPath = path.join(tmpDir, "test-proof-all-12.jsonl");
+    const run = {
+      ...outcomeRow(1_700_000_100_000, 90, 2),
+      build: {
+        testProof: {
+          unprovenInput: 5,
+          replayAttempted: 4,
+          replayRed: 3,
+          replayRejectedFloor: 1,
+          replaySkippedByReason: { "no-script": 1 },
+          verdictReplayProven: 2,
+          verdictHistoryEquivalent: 1,
+          verdictOwnerRequired: 1,
+          reviewerErrors: 2,
+          hashDriftRefusals: 3,
+          managerVerifiedClosures: 1,
+          ownerWaivers: 1,
+        },
+      },
+    };
+    fs.writeFileSync(statsPath, JSON.stringify(run) + "\n", "utf-8");
+
+    const report = runAnalysis([statsPath]);
+    const line = report.reportLines.find((l) => l.includes("Test proof:"));
+    expect(line).toBeDefined();
+    expect(line).toContain("unproven=5");
+    expect(line).toContain("attempted=4");
+    expect(line).toContain("red=3");
+    expect(line).toContain("rejectedFloor=1");
+    expect(line).toContain("replayProven=2");
+    expect(line).toContain("historyEquivalent=1");
+    expect(line).toContain("ownerRequired=1");
+    expect(line).toContain("reviewerErrors=2");
+    expect(line).toContain("hashDriftRefusals=3");
+    expect(line).toContain("managerVerifiedClosures=1");
+    expect(line).toContain("ownerWaivers=1");
+    expect(line).toContain("skipped(no-script=1)");
   });
 });

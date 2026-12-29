@@ -19,9 +19,13 @@
  */
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import { describe, expect, it } from "vitest";
+
+import { runCommand } from "../../commands/lib";
+import { COMMANDS } from "../../commands/registry";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 
@@ -708,20 +712,48 @@ describe("question option format: the debug questions in the shared shape", () =
   const step2 = () => section(workflow("bkit-debug"), /Step 2 — Worktree Setup/);
   const branchQuestion = () => bulletFrom(step1(), /Q1 — Branch/, 0) || step1();
 
-  it("bkit-debug: the loop question gives each option its effect and the recommendation a reason", () => {
-    const step = loop();
-    expect(step).toMatch(/B\) Try again — \S/);
-    expect(step).toMatch(/Recommended: A\) Stop — \S/);
+  /** The `show` lines `decisions counts --loop=` prints for a soak loop with the given attempt. */
+  const loopShow = async (attempt: number) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-loop-q-"));
+    try {
+      fs.writeFileSync(path.join(dir, "status.jsonl"), "");
+      const out: string[] = [];
+      const code = await runCommand(
+        [
+          "decisions",
+          "counts",
+          "--loop=soak",
+          `--file=${path.join(dir, "status.jsonl")}`,
+          `--attempt=${attempt}`,
+          "--max=2",
+          "--json",
+        ],
+        COMMANDS,
+        { classicVerbs: new Set(), cwd: dir, io: { stdout: (t) => out.push(t), stderr: () => {} } },
+      );
+      expect(code).toBe(0);
+      return (JSON.parse(out.join("")) as { show: string[] }).show.join("\n");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("bkit-debug: the loop question gives each option its effect and the recommendation a reason", async () => {
+    expect(loop()).toMatch(/`LOOP_SHOW` word for word/);
+    const shown = await loopShow(3);
+    expect(shown).toMatch(/A\) Stop — \S/);
+    expect(shown).toMatch(/B\) Try again — \S/);
+    expect(shown).toMatch(/Recommended: A\) Stop — \S/);
+    expect(shown).toContain("Default if unanswered:");
   });
 
-  it("bkit-debug: the loop question's recommendation reason matches its trigger", () => {
-    const step = loop();
-    expect(step).toMatch(
-      /`LOOP_LIMIT` = true[\s\S]{0,300}?Recommended: A\) Stop — the attempts set aside for this are used up/,
+  it("bkit-debug: the loop question's recommendation reason matches its trigger", async () => {
+    const limit = await loopShow(3);
+    expect(limit).toContain(
+      "Recommended: A) Stop — step 3: the attempts set aside for this are used up",
     );
-    expect(step).toContain(
-      "Recommended: A) Stop — the attempts so far have not brought the failures down through a code change",
-    );
+    const stuck = await loopShow(1);
+    expect(stuck).toContain("**Q1 — Soak:** The fix attempts are used up.");
   });
 
   it("bkit-debug: the branch check asks a formatted question", () => {
@@ -755,7 +787,10 @@ describe("question option format: the debug questions in the shared shape", () =
     const [beforeStop, afterStop] = route.split(/answer is `Stop`/);
     expect(afterStop, "the route has no Stop answer").toBeDefined();
     expect(beforeStop).not.toMatch(/release the workflow lock|locks release/);
-    expect(afterStop).toMatch(/locks release/);
+    expect(afterStop).toMatch(/\*\*Loop Question\*\* steps 5-6|locks release/);
+    expect(numberedStep(section(workflow("bkit-debug"), /Loop Question/), 6)).toMatch(
+      /locks release/,
+    );
   });
 
   it("bkit-debug: the foreign-path stop shows the Action needed line", () => {
@@ -781,21 +816,22 @@ describe("question option format: the debug questions in the shared shape", () =
 });
 
 describe("question option format: the ship questions in the shared shape", () => {
-  const assumed = () => section(workflow("bkit-ship"), /Confirm Assumed Items/);
+  const assumed = () => section(workflow("bkit-ship"), /Assumed Items/);
   const merge = () => section(workflow("bkit-ship"), /Merge Question/);
 
-  it("bkit-ship: the assumed-item question gives each option its effect", () => {
+  it("ship reports and defers assumed items without confirm reject or reply instructions", () => {
     const text = assumed();
-    expect(text).toMatch(/A\) Confirm — \S/);
-    expect(text).toMatch(/B\) Reject — \S/);
-  });
-
-  it("bkit-ship: only the owner can accept an assumed item", () => {
-    expect(assumed()).toMatch(/^\s+- \*\*Owner only:\*\* /m);
-  });
-
-  it("bkit-ship: the owner confirms assumed items in their own section", () => {
-    expect(workflow("bkit-ship").split("\n")).toContain("## 🤖 Confirm Assumed Items");
+    expect(text, "bkit-ship.md has no assumed-items section").not.toBe("");
+    expect(text).toContain("decisions pending");
+    expect(text).toMatch(/decisions pending [^\n]*--defer/);
+    expect(text).toMatch(/non-zero[\s\S]*Failure Path/);
+    expect(text).not.toMatch(/A\) Confirm/);
+    expect(text).not.toMatch(/B\) Reject/);
+    expect(text).not.toMatch(/Reply with a letter/);
+    expect(text).not.toMatch(/\*\*Owner only:\*\*/);
+    expect(text).not.toMatch(/owner-pause|owner-answer|end turn|wait for answers/);
+    expect(text).not.toMatch(/decisions apply --by=owner|--confirm|--reject/);
+    expect(text).not.toMatch(/Confirm it\?|Ask the owner/);
   });
 
   it("bkit-ship: the merge question gives each option its effect", () => {
@@ -822,6 +858,39 @@ describe("question option format: the design questions in the shared shape", () 
     expect(text).toMatch(/A\) \{[^}]*\} — \{[^}]*\}/);
   });
 
+  it("the Grill's smaller-change question defaults to the issue as written", () => {
+    const text = grill();
+    const start = text.indexOf("a smaller change than the issue as written");
+    expect(start, "no smaller-change bullet in Step 3").toBeGreaterThanOrEqual(0);
+    const end = text.indexOf("For each question:", start);
+    const bullet = text.slice(start, end);
+    expect(bullet).toMatch(/Default if unanswered:[^\n]*issue as written/);
+  });
+
+  it("the Grill's smaller-change question never offers a cut of a safeguard, test or observability part", () => {
+    const text = grill();
+    const start = text.indexOf("a smaller change than the issue as written");
+    expect(start, "no smaller-change bullet in Step 3").toBeGreaterThanOrEqual(0);
+    const end = text.indexOf("For each question:", start);
+    const bullet = text.slice(start, end);
+    expect(bullet).toMatch(/safeguard/i);
+    expect(bullet).toMatch(/\btest\b/i);
+    expect(bullet).toMatch(/observability/i);
+  });
+
+  it("the Grill records an unanswered question with its Default if unanswered", () => {
+    const lines = grill().split("\n");
+    const stop = lines.find((l) => /Unanswered at stop/.test(l));
+    expect(stop, "no Unanswered at stop line in Step 3").toBeDefined();
+    expect(stop!).toMatch(/Assumed, not confirmed/);
+    expect(stop!).toMatch(/Default if unanswered/);
+    expect(stop!).not.toMatch(/recommended answer/i);
+    const walk = lines.find((l) => /Map the tree and frontier per step 2 without asking/.test(l));
+    expect(walk, "no headless walk line in Step 3").toBeDefined();
+    expect(walk!).toMatch(/Default if unanswered/);
+    expect(walk!).not.toMatch(/recommended answer as given/i);
+  });
+
   it("bkit-design: the draft-scenario question gives each option its effect", () => {
     const text = grill();
     expect(text).toMatch(/Recommended: A\) Yes — \S/);
@@ -843,17 +912,163 @@ describe("question option format: the design questions in the shared shape", () 
     expect(grill()).toMatch(/one by one[^\n]*GRILL_TURNS|GRILL_TURNS[^\n]*one by one/);
   });
 
-  it("the one-by-one open-questions pass forbids the host question tool in design and plan", () => {
+  it("one-by-one owner questions preserve the options recommendation default and wait on either surface", () => {
     for (const name of ["bkit-design", "bkit-plan"]) {
       const line = oneByOneLine(name);
       expect(line, `${name}: no one-by-one step found`).not.toBe("");
-      expect(line, `${name} does not forbid the host question tool`).toContain(
+      expect(line, `${name} still forbids the host question tool`).not.toContain(
         "not through a host question tool",
       );
       expect(line, `${name} still asks the item verbatim`).not.toContain("verbatim");
+      expect(line, `${name} does not use the available host question tool`).toMatch(
+        /host question tool[^\n]*available[^\n]*permitted|available[^\n]*host question tool[^\n]*permitted/i,
+      );
+      expect(line, `${name} does not preserve the intact plain-text fallback`).toMatch(
+        /intact in plain text/i,
+      );
       expect(line).toContain(
         "keeping its options, `Recommended` and `Default if unanswered` as written",
       );
+      expect(line, `${name} lost the one-by-one wait rule`).toContain(
+        "wait for the answer before asking the next",
+      );
+    }
+  });
+});
+
+describe("question option format: tool-first presentation, fallback and overflow rules", () => {
+  const BAN_PATTERNS = [
+    /not through a host question tool/i,
+    /no host question tool/i,
+    /never through a subagent or a host question tool/i,
+  ];
+  const TOOL_FIRST =
+    /(?:use|using) the (?:available )?host question tool when (?:available and )?permitted/i;
+  const PLAIN_FALLBACK = /plain text/i;
+  const ROUND_SPLIT =
+    /splitting rounds across calls by whole questions|split[^\n]*rounds?[^\n]*calls?[^\n]*whole questions/i;
+  const OVERSIZED_INTACT = /oversized[^\n]*intact in plain text/i;
+  const debugStep1Branch = () => {
+    const step1 = section(workflow("bkit-debug"), /Step 1/);
+    return bulletFrom(step1, /NAMED_BRANCH/, 0) || step1;
+  };
+  const clauseActiveText = (name: string) => {
+    const instructions = read(".bkit/instructions.md");
+    const start = instructions.indexOf(`### ${name}`);
+    if (start < 0) return "";
+    const end = instructions.indexOf("\n### ", start + 1);
+    const block = instructions.slice(start, end === -1 ? undefined : end);
+    return block.match(/```text\n([\s\S]*?)```/)?.[1] ?? "";
+  };
+
+  it("all owner question points use the available host tool and preserve the plain-text fallback", () => {
+    for (const file of [
+      ...PHASE_WORKFLOWS.map((name) => `${WORKFLOWS}/${name}.md`),
+      AUTHORING_DOC,
+      CANONICAL,
+    ]) {
+      const text = read(file);
+      for (const ban of BAN_PATTERNS) {
+        expect(text, `${file} still carries a host question-tool ban (${ban})`).not.toMatch(ban);
+      }
+    }
+
+    const questionPoints: Array<{ label: string; text: string }> = [
+      {
+        label: "bkit-build Decision Pause",
+        text: numberedStep(section(workflow("bkit-build"), /Decision Pause/), 4),
+      },
+      {
+        label: "bkit-build Step 1 ambiguous issue",
+        text: section(workflow("bkit-build"), /Step 1/),
+      },
+      {
+        label: "bkit-debug Loop Question",
+        text: numberedStep(section(workflow("bkit-debug"), /Loop Question/), 3),
+      },
+      {
+        label: "bkit-debug Step 1 ambiguous issue",
+        text: section(workflow("bkit-debug"), /Step 1/),
+      },
+      { label: "bkit-debug Step 1 branch", text: debugStep1Branch() },
+      {
+        label: "bkit-debug Step 2 CI run",
+        text: bulletFrom(
+          section(workflow("bkit-debug"), /Step 2 — Worktree Setup/),
+          /\*\*If\*\* exit 8 or 82/,
+          3,
+        ),
+      },
+      {
+        label: "bkit-design Step 1 ambiguous issue",
+        text: section(workflow("bkit-design"), /Step 1/),
+      },
+      {
+        label: "bkit-design Step 3 Grill",
+        text: section(workflow("bkit-design"), /Step 3 — Grill/),
+      },
+      {
+        label: "bkit-design Step 12 one-by-one",
+        text: section(workflow("bkit-design"), /Step 12/),
+      },
+      { label: "bkit-plan Step 1 ambiguous issue", text: section(workflow("bkit-plan"), /Step 1/) },
+      { label: "bkit-plan Step 8 one-by-one", text: section(workflow("bkit-plan"), /Step 8/) },
+      { label: "bkit-ship Step 1 ambiguous issue", text: section(workflow("bkit-ship"), /Step 1/) },
+      {
+        label: "bkit-ship Merge Question",
+        text: numberedStep(section(workflow("bkit-ship"), /Merge Question/), 2),
+      },
+    ];
+
+    for (const point of questionPoints) {
+      expect(point.text, `${point.label}: section not found`).not.toBe("");
+      expect(point.text, `${point.label}: does not use the available host question tool`).toMatch(
+        TOOL_FIRST,
+      );
+      expect(point.text, `${point.label}: does not preserve the plain-text fallback`).toMatch(
+        PLAIN_FALLBACK,
+      );
+    }
+
+    const doc = humanQuestions();
+    expect(doc, "§ Human questions must keep orchestrator-only responsibility").toMatch(
+      /Only the orchestrator asks the owner[^\n]*never through a subagent/i,
+    );
+    expect(doc, "§ Human questions must require current-session tool availability").toMatch(
+      /host(?:'s)? question tool[^\n]*available[^\n]*permitted/i,
+    );
+    expect(doc, "§ Human questions must preserve plain-text fallback").toMatch(
+      /fall back to plain text|plain text/i,
+    );
+  });
+
+  it("question rounds split between whole questions and an oversized question keeps all options in text", () => {
+    const activeBlock = clauseActiveText("workflow-plain-text-questions");
+    expect(activeBlock, "workflow-plain-text-questions clause missing").not.toBe("");
+    expect(activeBlock, "shared question clause drops round splitting").toMatch(ROUND_SPLIT);
+    expect(activeBlock, "shared question clause drops oversized intact plain-text rule").toMatch(
+      OVERSIZED_INTACT,
+    );
+
+    const doc = humanQuestions();
+    expect(doc, "§ Human questions drops round splitting").toMatch(ROUND_SPLIT);
+    expect(doc, "§ Human questions drops oversized intact plain-text rule").toMatch(
+      OVERSIZED_INTACT,
+    );
+    expect(
+      doc,
+      "§ Human questions must preserve single-choice and picker-dismissal semantics",
+    ).toMatch(/dismissed|preselected/i);
+
+    for (const [label, text] of [
+      [
+        "bkit-build Decision Pause",
+        numberedStep(section(workflow("bkit-build"), /Decision Pause/), 4),
+      ],
+      ["bkit-design Step 3 Grill", section(workflow("bkit-design"), /Step 3 — Grill/)],
+    ] as const) {
+      expect(text, `${label}: drops round splitting`).toMatch(ROUND_SPLIT);
+      expect(text, `${label}: drops oversized intact plain-text rule`).toMatch(OVERSIZED_INTACT);
     }
   });
 });
@@ -984,6 +1199,270 @@ describe("question option format: open questions one option per line, in plain E
       expect(text, `${name} names no plain-English rule for open questions`).toMatch(
         /open question[^\n]*in plain English|in plain English[^\n]*open question/i,
       );
+    }
+  });
+});
+
+/** The first `Read:` line within five lines after the start of `text`, or an empty string. */
+function firstReadLine(text: string): string {
+  const found = text
+    .split("\n")
+    .slice(1, 6)
+    .filter((l) => /^\s*Read:/.test(l));
+  return found.length > 0 ? found[0]! : "";
+}
+
+/** Task 6, 8: every `Recommended:` line names the Decision order step that decided it. */
+describe("question option format: recommendations name their deciding step", () => {
+  const src = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+
+  /** Lines that write a recommendation for a choice (the `none` form needs no step). */
+  const recommendationLines = (text: string): string[] =>
+    text.split("\n").filter((l) => /Recommended: (?!none\b)[A-Z]\)/.test(l));
+
+  /** `— step 3: why`, `— step {n}: why` or `— step {n} (goal: …): why` after the option; engine code fills the number in. */
+  const STEP_FORM =
+    /Recommended: [A-Z]\)[^\n]*? — step (?:\d|\{n\}|\$\{DECISION_STEP\.\w+\})(?: \(goal: [^)]+\))?:/;
+
+  it("build pause Recommended lines name a step", () => {
+    const build = src(`${WORKFLOWS}/bkit-build.md`);
+    const lines = recommendationLines(build);
+    expect(lines.length, "the build pause writes recommendations").toBeGreaterThan(0);
+    for (const line of lines) expect(line, line).toMatch(STEP_FORM);
+    expect(build).toContain("Recommended: A) {name} — step {n}: {reason}");
+    expect(build, "a pick a goal decided names it").toMatch(/step \{n\} \(goal: \{goal\}\)/);
+    // The unresolved form stays, and says an item that no step decides is written as `none`.
+    expect(build).toMatch(/`Recommended: none — \{why\}`[^\n]*\bno step\b/);
+  });
+
+  it("build design and debug Recommended lines name a step", () => {
+    // Debug's loop question is written by the engine (`decisions counts --loop`), not the workflow.
+    for (const file of [
+      `${WORKFLOWS}/bkit-build.md`,
+      `${WORKFLOWS}/bkit-design.md`,
+      ".bkit/core/engine/commands/workflow/decisions.ts",
+    ]) {
+      const text = src(file);
+      const lines = recommendationLines(text);
+      expect(lines.length, `${file} writes recommendations`).toBeGreaterThan(0);
+      for (const line of lines) expect(line, `${file}: ${line}`).toMatch(STEP_FORM);
+    }
+    const design = src(`${WORKFLOWS}/bkit-design.md`);
+    expect(design, "design's grill recommendation can name a goal").toMatch(
+      /step \{n\} \(goal: \{goal\}\)/,
+    );
+    expect(design, "design no longer asks for a free-text why").not.toMatch(
+      /Recommended: A\) \{answer\} — \{why\}/,
+    );
+    const debug = src(`${WORKFLOWS}/bkit-debug.md`);
+    expect(debug, "debug shows the engine's loop question word for word").toMatch(
+      /`LOOP_SHOW` word for word/,
+    );
+  });
+
+  it("decision context reaches design and plan readers on every dispatch", () => {
+    const design = src(`${WORKFLOWS}/bkit-design.md`);
+    const plan = src(`${WORKFLOWS}/bkit-plan.md`);
+    const RELATED = "related-decisions.md";
+    const readLineAfter = (text: string, invoke: string): string => {
+      const at = text.indexOf(invoke);
+      expect(at, `${invoke} is dispatched`).toBeGreaterThan(-1);
+      return firstReadLine(text.slice(at));
+    };
+    for (const agent of [
+      "bkit-design-brainstorm-ideate-1",
+      "bkit-design-brainstorm-ideate-2",
+      "bkit-design-brainstorm-ideate-3",
+      "bkit-design-generate",
+    ]) {
+      expect(readLineAfter(design, `Invoke \`@${agent}\``), `${agent} reads it`).toContain(RELATED);
+    }
+    // One review step serves both rounds (REVIEW_PLAN), so the one Read line reaches both.
+    expect(readLineAfter(plan, "Invoke `@bkit-plan-review-1`")).toContain(RELATED);
+    // The file is saved from the decisions ledger and holds every row, never a truncated page.
+    for (const [name, text] of [
+      ["design", design],
+      ["plan", plan],
+    ] as const) {
+      expect(text, `${name} saves the file`).toMatch(
+        /ledgers query --ledger=decisions[^\n]*> "docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md"/,
+      );
+      expect(text, `${name} follows pagination`).toMatch(/nextCursor[^\n]*null/);
+      expect(text, `${name} handles unreadable evidence`).toMatch(
+        /(?:unreadable|incomplete)[^\n]*related-decisions\.md|related-decisions\.md[^\n]*(?:unreadable|incomplete)/,
+      );
+    }
+    // A settled owner answer that new evidence contradicts is asked again.
+    expect(design).toMatch(/contradict[^\n]*(?:asked again|ask (?:it|the question) again|reopen)/i);
+  });
+});
+
+const PROVIDERS_DOC = ".bkit/core/.bkit/providers.md";
+const QUESTION_TOOL_HOSTS = ["Claude", "Codex", "Antigravity", "Cursor", "OpenCode"] as const;
+
+/**
+ * Check that a provider guide's `## Owner question tools` section documents all five hosts'
+ * tool surfaces, documented limits or explicit unknowns, interactive/unattended availability,
+ * and source links without hard-coding mutable vendor limits.
+ */
+function providerQuestionToolViolations(text: string): string[] {
+  const sec = section(text, /^## Owner question tools\b/);
+  if (!sec) return ["missing `## Owner question tools` section"];
+  const violations: string[] = [];
+  const rows = sec
+    .split("\n")
+    .filter((l) => l.startsWith("|"))
+    .slice(2)
+    .map((l) =>
+      l
+        .split("|")
+        .slice(1, -1)
+        .map((c) => c.trim()),
+    );
+  for (const host of QUESTION_TOOL_HOSTS) {
+    const row = rows.find((cells) => cells[0] === host);
+    if (!row || row.length < 4) {
+      violations.push(`${host}: missing row with host, tool, limits and availability columns`);
+      continue;
+    }
+    const [, tool, limits, availability] = row;
+    if (!tool || !/`[^`]+`/.test(tool)) {
+      violations.push(`${host}: tool cell does not name a backticked tool surface`);
+    }
+    if (!limits || !/(?:\d+-\d+|\bunknown\b|not specified|no documented)/i.test(limits)) {
+      violations.push(
+        `${host}: limits cell names neither a documented range nor an explicit unknown`,
+      );
+    }
+    if (
+      !availability ||
+      !/unattended|headless/i.test(availability) ||
+      !/interactive|client|handler|session|permission/i.test(availability)
+    ) {
+      violations.push(
+        `${host}: availability cell must cover both interactive and unattended/headless conditions`,
+      );
+    }
+  }
+  if (!/schema/i.test(sec) || !/infer/i.test(sec)) {
+    violations.push(
+      "section must tell agents to follow the live tool schema and never infer limits from examples",
+    );
+  }
+  if (!/\*\*Sources:\*\*/.test(sec) || (sec.match(/https?:\/\/\S+/g)?.length ?? 0) < 5) {
+    violations.push("section must cite primary source URLs for all five hosts");
+  }
+  return violations;
+}
+
+describe("question option format: host question-tool matrix in providers.md", () => {
+  it("the provider guide describes question-tool availability and limits on all five hosts", () => {
+    expect(providerQuestionToolViolations(read(PROVIDERS_DOC))).toEqual([]);
+  });
+
+  it("RED-PROOF: a host row missing its limits or unattended behavior fails the provider check", () => {
+    const missingUnattended = [
+      "## Owner question tools",
+      "",
+      "| Host | Question tool | Question and option limits | Interactive and unattended availability |",
+      "| --- | --- | --- | --- |",
+      "| Claude | `AskUserQuestion` | 1-4 questions | interactive sessions only |",
+      "| Codex | `request_user_input` | 1-3 questions | interactive client; unattended unavailable |",
+      "| Antigravity | `ask_question` | unknown | interactive IDE; headless opt-in |",
+      "| Cursor | `AskQuestion` | unknown | interactive clients; headless declines |",
+      "| OpenCode | `question` | unknown | interactive with permission; unattended lacks form |",
+      "",
+      "Follow the live tool schema and never infer limits from examples.",
+      "**Sources:** https://a.test https://b.test https://c.test https://d.test https://e.test",
+    ].join("\n");
+    expect(providerQuestionToolViolations(missingUnattended)).toEqual([
+      "Claude: availability cell must cover both interactive and unattended/headless conditions",
+    ]);
+
+    const missingLimits = missingUnattended
+      .replace("interactive sessions only", "interactive sessions; unattended requires handler")
+      .replace("| unknown | interactive IDE", "| varies | interactive IDE");
+    expect(providerQuestionToolViolations(missingLimits)).toEqual([
+      "Antigravity: limits cell names neither a documented range nor an explicit unknown",
+    ]);
+  });
+});
+
+describe("question option format: Decision order and settled questions in writer prompts", () => {
+  const WRITER_PROMPTS = [
+    DESIGN_GENERATE,
+    DESIGN_UPDATE,
+    `${PROMPTS}/bkit-plan-generate.md`,
+    `${PROMPTS}/bkit-plan-update.md`,
+  ] as const;
+
+  it("the shared shape runs open questions through Decision order, and the four writer prompts carry the rule", () => {
+    const authoring = read(AUTHORING_DOC);
+    const humanQuestionsMatch = /- \*\*Human questions:\*\*[\s\S]*?(?=\n- \*\*|\n## |$)/.exec(
+      authoring,
+    );
+    expect(humanQuestionsMatch, `${AUTHORING_DOC} missing Human questions bullet`).not.toBeNull();
+    const humanQuestions = humanQuestionsMatch![0];
+    expect(humanQuestions).toContain("Decision order");
+    expect(humanQuestions).toMatch(/fact|step 3/i);
+    expect(humanQuestions).toMatch(/source/i);
+    expect(humanQuestions).toContain("Recommended");
+    expect(humanQuestions).toMatch(/orchestrator/i);
+
+    const instructions = read(".bkit/instructions.md");
+    expect(instructions).toContain("open-questions-decision-order");
+
+    for (const file of WRITER_PROMPTS) {
+      const text = read(file);
+      expect(text, `${file} names Decision order for open questions`).toContain("Decision order");
+      expect(text, `${file} tells writers to answer fact-settled questions with source`).toMatch(
+        /fact[\s\S]{0,120}source|step 3[\s\S]{0,120}source/i,
+      );
+      expect(
+        text,
+        `${file} leaves non-fact questions open with Recommended for the orchestrator`,
+      ).toMatch(/Recommended[\s\S]{0,200}orchestrator/i);
+    }
+  });
+
+  it("the design and plan update prompts turn a Settled questions entry into an assumption citing its evidence, and an owner answer overrides it", () => {
+    const targets = [
+      { file: DESIGN_UPDATE, name: "bkit-design-update", section: "Risks & Open Questions" },
+      {
+        file: `${PROMPTS}/bkit-plan-update.md`,
+        name: "bkit-plan-update",
+        section: "Open Questions & Assumptions",
+      },
+    ] as const;
+
+    const scopeTableLines = read(PROMPTS_INDEX)
+      .split("\n\n")
+      .filter((block) => block.includes("| Agent | Scope |"))
+      .flatMap((block) => block.split("\n"));
+    for (const { file, name, section: heading } of targets) {
+      const text = read(file);
+      const fileSteps = steps(text);
+      const settledStep = fileSteps
+        .find((s) => s.lines.some((l) => l.includes("## Settled questions")))
+        ?.lines.join("\n");
+      expect(settledStep, `${file} missing Process step for ## Settled questions`).toBeDefined();
+      expect(settledStep).toContain("CRITICAL");
+      expect(settledStep).toContain(heading);
+      expect(settledStep).toMatch(/assumption/i);
+      expect(settledStep).toContain("Step:");
+      expect(settledStep).toContain("Evidence:");
+      expect(settledStep).toMatch(/owner answer overrides it/i);
+
+      const ownerStep = fileSteps
+        .find((s) => s.lines.some((l) => l.includes("## Owner answers")))
+        ?.lines.join("\n");
+      expect(ownerStep, `${file} missing Process step for ## Owner answers`).toBeDefined();
+      expect(ownerStep).toMatch(/settled[\s\S]{0,120}assumption|assumption[\s\S]{0,120}settled/i);
+
+      const scopeRow = scopeTableLines.find((l) => l.startsWith(`| \`${name}\` |`));
+      expect(scopeRow, `${PROMPTS_INDEX} missing Scope row for ${name}`).toBeDefined();
+      expect(scopeRow).toContain("## Settled questions");
+      expect(scopeRow).toMatch(/override/i);
     }
   });
 });

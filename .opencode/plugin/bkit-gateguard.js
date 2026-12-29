@@ -30,8 +30,10 @@
 //
 //   BKIT_ALLOW_CONFIG_EDIT=1 → suppress the gate-config advisory (sanctioned edit).
 //
-// opencode tool names: the edit surface is `write`, `edit` and `patch`. The terminal
-// tool (`shell` in v2, `bash` before v2) is NOT guarded.
+// opencode tool names: the edit surface is `write`, `edit` and `patch` (`apply_patch`
+// on 1.x model-specific tool sets). `patch` carries a multi-file patch in `patchText`,
+// so one call can touch several files. The terminal tool (`shell` in v2, `bash` before
+// v2) is NOT guarded.
 //
 // The engine inside the managed block is generated at install from bkit's
 // `core/hooks/gateguard-engine.js`, the same source as the Claude, Cursor and Codex hooks.
@@ -44,7 +46,7 @@
 
 // bkit:start
 
-// bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh
+// bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -53,6 +55,17 @@ import * as crypto from "node:crypto";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
+
+// The repository this plugin file sits in, when it is installed at `<root>/.opencode/plugin/`;
+// undefined for any other location. A detached OpenCode server's own `process.cwd()` is not
+// the repository, so this is the root when no directory arrives with the call.
+const PLUGIN_PROJECT_ROOT = (() => {
+  const dir =
+    import.meta.dirname ?? path.dirname(decodeURIComponent(new URL(import.meta.url).pathname));
+  return path.basename(dir) === "plugin" && path.basename(path.dirname(dir)) === ".opencode"
+    ? path.resolve(dir, "..", "..")
+    : undefined;
+})();
 
 // opencode edit-like tool names, lowercase in opencode's plugin API.
 // The terminal tool (`shell` in v2, `bash` before v2) is NOT in this list.
@@ -194,10 +207,51 @@ const GATE_CONFIG_PATTERNS = [
 // that folder is the template source and stays guarded.
 const TEMPLATE_COPIES_DIR = ".bkit/templates/";
 
+const PACKAGE_JSON_MAX_BYTES = 64 * 1024;
+
+// Opens without blocking and reads only a regular file of at most 64 KiB, so a FIFO,
+// a device or an oversized package.json never stalls the hook. Null means unreadable.
+function readPackageJson(file) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
+  let fd;
+  try {
+    fd = fs.openSync(file, flags);
+  } catch (err) {
+    // every filesystem error (missing, no permission, symlink loop) means unreadable
+    if (err && typeof err.code === "string") return null;
+    throw err;
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return null;
+    const cap = PACKAGE_JSON_MAX_BYTES + 1;
+    const buf = Buffer.allocUnsafe(cap);
+    let total = 0;
+    while (total < cap) {
+      const bytes = fs.readSync(fd, buf, total, cap - total, total);
+      if (bytes === 0) break;
+      total += bytes;
+    }
+    if (total > PACKAGE_JSON_MAX_BYTES) return null;
+    return buf.toString("utf-8", 0, total);
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function isBkitRepo(root) {
-  const pkg = path.join(root, "package.json");
-  if (!fs.existsSync(pkg)) return false;
-  return JSON.parse(fs.readFileSync(pkg, "utf-8")).name === "@cbartens/bkit";
+  const text = readPackageJson(path.join(root, "package.json"));
+  if (text === null) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    // an unparseable package.json (mid-edit, BOM, conflict markers) names no package
+    if (err instanceof SyntaxError) return false;
+    throw err;
+  }
+  return parsed !== null && typeof parsed === "object" && parsed.name === "@cbartens/bkit";
 }
 
 function isTemplateCopy(filePath) {
@@ -393,12 +447,18 @@ function processPersists() {
 // GateGuard is off, the path is unusable, or the session was already warned about it.
 // Writes nothing; `acknowledgeAdvice` records the touch once the advice is delivered.
 // `isNewFile` picks the reuse checklist over the read-this-file checklist.
-function prepareAdvice(filePath, sessionId, isNewFile, cwd) {
+function prepareAdvice(filePath, sessionId, isNewFile, cwd, host, planSessionId) {
   const mode = process.env.BKIT_GATEGUARD;
   if (mode === "off") return null;
   if (!filePath || typeof filePath !== "string") return null;
 
   if (isScratchPath(filePath, cwd)) return null;
+  if (host) {
+    const planSession = arguments.length >= 6 ? planSessionId : sessionId;
+    if (isHostPlanFile(editRealPath(normalizeIdentity(filePath, cwd)), host, planSession)) {
+      return null;
+    }
+  }
 
   const sid = typeof sessionId === "string" ? sessionId : "no-session";
   const key = normalizeIdentity(filePath, cwd);
@@ -443,8 +503,8 @@ function acknowledgeAdvice(prepared) {
 
 // The advisory for the first touch of `filePath` this session, or null. Prepares and
 // acknowledges in one step, for callers that deliver the advice themselves.
-function firstTouchAdvice(filePath, sessionId, isNewFile, cwd) {
-  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd);
+function firstTouchAdvice(filePath, sessionId, isNewFile, cwd, host) {
+  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd, host);
   if (!prepared) return null;
   const durable = acknowledgeAdvice(prepared);
   const mode = durable || processPersists() ? prepared.mode : "advisory";
@@ -516,14 +576,21 @@ function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
 // Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
 // relative to `root`, the evidence root the shell analysis used; they normalize to the same
 // absolute identity the edit tools record, so both channels share one warning. A shell
-// edit is advisory only and never a new-file reuse check: the file may not exist yet.
+// edit is advisory only and never a new-file reuse check: the file may not exist yet. A target
+// whose block cannot be prepared gets none, so the caller's fetch note and notice still apply.
 function shellTargetBlocks(targets, root, sessionId, agentId) {
   const base = root || process.cwd();
   const sid = dedupKey(sessionId, agentId);
   const blocks = [];
   const seen = new Set();
   for (const t of targets || []) {
-    const prepared = prepareAdvice(t, sid, false, base);
+    let prepared;
+    try {
+      prepared = prepareAdvice(t, sid, false, base);
+    } catch {
+      // the per-file block is advisory: an unpreparable target is skipped, not fatal
+      continue;
+    }
     if (!prepared || seen.has(prepared.key)) continue;
     seen.add(prepared.key);
     // The record carries only the normalized path: the relative spelling is shell-local.
@@ -600,16 +667,73 @@ function isScratchPath(filePath, cwd) {
   });
 }
 
+// Returns the user's home directory, or null if it cannot be resolved so host plan-file
+// exemptions fail closed instead of breaking GateGuard.
+function hostHomedir() {
+  let home = null;
+  try {
+    home = os.homedir();
+  } catch {
+    // Unresolvable home directory: fail closed so no plan-file exemption applies.
+    home = null;
+  }
+  return home;
+}
+
+// True when `abs` (a real path) is the Antigravity `/swarm` coordinator's plan file for this
+// conversation: `<app data dir>/brain/<sessionId>/.system_generated/swarm/plan.json`, where
+// the app data dir is `ANTIGRAVITY_APP_DATA_DIR` or `~/.gemini/antigravity`. `sessionId` must
+// be a non-empty single path segment (no path separators, drive separator, `.` or `..`).
+function isAntigravityPlanFile(abs, sessionId) {
+  if (
+    typeof sessionId !== "string" ||
+    sessionId.length === 0 ||
+    sessionId === "." ||
+    sessionId === ".." ||
+    /[\\/:]/.test(sessionId)
+  ) {
+    return false;
+  }
+  let dir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  if (!dir) {
+    const home = hostHomedir();
+    if (!home) return false;
+    dir = path.join(home, ".gemini", "antigravity");
+  }
+  const rel = path.relative(editRealPath(path.join(dir, "brain")), abs).replace(/\\/g, "/");
+  return !editRelOutside(rel) && rel === `${sessionId}/.system_generated/swarm/plan.json`;
+}
+
+// True when `abs` (a real path) is the host's own plan file: a path under `~/.claude/plans/` on
+// Claude, or the swarm `plan.json` for `sessionId` on Antigravity. No other host has a verified
+// plan path. The Claude and Cursor hooks share one edit driver that labels both "claude" unless
+// the hook's folder is `.cursor`, so a hook installed under `.cursor/` or named `cursor.*` is
+// never treated as Claude.
+function isHostPlanFile(abs, host, sessionId) {
+  if (host === "antigravity") return isAntigravityPlanFile(abs, sessionId);
+  if (
+    host !== "claude" ||
+    /(?:[\\/]\.cursor[\\/]|[\\/]cursor\.[^\\/]*$)/.test(process.argv[1] || "")
+  )
+    return false;
+  const home = hostHomedir();
+  if (!home) return false;
+  const rel = path.relative(editRealPath(path.join(home, ".claude", "plans")), abs);
+  return rel !== "" && !editRelOutside(rel.replace(/\\/g, "/"));
+}
+
 // The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
 // permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
 // outside the repository, else null. `rel` is the repo-relative path, or the absolute path
-// outside the repository. No repository above `cwd` means no tier.
-function editTier(filePath, cwd) {
+// outside the repository. No repository above `cwd` means no tier, and neither does the
+// host's own plan file (`isHostPlanFile`).
+function editTier(filePath, cwd, host, sessionId) {
   const found = editRepoRelative(filePath, cwd);
   if (!found) return null;
   const { abs, rel } = found;
   if (rel === "") return null;
   if (editRelOutside(rel)) {
+    if (isHostPlanFile(abs, host, sessionId)) return null;
     return { tier: "refuse-once", rel: abs };
   }
   if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
@@ -636,7 +760,7 @@ function editTierAdvice(tier, rel) {
 // the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
 // and `guardContext` from the guard parts in scope.
 function editTierGate(filePath, sessionId, agentId, cwd, host) {
-  const found = editTier(filePath, cwd);
+  const found = editTier(filePath, cwd, host, sessionId);
   if (!found) return null;
   const text = editTierAdvice(found.tier, found.rel);
   if (found.tier === "hard") return { reason: text };
@@ -1374,17 +1498,18 @@ function holdOrRetry(hook, key, signature, text, entry, guard) {
 // returns the advisory to emit or null. Never touches opencode's client, stderr,
 // or the throw path — the driver below owns all three, so it can fold in its own
 // checks without bkit's block needing to change.
-function bkitGateguard(toolName, filePath, sessionId, isNewOverride) {
+function bkitGateguard(toolName, filePath, sessionId, isNewOverride, cwd) {
   if (!EDIT_TOOLS.has(toolName)) return null;
   // A write to a not-yet-existing path is a NEW file and gets the reuse checklist.
   const isNewFile =
     isNewOverride ??
-    (toolName === "write" && typeof filePath === "string" && !fs.existsSync(filePath));
-  return firstTouchAdvice(filePath, sessionId, isNewFile);
+    (toolName === "write" &&
+      typeof filePath === "string" &&
+      !fs.existsSync(path.resolve(cwd ?? process.cwd(), filePath)));
+  return firstTouchAdvice(filePath, sessionId, isNewFile, cwd);
 }
 
 // bkit:end
-
 import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------
@@ -1450,14 +1575,43 @@ const REPO_AUTHORING_RULE =
 
 const AUTHORING_SOURCE = ".bkit/core/.bkit/authoring.md";
 const AUTHORING_DOC = ".bkit/authoring.md";
+const TESTING_DOC = "docs/testing.md";
+const COVERAGE_HEADING = "## Authoring rule test coverage";
+
+/** Rule leads listed in `docs/testing.md` § Authoring rule test coverage; empty set if unreadable. */
+function checkedAuthoringLeads() {
+  const file = path.join(bkitRepoRoot(), TESTING_DOC);
+  if (!fs.existsSync(file)) return new Set();
+  const lines = fs.readFileSync(file, "utf-8").split("\n");
+  const start = lines.findIndex((l) => l.trim() === COVERAGE_HEADING);
+  if (start < 0) return new Set();
+  const leads = new Set();
+  let sawHeader = false;
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ")) break;
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("|")) continue;
+    const cells = trimmed
+      .replace(/^\||\|$/g, "")
+      .split("|")
+      .map((c) => c.trim());
+    if (cells.every((c) => /^:?-{3,}:?$/.test(c))) continue;
+    if (!sawHeader) {
+      sawHeader = true;
+      continue;
+    }
+    if (cells[0]) leads.add(cells[0]);
+  }
+  return leads;
+}
 
 /**
  * Every rule of `.bkit/core/.bkit/authoring.md` § `heading` as advisory bullets: each
- * `- **Lead:** text` first line with the bold unwrapped. A rule with a `Checked by:`
- * line is left out, because its test enforces it. Missing doc or section → one bullet
- * naming where to read it instead.
+ * `- **Lead:** text` first line with the bold unwrapped. A rule listed in
+ * `docs/testing.md` § Authoring rule test coverage is left out, because its test
+ * enforces it. Missing doc or section → one bullet naming where to read it instead.
  */
-function authoringRules(heading) {
+function authoringRules(heading, checkedLeads = checkedAuthoringLeads()) {
   const file = path.join(bkitRepoRoot(), AUTHORING_SOURCE);
   const src = fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
   const start = src.indexOf(`\n## ${heading}\n`);
@@ -1466,22 +1620,10 @@ function authoringRules(heading) {
   const end = rest.indexOf("\n## ");
   const body = end >= 0 ? rest.slice(0, end) : rest;
   const out = [];
-  let rule = null;
-  let checked = false;
-  const close = () => {
-    if (rule && !checked) out.push(rule);
-    rule = null;
-    checked = false;
-  };
   for (const line of body.split("\n")) {
     const lead = /^- \*\*([^*]+):\*\* (.*)$/.exec(line);
-    if (lead) {
-      close();
-      rule = `- ${lead[1]}: ${lead[2]}`;
-    } else if (/^\s+- Checked by:/.test(line)) checked = true;
-    else if (/^\S/.test(line)) close();
+    if (lead && !checkedLeads.has(lead[1])) out.push(`- ${lead[1]}: ${lead[2]}`);
   }
-  close();
   return out;
 }
 
@@ -1507,9 +1649,10 @@ const AUTHORING_KINDS = [
 ];
 
 function authoringAdvisory(kind) {
+  const checkedLeads = checkedAuthoringLeads();
   return [
     `[bkit GateGuard] ${kind.label} authoring:`,
-    ...kind.sections.flatMap(authoringRules),
+    ...kind.sections.flatMap((section) => authoringRules(section, checkedLeads)),
     REPO_AUTHORING_RULE,
     "Advisory: proceed once satisfied.",
   ].join("\n");
@@ -1526,6 +1669,7 @@ function bkitRepoRoot() {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 }
 
+
 // ---------------------------------------------------------------------------
 // Driver — the one export shape OpenCode 1.x and 2.0 both load.
 //
@@ -1538,8 +1682,8 @@ function bkitRepoRoot() {
 //     `"tool.execute.before"` / `"tool.execute.after"` hooks, whose arguments are
 //     `(input, output)` — tool args on `output.args`, result text on `output.output`.
 //
-// Both call the same bkitGateguard() engine above (plus this repo's dogfood advisories),
-// so behaviour is identical across the two. The file deliberately imports NOTHING from
+// Both call the same bkitGateguard() engine above (plus this repo's dogfood advisories), so advisory / deny / off behaviour
+// is identical across the two. The file deliberately imports NOTHING from
 // `@opencode/plugin`: the engine needs nothing from it, and that package only exists
 // on 2.0 — importing it would break the module load on 1.x.
 //
@@ -1548,6 +1692,8 @@ function bkitRepoRoot() {
 // plugin, or hand-port this driver to the function shape.
 // ---------------------------------------------------------------------------
 
+const PATCH_TOOLS = new Set(["patch", "apply_patch"]);
+
 /** Edit-tool args → the target file path, across 1.x and 2.0 argument keys. */
 function gateGuardFilePath(input) {
   return input && typeof input === "object"
@@ -1555,39 +1701,66 @@ function gateGuardFilePath(input) {
     : undefined;
 }
 
-/** True only for this plugin's deny-mode throw, so fail-open swallows nothing else. */
+// `patch` takes one `patchText` argument: a multi-file envelope of
+//   *** Add File: <path> | *** Update File: <path> (optional *** Move to: <path>) | *** Delete File: <path>
+// Returns [{ file, isNew }] in patch order; [] for a missing, non-string or unparseable patch.
+function parsePatchTargets(patchText) {
+  if (typeof patchText !== "string") return [];
+  const out = [];
+  for (const line of patchText.split("\n")) {
+    const m = /^\*\*\* (Add File|Update File|Delete File|Move to):\s*(.+?)\s*$/.exec(line);
+    if (m) out.push({ file: m[2], isNew: m[1] === "Add File" });
+  }
+  return out;
+}
+
+/** Every file one edit-tool call touches: all patch targets, or the single path. */
+function gateGuardTargets(tool, input) {
+  if (PATCH_TOOLS.has(tool)) {
+    const patchText =
+      input && typeof input === "object" ? (input.patchText ?? input.patch_text) : undefined;
+    return parsePatchTargets(patchText);
+  }
+  const file = gateGuardFilePath(input);
+  return typeof file === "string" ? [{ file, isNew: undefined }] : [];
+}
+
+/** True only for this plugin's deny-mode throw and its edit-tier refusals, so fail-open swallows nothing else. */
 function isDenyThrow(err) {
   return (
-    process.env.BKIT_GATEGUARD === "deny" &&
     err instanceof Error &&
-    err.message.includes("[bkit GateGuard]")
+    (err.bkitEditTier === true ||
+      (process.env.BKIT_GATEGUARD === "deny" && err.message.includes("[bkit GateGuard]")))
   );
 }
 
-/**
- * The engine's verdict for a call, with this repo's authoring advisories folded in.
- * Null when the engine has no advice (off / dedup / non-edit tool / no path).
- * `isNewFile` is the pre-write snapshot — see NEW_FILE_BY_CALL.
- */
-function bkitGateGuardVerdict(tool, filePath, sessionID, isNewFile) {
-  if (!EDIT_TOOLS.has(tool)) return null;
-  const result = firstTouchAdvice(filePath, sessionID, isNewFile);
-  if (!result) return null;
-  const dogfoodExtra = dogfoodAuthoringAdvisory(filePath || "");
-  if (dogfoodExtra) result.context = `${result.context}\n\n${dogfoodExtra}`;
-  return result;
+/** The engine's advice with this repo's authoring advisory for the file appended. */
+function withDogfood(context, filePath) {
+  const extra = dogfoodAuthoringAdvisory(filePath || "");
+  return extra ? `${context}\n\n${extra}` : context;
+}
+
+/** Throws the edit-tier refusal for the first target that has one (a live file, a ledger, a workflow file or a path outside the repository). */
+function refuseEditTier(targets, sessionID, root) {
+  for (const { file } of targets) {
+    const gate = editTierGate(file, sessionID, undefined, root, "opencode");
+    if (!gate) continue;
+    const refusal = new Error(gate.reason);
+    refusal.bkitEditTier = true;
+    throw refusal;
+  }
 }
 
 // opencode's advisory rides execute.after, by which point a `write` has already created
-// the file, so the existsSync new-file test can no longer see that it was new.
-// execute.before snapshots existence per call id; execute.after reads it back.
+// the file, so `firstTouchAdvice`'s existsSync new-file test can no longer see that it
+// was new. execute.before snapshots existence per call id; execute.after reads it back.
 // Bounded: a call that never reaches after (a deny-mode throw) is dropped on overflow.
 const NEW_FILE_BY_CALL = new Map();
 
-function snapshotNewFile(callID, tool, filePath) {
+function snapshotNewFile(callID, tool, filePath, root) {
   if (callID === undefined || tool !== "write" || typeof filePath !== "string") return;
   if (NEW_FILE_BY_CALL.size > 256) NEW_FILE_BY_CALL.clear();
-  NEW_FILE_BY_CALL.set(callID, !fs.existsSync(filePath));
+  NEW_FILE_BY_CALL.set(callID, !fs.existsSync(path.resolve(root ?? process.cwd(), filePath)));
 }
 
 function takeNewFile(callID) {
@@ -1596,54 +1769,85 @@ function takeNewFile(callID) {
   return isNew === true;
 }
 
-/** Pre-write new-file test, valid only inside execute.before (the file exists after). */
-function preWriteIsNewFile(tool, filePath) {
-  return tool === "write" && typeof filePath === "string" && !fs.existsSync(filePath);
-}
-
 /**
  * DENY MODE (execute.before — the only hook that can block). First touch of a file
  * per session throws the checklist as the reason; the dedup lets the retry through.
  * The before hook sees the file before a write creates it, so existence is accurate.
+ * A multi-file patch checks every target (each is marked warned) and throws once with
+ * all their checklists, so the retry is not blocked again file by file.
  */
-function denyFirstTouch(tool, filePath, sessionID) {
+function denyFirstTouch(tool, targets, sessionID, root) {
   if (process.env.BKIT_GATEGUARD !== "deny") return;
-  const result = bkitGateGuardVerdict(tool, filePath, sessionID, preWriteIsNewFile(tool, filePath));
-  if (result && result.mode === "deny") throw new Error(result.context);
+  const contexts = [];
+  for (const { file, isNew } of targets) {
+    const result = bkitGateguard(tool, file, sessionID, isNew, root);
+    if (result && result.mode === "deny") contexts.push(withDogfood(result.context, file));
+  }
+  if (contexts.length > 0) throw new Error(contexts.join("\n\n"));
 }
 
 /**
  * ADVISORY MODE (execute.after). Returns the checklist to append to the tool result,
- * or null when off / deny / already warned / no advice for this path.
+ * or null when off / deny / already warned / no advice for any target. `isNewFile` is
+ * the pre-write snapshot (see NEW_FILE_BY_CALL), not the post-write filesystem; a patch
+ * target carries its own new-file flag from its `*** Add File:` header.
  */
-function advisoryFor(tool, filePath, sessionID, isNewFile) {
+function advisoryFor(tool, targets, sessionID, isNewFile, root) {
   const mode = process.env.BKIT_GATEGUARD;
   if (mode === "off" || mode === "deny") return null;
-  const result = bkitGateGuardVerdict(tool, filePath, sessionID, isNewFile);
-  return result ? result.context : null;
+  if (!EDIT_TOOLS.has(tool)) return null;
+  // Every target is prepared (nothing recorded); only complete blocks inside the OpenCode
+  // budget are shown and acknowledged. Alias spellings of one file share one identity.
+  const blocks = [];
+  const seen = new Set();
+  for (const target of targets) {
+    const prepared = prepareAdvice(target.file, sessionID, target.isNew ?? isNewFile, root);
+    if (!prepared || seen.has(prepared.key)) continue;
+    prepared.context = withDogfood(prepared.context, target.file);
+    seen.add(prepared.key);
+    blocks.push(prepared);
+  }
+  const delivered = deliverAdvice(blocks, ADVICE_BUDGETS.opencode, true);
+  return delivered ? delivered.context : null;
+}
+
+/** The project root for one call: the event's directory, the remembered one, else the plugin's own repository. */
+function projectRoot(eventDirectory, rememberedDirectory) {
+  for (const d of [eventDirectory, rememberedDirectory]) {
+    if (typeof d === "string" && d) return path.resolve(d);
+  }
+  return PLUGIN_PROJECT_ROOT;
 }
 
 /** OpenCode 1.x before hook: `(input, output)`, tool args on `output.args`. */
-async function bkitGateGuardBeforeV1(hookInput, output) {
+async function bkitGateGuardBeforeV1(rememberedDirectory, hookInput, output) {
   try {
     const { tool, sessionID, callID } = hookInput ?? {};
     if (!EDIT_TOOLS.has(tool)) return;
-    const filePath = gateGuardFilePath(output?.args);
-    snapshotNewFile(callID, tool, filePath);
-    denyFirstTouch(tool, filePath, sessionID);
+    const targets = gateGuardTargets(tool, output?.args);
+    const root = projectRoot(hookInput?.directory, rememberedDirectory);
+    snapshotNewFile(callID, tool, targets[0]?.file, root);
+    refuseEditTier(targets, sessionID, root);
+    denyFirstTouch(tool, targets, sessionID, root);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
 }
 
 /** OpenCode 1.x after hook: append the checklist to `output.output`, the result text. */
-async function bkitGateGuardAfterV1(hookInput, output) {
+async function bkitGateGuardAfterV1(rememberedDirectory, hookInput, output) {
   try {
     const { tool, sessionID, callID, args } = hookInput ?? {};
     const isNewFile = takeNewFile(callID);
     if (!EDIT_TOOLS.has(tool)) return;
     if (!output || typeof output !== "object") return;
-    const context = advisoryFor(tool, gateGuardFilePath(args ?? output.args), sessionID, isNewFile);
+    const context = advisoryFor(
+      tool,
+      gateGuardTargets(tool, args ?? output.args),
+      sessionID,
+      isNewFile,
+      projectRoot(hookInput?.directory, rememberedDirectory),
+    );
     if (!context) return;
     const existing = typeof output.output === "string" ? output.output : "";
     output.output = existing.length > 0 ? `${existing}\n\n${context}` : context;
@@ -1653,26 +1857,34 @@ async function bkitGateGuardAfterV1(hookInput, output) {
 }
 
 /** OpenCode 2.0 before hook: one event, tool args on `event.input`. Snapshot + deny. */
-async function bkitGateGuardBeforeV2(event) {
+async function bkitGateGuardBeforeV2(rememberedDirectory, event) {
   try {
     const tool = event?.tool;
     if (!EDIT_TOOLS.has(tool)) return;
-    const filePath = gateGuardFilePath(event?.input);
-    snapshotNewFile(event?.id, tool, filePath);
-    denyFirstTouch(tool, filePath, event?.sessionID);
+    const targets = gateGuardTargets(tool, event?.input);
+    const root = projectRoot(event?.directory, rememberedDirectory);
+    snapshotNewFile(event?.id, tool, targets[0]?.file, root);
+    refuseEditTier(targets, event?.sessionID, root);
+    denyFirstTouch(tool, targets, event?.sessionID, root);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
 }
 
 /** OpenCode 2.0 after hook: append the checklist to `event.result.content`. */
-async function bkitGateGuardAfterV2(event) {
+async function bkitGateGuardAfterV2(rememberedDirectory, event) {
   try {
     const tool = event?.tool;
     const isNewFile = takeNewFile(event?.id);
     if (!EDIT_TOOLS.has(tool)) return;
     if (event?.status !== "completed" || !event.result) return;
-    const context = advisoryFor(tool, gateGuardFilePath(event?.input), event?.sessionID, isNewFile);
+    const context = advisoryFor(
+      tool,
+      gateGuardTargets(tool, event?.input),
+      event?.sessionID,
+      isNewFile,
+      projectRoot(event?.directory, rememberedDirectory),
+    );
     if (!context) return;
     const content = Array.isArray(event.result.content) ? event.result.content : [];
     event.result.content = [...content, { type: "text", text: context }];
@@ -1684,13 +1896,15 @@ async function bkitGateGuardAfterV2(event) {
 const bkitGateGuardPlugin = {
   id: "bkit-gateguard",
   async setup(ctx) {
-    await ctx.tool.hook("execute.before", bkitGateGuardBeforeV2);
-    await ctx.tool.hook("execute.after", bkitGateGuardAfterV2);
+    const directory = ctx?.directory ?? ctx?.location?.directory;
+    await ctx.tool.hook("execute.before", bkitGateGuardBeforeV2.bind(null, directory));
+    await ctx.tool.hook("execute.after", bkitGateGuardAfterV2.bind(null, directory));
   },
-  async server() {
+  async server(input) {
+    const directory = input?.directory;
     return {
-      "tool.execute.before": bkitGateGuardBeforeV1,
-      "tool.execute.after": bkitGateGuardAfterV1,
+      "tool.execute.before": bkitGateGuardBeforeV1.bind(null, directory),
+      "tool.execute.after": bkitGateGuardAfterV1.bind(null, directory),
     };
   },
 };

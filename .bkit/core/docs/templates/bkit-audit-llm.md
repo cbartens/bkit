@@ -20,7 +20,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A model that can write is held by its tools, not by a sentence in the prompt. Prompt prose is defence-in-depth. Structural control is what holds: what the model can do, and what hostile input cannot make it do. The failure this audit targets is untrusted text that reaches a model able to create, change or delete tenant data, with nothing in code bounding the write. The second target is a public free-text surface with no stated job, so anyone can use it as a general-purpose model on the operator's bill and brand. That surface writes nothing and leaks nothing, so no capability check catches it. Neither failure fails a test unless an eval says so.
 

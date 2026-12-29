@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,6 +15,7 @@ import { COMMANDS } from "../registry";
 import { newRecord, readRecord, writeRecord } from "./ledgers";
 import { appendRecord, clampFile } from "./context";
 import {
+  EXIT_INVALID,
   EXIT_SOURCE_TOUCHED,
   EXIT_TESTS_TOUCHED,
   ROW_FIELDS,
@@ -26,9 +28,28 @@ import {
   stepsCommand,
 } from "./steps";
 import { blockHash, runPlanPath } from "./tests";
+import { preparePlanTick } from "./tasks";
+
+vi.mock("node:child_process", { spy: true });
+const originalChildProcess =
+  await vi.importActual<typeof import("node:child_process")>("node:child_process");
 
 /** A scratch root the engine's package-root lookup answers with, or null for the real one. */
 const pkgRootOverride = vi.hoisted(() => ({ dir: null as string | null }));
+/** When set, forces `readAntigravityContextSize` to throw for fail-open step tests. */
+const agySizeThrow = vi.hoisted(() => ({ message: null as string | null }));
+vi.mock("../../shared/chats", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../../shared/chats") & {
+      readAntigravityContextSize?: (...args: unknown[]) => unknown;
+    }
+  >();
+  const readAntigravityContextSize = (...args: unknown[]) => {
+    if (agySizeThrow.message !== null) throw new Error(agySizeThrow.message);
+    return actual.readAntigravityContextSize?.(...args);
+  };
+  return { ...actual, readAntigravityContextSize };
+});
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const readFileSync = vi.fn(actual.readFileSync);
@@ -47,9 +68,528 @@ vi.mock("node:url", async (importOriginal) => {
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 
+function assertDecisionPreparationRefused(
+  cwd: string,
+  escaped: string,
+  target: string,
+  error: string,
+) {
+  expect(error).toContain("unknown flag --decision");
+  expect(() =>
+    preparePlanTick({ cwd, planArg: "plan.md", group: 1, decisionArg: escaped }),
+  ).toThrowError(expect.objectContaining({ code: 2 }));
+  const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+  expect(reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target)).toEqual(
+    [],
+  );
+}
+
+async function finishContainmentMatrix() {
+  for (const step of ["build-plan-verify", "build-plan-verify-holistic"]) {
+    const cwd = repo();
+    const outside = repo();
+    const body =
+      "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+    const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+    const decision = `Status: DECIDED\nQuestion: VERIFY_GAPS\nFrom: ${step.endsWith("holistic") ? "holistic" : "verify"}\nGroup: 1\n`;
+    write(
+      cwd,
+      "logs/verify-1.md",
+      `Verdict: PASS\nFailures: 0\nFixable: false\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\n${step.endsWith("holistic") ? "Holistic" : "Group 1"}\n\n## Groups Verified\nGroup 1\n\n## Integration Gaps\nNone\n\n## Previously Attempted\nNone\n\n## Notes\nSatisfied.\n\n## Identified Gaps Log\nNone\n`,
+    );
+    for (const root of [cwd, outside]) {
+      write(root, "plan.md", body);
+      write(root, "green.md", green);
+      write(root, "decision.md", decision);
+    }
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          "bkit:generate": "node -e \"require('fs').writeFileSync('generated-marker','ran')\"",
+        },
+      }),
+    );
+    fs.symlinkSync(outside, path.join(cwd, "parent"));
+    for (const flag of ["plan", "green", "decision"])
+      fs.symlinkSync(path.join(outside, `${flag}.md`), path.join(cwd, `link-${flag}.md`));
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "fixture");
+    const args = [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      `--step=${step}`,
+      "--group=1",
+      `--attempt-of=${step}:next`,
+      "--agent=bkit-build-plan-verify",
+      "--artifact=logs/verify-1.md",
+      "--message=chore(1-x): verify",
+    ];
+    for (const flag of ["plan", "green", "decision"]) {
+      const target = path.join(outside, `${flag}.md`);
+      for (const escaped of [
+        path.relative(cwd, target),
+        target,
+        `link-${flag}.md`,
+        `parent/${flag}.md`,
+      ]) {
+        const head = git(cwd, "rev-parse", "HEAD");
+        const status = git(cwd, "status", "--porcelain");
+        const index = git(cwd, "write-tree");
+        vi.mocked(fs.readFileSync).mockClear();
+        const result = await run(cwd, [
+          ...args,
+          `--plan=${flag === "plan" ? escaped : "plan.md"}`,
+          ...(flag === "plan" ? [] : [`--${flag}=${escaped}`]),
+        ]);
+        const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+        expect(result.code, `${step} ${flag} ${escaped}: ${result.err}`).toBe(2);
+        if (flag === "decision") {
+          assertDecisionPreparationRefused(cwd, escaped, target, result.err);
+        }
+        expect(
+          reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target),
+        ).toEqual([]);
+        expect(fs.readFileSync(target, "utf8")).toBe(
+          flag === "plan" ? body : flag === "green" ? green : decision,
+        );
+        expect(fs.readFileSync(path.join(cwd, "plan.md"), "utf8")).toBe(body);
+        expect(fs.existsSync(path.join(cwd, "generated-marker"))).toBe(false);
+        expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+        expect(git(cwd, "status", "--porcelain")).toBe(status);
+        expect(git(cwd, "write-tree")).toBe(index);
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+      }
+    }
+    const positive = await run(cwd, [
+      ...args,
+      `--plan=${path.join(cwd, "plan.md")}`,
+      `--green=${path.join(cwd, "green.md")}`,
+    ]);
+    expect(positive.code, positive.err).toBe(0);
+  }
+}
+it("steps finish build-plan-verify refuses --plan and --green paths traversing or symlinked outside cwd", async () => {
+  await expect(finishContainmentMatrix()).resolves.toBeUndefined();
+});
+
+it("steps finish build-plan-tasks and build-plan-tests refuse --plan paths traversing or symlinked outside cwd", async () => {
+  const cwd = repo();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-plan-"));
+  try {
+    const outsidePlan = path.join(outside, "external-plan.md");
+    fs.writeFileSync(
+      outsidePlan,
+      "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Challenge round 2 findings\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n",
+    );
+    const traversal = path.relative(cwd, outsidePlan);
+    fs.symlinkSync(outsidePlan, path.join(cwd, "link-plan.md"));
+    write(
+      cwd,
+      "logs/tests.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan Tests\n\n## Test Log\n\nNo behavior tests are required for the documentation task.\n",
+    );
+    write(
+      cwd,
+      "logs/tasks.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: documented the result in README.md\n",
+    );
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          "bkit:generate": "node -e \"require('fs').writeFileSync('generated-marker','ran')\"",
+        },
+      }),
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "fixture");
+
+    const outsideReal = fs.realpathSync(outsidePlan);
+    const gitHeadReal = fs.realpathSync(path.join(cwd, ".git/HEAD"));
+
+    for (const item of [
+      { step: "build-plan-tests", agent: "bkit-build-plan-tests", artifact: "logs/tests.md" },
+      { step: "build-plan-tasks", agent: "bkit-build-plan-tasks", artifact: "logs/tasks.md" },
+    ]) {
+      for (const [planArg, target] of [
+        [traversal, outsideReal],
+        ["link-plan.md", outsideReal],
+        [".git/HEAD", gitHeadReal],
+      ] as const) {
+        const statusFile = `logs/status-${item.step}.jsonl`;
+        fs.rmSync(path.join(cwd, statusFile), { force: true });
+        vi.mocked(fs.readFileSync).mockClear();
+        const result = await run(cwd, [
+          "steps",
+          "finish",
+          `--file=${statusFile}`,
+          "--workflow=build",
+          `--step=${item.step}`,
+          `--agent=${item.agent}`,
+          `--artifact=${item.artifact}`,
+          `--plan=${planArg}`,
+          "--group=1",
+          "--attempt=1",
+          "--commit=none",
+        ]);
+        const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+        expect(result.code, `${item.step} --plan=${planArg}: ${result.err}`).toBe(2);
+        expect(readsMatchingTarget(reads, target)).toEqual([]);
+        expect(fs.existsSync(path.join(cwd, "generated-marker"))).toBe(false);
+        expect(fs.existsSync(path.join(cwd, statusFile))).toBe(false);
+      }
+
+      // Also guard the runPlanPath(file) fallback when --plan is omitted and workflow-started points outside cwd.
+      const fallbackStatus = `logs/status-fallback-${item.step}.jsonl`;
+      write(
+        cwd,
+        fallbackStatus,
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-01T00:00:00Z",
+          plan: traversal,
+        }) + "\n",
+      );
+      vi.mocked(fs.readFileSync).mockClear();
+      await run(cwd, [
+        "steps",
+        "finish",
+        `--file=${fallbackStatus}`,
+        "--workflow=build",
+        `--step=${item.step}`,
+        `--agent=${item.agent}`,
+        `--artifact=${item.artifact}`,
+        "--group=1",
+        "--attempt=1",
+        "--commit=none",
+      ]);
+      const fallbackReads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+      expect(readsMatchingTarget(fallbackReads, outsideReal)).toEqual([]);
+    }
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+const readsMatchingTarget = (reads: string[], target: string) =>
+  reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target);
+
+it("steps finish build-plan-tasks without --plan refuses to read a symlinked or outside-checkout runPlanPath target", async () => {
+  const cwd = repo();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-runplan-"));
+  try {
+    const planBody =
+      "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+    const taskArtifact =
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: documented the result in README.md\n";
+    const outsidePlan = path.join(outside, "external-plan.md");
+    fs.writeFileSync(outsidePlan, planBody);
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/fid"), { recursive: true });
+    fs.symlinkSync(outsidePlan, path.join(cwd, "docs/plans/202612/fid-plan.md"));
+    const statusFile = "docs/plans/202612/logs/fid/status.jsonl";
+    write(
+      cwd,
+      statusFile,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" })}\n`,
+    );
+    write(cwd, "logs/tasks.md", taskArtifact);
+    git(cwd, "add", "logs/tasks.md");
+    git(cwd, "commit", "-qm", "fixture");
+
+    const outsideReal = fs.realpathSync(outsidePlan);
+    vi.mocked(fs.readFileSync).mockClear();
+    await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusFile}`,
+      "--workflow=build",
+      "--step=build-plan-tasks",
+      "--agent=bkit-build-plan-tasks",
+      "--artifact=logs/tasks.md",
+      "--group=1",
+      "--attempt=1",
+      "--commit=none",
+    ]);
+    const symlinkReads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+    expect(readsMatchingTarget(symlinkReads, outsideReal)).toEqual([]);
+
+    // Outside-checkout runPlanPath: logs/status.jsonl resolves runPlanPath to ../logs-plan.md.
+    const nestedRepo = path.join(outside, "repo");
+    fs.mkdirSync(nestedRepo, { recursive: true });
+    git(nestedRepo, "init", "-q");
+    git(nestedRepo, "config", "user.name", "test");
+    git(nestedRepo, "config", "user.email", "test@example.invalid");
+    const parentPlan = path.join(outside, "logs-plan.md");
+    fs.writeFileSync(parentPlan, planBody);
+    write(
+      nestedRepo,
+      "logs/status.jsonl",
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" })}\n`,
+    );
+    write(nestedRepo, "logs/tasks.md", taskArtifact);
+    git(nestedRepo, "add", "logs/tasks.md");
+    git(nestedRepo, "commit", "-qm", "fixture");
+
+    const parentPlanReal = fs.realpathSync(parentPlan);
+    vi.mocked(fs.readFileSync).mockClear();
+    await run(nestedRepo, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-tasks",
+      "--agent=bkit-build-plan-tasks",
+      "--artifact=logs/tasks.md",
+      "--group=1",
+      "--attempt=1",
+      "--commit=none",
+    ]);
+    const parentReads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+    expect(readsMatchingTarget(parentReads, parentPlanReal)).toEqual([]);
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+it("steps finish CODE_STEPS guard escaping runPlanPath symlinks and refuse uncontained --plan on gaps-remediate", async () => {
+  const cwd = repo();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-outside-codesteps-"));
+  try {
+    const planBody =
+      "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+    const outsidePlan = path.join(outside, "external-plan.md");
+    fs.writeFileSync(outsidePlan, planBody);
+    const traversal = path.relative(cwd, outsidePlan);
+    fs.symlinkSync(outsidePlan, path.join(cwd, "link-plan.md"));
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/fid"), { recursive: true });
+    fs.symlinkSync(outsidePlan, path.join(cwd, "docs/plans/202612/fid-plan.md"));
+    write(
+      cwd,
+      "logs/tasks.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: documented the result in README.md\n",
+    );
+    write(
+      cwd,
+      "logs/remediate.md",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: the fixture gap — fixed (src/a.ts)\n",
+    );
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        scripts: {
+          "bkit:generate": "node -e \"require('fs').writeFileSync('generated-marker','ran')\"",
+        },
+      }),
+    );
+    git(cwd, "add", "logs/tasks.md", "logs/remediate.md", "package.json");
+    git(cwd, "commit", "-qm", "fixture");
+
+    const nested = path.join(cwd, ".worktrees/child");
+    git(cwd, "worktree", "add", "-q", "-b", "feat/child-codesteps", nested);
+    const nestedPlan = path.join(nested, "plan.md");
+    fs.writeFileSync(nestedPlan, planBody);
+
+    const outsideReal = fs.realpathSync(outsidePlan);
+    const gitHeadReal = fs.realpathSync(path.join(cwd, ".git/HEAD"));
+    const nestedReal = fs.realpathSync(nestedPlan);
+
+    // 1. All CODE_STEPS without --plan must not read an escaping symlink at runPlanPath(statusAbs).
+    const codeSteps = [
+      {
+        step: "build-plan-tasks",
+        agent: "bkit-build-plan-tasks",
+        artifact: "logs/tasks.md",
+        flags: ["--group=1"],
+      },
+      {
+        step: "build-plan-gaps-remediate",
+        agent: "bkit-build-plan-gaps-remediate",
+        artifact: "logs/remediate.md",
+        flags: ["--group=1"],
+      },
+      {
+        step: "build-plan-gaps-remediate-holistic",
+        agent: "bkit-build-plan-gaps-remediate",
+        artifact: "logs/remediate.md",
+        flags: [],
+      },
+    ];
+    for (const item of codeSteps) {
+      const statusFile = "docs/plans/202612/logs/fid/status.jsonl";
+      write(
+        cwd,
+        statusFile,
+        `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" })}\n`,
+      );
+      vi.mocked(fs.readFileSync).mockClear();
+      await run(cwd, [
+        "steps",
+        "finish",
+        `--file=${statusFile}`,
+        "--workflow=build",
+        `--step=${item.step}`,
+        `--agent=${item.agent}`,
+        `--artifact=${item.artifact}`,
+        "--attempt=1",
+        "--commit=none",
+        ...item.flags,
+      ]);
+      const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+      expect(readsMatchingTarget(reads, outsideReal), `${item.step} runPlanPath symlink`).toEqual(
+        [],
+      );
+    }
+
+    // 2. Explicit uncontained --plan on gaps-remediate steps must exit 2 before bkit:generate and file reads.
+    for (const item of codeSteps.slice(1)) {
+      for (const [planArg, target] of [
+        [traversal, outsideReal],
+        ["link-plan.md", outsideReal],
+        [".git/HEAD", gitHeadReal],
+        [".worktrees/child/plan.md", nestedReal],
+      ] as const) {
+        const statusFile = `logs/status-${item.step}.jsonl`;
+        fs.rmSync(path.join(cwd, statusFile), { force: true });
+        fs.rmSync(path.join(cwd, "generated-marker"), { force: true });
+        vi.mocked(fs.readFileSync).mockClear();
+        const result = await run(cwd, [
+          "steps",
+          "finish",
+          `--file=${statusFile}`,
+          "--workflow=build",
+          `--step=${item.step}`,
+          `--agent=${item.agent}`,
+          `--artifact=${item.artifact}`,
+          `--plan=${planArg}`,
+          "--attempt=1",
+          "--commit=none",
+          ...item.flags,
+        ]);
+        const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+        expect(result.code, `${item.step} --plan=${planArg}: ${result.err}`).toBe(2);
+        expect(readsMatchingTarget(reads, target)).toEqual([]);
+        expect(fs.existsSync(path.join(cwd, "generated-marker"))).toBe(false);
+        expect(fs.existsSync(path.join(cwd, statusFile))).toBe(false);
+      }
+    }
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+it("steps finish build-plan-verify refuses nested worktree plan and green paths from main checkout", async () => {
+  const cwd = repo();
+  const body =
+    "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  write(
+    cwd,
+    "logs/verify-1.md",
+    "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\nGroup 1\n\n## Groups Verified\nGroup 1\n\n## Integration Gaps\nNone\n\n## Previously Attempted\nNone\n\n## Notes\nSatisfied.\n\n## Identified Gaps Log\nNone\n",
+  );
+  write(cwd, "plan.md", body);
+  write(cwd, "green.md", green);
+  write(
+    cwd,
+    "package.json",
+    JSON.stringify({
+      scripts: {
+        "bkit:generate": "node -e \"require('fs').writeFileSync('generated-marker','ran')\"",
+      },
+    }),
+  );
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-qm", "fixture");
+
+  const nested = path.join(cwd, ".worktrees/child");
+  git(cwd, "worktree", "add", "-q", "-b", "feat/child", nested);
+  const nestedPlan = path.join(nested, "plan.md");
+  const nestedGreen = path.join(nested, "green.md");
+  const baseArgs = [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    "--workflow=build",
+    "--step=build-plan-verify",
+    "--group=1",
+    "--attempt-of=build-plan-verify:next",
+    "--agent=bkit-build-plan-verify",
+    "--artifact=logs/verify-1.md",
+    "--message=chore(1-x): verify",
+  ];
+
+  for (const [extra, target] of [
+    [["--plan=.worktrees/child/plan.md", "--green=green.md"], nestedPlan],
+    [["--plan=plan.md", "--green=.worktrees/child/green.md"], nestedGreen],
+    [["--plan=.git/HEAD", "--green=green.md"], path.join(cwd, ".git/HEAD")],
+  ] as const) {
+    const head = git(cwd, "rev-parse", "HEAD");
+    const status = git(cwd, "status", "--porcelain");
+    const index = git(cwd, "write-tree");
+    vi.mocked(fs.readFileSync).mockClear();
+    const result = await run(cwd, [...baseArgs, ...extra]);
+    const reads = vi.mocked(fs.readFileSync).mock.calls.map((call) => String(call[0]));
+    expect(result.code, `${extra.join(" ")}: ${result.err}`).toBe(2);
+    expect(readsMatchingTarget(reads, target)).toEqual([]);
+    expect(fs.readFileSync(nestedPlan, "utf8")).toBe(body);
+    expect(fs.readFileSync(path.join(cwd, "plan.md"), "utf8")).toBe(body);
+    expect(fs.existsSync(path.join(cwd, "generated-marker"))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(git(cwd, "status", "--porcelain")).toBe(status);
+    expect(git(cwd, "write-tree")).toBe(index);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  }
+});
+
+it("steps finish build-plan-verify accepts absolute plan and green paths through a symlinked checkout root", async () => {
+  const realRoot = repo();
+  const body =
+    "# Plan\n<!-- bkit:group 1 start -->\n### TASK GROUP 1: Demo\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** First\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n";
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  write(
+    realRoot,
+    "logs/verify-1.md",
+    "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: 1\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\nGroup 1\n\n## Groups Verified\nGroup 1\n\n## Integration Gaps\nNone\n\n## Previously Attempted\nNone\n\n## Notes\nSatisfied.\n\n## Identified Gaps Log\nNone\n",
+  );
+  write(realRoot, "plan.md", body);
+  write(realRoot, "green.md", green);
+  git(realRoot, "add", "-A");
+  git(realRoot, "commit", "-qm", "fixture");
+
+  const linkParent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-steps-link-")));
+  dirs.push(linkParent);
+  const symlinkRoot = path.join(linkParent, "checkout-link");
+  fs.symlinkSync(realRoot, symlinkRoot);
+
+  const result = await run(realRoot, [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    "--workflow=build",
+    "--step=build-plan-verify",
+    "--group=1",
+    "--attempt-of=build-plan-verify:next",
+    "--agent=bkit-build-plan-verify",
+    "--artifact=logs/verify-1.md",
+    "--message=chore(1-x): verify",
+    `--plan=${path.join(symlinkRoot, "plan.md")}`,
+    `--green=${path.join(symlinkRoot, "green.md")}`,
+  ]);
+  expect(result.code, result.err).toBe(0);
+  expect(fs.readFileSync(path.join(realRoot, "plan.md"), "utf8")).toContain("- [x] **TASK 1:**");
+});
+
 const dirs: string[] = [];
 afterEach(() => {
   pkgRootOverride.dir = null;
+  agySizeThrow.message = null;
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -76,8 +616,11 @@ function repo() {
   return cwd;
 }
 
-const write = (cwd: string, rel: string, body: string) =>
-  fs.writeFileSync(path.join(cwd, rel), body);
+const write = (cwd: string, rel: string, body: string) => {
+  const file = path.join(cwd, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+};
 
 async function run(cwd: string, argv: string[]) {
   const out: string[] = [];
@@ -1143,7 +1686,7 @@ describe("bkit steps done", () => {
     [["--verdict=PASS", "--failures=1"], "PASS needs failures=0"],
     [["--verdict=FAIL", "--failures=0"], "FAIL needs failures>0"],
     [["--verdict=MAYBE"], "--verdict must be"],
-    [["--strategy=YOLO"], "--strategy must be"],
+    [["--strategy=STANDARD"], "unknown flag"],
     [["--failures=-1"], "non-negative integer"],
     [["--field=verdict=PASS"], "cannot set verdict"],
     [["--status=SKIPPED"], "--status must be"],
@@ -1518,12 +2061,6 @@ describe("status row field names", () => {
   });
 });
 
-/** A finish call's `--agent` writes `strategy` when its prompt's header declares one. */
-const agentWritesStrategy = (line: string) =>
-  [...line.matchAll(/--agent=([a-z0-9-]+)/g)].some((m) =>
-    promptHeader(m[1]!).fields.some((f) => f.name === "Strategy"),
-  );
-
 /** The row fields each workflow's `steps done|finish` call writes, read from the workflow files. */
 function workflowRowFields(): Record<string, string[]> {
   const dir = path.join(REPO_ROOT, ".bkit", "core", "workflows");
@@ -1542,7 +2079,6 @@ function workflowRowFields(): Record<string, string[]> {
       if (!workflow || !step) continue;
       const fields = [
         /--attempt(-of)?[= ]/.test(line) ? "attempt" : "",
-        /--strategy=/.test(line) || agentWritesStrategy(line) ? "strategy" : "",
         /--field="?scope=|--scope=/.test(line) ? "scope" : "",
       ].filter(Boolean);
       if (fields.length) written[`${workflow}/${step}`] = fields;
@@ -1551,7 +2087,7 @@ function workflowRowFields(): Record<string, string[]> {
   return written;
 }
 
-describe("bkit steps gate checks attempt / strategy / scope where the step writes them", () => {
+describe("bkit steps gate checks attempt / scope where the step writes them", () => {
   /** Write a row with `steps done --commit=none`, then gate it. */
   async function rowThenGate(workflow: string, step: string, done: string[], gate: string[] = []) {
     const cwd = repo();
@@ -1571,15 +2107,9 @@ describe("bkit steps gate checks attempt / strategy / scope where the step write
     expect(r.code).toBe(0);
   });
 
-  it("fails a diagnose row missing its strategy, passes with it", async () => {
-    const without = await rowThenGate("build", "build-failure-diagnose", ["--attempt=1"]);
-    expect(without.code).toBe(1);
-    expect(without.err).toContain("row is missing strategy");
-    const withIt = await rowThenGate("build", "build-failure-diagnose", [
-      "--attempt=1",
-      "--strategy=PIVOT",
-    ]);
-    expect(withIt.code).toBe(0);
+  it("passes a diagnose row with only attempt (no strategy)", async () => {
+    const withAttempt = await rowThenGate("build", "build-failure-diagnose", ["--attempt=1"]);
+    expect(withAttempt.code).toBe(0);
   });
 
   it("fails a run-tests row missing its scope, and an empty scope", async () => {
@@ -1620,8 +2150,8 @@ describe("bkit steps gate checks attempt / strategy / scope where the step write
   });
 
   it("names every missing field at once", async () => {
-    const r = await rowThenGate("build", "build-failure-remediate", []);
-    expect(r.err).toContain("row is missing attempt, strategy");
+    const r = await rowThenGate("build", "build-run-tests", []);
+    expect(r.err).toContain("row is missing attempt, scope");
   });
 
   it("asks nothing of a step that writes none of them", async () => {
@@ -1719,6 +2249,35 @@ describe("placeholderLines", () => {
 describe("bkit steps finish", () => {
   const FINISH = ["steps", "finish", "--file=logs/status.jsonl", "--workflow=build"];
 
+  it("build-install-skills finish keeps the pinned Newly Installed bullets an earlier run committed", async () => {
+    const cwd = repo();
+    const artifact = "logs/build-install-skills.md";
+    const bullet = "- `.agents/skills/keep-me/` — `owner/repo@keep-me`";
+    write(
+      cwd,
+      artifact,
+      `## Already Installed\n\nNone.\n\n## Newly Installed\n\n${bullet}\n\n## Skills by Group\n\n- Group 1: None.\n`,
+    );
+    git(cwd, "add", artifact);
+    git(cwd, "commit", "-q", "-m", "first install run");
+    // The second run finds the skill on disk and rewrites the file without the record.
+    write(
+      cwd,
+      artifact,
+      "## Already Installed\n\n- `.agents/skills/keep-me/`\n\n## Newly Installed\n\nNone.\n\n## Skills by Group\n\n- Group 1: None.\n",
+    );
+    const r = await run(cwd, [
+      ...FINISH,
+      "--step=build-install-skills",
+      "--attempt=1",
+      `--artifact=${artifact}`,
+      "--message=chore(1-x): install-skills",
+    ]);
+    expect(r.code).toBe(0);
+    expect(fs.readFileSync(path.join(cwd, artifact), "utf-8")).toContain(bullet);
+    expect(git(cwd, "show", `HEAD:${artifact}`)).toContain(bullet);
+  });
+
   it("preserves challenge findings in the event when a later round overwrites the report", async () => {
     const cwd = repo();
     write(
@@ -1750,7 +2309,16 @@ describe("bkit steps finish", () => {
     const r = await run(cwd, args);
     expect(r.code).toBe(0);
     expect(r.json.row.challengeFindings).toEqual([
-      { severity: "CRITICAL", location: "a.ts:10", title: "Handle missing value.", goal: "in" },
+      {
+        id: "C1-1",
+        key: "a.ts:10|CRITICAL|Handle missing value.",
+        severity: "CRITICAL",
+        location: "a.ts:10",
+        title: "Handle missing value.",
+        goal: "in",
+        confidence: "likely",
+        confidenceMarked: false,
+      },
     ]);
     write(
       cwd,
@@ -1834,7 +2402,19 @@ describe("bkit steps finish", () => {
       ].join("\n");
     // Run 1 started before the engine marked its start row, so these old files read as written.
     const started = `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`;
-    write(cwd, "logs/status.jsonl", started);
+    const verified = `${JSON.stringify({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-verify",
+      status: "DONE",
+      at: "2026-10-01T00:10:00Z",
+      artifacts: [],
+      parentSha: git(cwd, "rev-parse", "HEAD"),
+      group: 1,
+    })}\n`;
+    write(cwd, "logs/status.jsonl", started + verified);
+    git(cwd, "add", "logs/status.jsonl");
+    git(cwd, "commit", "-q", "-m", "verify step");
     write(cwd, "logs/build-decision-1-1.md", pause(["Gate: FAIL"]));
     write(cwd, "logs/build-decision-1-2.md", pause([]));
     const finishDecision = (n: number) =>
@@ -1849,10 +2429,239 @@ describe("bkit steps finish", () => {
     const refused = await finishDecision(1);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("Gate: FAIL");
-    expect(fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")).toBe(started);
+    expect(fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")).toBe(started + verified);
     const clean = await finishDecision(2);
     expect(clean.code).toBe(0);
     expect(clean.json.row).toMatchObject({ step: "build-decision", route: "continue" });
+  });
+
+  it("steps finish build-decision refuses route=continue when git diff shows modified source despite Source changed false", async () => {
+    const cwd = repo();
+    write(cwd, "a.ts", "export const a = 1;\n");
+    git(cwd, "add", "a.ts");
+    git(cwd, "commit", "-q", "-m", "source");
+    const sha = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      "logs/build-decision-1-1.md",
+      [
+        "Status: DECIDED",
+        "From: verify",
+        "Group: 1",
+        "Source changed: false",
+        "",
+        "**Q1 — Task 3 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — minor",
+        "Decision: Accept — minor",
+        "",
+      ].join("\n"),
+    );
+    const started = `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`;
+    const verified = `${JSON.stringify({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-verify",
+      status: "DONE",
+      at: "2026-10-01T00:10:00Z",
+      artifacts: [],
+      parentSha: sha,
+      group: 1,
+    })}\n`;
+    const finish = () =>
+      run(cwd, [
+        ...FINISH,
+        "--step=build-decision",
+        "--attempt=1",
+        "--artifact=logs/build-decision-1-1.md",
+        "--field=route=continue",
+        "--commit=none",
+      ]);
+    const statusFile = path.join(cwd, "logs/status.jsonl");
+
+    // No applicable verification row: the evidence is unknown, so the saved false header refuses.
+    write(cwd, "logs/status.jsonl", started);
+    const unknown = await finish();
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toMatch(/verif/i);
+    expect(fs.readFileSync(statusFile, "utf-8")).toBe(started);
+
+    // The verify step's own commit holds the row; an uncommitted edit is no source change since it.
+    write(cwd, "logs/status.jsonl", started + verified);
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "chore(1-x): plan-verify attempt 1");
+    write(cwd, "a.ts", "export const a = 2;\n");
+    const uncommitted = await finish();
+    expect(uncommitted.code).toBe(0);
+    expect(uncommitted.json.row).toMatchObject({ step: "build-decision", route: "continue" });
+
+    // The same edit committed after the verify step's commit is a source change: the engine's reading wins.
+    write(cwd, "logs/status.jsonl", started + verified);
+    git(cwd, "add", "a.ts");
+    git(cwd, "commit", "-q", "-m", "fix: change a");
+    const changed = await finish();
+    expect(changed.code).toBe(1);
+    expect(changed.err).toMatch(/source/i);
+    expect(fs.readFileSync(statusFile, "utf-8")).toBe(started + verified);
+  });
+
+  it("steps finish --attempt-of=build-decision:next records the decision number counters derive gave after a superseded unfinished pause", async () => {
+    const cwd = repo();
+    const header = (status: string, attempt: number) => [
+      `Status: ${status}`,
+      "Question: VERIFY",
+      "From: verify",
+      "Pause step: 9",
+      "Group: 1",
+      `Verify attempt: ${attempt}`,
+      "Plan: docs/plans/x-plan.md",
+      "",
+    ];
+    // The first pause was left OPEN; a later verification (attempt 2) replaced its findings.
+    write(
+      cwd,
+      "logs/build-decision-1-1.md",
+      [
+        ...header("OPEN", 1),
+        "**Q1 — Task 3 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — minor",
+        "",
+      ].join("\n"),
+    );
+    // The new pause that counters derive named after the superseded one, already answered.
+    write(
+      cwd,
+      "logs/build-decision-1-2.md",
+      [
+        ...header("DECIDED", 2),
+        "**Q1 — Task 4 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — real gap",
+        "Decision: Fix now — real gap",
+        "",
+      ].join("\n"),
+    );
+    const rows = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-verify",
+        status: "DONE",
+        at: "2026-10-01T00:10:00Z",
+        artifacts: [],
+        parentSha: git(cwd, "rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:20:00Z",
+        file: "logs/build-decision-1-1.md",
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-verify",
+        status: "DONE",
+        at: "2026-10-01T00:30:00Z",
+        artifacts: [],
+        parentSha: git(cwd, "rev-parse", "HEAD"),
+        group: 1,
+        attempt: 2,
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:40:00Z",
+        file: "logs/build-decision-1-2.md",
+      },
+    ];
+    const statusText = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    write(cwd, "logs/status.jsonl", statusText);
+
+    const derived = await run(cwd, [
+      "counters",
+      "derive",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-decision",
+      "--position=next",
+    ]);
+    expect(derived.code).toBe(0);
+    expect(derived.json).toMatchObject({ value: 2, count: 0 });
+
+    const r = await run(cwd, [
+      ...FINISH,
+      "--step=build-decision",
+      "--attempt-of=build-decision:next",
+      "--artifact=logs/build-decision-1-<attempt>.md",
+      "--field=route=verify",
+      "--commit=none",
+    ]);
+    expect(r.err).not.toContain("build-decision-1-2.md");
+    expect(r.code).toBe(0);
+    expect(r.json.attempt).toBe(2);
+    expect(r.json.row).toMatchObject({
+      step: "build-decision",
+      route: "verify",
+      attempt: 2,
+      artifacts: ["logs/build-decision-1-2.md"],
+    });
+    const written = fs
+      .readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")
+      .split("\n")
+      .filter((l) => l.includes('"step":"build-decision"'));
+    expect(written).toHaveLength(1);
+    expect(JSON.parse(written[0]!)).toMatchObject({
+      attempt: 2,
+      artifacts: ["logs/build-decision-1-2.md"],
+    });
+
+    // A third pause after the settled one takes a new number and never reuses pause 2's.
+    const third = await run(cwd, [
+      "counters",
+      "derive",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-decision",
+      "--position=next",
+    ]);
+    expect(third.code).toBe(0);
+    expect(third.json).toMatchObject({ value: 3, count: 1 });
+    write(
+      cwd,
+      "logs/build-decision-1-3.md",
+      [
+        ...header("DECIDED", 2),
+        "**Q1 — Task 5 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — real gap",
+        "Decision: Fix now — real gap",
+        "",
+      ].join("\n"),
+    );
+    // A new parentSha, so the fold never collapses this row into pause 2's row of the same second.
+    git(cwd, "commit", "-q", "--allow-empty", "-m", "chore: later work");
+    const thirdRow = await run(cwd, [
+      ...FINISH,
+      "--step=build-decision",
+      "--attempt-of=build-decision:next",
+      "--artifact=logs/build-decision-1-<attempt>.md",
+      "--field=route=verify",
+      "--commit=none",
+    ]);
+    expect(thirdRow.code, thirdRow.err).toBe(0);
+    expect(thirdRow.json.row).toMatchObject({
+      attempt: 3,
+      artifacts: ["logs/build-decision-1-3.md"],
+    });
   });
 
   it("reads the agent's header, derives the attempt, writes and commits the row, prints the comment", async () => {
@@ -2293,12 +3102,12 @@ describe("bkit steps finish", () => {
     expect(text).not.toHaveProperty("checks");
   });
 
-  it("records the header's Strategy on the row", async () => {
+  it("finishes debug-failure-remediate without a Strategy header", async () => {
     const cwd = repo();
     write(
       cwd,
       "logs/rem.md",
-      "Verdict: PASS\nStrategy: PIVOT\n<!-- verdict:end -->\n\n## Remediation Log\n\nDONE — Step 1: retry — fixed (src/a.ts)\n",
+      "Verdict: PASS\n<!-- verdict:end -->\n\n## Remediation Log\n\nDONE — Step 1: retry — fixed (src/a.ts)\n",
     );
     const r = await run(cwd, [
       "steps",
@@ -2314,9 +3123,10 @@ describe("bkit steps finish", () => {
       "--title=Failure Remediate",
     ]);
     expect(r.code).toBe(0);
-    expect(r.json.row).toMatchObject({ strategy: "PIVOT", attempt: 2 });
+    expect(r.json.row).toMatchObject({ attempt: 2 });
+    expect("strategy" in (r.json.row as Record<string, unknown>)).toBe(false);
     expect(r.json.fields).toEqual({});
-    expect(r.json.comment).toContain("Strategy: PIVOT");
+    expect(r.json.comment).not.toContain("Strategy:");
     // A given --attempt is not derived, so the comment names no Attempt.
     expect(r.json.comment).not.toContain("Attempt:");
   });
@@ -2396,7 +3206,7 @@ describe("bkit steps finish", () => {
     write(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { worktree: { copy: [".env", "config/local"] } } } }),
+      JSON.stringify({ bkit: { workflows: { worktrees: { copy: [".env", "config/local"] } } } }),
     );
     git(cwd, "add", "package.json");
     git(cwd, "commit", "-q", "-m", "config");
@@ -2450,7 +3260,7 @@ describe("bkit steps finish", () => {
     write(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { worktree: { copy: [".env", ".bkit/.env"] } } } }),
+      JSON.stringify({ bkit: { workflows: { worktrees: { copy: [".env", ".bkit/.env"] } } } }),
     );
     git(cwd, "add", ".gitignore", "package.json");
     git(cwd, "commit", "-q", "-m", "config");
@@ -2946,7 +3756,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(
       cwd,
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
     );
     write(
       cwd,
@@ -2956,6 +3766,241 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     return cwd;
   }
   const blobOf = (cwd: string, file: string) => git(cwd, "hash-object", file);
+
+  function graphFinishFixture(
+    options: { graphify?: boolean; declared?: boolean; extra?: string; fail?: boolean } = {},
+  ) {
+    const cwd = planned();
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-graph-bin-"));
+    dirs.push(bin);
+    fs.mkdirSync(path.join(cwd, "docs"));
+    write(cwd, "docs/capabilities.md", "old capabilities\n");
+    write(cwd, "DETAILS.md", "old details\n");
+    const marker = path.join(bin, "refresh-count");
+    write(
+      cwd,
+      "refresh.sh",
+      [
+        `printf 'refresh\\n' >> '${marker}'`,
+        "printf 'new capabilities\\n' > docs/capabilities.md",
+        "printf 'new details\\n' > DETAILS.md",
+        options.extra ? `printf 'unexpected\\n' > '${options.extra}'` : "",
+        options.fail ? "exit 3" : "",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        scripts: options.declared === false ? {} : { "bkit:graph:refresh": "/bin/sh refresh.sh" },
+      }) + "\n",
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "graph fixture");
+    write(cwd, TEST.file, "it('adds a row', () => expect(addRow()).toBe(2));\n");
+    fs.symlinkSync(path.join(REPO_ROOT, "tests/fixtures/gh/bin/gh"), path.join(bin, "pnpm"));
+    if (options.graphify !== false) fs.symlinkSync("/usr/bin/true", path.join(bin, "graphify"));
+    const body = path.join(bin, "tool.sh");
+    const runner = path.join(bin, "runner.cjs");
+    fs.writeFileSync(body, `exec '${process.execPath}' '${runner}' "$@"\n`);
+    fs.writeFileSync(
+      runner,
+      [
+        'const fs = require("node:fs");',
+        'const { spawnSync } = require("node:child_process");',
+        'const script = JSON.parse(fs.readFileSync("package.json", "utf8")).scripts[process.argv[2]];',
+        `if (!script) { fs.writeFileSync(${JSON.stringify(path.join(bin, "undeclared-attempt"))}, "attempted"); process.exit(97); }`,
+        'const result = spawnSync("/bin/sh", ["-c", script], { stdio: "inherit" });',
+        "process.exit(result.status ?? 1);",
+        "",
+      ].join("\n"),
+    );
+    return {
+      cwd,
+      bin,
+      head: git(cwd, "rev-parse", "HEAD"),
+      calls: () =>
+        fs.existsSync(marker) ? fs.readFileSync(marker, "utf-8").trim().split("\n") : [],
+      finish: async (args = TESTS) => {
+        vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
+        vi.stubEnv("BKIT_FAKE_TOOL_SCRIPT", body);
+        try {
+          return await run(cwd, args);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    };
+  }
+
+  function graphTakeoverFixture() {
+    const fx = graphFinishFixture();
+    const plan =
+      PLAN.replace("- [ ] **TASK 1:**", "- [x] **TASK 1:**") +
+      [
+        "<!-- bkit:group 2 start -->",
+        "### TASK GROUP 2: Takeover",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** Take over `adds a row` from TASK 1",
+        "  - **UPDATE:** `src/a.test.ts`: new row behavior",
+        "  - **DEPENDS ON:** 1",
+        "  - **DONE WHEN:** row starts at two",
+        "  - **TEST FIRST:**",
+        "    - `src/a.test.ts` `adds a row` fails on old row",
+        "<!-- bkit:task 2 end -->",
+        "<!-- bkit:group 2 end -->",
+        "",
+      ].join("\n");
+    write(fx.cwd, "plan.md", plan);
+    git(fx.cwd, "add", "plan.md");
+    git(fx.cwd, "commit", "-qm", "takeover plan");
+    redRow(fx.cwd);
+    write(
+      fx.cwd,
+      "logs/build-plan-tests-2-log.md",
+      "# Tests\n\n## Test Log\n\nWROTE — TASK 2: src/a.test.ts adds a row\n",
+    );
+    const args = TESTS.map((arg) =>
+      arg === "--group=1" ? "--group=2" : arg.replace("plan-tests-1-log", "plan-tests-2-log"),
+    );
+    return { ...fx, finish: () => fx.finish(args) };
+  }
+
+  it("affected normal and takeover tests refresh exactly two graph outputs after existing locks", async () => {
+    for (const fx of [graphFinishFixture(), graphTakeoverFixture()]) {
+      const result = await fx.finish();
+      expect(result.code, result.err).toBe(0);
+      expect(fx.calls()).toEqual(["refresh"]);
+      expect(git(fx.cwd, "show", "HEAD:src/a.test.ts")).toContain("toBe(2)");
+      expect(git(fx.cwd, "show", "HEAD:docs/capabilities.md")).toBe("new capabilities");
+      expect(git(fx.cwd, "show", "HEAD:DETAILS.md")).toBe("new details");
+      expect(git(fx.cwd, "status", "--porcelain")).toBe("");
+    }
+    const unaffected = graphFinishFixture();
+    git(unaffected.cwd, "checkout", "--", TEST.file);
+    expect((await unaffected.finish()).code).toBe(0);
+    expect(unaffected.calls()).toEqual([]);
+    const locked = graphFinishFixture();
+    write(locked.cwd, "src/b.ts", "export const b = 2;\n");
+    expect((await locked.finish()).code).toBe(EXIT_SOURCE_TOUCHED);
+    expect(locked.calls()).toEqual([]);
+    expect(git(locked.cwd, "rev-parse", "HEAD")).toBe(locked.head);
+  });
+
+  it("steps finish refuses a third output from a successful graph refresh", async () => {
+    const fx = graphFinishFixture({ extra: "unexpected.txt" });
+    const result = await fx.finish();
+    expect(fx.calls()).toEqual(["refresh"]);
+    expect(fs.readFileSync(path.join(fx.cwd, "docs/capabilities.md"), "utf-8")).toBe(
+      "old capabilities\n",
+    );
+    expect(fs.readFileSync(path.join(fx.cwd, "DETAILS.md"), "utf-8")).toBe("old details\n");
+    expect(fs.readFileSync(path.join(fx.cwd, "unexpected.txt"), "utf-8")).toBe("unexpected\n");
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain("unexpected.txt");
+    expect(git(fx.cwd, "rev-parse", "HEAD")).toBe(fx.head);
+  });
+
+  it("steps finish skips an undeclared graph refresh script with Graphify available", async () => {
+    for (const { declared, calls, capabilities, details } of [
+      {
+        declared: true,
+        calls: ["refresh"],
+        capabilities: "new capabilities",
+        details: "new details",
+      },
+      { declared: false, calls: [], capabilities: "old capabilities", details: "old details" },
+    ]) {
+      const fx = graphFinishFixture({ declared });
+      const result = await fx.finish();
+      expect(result.code, result.err).toBe(0);
+      expect(git(fx.cwd, "rev-parse", "HEAD")).not.toBe(fx.head);
+      expect(git(fx.cwd, "show", "HEAD:src/a.test.ts")).toContain("toBe(2)");
+      expect(fx.calls()).toEqual(calls);
+      expect(fs.existsSync(path.join(fx.bin, "undeclared-attempt"))).toBe(false);
+      expect(git(fx.cwd, "show", "HEAD:docs/capabilities.md")).toBe(capabilities);
+      expect(git(fx.cwd, "show", "HEAD:DETAILS.md")).toBe(details);
+    }
+  });
+
+  it("test graph refresh skips missing Graphify and refuses failed refresh", async () => {
+    const absent = graphFinishFixture({ graphify: false });
+    const skipped = await absent.finish();
+    expect(skipped.code, skipped.err).toBe(0);
+    expect(absent.calls()).toEqual([]);
+    expect(git(absent.cwd, "show", "HEAD:src/a.test.ts")).toContain("toBe(2)");
+    expect(git(absent.cwd, "show", "HEAD:docs/capabilities.md")).toBe("old capabilities");
+    expect(git(absent.cwd, "show", "HEAD:DETAILS.md")).toBe("old details");
+    const failed = graphFinishFixture({ fail: true });
+    const result = await failed.finish();
+    expect(failed.calls()).toEqual(["refresh"]);
+    expect(result.code).not.toBe(0);
+    expect(result.err).toMatch(/graph|refresh/i);
+    expect(git(failed.cwd, "rev-parse", "HEAD")).toBe(failed.head);
+  });
+
+  it("steps finish build-plan-tests restores graph outputs on refusal or commit failure so retrying finish succeeds instead of exiting 15", async () => {
+    const stray = graphFinishFixture();
+    const strayGate = path.join(stray.bin, "stray-once");
+    fs.writeFileSync(strayGate, "1");
+    write(
+      stray.cwd,
+      "refresh.sh",
+      [
+        "printf 'new capabilities\\n' > docs/capabilities.md",
+        "printf 'new details\\n' > DETAILS.md",
+        `if [ -f '${strayGate}' ]; then printf 'unexpected\\n' > unexpected.txt; fi`,
+        "",
+      ].join("\n"),
+    );
+    git(stray.cwd, "add", "refresh.sh");
+    git(stray.cwd, "commit", "-qm", "stray once");
+    const strayFirst = await stray.finish();
+    expect(strayFirst.code).not.toBe(0);
+    expect(strayFirst.err).toContain("unexpected.txt");
+    expect(fs.readFileSync(path.join(stray.cwd, "docs/capabilities.md"), "utf-8")).toBe(
+      "old capabilities\n",
+    );
+    expect(fs.readFileSync(path.join(stray.cwd, "DETAILS.md"), "utf-8")).toBe("old details\n");
+    fs.rmSync(path.join(stray.cwd, "unexpected.txt"), { force: true });
+    fs.rmSync(strayGate, { force: true });
+    const strayRetry = await stray.finish();
+    expect(strayRetry.code, strayRetry.err).toBe(0);
+    expect(git(stray.cwd, "show", "HEAD:docs/capabilities.md")).toBe("new capabilities");
+    expect(git(stray.cwd, "show", "HEAD:DETAILS.md")).toBe("new details");
+
+    const hooked = graphFinishFixture();
+    const hookGate = path.join(hooked.bin, "fail-hook-once");
+    fs.writeFileSync(hookGate, "1");
+    write(
+      hooked.cwd,
+      ".git/hooks/pre-commit",
+      [
+        "#!/bin/sh",
+        `if [ -f '${hookGate}' ]; then rm -f '${hookGate}'; echo 'hook failed once' >&2; exit 1; fi`,
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    fs.chmodSync(path.join(hooked.cwd, ".git/hooks/pre-commit"), 0o755);
+    const hookFirst = await hooked.finish();
+    expect(hookFirst.code).toBe(8);
+    expect(fs.readFileSync(path.join(hooked.cwd, "docs/capabilities.md"), "utf-8")).toBe(
+      "old capabilities\n",
+    );
+    expect(fs.readFileSync(path.join(hooked.cwd, "DETAILS.md"), "utf-8")).toBe("old details\n");
+    const hookRetry = await hooked.finish();
+    expect(hookRetry.code, hookRetry.err).toBe(0);
+    expect(git(hooked.cwd, "show", "HEAD:docs/capabilities.md")).toBe("new capabilities");
+    expect(git(hooked.cwd, "show", "HEAD:DETAILS.md")).toBe("new details");
+
+    const handEdited = graphFinishFixture();
+    write(handEdited.cwd, "docs/capabilities.md", "hand edit\n");
+    const refused = await handEdited.finish();
+    expect(refused.code).toBe(EXIT_SOURCE_TOUCHED);
+    expect(handEdited.calls()).toEqual([]);
+  });
   /** The group's build-tests-red row, naming the planned test at its committed blob. */
   const redRow = (cwd: string, extra: Record<string, unknown> = {}) =>
     fs.appendFileSync(
@@ -3110,6 +4155,420 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     );
   });
 
+  describe("fix-step tier telemetry", () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    function tierHost(cwd: string, agent: string) {
+      const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tier-home-")));
+      dirs.push(home);
+      const bin = path.join(home, "bin");
+      fs.mkdirSync(bin);
+      fs.writeFileSync(
+        path.join(bin, "ps"),
+        `#!/bin/sh\ncat <<'PS'\n${process.ppid} 1 Sat Dec 12 10:00:00 2026 /bin/sh\nPS\n`,
+        { mode: 0o755 },
+      );
+      spawnSync(path.join(bin, "ps"), { encoding: "utf8" });
+      vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+      vi.stubEnv("HOME", home);
+      for (const name of [
+        "CLAUDE_CODE_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "OPENCODE_SESSION_ID",
+        "CURSOR_CONVERSATION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_APP_DATA_DIR",
+        "AGY_CLI_AUTO_COMPACT_OVERRIDE",
+        "BKIT_COMPACTION_ADVICE",
+      ])
+        vi.stubEnv(name, "");
+      const diagnose = agent === "bkit-debug-failure-diagnose";
+      const normal = {
+        model: diagnose ? "gpt-6-astra" : "gpt-6.1-sol",
+        effort: diagnose ? "high" : "medium",
+      };
+      const raised = { model: "gpt-6-astra", effort: diagnose ? "xhigh" : "medium" };
+      const variants = [
+        { tier: "normal", attempt: 1, flags: [], expected: { tier: "normal", ...normal } },
+        {
+          tier: "raised",
+          attempt: 2,
+          flags: ["--trend=stuck"],
+          expected: { tier: "raised", trend: "stuck", ...raised },
+        },
+      ];
+      fs.mkdirSync(path.join(cwd, ".codex/agents"), { recursive: true });
+      for (const pin of [
+        { name: agent, ...normal },
+        { name: `${agent}-raised`, ...raised },
+      ])
+        write(
+          cwd,
+          `.codex/agents/${pin.name}.toml`,
+          `model = "${pin.model}"\nmodel_reasoning_effort = "${pin.effort}"\n`,
+        );
+      return variants;
+    }
+
+    function tierReport(cwd: string, agent: string, file = "logs/tier.md") {
+      const body =
+        agent === "bkit-debug-failure-diagnose"
+          ? [
+              "Verdict: PASS\nMode: NORMAL\n\n<!-- verdict:end -->\n\n# Diagnosis",
+              ...promptHeader(agent).sections.map(
+                (section) => `${section.heading}\n\nThe fixture contains complete evidence.`,
+              ),
+            ].join("\n\n")
+          : "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: the fixture gap — fixed (src/a.ts)\n";
+      write(cwd, file, body);
+    }
+
+    function tierRows(cwd: string): Record<string, unknown>[] {
+      return fs
+        .readFileSync(path.join(cwd, STATUS), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((row) => row.type === "step-done");
+    }
+
+    function challengeTierFixture(agent: string, title: string) {
+      const cwd = repo();
+      tierHost(cwd, agent);
+      write(cwd, "README.md", "The task is complete.\n");
+      write(
+        cwd,
+        "plan.md",
+        [
+          "<!-- bkit:group 1 start -->",
+          `### TASK GROUP 1: ${title}`,
+          "<!-- bkit:task 1 start -->",
+          "- [ ] **TASK 1:** Document the result",
+          "  - **UPDATE:** `README.md`: document the result",
+          "  - **DONE WHEN:** README.md exists",
+          "  - **TEST FIRST:** n/a — documentation only",
+          "<!-- bkit:task 1 end -->",
+          "<!-- bkit:group 1 end -->",
+          "",
+        ].join("\n"),
+      );
+      write(
+        cwd,
+        "logs/tier.md",
+        agent === "bkit-build-plan-tests"
+          ? "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan Tests\n\n## Test Log\n\nNo behavior tests are required for the documentation task.\n"
+          : "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: documented the result in README.md\n",
+      );
+      write(
+        cwd,
+        STATUS,
+        [
+          { type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" },
+          {
+            type: "challenge-merge",
+            workflow: "build",
+            at: "2026-11-01T00:01:00Z",
+            round: 2,
+            trend: "worse",
+          },
+          { type: "workflow-done", workflow: "build", at: "2026-11-01T00:02:00Z" },
+          { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" },
+          {
+            type: "challenge-merge",
+            workflow: "build",
+            at: "2026-12-01T00:01:00Z",
+            round: 2,
+            trend: "closing",
+          },
+          {
+            type: "challenge-merge",
+            workflow: "build",
+            at: "2026-12-01T00:02:00Z",
+            round: 2,
+            trend: "stuck",
+          },
+          {
+            type: "challenge-merge",
+            workflow: "build",
+            at: "2026-12-01T00:03:00Z",
+            round: 3,
+            trend: "worse",
+          },
+        ]
+          .map((row) => JSON.stringify(row))
+          .join("\n") + "\n",
+      );
+      git(cwd, "add", "-A");
+      git(cwd, "commit", "-qm", "fixture");
+      const args = [
+        "steps",
+        "finish",
+        `--file=${STATUS}`,
+        "--workflow=build",
+        `--step=${agent.slice("bkit-".length)}`,
+        `--agent=${agent}`,
+        "--artifact=logs/tier.md",
+        "--plan=plan.md",
+        "--group=1",
+        "--attempt=1",
+        "--host=codex",
+        "--commit=none",
+      ];
+      return { cwd, args };
+    }
+
+    it("steps finish rejects invalid trend or tier values and fails loudly when raised pin is unconfigured", async () => {
+      for (const item of [
+        { flags: ["--trend=first-round"], key: "trend" },
+        { flags: ["--trend=unexpected"], key: "trend" },
+        { flags: ["--trend="], key: "trend" },
+        { flags: ["--tier=higher"], key: "tier" },
+        { flags: ["--tier="], key: "tier" },
+      ]) {
+        const cwd = planned();
+        tierHost(cwd, "bkit-build-plan-gaps-remediate");
+        const result = await run(cwd, [
+          ...REMEDIATE,
+          "--host=codex",
+          "--commit=none",
+          ...item.flags,
+        ]);
+        expect(result.code).toBe(2);
+        expect(result.err).toContain(item.key);
+        expect(fs.existsSync(path.join(cwd, STATUS))).toBe(false);
+      }
+      for (const item of [
+        { tier: "normal", agent: "bkit-build-plan-gaps-remediate" },
+        { tier: "raised", agent: "bkit-build-plan-gaps-remediate-raised" },
+      ]) {
+        const cwd = planned();
+        tierHost(cwd, "bkit-build-plan-gaps-remediate");
+        fs.rmSync(path.join(cwd, `.codex/agents/${item.agent}.toml`));
+        const result = await run(cwd, [
+          ...REMEDIATE,
+          `--tier=${item.tier}`,
+          "--host=codex",
+          "--commit=none",
+        ]);
+        expect(result.code).not.toBe(0);
+        expect(result.err).toContain(item.agent);
+        expect(result.err).toMatch(/missing|unconfigured|not found|pin|agent file/i);
+        expect(result.json?.row).toBeUndefined();
+        expect(fs.existsSync(path.join(cwd, STATUS))).toBe(false);
+      }
+    });
+
+    it("steps finish returns raised twin in reask.agent on exit 5, 6, and 11 and blocks --field overrides via CORE_ROW_KEYS", async () => {
+      for (const report of [
+        { code: 5, body: "Verdict: PENDING\nFixed: 0\n\n<!-- verdict:end -->\n" },
+        { code: 6, body: "Verdict: PASS\n\n<!-- verdict:end -->\n" },
+      ]) {
+        const cwd = planned();
+        tierHost(cwd, "bkit-build-plan-gaps-remediate");
+        write(cwd, "logs/remediate-1-log.md", report.body);
+        const result = await run(cwd, [
+          ...REMEDIATE,
+          "--tier=raised",
+          "--host=codex",
+          "--commit=none",
+        ]);
+        expect(result.code, result.err).toBe(report.code);
+        expect(result.json.reask).toEqual({
+          agent: "bkit-build-plan-gaps-remediate-raised",
+          artifact: "logs/remediate-1-log.md",
+        });
+        expect(fs.existsSync(path.join(cwd, STATUS))).toBe(false);
+      }
+      const edited = planned();
+      tierHost(edited, "bkit-build-plan-gaps-remediate");
+      redRow(edited);
+      write(edited, TEST.file, "it('adds a row', () => expect(addRow()).toBe(2));\n");
+      const refused = await run(edited, [
+        ...REMEDIATE,
+        "--tier=raised",
+        "--host=codex",
+        "--commit=none",
+      ]);
+      expect(refused.code, refused.err).toBe(11);
+      expect(refused.json.reask).toEqual({
+        agent: "bkit-build-plan-gaps-remediate-raised",
+        artifact: "logs/remediate-1-log.md",
+      });
+      expect(refused.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
+      expect(refused.json.touched).toEqual([TEST.file]);
+      expect(tierRows(edited)).toHaveLength(1);
+
+      for (const field of [
+        { key: "trend", value: "first-round" },
+        { key: "tier", value: "normal" },
+        { key: "model", value: "other-model" },
+        { key: "effort", value: "other-effort" },
+      ]) {
+        const cwd = planned();
+        tierHost(cwd, "bkit-build-plan-gaps-remediate");
+        write(
+          cwd,
+          STATUS,
+          `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" })}\n`,
+        );
+        const before = fs.readFileSync(path.join(cwd, STATUS), "utf8");
+        const result = await run(cwd, [
+          ...REMEDIATE,
+          "--tier=raised",
+          "--trend=stuck",
+          "--host=codex",
+          "--commit=none",
+          `--field=${field.key}=${field.value}`,
+        ]);
+        expect(result.code).toBe(2);
+        expect(result.err).toContain(field.key);
+        expect(fs.readFileSync(path.join(cwd, STATUS), "utf8")).toBe(before);
+      }
+    });
+
+    it("steps finish records build.challenge trend with tier normal via challenge-merge on resume, excludes non-challenge groups, and refuses raised tier", async () => {
+      for (const agent of ["bkit-build-plan-tests", "bkit-build-plan-tasks"]) {
+        const f = challengeTierFixture(agent, "Challenge round 2 findings");
+        const resumed = await run(f.cwd, f.args);
+        expect(resumed.code, resumed.err).toBe(0);
+        expect(resumed.json.row).toMatchObject({
+          trend: "stuck",
+          tier: "normal",
+          model: "gpt-6.1-sol",
+          effort: "medium",
+        });
+        expect(tierRows(f.cwd)[0]).toMatchObject({
+          trend: "stuck",
+          tier: "normal",
+          model: "gpt-6.1-sol",
+          effort: "medium",
+        });
+        const explicit = await run(f.cwd, [
+          ...f.args.filter((arg) => arg !== "--attempt=1"),
+          "--attempt=2",
+          "--trend=closing",
+        ]);
+        expect(explicit.code, explicit.err).toBe(0);
+        expect(explicit.json.row).toMatchObject({ trend: "closing", tier: "normal" });
+        const refused = await run(f.cwd, [...f.args, "--tier=raised"]);
+        expect(refused.code).toBe(2);
+        expect(refused.err).toMatch(/raised|normal/i);
+        expect(tierRows(f.cwd)).toHaveLength(2);
+      }
+      for (const item of [
+        {
+          title: "Initial implementation",
+          expected: {},
+          absent: ["tier", "trend", "model", "effort"],
+        },
+        {
+          title: "Takeover from task 1",
+          expected: {},
+          absent: ["tier", "trend", "model", "effort"],
+        },
+        {
+          title: "Challenge round 1 findings",
+          expected: { tier: "normal", model: "gpt-6.1-sol", effort: "medium" },
+          absent: ["trend"],
+        },
+      ]) {
+        const f = challengeTierFixture("bkit-build-plan-tasks", item.title);
+        const result = await run(f.cwd, f.args);
+        expect(result.code, result.err).toBe(0);
+        expect(result.json.row).toMatchObject({ step: "build-plan-tasks", ...item.expected });
+        for (const field of item.absent) expect(tierRows(f.cwd)[0]).not.toHaveProperty(field);
+      }
+    });
+
+    it("steps finish strips tier and trend on non-challenge groups and strips trend on challenge round 1", async () => {
+      for (const agent of ["bkit-build-plan-tests", "bkit-build-plan-tasks"]) {
+        for (const title of ["Initial implementation", "Takeover from task 1"]) {
+          const f = challengeTierFixture(agent, title);
+          const result = await run(f.cwd, [...f.args, "--tier=normal", "--trend=stuck"]);
+          expect(result.code, result.err).toBe(0);
+          for (const field of ["tier", "trend", "model", "effort"]) {
+            expect(result.json.row).not.toHaveProperty(field);
+            expect(tierRows(f.cwd)[0]).not.toHaveProperty(field);
+          }
+        }
+
+        const round1 = challengeTierFixture(agent, "Challenge round 1 findings");
+        const r1 = await run(round1.cwd, [...round1.args, "--tier=normal", "--trend=stuck"]);
+        expect(r1.code, r1.err).toBe(0);
+        expect(r1.json.row).toMatchObject({
+          tier: "normal",
+          model: "gpt-6.1-sol",
+          effort: "medium",
+        });
+        expect(r1.json.row).not.toHaveProperty("trend");
+        expect(tierRows(round1.cwd)[0]).not.toHaveProperty("trend");
+      }
+    });
+
+    it("steps finish records trend, tier, model, and effort on raised and normal fix-step rows", async () => {
+      const cases = [
+        {
+          workflow: "build",
+          step: "build-plan-gaps-remediate",
+          agent: "bkit-build-plan-gaps-remediate",
+          flags: ["--group=1"],
+        },
+        {
+          workflow: "build",
+          step: "build-plan-gaps-remediate-holistic",
+          agent: "bkit-build-plan-gaps-remediate",
+          flags: [],
+        },
+        {
+          workflow: "build",
+          step: "build-failure-diagnose",
+          agent: "bkit-debug-failure-diagnose",
+          flags: [],
+        },
+        {
+          workflow: "debug",
+          step: "debug-failure-diagnose",
+          agent: "bkit-debug-failure-diagnose",
+          flags: [],
+        },
+      ];
+      for (const item of cases) {
+        const cwd = repo();
+        const variants = tierHost(cwd, item.agent);
+        tierReport(cwd, item.agent);
+        write(
+          cwd,
+          STATUS,
+          `${JSON.stringify({ type: "workflow-started", workflow: item.workflow, at: "2026-12-01T00:00:00Z" })}\n`,
+        );
+        for (const variant of variants) {
+          const result = await run(cwd, [
+            "steps",
+            "finish",
+            `--file=${STATUS}`,
+            `--workflow=${item.workflow}`,
+            `--step=${item.step}`,
+            `--agent=${item.agent}`,
+            "--artifact=logs/tier.md",
+            `--attempt=${variant.attempt}`,
+            `--tier=${variant.tier}`,
+            "--host=codex",
+            "--commit=none",
+            ...item.flags,
+            ...variant.flags,
+          ]);
+          expect(result.code, result.err).toBe(0);
+          expect(result.json.row).toMatchObject({ step: item.step, ...variant.expected });
+        }
+        const rows = tierRows(cwd);
+        expect(rows).toHaveLength(2);
+        expect(rows[0]).toMatchObject(variants[0]!.expected);
+        expect(rows[0]).not.toHaveProperty("trend");
+        expect(rows[1]).toMatchObject(variants[1]!.expected);
+      }
+    });
+  });
+
   it("refuses an edit to the planned test case, exit 11, naming the test, and appends an agent-rework friction row", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, body("2", "2"));
@@ -3241,6 +4700,96 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(r.json.source).toEqual(["src/a.ts"]);
   });
 
+  it("steps finish build-plan-tests allows planned tests/fixtures files named on group CREATE or UPDATE while rejecting unlisted edits", async () => {
+    const FIXTURE_PLAN = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### GROUP 1: Rows",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Add a row",
+      "  - **CREATE:** `src/a.ts`: the row",
+      "  - **CREATE:** `tests/fixtures/new.json`: the new fixture",
+      "  - **UPDATE:** `tests/fixtures/existing.json`: the existing fixture",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST.file}\` \`${TEST.name}\` fails on the stub`,
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:task 2 start -->",
+      "- [x] **TASK 2:** Closed work",
+      "  - **CREATE:** `tests/fixtures/closed.json`: a closed task's fixture",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:** n/a — fixtures only",
+      "<!-- bkit:task 2 end -->",
+      "<!-- bkit:group 1 end -->",
+      "<!-- bkit:group 2 start -->",
+      "### GROUP 2: Others",
+      "<!-- bkit:task 3 start -->",
+      "- [ ] **TASK 3:** Add other",
+      "  - **CREATE:** `tests/fixtures/later.json`: another group's fixture",
+      "  - **UPDATE:** `tests/fixtures/other-existing.json`: another group's fixture",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      "    - `src/c.test.ts` `does other` fails on the stub",
+      "<!-- bkit:task 3 end -->",
+      "<!-- bkit:group 2 end -->",
+      "",
+    ].join("\n");
+    const fixtureRepo = () => {
+      const cwd = planned();
+      fs.mkdirSync(path.join(cwd, "tests/fixtures"), { recursive: true });
+      write(cwd, "plan.md", FIXTURE_PLAN);
+      for (const f of ["existing", "stale", "other-existing"])
+        write(cwd, `tests/fixtures/${f}.json`, "{}\n");
+      git(cwd, "add", "-A");
+      git(cwd, "commit", "-q", "-m", "fixtures");
+      write(cwd, TEST.file, "it('adds a row', () => expect(addRow()).toBe(2));\n");
+      return cwd;
+    };
+
+    // The group's open task names one created and one updated fixture: both are accepted.
+    const ok = fixtureRepo();
+    write(ok, "tests/fixtures/new.json", '{"rows":1}\n');
+    write(ok, "tests/fixtures/existing.json", '{"rows":2}\n');
+    const accepted = await run(ok, TESTS);
+    expect(accepted.code, accepted.err).toBe(0);
+    const committedFiles = git(ok, "show", "--name-only", "--format=", "HEAD");
+    expect(committedFiles).toContain("tests/fixtures/new.json");
+    expect(committedFiles).toContain("tests/fixtures/existing.json");
+
+    // An existing fixture no open task of the group names is still refused.
+    const stale = fixtureRepo();
+    write(stale, "tests/fixtures/stale.json", '{"edited":true}\n');
+    const staleRun = await run(stale, TESTS);
+    expect(staleRun.code).toBe(15);
+    expect(staleRun.json.source).toEqual(["tests/fixtures/stale.json"]);
+
+    // A fixture only a closed task, or only another group's task, names is refused.
+    const closed = fixtureRepo();
+    write(closed, "tests/fixtures/closed.json", "{}\n");
+    const closedRun = await run(closed, TESTS);
+    expect(closedRun.code).toBe(15);
+    expect(closedRun.json.source).toEqual(["tests/fixtures/closed.json"]);
+
+    const other = fixtureRepo();
+    write(other, "tests/fixtures/later.json", "{}\n");
+    write(other, "tests/fixtures/other-existing.json", '{"edited":true}\n');
+    const otherRun = await run(other, TESTS);
+    expect(otherRun.code).toBe(15);
+    expect(otherRun.json.source).toEqual([
+      "tests/fixtures/later.json",
+      "tests/fixtures/other-existing.json",
+    ]);
+
+    // A planned fixture does not open the door to source files.
+    const source = fixtureRepo();
+    write(source, "tests/fixtures/new.json", "{}\n");
+    write(source, "src/a.ts", "export const addRow = () => 1;\n");
+    const sourceRun = await run(source, TESTS);
+    expect(sourceRun.code).toBe(15);
+    expect(sourceRun.json.source).toEqual(["src/a.ts"]);
+  });
+
   /** The plan with group 1's task ticked (as Step 8's `tasks tick` leaves it) and a group 2 task after it. */
   const TWO_GROUP_PLAN = [
     PLAN.replace("- [ ] **TASK 1:**", "- [x] **TASK 1:**").trimEnd(),
@@ -3337,6 +4886,16 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     });
     expect(r.json.problem).toContain("an earlier task's planned test");
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("the tests step's refusal names the code step's takeover route next to the restore", async () => {
+    const { cwd, body, args } = testsStepInGroup2();
+    write(cwd, TEST.file, body("2", "1"));
+    const r = await run(cwd, args);
+    expect(r.code).toBe(EXIT_TESTS_TOUCHED);
+    expect(r.json.problem).toContain("Restore its recorded lines");
+    expect(r.json.problem).toContain("`bkit steps finish --step=build-plan-tasks`");
+    expect(r.json.problem).toContain("adds a takeover task whose tests step rewrites it");
   });
 
   it("the tests step's finish passes its own group's and taken-over tests", async () => {
@@ -4249,7 +5808,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
 
-  it("refuses a bkit.workflows.tasks edit with exit 13 before allocating takeovers or writing plan and status", async () => {
+  it("refuses a bkit.workflows.plan.tasks edit with exit 13 before allocating takeovers or writing plan and status", async () => {
     const { cwd, body } = twoTests();
     const capsPkg = (maxTestsPerGroup: number) =>
       `${JSON.stringify(
@@ -4257,11 +5816,13 @@ describe("bkit steps finish — the tests step touches only tests, the code step
           name: "x",
           bkit: {
             workflows: {
-              tasks: {
-                maxPerGroup: 5,
-                maxTestsPerGroup,
-                maxTestsPerTask: 10,
-                maxTestFilesPerTask: 3,
+              plan: {
+                tasks: {
+                  maxPerGroup: 5,
+                  maxTestsPerGroup,
+                  maxTestsPerTask: 10,
+                  maxTestFilesPerTask: 3,
+                },
               },
             },
           },
@@ -4294,7 +5855,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(cwd, TEST.file, body("2", "5"));
     const r = await run(cwd, [...EXECUTE, "--plan=plan.md"]);
     expect(r.code).toBe(13);
-    expect(r.json.changed).toContain("tasks.maxTestsPerGroup");
+    expect(r.json.changed).toContain("plan.tasks.maxTestsPerGroup");
     expect(planOf(cwd)).toBe(planBefore);
     expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
     expect(stepRows(cwd, "build-takeover")).toEqual([]);
@@ -4412,6 +5973,45 @@ describe("bkit steps finish — a step commit never changes bkit.workflows", () 
     expect(r.err).toContain("build.verify.maxAttempts");
     expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("refuses (exit 13) a commit that would change bkit.testing.maxLoadPerCore, naming it", async () => {
+    const cwd = repo();
+    const load = (maxLoadPerCore?: number) =>
+      `${JSON.stringify({ name: "x", bkit: { testing: { maxLoadPerCore } } }, null, 2)}\n`;
+    write(cwd, "package.json", load(2));
+    git(cwd, "add", "package.json");
+    git(cwd, "commit", "-q", "-m", "config");
+    write(cwd, "package.json", load(9));
+    const head = git(cwd, "rev-parse", "HEAD");
+    const r = await run(cwd, FINISH_SYNC);
+    expect(r.code).toBe(13);
+    expect(r.json.changed).toEqual(["testing.maxLoadPerCore"]);
+    expect(r.err).toContain("bkit.testing.maxLoadPerCore");
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("commits a bkit.testing.maxLoadPerCore written at the default a missing key already means", async () => {
+    const cwd = configured();
+    const verify = { build: { verify: { ask: true, maxAttempts: 2 } } };
+    write(
+      cwd,
+      "package.json",
+      `${JSON.stringify({ name: "x", bkit: { workflows: verify, testing: { maxLoadPerCore: 1 } } }, null, 2)}\n`,
+    );
+    expect((await run(cwd, FINISH_SYNC)).code).toBe(0);
+    expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).toContain("package.json");
+  });
+
+  it("commits a bkit.workflows change that only rewords comments", async () => {
+    const cwd = configured();
+    write(
+      cwd,
+      "package.json",
+      pkg({ comments: "a", build: { comments: "b", verify: { ask: true, maxAttempts: 2 } } }),
+    );
+    expect((await run(cwd, FINISH_SYNC)).code).toBe(0);
+    expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).toContain("package.json");
   });
 
   it("commits a package.json change outside bkit.workflows", async () => {
@@ -4893,6 +6493,7 @@ describe("required sections in every agent's report", () => {
     "bkit-build-plan-tasks": ["build", "build-plan-tasks"],
     "bkit-build-plan-tests": ["build", "build-plan-tests"],
     "bkit-build-plan-verify": ["build", "build-plan-verify"],
+    "bkit-build-test-proof": ["build", "build-test-proof"],
     "bkit-debug-failure-diagnose": ["debug", "debug-failure-diagnose"],
     "bkit-debug-failure-remediate": ["debug", "debug-failure-remediate"],
     "bkit-debug-failure-reproduce": ["debug", "debug-failure-reproduce"],
@@ -5007,11 +6608,7 @@ describe("required sections in every agent's report", () => {
 
   it.each([
     ["bkit-build-plan-verify", { "## Scope": "Group 1" }, []],
-    [
-      "bkit-debug-failure-diagnose",
-      { "## Verification Commands": "```bash\npnpm test\n```" },
-      ["--strategy=STANDARD"],
-    ],
+    ["bkit-debug-failure-diagnose", { "## Verification Commands": "```bash\npnpm test\n```" }, []],
     ["bkit-ship-deferred-sweep", {}, []],
     ["bkit-build-plan-current", {}, []],
   ])("finishes a filled %s report", async (agent, filled, extra) => {
@@ -5109,7 +6706,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     write(
       cwd,
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
     );
     write(cwd, "source.txt", "v2\n");
     fs.mkdirSync(path.join(cwd, ".git/hooks"), { recursive: true });
@@ -5118,6 +6715,183 @@ describe("bkit steps finish — a build code step makes the generated output cur
     return cwd;
   }
   const COPY = "cp source.txt built.txt && echo ran >> generate-ran.txt";
+
+  it("steps finish refuses failing bkit:generate instead of silently landing stale outputs", async () => {
+    const cwd = stale("echo generation-failed >&2; exit 1", "#!/bin/sh\nexit 0\n");
+    const head = git(cwd, "rev-parse", "HEAD");
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(cwd, EXECUTE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain("generation-failed");
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    expect(fs.readFileSync(path.join(cwd, "built.txt"), "utf-8")).toBe("v1\n");
+    expect(frictionRows(cwd)).toEqual([
+      expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+    ]);
+  });
+
+  function malformedGenerationFixture(bkit: Record<string, unknown>) {
+    const cwd = stale("printf '{broken' > package.json", "#!/bin/sh\nexit 0\n");
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+    Object.assign(pkg, bkit);
+    write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+    git(cwd, "add", "package.json");
+    git(cwd, "commit", "-qm", "package shape");
+    return cwd;
+  }
+
+  it("steps finish rejects malformed post-generation package for both HEAD workflow shapes", async () => {
+    for (const cwd of [
+      malformedGenerationFixture({}),
+      malformedGenerationFixture({ bkit: { workflows: { plan: { tasks: 5 } } } }),
+    ]) {
+      const head = git(cwd, "rev-parse", "HEAD");
+      const result = await run(cwd, EXECUTE);
+      expect(result.code).not.toBe(0);
+      expect(result.err).toMatch(
+        /package\.json.*(parse|invalid|malformed|JSON)|(parse|invalid|malformed).*package\.json/i,
+      );
+      expect(result.err).not.toContain("changed bkit.workflows");
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    }
+  });
+
+  describe("steps finish rejects non-object JSON or deleted package.json left by bkit:generate for both HEAD workflow shapes", () => {
+    const cases: Array<[string, string]> = [
+      ["null", "printf 'null\\n' > package.json"],
+      ["array", "printf '[]\\n' > package.json"],
+      ["string", "printf '\"text\"\\n' > package.json"],
+      ["deleted", "rm -f package.json"],
+    ];
+    const shapes: Array<[string, Record<string, unknown>]> = [
+      ["no-workflows", {}],
+      ["with-workflows", { bkit: { workflows: { plan: { tasks: 5 } } } }],
+    ];
+    for (const [kind, cmd] of cases) {
+      for (const [shapeName, bkit] of shapes) {
+        const label = `${kind}/${shapeName}`;
+        it(label, async () => {
+          const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
+          const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+          Object.assign(pkg, bkit);
+          write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+          git(cwd, "add", "package.json");
+          git(cwd, "commit", "-qm", "package shape");
+          const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
+          const head = git(cwd, "rev-parse", "HEAD");
+          vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+          let result: Awaited<ReturnType<typeof run>>;
+          try {
+            result = await run(cwd, EXECUTE);
+          } finally {
+            vi.unstubAllEnvs();
+          }
+          expect(result.code, `${label}: ${result.err}`).toBe(1);
+          expect(result.err, label).not.toContain("changed bkit.workflows");
+          expect(result.err, label).toMatch(
+            /package\.json.*(malformed|missing|object|deleted|invalid|JSON)|(malformed|missing|deleted).*package\.json/i,
+          );
+          expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
+          expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
+          expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
+          expect(frictionRows(cwd), label).toEqual([
+            expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+          ]);
+        });
+      }
+    }
+  });
+
+  describe("steps finish rejects deleted or non-object post-generation package.json for both HEAD workflow shapes", () => {
+    const cases: Array<[string, string]> = [
+      ["deleted", "rm -f package.json"],
+      ["null", "printf 'null\\n' > package.json"],
+      ["array", "printf '[]\\n' > package.json"],
+      ["string", "printf '\"text\"\\n' > package.json"],
+      ["number", "printf '42\\n' > package.json"],
+    ];
+    const shapes: Array<[string, Record<string, unknown>]> = [
+      ["no-workflows", {}],
+      ["with-workflows", { bkit: { workflows: { plan: { tasks: 5 } } } }],
+    ];
+    for (const [kind, cmd] of cases) {
+      for (const [shapeName, bkit] of shapes) {
+        const label = `${kind}/${shapeName}`;
+        it(label, async () => {
+          const cwd = stale(cmd, "#!/bin/sh\nexit 0\n");
+          const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"));
+          Object.assign(pkg, bkit);
+          write(cwd, "package.json", JSON.stringify(pkg) + "\n");
+          git(cwd, "add", "package.json");
+          git(cwd, "commit", "-qm", "package shape");
+          const beforeBytes = fs.readFileSync(path.join(cwd, "package.json"), "utf-8");
+          const head = git(cwd, "rev-parse", "HEAD");
+          vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+          let result: Awaited<ReturnType<typeof run>>;
+          try {
+            result = await run(cwd, EXECUTE);
+          } finally {
+            vi.unstubAllEnvs();
+          }
+          expect(result.code, `${label}: ${result.err}`).toBe(1);
+          expect(result.err, label).not.toContain("changed bkit.workflows");
+          expect(result.err, label).toMatch(
+            /package\.json.*(malformed|deleted|object|invalid|JSON)|(malformed|deleted).*package\.json/i,
+          );
+          expect(git(cwd, "rev-parse", "HEAD"), label).toBe(head);
+          expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8"), label).toBe(SEED);
+          expect(fs.readFileSync(path.join(cwd, "package.json"), "utf-8"), label).toBe(beforeBytes);
+          expect(frictionRows(cwd), label).toEqual([
+            expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+          ]);
+        });
+      }
+    }
+  });
+
+  function shortGenerationTimeout() {
+    const realSpawn = originalChildProcess.spawnSync;
+    const bounds: Array<number | undefined> = [];
+    const spy = vi.spyOn(childProcess, "spawnSync").mockImplementation((command, args, options) => {
+      if (Array.isArray(args) && args.includes("bkit:generate")) {
+        bounds.push(options?.timeout);
+        return realSpawn(command, args, { ...options, timeout: 1000, killSignal: "SIGKILL" });
+      }
+      return realSpawn(command, args, options);
+    });
+    return { spy, bounds };
+  }
+
+  it("steps finish bounds generation and records timeout without committing", async () => {
+    const cwd = stale("exec sleep 10", "#!/bin/sh\nexit 0\n");
+    const head = git(cwd, "rev-parse", "HEAD");
+    const { spy, bounds } = shortGenerationTimeout();
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(cwd, EXECUTE);
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(bounds).toHaveLength(1);
+    expect(bounds[0]).toBeGreaterThan(0);
+    expect(Number.isFinite(bounds[0])).toBe(true);
+    expect(result.code).not.toBe(0);
+    expect(result.err).toMatch(/timed?\s*out|ETIMEDOUT/i);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    expect(frictionRows(cwd)).toEqual([
+      expect.objectContaining({ key: "steps-finish-generate/build-plan-tasks" }),
+    ]);
+  });
 
   it("a code step finish builds the declared bkit:generate output first, so a stale-output hook lets the commit through", async () => {
     const cwd = stale(COPY);
@@ -5184,45 +6958,62 @@ describe("bkit steps finish — a build code step makes the generated output cur
           .map((l) => JSON.parse(l) as Record<string, unknown>)
       : [];
   };
-  async function landsDespiteFailedGenerate(verdict: string) {
+  /** Finish refuses the failed generation, then lands once the fixture's generation is repaired. */
+  async function refusesFailedGenerate(verdict: string) {
     const cwd = stale(BOOM, "#!/bin/sh\nexit 0\n");
     failedLog(cwd, verdict);
     const head = git(cwd, "rev-parse", "HEAD");
     vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
-    const r = await run(cwd, EXECUTE);
-    vi.unstubAllEnvs();
-    expect(r.code).toBe(0);
+    let r: Awaited<ReturnType<typeof run>>;
+    try {
+      r = await run(cwd, EXECUTE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(r.code).toBe(1);
     expect(r.err).toContain("generate-boom");
     expect(r.json.generate).toBe("failed");
-    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(head);
-    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).not.toBe(SEED);
+    expect(r.json.verdict).toBe(verdict);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
+    expect(fs.readFileSync(path.join(cwd, "source.txt"), "utf-8")).toBe("v2\n");
     expect(frictionRows(cwd)).toHaveLength(1);
+    write(
+      cwd,
+      "package.json",
+      `${JSON.stringify({ name: "x", scripts: { "bkit:generate": COPY } }, null, 2)}\n`,
+    );
+    const again = await run(cwd, EXECUTE);
+    expect(again.code, again.err).toBe(0);
+    expect(again.json.generate).toBe("ran");
+    expect(again.json.verdict).toBe(verdict);
+    expect(git(cwd, "rev-list", "--count", `${head}..HEAD`)).toBe("1");
+    expect(git(cwd, "show", "HEAD:built.txt")).toBe("v2");
+    expect(stepRows(cwd)).toHaveLength(1);
     return { cwd, r };
   }
 
-  it("a FAIL code step whose bkit:generate fails still lands its row so the remediate loop runs", async () => {
-    const { r } = await landsDespiteFailedGenerate("FAIL");
+  it("a FAIL code step whose bkit:generate fails is refused, then lands its row with the FAIL verdict once generation is repaired", async () => {
+    const { r } = await refusesFailedGenerate("FAIL");
     expect(r.json.verdict).toBe("FAIL");
   });
 
-  it("a HANDOVER code step whose bkit:generate fails still lands its row so the handover re-run happens", async () => {
-    const { r } = await landsDespiteFailedGenerate("HANDOVER");
+  it("a HANDOVER code step whose bkit:generate fails is refused, then lands its row with the HANDOVER verdict once generation is repaired", async () => {
+    const { r } = await refusesFailedGenerate("HANDOVER");
     expect(r.json.verdict).toBe("HANDOVER");
   });
 
-  it("a PASS code step whose bkit:generate fails lands with generate failed, a friction row and the commit", async () => {
-    const { cwd, r } = await landsDespiteFailedGenerate("PASS");
-    expect(r.json.verdict).toBe("PASS");
+  it("a PASS code step whose bkit:generate fails is refused with a friction row and no commit, then lands once generation is repaired", async () => {
+    const { cwd } = await refusesFailedGenerate("PASS");
     expect(frictionRows(cwd)[0]).toEqual(
       expect.objectContaining({
         kind: "friction",
         by: { workflow: "build", step: "build-plan-tasks" },
       }),
     );
-    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toContain("build-plan-tasks");
   });
 
-  it("a bkit:generate killed by a signal lands the step with generate failed, a friction row and a log line that names the signal", async () => {
+  it("a bkit:generate killed by a signal is refused with a friction row, no commit and a log line that names the signal", async () => {
     const cwd = stale("true", "#!/bin/sh\nexit 0\n");
     const head = git(cwd, "rev-parse", "HEAD");
     // A pnpm stand-in that kills itself, so the generate call's own child ends by a signal.
@@ -5238,25 +7029,30 @@ describe("bkit steps finish — a build code step makes the generated output cur
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(1);
     expect(r.json.generate).toBe("failed");
-    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(head);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
     expect(frictionRows(cwd)).toHaveLength(1);
     expect(r.err).toContain("SIGKILL");
     expect(r.err).not.toContain("undefined");
   });
 
-  it("a failing bkit:generate exits 0, not 16, and lands the step row, the commit and one friction row", async () => {
+  it("a failing bkit:generate exits 1, not 16, and writes no step row or commit and one friction row", async () => {
     const cwd = stale(BOOM, "#!/bin/sh\nexit 0\n");
     const head = git(cwd, "rev-parse", "HEAD");
     vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
-    const r = await run(cwd, EXECUTE);
-    vi.unstubAllEnvs();
-    expect(r.code).toBe(0);
+    let r: Awaited<ReturnType<typeof run>>;
+    try {
+      r = await run(cwd, EXECUTE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(r.code).toBe(1);
     expect(r.code).not.toBe(16);
     expect(r.err).toContain("generate-boom");
-    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(head);
-    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).not.toBe(SEED);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(SEED);
     expect(frictionRows(cwd)).toHaveLength(1);
   });
 
@@ -5493,7 +7289,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     expect(r.err).toContain("structured write");
   });
 
-  it("a failed bkit:generate friction row is not folded into an earlier test-lock row of the same step", async () => {
+  it("a refused bkit:generate failure row is not folded into an earlier test-lock row of the same step", async () => {
     const cwd = stale(BOOM, OK_HOOK);
     vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
     const seed = frictionRow({
@@ -5511,7 +7307,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     expect(appendFrictionRow(cwd, seed).ok).toBe(true);
     const r = await run(cwd, EXECUTE);
     vi.unstubAllEnvs();
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(1);
     const rows = frictionRows(cwd);
     expect(rows.length).toBeGreaterThanOrEqual(2);
     expect(rows[rows.length - 1]?.["summary"]).toBe("bkit:generate failed at a code step's finish");
@@ -5720,5 +7516,1850 @@ describe("bkit steps finish — a build code step makes the generated output cur
     const rerun = await finishWith("plan.md");
     expect(rerun.code, rerun.err).toBe(0);
     expect(git(cwd, "rev-parse", "HEAD")).not.toBe(headBefore);
+  });
+
+  it("folds task ticking into build-plan-verify so partial ticks do not leak into Step 9 scan-diff --since-step", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/1-x"), { recursive: true });
+    const planRel = "docs/plans/202612/1-x-plan.md";
+    const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Demo",
+      "",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** First task",
+      "<!-- bkit:task 1 end -->",
+      "",
+      "<!-- bkit:task 2 start -->",
+      "- [ ] **TASK 2:** Second task",
+      "<!-- bkit:task 2 end -->",
+      "",
+      "<!-- bkit:task 3 start -->",
+      "- [ ] **TASK 3:** Gapped task",
+      "<!-- bkit:task 3 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+    write(cwd, planRel, planBody);
+    const baseSha = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      statusRel,
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-14T10:00:00Z",
+        parentSha: baseSha,
+      }) + "\n",
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "start build");
+
+    const greenRel = "docs/plans/202612/logs/1-x/build-tests-green-1-1.md";
+    write(
+      cwd,
+      greenRel,
+      [
+        "Enforced: true",
+        "Verdict: FAIL",
+        "Gaps: 1",
+        "Unproven: 0",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "## Gaps",
+        "",
+        "- Task 3 `red`: test still failing",
+        "",
+      ].join("\n"),
+    );
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    write(
+      cwd,
+      verifyRel,
+      [
+        "Verdict: CONCERNS",
+        "Failures: 1",
+        "Fixable: true",
+        "Tasks: 2, 3",
+        "Loosened: none",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Verify",
+        "",
+        "## Scope",
+        "Group 1",
+        "",
+        "## Groups Verified",
+        "None",
+        "",
+        "## Integration Gaps",
+        "None",
+        "",
+        "## Previously Attempted",
+        "None",
+        "",
+        "## Notes",
+        "Task 2 done; Task 1 open; Task 3 gapped by tests green.",
+        "",
+        "## Identified Gaps Log",
+        "TASK 1: missing implementation — Fixable: true",
+        "",
+      ].join("\n"),
+    );
+
+    const verified = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md`,
+      `--plan=${planRel}`,
+      `--green=docs/plans/202612/logs/1-x/build-tests-green-1-<attempt>.md`,
+      "--message=chore(1-x): plan-verify group 1 attempt <attempt>",
+    ]);
+    expect(verified.code, verified.err).toBe(0);
+    expect(verified.json.ticked).toEqual([2]);
+    const planAfterVerify = fs.readFileSync(path.join(cwd, planRel), "utf-8");
+    expect(planAfterVerify).toContain("- [ ] **TASK 1:**");
+    expect(planAfterVerify).toContain("- [x] **TASK 2:**");
+    expect(planAfterVerify).toContain("- [ ] **TASK 3:**");
+    // Working tree is clean: the [x] tick landed inside the build-plan-verify commit.
+    expect(git(cwd, "status", "--porcelain")).toBe("");
+
+    // Step 9 runs an empty / log-only fix round (build-group-gate was skipped on CONCERNS).
+    const fixLogRel = "docs/plans/202612/logs/1-x/build-plan-gaps-remediate-1-1-log.md";
+    write(
+      cwd,
+      fixLogRel,
+      [
+        "Verdict: PASS",
+        "Fixed: 1",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Gaps",
+        "",
+        "## Remediation Log",
+        "DONE — Gap 1: log-only round",
+        "",
+      ].join("\n"),
+    );
+    const fixFinish = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+      "--attempt-of=build-plan-verify:current",
+      "--agent=bkit-build-plan-gaps-remediate",
+      `--artifact=${fixLogRel}`,
+      "--message=chore(1-x): plan-gaps-remediate group 1 attempt 1",
+    ]);
+    expect(fixFinish.code, fixFinish.err).toBe(0);
+
+    // stepBase for build-plan-gaps-remediate resolves the build-plan-verify commit (which already
+    // holds Task 2's [x] tick), so scan-diff --since-step on the plan file exits 1 (no progress).
+    const noProgress = await run(cwd, [
+      "branches",
+      "scan-diff",
+      "--since-step=build-plan-gaps-remediate",
+      `--file=${statusRel}`,
+      "--paths=^docs/plans/202612/1-x-plan\\.md$",
+    ]);
+    expect(noProgress.code, noProgress.err).toBe(1);
+
+    // A fix round that genuinely edits the plan file (e.g. fixing a matrix row) exits 0.
+    write(cwd, planRel, planAfterVerify + "\n<!-- matrix update -->\n");
+    const fixLog2Rel = "docs/plans/202612/logs/1-x/build-plan-gaps-remediate-1-2-log.md";
+    write(
+      cwd,
+      fixLog2Rel,
+      [
+        "Verdict: PASS",
+        "Fixed: 1",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Gaps",
+        "",
+        "## Remediation Log",
+        "DONE — Gap 1: updated plan matrix",
+        "",
+      ].join("\n"),
+    );
+    const fixFinish2 = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-gaps-remediate",
+      `--artifact=${fixLog2Rel}`,
+      "--message=chore(1-x): plan-gaps-remediate group 1 attempt 2",
+    ]);
+    expect(fixFinish2.code, fixFinish2.err).toBe(0);
+
+    const planProgress = await run(cwd, [
+      "branches",
+      "scan-diff",
+      "--since-step=build-plan-gaps-remediate",
+      `--file=${statusRel}`,
+      "--paths=^docs/plans/202612/1-x-plan\\.md$",
+    ]);
+    expect(planProgress.code, planProgress.err).toBe(0);
+  });
+
+  it("folds cross-group task ticking into build-plan-verify-holistic commit", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/1-x"), { recursive: true });
+    const planRel = "docs/plans/202612/1-x-plan.md";
+    const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+    write(
+      cwd,
+      planRel,
+      [
+        "# Plan",
+        "",
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: First",
+        "",
+        "<!-- bkit:task 1 start -->",
+        "- [x] **TASK 1:** Already ticked",
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+        "",
+        "<!-- bkit:group 2 start -->",
+        "### TASK GROUP 2: Second",
+        "",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** Satisfied in holistic",
+        "<!-- bkit:task 2 end -->",
+        "<!-- bkit:group 2 end -->",
+        "",
+      ].join("\n"),
+    );
+    const baseSha = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      statusRel,
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-14T10:00:00Z",
+        parentSha: baseSha,
+      }) + "\n",
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "start holistic");
+
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-1.md";
+    write(
+      cwd,
+      verifyRel,
+      [
+        "Verdict: PASS",
+        "Failures: 0",
+        "Fixable: false",
+        "Tasks: 1, 2",
+        "Loosened: none",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Verify",
+        "",
+        "## Scope",
+        "Holistic",
+        "",
+        "## Groups Verified",
+        "Group 1, Group 2",
+        "",
+        "## Integration Gaps",
+        "None",
+        "",
+        "## Previously Attempted",
+        "None",
+        "",
+        "## Notes",
+        "All satisfied.",
+        "",
+        "## Identified Gaps Log",
+        "None",
+        "",
+      ].join("\n"),
+    );
+
+    const finished = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify-holistic",
+      "--attempt-of=build-plan-verify-holistic:next",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-<attempt>.md`,
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify-holistic attempt <attempt>",
+    ]);
+    expect(finished.code, finished.err).toBe(0);
+    expect(finished.json.ticked).toEqual([2]);
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toContain("- [x] **TASK 2:**");
+    expect(git(cwd, "status", "--porcelain")).toBe("");
+  });
+});
+
+describe("bkit steps finish — plan tick rollback and Tasks validation", () => {
+  function seedVerifyRepo() {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/1-x"), { recursive: true });
+    const planRel = "docs/plans/202612/1-x-plan.md";
+    const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: First",
+      "",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** First task",
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+      "<!-- bkit:group 2 start -->",
+      "### TASK GROUP 2: Second",
+      "",
+      "<!-- bkit:task 2 start -->",
+      "- [ ] **TASK 2:** Second task",
+      "<!-- bkit:task 2 end -->",
+      "<!-- bkit:group 2 end -->",
+      "",
+    ].join("\n");
+    write(cwd, planRel, planBody);
+    const baseSha = git(cwd, "rev-parse", "HEAD");
+    const statusBody =
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-14T10:00:00Z",
+        parentSha: baseSha,
+      }) + "\n";
+    write(cwd, statusRel, statusBody);
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "start build");
+    return { cwd, planRel, statusRel, planBody, statusBody };
+  }
+
+  function verifyArtifact(tasksHeader: string, scope = "Group 1") {
+    return [
+      "Verdict: PASS",
+      "Failures: 0",
+      "Fixable: false",
+      `Tasks: ${tasksHeader}`,
+      "Loosened: none",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Verify",
+      "",
+      "## Scope",
+      scope,
+      "",
+      "## Groups Verified",
+      scope,
+      "",
+      "## Integration Gaps",
+      "None",
+      "",
+      "## Previously Attempted",
+      "None",
+      "",
+      "## Notes",
+      "All satisfied.",
+      "",
+      "## Identified Gaps Log",
+      "None",
+      "",
+    ].join("\n");
+  }
+
+  it("rolls back ticked plan file when writeStepRow throws during build-plan-verify finish", async () => {
+    const { cwd, planRel, statusRel, planBody } = seedVerifyRepo();
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    write(cwd, verifyRel, verifyArtifact("1"));
+
+    const res = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md",
+      `--plan=${planRel}`,
+    ]);
+
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--message");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(git(cwd, "diff", "--", planRel)).toBe("");
+  });
+
+  it("emits empty ticked array when build-plan-verify commit fails and rolls back plan ticks", async () => {
+    const { cwd, planRel, statusRel, planBody } = seedVerifyRepo();
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    write(cwd, verifyRel, verifyArtifact("1"));
+    write(cwd, ".git/hooks/pre-commit", "#!/bin/sh\necho blocked >&2\nexit 1\n");
+    fs.chmodSync(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+
+    const res = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md",
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify group 1 attempt <attempt>",
+    ]);
+
+    expect(res.code).toBe(8);
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(res.json.ticked).toEqual([]);
+  });
+
+  it("returns EXIT_INVALID with reask when build-plan-verify artifact has malformed or out-of-group Tasks header", async () => {
+    const { cwd, planRel, statusRel, planBody, statusBody } = seedVerifyRepo();
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    const verifyArgs = [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md",
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify group 1 attempt <attempt>",
+    ];
+
+    // Malformed Tasks header in group mode.
+    write(cwd, verifyRel, verifyArtifact("TASK 1"));
+    const malformed = await run(cwd, verifyArgs);
+    expect(malformed.code, malformed.err).toBe(6);
+    expect(malformed.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: verifyRel,
+    });
+    expect(malformed.json.problem).toContain("Tasks:");
+    expect(malformed.json.problem).not.toContain("--tasks");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBody);
+
+    // Out-of-group task number (task 2 belongs to group 2, not group 1).
+    write(cwd, verifyRel, verifyArtifact("2"));
+    const outOfGroup = await run(cwd, verifyArgs);
+    expect(outOfGroup.code, outOfGroup.err).toBe(6);
+    expect(outOfGroup.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: verifyRel,
+    });
+    expect(outOfGroup.json.problem).toContain("Tasks:");
+    expect(outOfGroup.json.problem).not.toContain("--tasks");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBody);
+
+    // Malformed Tasks header in holistic mode.
+    const holisticRel = "docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-1.md";
+    const holisticArgs = [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify-holistic",
+      "--attempt-of=build-plan-verify-holistic:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-<attempt>.md",
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify-holistic attempt <attempt>",
+    ];
+    write(cwd, holisticRel, verifyArtifact("Group 1: 1", "Holistic"));
+    const holisticMalformed = await run(cwd, holisticArgs);
+    expect(holisticMalformed.code, holisticMalformed.err).toBe(6);
+    expect(holisticMalformed.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: holisticRel,
+    });
+    expect(holisticMalformed.json.problem).toContain("Tasks:");
+    expect(holisticMalformed.json.problem).not.toContain("--tasks");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBody);
+
+    // Task absent from the plan in holistic mode.
+    write(cwd, holisticRel, verifyArtifact("99", "Holistic"));
+    const missingTask = await run(cwd, holisticArgs);
+    expect(missingTask.code, missingTask.err).toBe(6);
+    expect(missingTask.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: holisticRel,
+    });
+    expect(missingTask.json.problem).toContain("Tasks:");
+    expect(missingTask.json.problem).not.toContain("--tasks");
+
+    // CLI input errors (e.g. missing --plan file) still exit 2 without reask.
+    write(cwd, verifyRel, verifyArtifact("1"));
+    const badPlan = await run(cwd, [
+      ...verifyArgs.filter((a) => !a.startsWith("--plan=")),
+      "--plan=docs/plans/202612/missing-plan.md",
+    ]);
+    expect(badPlan.code).toBe(2);
+    expect(badPlan.json).toBeUndefined();
+  });
+});
+
+describe("steps without strategy flags or row fields", () => {
+  it("steps gate requires no strategy on fix or diagnose rows and steps done/finish reject --strategy", async () => {
+    for (const key of [
+      "build/build-plan-gaps-remediate",
+      "build/build-plan-gaps-remediate-holistic",
+      "build/build-failure-diagnose",
+      "build/build-failure-remediate",
+      "debug/debug-failure-diagnose",
+      "debug/debug-failure-remediate",
+    ]) {
+      expect(ROW_FIELDS[key], key).toEqual(["attempt"]);
+    }
+
+    const cwd = repo();
+    const base = ["--file=logs/status.jsonl", "--workflow=build", "--step=build-failure-diagnose"];
+
+    const doneWithFlag = await run(cwd, [
+      "steps",
+      "done",
+      ...base,
+      "--attempt=1",
+      "--strategy=STANDARD",
+      "--commit=none",
+    ]);
+    expect(doneWithFlag.code).toBe(2);
+    expect(doneWithFlag.err).toContain("--strategy");
+
+    const finishWithFlag = await run(cwd, [
+      "steps",
+      "finish",
+      ...base,
+      "--attempt-of=build-run-tests:next",
+      "--strategy=STANDARD",
+      "--agent=bkit-debug-failure-diagnose",
+      "--artifact=logs/verify-1.md",
+      "--message=chore(1-x): diagnose",
+    ]);
+    expect(finishWithFlag.code).toBe(2);
+    expect(finishWithFlag.err).toContain("--strategy");
+
+    // A diagnose row with only attempt (no strategy) passes steps gate.
+    const doneClean = await run(cwd, ["steps", "done", ...base, "--attempt=1", "--commit=none"]);
+    expect(doneClean.code, doneClean.err).toBe(0);
+    const gated = await run(cwd, ["steps", "gate", ...base, "--attempt=1"]);
+    expect(gated.code, gated.err).toBe(0);
+  });
+});
+
+describe("bkit steps finish — compaction advice", () => {
+  const LOG = "docs/plans/202610/logs/eng-9-x";
+  const HOST_ID_VARS = [
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "OPENCODE_SESSION_ID",
+    "CURSOR_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_APP_DATA_DIR",
+    "AGY_CLI_AUTO_COMPACT_OVERRIDE",
+    "BKIT_COMPACTION_ADVICE",
+  ];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  function launchedBy(ancestry: string[]): void {
+    const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ps-")));
+    const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-hooks-")));
+    dirs.push(bin, tmpRoot);
+    const start = "Sat Dec 12 10:00:00 2026";
+    const pids = [process.ppid, ...ancestry.slice(1).map((_, i) => 700_001 + i)];
+    const lines = ancestry.map((name, i) => `${pids[i]} ${pids[i + 1] ?? 1} ${start} ${name}`);
+    fs.writeFileSync(path.join(bin, "ps"), `#!/bin/sh\ncat <<'PS'\n${lines.join("\n")}\nPS\n`, {
+      mode: 0o755,
+    });
+    spawnSync(path.join(bin, "ps"), { encoding: "utf-8" });
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+    vi.stubEnv("TMPDIR", tmpRoot);
+    for (const name of HOST_ID_VARS) vi.stubEnv(name, "");
+  }
+
+  function writeAgyTranscript(rootDir: string, id: string, input: number, cacheRead: number): void {
+    const file = path.join(rootDir, "brain", id, ".system_generated", "logs", "transcript.jsonl");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-10-19T01:00:00Z",
+        model: "gemini-3.5-pro",
+        input_tokens: input,
+        cache_read_tokens: cacheRead,
+      }) + "\n",
+      "utf8",
+    );
+  }
+
+  function setupAgyEnv(
+    convId: string,
+    tokens: { input: number; cacheRead: number } | null,
+  ): string {
+    const appDataDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-agy-")));
+    dirs.push(appDataDir);
+    launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
+    vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", convId);
+    vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
+    if (tokens !== null) writeAgyTranscript(appDataDir, convId, tokens.input, tokens.cacheRead);
+    return appDataDir;
+  }
+
+  function compactionRepo(): string {
+    const cwd = repo();
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        name: "fixture",
+        bkit: { providers: { autoCompactWindow: 300000 }, tracker: { default: "linear" } },
+      }),
+    );
+    fs.mkdirSync(path.join(cwd, LOG), { recursive: true });
+    write(
+      cwd,
+      `${LOG}/status.jsonl`,
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-10-19T00:00:00Z",
+      }) + "\n",
+    );
+    write(
+      cwd,
+      `${LOG}/verify-1.md`,
+      [
+        "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: none\nLoosened: none\n<!-- verdict:end -->\n",
+        "## Scope\n\nGroup 1\n\n## Groups Verified\n\nNone\n\n## Integration Gaps\n\nNone\n",
+        "## Previously Attempted\n\nNone\n\n## Notes\n\nEvery task landed.\n\n## Identified Gaps Log\n\nNone\n",
+      ].join("\n"),
+    );
+    git(cwd, "add", "package.json", `${LOG}/status.jsonl`, `${LOG}/verify-1.md`);
+    git(cwd, "commit", "-q", "-m", "seed");
+    return cwd;
+  }
+
+  function stubLinear(succeed = true): string[] {
+    const sent: string[] = [];
+    vi.stubEnv("BKIT_LINEAR_API_KEY", "k");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: RequestInit) => {
+        const q = JSON.parse(String(init.body)) as { variables: { input: { body: string } } };
+        sent.push(q.variables.input.body);
+        if (!succeed) return new Response("error", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            data: { commentCreate: { success: true, comment: { url: "https://l/c/1" } } },
+          }),
+        );
+      }),
+    );
+    return sent;
+  }
+
+  const finishArgs = (...extra: string[]) => [
+    "steps",
+    "finish",
+    `--file=${LOG}/status.jsonl`,
+    "--workflow=build",
+    "--step=build-plan-verify",
+    "--group=1",
+    "--attempt=1",
+    "--agent=bkit-build-plan-verify",
+    `--artifact=${LOG}/verify-1.md`,
+    "--message=chore(eng-9-x): plan-verify",
+    ...extra,
+  ];
+
+  const readStatus = (cwd: string) =>
+    fs
+      .readFileSync(path.join(cwd, LOG, "status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+  it("steps finish appends compaction advice sentence to comment and progressLine and commits advice row", async () => {
+    setupAgyEnv("conv-advise-1", { input: 12480, cacheRead: 300000 });
+    const cwd = compactionRepo();
+    const sent = stubLinear(true);
+
+    const r = await run(cwd, finishArgs("--number=7", "--title=Plan Verify", "--post"));
+    expect(r.code, r.err).toBe(0);
+    const expectedSentence =
+      "Step 7: context was 312,480 tokens, over the 300,000-token window. If you are present, run /compact in this chat; the workflow carries on.";
+    expect(r.json.comment).toContain(expectedSentence);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(expectedSentence);
+    expect(r.json.progressLine).toContain(` · ${expectedSentence}`);
+
+    const adviceRows = readStatus(cwd).filter((row) => row.type === "compaction-advice");
+    expect(adviceRows).toHaveLength(1);
+    expect(adviceRows[0]).toMatchObject({
+      type: "compaction-advice",
+      result: "advised",
+      stepLabel: "7",
+      size: 312480,
+      window: 300000,
+      posted: true,
+    });
+    const committedStatus = git(cwd, "show", `HEAD:${LOG}/status.jsonl`);
+    expect(committedStatus).toContain('"type":"compaction-advice"');
+
+    // Omitted --number fallback must still produce a valid step label (never "Step undefined").
+    const cwd2 = compactionRepo();
+    const r2 = await run(cwd2, finishArgs());
+    expect(r2.code, r2.err).toBe(0);
+    expect(r2.json.progressLine).toContain(
+      "context was 312,480 tokens, over the 300,000-token window. If you are present, run /compact in this chat; the workflow carries on.",
+    );
+    expect(r2.json.progressLine).not.toContain("Step undefined");
+    const rows2 = readStatus(cwd2).filter((row) => row.type === "compaction-advice");
+    expect(rows2).toHaveLength(1);
+    expect(rows2[0]).toMatchObject({ result: "advised", posted: false });
+    expect(typeof rows2[0].stepLabel).toBe("string");
+    expect(String(rows2[0].stepLabel).length).toBeGreaterThan(0);
+  });
+
+  it("steps finish carries an unposted advice sentence to the next posted step comment and writes delivered", async () => {
+    setupAgyEnv("conv-carry-1", { input: 12480, cacheRead: 300000 });
+    const cwd = compactionRepo();
+
+    // First step does not pass --post -> advised row records posted: false with stepLabel "7".
+    const r1 = await run(cwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(r1.code, r1.err).toBe(0);
+    const expectedSentence =
+      "Step 7: context was 312,480 tokens, over the 300,000-token window. If you are present, run /compact in this chat; the workflow carries on.";
+    expect(r1.json.progressLine).toContain(` · ${expectedSentence}`);
+    expect(readStatus(cwd).filter((row) => row.type === "compaction-advice")).toMatchObject([
+      { result: "advised", posted: false, stepLabel: "7" },
+    ]);
+
+    // Second step posts a comment -> carries Step 7's sentence without repeating progressLine, writes delivered.
+    const sent = stubLinear(true);
+    const r2 = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=${LOG}/verify-1.md`,
+      "--message=chore(eng-9-x): plan-verify-2",
+      "--number=8",
+      "--title=Plan Verify 2",
+      "--post",
+    ]);
+    expect(r2.code, r2.err).toBe(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(expectedSentence);
+    expect(r2.json.comment).toContain(expectedSentence);
+    expect(r2.json.progressLine).not.toContain("/compact");
+    const adviceRows = readStatus(cwd).filter((row) => row.type === "compaction-advice");
+    expect(adviceRows.map((row) => row.result)).toEqual(["advised", "delivered"]);
+  });
+
+  it("steps finish advises when active and skips compaction advice while rebase is paused or kill switch is off", async () => {
+    setupAgyEnv("conv-guards-1", { input: 12480, cacheRead: 300000 });
+
+    // Control: active over-window chat advises.
+    const activeCwd = compactionRepo();
+    const active = await run(activeCwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(active.code, active.err).toBe(0);
+    expect(active.json.progressLine).toContain("/compact");
+    expect(readStatus(activeCwd).filter((row) => row.type === "compaction-advice")).toHaveLength(1);
+
+    // Kill switch off -> skips.
+    vi.stubEnv("BKIT_COMPACTION_ADVICE", "off");
+    const offCwd = compactionRepo();
+    const off = await run(offCwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(off.code, off.err).toBe(0);
+    expect(off.json.progressLine).not.toContain("/compact");
+    expect(readStatus(offCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+
+    // Paused rebase -> skips.
+    vi.stubEnv("BKIT_COMPACTION_ADVICE", "");
+    const rebaseCwd = compactionRepo();
+    fs.mkdirSync(path.join(rebaseCwd, ".git", "rebase-merge"), { recursive: true });
+    const paused = await run(
+      rebaseCwd,
+      finishArgs("--number=7", "--title=Plan Verify", "--commit=none"),
+    );
+    expect(paused.code, paused.err).toBe(0);
+    expect(paused.json.progressLine).not.toContain("/compact");
+    expect(readStatus(rebaseCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+  });
+
+  it("steps finish records unreadable advice row and stderr line once per chat without failing the step", async () => {
+    setupAgyEnv("conv-unreadable-1", null);
+    const cwd = compactionRepo();
+
+    const r1 = await run(cwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(r1.code, r1.err).toBe(0);
+    expect(r1.err).toContain(
+      "[bkit-steps] compaction advice: size unreadable for antigravity chat",
+    );
+    expect(r1.err).toContain("(missing)");
+    expect(r1.json.progressLine).not.toContain("/compact");
+    const firstRows = readStatus(cwd).filter((row) => row.type === "compaction-advice");
+    expect(firstRows).toHaveLength(1);
+    expect(firstRows[0]).toMatchObject({ result: "unreadable", reason: "missing" });
+
+    // Second step in same chat & run -> no duplicate stderr or row.
+    const r2 = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=${LOG}/verify-1.md`,
+      "--message=chore(eng-9-x): plan-verify-2",
+      "--number=8",
+      "--title=Plan Verify 2",
+    ]);
+    expect(r2.code, r2.err).toBe(0);
+    expect(r2.err).not.toContain("size unreadable");
+    expect(readStatus(cwd).filter((row) => row.type === "compaction-advice")).toHaveLength(1);
+  });
+
+  it("steps finish fails open when compaction advice throws, logging fail-open stderr and keeping step commit intact", async () => {
+    setupAgyEnv("conv-throw-1", { input: 12480, cacheRead: 300000 });
+    const cwd = compactionRepo();
+    const sent = stubLinear(true);
+    agySizeThrow.message = "simulated reader crash";
+
+    const r = await run(cwd, finishArgs("--number=7", "--title=Plan Verify", "--post"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("[bkit-steps] compaction advice error (fail-open):");
+    expect(r.err).toContain("simulated reader crash");
+    expect(r.json.commit).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain("/compact");
+    expect(readStatus(cwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+    expect(readStatus(cwd).some((row) => row.type === "step-done")).toBe(true);
+  });
+
+  it("steps finish advises on an over-window fixture while steps done and steps gate stay silent", async () => {
+    setupAgyEnv("conv-scope-1", { input: 12480, cacheRead: 300000 });
+
+    // Control: steps finish advises on this fixture.
+    const finishCwd = compactionRepo();
+    const fin = await run(finishCwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(fin.code, fin.err).toBe(0);
+    expect(fin.json.progressLine).toContain("/compact");
+    expect(readStatus(finishCwd).filter((row) => row.type === "compaction-advice")).toHaveLength(1);
+
+    // steps done stays silent and writes no compaction-advice row.
+    const doneCwd = compactionRepo();
+    const doneRes = await run(doneCwd, [
+      "steps",
+      "done",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-current",
+      "--verdict=PASS",
+      "--failures=0",
+      "--group=1",
+      "--attempt=1",
+      `--artifact=${LOG}/verify-1.md`,
+      "--message=chore(eng-9-x): done",
+    ]);
+    expect(doneRes.code, doneRes.err).toBe(0);
+    expect(doneRes.json.progressLine).not.toContain("/compact");
+    expect(readStatus(doneCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+
+    // steps gate stays silent and writes no compaction-advice row.
+    const gateRes = await run(doneCwd, [
+      "steps",
+      "gate",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-current",
+      "--group=1",
+      "--allowed=PASS",
+      `--artifact=${LOG}/verify-1.md`,
+    ]);
+    expect(gateRes.code, gateRes.err).toBe(0);
+    expect(JSON.stringify(gateRes.json)).not.toContain("/compact");
+    expect(gateRes.err).not.toContain("/compact");
+    expect(readStatus(doneCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+  });
+
+  it("steps finish reads bkit.providers.autoCompactWindow from repo root when invoked from a subdirectory", async () => {
+    setupAgyEnv("conv-subdir-1", { input: 50_000, cacheRead: 150_000 });
+    const repoRoot = compactionRepo();
+    fs.writeFileSync(
+      path.join(repoRoot, "package.json"),
+      JSON.stringify({
+        name: "fixture",
+        bkit: { providers: { autoCompactWindow: 150_000 }, tracker: { default: "linear" } },
+      }),
+    );
+    const subDir = path.join(repoRoot, "docs");
+    git(repoRoot, "add", "package.json");
+    git(repoRoot, "commit", "-q", "-m", "lower compaction window");
+
+    const r = await run(subDir, [
+      "steps",
+      "finish",
+      "--file=plans/202610/logs/eng-9-x/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt=1",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=plans/202610/logs/eng-9-x/verify-1.md",
+      "--message=chore(eng-9-x): plan-verify",
+      "--number=7",
+      "--title=Plan Verify",
+    ]);
+
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.progressLine).toContain(
+      "Step 7: context was 200,000 tokens, over the 150,000-token window. If you are present, run /compact in this chat; the workflow carries on.",
+    );
+    const adviceRows = readStatus(repoRoot).filter((row) => row.type === "compaction-advice");
+    expect(adviceRows).toHaveLength(1);
+    expect(adviceRows[0]).toMatchObject({
+      type: "compaction-advice",
+      result: "advised",
+      stepLabel: "7",
+      size: 200_000,
+      window: 150_000,
+    });
+  });
+
+  it("steps finish fails before posting tracker comments or appending compaction-advice when installed raised pin is missing", async () => {
+    setupAgyEnv("conv-missing-raised-pin", { input: 12480, cacheRead: 300000 });
+    const cwd = compactionRepo();
+    fs.mkdirSync(path.join(cwd, ".codex/agents"), { recursive: true });
+    write(
+      cwd,
+      ".codex/agents/bkit-build-plan-gaps-remediate.toml",
+      'model = "gpt-5.3-codex"\nmodel_reasoning_effort = "medium"\n',
+    );
+    write(
+      cwd,
+      `${LOG}/remediate-1-log.md`,
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: the fixture gap — fixed (src/a.ts)\n",
+    );
+    git(
+      cwd,
+      "add",
+      ".codex/agents/bkit-build-plan-gaps-remediate.toml",
+      `${LOG}/remediate-1-log.md`,
+    );
+    git(cwd, "commit", "-q", "-m", "seed remediate");
+
+    const sent = stubLinear(true);
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-gaps-remediate",
+      `--artifact=${LOG}/remediate-1-log.md`,
+      "--tier=raised",
+      "--trend=stuck",
+      "--host=codex",
+      "--number=9",
+      "--title=Remediate Gaps",
+      "--post",
+      "--commit=none",
+    ]);
+
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("[bkit-steps]");
+    expect(r.err).toContain("bkit-build-plan-gaps-remediate-raised");
+    expect(sent).toEqual([]);
+    expect(readStatus(cwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+    expect(readStatus(cwd).filter((row) => row.type === "step-done")).toEqual([]);
+  });
+
+  it("steps finish converts missing prompts.md raised section into CommandError EXIT.NO instead of uncaught throw", async () => {
+    const fakePkg = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-pkg-")));
+    dirs.push(fakePkg);
+    fs.mkdirSync(path.join(fakePkg, ".bkit/core/.bkit"), { recursive: true });
+    fs.mkdirSync(path.join(fakePkg, ".bkit/core/prompts"), { recursive: true });
+    fs.copyFileSync(
+      path.join(REPO_ROOT, ".bkit/core/prompts/bkit-build-plan-gaps-remediate.md"),
+      path.join(fakePkg, ".bkit/core/prompts/bkit-build-plan-gaps-remediate.md"),
+    );
+    fs.writeFileSync(
+      path.join(fakePkg, ".bkit/core/.bkit/prompts.md"),
+      "# Prompts\n\nNo raised section.\n",
+      "utf8",
+    );
+    pkgRootOverride.dir = fakePkg;
+
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, ".codex/agents"), { recursive: true });
+    write(
+      cwd,
+      ".codex/agents/bkit-build-plan-gaps-remediate.toml",
+      'model = "gpt-5.3-codex"\nmodel_reasoning_effort = "medium"\n',
+    );
+    write(
+      cwd,
+      ".codex/agents/bkit-build-plan-gaps-remediate-raised.toml",
+      'model = "gpt-5.4"\nmodel_reasoning_effort = "medium"\n',
+    );
+    write(
+      cwd,
+      "logs/remediate-1-log.md",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: the fixture gap — fixed (src/a.ts)\n",
+    );
+
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-gaps-remediate",
+      "--artifact=logs/remediate-1-log.md",
+      "--tier=raised",
+      "--trend=stuck",
+      "--host=codex",
+      "--commit=none",
+    ]);
+
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("[bkit-steps]");
+    expect(r.err).toMatch(/raised subagent/i);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+  });
+});
+
+describe("steps finish build-challenge shared findings", () => {
+  const challengeArgs = [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    "--workflow=build",
+    "--step=build-challenge",
+    "--attempt=1",
+    "--field=round=1",
+    "--agent=bkit-build-challenge-1",
+    "--artifact=logs/challenge.md",
+    "--commit=none",
+  ];
+
+  it("steps finish writes challengeFindings with id, key, confidence, and no status and re-asks with exit 6 on out-of-set confidence", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/challenge.md",
+      [
+        "Verdict: FAIL",
+        "Failures: 1",
+        "<!-- verdict:end -->",
+        "## Findings Log",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Handle missing value.",
+        "  **Severity:** CRITICAL · **Fixable:** true · **Location:** `a.ts:10` · **Confidence:** possible · **Evidence:** `a.ts:10`",
+        "  - **DONE WHEN:** Missing values work.",
+        "  - **TEST FIRST:**",
+        "    - `a.test.ts` `missing value` fails on null",
+        "<!-- bkit:task 1 end -->",
+      ].join("\n"),
+    );
+
+    const ok = await run(cwd, challengeArgs);
+    expect(ok.code, ok.err).toBe(0);
+    const snapshot = ok.json.row.challengeFindings as Array<Record<string, unknown>>;
+    expect(snapshot).toHaveLength(1);
+    expect(snapshot[0]).toEqual({
+      id: "C1-1",
+      key: "a.ts:10|CRITICAL|Handle missing value.",
+      severity: "CRITICAL",
+      location: "a.ts:10",
+      title: "Handle missing value.",
+      goal: "in",
+      confidence: "possible",
+      confidenceMarked: true,
+    });
+    expect("status" in snapshot[0]!).toBe(false);
+
+    const cwdBad = repo();
+    write(
+      cwdBad,
+      "logs/challenge.md",
+      [
+        "Verdict: FAIL",
+        "Failures: 1",
+        "<!-- verdict:end -->",
+        "## Findings Log",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Handle missing value.",
+        "  **Severity:** CRITICAL · **Fixable:** true · **Location:** `a.ts:10` · **Confidence:** maybe",
+        "  - **DONE WHEN:** Missing values work.",
+        "  - **TEST FIRST:**",
+        "    - `a.test.ts` `missing value` fails on null",
+        "<!-- bkit:task 1 end -->",
+      ].join("\n"),
+    );
+
+    const bad = await run(cwdBad, challengeArgs);
+    expect(bad.code).toBe(6);
+    expect(bad.json.reask).toMatchObject({
+      agent: "bkit-build-challenge-1",
+      artifact: "logs/challenge.md",
+    });
+    expect(bad.json.problem).toContain("Confidence");
+  });
+
+  it("steps finish warns and appends best-effort friction row when all findings omit confidence", async () => {
+    const unmarkedReport = [
+      "Verdict: FAIL",
+      "Failures: 1",
+      "<!-- verdict:end -->",
+      "## Findings Log",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Handle missing value.",
+      "  **Severity:** CRITICAL · **Fixable:** true · **Location:** `a.ts:10`",
+      "  - **DONE WHEN:** Missing values work.",
+      "  - **TEST FIRST:**",
+      "    - `a.test.ts` `missing value` fails on null",
+      "<!-- bkit:task 1 end -->",
+    ].join("\n");
+
+    const cwd = repo();
+    write(cwd, "logs/challenge.md", unmarkedReport);
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    try {
+      const r = await run(cwd, challengeArgs);
+      expect(r.code, r.err).toBe(0);
+      expect(r.err).toMatch(/omit.*Confidence|unmarked/i);
+      const frictionPath = path.join(cwd, ".bkit", "friction.jsonl");
+      expect(fs.existsSync(frictionPath)).toBe(true);
+      const rows = fs
+        .readFileSync(frictionPath, "utf-8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(rows.some((row) => /confidence/i.test(JSON.stringify(row)))).toBe(true);
+
+      // Failing open when .bkit/friction.jsonl cannot be written (directory blocks file append).
+      const cwdFailOpen = repo();
+      fs.mkdirSync(path.join(cwdFailOpen, ".bkit", "friction.jsonl"), { recursive: true });
+      write(cwdFailOpen, "logs/challenge.md", unmarkedReport);
+      const rFailOpen = await run(cwdFailOpen, challengeArgs);
+      expect(rFailOpen.code, rFailOpen.err).toBe(0);
+      expect(rFailOpen.err).toMatch(/omit.*Confidence|unmarked/i);
+      const snap = rFailOpen.json.row.challengeFindings as Array<Record<string, unknown>>;
+      expect(snap).toHaveLength(1);
+      expect(snap[0]?.confidenceMarked).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("steps finish excludes same-round attempts from priorIds on a reformat retry", async () => {
+    const cwd = repo();
+    const statusLines = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:05:00Z",
+        attempt: 1,
+        round: 2,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: ["logs/challenge.md"],
+        challengeFindings: [
+          {
+            id: "C2-1",
+            key: "a.ts:10|HIGH|Attempt 1 first finding",
+            severity: "HIGH",
+            location: "a.ts:10",
+            title: "Attempt 1 first finding",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C2-2",
+            key: "b.ts:20|HIGH|Attempt 1 second finding",
+            severity: "HIGH",
+            location: "b.ts:20",
+            title: "Attempt 1 second finding",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ];
+    write(
+      cwd,
+      "logs/status.jsonl",
+      statusLines.map((row) => JSON.stringify(row)).join("\n") + "\n",
+    );
+    write(
+      cwd,
+      "logs/challenge.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 0",
+        "<!-- verdict:end -->",
+        "## Findings Log",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** First retried finding.",
+        "  **Severity:** HIGH · **Fixable:** true · **Location:** `a.ts:10` · **Confidence:** likely · **Prior:** C2-2",
+        "  - **DONE WHEN:** First finding is fixed.",
+        "  - **TEST FIRST:**",
+        "    - `a.test.ts` `first retried` fails on bug",
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** Second retried finding.",
+        "  **Severity:** HIGH · **Fixable:** true · **Location:** `b.ts:20` · **Confidence:** likely",
+        "  - **DONE WHEN:** Second finding is fixed.",
+        "  - **TEST FIRST:**",
+        "    - `b.test.ts` `second retried` fails on bug",
+        "<!-- bkit:task 2 end -->",
+      ].join("\n"),
+    );
+
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-challenge",
+      "--attempt=2",
+      "--field=round=2",
+      "--agent=bkit-build-challenge-1",
+      "--artifact=logs/challenge.md",
+      "--commit=none",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    const snapshot = r.json.row.challengeFindings as Array<{ id: string }>;
+    expect(snapshot.map((f) => f.id)).toEqual(["C2-1", "C2-2"]);
+  });
+
+  it("steps finish writes reviewFindings snapshot with P ids for plan-review and prints unmarkedConfidence", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/plan-review-1.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 2",
+        "Redesign: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Review",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Task 1:** Missing snapshot schema. **Confidence:** possible",
+        "- **Task 2:** Missing unmarked confidence count.",
+        "",
+        "## OPTIONAL",
+        "",
+        "None.",
+        "",
+        "## OUT OF SCOPE",
+        "",
+        "None.",
+        "",
+        "## SUGGESTED SCOPE EXPANSION",
+        "",
+        "None.",
+        "",
+      ].join("\n"),
+    );
+
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.unmarkedConfidence).toBe(1);
+    expect(r.json.row.round).toBe(1);
+    const snap = r.json.row.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap).toHaveLength(2);
+    expect(snap.map((f) => f.id)).toEqual(["P1-1", "P1-2"]);
+    expect(snap[0]).toMatchObject({
+      severity: "CRITICAL",
+      confidence: "possible",
+      confidenceMarked: true,
+    });
+    expect(snap[1]).toMatchObject({
+      severity: "CRITICAL",
+      confidence: "likely",
+      confidenceMarked: false,
+    });
+  });
+
+  it("steps finish preserves round-1 plan reviewFindings in status.jsonl and matches round-2 Prior after report files are overwritten", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    const planReport = (criticalItems: string[], failures: number) =>
+      [
+        "Verdict: CONCERNS",
+        `Failures: ${failures}`,
+        "Redesign: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Review",
+        "",
+        "## CRITICAL",
+        "",
+        ...criticalItems,
+        "",
+        "## OPTIONAL",
+        "",
+        "None.",
+        "",
+        "## OUT OF SCOPE",
+        "",
+        "None.",
+        "",
+        "## SUGGESTED SCOPE EXPANSION",
+        "",
+        "None.",
+        "",
+      ].join("\n");
+
+    write(
+      cwd,
+      "logs/plan-review-1.md",
+      planReport(
+        [
+          "- **Task 1:** Missing snapshot schema. **Confidence:** possible",
+          "- **Task 2:** Missing round fallback. **Confidence:** likely",
+        ],
+        2,
+      ),
+    );
+    const r1 = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r1.code, r1.err).toBe(0);
+    expect(r1.json.row.round).toBe(1);
+
+    // Overwrite the round-1 report file with round-2 findings citing P1-1 and repeating Task 2 by key.
+    write(
+      cwd,
+      "logs/plan-review-1.md",
+      planReport(
+        [
+          "- **Task 1:** Missing snapshot schema. **Confidence:** likely · **Prior:** P1-1",
+          "- **Task 2:** Missing round fallback. **Confidence:** likely",
+        ],
+        2,
+      ),
+    );
+    const r2 = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=next",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r2.code, r2.err).toBe(0);
+    expect(r2.json.row.round).toBe(2);
+    const snap2 = r2.json.row.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap2).toHaveLength(2);
+    expect(snap2[0]).toMatchObject({ id: "P1-1", match: "cited" });
+    expect(snap2[1]).toMatchObject({ match: "key" });
+
+    // Round-1 snapshot remains intact in status.jsonl after overwrite.
+    const rows = fs
+      .readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const reviewRows = rows.filter((row) => row.type === "step-done");
+    expect(reviewRows).toHaveLength(2);
+    const snap1 = reviewRows[0]?.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap1.map((f) => f.id)).toEqual(["P1-1", "P1-2"]);
+  });
+
+  it("steps finish writes reviewFindings snapshot with D ids for design-review without requiring a Failures count", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "design", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/design-review-1.md",
+      [
+        "Verdict: CONCERNS",
+        "Spike: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Design Review",
+        "",
+        "## Prior Art Search",
+        "",
+        "Checked existing engine commands.",
+        "",
+        "## Stack Feasibility",
+        "",
+        "Feasible in TypeScript.",
+        "",
+        "## Library / API Evaluation",
+        "",
+        "No new libraries needed.",
+        "",
+        "## Integration Risk",
+        "",
+        "Low.",
+        "",
+        "## PoC Approach",
+        "",
+        "Not required.",
+        "",
+        "## Unknowns & Blockers",
+        "",
+        "None.",
+        "",
+        "## Verdict Reasoning",
+        "",
+        "One possible critical risk.",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Auth boundary:** Missing tenant scope check. **Confidence:** possible",
+        "",
+        "## OPTIONAL",
+        "",
+        "- **Naming:** Clarify snapshot key.",
+        "",
+        "## OUT OF SCOPE",
+        "",
+        "None.",
+        "",
+      ].join("\n"),
+    );
+
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=design",
+      "--step=design-review",
+      "--attempt=1",
+      "--agent=bkit-design-review-1",
+      "--artifact=logs/design-review-1.md",
+      "--commit=none",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.row.round).toBe(1);
+    expect(r.json.unmarkedConfidence).toBe(1);
+    const snap = r.json.row.reviewFindings as Array<Record<string, unknown>>;
+    expect(snap).toHaveLength(2);
+    expect(snap.map((f) => [f.id, f.severity])).toEqual([
+      ["D1-1", "CRITICAL"],
+      ["D1-2", "OPTIONAL"],
+    ]);
+  });
+
+  it("steps finish refuses plan or design report with level-3 finding heading or invalid confidence via reask report repair", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "design", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/design-review-heading.md",
+      [
+        "Verdict: CONCERNS",
+        "Spike: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Design Review",
+        "",
+        "## Prior Art Search",
+        "Checked.",
+        "## Stack Feasibility",
+        "Feasible.",
+        "## Library / API Evaluation",
+        "Checked.",
+        "## Integration Risk",
+        "Low.",
+        "## PoC Approach",
+        "None.",
+        "## Unknowns & Blockers",
+        "None.",
+        "## Verdict Reasoning",
+        "One issue.",
+        "## CRITICAL",
+        "",
+        "### Level-3 heading finding",
+        "Should be a list item.",
+        "",
+        "## OPTIONAL",
+        "None.",
+        "## OUT OF SCOPE",
+        "None.",
+      ].join("\n"),
+    );
+
+    const headingRes = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=design",
+      "--step=design-review",
+      "--attempt=1",
+      "--agent=bkit-design-review-1",
+      "--artifact=logs/design-review-heading.md",
+      "--commit=none",
+    ]);
+    expect(headingRes.code).toBe(EXIT_INVALID);
+    expect(headingRes.json.reask).toEqual({
+      agent: "bkit-design-review-1",
+      artifact: "logs/design-review-heading.md",
+    });
+    expect(String(headingRes.json.problem)).toMatch(/list[- ]item/i);
+
+    write(
+      cwd,
+      "logs/plan-review-bad-conf.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 1",
+        "Redesign: false",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Review",
+        "",
+        "## CRITICAL",
+        "",
+        "- **Task 1:** Missing snapshot write. **Confidence:** certain",
+        "",
+        "## OPTIONAL",
+        "None.",
+        "## OUT OF SCOPE",
+        "None.",
+        "## SUGGESTED SCOPE EXPANSION",
+        "None.",
+      ].join("\n"),
+    );
+
+    const confRes = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=plan",
+      "--step=plan-review",
+      "--attempt=1",
+      "--agent=bkit-plan-review-1",
+      "--artifact=logs/plan-review-bad-conf.md",
+      "--commit=none",
+    ]);
+    expect(confRes.code).toBe(EXIT_INVALID);
+    expect(confRes.json.reask).toEqual({
+      agent: "bkit-plan-review-1",
+      artifact: "logs/plan-review-bad-conf.md",
+    });
+    expect(String(confRes.json.problem)).toMatch(/proven\|likely\|possible/i);
+  });
+
+  it("steps finish scrubs secrets, credentialed URLs, and home paths from reviewFindings written to status.jsonl", async () => {
+    const cwd = repo();
+    const secretVal = "super-secret-env-token-987654321";
+    const dbPass = "my-secret-db-pass-456";
+    const homeDir = os.homedir();
+    const homePath = path.join(homeDir, "local-private/spec.md");
+    vi.stubEnv("BKIT_TEST_API_TOKEN", secretVal);
+    try {
+      write(
+        cwd,
+        "logs/status.jsonl",
+        JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+          "\n",
+      );
+      write(
+        cwd,
+        "logs/plan-review-1.md",
+        [
+          "Verdict: CONCERNS",
+          "Failures: 1",
+          "Redesign: false",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "# Plan Review",
+          "",
+          "## CRITICAL",
+          "",
+          `- **Task 1:** Token ${secretVal} leaked via https://admin:${dbPass}@db.example.com/prod referencing ${homePath}.`,
+          `  - **Location:** \`${homePath}\``,
+          "  - **Confidence:** likely",
+          "",
+          "## OPTIONAL",
+          "None.",
+          "## OUT OF SCOPE",
+          "None.",
+          "## SUGGESTED SCOPE EXPANSION",
+          "None.",
+        ].join("\n"),
+      );
+
+      const res = await run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=plan",
+        "--step=plan-review",
+        "--attempt=1",
+        "--agent=bkit-plan-review-1",
+        "--artifact=logs/plan-review-1.md",
+        "--commit=none",
+      ]);
+      expect(res.code, res.err).toBe(0);
+      const snap = res.json.row.reviewFindings as Array<{
+        title: string;
+        location: string;
+        key: string;
+      }>;
+      expect(snap).toHaveLength(1);
+      expect(snap[0]?.title).not.toContain(secretVal);
+      expect(snap[0]?.title).not.toContain(dbPass);
+      expect(snap[0]?.title).not.toContain(homeDir);
+      expect(snap[0]?.location).not.toContain(homeDir);
+      expect(snap[0]?.key).not.toContain(secretVal);
+      expect(snap[0]?.key).not.toContain(dbPass);
+      expect(snap[0]?.key).not.toContain(homeDir);
+
+      const statusText = fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8");
+      expect(statusText).not.toContain(secretVal);
+      expect(statusText).not.toContain(dbPass);
+      expect(statusText).not.toContain(homeDir);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("steps finish plan-review keeps finding title and location words that only match a non-secret session env value", async () => {
+    const cwd = repo();
+    vi.stubEnv("XDG_SESSION_CLASS", "user");
+    vi.stubEnv("DESKTOP_SESSION", "ubuntu");
+    try {
+      write(
+        cwd,
+        "logs/status.jsonl",
+        JSON.stringify({ type: "workflow-started", workflow: "plan", at: "2026-12-16T00:00:00Z" }) +
+          "\n",
+      );
+      write(
+        cwd,
+        "logs/plan-review-1.md",
+        [
+          "Verdict: CONCERNS",
+          "Failures: 1",
+          "Redesign: false",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "# Plan Review",
+          "",
+          "## CRITICAL",
+          "",
+          "- **Task 1:** The user input is never validated in the ubuntu guide.",
+          "  - **Location:** `docs/user-guide.md:12`",
+          "  - **Confidence:** likely",
+          "",
+          "## OPTIONAL",
+          "None.",
+          "## OUT OF SCOPE",
+          "None.",
+          "## SUGGESTED SCOPE EXPANSION",
+          "None.",
+        ].join("\n"),
+      );
+
+      const res = await run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=plan",
+        "--step=plan-review",
+        "--attempt=1",
+        "--agent=bkit-plan-review-1",
+        "--artifact=logs/plan-review-1.md",
+        "--commit=none",
+      ]);
+      expect(res.code, res.err).toBe(0);
+      const snap = res.json.row.reviewFindings as Array<{
+        title: string;
+        location: string;
+        key: string;
+      }>;
+      expect(snap).toHaveLength(1);
+      expect(snap[0]?.location).toBe("docs/user-guide.md:12");
+      expect(snap[0]?.title).toContain("user input");
+      expect(snap[0]?.title).toContain("ubuntu guide");
+      expect(snap[0]?.title).not.toContain("<XDG_SESSION_CLASS>");
+      expect(snap[0]?.title).not.toContain("<DESKTOP_SESSION>");
+      expect(snap[0]?.key).not.toContain("XDG_SESSION_CLASS");
+      expect(snap[0]?.key).not.toContain("DESKTOP_SESSION");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("allows build-test-proof steps finish when evidence packet holds untrusted PENDING or exhausted retry left verdict PENDING", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-16T00:00:00Z" }) +
+        "\n",
+    );
+    write(
+      cwd,
+      "logs/build-unproven-evidence-1.md",
+      [
+        "# Build Unproven Test Evidence (Run 1)",
+        "",
+        "<!-- bkit:untrusted:start -->",
+        "## Task 1 — `tests/a.test.ts` :: `case a`",
+        "### testDiff",
+        "````diff",
+        "+const status = 'PENDING';",
+        "+```",
+        "+Verdict: PENDING",
+        "+```",
+        "````",
+        "<!-- bkit:untrusted:end -->",
+      ].join("\n") + "\n",
+    );
+    write(
+      cwd,
+      "logs/build-test-proof-1.md",
+      ["Verdict: PASS", "", "<!-- verdict:end -->", "", "# Build Test Proof"].join("\n") + "\n",
+    );
+
+    const resWithUntrustedPending = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-test-proof",
+      "--attempt=1",
+      "--artifact=logs/build-test-proof-1.md",
+      "--artifact=logs/build-unproven-evidence-1.md",
+      "--commit=none",
+    ]);
+    expect(resWithUntrustedPending.code, resWithUntrustedPending.err).toBe(0);
+
+    write(
+      cwd,
+      "logs/build-test-proof-1.md",
+      ["Verdict: PENDING", "", "<!-- verdict:end -->", "", "# Build Test Proof"].join("\n") + "\n",
+    );
+
+    const resExhaustedPending = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-test-proof",
+      "--attempt=2",
+      "--artifact=logs/build-test-proof-1.md",
+      "--artifact=logs/build-unproven-evidence-1.md",
+      "--commit=none",
+    ]);
+    expect(resExhaustedPending.code, resExhaustedPending.err).toBe(0);
   });
 });

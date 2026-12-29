@@ -154,8 +154,12 @@ function commandSources(): string[] {
  * commands next to them. Each still needs its test file.
  */
 const HELPER_SOURCES = new Set([
+  // The shared findings record, parser, status derivation, matching, stale check, budget, and verdict floor.
+  path.join("commands", "workflow", "review-findings.ts"),
   // The measured blocks of a run's outcome row, shared by `workflows close` and `runs dispatch`.
   path.join("commands", "workflow", "run-facts.ts"),
+  // Pure five-way time split leaf, shared by `run-facts.ts`, `analysis.ts` and `scripts/harvest/bkit-harvest.mjs`.
+  path.join("commands", "workflow", "time-split.ts"),
   // The engine's tracker client, shared by every verb that reads or writes the issue.
   path.join("commands", "workflow", "tracker.ts"),
   // The summary `workflows summary` writes: verdict rules, next step, markdown.
@@ -172,10 +176,14 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "audit-report.ts"),
   // Where a named test sits in its file and what it runs, read by `tests` and `branches`.
   path.join("commands", "workflow", "test-blocks.ts"),
+  // Cycle-free leaf for test-block identity, hashing, line diffing, and pure red/green classifiers.
+  path.join("commands", "workflow", "test-identity.ts"),
+  // The `tests replay` verb, registered on `bkit tests` in tests.ts.
+  path.join("commands", "workflow", "test-proof.ts"),
   // The commit a feature's work starts after and its diff range, read by `context diff`, `challenge`, `branches` and `status`.
   path.join("commands", "workflow", "feature-base.ts"),
   // The build fix loops and each one's test step, read by `decisions`, `status` and `counters`.
-  path.join("commands", "workflow", "loops.ts"),
+  path.join("commands", "workflow", "loop-defs.ts"),
   // The decision-file readers and the skip and gate re-run rules, read by `decisions`, `status`, `steps` and `tasks`.
   path.join("commands", "workflow", "open-decision.ts"),
   // The `tests changed` verb, registered on `bkit tests` in tests.ts.
@@ -188,11 +196,29 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "tests-base.ts"),
   // The JUnit reader and one-file test runner, read by `tests` and the base-commit check.
   path.join("commands", "workflow", "junit.ts"),
+  // Per-host compaction state lookup and once-per-chat advice helper, read by `steps` and `run-facts`.
+  path.join("commands", "workflow", "compaction-advice.ts"),
+  // The credential, URL-password and local-path scrubber, read by `workflows`, `review` and `steps`.
+  path.join("commands", "workflow", "scrub-secrets.ts"),
   // The pinned-checksum check behind `ci pins`.
   path.join("commands", "ci", "pins.ts"),
   // Committed-tree gate receipts used by `ci push-gate`.
   path.join("commands", "ci", "push-gate.ts"),
 ]);
+
+it("registered commands include bkit loops next with workflow conventions", async () => {
+  const command = COMMANDS.find((candidate) => candidate.noun === "loops")!;
+  expect(command).toBeDefined();
+  expect(command.verbs.next).toBeDefined();
+  expect(conventionProblems(command, await ownCodesReturned("commands/workflow/loops.ts"))).toEqual(
+    [],
+  );
+  expect(HELPER_SOURCES.has(path.join("commands", "workflow", "loops.ts"))).toBe(false);
+  expect(HELPER_SOURCES.has(path.join("commands", "workflow", "loop-defs.ts"))).toBe(true);
+  expect(command.verbs.next!.flags.map((flag) => flag.name)).toEqual(
+    expect.arrayContaining(["file", "workflow", "loop", "group", "outbox", "bkit"]),
+  );
+});
 
 /** Every way a command source breaks "exports a command, and each is in COMMANDS"; empty = conforms. */
 async function exportProblems(rel: string): Promise<string[]> {

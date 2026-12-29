@@ -27,18 +27,21 @@
 
 // bkit:start
 
-// bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh
+// bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh
 
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+const RULES_HOST = "opencode";
+
 // --- Rules-read advisory: the startup and post-compaction `.agents/rules.md` nudges (bkit
 // renders them from this one source into Codex, Antigravity and OpenCode `bkit-rules.*`).
 // Advisory only: names `.agents/rules.md` and no other file, never blocks and never throws.
-// Needs `fs`, `os` and `path` in scope; the host's own code above declares them. Plain
-// declarations only — no `export` and no `import`: renderParts copies these bytes into each
-// host template, so either would make the rendered CJS hook invalid.
+// Needs `fs`, `os`, `path` and `RULES_HOST` (the host name the state file records) in scope;
+// the host's own managed block above declares them. Plain declarations only — no `export` and
+// no `import`: renderParts copies these bytes into each host template, so either would make the
+// rendered CJS hook invalid.
 
 const RULES_READ_ADVISORY =
   "[bkit] Required reading before any other action: read `.agents/rules.md` and follow every rule in it.";
@@ -145,6 +148,21 @@ function writeRulesStateFile(file, payload) {
   }
 }
 
+/**
+ * The host to record: `host` when named, else the `RULES_HOST` constant the host file's managed
+ * block declares, else null.
+ */
+function rulesHostName(host) {
+  if (typeof host === "string" && host !== "") return host;
+  return typeof RULES_HOST === "string" && RULES_HOST !== "" ? RULES_HOST : null;
+}
+
+/** A state file's body: `extra`, plus the host that wrote it when `rulesHostName` finds one. */
+function rulesStateBody(extra, host) {
+  const named = rulesHostName(host);
+  return named === null ? extra : { ...extra, host: named };
+}
+
 /** Opportunistic TTL: drops regular state files older than 24h inside a trusted state dir. */
 function rulesAdvisoryGc() {
   try {
@@ -166,14 +184,15 @@ function rulesAdvisoryGc() {
 /**
  * Emit the post-compaction advisory immediately (Codex `SessionStart` `source === "compact"`)
  * while marking `sessionId` startup-advised so a later `PreToolUse` does not emit startup text.
+ * `host` names the host in the state file, as `rulesReadAdviceOnce` does.
  */
-function rulesCompactAdvice(sessionId) {
+function rulesCompactAdvice(sessionId, host) {
   const file = rulesAdvisoryFile(sessionId);
   rulesCompactPendingInProcess.delete(file);
   rulesCompactConsumedInProcess.add(file);
   rulesAdvisedInProcess.add(file);
   try {
-    writeRulesStateFile(file, { at: Date.now() });
+    writeRulesStateFile(file, rulesStateBody({ at: Date.now() }, host));
     rulesCompactConsumedInProcess.delete(file);
     rulesAdvisoryGc();
   } catch {
@@ -204,9 +223,11 @@ function rearmRulesCompactAdvice(sessionId) {
  * The startup advisory the first time `sessionId` is seen, `RULES_COMPACT_ADVISORY` once after
  * `rearmRulesCompactAdvice(sessionId)`, and null otherwise. State lives in the OS temp dir —
  * never in the consumer repo — and is GC'd after 24h. Fail-open: a state-file error falls back
- * to in-process sets instead of throwing.
+ * to in-process sets instead of throwing. `host` (`claude-code`, `codex`, `cursor`, `opencode`
+ * or `antigravity`, default `RULES_HOST`) is written into the session's state file, so
+ * `bkit workflows start` in that chat can confirm which host it runs in.
  */
-function rulesReadAdviceOnce(sessionId) {
+function rulesReadAdviceOnce(sessionId, host) {
   const file = rulesAdvisoryFile(sessionId);
   let pendingCompact = rulesCompactPendingInProcess.has(file);
   try {
@@ -216,14 +237,19 @@ function rulesReadAdviceOnce(sessionId) {
       const onDiskPending =
         !rulesCompactConsumedInProcess.has(file) && raw.includes('"compactPending":true');
       pendingCompact = pendingCompact || onDiskPending;
-      if (!pendingCompact) return null;
-      writeRulesStateFile(file, { at: Date.now() });
+      if (!pendingCompact) {
+        const named = rulesHostName(host);
+        if (named !== null && !raw.includes(`"host":${JSON.stringify(named)}`))
+          writeRulesStateFile(file, rulesStateBody(JSON.parse(raw), host));
+        return null;
+      }
+      writeRulesStateFile(file, rulesStateBody({ at: Date.now() }, host));
       rulesCompactPendingInProcess.delete(file);
       rulesCompactConsumedInProcess.delete(file);
       rulesAdvisoryGc();
       return RULES_COMPACT_ADVISORY;
     }
-    writeRulesStateFile(file, { at: Date.now() });
+    writeRulesStateFile(file, rulesStateBody({ at: Date.now() }, host));
     rulesAdvisedInProcess.add(file);
     rulesCompactConsumedInProcess.delete(file);
     const rearmed = rulesCompactPendingInProcess.delete(file);
@@ -247,7 +273,7 @@ function rulesReadAdviceOnce(sessionId) {
 // ---------------------------------------------------------------------------
 // Driver — the one export shape OpenCode 1.x and 2.0 both load (same as
 // `bkit-gateguard.js` and `bkit-readguard.js`): 2.0 calls `setup(ctx)` and registers
-// `execute.after` plus `ctx.event.subscribe("session.compaction.ended", ...)`; 1.18.29+
+// `execute.after` plus a `ctx.event.subscribe({ types: ["session.compaction.ended"] })` stream; 1.18.29+
 // calls `server()` and uses `"tool.execute.after"` plus `event` (`session.compacted`).
 // The file deliberately imports NOTHING from `@opencode/plugin`: that package only exists
 // on 2.0, and importing it would break the module load on 1.x.
@@ -259,7 +285,7 @@ async function bkitRulesAfterV1(hookInput, output) {
     // Check the delivery shape BEFORE spending the session's advisory: a call that
     // cannot carry it must leave the token for the next call.
     if (!output || typeof output !== "object") return;
-    const advisory = rulesReadAdviceOnce(hookInput?.sessionID);
+    const advisory = rulesReadAdviceOnce(hookInput?.sessionID, "opencode");
     if (!advisory) return;
     const existing = typeof output.output === "string" ? output.output : "";
     output.output = existing.length > 0 ? `${existing}\n\n${advisory}` : advisory;
@@ -286,12 +312,27 @@ async function bkitRulesAfterV2(event) {
     // Check the delivery shape BEFORE spending the session's advisory: a call that
     // cannot carry it must leave the token for the next call.
     if (!event || event.status !== "completed" || !event.result) return;
-    const advisory = rulesReadAdviceOnce(event?.sessionID);
+    const advisory = rulesReadAdviceOnce(event?.sessionID, "opencode");
     if (!advisory) return;
     const content = Array.isArray(event.result.content) ? event.result.content : [];
     event.result.content = [...content, { type: "text", text: advisory }];
   } catch {
     // fail-open: never let an advisory error reach the host
+  }
+}
+
+/** OpenCode 2.6.5 event stream: re-arm on each `session.compaction.ended` (`ev.data.sessionID`). */
+async function readCompactionStream(stream) {
+  try {
+    for await (const ev of stream) {
+      try {
+        if (ev?.type === "session.compaction.ended") rearmRulesCompactAdvice(ev?.data?.sessionID);
+      } catch {
+        // fail-open: one bad event does not end the loop
+      }
+    }
+  } catch {
+    // fail-open: a broken stream leaves the startup advisory working
   }
 }
 
@@ -301,13 +342,9 @@ const bkitRulesPlugin = {
     await ctx.tool.hook("execute.after", bkitRulesAfterV2);
     try {
       if (typeof ctx?.event?.subscribe === "function") {
-        await ctx.event.subscribe("session.compaction.ended", (ev) => {
-          try {
-            rearmRulesCompactAdvice(ev?.sessionID ?? ev?.properties?.sessionID);
-          } catch {
-            // fail-open: never let an advisory error reach the host
-          }
-        });
+        const stream = await ctx.event.subscribe({ types: ["session.compaction.ended"] });
+        // read in the background: setup returns without waiting for the stream to end
+        void readCompactionStream(stream);
       }
     } catch {
       // fail-open: keep execute.after registered if event subscription fails

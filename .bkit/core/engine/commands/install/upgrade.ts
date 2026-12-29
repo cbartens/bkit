@@ -47,6 +47,8 @@ import {
   detectOpencodeProviders,
   runUpgradeAdvisories,
 } from "./install.js";
+import { detectRepoBlockers } from "../../checks/before/index.js";
+import { detectNotInstalled } from "../../checks/before/repo.js";
 import { setLogPrefix } from "../../shared/log-prefix.js";
 import { BKIT_PACKAGE, lookupLatestPublished } from "../../shared/bkit-latest.js";
 import { PACKAGE_RUNNER } from "../../shared/package-manager.js";
@@ -63,10 +65,12 @@ import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
 import {
+  ANTIGRAVITY_CLOUD_RELPATH,
   CLAUDE_CLOUD_RELPATH,
   CODEX_CLOUD_RELPATH,
   CURSOR_CLOUD_RELPATH,
   writeClaudeCloudDoc,
+  writeAntigravityCloudDoc,
   writeCodexCloudDoc,
   writeCursorCloudDoc,
   writeCursorCliPermissionsArtifact,
@@ -81,6 +85,11 @@ import {
 } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
+import {
+  migrateBkitLayout,
+  migrateGithubProjectKey,
+  migrateLinearTeamKey,
+} from "../../install/modules/core.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import {
   type ModuleContext,
@@ -90,10 +99,14 @@ import {
 import { reconcileMcpJson, enrichClaudeSettingsAllows } from "../../install/modules/claude.js";
 import {
   type EffortMap,
+  type RaisedSubagentSpec,
   parseModelLookup,
   applyModelOverrides,
   buildOpencodeModelLookup,
   buildAntigravityModelLookup,
+  parseAnthropicModelLookup,
+  parseAgentEffortLookup,
+  extendLookupsWithRaised,
   parseEffortMap,
 } from "../../render/models.js";
 
@@ -373,6 +386,7 @@ export function runUpgrade(candidates: UpgradeCandidate[], options: UpgradeOptio
             undefined,
             resolveClaudeDerivedAllows(cwd),
             contentOverride,
+            cwd,
           );
         }
       } else {
@@ -636,8 +650,24 @@ export async function runSelfBump(flags: UpgradeFlags, cwd: string): Promise<boo
   process.exit(re.status ?? 1);
 }
 
+/** Before the first write and before a self-bump: exit 1, naming the fix, when upgrade cannot run. */
+function refuseWhereUpgradeCannotRun(cwd: string): void {
+  const notInstalled = detectNotInstalled(cwd);
+  const blockers = [
+    ...detectRepoBlockers(new Set(["core"]), cwd),
+    ...(notInstalled ? [notInstalled] : []),
+  ];
+  if (blockers.length === 0) return;
+  console.error(`${LOG_PREFIX} Cannot upgrade here. Nothing was written.`);
+  for (const { detect, action } of blockers) {
+    console.error(`${LOG_PREFIX} - ${detect}\n${LOG_PREFIX}   ${action}`);
+  }
+  process.exit(1);
+}
+
 export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<void> {
   setLogPrefix("[bkit-upgrade]");
+  refuseWhereUpgradeCannotRun(process.cwd());
 
   // --to=<version> / --latest: atomic self-bump. Install the target package,
   // then re-exec the freshly-installed binary to render + re-pin (this process
@@ -695,6 +725,16 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   // opt-in modules keep their dest-presence gating just below.
   const installedModules = detectInstalledModules(process.cwd());
 
+  // The package.json key moves run before anything below reads `bkit` settings, as in
+  // install: a value read from its new path only would render its default. The core module
+  // runs the same moves again; each is a no-op once applied. A dry run moves nothing.
+  if (!upgradeFlags.dryRun) {
+    const moveWs: WriteSet = { writes: [] };
+    migrateLinearTeamKey(false, moveWs, LOG_PREFIX);
+    migrateGithubProjectKey(false, moveWs, LOG_PREFIX);
+    migrateBkitLayout(false, moveWs, LOG_PREFIX);
+  }
+
   // Resolve the consumer's tracker so upgrade renders tracker-conditional files
   // (opencode.json, the mcp.json files) the same way install does.
   const upgradeTracker: IssueTracker = readBkitConfig(process.cwd()).issueTracker;
@@ -726,16 +766,17 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
       } else if (ent.isFile()) {
         // Single shared dotfile remap (gitignore → .gitignore, npmignore → .npmignore).
         const relPath = remapTemplateDest(entRel);
-        // `.claude/` + `.cursor/` + `.codex/bkit-cloud.md` are GENERATED output files
-        // (writeClaudeCloudDoc / writeCursorCloudDoc / writeCodexCloudDoc), not payload
-        // files to reconcile: install/upgrade regenerate them with resolved secret values,
+        // Each cloud host's `bkit-cloud.md` is a GENERATED output file (the write*CloudDoc
+        // functions of install/cloud-env.ts), not a payload
+        // file to reconcile: install/upgrade regenerate them with resolved secret values,
         // so the raw source is never a byte-match and the walk must never drift-flag or
         // overwrite them. Regenerated explicitly in the runUpgrade block below
         // (host-gated, non-dry-run).
         if (
           relPath === CLAUDE_CLOUD_RELPATH ||
           relPath === CURSOR_CLOUD_RELPATH ||
-          relPath === CODEX_CLOUD_RELPATH
+          relPath === CODEX_CLOUD_RELPATH ||
+          relPath === ANTIGRAVITY_CLOUD_RELPATH
         ) {
           continue;
         }
@@ -824,7 +865,9 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         const upgradeWs: WriteSet = { writes: [] };
         for (const provider of otherProviders) {
           const rendered = renderOpencodeJson(jsonSrc, upgradeTracker, provider, process.cwd());
-          reconcileOpencodeJson(rendered, OPENCODE_JSON_DST, upgradeFlags.dryRun, upgradeWs);
+          reconcileOpencodeJson(rendered, OPENCODE_JSON_DST, upgradeFlags.dryRun, upgradeWs, {
+            reportRetired: false,
+          });
         }
         for (const w of upgradeWs.writes) {
           console.log(
@@ -856,16 +899,46 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   let renderOpencodeModelLookup: Map<string, string> = new Map();
   let renderCodexModelLookup: Map<string, string> = new Map();
   let renderAntigravityModelLookup: Map<string, string> = new Map();
+  let renderAnthropicModelLookup: Map<string, string> = new Map();
+  let renderRaisedSubagents: readonly RaisedSubagentSpec[] = [];
+  let renderRaisedEffortLookup: Map<string, string | null> = new Map();
+  const renderRaisedEffortByHost: Partial<
+    Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity", Map<string, string | null>>
+  > = {};
   let renderEffortMap: EffortMap = new Map();
   const pkgPromptsMd = path.join(getBkitDocsRoot(), "prompts.md");
   const consumerPromptsMd = path.join(process.cwd(), ".bkit", "prompts.md");
   if (fs.existsSync(pkgPromptsMd)) {
+    renderEffortMap = parseEffortMap(pkgPromptsMd);
+    const baseEffortLookup = parseAgentEffortLookup(pkgPromptsMd);
+    const claudeRaised = extendLookupsWithRaised(pkgPromptsMd, {
+      program: "claude",
+      provider: "anthropic",
+      modelLookup: parseAnthropicModelLookup(pkgPromptsMd),
+      effortLookup: baseEffortLookup,
+    });
+    renderRaisedSubagents = claudeRaised.specs;
+    renderAnthropicModelLookup = claudeRaised.modelLookup;
+    renderRaisedEffortLookup = claudeRaised.effortLookup;
+    renderRaisedEffortByHost.claude = claudeRaised.effortLookup;
+
     try {
       renderModelLookup = parseModelLookup(pkgPromptsMd);
     } catch {
       // Not fatal — the cursor render fails per-file if a model is missing
     }
     applyModelOverrides(renderModelLookup, "cursor", consumerPromptsMd);
+    if (renderModelLookup.size > 0) {
+      const cursorRaised = extendLookupsWithRaised(pkgPromptsMd, {
+        program: "cursor",
+        provider: "cursor",
+        modelLookup: renderModelLookup,
+        effortLookup: baseEffortLookup,
+        overridesPath: consumerPromptsMd,
+      });
+      renderModelLookup = cursorRaised.modelLookup;
+      renderRaisedEffortByHost.cursor = cursorRaised.effortLookup;
+    }
     // Non-null exactly when opencode is a detected host (see renderProvider above).
     if (renderProvider) {
       try {
@@ -874,6 +947,17 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         // Not fatal — the opencode render fails per-file if a model is missing
       }
       applyModelOverrides(renderOpencodeModelLookup, renderProvider, consumerPromptsMd);
+      if (renderOpencodeModelLookup.size > 0) {
+        const opencodeRaised = extendLookupsWithRaised(pkgPromptsMd, {
+          program: "opencode",
+          provider: renderProvider,
+          modelLookup: renderOpencodeModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMd,
+        });
+        renderOpencodeModelLookup = opencodeRaised.modelLookup;
+        renderRaisedEffortByHost.opencode = opencodeRaised.effortLookup;
+      }
     }
     if (renderModules.has("codex")) {
       try {
@@ -882,6 +966,17 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         // Not fatal — the codex module fails per-file if a model is missing
       }
       applyModelOverrides(renderCodexModelLookup, "openai", consumerPromptsMd);
+      if (renderCodexModelLookup.size > 0) {
+        const codexRaised = extendLookupsWithRaised(pkgPromptsMd, {
+          program: "codex",
+          provider: "openai",
+          modelLookup: renderCodexModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMd,
+        });
+        renderCodexModelLookup = codexRaised.modelLookup;
+        renderRaisedEffortByHost.codex = codexRaised.effortLookup;
+      }
     }
     if (renderModules.has("antigravity")) {
       try {
@@ -890,8 +985,18 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         // Not fatal — the antigravity module fails per-file if a model is missing
       }
       applyModelOverrides(renderAntigravityModelLookup, "google", consumerPromptsMd);
+      if (renderAntigravityModelLookup.size > 0) {
+        const agyRaised = extendLookupsWithRaised(pkgPromptsMd, {
+          program: "antigravity",
+          provider: "google",
+          modelLookup: renderAntigravityModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMd,
+        });
+        renderAntigravityModelLookup = agyRaised.modelLookup;
+        renderRaisedEffortByHost.antigravity = agyRaised.effortLookup;
+      }
     }
-    renderEffortMap = parseEffortMap(pkgPromptsMd);
   }
   const renderWs: WriteSet = { writes: [] };
   const renderCtx: ModuleContext = {
@@ -902,6 +1007,10 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     codexModelLookup: renderCodexModelLookup,
     antigravityModelLookup: renderAntigravityModelLookup,
     effortMap: renderEffortMap,
+    raisedSubagents: renderRaisedSubagents,
+    anthropicModelLookup: renderAnthropicModelLookup,
+    raisedEffortLookup: renderRaisedEffortLookup,
+    raisedEffortByHost: renderRaisedEffortByHost,
     opencodeProvider: renderProvider,
     advisories: [],
     ws: renderWs,
@@ -914,6 +1023,7 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     version: installingVersion,
     // The detected host set — read by the Antigravity module for the Codex-overlap advisory.
     installedModules: renderModules,
+    autoCompactWindow: readBkitConfig(process.cwd()).autoCompactWindow,
   };
   const rendered = renderManagedOutputs(renderModules, renderCtx);
 
@@ -958,9 +1068,8 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     }
   }
 
-  // Same for `.cursor/bkit-cloud.md` and `.codex/bkit-cloud.md` — host-gated twins (see
-  // writeCursorCloudDoc / writeCodexCloudDoc); excluded from the payload walk above for
-  // the same reason as the Claude doc.
+  // Same for the Cursor, Codex and Antigravity docs — host-gated twins, excluded from the
+  // payload walk above for the same reason as the Claude doc.
   if (!upgradeFlags.dryRun && renderModules.has("cursor") && tokens) {
     if (writeCursorCloudDoc(process.cwd(), tokens)) {
       console.log(
@@ -972,6 +1081,13 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     if (writeCodexCloudDoc(process.cwd(), tokens)) {
       console.log(
         `${LOG_PREFIX} upgrade: .codex/bkit-cloud.md (regenerated — gitignored, holds resolved secrets)`,
+      );
+    }
+  }
+  if (!upgradeFlags.dryRun && renderModules.has("antigravity") && tokens) {
+    if (writeAntigravityCloudDoc(process.cwd(), tokens)) {
+      console.log(
+        `${LOG_PREFIX} upgrade: ${ANTIGRAVITY_CLOUD_RELPATH} (regenerated — gitignored, holds resolved secrets)`,
       );
     }
   }

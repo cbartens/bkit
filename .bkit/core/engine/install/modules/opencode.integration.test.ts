@@ -997,6 +997,29 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     expect(merged.permission.bash["git push --force-with-lease*"]).toBe("deny");
   });
 
+  it("a contained opencode.json still loses its retired key and keeps key order", () => {
+    const rendered = renderOpencodeJson(TEMPLATE, "github", "openrouter");
+    reconcileOpencodeJson(rendered, DST, false, makeWriteSet());
+    const first = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    const keys = Object.keys(first.permission.bash);
+    const mid = Math.floor(keys.length / 2);
+    first.permission.bash = Object.fromEntries([
+      ...keys.slice(0, mid).map((k) => [k, first.permission.bash[k]!]),
+      ["curl *", "ask"],
+      ...keys.slice(mid).map((k) => [k, first.permission.bash[k]!]),
+    ]) as Record<string, string>;
+    fs.writeFileSync(DST, JSON.stringify(first, null, 2) + "\n", "utf-8");
+
+    reconcileOpencodeJson(rendered, DST, false, makeWriteSet());
+    const after = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    expect(after.permission.bash["curl *"]).toBeUndefined();
+    expect(Object.keys(after.permission.bash)).toEqual(keys);
+  });
+
   it("reconcileOpencodeJson — retired permission.bash keys › prunes the retired OpenCode ask entries", () => {
     fs.mkdirSync(".opencode", { recursive: true });
     fs.writeFileSync(
@@ -1139,7 +1162,11 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     for (const key of ["sudo *", "curl *", "wget *"]) {
       expect(merged.permission.bash[key], `${key} must not be 'ask'`).not.toBe("ask");
     }
-    expect(JSON.stringify(merged.permission)).not.toContain('"ask"');
+    const shippedAsk = Object.keys(merged.permission.bash).filter(
+      (key) => merged.permission.bash[key] === "ask",
+    );
+    expect(shippedAsk).toEqual([]);
+    expect(JSON.stringify({ ...merged.permission, bash: {} })).not.toContain('"ask"');
   });
 
   it("reconcileOpencodeJson — a webfetch map with a non-allow row survives the shipped plain allow", () => {
@@ -1221,6 +1248,145 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
   });
 });
 
+describe("reconcileOpencodeJson — retired entries reporting", () => {
+  const DST = path.join(".opencode", "opencode.json");
+  const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
+
+  function seedRetired(bash: Record<string, string>): void {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({ permission: { bash: { "*": "allow", ...bash } } }, null, 2) + "\n",
+      "utf-8",
+    );
+  }
+
+  it("a dry run with an advisory list reports a retired key as a retired-settings-entry advisory", () => {
+    seedRetired({ "curl *": "ask", "wget *": "ask" });
+    const advisories: PreflightFinding[] = [];
+    const ws = makeWriteSet();
+    reconcileOpencodeJson(renderOpencodeJson(TEMPLATE, "github", "openrouter"), DST, true, ws, {
+      advisories,
+    });
+    const retired = advisories.filter((a) => a.id === "retired-settings-entry");
+    expect(retired).toHaveLength(1);
+    expect(retired[0]!.detect).toContain(".opencode/opencode.json");
+    expect(retired[0]!.detect).toContain("curl *");
+    expect(retired[0]!.detect).toContain("wget *");
+    expect(ws.writes).toEqual([{ path: DST, action: "update" }]);
+  });
+
+  it("a real run names each key it removed", () => {
+    seedRetired({ "curl *": "ask", "wget *": "ask" });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      reconcileOpencodeJson(
+        renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+        DST,
+        false,
+        makeWriteSet(),
+      );
+      const lines = log.mock.calls.map((c) => c.join(" "));
+      const curl = lines.filter((l) => l.includes("curl *")).filter((l) => l.includes("removed"));
+      const wget = lines.filter((l) => l.includes("wget *")).filter((l) => l.includes("removed"));
+      expect(curl).toHaveLength(1);
+      expect(wget).toHaveLength(1);
+      expect(curl[0]).toContain("permission.bash");
+      expect(curl[0]).toContain(".opencode/opencode.json");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("a clean opencode.json records no retired-settings-entry advisory", () => {
+    const rendered = renderOpencodeJson(TEMPLATE, "github", "openrouter");
+    reconcileOpencodeJson(rendered, DST, false, makeWriteSet());
+    const advisories: PreflightFinding[] = [];
+    reconcileOpencodeJson(rendered, DST, true, makeWriteSet(), { advisories });
+    expect(advisories.filter((a) => a.id === "retired-settings-entry")).toEqual([]);
+  });
+
+  it("a run without an advisory list warns once that a retired key with another value is kept", () => {
+    seedRetired({ "curl *": "allow" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      reconcileOpencodeJson(
+        renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+        DST,
+        false,
+        makeWriteSet(),
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+      const text = String(warn.mock.calls[0]![0]);
+      expect(text).toContain("curl *");
+      expect(text).toMatch(/another value/);
+      const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+        permission: { bash: Record<string, string> };
+      };
+      expect(merged.permission.bash["curl *"]).toBe("allow");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("a failed opencode.json write prints no removed line and leaves the retired key in the file", () => {
+    seedRetired({ "curl *": "ask" });
+    fs.chmodSync(DST, 0o444);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(() =>
+        reconcileOpencodeJson(
+          renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+          DST,
+          false,
+          makeWriteSet(),
+        ),
+      ).toThrow();
+      const lines = log.mock.calls.map((c) => c.join(" "));
+      expect(lines.filter((l) => l.includes("removed"))).toEqual([]);
+    } finally {
+      log.mockRestore();
+      fs.chmodSync(DST, 0o644);
+    }
+    const held = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    expect(held.permission.bash["curl *"]).toBe("ask");
+  });
+
+  it("a permission.webfetch map the run replaces with the shipped value gets no is-kept warning", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify(
+        { permission: { bash: { "*": "allow" }, webfetch: { "*": "allow" } } },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      reconcileOpencodeJson(
+        renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+        DST,
+        false,
+        makeWriteSet(),
+      );
+      const kept = warn.mock.calls
+        .map((c) => c.join(" "))
+        .filter((l) => l.includes("permission.webfetch"));
+      expect(kept).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+    const written = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown };
+    };
+    expect(written.permission.webfetch).toBe("allow");
+  });
+});
+
 describe("renderOpencodeJson — fail closed on shell permission or JSON failure", () => {
   const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
 
@@ -1251,4 +1417,60 @@ describe("renderOpencodeJson — fail closed on shell permission or JSON failure
     fs.writeFileSync(badTemplate, "{ invalid json\n", "utf-8");
     expect(() => renderOpencodeJson(badTemplate, "github", "openrouter")).toThrow();
   });
+});
+
+const OPENCODE_TEMPLATE_PATH = path.resolve(".bkit/shared/.opencode/opencode.json");
+
+function bashPermissionEntries(doc: {
+  permission?: { bash?: Record<string, string> };
+}): [string, string][] {
+  return Object.entries(doc.permission?.bash ?? {});
+}
+
+it("writes no owner-answer policy and keeps consumer policies", () => {
+  const target = path.join(tmpDir, ".opencode", "opencode.json");
+  for (const provider of ["openrouter", "opencode-zen", "ollama"]) {
+    fs.rmSync(target, { force: true });
+    const rendered = renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", provider);
+    const ws = makeWriteSet();
+    reconcileOpencodeJson(rendered, target, false, ws);
+    const doc = JSON.parse(fs.readFileSync(target, "utf-8")) as {
+      policies?: unknown;
+      permission?: { bash?: Record<string, string> };
+    };
+    expect(doc.policies, provider).toBeUndefined();
+    for (const [pattern, effect] of bashPermissionEntries(doc)) {
+      expect(effect, `${provider} ${pattern}`).not.toBe("ask");
+      expect(pattern, `${provider} ${pattern}`).not.toMatch(/decisions\s+apply|--by/);
+    }
+  }
+
+  const consumerPolicies = [
+    { action: "provider.use", resource: "*", effect: "allow" },
+    { action: "experimental.tool.auto", resource: "shell:git push*", effect: "deny" },
+  ];
+  const base = JSON.parse(
+    renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", "openrouter"),
+  ) as Record<string, unknown>;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, `${JSON.stringify({ ...base, policies: consumerPolicies }, null, 2)}\n`);
+
+  const ws = makeWriteSet();
+  reconcileOpencodeJson(
+    renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", "openrouter"),
+    target,
+    false,
+    ws,
+  );
+  const after = JSON.parse(fs.readFileSync(target, "utf-8")) as { policies?: unknown };
+  expect(after.policies).toEqual(consumerPolicies);
+
+  const checkWs = makeWriteSet();
+  reconcileOpencodeJson(
+    renderOpencodeJson(OPENCODE_TEMPLATE_PATH, "none", "openrouter"),
+    target,
+    true,
+    checkWs,
+  );
+  expect(checkWs.writes).toEqual([]);
 });

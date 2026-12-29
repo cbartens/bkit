@@ -16,6 +16,7 @@ import { createExclusive, fold, lastRun, statusTimestamp, } from "../../ledgers/
 import { CommandError, EXIT, git, parseJson, repoRoot, runTool, sessionCheckout, statusRelPath, utcMonth, } from "../lib.js";
 import { removeRecord } from "./ledgers.js";
 import { str } from "./status.js";
+import { resolveFeatureWorktree } from "./runtime.js";
 /** A workflow lock whose holder shows no sign of life for this long is stale. */
 export const WORKFLOW_LOCK_IDLE_S = 1800;
 /** Exit code: the feature has logs in more than one month bucket. */
@@ -174,7 +175,7 @@ export function owns(holder, who) {
 /** Why a held workflow lock is still live, or why it may be reclaimed. */
 function liveReason(root, month, fid, holder, now) {
     const rel = statusRelPath(month, fid);
-    const worktreeCopy = path.join(root, ".worktrees", fid, rel);
+    const worktreeCopy = path.join(resolveFeatureWorktree(root, fid), rel);
     const own = fs.existsSync(worktreeCopy) ? worktreeCopy : path.join(root, rel);
     const run = holder.workflow === undefined ? undefined : lastRun(readRunsLenient(own), holder.workflow);
     const lastAt = run?.steps.at(-1)?.at;

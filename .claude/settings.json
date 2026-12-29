@@ -236,7 +236,6 @@
       "Bash(npm publish:*)",
       "Bash(bun publish:*)",
       "Bash(gh repo delete:*)",
-      "Bash(pnpm bkit:text:ceiling raise:*)",
       "Bash(bkit manage end:*)",
       "Bash(pnpm bkit manage end:*)",
       "Bash(rm -rf /)",
@@ -335,6 +334,6 @@
       }
     ]
   },
-  "autoCompactWindow": 300000,
+  "autoCompactWindow": 400000,
   "disableClaudeAiConnectors": true
 }

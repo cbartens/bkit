@@ -304,6 +304,119 @@ describe("bkit check — antigravity detected from any plugin file", () => {
   );
 });
 
+describe("#1041 — host-neutral MCP and drift checks", () => {
+  /** `bkit check` with `CI` and `BKIT_GH_TOKEN` removed: the token advisory stays silent when `CI` is set. */
+  function runCheckNoToken(): string {
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_NO_WARNINGS: "1" };
+    delete env["CI"];
+    delete env["BKIT_GH_TOKEN"];
+    const r = spawnSync(requireTsx(), [getInstallPath(), "check"], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env,
+      timeout: 90_000,
+    });
+    return combinedOutput(r);
+  }
+
+  const readJson = (rel: string): Record<string, unknown> =>
+    JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8")) as Record<string, unknown>;
+  const writeJson = (rel: string, doc: unknown) =>
+    fs.writeFileSync(path.join(tmpDir, rel), JSON.stringify(doc, null, 2) + "\n");
+
+  it(
+    "opencode-only github install with BKIT_GH_TOKEN unset reports gh-mcp-token-unset-shell",
+    () => {
+      expect(runBkit(["install", "--opencode=openrouter", "--tracker=github"]).status).toBe(0);
+      expect(runCheckNoToken()).toContain("gh-mcp-token-unset-shell");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "cursor-only board install without the projects toolset names .cursor/mcp.json",
+    () => {
+      expect(runBkit(["install", "--cursor", "--tracker=github"]).status).toBe(0);
+      const pkgPath = path.join(tmpDir, "package.json");
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as {
+        bkit: { tracker: Record<string, unknown> };
+      };
+      pkg.bkit.tracker["github"] = { project: "https://github.com/orgs/acme/projects/7" };
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+
+      const clean = combinedOutput(runBkit(["check"]));
+      expect(clean).not.toContain("github-project-board-sync-unconfigured");
+
+      const mcp = readJson(".cursor/mcp.json") as {
+        mcpServers: { github: { headers: Record<string, string> } };
+      };
+      mcp.mcpServers.github.headers["X-MCP-Toolsets"] = "context,issues,pull_requests";
+      writeJson(".cursor/mcp.json", mcp);
+      const out = combinedOutput(runBkit(["check"]));
+      expect(out).toContain("github-project-board-sync-unconfigured");
+      expect(out).toContain(".cursor/mcp.json");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "codex hooks.json drift names the file and missing keys",
+    () => {
+      expect(runBkit(["install", "--codex"]).status).toBe(0);
+      expect(runBkit(["check"]).status).toBe(0);
+      const doc = readJson(".codex/hooks.json") as { hooks: Record<string, unknown> };
+      delete doc.hooks["SessionStart"];
+      writeJson(".codex/hooks.json", doc);
+      const check = runBkit(["check"]);
+      expect(check.status).toBe(1);
+      const out = combinedOutput(check);
+      expect(out).toContain(".codex/hooks.json is missing bkit-owned content");
+      expect(out).toContain("SessionStart");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "clean --codex --antigravity install checks with exit 0 and no drift explanation",
+    () => {
+      expect(runBkit(["install", "--codex", "--antigravity"]).status).toBe(0);
+      const check = runBkit(["check"]);
+      expect(check.status).toBe(0);
+      const out = combinedOutput(check);
+      expect(out).not.toContain("is missing bkit-owned content");
+      expect(out).not.toContain("has a bkit-managed block missing");
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "antigravity hooks.json and GEMINI.md drift are both explained",
+    () => {
+      expect(runBkit(["install", "--antigravity"]).status).toBe(0);
+      expect(runBkit(["check"]).status).toBe(0);
+      const doc = readJson(".agents/plugins/bkit/hooks.json") as { hooks: Record<string, unknown> };
+      const firstEvent = Object.keys(doc.hooks)[0]!;
+      delete doc.hooks[firstEvent];
+      writeJson(".agents/plugins/bkit/hooks.json", doc);
+      const gemini = path.join(tmpDir, "GEMINI.md");
+      fs.writeFileSync(
+        gemini,
+        fs
+          .readFileSync(gemini, "utf-8")
+          .split("\n")
+          .filter((l) => l.trim() !== "- Never save a snapshot of an issue's state here.")
+          .join("\n"),
+      );
+      const check = runBkit(["check"]);
+      expect(check.status).toBe(1);
+      const out = combinedOutput(check);
+      expect(out).toContain(".agents/plugins/bkit/hooks.json is missing bkit-owned content");
+      expect(out).toContain("GEMINI.md has a bkit-managed block missing");
+    },
+    localLimit(180_000),
+  );
+});
+
 // ---------------------------------------------------------------------------
 // check-owned-hooks
 // ---------------------------------------------------------------------------
@@ -824,4 +937,158 @@ describe("cloud bootstrap fingerprint compare — adoption signal", () => {
     expect(out).toContain(".claude/hooks/bkit-cloud-bootstrap.sh");
     expect(out).toContain(".bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh");
   });
+});
+
+describe("bkit.providers.autoCompactWindow — check drift summary and upgrade sync", () => {
+  const listBkitMd = (dir: string) =>
+    fs.readdirSync(dir).filter((f) => f.startsWith("bkit-") && f.endsWith(".md"));
+
+  const setAutoCompactWindow = (value: number) => {
+    const pkgPath = path.join(tmpDir, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as {
+      bkit?: Record<string, unknown>;
+    };
+    pkg.bkit = {
+      ...(pkg.bkit ?? {}),
+      providers: { ...(pkg.bkit?.providers as object), autoCompactWindow: value },
+    };
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf-8");
+  };
+
+  it(
+    "changing bkit.providers.autoCompactWindow triggers drift and prints the summary line until upgrade",
+    () => {
+      expect(runBkit(["install", "--claude", "--antigravity"]).status).toBe(0);
+      expect(runBkit(["check"]).status).toBe(0);
+
+      setAutoCompactWindow(250000);
+      const driftCheck = runBkit(["check"]);
+      const driftOut = combinedOutput(driftCheck);
+      expect(driftCheck.status, driftOut).toBe(1);
+      expect(driftOut).toContain(
+        "[bkit-check] bkit.providers.autoCompactWindow changed to 250000: run bkit upgrade",
+      );
+
+      const upgrade = runBkit(["upgrade", "--yes"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+      const afterCheck = runBkit(["check"]);
+      expect(afterCheck.status, combinedOutput(afterCheck)).toBe(0);
+
+      const claudeAgents = listBkitMd(path.join(tmpDir, ".claude", "agents"));
+      expect(claudeAgents).toHaveLength(43);
+      for (const f of claudeAgents) {
+        const text = fs.readFileSync(path.join(tmpDir, ".claude", "agents", f), "utf-8");
+        expect(text, f).toContain("autoCompactWindow: 250000\n---");
+      }
+
+      const agyAgents = listBkitMd(path.join(tmpDir, ".agents", "plugins", "bkit", "agents"));
+      expect(agyAgents).toHaveLength(43);
+      for (const f of agyAgents) {
+        const text = fs.readFileSync(
+          path.join(tmpDir, ".agents", "plugins", "bkit", "agents", f),
+          "utf-8",
+        );
+        expect(text, f).not.toContain("autoCompactWindow");
+      }
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "one upgrade from the 6.3.x layout moves the settings, renders their values and leaves no drift",
+    () => {
+      expect(runBkit(["install", "--claude"]).status).toBe(0);
+      const pkgPath = path.join(tmpDir, "package.json");
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+      pkg.bkit = {
+        autoCompactWindow: 250000,
+        workflows: {
+          minFreeGb: 20,
+          maxLoadPerCore: 3,
+          worktree: { copy: ["apps/web/.env.local"], install: false },
+          tasks: { maxPerGroup: 4 },
+        },
+      };
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf-8");
+      expect(runBkit(["check"]).status).toBe(1);
+
+      const upgrade = runBkit(["upgrade", "--yes"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+      const { bkit } = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+      expect(bkit).toMatchObject({
+        providers: { autoCompactWindow: 250000 },
+        workflows: {
+          worktrees: { minFreeGb: 20, copy: ["apps/web/.env.local"], install: false },
+          plan: { tasks: { maxPerGroup: 4 } },
+        },
+        testing: { maxLoadPerCore: 3 },
+      });
+      const agents = path.join(tmpDir, ".claude", "agents");
+      for (const f of listBkitMd(agents))
+        expect(fs.readFileSync(path.join(agents, f), "utf-8"), f).toContain(
+          "autoCompactWindow: 250000\n---",
+        );
+      const check = runBkit(["check"]);
+      expect(check.status, combinedOutput(check)).toBe(0);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "bkit check omits the autoCompactWindow summary line on mixed, missing or orphan drift",
+    () => {
+      expect(runBkit(["install", "--claude"]).status).toBe(0);
+      setAutoCompactWindow(250000);
+
+      // Pure window-only drift prints the summary line first.
+      const pure = runBkit(["check"]);
+      expect(pure.status).toBe(1);
+      expect(combinedOutput(pure)).toContain(
+        "[bkit-check] bkit.providers.autoCompactWindow changed to 250000: run bkit upgrade",
+      );
+
+      // 1) Mixed agent body edit omits the summary line.
+      const sampleAgent = path.join(tmpDir, ".claude", "agents", "bkit-plan-generate.md");
+      const savedAgent = fs.readFileSync(sampleAgent, "utf-8");
+      fs.writeFileSync(sampleAgent, savedAgent + "\n<!-- body edit -->\n", "utf-8");
+      const bodyMixed = runBkit(["check"]);
+      expect(bodyMixed.status).toBe(1);
+      expect(combinedOutput(bodyMixed)).not.toContain(
+        "bkit.providers.autoCompactWindow changed to",
+      );
+      fs.writeFileSync(sampleAgent, savedAgent, "utf-8");
+
+      // 2) Unrelated managed file edit omits the summary line.
+      const cmdFile = path.join(tmpDir, ".claude", "commands", "bkit-build.md");
+      const savedCmd = fs.readFileSync(cmdFile, "utf-8");
+      fs.writeFileSync(cmdFile, savedCmd + "\n<!-- unrelated edit -->\n", "utf-8");
+      const unrelatedMixed = runBkit(["check"]);
+      expect(unrelatedMixed.status).toBe(1);
+      expect(combinedOutput(unrelatedMixed)).not.toContain(
+        "bkit.providers.autoCompactWindow changed to",
+      );
+      fs.writeFileSync(cmdFile, savedCmd, "utf-8");
+
+      // 3) Missing agent file omits the summary line.
+      fs.rmSync(sampleAgent);
+      const missingAgent = runBkit(["check"]);
+      expect(missingAgent.status).toBe(1);
+      expect(combinedOutput(missingAgent)).not.toContain(
+        "bkit.providers.autoCompactWindow changed to",
+      );
+      fs.writeFileSync(sampleAgent, savedAgent, "utf-8");
+
+      // 4) Orphan agent file omits the summary line.
+      const orphanAgent = path.join(tmpDir, ".claude", "agents", "bkit-orphan-temp.md");
+      fs.writeFileSync(orphanAgent, "---\nname: bkit-orphan-temp\n---\n", "utf-8");
+      const orphanMixed = runBkit(["check"]);
+      expect(orphanMixed.status).toBe(1);
+      expect(combinedOutput(orphanMixed)).not.toContain(
+        "bkit.providers.autoCompactWindow changed to",
+      );
+      fs.rmSync(orphanAgent);
+    },
+    localLimit(180_000),
+  );
 });

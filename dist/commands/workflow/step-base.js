@@ -10,7 +10,7 @@ import { readStatusRows } from "./status.js";
 /** The step a refused `steps finish` writes into the step being measured (`TAKEOVER_STEP` in tests.ts; not imported, since tests.ts imports this module's callers). */
 const TAKEOVER = "build-takeover";
 /** The FID a `feat/{FID}` branch names; undefined on any other branch. */
-function branchFid(cwd) {
+export function branchFid(cwd) {
     const branch = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
     const m = branch === null ? null : /^feat\/(.+)$/.exec(branch);
     return m === null || m === undefined ? undefined : m[1];

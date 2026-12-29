@@ -1,24 +1,32 @@
 #!/usr/bin/env node
 // bkit's own checkout only; never shipped (not in dist, .bkit/core, .bkit/shared or .bkit/templates).
 /**
- * bkit-text-ceiling.mjs — #1028: one word ceiling per folder of agent-read text
- * (`.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`), kept in a committed record.
+ * bkit-text-ceiling.mjs — #1028: one word ceiling per source of agent-read text
+ * (`.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`, `.bkit/core/.agents/rules.md`),
+ * kept in a committed record.
  *   check   exit 1 when a total is above or below its ceiling, 0 when equal
- *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling
- *   raise   --reason "<why>": rewrite both ceilings to the current totals; owner only, refuses unless
- *           stdin and stdout are a terminal and the person types the confirmation
- * Counted text: check counts the *.md files on disk. Inside a git work tree, lower and raise count
+ *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling;
+ *           --worktree counts the *.md files on disk instead of the index, so unstaged edits need no git add
+ *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down.
+ *           The first try writes nothing: it prints each old ceiling, change and new ceiling to
+ *           show the owner, and the command to run after the owner's yes in chat, which adds
+ *           --approved <source>=<new ceiling>,... ; refuses when those are not the current totals.
+ *           Refuses when no total is above its ceiling, and names each other worktree of the repo
+ *           whose total on disk is above its own record, with a cd command
+ * Counted text: check counts the *.md files on disk. Inside a git work tree, lower and update count
  *   them as staged in the index, name each file whose unstaged changes they leave out and each
  *   counted file whose staged change is not yet in HEAD, and refuse before any count while a
  *   counted *.md file is unmerged; outside one, they count disk.
  * A record the index holds unmerged is a conflict, whatever the file holds:
- *   check and raise refuse it and name lower.
+ *   check and update refuse it and name lower.
  *   lower refuses when the record is outside --root.
  *   lower reads index stages 1 (base), 2 (ours) and 3 (theirs) and refuses when one is missing or
  *   lacks a whole-number ceiling.
  *   Merge rule, only when git runs a merge or a rebase (no REVERT_HEAD or CHERRY_PICK_HEAD) and
- *   stage 3 is the record of that operation's own commit (MERGE_HEAD or REBASE_HEAD): each folder
+ *   stage 3 is the record of that operation's own commit (MERGE_HEAD or REBASE_HEAD): each source
  *   may hold min(ours + theirs - base, max(ours, theirs)) words.
+ *   A side without a ceiling for a source takes the other side's ceiling; a base without one takes
+ *   the smaller of the two sides.
  *   Every other conflict (revert, cherry-pick with or without -n, git am, git apply -3, stash pop,
  *   merge --squash, checkout -m, any of these while a rebase is paused unless it replays REBASE_HEAD,
  *   anything unknown):
@@ -31,18 +39,43 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
-const FOLDERS = { prompts: ".bkit/core/prompts", workflows: ".bkit/core/workflows" };
-const RAISE = 'pnpm bkit:text:ceiling raise --reason "<why>"';
+/**
+ * What each ceiling counts: every *.md file directly in `folder`, or the one `file`.
+ * This order is the order of the printed rows and of the record's entries.
+ */
+const SOURCES = {
+  rules: { file: ".bkit/core/.agents/rules.md" },
+  prompts: { folder: ".bkit/core/prompts" },
+  workflows: { folder: ".bkit/core/workflows" },
+};
+/** The path a source is named by in messages. */
+const where = (source) => source.folder ?? source.file;
+/** The git pathspec of the files a source counts. */
+const pathspec = (source) =>
+  source.folder ? `:(glob)${source.folder}/*.md` : `:(literal)${source.file}`;
+/** True when the repo-relative `rel` is a file a source counts. */
+const counted = (rel) =>
+  Object.values(SOURCES).some((s) =>
+    s.folder ? path.posix.dirname(rel) === s.folder && rel.endsWith(".md") : rel === s.file,
+  );
+const UPDATE = 'pnpm bkit:text:ceiling update --reason "<why>"';
+const RAISE =
+  "Only the owner approves a raise. For the counts to show the owner, and the command to run after the owner's yes in chat, run: pnpm bkit:text:ceiling update --reason";
 const RECORD_REL = "scripts/gate/bkit-text-ceiling.json";
 
 class CeilingError extends Error {}
 
 const countWords = (text) => text.split(/\s+/).filter(Boolean).length;
 
-function listFiles(root, folder) {
+function listFiles(root, source) {
+  if (source.file) {
+    const p = path.join(root, source.file);
+    if (!fs.existsSync(p)) return [];
+    return [{ rel: source.file, words: countWords(fs.readFileSync(p, "utf-8")) }];
+  }
+  const { folder } = source;
   const dir = path.join(root, folder);
   if (!fs.existsSync(dir)) return [];
   return fs
@@ -73,19 +106,24 @@ function git(root, args) {
 const names = (out) => out.split("\0").filter(Boolean);
 
 /**
- * Inside a git work tree, a lister of one folder's direct *.md children as staged in the index,
+ * Inside a git work tree, a lister of one source's counted files as staged in the index,
  * with `unstaged` (changed on disk against the index after git's filters, or untracked) and
  * `uncommitted` (staged changes not in HEAD; every staged file before the first commit).
  * Refuses while a counted file is unmerged, before any count. Outside a work tree, null.
  */
-function stagedLister(root, command) {
-  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return null;
+function requireNoUnmergedText(root, command) {
+  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return;
   const text = unmergedText(root);
   if (text.length > 0) {
     throw new CeilingError(
       `${command} refused: ${text.join(", ")} still unmerged; resolve the text conflicts first, because conflict markers would be counted as words. The record is unchanged.`,
     );
   }
+}
+
+function stagedLister(root, command) {
+  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() !== "true") return null;
+  requireNoUnmergedText(root, command);
   const read = (args) => {
     const out = git(root, args);
     if (out === null) {
@@ -94,8 +132,8 @@ function stagedLister(root, command) {
     return out;
   };
   const head = git(root, ["rev-parse", "-q", "--verify", "HEAD"]) !== null;
-  return (folder) => {
-    const spec = ["--", `:(glob)${folder}/*.md`];
+  return (source) => {
+    const spec = ["--", pathspec(source)];
     const files = names(read(["ls-files", "-z", "--cached", ...spec]))
       .sort()
       .map((rel) => ({ rel, words: countWords(read(["show", `:./${rel}`])) }));
@@ -110,9 +148,24 @@ function stagedLister(root, command) {
   };
 }
 
-/** Files of one folder that grew since the record's last commit; the five largest without one. */
+/** True when `root` is a shallow clone and `sha` is one of its shallow boundary commits. */
+function isShallowBoundary(root, sha) {
+  if (git(root, ["rev-parse", "--is-shallow-repository"])?.trim() !== "true") return false;
+  const rel = git(root, ["rev-parse", "--git-path", "shallow"])?.trim();
+  if (!rel) return false;
+  const shallowFile = path.resolve(root, rel);
+  if (!fs.existsSync(shallowFile)) return false;
+  const boundaries = fs
+    .readFileSync(shallowFile, "utf-8")
+    .split(/\r?\n/)
+    .map((l) => l.trim());
+  return boundaries.includes(sha);
+}
+
+/** Files of one source that grew since the record's last commit; the five largest without one. */
 function grownFiles(root, recordPath, files) {
-  const sha = git(root, ["log", "-1", "--format=%H", "--", recordPath])?.trim();
+  const rawSha = git(root, ["log", "-1", "--format=%H", "--", recordPath])?.trim();
+  const sha = rawSha && !isShallowBoundary(root, rawSha) ? rawSha : null;
   let rows;
   if (sha) {
     rows = files.map((f) => {
@@ -149,13 +202,9 @@ function unmergedPaths(root, pathspecs) {
   return [...new Set(paths)];
 }
 
-/** Unmerged `*.md` files directly in the text folders: the files the totals count. */
+/** Unmerged files the totals count. */
 function unmergedText(root) {
-  const folders = Object.values(FOLDERS);
-  return unmergedPaths(root, folders).filter((p) => {
-    const dir = path.posix.dirname(p);
-    return folders.includes(dir) && p.endsWith(".md");
-  });
+  return unmergedPaths(root, Object.values(SOURCES).map(where)).filter(counted);
 }
 
 /**
@@ -210,9 +259,10 @@ function loadRecord(root, recordPath, allowConflict) {
 }
 
 /**
- * Settles a record the index holds unmerged. Each folder may hold min(ours + theirs - base,
+ * Settles a record the index holds unmerged. Each source may hold min(ours + theirs - base,
  * max(ours, theirs)) words in a merge or rebase, and min(ours, ours + theirs - base) otherwise.
- * Writes only when every total fits.
+ * A side without a ceiling for a source takes the other side's; a base without one takes the
+ * smaller side's. Writes only when every total fits.
  */
 function settleConflict(root, recordPath, ctx) {
   const shown = insideRel(root, recordPath);
@@ -229,20 +279,31 @@ function settleConflict(root, recordPath, ctx) {
   ]) {
     const text = git(root, ["show", `:${stage}:./${shown}`]);
     const rec = text === null ? undefined : parseJson(text);
-    const valid = rec && Object.keys(FOLDERS).every((n) => validCeiling(rec[n]?.ceiling));
+    const valid =
+      rec !== null &&
+      typeof rec === "object" &&
+      Object.keys(SOURCES).every((n) => rec[n] === undefined || validCeiling(rec[n]?.ceiling));
     if (!valid) {
       throw new CeilingError(
-        `lower refused: the ${side} side of ${shown} is missing or lacks a whole-number ceiling for each folder; the record is unchanged.`,
+        `lower refused: the ${side} side of ${shown} is missing or holds a ceiling that is not a whole number; the record is unchanged.`,
       );
     }
     sides[side] = rec;
   }
   const { "merge base": base, ours, theirs } = sides;
+  const unheld = Object.keys(SOURCES).filter((n) => !ours[n] && !theirs[n]);
+  if (unheld.length > 0) {
+    throw new CeilingError(
+      `lower refused: neither side of ${shown} holds a ceiling for ${unheld.join(", ")}; the record is unchanged.`,
+    );
+  }
   const merge = isMergeOrRebase(root, shown);
   const rec = {};
   const over = [];
-  for (const name of Object.keys(FOLDERS)) {
-    const [o, t, b] = [ours[name].ceiling, theirs[name].ceiling, base[name].ceiling];
+  for (const name of Object.keys(SOURCES)) {
+    const o = (ours[name] ?? theirs[name]).ceiling;
+    const t = (theirs[name] ?? ours[name]).ceiling;
+    const b = base[name]?.ceiling ?? Math.min(o, t);
     const sum = `ours ${o} + theirs ${t} - base ${b} = ${o + t - b}`;
     const allowed = merge ? Math.min(o + t - b, Math.max(o, t)) : Math.min(o, o + t - b);
     const how = merge
@@ -252,10 +313,10 @@ function settleConflict(root, recordPath, ctx) {
     if (total > allowed) {
       over.push(
         `${name}: ${total} words is above the allowed ${allowed}, ${how}.\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling raise --reason",
+          `  Shorten the text, or ask for a raise. ${RAISE}`,
       );
     }
-    const kept = merge && t > o ? theirs[name] : ours[name];
+    const kept = (merge && t > o ? theirs[name] : ours[name]) ?? theirs[name] ?? ours[name];
     rec[name] = { ceiling: total, reason: typeof kept.reason === "string" ? kept.reason : "" };
   }
   if (over.length > 0) {
@@ -269,39 +330,44 @@ function settleConflict(root, recordPath, ctx) {
 }
 
 function writeRecord(recordPath, rec) {
-  const sorted = {};
-  for (const k of Object.keys(rec).sort()) {
-    sorted[k] = { ceiling: rec[k].ceiling, reason: rec[k].reason };
+  const ordered = {};
+  const known = Object.keys(SOURCES).filter((n) => rec[n]);
+  const other = Object.keys(rec)
+    .filter((n) => !(n in SOURCES))
+    .sort();
+  for (const k of [...known, ...other]) {
+    ordered[k] = { ceiling: rec[k].ceiling, reason: rec[k].reason };
   }
   fs.mkdirSync(path.dirname(recordPath), { recursive: true });
-  fs.writeFileSync(recordPath, `${JSON.stringify(sorted, null, 2)}\n`);
+  fs.writeFileSync(recordPath, `${JSON.stringify(ordered, null, 2)}\n`);
 }
 
 /**
- * `staged` names the command (lower, raise) that counts the index inside a git work tree and the
+ * `staged` names the command (lower, update) that counts the index inside a git work tree and the
  * files on disk outside one; without it, the files on disk.
  */
-function load(root, recordPath, { allowConflict = false, staged } = {}) {
+function load(root, recordPath, { allowConflict = false, staged, rejectUnmerged } = {}) {
   const record = loadRecord(root, recordPath, allowConflict);
+  if (rejectUnmerged) requireNoUnmergedText(root, rejectUnmerged);
   const lister = staged ? stagedLister(root, staged) : null;
   const state = {};
   const empty = [];
   const noneStaged = [];
   const unstaged = [];
   const uncommitted = [];
-  for (const [name, folder] of Object.entries(FOLDERS)) {
-    const disk = listFiles(root, folder);
-    const listed = lister ? lister(folder) : { files: disk, unstaged: [], uncommitted: [] };
+  for (const [name, source] of Object.entries(SOURCES)) {
+    const disk = listFiles(root, source);
+    const listed = lister ? lister(source) : { files: disk, unstaged: [], uncommitted: [] };
     const { files } = listed;
     unstaged.push(...listed.unstaged);
     uncommitted.push(...listed.uncommitted);
-    if (files.length === 0) (disk.length > 0 ? noneStaged : empty).push(folder);
+    if (files.length === 0) (disk.length > 0 ? noneStaged : empty).push(where(source));
     state[name] = { files, total: files.reduce((a, f) => a + f.words, 0) };
   }
   return { record, state, empty, noneStaged, unstaged, uncommitted };
 }
 
-/** The notes of lower and raise: unstaged changes left out, and counted changes not yet in HEAD. */
+/** The notes of lower and update: unstaged changes left out, and counted changes not yet in HEAD. */
 function noteStaged(ctx) {
   if (ctx.unstaged.length > 0) {
     console.log(
@@ -319,12 +385,12 @@ function requireFolders(ctx) {
   const out = [];
   if (ctx.noneStaged.length > 0) {
     out.push(
-      `${ctx.noneStaged.join(", ")} holds *.md files on disk but none staged; lower and raise count the staged text, so stage them with git add, then run the command again.`,
+      `${ctx.noneStaged.join(", ")} holds *.md files on disk but none staged; lower and update count the staged text, so stage them with git add, then run the command again.`,
     );
   }
   if (ctx.empty.length > 0) {
     out.push(
-      `${ctx.empty.join(", ")} is missing or holds no *.md file; the ceiling cannot be counted. Restore the folder, or move the record's folder with the text.`,
+      `${ctx.empty.join(", ")} is missing or holds no *.md file; the ceiling cannot be counted. Restore it, or move the record's path with the text.`,
     );
   }
   if (out.length > 0) throw new CeilingError(out.join(" "));
@@ -334,7 +400,7 @@ function problems(root, recordPath, ctx) {
   const { record, state } = ctx;
   const out = [];
   let above = false;
-  for (const name of Object.keys(FOLDERS)) {
+  for (const name of Object.keys(SOURCES)) {
     const total = state[name].total;
     const ceiling = record?.[name]?.ceiling;
     if (typeof ceiling !== "number") {
@@ -349,7 +415,7 @@ function problems(root, recordPath, ctx) {
         .join("\n");
       out.push(
         `${name}: ${total} words is above the ceiling of ${ceiling}, over the ceiling by ${total - ceiling} words. Files that grew most:\n${grown}\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling raise --reason",
+          `  Shorten the text, or ask for a raise. ${RAISE}`,
       );
     } else if (total < ceiling) {
       out.push(
@@ -362,7 +428,7 @@ function problems(root, recordPath, ctx) {
 
 function next(ctx, reasonFor) {
   const rec = {};
-  for (const name of Object.keys(FOLDERS)) {
+  for (const name of Object.keys(SOURCES)) {
     const old = ctx.record?.[name];
     const total = ctx.state[name].total;
     rec[name] = {
@@ -373,45 +439,125 @@ function next(ctx, reasonFor) {
   return rec;
 }
 
+/** `s` quoted for a POSIX shell. */
+const shellQuote = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+
 /**
- * The write path of `raise`. `confirm` receives the old and new ceilings of each folder and
- * resolves true only when the person typed the confirmation; the record is written only then.
- * Returns true when written.
+ * Other worktrees of the repo at `root` where a source's total on disk is above the ceiling in
+ * that worktree's own record, with how far above; unreadable ones are left out.
  */
-export async function raiseCeilings({ root, record, reason, confirm }) {
+function worktreesAbove(root) {
+  const out = git(root, ["worktree", "list", "--porcelain", "-z"]);
+  if (out === null) return [];
+  const self = fs.realpathSync(root);
+  const found = [];
+  for (const entry of names(out)) {
+    if (!entry.startsWith("worktree ")) continue;
+    const wt = entry.slice("worktree ".length);
+    if (!fs.existsSync(wt) || fs.realpathSync(wt) === self) continue;
+    let ctx;
+    try {
+      ctx = load(wt, path.join(wt, RECORD_REL));
+    } catch (e) {
+      if (e instanceof CeilingError) continue;
+      throw e;
+    }
+    const over = Object.keys(SOURCES)
+      .map((n) => ({ n, ceiling: ctx.record?.[n]?.ceiling, total: ctx.state[n].total }))
+      .filter((r) => typeof r.ceiling === "number" && r.total > r.ceiling)
+      .map((r) => `${r.n} +${r.total - r.ceiling}`);
+    if (over.length > 0) found.push({ wt: fs.realpathSync(wt), over });
+  }
+  return found;
+}
+
+/** The refusal of an `update` that would raise nothing in `root`. */
+function nothingToRaise(root, ctx, why) {
+  const totals = Object.keys(SOURCES)
+    .map((n) => `${n} ${ctx.state[n].total} of ${ctx.record[n].ceiling}`)
+    .join(", ");
+  const lines = [
+    `update refused: nothing to raise in ${root}; no total is above its ceiling: ${totals} words. The record is unchanged.`,
+  ];
+  if (Object.keys(SOURCES).some((n) => ctx.state[n].total < ctx.record[n].ceiling)) {
+    lines.push(
+      "A total below its ceiling needs no owner: stage the text edits, then run: pnpm bkit:text:ceiling lower",
+    );
+  }
+  const elsewhere = worktreesAbove(root);
+  if (elsewhere.length > 0) {
+    lines.push("Above its ceiling in another folder of this repository; run update there:");
+    for (const { wt, over } of elsewhere) {
+      lines.push(
+        `  ${wt} (${over.join(", ")}):`,
+        `    cd ${shellQuote(wt)} && pnpm bkit:text:ceiling update --reason ${shellQuote(why)}`,
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The write path of `update`. Refuses when no total is above its ceiling, and names any other
+ * worktree of the repo where one is. Refuses with the counts and the command to run next unless
+ * `approved` names every changed source's new ceiling. Returns one aligned line per source with its
+ * old ceiling, the signed change and the new ceiling.
+ */
+export function updateCeilings({ root, record, reason, approved }) {
   const recordPath = path.resolve(record ?? path.join(root, RECORD_REL));
-  const ctx = load(path.resolve(root), recordPath, { staged: "raise" });
+  const ctx = load(path.resolve(root), recordPath, { staged: "update" });
   noteStaged(ctx);
   requireFolders(ctx);
   const why = (reason ?? "").trim();
   if (!why) {
-    throw new CeilingError(`raise refused: a non-empty --reason is required. Usage: ${RAISE}`);
+    throw new CeilingError(`update refused: a non-empty --reason is required. Usage: ${UPDATE}`);
+  }
+  const rising = Object.keys(SOURCES).filter((n) => {
+    const old = ctx.record?.[n]?.ceiling;
+    return typeof old !== "number" || ctx.state[n].total > old;
+  });
+  if (rising.length === 0) {
+    throw new CeilingError(nothingToRaise(path.resolve(root), ctx, why));
   }
   const proposed = next(ctx, why);
-  const shown = Object.keys(FOLDERS)
-    .map((n) => `${n}: ceiling ${ctx.record?.[n]?.ceiling ?? "none"} -> ${proposed[n].ceiling}`)
+  const rows = Object.keys(SOURCES).map((n) => {
+    const old = ctx.record?.[n]?.ceiling;
+    const now = proposed[n].ceiling;
+    const delta = typeof old === "number" ? now - old : null;
+    return {
+      name: `${n}:`,
+      old: String(old ?? "none"),
+      delta: delta === null ? "new" : `${delta < 0 ? "-" : "+"}${Math.abs(delta)}`,
+      now: String(now),
+    };
+  });
+  const width = (key) => Math.max(...rows.map((r) => r[key].length));
+  const shown = rows
+    .map(
+      (r) =>
+        `${r.name.padEnd(width("name"))} ceiling ${r.old.padStart(width("old"))} -> ` +
+        `${r.delta.padStart(width("delta"))} -> ${r.now.padStart(width("now"))}`,
+    )
     .join("\n");
-  if (!(await confirm(shown))) {
+  const counts = Object.keys(SOURCES)
+    .filter((n) => ctx.record?.[n]?.ceiling !== proposed[n].ceiling)
+    .map((n) => `${n}=${proposed[n].ceiling}`)
+    .join(",");
+  if (approved !== counts) {
+    const cause = approved
+      ? `the counts differ from the approved ones: approved ${approved}, now ${counts}`
+      : "the owner approves the counts first";
     throw new CeilingError(
-      "raise cancelled: the confirmation was not given; the record is unchanged.",
+      `update refused: ${cause}. The record is unchanged.\n${shown}\n` +
+        "Show the owner these counts and ask for approval. In an active managed run, the manager may approve the counts when all the added wording carries out an owner decision, and --reason names that decision. After approval (the owner's yes in chat, or the manager's), run:\n" +
+        `  pnpm bkit:text:ceiling update --reason ${shellQuote(why)} --approved ${counts}`,
     );
   }
   writeRecord(recordPath, proposed);
-  return true;
+  return shown;
 }
 
-async function typedConfirm(shown) {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    console.log(`Raise the text ceilings (owner only):\n${shown}`);
-    const answer = await rl.question("Type RAISE to write the record: ");
-    return answer.trim() === "RAISE";
-  } finally {
-    rl.close();
-  }
-}
-
-async function main(argv) {
+function main(argv) {
   const command = argv[0];
   const opt = (name) => {
     const i = argv.indexOf(`--${name}`);
@@ -426,18 +572,23 @@ async function main(argv) {
     const { out } = problems(root, recordPath, ctx);
     if (out.length > 0) {
       out.push(
-        "Check that each edited workflow or prompt follows the applicable rules in .bkit/authoring.md.",
+        "Check that each edited workflow, prompt or rules file follows the applicable rules in .bkit/authoring.md.",
       );
       console.error(`[bkit:text:ceiling] FAIL\n${out.join("\n")}`);
       process.exit(1);
     }
     console.log(
-      `[bkit:text:ceiling] ok — ${Object.keys(FOLDERS)
+      `[bkit:text:ceiling] ok — ${Object.keys(SOURCES)
         .map((n) => `${n} ${ctx.state[n].total}`)
         .join(", ")}`,
     );
   } else if (command === "lower") {
-    const ctx = load(root, recordPath, { allowConflict: true, staged: "lower" });
+    const worktree = argv.includes("--worktree");
+    const ctx = load(root, recordPath, {
+      allowConflict: true,
+      staged: worktree ? undefined : "lower",
+      rejectUnmerged: worktree ? "lower" : undefined,
+    });
     noteStaged(ctx);
     requireFolders(ctx);
     if (ctx.record === CONFLICT) {
@@ -449,34 +600,29 @@ async function main(argv) {
       return;
     }
     const { above } = problems(root, recordPath, ctx);
-    const grew = Object.keys(FOLDERS).some(
+    const grew = Object.keys(SOURCES).some(
       (n) =>
         typeof ctx.record?.[n]?.ceiling !== "number" || ctx.state[n].total > ctx.record[n].ceiling,
     );
     if (above || grew) {
       console.error(
-        `[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. Owner only: ${RAISE}`,
+        `[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. ${RAISE}`,
       );
       process.exit(1);
     }
     writeRecord(recordPath, next(ctx, undefined));
     console.log("[bkit:text:ceiling] ceilings lowered to the current totals");
-  } else if (command === "raise") {
-    const ctx = load(root, recordPath, { staged: "raise" });
-    requireFolders(ctx);
-    if (!(opt("reason") ?? "").trim()) {
-      throw new CeilingError(`raise refused: a non-empty --reason is required. Usage: ${RAISE}`);
-    }
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
-      throw new CeilingError(
-        "raise refused: it runs only at a terminal (stdin and stdout) and the owner types the confirmation.",
-      );
-    }
-    await raiseCeilings({ root, record: recordPath, reason: opt("reason"), confirm: typedConfirm });
-    console.log("[bkit:text:ceiling] ceilings raised to the current totals");
+  } else if (command === "update") {
+    const shown = updateCeilings({
+      root,
+      record: recordPath,
+      reason: opt("reason"),
+      approved: opt("approved"),
+    });
+    console.log(`[bkit:text:ceiling] ceilings updated to the current totals\n${shown}`);
   } else {
     console.error(
-      "Usage: bkit-text-ceiling.mjs check|lower|raise [--reason <why>] [--root <dir>] [--record <file>]",
+      "Usage: bkit-text-ceiling.mjs check|lower|update [--worktree] [--reason <why>] [--approved <counts>] [--root <dir>] [--record <file>]",
     );
     process.exit(1);
   }
@@ -485,7 +631,7 @@ async function main(argv) {
 function isEntryScript() {
   if (!process.argv[1]) return false;
   try {
-    return fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
   } catch (e) {
     if (e.code === "ENOENT") return false;
     throw e;
@@ -493,11 +639,11 @@ function isEntryScript() {
 }
 
 if (isEntryScript()) {
-  main(process.argv.slice(2)).catch((e) => {
-    if (e instanceof CeilingError) {
-      console.error(`[bkit:text:ceiling] ${e.message}`);
-      process.exit(1);
-    }
-    throw e;
-  });
+  try {
+    main(process.argv.slice(2));
+  } catch (e) {
+    if (!(e instanceof CeilingError)) throw e;
+    console.error(`[bkit:text:ceiling] ${e.message}`);
+    process.exit(1);
+  }
 }

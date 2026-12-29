@@ -1,8 +1,8 @@
 // audits/hooks/gateguard-dogfood.integration.test.ts — the bkit-repo-only authoring advisories.
 //
 // Every agent-read file gets the rules of each `.bkit/authoring.md` section whose scope
-// line names it, read from `.bkit/core/.bkit/authoring.md` at hook time. A rule with a
-// `Checked by:` line is left out, because its test enforces it.
+// line names it, read from `.bkit/core/.bkit/authoring.md` at hook time. A rule listed in
+// `docs/testing.md` § Authoring rule test coverage is left out, because its test enforces it.
 //
 // This region lives OUTSIDE the bkit:start/bkit:end markers in this repo's four
 // installed hooks. Asserted:
@@ -105,32 +105,67 @@ const RUNNERS: Record<string, (f: string) => string> = {
 };
 
 const AUTHORING_SOURCE = ".bkit/core/.bkit/authoring.md";
+const TESTING_DOC = "docs/testing.md";
+const COVERAGE_HEADING = "## Authoring rule test coverage";
 const REPO_AUTHORING =
   "- `.agents/rules.md` § Repo Authoring applies: authoring rules, index update in the same change.";
 const FOOTER = "Advisory: proceed once satisfied.";
 
-interface Rule {
-  /** The advisory bullet: `- Lead: text`. */
-  bullet: string;
-  checkedBy: string | null;
+interface CoverageRow {
+  lead: string;
+  section: string;
+  tests: string[];
 }
 
-/** Each `- **Lead:** text` rule of `.bkit/core/.bkit/authoring.md` § `heading`, with its `Checked by:` text. */
+/** Rows of `docs/testing.md` § Authoring rule test coverage. */
+function checkedAuthoringCoverage(): CoverageRow[] {
+  const lines = fs.readFileSync(TESTING_DOC, "utf-8").split("\n");
+  const start = lines.findIndex((l) => l.trim() === COVERAGE_HEADING);
+  if (start < 0) return [];
+  const rows: string[][] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ")) break;
+    if (!line.trim().startsWith("|")) continue;
+    const cells = line
+      .trim()
+      .replace(/^\||\|$/g, "")
+      .split("|")
+      .map((c) => c.trim());
+    if (cells.every((c) => /^:?-{3,}:?$/.test(c))) continue;
+    rows.push(cells);
+  }
+  return rows.slice(1).map((cells) => ({
+    lead: cells[0] ?? "",
+    section: cells[1] ?? "",
+    tests: [...(cells[2] ?? "").matchAll(/`([^`]+\.test\.ts)`/g)].map((m) => m[1]!),
+  }));
+}
+
+interface Rule {
+  lead: string;
+  /** The advisory bullet: `- Lead: text`. */
+  bullet: string;
+  checkedBy: string[] | null;
+}
+
+/** Each `- **Lead:** text` rule of `.bkit/core/.bkit/authoring.md` § `heading`, with its test coverage from `docs/testing.md`. */
 function sectionRules(heading: string): Rule[] {
+  const checkedByLead = new Map(checkedAuthoringCoverage().map((r) => [r.lead, r.tests]));
   const lines = fs.readFileSync(AUTHORING_SOURCE, "utf-8").split("\n");
   const start = lines.indexOf(`## ${heading}`);
   expect(start, heading).toBeGreaterThanOrEqual(0);
   const rules: Rule[] = [];
-  let current: Rule | null = null;
   for (const line of lines.slice(start + 1)) {
     if (line.startsWith("## ")) break;
     const lead = /^- \*\*([^*]+):\*\* (.*)$/.exec(line);
-    const checked = /^\s+- Checked by: (.*)$/.exec(line);
     if (lead) {
-      current = { bullet: `- ${lead[1]}: ${lead[2]}`, checkedBy: null };
-      rules.push(current);
-    } else if (checked && current) current.checkedBy = checked[1]!;
-    else if (/^\S/.test(line)) current = null;
+      const tests = checkedByLead.get(lead[1]!);
+      rules.push({
+        lead: lead[1]!,
+        bullet: `- ${lead[1]}: ${lead[2]}`,
+        checkedBy: tests ?? null,
+      });
+    }
   }
   return rules;
 }
@@ -268,13 +303,23 @@ describe("dogfood authoring advisories — each file gets the sections whose sco
     });
   }
 
-  it("every Checked by: line names a test file that exists", () => {
-    const checked = SECTIONS.flatMap(sectionRules).filter((r) => r.checkedBy);
-    expect(checked.length).toBeGreaterThan(0);
-    for (const r of checked) {
-      const files = [...r.checkedBy!.matchAll(/`([^`]+\.test\.ts)`/g)].map((m) => m[1]!);
-      expect(files.length, r.bullet).toBeGreaterThan(0);
-      for (const file of files) expect(fs.existsSync(file), `${r.bullet} -> ${file}`).toBe(true);
+  it("every checked authoring rule in docs/testing.md names a test file that exists", () => {
+    const rows = checkedAuthoringCoverage();
+    expect(rows.length).toBeGreaterThan(0);
+    const rulesBySection = new Map(
+      SECTIONS.map((s) => [s, new Set(sectionRules(s).map((r) => r.lead))]),
+    );
+    const allLeads = new Set(SECTIONS.flatMap((s) => sectionRules(s).map((r) => r.lead)));
+    for (const row of rows) {
+      expect(allLeads.has(row.lead), `missing lead in authoring.md: ${row.lead}`).toBe(true);
+      expect(
+        rulesBySection.get(row.section)?.has(row.lead),
+        `${row.lead} not under § ${row.section}`,
+      ).toBe(true);
+      expect(row.tests.length, row.lead).toBeGreaterThan(0);
+      for (const file of row.tests) {
+        expect(fs.existsSync(file), `${row.lead} -> ${file}`).toBe(true);
+      }
     }
   });
 

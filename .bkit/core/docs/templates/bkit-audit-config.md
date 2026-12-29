@@ -19,7 +19,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Code is reviewed, but dashboards are not. A dashboard change (hosting, database, payments, error tracker) leaves no diff, review or history, so the next environment built from the docs differs. The failure this audit targets is drift that nobody sees until it fails. Examples: a variable in production that is missing in preview, so preview passes on a fallback that production never takes, or the reverse; a required check waiting on a renamed job; or a domain, membership or secret lapsing on a date with no deploy. Each one is a short outage that is cheap to prevent and slow to diagnose, because nothing changed.
 

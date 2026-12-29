@@ -6,13 +6,18 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   ASK_POINTS,
+  AUTO_COMPACT_WINDOW_MAX,
+  AUTO_COMPACT_WINDOW_MIN,
   CI_GENERATED_FLOOR,
   CONFIG_DEFAULTS,
   ciGeneratedSteps,
   invalidAskSettings,
+  invalidAutoCompactWindow,
   invalidBuildPublish,
+  invalidEscalateSettings,
   invalidTaskCaps,
   readBkitConfig,
+  readEscalateSetting,
 } from "./settings";
 import {
   LOCKFILE_REGENERATE,
@@ -50,7 +55,7 @@ describe("readBkitConfig", () => {
               ciCapstone: "decide",
               ciRequired: ["bkit-tests-e2e", ""],
             },
-            workflows: { worktree: { copy: [".env", "apps/web/.env.preview"], install: false } },
+            workflows: { worktrees: { copy: [".env", "apps/web/.env.preview"], install: false } },
             tracker: {
               default: "linear",
               github: { project: "https://github.com/users/me/projects/1/views/2", review: "QA" },
@@ -222,9 +227,9 @@ describe("readBkitConfig", () => {
     }
   });
 
-  it("reads workflows.minFreeGb as a number 0 or more, else the default", () => {
-    const minFree = (workflows: unknown) =>
-      readBkitConfig(root(JSON.stringify({ bkit: { workflows } }))).diskMinFreeGb;
+  it("reads workflows.worktrees.minFreeGb as a number 0 or more, else the default", () => {
+    const minFree = (worktrees: unknown) =>
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { worktrees } } }))).diskMinFreeGb;
     expect(minFree({ minFreeGb: 80 })).toBe(80);
     expect(minFree({ minFreeGb: 0 })).toBe(0);
     for (const bad of [{ minFreeGb: -1 }, { minFreeGb: "80" }, { minFreeGb: null }, {}, 5, null])
@@ -257,7 +262,7 @@ describe("readBkitConfig", () => {
         JSON.stringify({
           bkit: {
             testing: { ciWorkflow: "", ciCapstone: 3 },
-            workflows: { worktree: { copy: [".env", 1], install: "yes" } },
+            workflows: { worktrees: { copy: [".env", 1], install: "yes" } },
           },
         }),
       ),
@@ -312,17 +317,68 @@ describe("readBkitConfig", () => {
     ).toEqual([...CI_GENERATED_FLOOR, "app/Check Client Drift"]);
   });
 
-  it("asks at every point with 2 attempts by default, and 6 turns for the grill", () => {
+  it("defaults design.grill ask to true and every other ask point to false", () => {
     const asks = readBkitConfig(root()).asks;
     expect(Object.keys(asks)).toEqual([...ASK_POINTS]);
+    expect(CONFIG_DEFAULTS.asks["design.grill"]).toEqual({ ask: true, max: 6 });
     expect(asks["design.grill"]).toEqual({ ask: true, max: 6 });
-    for (const p of ASK_POINTS.slice(1)) expect(asks[p]).toEqual({ ask: true, max: 2 });
+    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true });
+    expect(asks["build.plan"]).toEqual({ ask: true });
+    for (const p of ASK_POINTS.slice(2)) {
+      expect(CONFIG_DEFAULTS.asks[p]).toEqual({ ask: false, max: 2 });
+      expect(asks[p]).toEqual({ ask: false, max: 2 });
+    }
   });
 
-  it("build.holistic defaults to ask true, max 2", () => {
+  it("build.holistic defaults to ask false, max 2", () => {
     expect(ASK_POINTS).toContain("build.holistic");
-    expect(CONFIG_DEFAULTS.asks["build.holistic"]).toEqual({ ask: true, max: 2 });
-    expect(readBkitConfig(root()).asks["build.holistic"]).toEqual({ ask: true, max: 2 });
+    expect(CONFIG_DEFAULTS.asks["build.holistic"]).toEqual({ ask: false, max: 2 });
+    expect(readBkitConfig(root()).asks["build.holistic"]).toEqual({ ask: false, max: 2 });
+  });
+
+  it("includes build.plan in ASK_POINTS with ask true by default", () => {
+    const askPoints: readonly string[] = ASK_POINTS;
+    expect(askPoints).toContain("build.plan");
+    const defaultAsks: Readonly<Partial<Record<string, { ask: boolean; max?: number }>>> =
+      CONFIG_DEFAULTS.asks;
+    const readAsks: Readonly<Partial<Record<string, { ask: boolean; max?: number }>>> =
+      readBkitConfig(root()).asks;
+    expect(defaultAsks["build.plan"]).toEqual({ ask: true });
+    expect(readAsks["build.plan"]).toEqual({ ask: true });
+  });
+
+  it("plan settings contain ask only and ignore retired maxAttempts", () => {
+    expect(CONFIG_DEFAULTS.asks["build.plan"]).toEqual({ ask: true });
+    expect(readBkitConfig(root()).asks["build.plan"]).toEqual({ ask: true });
+    const retired = (plan: unknown) =>
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { build: { plan } } } }))).asks[
+        "build.plan"
+      ];
+    expect(retired({ ask: false, maxAttempts: 5 })).toEqual({ ask: false });
+    expect(retired({ maxAttempts: 4 })).toEqual({ ask: true });
+    expect(retired({ maxAttempts: "many" })).toEqual({ ask: true });
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: 3 } } })).toEqual([]);
+  });
+
+  it("plan validation ignores a malformed retired limit while rejecting malformed ask", () => {
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: "x" } } })).toEqual([]);
+    expect(invalidAskSettings({ build: { plan: { ask: true, maxAttempts: 0 } } })).toEqual([]);
+    expect(invalidAskSettings({ build: { plan: { ask: "yes", maxAttempts: "x" } } })).toEqual([
+      "build.plan.ask",
+    ]);
+    expect(invalidAskSettings({ build: { plan: 3 } })).toEqual(["build.plan"]);
+  });
+
+  it("preserves explicit ask true on a non-grill point over the false default", () => {
+    const asks = readBkitConfig(
+      root(JSON.stringify({ bkit: { workflows: { build: { verify: { ask: true } } } } })),
+    ).asks;
+    expect(asks).toEqual({
+      ...Object.fromEntries(ASK_POINTS.map((p) => [p, { ask: false, max: 2 }])),
+      "build.plan": { ask: true },
+      "build.verify": { ask: true, max: 2 },
+      "design.grill": { ask: true, max: 6 },
+    });
   });
 
   it("reads each ask point's ask and limit, falling back per key", () => {
@@ -336,8 +392,8 @@ describe("readBkitConfig", () => {
     });
     expect(set["design.grill"]).toEqual({ ask: false, max: 4 });
     expect(set["build.verify"]).toEqual({ ask: false, max: 3 });
-    expect(set["build.tests"]).toEqual({ ask: true, max: 2 });
-    expect(set["debug.fix"]).toEqual({ ask: true, max: 2 });
+    expect(set["build.tests"]).toEqual({ ask: false, max: 2 });
+    expect(set["debug.fix"]).toEqual({ ask: false, max: 2 });
     expect(set["ship.merge"]).toEqual({ ask: false, max: 2 });
     // The grill counts turns, not attempts: maxAttempts on it is ignored.
     expect(asks({ design: { grill: { maxAttempts: 9 } } })["design.grill"].max).toBe(6);
@@ -375,13 +431,13 @@ describe("readBkitConfig", () => {
       maxTestFilesPerTask: 4,
     };
     expect(
-      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { tasks: set } } }))).tasks,
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { plan: { tasks: set } } } }))).tasks,
     ).toEqual(set);
   });
 
   it("tasks falls back on an invalid value", () => {
     const caps = (tasks: unknown) =>
-      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { tasks } } }))).tasks;
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { plan: { tasks } } } }))).tasks;
     for (const bad of [0, -1, 2.5, "4", null, true, [4]])
       expect(caps({ maxPerGroup: bad, maxTestsPerTask: 12 })).toEqual({
         ...CONFIG_DEFAULTS.tasks,
@@ -430,6 +486,154 @@ describe("readBkitConfig", () => {
     expect(publish(false)).toEqual({ remote: true, local: true });
     expect(invalidBuildPublish({ publish: false })).toEqual(["build.publish"]);
     expect(invalidBuildPublish({ publish: [1] })).toEqual(["build.publish"]);
+  });
+
+  it("readBkitConfig reads testing.maxLoadPerCore as a finite number 0 or more, else 1", () => {
+    const read = (v: unknown) =>
+      readBkitConfig(root(JSON.stringify({ bkit: { testing: { maxLoadPerCore: v } } })))
+        .maxLoadPerCore;
+    expect(CONFIG_DEFAULTS.maxLoadPerCore).toBe(1);
+    expect(readBkitConfig(root()).maxLoadPerCore).toBe(1);
+    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).maxLoadPerCore).toBe(1);
+    expect(read(2.5)).toBe(2.5);
+    expect(read(0)).toBe(0);
+    expect(read(-1)).toBe(1);
+    expect(read(-0.1)).toBe(1);
+    expect(read("2")).toBe(1);
+    expect(read(null)).toBe(1);
+    expect(read(true)).toBe(1);
+    expect(read([2])).toBe(1);
+  });
+
+  it("defaults autoCompactWindow to 400000 and reads valid integers", () => {
+    expect(AUTO_COMPACT_WINDOW_MIN).toBe(100_000);
+    expect(AUTO_COMPACT_WINDOW_MAX).toBe(1_000_000);
+    expect(CONFIG_DEFAULTS.autoCompactWindow).toBe(400000);
+    expect(readBkitConfig(root()).autoCompactWindow).toBe(400000);
+    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).autoCompactWindow).toBe(400000);
+    expect(
+      readBkitConfig(root(JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } })))
+        .autoCompactWindow,
+    ).toBe(250000);
+    expect(invalidAutoCompactWindow(undefined)).toBe(false);
+    expect(invalidAutoCompactWindow(250000)).toBe(false);
+  });
+
+  it("accepts autoCompactWindow range bounds 100000 and 1000000", () => {
+    expect(
+      readBkitConfig(root(JSON.stringify({ bkit: { providers: { autoCompactWindow: 100_000 } } })))
+        .autoCompactWindow,
+    ).toBe(100_000);
+    expect(
+      readBkitConfig(
+        root(JSON.stringify({ bkit: { providers: { autoCompactWindow: 1_000_000 } } })),
+      ).autoCompactWindow,
+    ).toBe(1_000_000);
+    expect(invalidAutoCompactWindow(100_000)).toBe(false);
+    expect(invalidAutoCompactWindow(1_000_000)).toBe(false);
+  });
+
+  it("falls back to 400000 on out-of-range or non-integer autoCompactWindow", () => {
+    for (const bad of [99_999, 1_000_001, 250_000.5, "300k", "300000", null, true, Number.NaN]) {
+      expect(invalidAutoCompactWindow(bad)).toBe(true);
+      expect(
+        readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: bad } })))
+          .autoCompactWindow,
+      ).toBe(400000);
+    }
+  });
+
+  it("readEscalateSetting returns ok with ask and maxEscalate when configured", () => {
+    const dir = root(
+      JSON.stringify({
+        bkit: {
+          workflows: {
+            design: { escalate: { ask: true, maxEscalate: 2 } },
+            plan: { escalate: { ask: false, maxEscalate: 3 } },
+            build: { escalate: { ask: true, maxEscalate: 1 } },
+            debug: { escalate: { ask: false, maxEscalate: 4 } },
+            ship: { escalate: { ask: true, maxEscalate: 2 } },
+          },
+        },
+      }),
+    );
+    expect(readEscalateSetting(dir, "design")).toEqual({ ok: true, ask: true, maxEscalate: 2 });
+    expect(readEscalateSetting(dir, "plan")).toEqual({ ok: true, ask: false, maxEscalate: 3 });
+    expect(readEscalateSetting(dir, "build")).toEqual({ ok: true, ask: true, maxEscalate: 1 });
+    expect(readEscalateSetting(dir, "debug")).toEqual({ ok: true, ask: false, maxEscalate: 4 });
+    expect(readEscalateSetting(dir, "ship")).toEqual({ ok: true, ask: true, maxEscalate: 2 });
+    expect(invalidEscalateSettings({ build: { escalate: { ask: true, maxEscalate: 2 } } })).toEqual(
+      [],
+    );
+  });
+
+  it("readEscalateSetting fails loudly with no fallback default when missing or invalid", () => {
+    for (const dir of [
+      root(),
+      root("{nope"),
+      root(JSON.stringify({ bkit: {} })),
+      root(JSON.stringify({ bkit: { workflows: { build: {} } } })),
+      root(JSON.stringify({ bkit: { workflows: { build: { escalate: { ask: true } } } } })),
+      root(JSON.stringify({ bkit: { workflows: { build: { escalate: { maxEscalate: 2 } } } } })),
+      root(
+        JSON.stringify({
+          bkit: { workflows: { build: { escalate: { ask: "yes", maxEscalate: 2 } } } },
+        }),
+      ),
+      root(
+        JSON.stringify({
+          bkit: { workflows: { build: { escalate: { ask: true, maxEscalate: -1 } } } },
+        }),
+      ),
+      root(
+        JSON.stringify({
+          bkit: { workflows: { build: { escalate: { ask: true, maxEscalate: 1.5 } } } },
+        }),
+      ),
+      root(JSON.stringify({ bkit: { workflows: { build: { escalate: "bad" } } } })),
+    ]) {
+      const res = readEscalateSetting(dir, "build");
+      expect(res.ok).toBe(false);
+      expect(JSON.stringify(res)).toContain("bkit.workflows");
+    }
+    expect(
+      invalidEscalateSettings({
+        build: { escalate: { ask: "yes", maxEscalate: -1 } },
+        plan: { escalate: 3 },
+      }),
+    ).toEqual(["plan.escalate", "build.escalate.ask", "build.escalate.maxEscalate"]);
+  });
+
+  it("readEscalateSetting accepts maxEscalate 0 to disable episodes", () => {
+    const dir = root(
+      JSON.stringify({
+        bkit: { workflows: { build: { escalate: { ask: false, maxEscalate: 0 } } } },
+      }),
+    );
+    expect(readEscalateSetting(dir, "build")).toEqual({ ok: true, ask: false, maxEscalate: 0 });
+    expect(
+      invalidEscalateSettings({ build: { escalate: { ask: false, maxEscalate: 0 } } }),
+    ).toEqual([]);
+  });
+
+  it("invalidEscalateSettings flags partial escalate blocks missing ask or maxEscalate", () => {
+    expect(
+      invalidEscalateSettings({
+        build: { escalate: { maxEscalate: 2 } },
+        plan: { escalate: { ask: true } },
+        ship: { escalate: {} },
+      }),
+    ).toEqual([
+      "plan.escalate.maxEscalate",
+      "build.escalate.ask",
+      "ship.escalate.ask",
+      "ship.escalate.maxEscalate",
+    ]);
+    expect(
+      invalidEscalateSettings({
+        design: { escalate: { ask: true, maxEscalate: 2 } },
+      }),
+    ).toEqual([]);
   });
 });
 

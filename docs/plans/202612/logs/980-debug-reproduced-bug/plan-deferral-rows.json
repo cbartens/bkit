@@ -1,0 +1,28 @@
+[
+  {
+    "kind": "deferral",
+    "key": "980-default-reproduction-mode",
+    "references": ["980", "1012", "docs/plans/202612/logs/980-debug-reproduced-bug/plan-v1-draft.md § Out of Scope", "980-include-no-fix-concerns-defer-default-repro"],
+    "type": "feature",
+    "category": "testing",
+    "severity": "LOW",
+    "reason": "scope-declared",
+    "summary": "Making reproduction the default when debug holds a bug description remains outside the approved correction scope.",
+    "description": "The owner explicitly separates default reproduction mode from truthful no-fix verdicts and engine verification of ordinary reproduction claims. The plan retains the current opt-in mode.",
+    "remediation": "Scope a separate owner-approved cycle for default reproduction behavior.",
+    "status": "OPEN"
+  },
+  {
+    "kind": "deferral",
+    "key": "980-change-successful-fix-routing",
+    "references": ["980", "docs/plans/202612/logs/980-debug-reproduced-bug/plan-v1-draft.md § Out of Scope"],
+    "type": "feature",
+    "category": "testing",
+    "severity": "LOW",
+    "reason": "scope-declared",
+    "summary": "Changing successful-fix debug routing is excluded while false success and unproved reproduction are corrected.",
+    "description": "The issue explicitly preserves routing after a remediation or soak step and passing tests. Regression tests protect that route; no routing redesign is required.",
+    "remediation": "Keep the existing successful-fix route; a future behavior change needs its own approved scope.",
+    "status": "OPEN"
+  }
+]

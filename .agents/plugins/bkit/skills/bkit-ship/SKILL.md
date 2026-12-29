@@ -2,7 +2,9 @@
 name: bkit-ship
 description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
+
+**Whole prompt:** Read this file in full with `read_file` / `view_file` (`.agents/plugins/bkit/skills/bkit-ship/SKILL.md`) before you do anything else, because the skill loader passes on only its first 24,000 bytes. The last section is § 🔒 Gate 12 — Close Workflow.
 
 # Ship Feature (Workflow 5/5)
 
@@ -14,7 +16,7 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 - **Rules file:** Read `.agents/rules.md` → follow all rules.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
-- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters), then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`) (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step's `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.
+- **Subagent spawns:** Spawn every subagent (including fresh dispatches, retries, and re-asks) in a fresh context, never by reading its prompt into your own context. Resolve one effective `<model>` and `<effort>` first: read the role default `model:` and `effort:` from `.agents/plugins/bkit/agents/<name>.md`, and let any explicit dispatch pin override that default. Compare both model and effort with your current session: only when the session matches both model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`). Whenever the effective model or effort differs from the session, this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters) and repeat that exact `<model>-<effort>` ID in the `brief`, then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`). When the effective model or effort differs and the exact `swarm` route is unavailable, report which `<model>-<effort>` could not be started and leave the role pending; never silently fall back to `invoke_subagent` or an inherited model or effort. NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step's `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent; any fresh retry or re-ask follows this same rule.
 - **Shell cwd:** `run_command` runs each command in a fresh shell (no persistent `cd`). Prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**.
 - **Narrate:** Emit user-visible lines at key points (step start, subagent return, pivot, blocker). After each completed numbered step, show its printed `progressLine` word for word as plain text outside code blocks. Show each completed row's line once; delayed bookkeeping and repeated validation gates add no second line. `/bkit-auto` shows its delegated workflow's lines. Headless runs show the same lines without waiting for acknowledgement. Silence between actions = compliance regression; Auto-apply does not mean silent.
 - **Failures:** Apply explicit recovery routes, including **Sandbox recovery**, **Read-only helper recovery** and **Bounded correction**, before **Failure Path**.
@@ -37,7 +39,7 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
   - Resume the interrupted sub-step after verification, without **Failure Path**.
 - **Recovery scope:** Repository code, bkit commands, test and gate failures keep their explicit recovery or failure routes.
 - **Placeholders:** Assert `{PLACEHOLDERS}` such as `{FID}`, `{YYYYMM}`, etc non-empty if required before making tool calls (`{ISSUE_ID}` may be empty). **Else** → **Failure Path**.
-- **Commands:** Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info`, until then `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"`. Stdout is `key: value` lines, nested keys indented under their parent (`a.b` = `b` under `a:`), lists of rows as tables: hold named keys under bare `UPPER_SNAKE` names, a `"quoted"` value without its quotes, and write a held name as `{VAR}` where it goes into a command or a `Context:` / `Read:` / `Create:` line. Exit non-zero with no `Route:` or recovery under **Failures** → **Failure Path**; exit 80 → mapped MCP tool (**gh MCP fallback**); exit 81 → end turn, re-run block. A flag still holding a literal `{PLACEHOLDER}` exits 2.
+- **Commands:** Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info`, until then `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"`. Stdout is `key: value` lines, nested keys indented under their parent (`a.b` = `b` under `a:`), lists of rows as tables: hold named keys under bare `UPPER_SNAKE` names, a `"quoted"` value without its quotes, and write a held name as `{VAR}` where it goes into a command or a `Context:` / `Read:` / `Create:` line. Exit non-zero with no `Route:` or recovery under **Failures** → **Failure Path**; exit 80 → mapped MCP tool (**gh MCP fallback**); exit 81 → end turn, re-run block before any step **Route** is matched, its **Else** included, unless the block's **Route** names its own exit 81 route. A flag still holding a literal `{PLACEHOLDER}` exits 2.
 - **Bounded correction:** **If** bkit prints effects = none and correctable = true (a guaranteed no-write rejection checked by the engine fill) → correct only the named error with `--correction-of=<rejected --operation>` and a fresh `--operation`. Allow at most two corrected retries per printed `scope`, with free replay of a counted operation. Resume the same sub-step only after `correction.verified`. **If** effects = uncertain → reconcile with the original `--operation` before correcting. A stricter command-specific route or limit wins.
 - **Deterministic bookkeeping:** Use the engine's validated execution context and artifact data for metadata, counts, paths and serialization. Agents supply substantive findings and judgments. Do not invent missing attribution or replace conflicting evidence with a guess.
 - **Recoverable execution errors:** Take each correction from verified evidence, and keep the correction budget across helper rewrites, tool switches and resume. Verify the required outputs before continuing; an unverified retry enters **Failure Path**.
@@ -50,7 +52,7 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 - **Friction:** Watch own context and subagent returns for manual installs, agent rework, repeated tool failures, destructive backouts → append rows to `.bkit/friction.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) → continue or escalate; `status row --type=owner-pause` logs each owner pause itself, so do not log one; logging does not replace **Failure Path**.
 - **Finish:** `bkit steps finish` derives the attempt (`--attempt-of`; `<attempt>` in a path becomes it), checks artifacts and row, writes the row (ship: `--commit=none`, bookkeeping to `$BOOK_ROOT`), prints `comment`. **Interrupted review** overrides review repair. Exit 5 **or** 6 → invoke `reask.agent` again: `"Your prior output '<reask.artifact>' was refused: <problem>."` → wait, retry once; if unsuccessful → **Failure Path**, otherwise continue. Exit 8 changes nothing: fix hook, retry. Hold `verdict`, `fields`, `attempt` as its attempt.
 - **Resume:** After Step 2, unless Step 1 or 2 routed elsewhere, `"{BKIT}" status resume --workflow=ship --file="{STATUS}"` names where the active `IN_PROGRESS` run picks up — after its last `DONE` step; Steps 1-2 run again on every resume, and rows of steps this workflow no longer has are ignored → continue at Step `number`. For `number` from 3 through 10, return to Step 3 instead, which compares recorded feature coverage before reusing completed agents.
-- **Status:** `$BOOK_ROOT/.../status.jsonl` = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`, `strategy` (`STANDARD|PIVOT|FINAL`). **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
+- **Status:** `$BOOK_ROOT/.../status.jsonl` = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
 - **Locks:** Step 1 takes `$REPO_ROOT/docs/plans/{YYYYMM}/logs/{FID}/.lock` with `bkit locks acquire --kind=workflow` (hold `token`); Step 12 releases it via `bkit workflows close --flush --token=`, the **Failure Path** via `bkit workflows fail --token=`. **If** existing lock — its owning workflow's folded status.jsonl decides: `IN_PROGRESS` and last step <30min idle → `locks acquire` exits 8 and the run stops without the **Failure Path**; any other holder (`DONE`, `FAILED`, `IN_PROGRESS` idle >=30min, no run) → reclaimed.
 - **Status branch:** From Step 2 all steps write `$BOOK_ROOT/docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` (`{STATUS}`); `BOOK_ROOT` = `{WORKTREE_PATH}`. Stage path-scoped via `bkit ledgers commit`; NEVER stage all files (`-A`) or blanket `docs/`. One commit per flush block: Commit + Push Bookkeeping → `docs({FID}): ship bookkeeping bkit [skip ci]` → push `{SHIP_BRANCH}` (pre-merge: docs, logs, ledgers, skill removals); Close Workflow → `docs({FID}): ship DONE bkit [skip ci]`, **Failure Path** → `chore({FID}): ship FAILED bkit [skip ci]` → push `dev` from a throwaway `origin/dev` checkout; a refused close push → close PR.
 - **Worktrees:** **If** `runtimeWorktrees` = true (mint mode) → Step 2 `cd`s into `.worktrees/{FID}`. **Else** → adopt current branch in place, `WORKTREE_PATH=$REPO_ROOT`. `run_command` runs each command in a fresh shell (no persistent `cd`); prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**; Step 12 ends in `{REPO_ROOT}`.
@@ -58,14 +60,15 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`, `mcp__github__projects_write` (method `add_project_item` / `update_project_item`); board status sync needs `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and `package.json` `bkit.tracker.github.project`, absent either → silently skipped. Assert `{ISSUE_ID}` / `{STATE}` / `{LABELS}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
-- **Labels:** Phase labels `bkit:design`, `bkit:plan`, `bkit:build`, `bkit:debug`, `bkit:ship`, `bkit:merged` (mutually exclusive; a phase start drops the old phase, every `next:*` and `bkit:failed`). Additive labels: `bkit:auto` (the opt-in the cloud gate job reads before it starts a run), `bkit:failed` (Failure Path). `bkit issues labels --write` computes and writes each transition. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
-- **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
+- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears `next:*`, `bkit:failed`, `bkit:question`. Close: `next:plan|next:build|next:ship`. Wait: `bkit:question`. Failure: `bkit:failed`, clears `bkit:question`, `next:debug` (`/bkit-debug`) else `next:*` (locked). Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
+- **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
+- **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `--label` snapshot plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
 - **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 sub-step 4 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 
-- **Limits:** `bkit.workflows.ship.merge` holds `ask` and `maxAttempts`, read via `bkit counters route --point=` in fenced routing blocks below. One count covers every failed arrival at the merge step — a merge-gate refusal (`ship-gate-refusal` rows, the regenerate round's red CI run included) or a failed merge (`ship-merge-pr` rows). Merge attempts used up with `ask` = true and not headless → the **Merge Question**, where `Try again` gives the merge step one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Failure Path**. Within the limit, ship never asks. Assumed items from build are asked once, at **Confirm Assumed Items**, whatever `ship.merge.ask` says.
+- **Limits:** `bkit.workflows.ship.merge` holds `ask` and `maxAttempts`, read via `bkit counters route --point=`. One count covers every failed arrival at the merge step — a merge-gate refusal (`ship-gate-refusal` rows, the regenerate round's red CI run included) or a failed merge (`ship-merge-pr` rows). Merge attempts used up with `ask` = true and not headless → the **Merge Question**, where `Try again` gives the merge step one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Merge Question** halts. Within the limit, ship never asks. Assumed items from build are reported and deferred, never asked, at **List and Defer Assumed Items**, whatever `ship.merge.ask` says.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
@@ -74,36 +77,60 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 
 ---
 
+## Language-server restoration
+
+**Restore `{REPO_ROOT}`** before close, flush, handover or early exit only after switching projects:
+
+- Switch the language server back to `{REPO_ROOT}`.
+- Verify that `{REPO_ROOT}` is active.
+- **If** either step fails → report why without quoting Serena's `Existing project names` list or other checkouts' paths, and use text search rooted at `{REPO_ROOT}`.
+
 ## 🤖 Failure Path
+
+**If** this chat switched projects → **Restore `{REPO_ROOT}`**.
 
 **Single-write contract:** Every step before the flush creates no git object. Never route back to the **Failure Path**: log the error and continue to the flush.
 
-1. Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md` (ship: `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-error.md`). `{STDERR_FILE}` = `{LOG_DIR}/{workflow}-stderr.md`, only the last 20 lines of stderr — drop `--error-file` and `--stderr-file` while `{WORKTREE_PATH}` is not held, `--stderr-file` also for a non-shell failure; drop `--token` when `{LOCK_TOKEN}` is empty, `--pr` when `{PR_NUMBER}` is empty; `--max-exceeded` only when a `counters route` exit 1 (a `MAX_*` limit) sent the run here; `{LABEL_FLAGS}` = one `--label=<name>` per `LABELS` entry. Abort any in-progress rebase or merge, record the failure, release the lock, delete the session folder (drop `--session-dir` while `{SESSION_DIR}` is not held), clear sentinels — **state only, no `add` / `commit` / `push`**; a MERGED PR moves the issue to `bkit:merged` plus `bkit:failed`, else the prior phase label persists:
+1. Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md` (ship: `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-error.md`). `{STDERR_FILE}` = `{LOG_DIR}/{workflow}-stderr.md`, only the last 20 lines of stderr — drop `--error-file` and `--stderr-file` while `{WORKTREE_PATH}` is not held, `--stderr-file` also for a non-shell failure; drop `--token` when `{LOCK_TOKEN}` is empty, `--pr` when `{PR_NUMBER}` is empty; `--max-exceeded` only when a `counters route` exit 1 (a `MAX_*` limit) sent the run here; `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry. Abort any in-progress rebase or merge, record the failure, release the lock, delete the session folder (drop `--session-dir` while `{SESSION_DIR}` is not held), clear sentinels — **state only, no `add` / `commit` / `push`**; a MERGED PR moves the issue to `bkit:merged` plus `bkit:failed`, else the prior phase label persists:
    ```bash
    "{BKIT}" workflows fail --post --issue="{ISSUE_ID}" --workflow=ship --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} --max-exceeded --pr={PR_NUMBER} {LABEL_FLAGS} --step-number={N} --step-title="{Step Name}" --sub-step={M} --error-file="{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-error.md" --stderr-file="{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-stderr.md" --next-step="{NEXT_STEP}" --session-dir="{SESSION_DIR}"
    ```
    Drop `--next-step` when `NEXT_STEP` is not held.
-   Hold `handoverNeeded` as `HANDOVER_NEEDED`, `labels` as `LABELS` and `trackerState` as `TRACKER_STATE`.
-   **If** exit 6 (`--next-step` refused before any write, an unsubstituted placeholder included; no other usage error shares it) → clear `NEXT_STEP`, run the block again without `--next-step`, then route on that exit.
-   **If** exit non-zero → log `Lock removal failed` with the printed `lock` to stderr, then continue.
+   Route:
+   - **If** exit 6 (`--next-step` refused before any write) → clear `NEXT_STEP`, run the block again without `--next-step`, then route on that exit.
+   - **If** exit 8 **and** `handoff` = manager → **STOP** and report `message` to the manager.
+     - **If** the manager declines → re-run with `--escalate-declined`.
+   - **If** exit 8 **and** `handoff` = owner:
+     - Ask `question` verbatim. Use the available host question tool when permitted, or ask intact in plain text.
+     - Record the wait (`"{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-pause --field=reason=escalate`) → end turn → wait for the answer.
+     - After the owner replies, record the answer (`"{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-answer --field=by=owner`).
+     - **If** the owner allows → run `grantCommand`, then **STOP** and hand control back to the manager.
+     - **If** the owner stops → re-run with `--escalate-declined`.
+   - **If** exit 3 → **STOP** and report the missing episode.
+   - **If** exit 17 → **STOP** and report the missing or invalid escalate setting.
+   - **If** exit 0 → hold `handoverNeeded` as `HANDOVER_NEEDED`, `labels` as `LABELS` and `trackerState` as `TRACKER_STATE`.
+   - **Else** → log `Lock removal failed` with the printed `lock` to stderr, then continue.
 2. **Skip if** `ISSUE_ID` empty. **If** `tracker.done` = false → post `comment` from `commentFile` via the tracker MCP per the header's fallback section. **If** `labelsWrite.done` = false → apply the printed `labels` / `trackerState` via the tracker MCP (**Labels** fallback).
 3. **If** `HANDOVER_NEEDED` = true → step 4. **Else** → step 5.
 4. Write the run's diff to the file the agent reads (a failure leaves it out):
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --base=origin/dev --fid={FID} --step=abort-handover >/dev/null
    ```
-   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-abort-handover.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-   Context: You are a subagent in the Ship Debug phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
+   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-abort-handover.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
+   Context: You are a subagent in the Ship Debug phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there.
    Read: `{STATUS}`, `docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/ship-deferred-sweep.md` (if present), `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-handover.md`.
 5. **If** `SUMMARY_VERDICT` = FAIL → read `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-summary.md` now, because the flush removes the worktree.
    Flush the run's book to `dev` as one commit and one push. **Skip if** `FID` **or** `YYYYMM` is empty. Drop `--worktree` when `WORKTREE_PATH` is not set:
+
    ```bash
    "{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --flush --worktree="{WORKTREE_PATH}"
    ```
+
    The block posts a non-null `comment`, which links the handover only where the flush pushed it.
    **If** `tracker.done` = false → post `comment` from `commentFile` via the tracker MCP per the header's fallback section.
    **If** the push failed → do not claim success on the tracker.
+
 6. **STOP**, no further downstream steps. **If** `SUMMARY_VERDICT` = FAIL → the final message is `ship-summary.md` content verbatim. Line 1 of the final message = the no-issue warning, when one was emitted. **If** `NEXT_STEP` is held → the final message's last line is `Next step: {NEXT_STEP}`, after any verbatim summary.
 
 ---
@@ -121,7 +148,7 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
    ```bash
    "{BKIT}" fids parse --prompt-file="{SESSION_DIR}/prompt.md"
    ```
-   **If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
+   **If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
    Hold `fidNamed` as `FID_NAMED`. Hold `issue` as `ISSUE_ID`, `ref` as `REF`.
    **If** `ISSUE_ID` empty → recover `ISSUE_ID` from the branch, `{FID}` = `FID_NAMED`, else the `BRANCH` suffix; `FID_NAMED` null and `BRANCH` != `feat/{FID}` → as exit 0 with `issueId` null:
    ```bash
@@ -184,11 +211,11 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
    ```
    Hold `run` as `RUN`.
    Update `BRANCH` = `SHIP_BRANCH`, and carry `SHIP_BRANCH` to every later step.
-9. **Skip if** `ISSUE_ID` empty. Compute the label transition and board move. `{LABEL_FLAGS}` = one `--label=<name>` per current `LABELS` entry:
+9. **Skip if** `ISSUE_ID` empty. Compute the label transition and board move. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per current `LABELS` entry:
    ```bash
    "{BKIT}" issues labels --write --phase=ship --board=progress --issue="{ISSUE_ID}" --owner-repo="{OWNER_REPO}" {LABEL_FLAGS}
    ```
-   Hold `labels` as `LABELS`, `trackerState` as `TRACKER_STATE`, `board` as `BOARD`, and hold `boardSkipped`.
+   Hold `labels` as `LABELS`, `trackerState` as `TRACKER_STATE`, `board` as `BOARD`, `boardSkipped`. Null → hold `--label` snapshot as `LABELS`.
    **If** `tracker.done` = false **or** `boardWrite.done` = false → apply the printed `labels` / `trackerState` / `board` via the tracker MCP (**Labels** fallback).
 10. Create the outbox (`{OUTBOX}` = `{OUTBOX_ROOT}/{FID}`) and run the repo preflight:
     ```bash
@@ -219,6 +246,19 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 ---
 
 ## 🤖 Step 2 — Verify PR (Worktree Setup + Regression Guard)
+
+**Language-server lookups:** Before switching:
+
+```bash
+"{BKIT}" worktrees serena-check --target="{WORKTREE_PATH}"
+```
+
+Route:
+
+- **If** this Claude Code or Codex desktop parent chat has verified per-chat isolation **and** `canSwitch` = true → it may switch to `{WORKTREE_PATH}`.
+- **Else** → leave the project unchanged.
+  - Explain `reason` or unverified isolation.
+  - Use text search within `searchRoot`.
 
 1. Write the input file — session prompt, issue text, plan (when present):
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
@@ -314,7 +354,7 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
    "{BKIT}" steps done --workflow=ship --step=ship-worktree-setup --file="{STATUS}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md" --commit=none >/dev/null || exit 1
    "{BKIT}" steps finish --workflow=ship --step=ship-regression-guard --file="{STATUS}" --verdict=PASS --commit=none --number=2 --post --title="Verify PR (Worktree Setup + Regression Guard)" --tree="{BRANCH}"
    ```
-7. Run **Confirm Assumed Items** → Step 3.
+7. Run **List and Defer Assumed Items** → Step 3.
 
 ### 🔒 Gate 2 — Verify PR
 
@@ -328,57 +368,29 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 
 ---
 
-## 🤖 Confirm Assumed Items
+## 🤖 List and Defer Assumed Items
 
-1. List the build's assumed Accepts nobody has confirmed, and read the runtime:
+1. List the build's unreviewed plans and other assumed Accepts nobody has confirmed:
    ```bash
    "{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --root="{WORKTREE_PATH}"
-   "{BKIT}" runtime assert --file="{STATUS}" --workflow=ship
    ```
-   Hold `items` as `ASSUMED_ITEMS`, `count` as `ASSUMED_COUNT` and `runtimeHeadless` as `RUNTIME_HEADLESS`.
-   Route — first match wins:
-   - **If** `ASSUMED_COUNT` = 0 → return to Step 2.
-   - **If** `RUNTIME_HEADLESS` = true → step 4, since there is no one to ask.
-   - **Else** → step 2.
-2. Ask the owner in this session. Write in plain text, not through a host question tool. NEVER hand the questions to subagents. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. Send one message:
-   - For each entry of `ASSUMED_ITEMS`, in order, numbered from 1: `**Q{n} — {title}:** accepted without you during build ({reason}). Confirm it?`, then the option lines, each on its own line:
-     A) Confirm — the accept is recorded as yours, as a decision row
-     B) Reject — the item is written as a needs-decision deferral
-   - **Owner only:** `Recommended: none — only you can accept it`, then `Default if unanswered: written as a needs-decision deferral`.
-   - End the message with the line `Reply with a letter per question. Ship merges either way; anything you do not confirm is written as a needs-decision deferral.`
-
-   Then record the wait → end turn → wait for answers:
-
-   ```bash
-   "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-pause --field=reason=assumed >/dev/null || exit 1
-   ```
-
-3. Record each reply before anything else, then write each answer. `{FILE}` and `{Q}` = the entry's `file` and `q`. "yes" answers no question here:
-   ```bash
-   "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-answer >/dev/null || exit 1
-   ```
-   A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels. Write each `Confirm` or `Reject` reply's words with the file tool to `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-owner-reason-{RUN}-{ENTRY}.md` (`{ENTRY}` = its position in the list). Route per entry:
-   - **If** the answer is `Confirm`:
-     ```bash
-     "{BKIT}" decisions apply --by=owner --file="{WORKTREE_PATH}/{FILE}" --q={Q} --confirm --reason-file="{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-owner-reason-{RUN}-{ENTRY}.md" --root="{WORKTREE_PATH}"
-     ```
-     **If** `decisions apply` exits non-zero → **Failure Path**.
-   - **If** the answer is `Reject` → the same command and exit check with `--reject` in place of `--confirm`.
-   - **Else** → ask again once the other entries are written → record the wait (step 2) → end turn.
-4. Write a `needs-decision` deferral for every item still not confirmed:
+   **If** `decisions pending` exits non-zero → **Failure Path**.
+   Hold `items` as `ASSUMED_ITEMS` and `count` as `ASSUMED_COUNT`.
+   **If** `ASSUMED_COUNT` = 0 → return to Step 2.
+2. Report every entry of `ASSUMED_ITEMS` in the session, in order, in plain English: its title and the reason it was accepted without you. Ask nothing and wait for nothing: an unreviewed plan and every other assumed item is reported and ship carries on.
+3. Write a `needs-decision` deferral for every listed item:
    ```bash
    "{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --root="{WORKTREE_PATH}" --defer
    ```
    **If** `decisions pending` exits non-zero → **Failure Path**.
-   **If** `count` > 0 → narrate `Ship continues with {count} assumed item(s) not confirmed; each is a needs-decision deferral.`
+   Narrate `Ship continues with {count} assumed item(s) not confirmed; each is a needs-decision deferral.`
    Return to Step 2.
 
-### 🔒 Gate — Confirm Assumed Items
+### 🔒 Gate — List and Defer Assumed Items
 
 - [ ] Assumed items listed (`decisions pending`)
-- [ ] Asked in the session, never headless
-- [ ] Confirmations and rejections written (`decisions apply --by=owner`)
-- [ ] Each unconfirmed item deferred (`decisions pending --defer`)
+- [ ] Every item reported, nobody asked
+- [ ] Each item deferred (`decisions pending --defer`)
 
 ---
 
@@ -418,7 +430,7 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 
 **Run only if** `BASE_PATH` = B **or** a feature reconciliation left `PENDING` conflicts.
 
-1. Merge `origin/dev` into `SHIP_BRANCH` locally. The block commits the run's uncommitted work first, unions the append-only ledgers, regenerates a conflicted lockfile from `dev`'s copy, rebuilds a conflicted generated register from `dev`'s copy, takes `dev`'s copy of the generated block in a conflicted embedding doc (a doc the register's script copies that block into) and merges the rest of that doc, merges a conflicted install record (`.bkit/version`) entry by entry with `dev`'s value where both sides changed an entry, runs a declared `bkit:generate`, and leaves every other conflict in the tree for sub-step 2. GitHub ignores `merge=union`, so the merged commit, not a server-side update or a rebase, makes the PR mergeable. No commit the block makes carries a skip token, so the sub-step 3 push starts CI at the merged head and Step 9 waits on that run:
+1. Merge `origin/dev` into `SHIP_BRANCH` locally. The block commits uncommitted work, auto-resolves ledgers, lockfiles, generated registers, embedding-doc generated blocks and `.bkit/version`, runs any declared `bkit:generate`, and leaves other conflicts for sub-step 2. No commit carries a skip token, so sub-step 3 starts CI at the merged head:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" branches sync --merge --fid="{FID}" --file="{STATUS}" --target="origin/dev" --sentinel="docs/plans/{YYYYMM}/logs/{FID}/.rebase-failed"
    ```
@@ -429,8 +441,8 @@ description: "Ship Feature — Autonomous merge and archive (Antigravity)"
    - **If** exit 24 → the merge is still in progress with the `PENDING` paths conflicted → sub-step 2.
    - **Else** → **Failure Path**. The block aborted the merge and wrote the sentinel.
 2. Resolve the conflicts the block left:
-   1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-conflict-resolve.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-      Context: You are a subagent in the Ship phase. A merge of the engine-recorded target `{MERGE_TARGET}` is in progress with conflicts outside the ledgers, the lockfile, the generated register, the embedding docs and the install record: `{PENDING}`. Continue only this target. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
+   1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-conflict-resolve.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
+      Context: You are a subagent in the Ship phase. A merge of the engine-recorded target `{MERGE_TARGET}` is in progress with conflicts outside the ledgers, the lockfile, the generated register, the embedding docs and the install record: `{PENDING}`. Continue only this target. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there.
       Read: `docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `{STATUS}`.
       Update: Conflicted source files.
       Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-conflict-resolve.md`.
@@ -493,8 +505,8 @@ Refresh `FEATURE_CODE_STATE` from `featureCodeState`; non-zero exit → **Failur
    ```bash
    "{BKIT}" status invocation --workflow=ship --step=ship-deferred-sweep --file="{STATUS}" --agent=bkit-ship-deferred-sweep
    ```
-   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-deferred-sweep.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-   Context: You are a subagent in the Ship phase. Pre-merge completeness gate. FID: `{FID}`. Diff base: `origin/dev` — run `bkit branches scan-diff --disabled-tests --base=origin/dev`. Its ledger appends run under invocation `{INVOCATION}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
+   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-deferred-sweep.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
+   Context: You are a subagent in the Ship phase. Pre-merge completeness gate. FID: `{FID}`. Diff base: `origin/dev` — run `bkit branches scan-diff --disabled-tests --base=origin/dev`. Its ledger appends run under invocation `{INVOCATION}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/{FID}-design.md` (if present), `{STATUS}`, `docs/deferrals.jsonl` (whole rows for `reason`, `references` and `description`), glob `docs/plans/{YYYYMM}/logs/{FID}/*-plan-verify*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/*-challenge*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/*-summary.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-deferred-sweep.md`.
 3. Finish (bookkeeping to `$BOOK_ROOT`):
@@ -536,12 +548,12 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context ledger-scan --terms="{FID}" --source=docs/deferrals.jsonl --artifact="{OUTBOX}/ship-pending-items.md" --fid={FID} --step=ship-update-docs --reset-log >/dev/null || exit 1
    ```
-2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-update-docs.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-   Context: You are a subagent in the Ship phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
+2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-update-docs.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
+   Context: You are a subagent in the Ship phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/*.md` (excluding `*-summary.md` / `*-handover.md`), `{OUTBOX}/ship-pending-items.md`.
    Update: Doc files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-update-docs.md`.
-   Documentation maintenance findings (unresolved coverage and the `## Documentation Warnings` records) stay in the ship summary next to the edits; a missing document is reported and the ship continues.
+   Documentation maintenance findings stay in the ship summary next to the edits; a missing document is reported and the ship continues.
 3. Wait for the subagent to complete. Then append the `SHIPPED` row to the worktree ledger, re-render the mechanical `roadmap-status` board from it, and finish the step (bookkeeping to `$BOOK_ROOT`). The block exits 1 when the row did not land:
    ```bash
    "{BKIT}" roadmap feature --root="{WORKTREE_PATH}" --workflow=ship --fid="{FID}" --step=ship-update-docs --strict >/dev/null || exit 1
@@ -553,7 +565,7 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
    "{BKIT}" workflows summary --workflow=ship --file="{STATUS}" --pr={PR_NUMBER}
    ```
    **If** exit non-zero → **Failure Path**. Hold `verdict` as `SUMMARY_VERDICT`, `failures` as `SUMMARY_FAILURES`.
-   The summary's `## Documentation Warnings` section lists this run's attributed documentation gaps once per topic and gap, with the evidence and action each agent gave. It is advisory: it changes no verdict. Show it in the final return and do not re-aggregate it.
+   The summary's `## Documentation Warnings` section lists each unfilled project document's path and state (`missing|empty|starter`). It is advisory: it changes no verdict. Show it in the final return.
 5. Finish (bookkeeping to `$BOOK_ROOT`):
    ```bash
    "{BKIT}" steps finish --workflow=ship --step=ship-summary --file="{STATUS}" --attempt=1 --verdict={SUMMARY_VERDICT} --failures={SUMMARY_FAILURES} --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-summary.md" --commit=none --number=6 --post --title="Update Docs & Summary" --link-ref=dev --comment-body
@@ -574,15 +586,28 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
 
 ## 🤖 Step 7 — Prune Skills
 
-1. Prune the feature-specific skills: uninstall any skill not listed in `.agents/skills.md`. A missing registry skips the prune, and a failed uninstall is warned and listed in `failed`:
+1. Recommend:
    ```bash
-   "{BKIT}" skills prune
+   "{BKIT}" skills recommend --fid="{FID}" --month="{YYYYMM}" --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"
+   ```
+   Route:
+   - **If** exit 0 **and** `skipped` = null → report each `skill`, `recommendation` and `reason` from `recommendations`.
+   - **Else** → on failure **or** `skipped` non-null, warn → continue.
+2. Prune:
+   ```bash
+   "{BKIT}" skills prune --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"
    ```
    **If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.
-2. Finish (bookkeeping to `$BOOK_ROOT`):
+3. Finish (bookkeeping to `$BOOK_ROOT`):
    ```bash
-   "{BKIT}" steps finish --workflow=ship --step=ship-prune-skills --file="{STATUS}" --commit=none --number=7 --post --title="Prune Skills"
+   set --
+   if [ -s "docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md" ]; then
+     set -- --artifact="docs/plans/{YYYYMM}/logs/{FID}/ship-prune-skills.md"
+   fi
+   "{BKIT}" steps finish --workflow=ship --step=ship-prune-skills --file="{STATUS}" --commit=none --number=7 --post --title="Prune Skills" "$@" || exit 1
+   "{BKIT}" workflows summary --workflow=ship --file="{STATUS}" --pr={PR_NUMBER} || echo "WARNING: summary refresh failed"
    ```
+   Narrate summary warnings → continue.
 
 ### 🔒 Gate 7 — Prune Skills
 
@@ -635,8 +660,7 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path**.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
    - **If** exit 0 → continue with the next instruction.
    - **If** exit 81 → end turn, re-run this block.
    - **Else** → **Failure Path**.
@@ -656,11 +680,11 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
 
 ## 🤖 Step 10 — Merge Gate + Merge PR
 
-1. Assert the gate at the PR's current head, with CI checked at `VALIDATED_HEAD`. This gate is the ONLY merge precondition. The block writes the pre-merge snapshot to the outbox before the gate decides, refuses a title that carries a skip token (18), and records a refusal in `{STATUS}`:
+1. Assert the gate at the PR's current head with CI checked at `VALIDATED_HEAD`. This gate is the ONLY merge precondition. It writes the pre-merge snapshot first, refuses titles with a skip token (18), and records refusals in `{STATUS}`:
    ```bash
    "{BKIT}" runs gate --pr="{PR_NUMBER}" --validated="{VALIDATED_HEAD}" --month="{YYYYMM}" --fid="{FID}" --repo="{OWNER_REPO}" --branch="{SHIP_BRANCH}" --fetch --fresh-base --file="{STATUS}" --snapshot="{OUTBOX}/pre-merge-snapshot.jsonl" --record="{STATUS}"
    ```
-   **If** exit 80 **or** `runtimeGithubCli` = false → use narrowly scoped MCP PR/Actions reads and compare `dev` against `VALIDATED_HEAD`. The engine must establish `base.ref` = `dev`; a mismatch takes the **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json`. `workflowRuns` and `jobs` use the Actions API payloads, and `base.sha` is the freshly read dev commit used by the compare API. Each run must carry its positive integer `id`, configured workflow `path` (or matching numeric `workflow_id`), `head_sha` and `head_branch`; the head must match `VALIDATED_HEAD` and `headRefName`. Each job must carry `run_id` and `head_sha` matching its selected run. Retain every jobs page in the paginated array. Independently reread the PR and base before accepting the facts, and record the single transport transition under **gh MCP fallback**. Missing, unavailable or mismatched evidence → **Failure Path** before mutation. Return the facts to the same gate:
+   **If** exit 80 **or** `runtimeGithubCli` = false → read the PR, Actions and `dev`-vs-`VALIDATED_HEAD` comparison via MCP. The engine must establish `base.ref` = `dev`; a mismatch takes **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json` with full Actions payloads, every jobs page, fresh `base.sha`, run `id` / `path` (or `workflow_id`) / `head_sha` / `head_branch` matching `VALIDATED_HEAD` and `headRefName`, and job `run_id` / `head_sha`. Reread the PR and base, record the fallback transition, and fail on missing or mismatched evidence before re-running:
    ```bash
    "{BKIT}" runs gate --pr="{PR_NUMBER}" --validated="{VALIDATED_HEAD}" --month="{YYYYMM}" --fid="{FID}" --repo="{OWNER_REPO}" --branch="{SHIP_BRANCH}" --fresh-base --facts-file="{OUTBOX}/ship-gate-facts.json" --file="{STATUS}" --snapshot="{OUTBOX}/pre-merge-snapshot.jsonl" --record="{STATUS}"
    ```
@@ -672,26 +696,23 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path**, preserving the branch and worktree on exhaustion.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
    - **If** exit 17 (non-bookkeeping change past `VALIDATED_HEAD`) → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
      ```bash
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-3 --exceeded=failure-path
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path**.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
    - **If** exit 11 (in progress — poll), 14 (stale green) **or** 10 (no run) → route on the failed arrivals at Step 10, without asking:
      ```bash
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-9 --exceeded=failure-path
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → set `{REVALIDATE_REASON}` = `gate-refusal` → Step 9.
-     - **If** exit 1 **and** `MERGE_ASK` = true → set `{REVALIDATE_REASON}` = `gate-refusal`, `LIMIT_NEXT` = Step 9 → **Merge Question**.
-     - **Else** → **Failure Path** (exit 1: `ship.merge.maxAttempts` used up, max-retry exhaustion).
-   - **If** exit 12 **and** `regenerable` = false → the CI run is red and regenerating cannot fix it. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
-   - **If** exit 12 **and** `regenerable` = true → every failed CI step is one `bkit:generate` fixes (`bkit.testing.ciGenerated`). Route on the failed arrivals at Step 10, without asking:
+     - **If** exit 1 → set `{REVALIDATE_REASON}` = `gate-refusal`, `LIMIT_NEXT` = Step 9 → **Merge Question**.
+   - **If** exit 12 **and** `regenerable` = false → red CI cannot be regenerated. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
+   - **If** exit 12 **and** `regenerable` = true → every failed step is regenerable (`bkit.testing.ciGenerated`). Route failed Step 10 arrivals without asking:
      ```bash
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-9 --exceeded=failure-path
      ```
@@ -712,13 +733,12 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
          - **If** exit 0 → continue with the next instruction.
          - **Else** → **Failure Path**.
 
-         Then set `REVALIDATE_REASON` empty → Step 9 (re-validate at the regenerated head, then re-run the merge gate).
+         Clear `REVALIDATE_REASON` → Step 9 (re-validate at the regenerated head, then re-run the gate).
 
-       - **Else** → **Failure Path** (`unchanged`: regenerating does not fix the failed steps; `undeclared`; or the block failed). **If** `REGEN_OUTCOME` = `unchanged` **or** `undeclared` → hold `/bkit-debug {FID}` as `NEXT_STEP` first.
-     - **If** exit 1 **and** `MERGE_ASK` = true → hold `/bkit-debug {FID}` as `NEXT_STEP`, `LIMIT_NEXT` = sub-step 1, which routes the red run again within the new allowance → **Merge Question**.
-     - **Else** → hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path** (exit 1: `ship.merge.maxAttempts` used up, max-retry exhaustion).
+       - **Else** (`unchanged`, `undeclared`, or command error) → **Failure Path**. **If** `REGEN_OUTCOME` = `unchanged` **or** `undeclared` → hold `/bkit-debug {FID}` as `NEXT_STEP` first.
+     - **If** exit 1 → hold `/bkit-debug {FID}` as `NEXT_STEP`, `LIMIT_NEXT` = sub-step 1, which routes the red run again within the new allowance → **Merge Question**.
    - **Else** (13, 15, 16, 18 or 20) → **Failure Path**.
-2. Merge with an empty body and `--match-head`, so GitHub refuses when the head moved. Re-read the labels from the tracker, so that ` bkit [auto route]` rides the squash subject on `bkit:auto`. The labels are never carried forward from Step 1's `{LABELS}`. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry, empty when no tracker is wired or `ISSUE_ID` is empty:
+2. Merge with an empty body and `--match-head`, so GitHub refuses if the head moved. Re-read tracker labels (never reuse Step 1's `{LABELS}`) so ` bkit [auto route]` rides the squash subject on `bkit:auto`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired or `ISSUE_ID` is empty:
    **Skip if** `ISSUE_ID` empty. Re-read the issue:
    ```bash
    "{BKIT}" issues fetch --issue="{ISSUE_ID}" --outbox="{OUTBOX}"
@@ -729,11 +749,16 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
    ```
    Route:
    - **If** exit 0, 5, 7, 8, 9 **or** 10 → hold `route` as `MERGE_ROUTE`, `reason` as `MERGE_REASON`, `verdict` as `MERGE_VERDICT`, `failures` as `MERGE_FAILURES`, and hold `state` → sub-step 3. Missing output fields → **Failure Path**.
-   - **If** exit 80 **or** `runtimeGithubCli` = false → read fresh pre-attempt PR facts through `pull_request_read` (`get`). Refresh the scoped gate facts above with this PR, fresh CI and base evidence, and run that engine gate again before mutation. Only exit 0 authorizes `merge_pull_request`, with `sha` = the newly printed `GATE_HEAD`, the skip-token-free PR subject and an empty body. A gate refusal takes sub-step 1's route and consumes only its existing refusal row. After the attempt, independently reread post-attempt PR state through `pull_request_read`; never copy the mutation response or pre-attempt facts into `after`. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` to `{OUTBOX}/ship-merge-facts.json`, with complete `PrInfo` values for both reads and `matchHead` = `GATE_HEAD`. Missing or mismatched evidence → **Failure Path**. Record the single transport transition under **gh MCP fallback**, then classify without a second mutation:
-     ```bash
-     "{BKIT}" prs merge --number="{PR_NUMBER}" --match-head="{GATE_HEAD}" --ship-retry --owner-repo="{OWNER_REPO}" --facts-file="{OUTBOX}/ship-merge-facts.json" {LABEL_FLAGS} --expect-merged
-     ```
-     Hold the same route, reason, verdict, failures and state as the gh-backed result → sub-step 3.
+   - **If** exit 80 **or** `runtimeGithubCli` = false:
+     - Read fresh PR facts via `pull_request_read` (`get`), refresh gate facts with fresh CI and base evidence, and run that engine gate again before mutation.
+     - **If** the gate refuses → take sub-step 1's route.
+     - Only exit 0 authorizes `merge_pull_request` (`sha` = `GATE_HEAD`, skip-token-free subject, empty body).
+     - Reread post-attempt PR state via `pull_request_read`, and never copy the mutation response or `before` into `after`.
+     - Write complete `PrInfo` `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` (`matchHead` = `GATE_HEAD`) to `{OUTBOX}/ship-merge-facts.json`, record the fallback transition, fail on missing or mismatched evidence, and classify without mutating again:
+       ```bash
+       "{BKIT}" prs merge --number="{PR_NUMBER}" --match-head="{GATE_HEAD}" --ship-retry --owner-repo="{OWNER_REPO}" --facts-file="{OUTBOX}/ship-merge-facts.json" {LABEL_FLAGS} --expect-merged
+       ```
+     - Hold the same route, reason, verdict, failures and state as the gh-backed result → sub-step 3.
    - **Else** → **Failure Path**.
 3. Finish (bookkeeping to `$BOOK_ROOT`):
    ```bash
@@ -747,25 +772,23 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-9 --exceeded=failure-path
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
-     Set `RECONCILE_REQUIRED` = true and `REVALIDATE_REASON` = gate-refusal, so imported feature work passes the state comparison and sweep/docs gates before CI.
+     Set `RECONCILE_REQUIRED` = true and `REVALIDATE_REASON` = gate-refusal so imported work passes reconciliation, sweep and docs gates before CI.
      - **If** exit 0 → Step 9.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 9 → **Merge Question**.
-     - **Else** → **Failure Path** (exit 1: `ship.merge.maxAttempts` used up, max-retry exhaustion).
+     - **If** exit 1 → `LIMIT_NEXT` = Step 9 → **Merge Question**.
    - **If** `MERGE_ROUTE` = integrate (exit 10) → Step 3 through the same durable counter:
      ```bash
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-3 --exceeded=failure-path
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path** on exhaustion.
-   - **Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each attempted merge is counted by its one `ship-merge-pr` row; each refused gate is counted by its one `ship-gate-refusal` row. Do not add another refusal row for either event.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
+   - **Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each merge attempt has one `ship-merge-pr` row and each refused gate has one `ship-gate-refusal` row; add no extra refusal row.
 
 ### 🔒 Gate 10 — Merge Gate + Merge PR
 
 - [ ] Merge gate asserted (`runs gate`)
 - [ ] Failed arrivals counted against `ship.merge.maxAttempts` (`counters route`)
-- [ ] Used-up merge step sent to the **Merge Question** in a session, or to the Failure Path
+- [ ] Used-up merge step sent to the **Merge Question**
 - [ ] A red CI run regenerated only when every failed step is a generated file (`branches regenerate`)
 - [ ] PR merge attempted (`prs merge`)
 - [ ] Mechanical checks passed (`steps finish`)
@@ -776,15 +799,21 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
 
 Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NEXT` held). State the failure in plain English before the technical cause.
 
-1. Ask the human in this session, in plain text, in one message:
+1. Route — first match wins:
+   - **If** `MERGE_ASK` = false **and** a live session resumes on an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again with step 3's `--no-comment` handover command.
+   - **If** `MERGE_ASK` = false → take the recommended Stop and record it → step 3:
+   ```bash
+   "{BKIT}" decisions record --file="{STATUS}" --workflow=ship --point=ship.merge --question="Q1 — Merge" --chose="A) Stop" --step=3 --reason="the merge attempts are used up" >/dev/null || exit 1
+   ```
+2. Ask the owner in this session. Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. Show:
    - `ship merge: attempt {MERGE_ROUNDS} of {MERGE_MAX}`, then `**Q1 — Merge:** The merge attempts are used up ({the last refusal or failure in one line}). Stop here instead of trying one more set of attempts?`
    - The merge options:
      ```text
      A) Stop — the run ends here with a handover; the next run resumes here
      B) Try again — one more set of merge attempts runs
      ```
-   - Then `Recommended: A) Stop — {reason}`, then `Default if unanswered: the run waits for you`.
-   - End the message with the line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
+   - Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
+   - End with `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
 
    Record the wait → end turn → wait for the answer:
 
@@ -799,26 +828,48 @@ Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NE
    ```
 
    A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
-   - **If** the answer is `Try again` → give the merge step one more full allowance, then clear `LIMIT_NEXT` and `NEXT_STEP` and go to the step `LIMIT_NEXT` named:
+   - **If** the answer is `Try again` → grant one more full merge allowance, clear `LIMIT_NEXT` and `NEXT_STEP`, and go to the step `LIMIT_NEXT` named:
      ```bash
      "{BKIT}" counters grant --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --point=ship.merge --file="{STATUS}" --workflow=ship >/dev/null || exit 1
      ```
-   - **If** the answer is `Stop` → create `docs/plans/{YYYYMM}/logs/{FID}/ship-handover.md` with the question, the answer and the line `Stopped by the owner; run stays IN_PROGRESS. /bkit-ship {FID} resumes at Step 10.`
-     **If** `NEXT_STEP` is held → add the line `Next step: {NEXT_STEP}` to the handover after the resume line, and end the final message with the same line.
-     Then push it and release the lock. NEVER run `workflows fail`:
-     ```bash
-     "{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
-     "{BKIT}" locks release --kind=workflow --workflow=ship --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
-     ```
-     Route: add `message` to the final message when it is not empty → follow `route`: `stop` → **STOP**, no further downstream steps; none printed → **Failure Path**.
-   - **Else** → answer the reply in plain text and ask Q1 again in the same message, then record the wait and end the turn:
+   - **If** the answer is `Stop` → step 3.
+   - **Else** → answer the reply and ask Q1 again, then record the wait and end the turn:
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=ship --type=owner-pause --field=reason=merge >/dev/null || exit 1
      ```
 
+3. For a headless resume over the same `Stop`, run only the `--no-comment` handover below. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
+   ```bash
+   cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --base=origin/dev --fid={FID} --step=abort-handover >/dev/null
+   ```
+   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-abort-handover.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
+   Context: Ship phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there. Owner Stop: quote the question and answer, ending with `Stopped by {the owner|the recommendation}; run stays IN_PROGRESS. /bkit-ship {FID} resumes at Step 10.` **If** `NEXT_STEP` is held → add `Next step: {NEXT_STEP}` last.
+   Read: `{STATUS}`, `docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/ship-deferred-sweep.md` (if present), `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
+   Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-handover.md`.
+   **If** the agent fails or leaves no file → note the error, and still run handover and step 4.
+   **If** this chat switched projects → **Restore `{REPO_ROOT}`**.
+   Push the record, never to a branch with an open PR:
+   ```bash
+   "{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question
+   ```
+   Headless resume re-stop (restores `bkit:question`, skips the handover comment):
+   ```bash
+   "{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}" --question --no-comment
+   ```
+   Route:
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
+   - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 4.
+   - **If** `labelsWrite.done` = false → apply the printed `labels` / `trackerState` via the tracker MCP (**Labels** fallback).
+4. Release the lock. NEVER run `workflows fail`:
+   ```bash
+   "{BKIT}" locks release --kind=workflow --workflow=ship --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
+   ```
+   **If** `NEXT_STEP` is held → end the final message with `Next step: {NEXT_STEP}`.
+   **STOP**, no further downstream steps.
+
 ### 🔒 Gate — Merge Question
 
-- [ ] Asked only in a session with `ship.merge.ask` = true
+- [ ] Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
 - [ ] Wait and reply recorded (`status row`)
 - [ ] Used-up limit given one more allowance only on `Try again` (`counters grant`)
 
@@ -852,14 +903,20 @@ Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NE
    - **If** exit 81 → end turn, re-run this block.
    - **If** exit 12 → the squash commit's CI is red. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
    - **Else** → **Failure Path**.
-2. Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (a refused push opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only a clean worktree and a local branch whose inspected content is landed, binding local deletion to the inspected tip. It preserves dirty or unlanded work and reports retained paths/refs. The remote feature branch is deleted only at its inspected landed tip and retained when origin refuses that conditional deletion; this does not block close-record landing or lock release. Repository-managed automatic branch deletion is a separate GitHub setting outside this cleanup guarantee:
+2. Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (or opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only clean, landed worktrees and local or remote branches at their inspected tip, preserves dirty or unlanded work, and reports retained paths and refs without blocking close or lock release:
+   **If** this chat switched projects → **Restore `{REPO_ROOT}`**.
+
+
    **If** the no-issue warning was emitted → add `--warning="<that warning>"`.
+
    ```bash
    "{BKIT}" workflows close --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --pr-number="{PR_NUMBER}" --squash-sha="{SQUASH_SHA}" --owner-repo="{OWNER_REPO}" --outbox="{OUTBOX}" --flush --token="{LOCK_TOKEN}" --branch="{SHIP_BRANCH}" --number=12 --post --title="Close Workflow" --final-return --summary="docs/plans/{YYYYMM}/logs/{FID}/ship-summary.md" --summary-missing="PR was already merged — no ship summary this run." --session-dir="{SESSION_DIR}"; rc=$?
    cd "{REPO_ROOT}"; exit $rc
    ```
+
    Hold `landed.via` as `CLOSE_VIA`, `finalReturn` as `FINAL_RETURN`.
-3. **Skip if** `ISSUE_ID` empty. Compute the label transition and board move:
+
+3. **Skip if** `ISSUE_ID` empty. Compute the terminal label transition and board move; `--phase=merged` clears every `next:*` label:
    ```bash
    "{BKIT}" issues labels --write --phase=merged --board=review --issue="{ISSUE_ID}" --owner-repo="{OWNER_REPO}" {LABEL_FLAGS}
    ```

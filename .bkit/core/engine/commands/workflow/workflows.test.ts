@@ -3,38 +3,48 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
+import { useGateRunner } from "../../../../../vitest.gate-fixture";
 
-import { contractUnits, deriveContract } from "../../checks/status-holes";
-import { validate } from "../../ledgers/telemetry";
-import { substituteWorkflow } from "../../render/trackers";
-import { runCommand } from "../lib";
+import { isManagedRun, runCommand } from "../lib";
+import { countersCommand } from "./counters";
 import { tipsText } from "../tips";
 import { newRecord, writeRecord } from "./ledgers";
-import { branchesCommand } from "./branches";
-import { EXIT_LOCK_BUSY, locksCommand } from "./locks";
+import { EXIT_LOCK_BUSY } from "./locks";
 import { chatFingerprint } from "./run-facts";
 import { sessionPublication } from "./tracker";
-import { workflowsCommand } from "./workflows";
+import { artifactLinks } from "./workflows";
+import {
+  dirs,
+  FID,
+  M,
+  REL,
+  git,
+  repo,
+  write,
+  jsonl,
+  rows,
+  statusOf,
+  restoreEnvironment,
+  outsideCopy,
+  run,
+  wf,
+  launchedBy,
+  linearCommentServer,
+  startedThenFailed,
+  ghStub,
+  leftBranch,
+  DEV_ONLY_HOOK,
+  withGhOnPath,
+  ghScript,
+} from "../../../../../vitest.workflows-fixture";
 
 useGateRunner();
 
 // Real git repos and worktrees per test; a busy machine needs more than the default 5s.
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: localLimit(30_000) });
 
-/** A hook run as `removeWorktree` is entered, before it removes anything. */
-const removing = vi.hoisted(() => ({ onEnter: null as null | (() => void) }));
-vi.mock("./worktrees", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./worktrees")>();
-  return {
-    ...actual,
-    removeWorktree: (...args: Parameters<typeof actual.removeWorktree>) => {
-      removing.onEnter?.();
-      return actual.removeWorktree(...args);
-    },
-  };
-});
 /** Makes the completeness checker throw when a test sets a flag; otherwise the real one. */
 const holes = vi.hoisted(() => ({ throwCheck: false, throwRead: false, unserialisable: false }));
 vi.mock("../../checks/status-holes", async (importOriginal) => {
@@ -54,137 +64,10 @@ vi.mock("../../checks/status-holes", async (importOriginal) => {
   };
 });
 afterEach(() => {
-  removing.onEnter = null;
   holes.throwCheck = false;
   holes.throwRead = false;
   holes.unserialisable = false;
 });
-
-const WORKFLOWS_DIR = path.resolve(__dirname, "../../../workflows");
-
-const dirs: string[] = [];
-afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-});
-
-const FID = "12-export-csv";
-const M = "202607";
-const REL = `docs/plans/${M}/logs/${FID}`;
-
-const git = (cwd: string, ...args: string[]) =>
-  spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
-    cwd,
-    encoding: "utf-8",
-  }).stdout.trim();
-
-function repo() {
-  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-")));
-  dirs.push(cwd);
-  git(cwd, "init", "-q", "-b", "dev");
-  // The commands commit too, without the `-c` identity the helper passes.
-  git(cwd, "config", "user.email", "t@t");
-  git(cwd, "config", "user.name", "t");
-  git(cwd, "remote", "add", "origin", "https://github.com/cbartens/bkit.git");
-  fs.mkdirSync(path.join(cwd, REL), { recursive: true });
-  fs.mkdirSync(path.join(cwd, ".bkit"), { recursive: true });
-  fs.writeFileSync(path.join(cwd, ".bkit/version"), JSON.stringify({ pinnedVersion: "4.6.3" }));
-  fs.writeFileSync(path.join(cwd, "a.txt"), "base\n");
-  fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify(gatePackage));
-  git(cwd, "add", "-A");
-  git(cwd, "commit", "-qm", "base");
-  return cwd;
-}
-
-const write = (cwd: string, rel: string, body: string) => {
-  fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
-  fs.writeFileSync(path.join(cwd, rel), body);
-};
-const jsonl = (rows: object[]) => rows.map((r) => `${JSON.stringify(r)}\n`).join("");
-const rows = (file: string) =>
-  fs
-    .readFileSync(file, "utf-8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as Record<string, unknown>);
-/** True while git holds a rebase open (merge-backend or apply-backend state dir). */
-const rebaseInProgress = (gitDir: string) =>
-  fs.existsSync(path.join(gitDir, "rebase-merge")) ||
-  fs.existsSync(path.join(gitDir, "rebase-apply"));
-const statusOf = (cwd: string) => path.join(cwd, REL, "status.jsonl");
-const restoreEnvironment = (name: string, value: string | undefined) => {
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
-};
-/** A `package.json` whose worktree copy list also names a file outside the checkout. */
-const outsideCopy = {
-  ...gatePackage,
-  bkit: { workflows: { worktree: { copy: [".env", "../shared/.env"] } } },
-};
-
-async function run(cwd: string, argv: string[]) {
-  const out: string[] = [];
-  const err: string[] = [];
-  const code = await runCommand(
-    [...argv, "--json"],
-    [workflowsCommand, locksCommand, branchesCommand],
-    {
-      classicVerbs: new Set(),
-      cwd,
-      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
-    },
-  );
-  return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
-}
-
-const wf = (verb: string, workflow: string, ...extra: string[]) => [
-  "workflows",
-  verb,
-  `--workflow=${workflow}`,
-  `--fid=${FID}`,
-  ...extra,
-];
-
-/**
- * A Linear GraphQL stub: `commentCreate` appends to the issue's comments and to the
- * returned `sent`; any other query answers the issue with those comments.
- */
-function linearCommentServer(): string[] {
-  const sent: string[] = [];
-  const comments: Array<{ body: string; createdAt: string }> = [];
-  const create = (body: string) => {
-    sent.push(body);
-    comments.push({ body, createdAt: "2026-10-24T00:00:00Z" });
-    return { data: { commentCreate: { success: true, comment: { url: "https://l/c" } } } };
-  };
-  const read = () => ({
-    data: {
-      issue: {
-        identifier: "ENG-4",
-        title: "t",
-        url: "u",
-        description: "",
-        state: { name: "Todo" },
-        labels: { nodes: [] },
-        comments: { nodes: comments },
-      },
-    },
-  });
-  const answers: Record<string, (q: { variables: any }) => object> = {
-    create: (q) => create(q.variables.input.body),
-    read,
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_u: string, init: RequestInit) => {
-      const q = JSON.parse(String(init.body)) as { query: string; variables: any };
-      const kind = ["read", "create"][Number(q.query.includes("commentCreate"))]!;
-      return new Response(JSON.stringify(answers[kind]!(q)));
-    }),
-  );
-  return sent;
-}
-
-// ---------------------------------------------------------------------------
 
 describe("bkit workflows start", () => {
   /** A closed build run that recorded only its close step: a step hole on every other required step. */
@@ -262,7 +145,7 @@ describe("bkit workflows start", () => {
     expect(r.json).toMatchObject({ resumed: false, run: 1 });
     expect(r.json.lock.month).toBe(M);
     expect(fs.existsSync(r.json.lock.path)).toBe(true);
-    expect(rows(statusOf(cwd))).toEqual([
+    expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toEqual([
       {
         type: "workflow-started",
         workflow: "build",
@@ -270,13 +153,28 @@ describe("bkit workflows start", () => {
         parentSha: git(cwd, "rev-parse", "HEAD"),
         decisionLayout: "rows",
         limits: {
-          "build.verify": { ask: true, max: 2 },
-          "build.holistic": { ask: true, max: 2 },
-          "build.challenge": { ask: true, max: 2 },
-          "build.tests": { ask: true, max: 2 },
+          "build.verify": { ask: false, max: 2 },
+          "build.holistic": { ask: false, max: 2 },
+          "build.challenge": { ask: false, max: 2 },
+          "build.tests": { ask: false, max: 2 },
+          "build.plan": { ask: true },
         },
       },
     ]);
+  });
+
+  it("workflow-started freezes ask false defaults for build and debug runs", async () => {
+    expect((await run(repo(), wf("start", "build"))).json.row.limits).toEqual({
+      "build.verify": { ask: false, max: 2 },
+      "build.holistic": { ask: false, max: 2 },
+      "build.challenge": { ask: false, max: 2 },
+      "build.tests": { ask: false, max: 2 },
+      "build.plan": { ask: true },
+    });
+    expect((await run(repo(), wf("start", "debug"))).json.row.limits).toEqual({
+      "debug.fix": { ask: false, max: 2 },
+      "debug.soak": { ask: false, max: 2 },
+    });
   });
 
   it("freezes the workflow's own limits from package.json in the workflow-started row", async () => {
@@ -284,11 +182,11 @@ describe("bkit workflows start", () => {
     write(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { debug: { fix: { ask: false, maxAttempts: 4 } } } } }),
+      JSON.stringify({ bkit: { workflows: { debug: { fix: { ask: true, maxAttempts: 4 } } } } }),
     );
     expect((await run(cwd, wf("start", "debug"))).json.row.limits).toEqual({
-      "debug.fix": { ask: false, max: 4 },
-      "debug.soak": { ask: true, max: 2 },
+      "debug.fix": { ask: true, max: 4 },
+      "debug.soak": { ask: false, max: 2 },
     });
   });
 
@@ -314,7 +212,7 @@ describe("bkit workflows start", () => {
     const r = await run(cwd, wf("start", "build", "--lock-held", `--token=${lock.json.token}`));
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: true, row: null, run: 1 });
-    expect(rows(statusOf(cwd))).toHaveLength(1);
+    expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toHaveLength(1);
   });
 
   it("resumes the workflow's own IN_PROGRESS run when another workflow's run came after it", async () => {
@@ -338,7 +236,7 @@ describe("bkit workflows start", () => {
     const r = await run(cwd, wf("start", "build", "--lock-held", `--token=${lock.json.token}`));
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: true, row: null, run: 1 });
-    expect(rows(statusOf(cwd))).toHaveLength(3);
+    expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toHaveLength(3);
   });
 
   describe("start records the chat that runs the workflow", () => {
@@ -352,6 +250,7 @@ describe("bkit workflows start", () => {
 
     it("writes one session row per chat; a resume in the same chat adds none", async () => {
       const cwd = repo();
+      launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
       const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
       expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
@@ -375,22 +274,26 @@ describe("bkit workflows start", () => {
           { type: "workflow-done", workflow: "build", at: "2026-07-01T01:00:00Z" },
         ]),
       );
+      launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
       await run(cwd, wf("start", "build"));
       expect(sessions(cwd)).toHaveLength(2);
     });
 
-    it("writes none outside Claude Code", async () => {
+    it("names the host with no session field when the host sets no chat-id variable", async () => {
       const cwd = repo();
-      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
-      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
+      launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       await run(cwd, wf("start", "build"));
-      expect(sessions(cwd)).toEqual([]);
+      const written = sessions(cwd);
+      expect(written).toEqual([
+        expect.objectContaining({ workflow: "build", platform: "claude-code" }),
+      ]);
+      expect(written[0]).not.toHaveProperty("session");
     });
 
     it("writes an antigravity session row when ANTIGRAVITY_CONVERSATION_ID is set", async () => {
       const cwd = repo();
-      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
       vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", A);
       const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
       expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
@@ -402,6 +305,51 @@ describe("bkit workflows start", () => {
         }),
       ]);
       expect(JSON.stringify(rows(statusOf(cwd)))).not.toContain(A);
+    });
+
+    it("workflows start writes a session row with platform unknown when no host is found", async () => {
+      const cwd = repo();
+      launchedBy(["/bin/sh", "/bin/zsh", "/usr/sbin/sshd"]);
+      const start = await run(cwd, wf("start", "build"));
+      expect(start.code).toBe(0);
+      const written = sessions(cwd);
+      expect(written).toEqual([
+        expect.objectContaining({ type: "session", workflow: "build", platform: "unknown" }),
+      ]);
+      expect(written[0]).not.toHaveProperty("session");
+      // A resume that still finds no host adds no second row.
+      const token = `--token=${start.json.lock.token}`;
+      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(sessions(cwd)).toHaveLength(1);
+    });
+
+    it("a run resumed in another host gets a second session row naming that host", async () => {
+      const cwd = repo();
+      const CX = "019a0b0c-1111-7222-8333-444455556666";
+      launchedBy(["/bin/zsh", "/Applications/Claude.app/Contents/MacOS/claude"]);
+      vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
+      const start = await run(cwd, wf("start", "build"));
+      expect(start.code).toBe(0);
+      // Codex opened from a shell of that Claude Code chat: it inherits CLAUDE_CODE_SESSION_ID.
+      launchedBy([
+        "/bin/zsh",
+        "/opt/homebrew/bin/codex",
+        "/bin/zsh",
+        "/Applications/Claude.app/Contents/MacOS/claude",
+      ]);
+      vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
+      vi.stubEnv("CODEX_THREAD_ID", CX);
+      const token = `--token=${start.json.lock.token}`;
+      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(sessions(cwd)).toEqual([
+        expect.objectContaining({ workflow: "build", platform: "claude-code", session: fp(A) }),
+        expect.objectContaining({
+          workflow: "build",
+          platform: "codex",
+          session: chatFingerprint("codex", CX),
+        }),
+      ]);
+      expect(JSON.stringify(rows(statusOf(cwd)))).not.toContain(CX);
     });
   });
 
@@ -428,7 +376,11 @@ describe("bkit workflows start", () => {
     expect(r.code).toBe(0);
     expect(r.json.file).toBe(statusOf(wt));
     expect(r.json.lock.path).toBe(path.join(cwd, REL, ".lock"));
-    expect(rows(statusOf(wt)).at(-1)).toMatchObject({
+    expect(
+      rows(statusOf(wt))
+        .filter((x) => x.type !== "session")
+        .at(-1),
+    ).toMatchObject({
       type: "workflow-started",
       workflow: "ship",
     });
@@ -591,6 +543,7 @@ describe("bkit workflows start — resume facts", () => {
       pauseStep: 7,
       group: 2,
       verifyAttempt: 3,
+      holisticAttempt: null,
       testAttempt: null,
       gate: null,
       sourceChanged: null,
@@ -781,1870 +734,2319 @@ describe("bkit workflows start — resume facts", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
+/** A gh on PATH running `body` (a `case "$1 $2"` arm list); records its calls in `{bin}/calls`. */
+function rawGh(body: string[]) {
+  return ghScript(() => body);
+}
 
-describe("bkit workflows fail", () => {
-  it("writes workflow-failed, releases its lock, and reports no handover", async () => {
-    const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
-    const r = await run(
+/** Offline Linear adapter, keeping issue labels and comments across command invocations. */
+function waitingTracker(initial = ["customer", "bkit:build"]) {
+  const state = {
+    labels: [...initial],
+    comments: [] as Array<{ body: string; createdAt: string }>,
+    updates: [] as Array<Record<string, unknown>>,
+    readDenied: false,
+  };
+  vi.stubEnv("BKIT_LINEAR_API_KEY", "fixture");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body)) as {
+        query: string;
+        variables: {
+          input?: {
+            body?: string;
+            addedLabelIds?: string[];
+            removedLabelIds?: string[];
+            stateId?: string;
+          };
+        };
+      };
+      const input = request.variables.input ?? {};
+      let data: object;
+      if (request.query.includes("commentCreate")) {
+        state.comments.push({ body: input.body ?? "", createdAt: "2026-07-01T00:05:00Z" });
+        data = { commentCreate: { success: true, comment: { url: "https://l/c" } } };
+      } else if (request.query.includes("issueUpdate")) {
+        state.updates.push(input);
+        state.labels = state.labels.filter((l) => !input.removedLabelIds?.includes(l));
+        state.labels.push(...(input.addedLabelIds ?? []).filter((l) => !state.labels.includes(l)));
+        data = { issueUpdate: { success: true } };
+      } else if (request.query.includes("issueLabels")) {
+        data = {
+          issue: {
+            id: "issue",
+            team: { id: "team", states: { nodes: [{ id: "review", name: "In Review" }] } },
+          },
+          issueLabels: {
+            nodes: ["bkit:question", "bkit:failed"].map((name) => ({ id: name, name, team: null })),
+          },
+        };
+      } else {
+        if (state.readDenied && !request.query.includes("comments"))
+          return new Response("denied", { status: 403 });
+        data = {
+          issue: {
+            identifier: "ENG-4",
+            title: "Fixture",
+            url: "https://l/issue",
+            description: "",
+            state: { name: "In Progress" },
+            labels: { nodes: state.labels.map((name) => ({ name })) },
+            comments: { nodes: state.comments },
+          },
+        };
+      }
+      return new Response(JSON.stringify({ data }));
+    }),
+  );
+  return state;
+}
+
+async function questionHandoverFixture() {
+  const cwd = repo();
+  write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+  const started = await run(cwd, wf("start", "build", `--month=${M}`));
+  expect(started.code, started.err).toBe(0);
+  write(
+    cwd,
+    `${REL}/build-handover.md`,
+    "# Handover\n\nQuestion: Which approved option should continue?\n\nThe build resumes at Step 7.\n",
+  );
+  const tracker = waitingTracker();
+  const args = wf("handover", "build", `--month=${M}`, "--issue=ENG-4", "--post", "--question");
+  return { cwd, tracker, args };
+}
+
+describe("waiting question handovers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("handover --post --question sets bkit:question and prints label transition", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const result = await run(cwd, args);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      add: ["bkit:question"],
+      remove: [],
+      labels: ["customer", "bkit:build", "bkit:question"],
+      trackerState: "In Review",
+      labelsWrite: { done: true, action: "labels" },
+      route: "stop",
+    });
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:question"]);
+    expect(tracker.updates).toContainEqual({ stateId: "review" });
+    expect(tracker.comments).toHaveLength(1);
+    tracker.readDenied = true;
+    const fallback = await run(cwd, args);
+    expect(fallback.code, fallback.err).toBe(0);
+    expect(fallback.json).toMatchObject({
+      add: ["bkit:question"],
+      remove: [],
+      labels: null,
+      trackerState: "In Review",
+      labelsWrite: { done: false },
+    });
+  });
+
+  it("handover --post without --question leaves bkit:question unset", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const result = await run(
       cwd,
-      wf("fail", "build", `--month=${M}`, `--token=${started.json.lock.token}`),
+      args.filter((a) => a !== "--question"),
     );
-    expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({
-      rebaseAborted: false,
-      sentinels: [],
-      handoverNeeded: false,
-      lock: { existed: true, released: true, heldBy: null },
-    });
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({
-      type: "workflow-failed",
-      workflow: "build",
-    });
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
+    expect(result.code, result.err).toBe(0);
+    expect(tracker.labels).toEqual(["customer", "bkit:build"]);
+    expect(tracker.comments).toHaveLength(1);
+    expect(tracker.comments[0]?.body).toContain("Which approved option should continue?");
+    expect(result.json.route).toBe("stop");
   });
 
-  it("writes no row when status.jsonl does not exist", async () => {
-    const cwd = repo();
-    const r = await run(cwd, wf("fail", "design", `--month=${M}`, "--token=t"));
-    expect(r.code).toBe(0);
-    expect(r.json.row).toBeNull();
-    expect(fs.existsSync(statusOf(cwd))).toBe(false);
-  });
-
-  it("leaves a lock it never got in place (the Step 1 refusal path)", async () => {
-    const cwd = repo();
-    write(cwd, `${REL}/.lock`, "2026-07-01T00:00:00Z design 12-export-csv abc\n");
-    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=not-abc"));
-    expect(r.code).toBe(0);
-    expect(r.json.lock).toMatchObject({ existed: true, released: false });
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(true);
-  });
-
-  it("aborts a rebase only when one is in progress", async () => {
-    const cwd = repo();
-    git(cwd, "checkout", "-q", "-b", "other");
-    write(cwd, "a.txt", "theirs\n");
-    git(cwd, "commit", "-qam", "theirs");
-    git(cwd, "checkout", "-q", "dev");
-    write(cwd, "a.txt", "ours\n");
-    git(cwd, "commit", "-qam", "ours");
-    git(cwd, "rebase", "other");
-    const gitDir = git(cwd, "rev-parse", "--absolute-git-dir");
-    expect(rebaseInProgress(gitDir)).toBe(true);
-    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
-    expect(r.json.rebaseAborted).toBe(true);
-    expect(fs.existsSync(path.join(gitDir, "rebase-merge"))).toBe(false);
+  it("handover --post --question deduplicates the handover comment on re-stop while restoring bkit:question", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const first = await run(cwd, args);
+    expect(first.code, first.err).toBe(0);
+    expect(tracker.comments).toHaveLength(1);
+    tracker.labels = ["customer", "bkit:build"];
+    const again = await run(cwd, args);
+    expect(again.code, again.err).toBe(0);
+    expect(tracker.comments).toHaveLength(1);
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:question"]);
     expect(
-      (await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"))).json.rebaseAborted,
-    ).toBe(false);
+      rows(statusOf(cwd))
+        .filter((r) => r.type === "engine-action")
+        .filter((r) => String(r.key).includes("question-handover")),
+    ).toHaveLength(1);
   });
 
-  it("aborts a merge left in progress (ship Step 4's hand-resolution state)", async () => {
-    const cwd = repo();
-    git(cwd, "checkout", "-q", "-b", "other");
-    write(cwd, "a.txt", "theirs\n");
-    git(cwd, "commit", "-qam", "theirs");
-    git(cwd, "checkout", "-q", "dev");
-    write(cwd, "a.txt", "ours\n");
-    git(cwd, "commit", "-qam", "ours");
-    git(cwd, "merge", "other");
-    const gitDir = git(cwd, "rev-parse", "--absolute-git-dir");
-    expect(fs.existsSync(path.join(gitDir, "MERGE_HEAD"))).toBe(true);
-    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
-    expect(r.json.rebaseAborted).toBe(true);
-    expect(fs.existsSync(path.join(gitDir, "MERGE_HEAD"))).toBe(false);
-    expect(fs.readFileSync(path.join(cwd, "a.txt"), "utf-8")).toBe("ours\n");
+  it("handover --post --question --no-comment restores bkit:question without posting a comment", async () => {
+    const { cwd, tracker, args } = await questionHandoverFixture();
+    const result = await run(cwd, [...args, "--no-comment"]);
+    expect(result.code, result.err).toBe(0);
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:question"]);
+    expect(tracker.comments).toHaveLength(0);
+    expect(tracker.updates).toContainEqual({ stateId: "review" });
   });
 
-  it("the workflow-failed row survives the rebase abort when status.jsonl is tracked in the rebasing tree", async () => {
-    // `git rebase --abort` resets the tree, discarding an uncommitted append to a
-    // tracked status.jsonl — so the abort must run before the row is written.
-    const cwd = repo();
-    write(cwd, `${REL}/status.jsonl`, jsonl([{ type: "workflow-started", workflow: "build" }]));
-    git(cwd, "add", "-A");
-    git(cwd, "commit", "-qm", "status");
-    git(cwd, "checkout", "-q", "-b", "other");
-    write(cwd, "a.txt", "theirs\n");
-    git(cwd, "commit", "-qam", "theirs");
-    git(cwd, "checkout", "-q", "dev");
-    write(cwd, "a.txt", "ours\n");
-    git(cwd, "commit", "-qam", "ours");
-    git(cwd, "rebase", "other");
-    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
-    expect(r.json.rebaseAborted).toBe(true);
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({
-      type: "workflow-failed",
-      workflow: "build",
-    });
+  it("fail --post drops bkit:question when adding bkit:failed", async () => {
+    const { cwd, tracker } = await questionHandoverFixture();
+    tracker.labels.push("bkit:question");
+    const result = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        "--issue=ENG-4",
+        "--post",
+        "--step-number=7",
+        "--step-title=Implement",
+        "--error=fixture",
+      ),
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.remove).toContain("bkit:question");
+    expect(result.json.labelsWrite).toMatchObject({ done: true });
+    expect(tracker.labels).toEqual(["customer", "bkit:build", "bkit:failed"]);
+    expect(tracker.updates).toContainEqual({ stateId: "review" });
   });
 
-  it("clears .rebase-failed inside the worktree it was created in, and says a handover is due", async () => {
-    const cwd = repo();
-    const wt = path.join(cwd, ".worktrees", FID);
-    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
-    write(wt, `${REL}/.rebase-failed`, "");
-    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--token=t"));
-    expect(r.json.sentinels).toEqual([
-      { name: ".rebase-failed", path: path.join(wt, REL, ".rebase-failed") },
-    ]);
-    expect(r.json.handoverNeeded).toBe(true);
-    expect(fs.existsSync(path.join(wt, REL, ".rebase-failed"))).toBe(false);
-  });
-
-  it("reports handoverNeeded and clears .rebase-failed after branches sync --merge leaves a pending conflict", async () => {
+  it("handover --post --push --question persists the waiting pause in the pushed status log and leaves the worktree clean", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
     const cwd = repo();
     const remote = fs.realpathSync(
-      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-remote-")),
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-qpush-remote-")),
     );
     dirs.push(remote);
     git(remote, "init", "-q", "--bare");
     git(cwd, "remote", "set-url", "origin", remote);
-    git(cwd, "push", "-q", "origin", "dev");
-    const wt = path.join(cwd, ".worktrees", FID);
-    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
-    write(wt, "a.txt", "feature\n");
-    git(wt, "add", "a.txt");
-    git(wt, "commit", "-qm", "feat: edit a.txt");
-    write(cwd, "a.txt", "dev\n");
-    git(cwd, "add", "a.txt");
-    git(cwd, "commit", "-qm", "chore: dev edit a.txt");
-    git(cwd, "push", "-q", "origin", "dev");
-    const sentinel = `${REL}/.rebase-failed`;
-    const sync = await run(wt, [
-      "branches",
-      "sync",
-      "--merge",
-      `--fid=${FID}`,
-      `--sentinel=${sentinel}`,
-    ]);
-    expect(sync.code).toBe(24);
-    expect(sync.json).toMatchObject({
-      outcome: "pending",
-      pending: ["a.txt"],
-    });
-    const r = await run(wt, wf("fail", "ship", `--month=${M}`, "--token=t"));
-    expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({
-      rebaseAborted: true,
-      sentinels: [{ name: ".rebase-failed", path: path.join(wt, sentinel) }],
-      handoverNeeded: true,
-    });
-    expect(sync.json.sentinel).toBe(sentinel);
-    expect(fs.existsSync(path.join(wt, sentinel))).toBe(false);
-    expect(git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe("");
-  });
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    write(cwd, ".gitignore", "tmp/\n");
+    git(cwd, "add", "package.json", ".gitignore");
+    git(cwd, "commit", "-qm", "linear tracker");
+    git(cwd, "checkout", "-q", "-b", `feat/${linearFid}`);
+    git(cwd, "push", "-q", "origin", `feat/${linearFid}`);
 
-  it("clears ship's .deferred-blocked in the worktree being shipped", async () => {
-    const cwd = repo();
-    const wt = path.join(cwd, ".worktrees", FID);
-    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
-    write(wt, `${REL}/.deferred-blocked`, "");
-    const r = await run(wt, wf("fail", "ship", `--month=${M}`, "--token=t"));
-    expect(r.json.sentinels).toEqual([
-      { name: ".deferred-blocked", path: path.join(wt, REL, ".deferred-blocked") },
-    ]);
-    expect(r.json.handoverNeeded).toBe(true);
-  });
-
-  it("--max-exceeded says a handover is due without any sentinel", async () => {
-    const r = await run(repo(), wf("fail", "build", `--month=${M}`, "--max-exceeded", "--token=t"));
-    expect(r.json.handoverNeeded).toBe(true);
-  });
-
-  it("without --token changes nothing: the failure came before Step 1 locked", async () => {
-    const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
-    write(cwd, `${REL}/.rebase-failed`, "");
-    const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--max-exceeded"));
-    expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ row: null, lock: null, sentinels: [], handoverNeeded: false });
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-started" });
-    expect(fs.existsSync(started.json.lock.path)).toBe(true);
-    expect(fs.existsSync(path.join(cwd, REL, ".rebase-failed"))).toBe(true);
-  });
-
-  it("treats empty --fid / --token / --month (placeholders not held yet) as absent", async () => {
-    const r = await run(repo(), [
+    const started = await run(cwd, [
       "workflows",
-      "fail",
-      "--workflow=build",
-      "--fid=",
-      "--token=",
-      "--month=",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
     ]);
-    expect(r.code).toBe(0);
-    expect(r.json.row).toBeNull();
-    expect((await run(repo(), ["workflows", "fail", "--workflow=build", "--token=t"])).code).toBe(
-      2,
-    );
-  });
-
-  it("computes the bkit:failed label set; trackerState is null without a Linear or Jira tracker", async () => {
-    const r = await run(repo(), wf("fail", "build", "--label=bkit:build", "--label=bkit:auto"));
-    expect(r.json.labels).toEqual(
-      expect.arrayContaining(["bkit:build", "bkit:auto", "bkit:failed"]),
-    );
-    expect(r.json.add).toEqual(["bkit:failed"]);
-    expect(r.json.prState).toBeNull();
-    expect(r.json.trackerState).toBeNull();
-    const again = await run(
-      repo(),
-      wf("fail", "build", "--label=bkit:build", "--label=bkit:failed"),
-    );
-    expect(again.json.add).toEqual([]);
-  });
-
-  it.each([
-    [{ tracker: { default: "linear" } }, "In Review"],
-    [{ tracker: { default: "linear", linear: { review: "Code Review" } } }, "Code Review"],
-    [{ tracker: { default: "jira" } }, "In Review"],
-    [{ tracker: { default: "jira", jira: { review: "QA" } } }, "QA"],
-    [{ tracker: { default: "github" } }, null],
-  ])("a failed issue under %j moves to review status %j", async (bkit, state) => {
-    const cwd = repo();
-    write(cwd, "package.json", JSON.stringify({ bkit }));
-    const r = await run(cwd, wf("fail", "build", "--label=bkit:build"));
-    expect(r.json.trackerState).toBe(state);
-  });
-
-  it("rewrites the error and stderr files with configured secret values redacted and stderr cut to 20 lines", async () => {
-    const cwd = repo();
-    const secret = "ghp_fakeSecretValue1234567890";
-    const before = process.env["BKIT_GH_TOKEN"];
-    process.env["BKIT_GH_TOKEN"] = secret;
-    try {
-      const stderr = Array.from({ length: 30 }, (_, i) => `line ${i + 1} token=${secret}`);
-      write(cwd, `${REL}/build-error.md`, `tests failed with ${secret}\n`);
-      write(cwd, `${REL}/build-stderr.md`, `${stderr.join("\n")}\n`);
-      const r = await run(
-        cwd,
-        wf(
-          "fail",
-          "build",
-          "--step-number=14",
-          "--step-title=Run Tests",
-          `--error-file=${REL}/build-error.md`,
-          `--stderr-file=${REL}/build-stderr.md`,
-        ),
-      );
-      expect(r.code).toBe(0);
-      const errorText = fs.readFileSync(path.join(cwd, `${REL}/build-error.md`), "utf8");
-      const stderrText = fs.readFileSync(path.join(cwd, `${REL}/build-stderr.md`), "utf8");
-      expect(errorText).not.toContain(secret);
-      expect(errorText).toContain("<BKIT_GH_TOKEN>");
-      expect(stderrText).not.toContain(secret);
-      expect(stderrText).toContain("<BKIT_GH_TOKEN>");
-      expect(stderrText.split("\n").filter((l) => l !== "")).toHaveLength(20);
-      expect(stderrText).toContain("line 30 ");
-      expect(stderrText).not.toContain("line 10 ");
-    } finally {
-      restoreEnvironment("BKIT_GH_TOKEN", before);
-    }
-  });
-
-  it("redacts credentials beyond the tracker keys from the error and stderr files", async () => {
-    const cwd = repo();
-    const token = "svc_fakeTokenValue9876543210";
-    const password = "fakePassw0rdValue";
-    const before = process.env["BKIT_TEST_SERVICE_TOKEN"];
-    process.env["BKIT_TEST_SERVICE_TOKEN"] = token;
-    try {
-      const body = `migration failed: ${token} at postgres://app:${password}@db/app\n`;
-      write(cwd, `${REL}/build-error.md`, body);
-      write(cwd, `${REL}/build-stderr.md`, body);
-      const r = await run(
-        cwd,
-        wf(
-          "fail",
-          "build",
-          "--step-number=14",
-          "--step-title=Run Tests",
-          `--error-file=${REL}/build-error.md`,
-          `--stderr-file=${REL}/build-stderr.md`,
-        ),
-      );
-      expect(r.code).toBe(0);
-      for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-        const text = fs.readFileSync(path.join(cwd, f), "utf8");
-        expect(text, f).not.toContain(token);
-        expect(text, f).not.toContain(password);
-        expect(text, f).toContain("<BKIT_TEST_SERVICE_TOKEN>");
-        expect(text, f).toContain("<redacted>");
-      }
-    } finally {
-      restoreEnvironment("BKIT_TEST_SERVICE_TOKEN", before);
-    }
-  });
-
-  it("redacts token-shaped values that no environment variable holds from the error and stderr files", async () => {
-    const cwd = repo();
-    const bearer = ["fakeBearer", "Value", "0123456789abcdef"].join("");
-    const pemBody = ["MIIFakeKeyBody", "LineOne0123456789", "LineTwoABCDEFGHIJ"].join("");
-    const ghp = ["ghp", "_", "fakeGithubTokenValue", "1234567890"].join("");
-    const body = [
-      `curl failed: Authorization: Bearer ${bearer}`,
-      "-----BEGIN RSA PRIVATE KEY-----",
-      pemBody,
-      "-----END RSA PRIVATE KEY-----",
-      `read from .env: ${ghp}`,
-      "",
-    ].join("\n");
-    write(cwd, `${REL}/build-error.md`, body);
-    write(cwd, `${REL}/build-stderr.md`, body);
-    const r = await run(
+    expect(started.code, started.err).toBe(0);
+    write(
       cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-        `--stderr-file=${REL}/build-stderr.md`,
-      ),
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
     );
-    expect(r.code).toBe(0);
-    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-      const text = fs.readFileSync(path.join(cwd, f), "utf8");
-      expect(text, f).not.toContain(bearer);
-      expect(text, f).not.toContain(pemBody);
-      expect(text, f).not.toContain(ghp);
-      expect(text, f).toContain("<redacted>");
-    }
+    const tracker = waitingTracker(["customer", "bkit:debug"]);
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--push",
+      "--open-pr=none",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(0);
+    expect(handover.json).toMatchObject({ pushed: true, route: "stop" });
+    expect(tracker.labels).toEqual(["customer", "bkit:debug", "bkit:question"]);
+    expect(git(cwd, "status", "--porcelain")).toBe("");
+
+    const cloneDir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-qpush-clone-")),
+    );
+    dirs.push(cloneDir);
+    git(cloneDir, "clone", "-q", "-b", `feat/${linearFid}`, remote, ".");
+    const waiting = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      `--worktree=${cloneDir}`,
+    ]);
+    expect(waiting.code, waiting.err).toBe(1);
+    expect(waiting.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: linearFid,
+      handover: `${linearRel}/debug-handover.md`,
+    });
+    expect(String(waiting.json.question)).toContain("Which CI run should debug inspect?");
   });
 
-  it("redacts refresh_token and id_token values and the ghu_, ghr_, sk_live_, rk_live_, ASIA, AIza and npm_ prefixes", async () => {
-    const cwd = repo();
-    const fake = (prefix: string) => [prefix, "fakeTokenValue", "0123456789AB"].join("");
-    const values = [
-      ["refreshFake", "TokenValue", "0123"].join(""),
-      ["idFake", "TokenValue", "4567"].join(""),
-      fake("ghu_"),
-      fake("ghr_"),
-      fake("sk_live_"),
-      fake("rk_live_"),
-      ["ASIA", "FAKEKEYID0123456"].join(""),
-      ["AIza", "FakeGoogleKey0123456789abcdefghij-_"].join(""),
-      ["npm_", "FakeNpmToken0123456789abcdefghijklm"].join("") + "n",
-    ];
-    const body = [
-      `oauth failed: refresh_token=${values[0]}&id_token=${values[1]}`,
-      ...values.slice(2).map((v) => `read: ${v}`),
-      "",
-    ].join("\n");
-    write(cwd, `${REL}/build-error.md`, body);
-    write(cwd, `${REL}/build-stderr.md`, body);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-        `--stderr-file=${REL}/build-stderr.md`,
-      ),
+  function failCommentCreates() {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(init?.body ?? "").includes("commentCreate"))
+          return new Response("upstream failure", { status: 500 });
+        return baseFetch(url, init);
+      }),
     );
-    expect(r.code).toBe(0);
-    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-      const text = fs.readFileSync(path.join(cwd, f), "utf8");
-      for (const v of values) expect(text, `${f} ${v.slice(0, 8)}`).not.toContain(v);
-      expect(text, f).toContain("refresh_token=<redacted>");
-      expect(text, f).toContain("id_token=<redacted>");
-    }
-  });
-
-  it("redacts JSON-quoted access_token, refresh_token and id_token values and keeps their keys", async () => {
-    const cwd = repo();
-    const values = [
-      ["ya29.fakeAccess", "Value0123"].join(""),
-      ["1//0gFakeRefresh", "Value4567"].join(""),
-      ["eyJfakeId", "Value89AB"].join(""),
-    ];
-    const body = `oauth: {"access_token":"${values[0]}", "refresh_token" : "${values[1]}","id_token":"${values[2]}"}\n`;
-    write(cwd, `${REL}/build-error.md`, body);
-    write(cwd, `${REL}/build-stderr.md`, body);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-        `--stderr-file=${REL}/build-stderr.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-      const text = fs.readFileSync(path.join(cwd, f), "utf8");
-      for (const v of values) expect(text, f).not.toContain(v);
-      expect(text, f).toContain('"access_token":"<redacted>"');
-      expect(text, f).toContain('"id_token":"<redacted>"');
-    }
-  });
-
-  it("keeps npm_ environment names and ASIA- or AKIA-led words that are not token-shaped", async () => {
-    const cwd = repo();
-    const body = [
-      "TypeError: process.env.npm_package_version is undefined",
-      "npm_config_registry=https://registry.npmjs.org/ npm_lifecycle_event=test",
-      "region ASIA_PACIFIC_REGION and AKIA_STYLE_NAME",
-      "",
-    ].join("\n");
-    write(cwd, `${REL}/build-error.md`, body);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    expect(fs.readFileSync(path.join(cwd, REL, "build-error.md"), "utf8")).toBe(body);
-  });
-
-  it("scrubs the log folder of a linked worktree that sits outside the main checkout", async () => {
-    const cwd = repo();
-    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-wt-")));
-    try {
-      const wt = path.join(outside, "wt");
-      git(cwd, "worktree", "add", "-q", "-b", `feat/${FID}`, wt);
-      const secret = ["refreshFake", "Worktree", "0123"].join("");
-      write(wt, `${REL}/build-error.md`, `oauth failed: refresh_token=${secret}\n`);
-      const r = await run(
-        wt,
-        wf(
-          "fail",
-          "build",
-          `--month=${M}`,
-          "--step-number=14",
-          "--step-title=Run Tests",
-          `--error-file=${path.join(wt, REL, "build-error.md")}`,
-        ),
-      );
-      expect(r.err).not.toContain("log folder");
-      expect(r.code).toBe(0);
-      const text = fs.readFileSync(path.join(wt, REL, "build-error.md"), "utf8");
-      expect(text).not.toContain(secret);
-      expect(text).toContain("refresh_token=<redacted>");
-    } finally {
-      git(cwd, "worktree", "remove", "--force", path.join(outside, "wt"));
-      fs.rmSync(outside, { recursive: true, force: true });
-    }
-  });
-
-  it("redacts a private-key body whose BEGIN or END line is missing from the error and stderr files", async () => {
-    const cwd = repo();
-    const tail = ["MIIFakeTailBody", "LineOne0123456789+/"].join("");
-    const tailTwo = ["FakeTailBody", "LineTwoABCDEFGHIJ=="].join("");
-    const head = ["MIIFakeHeadBody", "LineOne0123456789"].join("");
-    const body = [
-      "stderr tail starts mid-key:",
-      tail,
-      tailTwo,
-      "-----END RSA PRIVATE KEY-----",
-      "then a key that never ends:",
-      "-----BEGIN PRIVATE KEY-----",
-      head,
-      "",
-    ].join("\n");
-    write(cwd, `${REL}/build-error.md`, body);
-    write(cwd, `${REL}/build-stderr.md`, body);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-        `--stderr-file=${REL}/build-stderr.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-      const text = fs.readFileSync(path.join(cwd, f), "utf8");
-      expect(text, f).not.toContain(tail);
-      expect(text, f).not.toContain(tailTwo);
-      expect(text, f).not.toContain(head);
-      expect(text, f).toContain("stderr tail starts mid-key:");
-      expect(text, f).toContain("then a key that never ends:");
-    }
-  });
-
-  it("skips an error or stderr file outside the run's log folder, names it in refusedFiles, and still records the failure", async () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-outside-"));
-    try {
-      const abs = path.join(outside, "notes.md");
-      const secret = ["fakeOutside", "Value", "1234"].join("");
-      const original = `kept as is: token=${secret}\n${"x\n".repeat(30)}`;
-      fs.writeFileSync(abs, original);
-      for (const bad of ["package.json", abs]) {
-        const cwd = repo();
-        const pkg = `${JSON.stringify({ name: "x", note: secret }, null, 2)}\n${"\n".repeat(25)}`;
-        write(cwd, "package.json", pkg);
-        const valid = `tests failed: token=${["fakeInside", "Value", "5678"].join("")}\n`;
-        write(cwd, `${REL}/build-error.md`, valid);
-        const started = await run(cwd, wf("start", "build"));
-        const r = await run(
-          cwd,
-          wf(
-            "fail",
-            "build",
-            `--month=${M}`,
-            `--token=${started.json.lock.token}`,
-            "--step-number=14",
-            "--step-title=Run Tests",
-            `--error-file=${REL}/build-error.md`,
-            `--stderr-file=${bad}`,
-          ),
-        );
-        expect(r.code, bad).toBe(0);
-        expect(r.json.refusedFiles, bad).toEqual([bad]);
-        expect(rows(statusOf(cwd)).at(-1), bad).toMatchObject({ type: "workflow-failed" });
-        expect(r.json.lock, bad).toMatchObject({ released: true });
-        expect(fs.existsSync(path.join(cwd, REL, ".lock")), bad).toBe(false);
-        expect(String(r.json.comment), bad).not.toContain(secret);
-        expect(fs.readFileSync(path.join(cwd, "package.json"), "utf8"), bad).toBe(pkg);
-        expect(fs.readFileSync(path.join(cwd, REL, "build-error.md"), "utf8"), bad).toContain(
-          "token=<redacted>",
-        );
-      }
-      expect(fs.readFileSync(abs, "utf8")).toBe(original);
-    } finally {
-      fs.rmSync(outside, { recursive: true, force: true });
-    }
-  });
-
-  it("skips an error or stderr file that is a symbolic link to a file outside the log folder and leaves that file unchanged", async () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-outside-"));
-    try {
-      const target = path.join(outside, "notes.md");
-      const secret = ["fakeOutside", "Value", "1234"].join("");
-      const original = `kept as is: token=${secret}\n${"x\n".repeat(30)}`;
-      fs.writeFileSync(target, original);
-      for (const [flag, name, other, otherName] of [
-        ["--error-file", "build-error.md", "--stderr-file", "build-stderr.md"],
-        ["--stderr-file", "build-stderr.md", "--error-file", "build-error.md"],
-      ]) {
-        const cwd = repo();
-        write(cwd, `${REL}/${otherName}`, "tests failed\n");
-        const link = path.join(cwd, REL, name);
-        fs.symlinkSync(target, link);
-        const started = await run(cwd, wf("start", "build"));
-        const r = await run(
-          cwd,
-          wf(
-            "fail",
-            "build",
-            `--month=${M}`,
-            `--token=${started.json.lock.token}`,
-            "--step-number=14",
-            "--step-title=Run Tests",
-            `${flag}=${REL}/${name}`,
-            `${other}=${REL}/${otherName}`,
-          ),
-        );
-        expect(r.code, flag).toBe(0);
-        expect(r.json.refusedFiles, flag).toEqual([`${REL}/${name}`]);
-        expect(rows(statusOf(cwd)).at(-1), flag).toMatchObject({ type: "workflow-failed" });
-        expect(fs.existsSync(path.join(cwd, REL, ".lock")), flag).toBe(false);
-        expect(String(r.json.comment), flag).not.toContain(secret);
-        expect(fs.readFileSync(target, "utf8"), flag).toBe(original);
-        expect(fs.lstatSync(link).isSymbolicLink(), flag).toBe(true);
-        expect(fs.readFileSync(path.join(cwd, REL, otherName), "utf8"), flag).toBe(
-          "tests failed\n",
-        );
-      }
-    } finally {
-      fs.rmSync(outside, { recursive: true, force: true });
-    }
-  });
-
-  it("skips a log-folder file other than {workflow}-error.md and {workflow}-stderr.md, such as status.jsonl", async () => {
-    const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
-    const secret = ["fakeNotes", "Value", "1357"].join("");
-    const notes = `token=${secret}\n`;
-    write(cwd, `${REL}/notes.md`, notes);
-    fs.appendFileSync(
-      statusOf(cwd),
-      jsonl(Array.from({ length: 25 }, (_, n) => ({ type: "padding", n }))),
-    );
-    const before = fs.readFileSync(statusOf(cwd), "utf8");
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        `--month=${M}`,
-        `--token=${started.json.lock.token}`,
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/notes.md`,
-        `--stderr-file=${REL}/status.jsonl`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    expect(r.json.refusedFiles).toEqual([`${REL}/notes.md`, `${REL}/status.jsonl`]);
-    expect(fs.readFileSync(path.join(cwd, REL, "notes.md"), "utf8")).toBe(notes);
-    expect(fs.readFileSync(statusOf(cwd), "utf8").startsWith(before)).toBe(true);
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-failed" });
-    expect(String(r.json.comment)).not.toContain(secret);
-  });
-
-  it("skips an error file it cannot rewrite, quotes none of it, and still records the failure", async () => {
-    const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
-    const secret = ["fakeReadOnly", "Value", "2468"].join("");
-    write(cwd, `${REL}/build-error.md`, `tests failed: token=${secret}\n`);
-    fs.chmodSync(path.join(cwd, REL, "build-error.md"), 0o444);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        `--month=${M}`,
-        `--token=${started.json.lock.token}`,
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    expect(r.json.refusedFiles).toEqual([`${REL}/build-error.md`]);
-    expect(String(r.json.comment)).not.toContain(secret);
-    // Scrubbing leaves "tests failed" in place, so its absence shows the file was never quoted.
-    expect(String(r.json.comment)).not.toContain("tests failed");
-    expect(String(r.json.comment)).toMatch(
-      /^Error: \(error file skipped: cannot be opened for writing \(EACCES\)\)$/m,
-    );
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-failed" });
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
-  });
-
-  /** Runs `workflows fail` for a started build with `flags`, and asserts the failure is recorded and the lock released. */
-  async function failRecorded(cwd: string, ...flags: string[]) {
-    const started = await run(cwd, wf("start", "build"));
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        `--month=${M}`,
-        `--token=${started.json.lock.token}`,
-        "--step-number=14",
-        "--step-title=Run Tests",
-        ...flags,
-      ),
-    );
-    expect(r.code).toBe(0);
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-failed" });
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
-    return r;
   }
 
-  it("keeps the --error text and says on the Error line that the error file was skipped, and why", async () => {
+  it("waiting detects a headless debug Step 2 question handover even when tracker comment posting fails", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
     const cwd = repo();
-    fs.mkdirSync(path.join(cwd, REL), { recursive: true });
-    const r = await failRecorded(cwd, "--error=gate red", `--error-file=${REL}/build-error.md`);
-    expect(String(r.json.comment)).toMatch(
-      /^Error: gate red \(error file skipped: does not resolve to a file \(ENOENT\)\)$/m,
-    );
-  });
-
-  it("skips a stderr file in the log folder that is a hard link to a file outside it, and leaves that file unchanged", async () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-hardlink-"));
-    try {
-      const target = path.join(outside, "notes.md");
-      const original = `kept as is, line 0\n${Array.from({ length: 40 }, (_, i) => `kept as is, line ${i + 1}\n`).join("")}`;
-      fs.writeFileSync(target, original);
-      const cwd = repo();
-      fs.mkdirSync(path.join(cwd, REL), { recursive: true });
-      fs.linkSync(target, path.join(cwd, REL, "build-stderr.md"));
-      const r = await failRecorded(cwd, `--stderr-file=${REL}/build-stderr.md`);
-      expect(r.json.refusedFiles).toEqual([`${REL}/build-stderr.md`]);
-      expect(String(r.json.comment)).not.toContain("kept as is");
-      expect(fs.readFileSync(target, "utf8")).toBe(original);
-    } finally {
-      fs.rmSync(outside, { recursive: true, force: true });
-    }
-  });
-
-  it("skips an error file in the log folder that is a directory", async () => {
-    const cwd = repo();
-    fs.mkdirSync(path.join(cwd, REL, "build-error.md"), { recursive: true });
-    const r = await failRecorded(cwd, `--error-file=${REL}/build-error.md`);
-    expect(r.json.refusedFiles).toEqual([`${REL}/build-error.md`]);
-  });
-
-  it("skips a stderr file in the log folder that is a FIFO, without waiting on it", async () => {
-    const cwd = repo();
-    fs.mkdirSync(path.join(cwd, REL), { recursive: true });
-    const fifo = path.join(cwd, REL, "build-stderr.md");
-    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
-    const r = await failRecorded(cwd, `--stderr-file=${REL}/build-stderr.md`);
-    expect(r.json.refusedFiles).toEqual([`${REL}/build-stderr.md`]);
-  });
-
-  it.each<[string, (cwd: string) => void]>([
-    ["a missing error file", () => undefined],
-    [
-      "an error file that is a dangling symbolic link",
-      (cwd) => fs.symlinkSync(path.join(cwd, "gone.md"), path.join(cwd, REL, "build-error.md")),
-    ],
-  ])("skips %s, still prints the comment and names it in refusedFiles", async (_name, place) => {
-    const cwd = repo();
-    fs.mkdirSync(path.join(cwd, REL), { recursive: true });
-    place(cwd);
-    write(cwd, `${REL}/build-stderr.md`, "tests failed\n");
-    const r = await failRecorded(
-      cwd,
-      `--error-file=${REL}/build-error.md`,
-      `--stderr-file=${REL}/build-stderr.md`,
-    );
-    expect(r.json.refusedFiles).toEqual([`${REL}/build-error.md`]);
-    expect(String(r.json.comment)).toContain("tests failed");
-  });
-
-  it("scrubs an AWS key ID followed by more letters, digits or an underscore", async () => {
-    const cwd = repo();
-    const keys = [
-      "AKIAIOSFODNN7EXAMPLE_backup",
-      "AKIAIOSFODNN7EXAMPLE2X9",
-      "ASIAIOSFODNN7EXAMPLEZZ",
-      "KEY_AKIAIOSFODNN7EXAMPLE",
-      "backup_ASIAIOSFODNN7EXAMPLE",
-    ];
-    write(cwd, `${REL}/build-error.md`, `${keys.map((k) => `aws key ${k}`).join("\n")}\n`);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    const text = fs.readFileSync(path.join(cwd, REL, "build-error.md"), "utf8");
-    expect(text).not.toContain("IOSFODNN7EXAMPLE");
-    expect(text.match(/<redacted>/g)).toHaveLength(5);
-  });
-
-  it("redacts the values of credential env vars named KEY, PASS or WEBHOOK from the error and stderr files", async () => {
-    const cwd = repo();
-    const values: Record<string, string> = {
-      BKIT_TEST_SERVICE_ROLE_KEY: ["fakeServiceRole", "Value", "98765"].join(""),
-      BKIT_TEST_SMTP_PASS: ["fakeSmtp", "Pass", "Value4321"].join(""),
-      BKIT_TEST_ALERT_WEBHOOK_URL: `https://hooks.example.test/services/${["T0FAKE", "B0FAKE", "xyz123"].join("/")}`,
-    };
-    const before = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
-    for (const [k, v] of Object.entries(values)) process.env[k] = v;
-    try {
-      const body = `${Object.values(values)
-        .map((v) => `failed with ${v}`)
-        .join("\n")}\n`;
-      write(cwd, `${REL}/build-error.md`, body);
-      write(cwd, `${REL}/build-stderr.md`, body);
-      const r = await run(
-        cwd,
-        wf(
-          "fail",
-          "build",
-          "--step-number=14",
-          "--step-title=Run Tests",
-          `--error-file=${REL}/build-error.md`,
-          `--stderr-file=${REL}/build-stderr.md`,
-        ),
-      );
-      expect(r.code).toBe(0);
-      for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-        const text = fs.readFileSync(path.join(cwd, f), "utf8");
-        for (const [k, v] of Object.entries(values)) {
-          expect(text, `${f} ${k}`).not.toContain(v);
-          expect(text, `${f} ${k}`).toContain(`<${k}>`);
-        }
-      }
-    } finally {
-      for (const [k, v] of Object.entries(before)) restoreEnvironment(k, v);
-    }
-  });
-
-  it("redacts the password of a URL with an empty user name from the error and stderr files", async () => {
-    const cwd = repo();
-    const password = ["fakeRedis", "Passw0rd", "Value"].join("");
-    const body = `connect failed: redis://:${password}@cache:6379/0\n`;
-    write(cwd, `${REL}/build-error.md`, body);
-    write(cwd, `${REL}/build-stderr.md`, body);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-        `--stderr-file=${REL}/build-stderr.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-      const text = fs.readFileSync(path.join(cwd, f), "utf8");
-      expect(text, f).not.toContain(password);
-      expect(text, f).toContain("redis://:<redacted>@cache:6379/0");
-    }
-  });
-
-  it("redacts a Bearer value in a quoted or JSON Authorization header from the error and stderr files", async () => {
-    const cwd = repo();
-    const dump = ["eyJfakeRuntime", "MintedJwt", "Value.abc123"].join("");
-    const jsonDump = ["eyJfakeJson", "BearerJwt", "Value.def456"].join("");
-    const body = [
-      `AxiosError: Request failed { headers: { Authorization: 'Bearer ${dump}' } }`,
-      `{"Authorization":"Bearer ${jsonDump}"}`,
-      "",
-    ].join("\n");
-    write(cwd, `${REL}/build-error.md`, body);
-    write(cwd, `${REL}/build-stderr.md`, body);
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--error-file=${REL}/build-error.md`,
-        `--stderr-file=${REL}/build-stderr.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
-      const text = fs.readFileSync(path.join(cwd, f), "utf8");
-      expect(text, f).not.toContain(dump);
-      expect(text, f).not.toContain(jsonDump);
-      expect(text, f).toContain("<redacted>");
-    }
-  });
-
-  it("writes the stderr file with the checkout path made relative and the home directory as ~", async () => {
-    const cwd = repo();
-    const home = os.homedir();
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    const started = await run(cwd, [
+      "workflows",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
     write(
       cwd,
-      `${REL}/build-stderr.md`,
-      [`Error at ${cwd}/src/a.ts:10`, `    at load (${home}/.cache/tool/index.js:3)`, ""].join(
-        "\n",
-      ),
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
     );
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        `--stderr-file=${REL}/build-stderr.md`,
-      ),
-    );
-    expect(r.code).toBe(0);
-    const text = fs.readFileSync(path.join(cwd, `${REL}/build-stderr.md`), "utf8");
-    expect(text).not.toContain(cwd);
-    expect(text).not.toContain(home);
-    expect(text).toContain("src/a.ts:10");
-    expect(text).toContain("~/.cache/tool/index.js:3");
+    waitingTracker(["customer", "bkit:debug"]);
+    failCommentCreates();
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(0);
+    expect(handover.json).toMatchObject({ tracker: { done: false }, route: "stop" });
+
+    const waiting = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+    ]);
+    expect(waiting.code, waiting.err).toBe(1);
+    expect(waiting.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: linearFid,
+      handover: `${linearRel}/debug-handover.md`,
+    });
+    expect(String(waiting.json.question)).toContain("Which CI run should debug inspect?");
   });
 
-  it("prints the failure comment from --error-file, naming a lock it could not remove", async () => {
-    const cwd = repo();
-    write(cwd, `${REL}/build-error.md`, "tests failed: 3\n\n");
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "build",
-        "--step-number=14",
-        "--step-title=Run Tests",
-        "--sub-step=2",
-        `--error-file=${REL}/build-error.md`,
-      ),
+  it("handover --post completes with route stop when status.jsonl contains a malformed line", async () => {
+    const failureCase = await questionHandoverFixture();
+    fs.appendFileSync(statusOf(failureCase.cwd), "{ malformed json\n");
+    const failureRes = await run(
+      failureCase.cwd,
+      failureCase.args.filter((a) => a !== "--question"),
     );
-    expect(r.json.comment).toContain("### Workflow Failure");
-    expect(r.json.comment).toContain("Step: 14 — Run Tests; Sub-step: 2");
-    expect(r.json.comment).toContain("Error: tests failed: 3");
-    expect((await run(cwd, wf("fail", "build"))).json.comment).toBeNull();
+    expect(failureRes.code, failureRes.err).toBe(0);
+    expect(failureRes.json).toMatchObject({ route: "stop" });
+    expect(failureCase.tracker.comments).toHaveLength(1);
+
+    const questionCase = await questionHandoverFixture();
+    fs.appendFileSync(statusOf(questionCase.cwd), "{ malformed json\n");
+    const questionRes = await run(questionCase.cwd, questionCase.args);
+    expect(questionRes.code, questionRes.err).toBe(0);
+    expect(questionRes.json).toMatchObject({
+      route: "stop",
+      labelsWrite: { done: true, action: "labels" },
+    });
+    expect(questionCase.tracker.labels).toContain("bkit:question");
+    expect(questionCase.tracker.comments).toHaveLength(1);
   });
 
-  it("bkit workflows fail --next-step adds a Next step line to the failure comment and prints nextStep", async () => {
+  it("waiting detects a post-merge dev debug question handover after handover --post --push --question hands back", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
     const cwd = repo();
-    write(cwd, `${REL}/ship-error.md`, "CI is red\n\n");
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "ship",
-        "--step-number=10",
-        "--step-title=Merge Gate + Merge PR",
-        `--error-file=${REL}/ship-error.md`,
-        "--next-step=/bkit-debug 911-ship-failed-merge",
-      ),
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-dev-qpush-remote-")),
     );
-    expect(r.code).toBe(0);
-    expect(r.json.nextStep).toBe("/bkit-debug 911-ship-failed-merge");
-    expect(r.json.comment).toContain("Next step: `/bkit-debug 911-ship-failed-merge`");
-    expect(r.json.comment).toContain("Error: CI is red");
-  });
-
-  it("bkit workflows fail refuses a multi-line, non-/bkit- or markdown-carrying --next-step before any write", async () => {
-    const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
-    const token = `--token=${started.json.lock.token}`;
-    const before = fs.readFileSync(statusOf(cwd), "utf-8");
-    const bads = [
-      "/bkit-debug a\n/bkit-debug b",
-      "rm -rf /",
-      "bkit-debug x",
-      // Each of these could end the comment's code span or start live markdown or HTML.
-      "/bkit-debug x` [link](https://example.com) `",
-      "/bkit-debug <img src=x>",
-      "/bkit-debug ![x](y)",
-      "/bkit-debug @someone",
-      "/bkit-debug a /bkit-debug b",
-      "/bkit-debug a b",
-      "/bkit-debug a\u0085b",
-      "/bkit-debug  x",
-      "/bkit-debug x ",
-    ];
-    for (const bad of bads) {
-      const r = await run(cwd, wf("fail", "build", `--month=${M}`, token, `--next-step=${bad}`));
-      expect(r.code).toBe(6);
-      expect(r.err).toContain("--next-step must be one /bkit-* command line");
-    }
-    expect(fs.readFileSync(statusOf(cwd), "utf-8")).toBe(before);
-    expect(rows(statusOf(cwd)).some((x) => x.type === "workflow-failed")).toBe(false);
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(true);
-  });
-
-  it("bkit workflows fail refuses a bad --next-step with an exit code no other usage error shares", async () => {
-    const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
-    const token = `--token=${started.json.lock.token}`;
-    // A usage error raised after the state write: a step number that is not a number.
-    const other = await run(
-      cwd,
-      wf("fail", "build", `--month=${M}`, token, "--step-number=x", "--step-title=Some step"),
-    );
-    expect(other.code).toBe(2);
-    expect(other.err).toContain('--step-number "x" is not a step number');
-    const refused = await run(
-      cwd,
-      wf("fail", "build", `--month=${M}`, token, "--next-step=rm -rf /"),
-    );
-    expect(refused.err).toContain("--next-step must be one /bkit-* command line");
-    expect(refused.code).not.toBe(0);
-    expect(refused.code).not.toBe(other.code);
-    expect(refused.code).not.toBe(2);
-  });
-
-  it("bkit workflows fail refuses an unsubstituted --next-step placeholder with the --next-step refusal exit", async () => {
-    const cwd = repo();
-    const started = await run(cwd, wf("start", "build"));
-    const token = `--token=${started.json.lock.token}`;
-    const before = fs.readFileSync(statusOf(cwd), "utf-8");
-    for (const bad of ["/bkit-debug {FID}", "{NEXT_STEP}"]) {
-      const r = await run(cwd, wf("fail", "build", `--month=${M}`, token, `--next-step=${bad}`));
-      expect(r.err).toContain("--next-step carries the unsubstituted placeholder");
-      expect(r.code).toBe(6);
-    }
-    expect(fs.readFileSync(statusOf(cwd), "utf-8")).toBe(before);
-    expect(rows(statusOf(cwd)).some((x) => x.type === "workflow-failed")).toBe(false);
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(true);
-  });
-
-  it("bkit workflows fail treats an empty --next-step as absent", async () => {
-    const cwd = repo();
-    write(cwd, `${REL}/ship-error.md`, "CI is red\n\n");
-    const r = await run(
-      cwd,
-      wf(
-        "fail",
-        "ship",
-        "--step-number=10",
-        "--step-title=Merge Gate + Merge PR",
-        `--error-file=${REL}/ship-error.md`,
-        "--next-step=",
-      ),
-    );
-    expect(r.code).toBe(0);
-    expect(r.json.nextStep).toBeNull();
-    expect(r.json.comment).not.toContain("Next step:");
-  });
-
-  it("a debug run in SOAK mode always needs a handover", async () => {
-    const cwd = repo();
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
     write(
       cwd,
-      `${REL}/status.jsonl`,
-      jsonl([
-        { type: "workflow-started", workflow: "debug", at: "2026-07-01T00:00:00Z" },
-        { type: "workflow-meta", workflow: "debug", at: "2026-07-01T00:00:01Z", debugMode: "SOAK" },
-      ]),
+      "package.json",
+      JSON.stringify({ ...pkg, bkit: { tracker: { default: "linear" } } }),
     );
-    const r = await run(cwd, wf("fail", "debug", `--month=${M}`, "--token=t"));
-    expect(r.json.handoverNeeded).toBe(true);
+    write(cwd, ".gitignore", "tmp/\n");
+    git(cwd, "add", "package.json", ".gitignore");
+    git(cwd, "commit", "-qm", "linear tracker");
+    git(cwd, "push", "-q", "origin", "dev");
+
+    const started = await run(cwd, [
+      "workflows",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
+    write(
+      cwd,
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
+    );
+    const tracker = waitingTracker(["customer", "bkit:debug"]);
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--push",
+      "--open-pr=none",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(0);
+    expect(handover.json).toMatchObject({ pushed: true, ref: "dev", route: "stop" });
+    expect(tracker.labels).toEqual(["customer", "bkit:debug", "bkit:question"]);
+
+    const summary = path.join(cwd, "tmp", "waiting-summary.md");
+    const waiting = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      `--summary-file=${summary}`,
+    ]);
+    expect(waiting.code, waiting.err).toBe(1);
+    expect(waiting.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: linearFid,
+    });
+    expect(String(waiting.json.question)).toContain("Which CI run should debug inspect?");
+    expect(fs.existsSync(summary)).toBe(true);
+    const summaryText = fs.readFileSync(summary, "utf8");
+    expect(summaryText).toContain("### Waiting on open question");
+    expect(summaryText).toContain("Which CI run should debug inspect?");
+
+    const landedStatus = git(remote, "show", `dev:${linearRel}/status.jsonl`);
+    expect(landedStatus).toContain('"workflow-started"');
+    expect(landedStatus).not.toContain('"workflow-failed"');
+  });
+
+  it("handover --post --push --question reports push failure when pushing the handover receipt commit is rejected", async () => {
+    const linearFid = "eng-4-export-csv";
+    const linearRel = `docs/plans/${M}/logs/${linearFid}`;
+    const cwd = repo();
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-qreceipt-remote-")),
+    );
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    write(cwd, ".gitignore", "tmp/\n");
+    git(cwd, "add", "package.json", ".gitignore");
+    git(cwd, "commit", "-qm", "linear tracker");
+    git(cwd, "checkout", "-q", "-b", `feat/${linearFid}`);
+    git(cwd, "push", "-q", "origin", `feat/${linearFid}`);
+
+    fs.writeFileSync(
+      path.join(remote, "hooks", "pre-receive"),
+      [
+        "#!/bin/sh",
+        'if [ -f "first-push-seen" ]; then',
+        '  echo "receipt push rejected" >&2',
+        "  exit 1",
+        "fi",
+        'touch "first-push-seen"',
+        "exit 0",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const started = await run(cwd, [
+      "workflows",
+      "start",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
+    write(
+      cwd,
+      `${linearRel}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Locate CI run:** Which CI run should debug inspect?\n\nStopped headless; run stays IN_PROGRESS. /bkit-debug ${linearFid} resumes at Step 2.\n`,
+    );
+    waitingTracker(["customer", "bkit:debug"]);
+
+    const handover = await run(cwd, [
+      "workflows",
+      "handover",
+      "--workflow=debug",
+      `--fid=${linearFid}`,
+      `--month=${M}`,
+      "--issue=ENG-4",
+      "--post",
+      "--push",
+      "--open-pr=none",
+      "--question",
+    ]);
+    expect(handover.code, handover.err).toBe(10);
+    expect(handover.json).toMatchObject({ pushed: false, ref: null, route: "stop" });
+    expect(handover.json.message).toEqual(expect.stringContaining("Record not pushed:"));
+    expect(git(cwd, "rev-parse", "HEAD")).not.toBe(git(remote, "rev-parse", `feat/${linearFid}`));
   });
 });
 
-// ---------------------------------------------------------------------------
+const WAIT_QUESTION = "Try another verification round?";
+const WAIT_DECISION = `${REL}/build-decision-1-1.md`;
+const waitAt = (second: number) => `2026-07-01T00:00:${String(second).padStart(2, "0")}Z`;
 
-describe("bkit workflows close", () => {
-  /** A run that started at a fixed past time from `base`, then committed some work. */
-  function closable(workflow = "build") {
+/** Current-format rows for one engine loop or two independent questions. */
+function seedWaiting(cwd: string, workflow = "build", secondItem = false) {
+  const records: object[] = [
+    { type: "workflow-started", workflow, at: waitAt(0), decisionLayout: "rows" },
+    {
+      type: "step-done",
+      workflow,
+      at: waitAt(1),
+      step: `${workflow}-start-workflow`,
+      status: "DONE",
+      artifacts: [],
+      parentSha: git(cwd, "rev-parse", "HEAD"),
+    },
+  ];
+  if (workflow === "build") {
+    write(
+      cwd,
+      WAIT_DECISION,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+        ...(secondItem
+          ? [
+              `**Q1 — Verify:** ${WAIT_QUESTION}`,
+              "A) Try again — run another verification round",
+              "B) Stop — wait here",
+              "Recommended: A) Try again — step 3: another round is available",
+              "Default if unanswered: the run waits for you",
+              "",
+              "**Q2 — Existing finding:** Accept the bounded retry?",
+              "A) Accept — retain the bounded retry",
+              "B) Fix now — change the retry",
+              "Recommended: A) Accept — step 3: the retry is bounded",
+              "Default if unanswered: the run waits for you",
+              "",
+            ]
+          : []),
+      ].join("\n"),
+    );
+    records.push({
+      type: "decision-counts",
+      workflow,
+      at: waitAt(2),
+      file: WAIT_DECISION,
+      gate: "FAIL",
+      sourceChanged: false,
+      ...(secondItem
+        ? {}
+        : {
+            loop: {
+              title: "Verify",
+              question: WAIT_QUESTION,
+              options: ["Try again", "Stop"],
+              recommended: "Stop",
+              reason: "the limit is used up",
+              step: 3,
+              attempt: "2",
+              max: "2",
+            },
+          }),
+    });
+  }
+  records.push(
+    {
+      type: "owner-pause",
+      workflow,
+      at: waitAt(3),
+      reason: workflow === "build" ? "decision" : workflow === "ship" ? "merge" : "loop",
+    },
+    {
+      type: "question-handover",
+      workflow,
+      at: waitAt(3),
+      handover: `${REL}/${workflow}-handover.md`,
+    },
+  );
+  write(cwd, `${REL}/status.jsonl`, jsonl(records));
+  write(
+    cwd,
+    `${REL}/${workflow}-handover.md`,
+    `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\nA) Stop — wait here\nB) Try again — run another round\n\nStopped by the recommendation; run stays IN_PROGRESS. /bkit-${workflow} ${FID} resumes at Step 7.\n`,
+  );
+}
+
+const decisionWaitAnswer = (extra: object = {}) => ({
+  type: "decision-answer",
+  workflow: "build",
+  at: waitAt(4),
+  file: WAIT_DECISION,
+  q: 1,
+  answer: "Try again",
+  by: "owner",
+  assumed: false,
+  ...extra,
+});
+
+function answerWaitingFixture(cwd: string, by: string) {
+  seedWaiting(cwd, "build", by === "owner");
+  if (by === "manager") {
+    const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", "waiting-fixture", "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, `${FID}\n`);
+  }
+  const answers = [decisionWaitAnswer({ by, assumed: by === "manager", step: 3 })];
+  if (by === "owner") answers.push(decisionWaitAnswer({ q: 2, answer: "Accept", at: waitAt(5) }));
+  fs.appendFileSync(statusOf(cwd), jsonl(answers));
+}
+
+async function inspectWaiting(cwd: string, workflow = "build", ...flags: string[]) {
+  const files = [statusOf(cwd), statusOf(path.join(cwd, ".worktrees", FID))].filter((file) =>
+    fs.existsSync(file),
+  );
+  const before = files.map((file) => fs.readFileSync(file, "utf8"));
+  const result = await run(cwd, wf("waiting", workflow, `--month=${M}`, "--issue=12", ...flags));
+  expect(files.map((file) => fs.readFileSync(file, "utf8"))).toEqual(before);
+  return result;
+}
+
+describe("unattended workflow waiting", () => {
+  it("waiting exits 1 and writes the open question to --summary-file when a run stopped on an open decision", async () => {
     const cwd = repo();
-    const base = git(cwd, "rev-parse", "HEAD");
+    seedWaiting(cwd);
+    const summary = path.join(cwd, "summary.md");
+    write(cwd, "summary.md", "Existing job summary\n");
+    const result = await inspectWaiting(cwd, "build", `--summary-file=${summary}`);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+      handover: `${REL}/build-handover.md`,
+    });
+    expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+    expect(fs.readFileSync(summary, "utf8")).toContain(`Existing job summary\n`);
+    expect(fs.readFileSync(summary, "utf8")).toContain("### Waiting on open question");
+    expect(fs.readFileSync(summary, "utf8")).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting exits 1 with the handover question when debug or ship stopped without a decision file", async () => {
+    for (const workflow of ["debug", "ship"]) {
+      const cwd = repo();
+      seedWaiting(cwd, workflow);
+      const result = await inspectWaiting(cwd, workflow);
+      expect(result.code, result.err).toBe(1);
+      expect(result.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+        handover: `${REL}/${workflow}-handover.md`,
+      });
+      expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+    }
+  });
+
+  it("waiting accepts only a complete answer from the owner or a permitted manager", async () => {
+    for (const by of ["owner", "manager"]) {
+      const cwd = repo();
+      answerWaitingFixture(cwd, by);
+      const result = await inspectWaiting(cwd, "build", "--check-answered");
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toMatchObject({
+        waiting: false,
+        answered: true,
+        workflow: "build",
+        fid: FID,
+      });
+    }
+    const debug = repo();
+    seedWaiting(debug, "debug");
+    fs.appendFileSync(
+      statusOf(debug),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          by: "owner",
+          answer: "Try again",
+          at: waitAt(4),
+        },
+      ]),
+    );
+    const answer = await inspectWaiting(debug, "debug", "--check-answered");
+    expect(answer.code, answer.err).toBe(0);
+    expect(answer.json).toMatchObject({ waiting: false, answered: true, workflow: "debug" });
+    const ship = repo();
+    seedWaiting(ship, "ship");
+    fs.appendFileSync(
+      statusOf(ship),
+      jsonl([
+        { type: "owner-answer", workflow: "ship", by: "owner", at: waitAt(4) },
+        {
+          type: "allowance-granted",
+          workflow: "ship",
+          point: "ship.merge",
+          value: 2,
+          at: waitAt(5),
+        },
+      ]),
+    );
+    const allowance = await inspectWaiting(ship, "ship", "--check-answered");
+    expect(allowance.code, allowance.err).toBe(0);
+    expect(allowance.json).toMatchObject({ waiting: false, answered: true, workflow: "ship" });
+  });
+
+  it("waiting rejects automatic stops and incomplete, unauthorized or unrelated answers", async () => {
+    const cases = [
+      { by: "headless", answer: "Stop — recommended; applied without asking (LOCAL)" },
+      { by: "headless", answer: "Try again" },
+      { by: "agent", answer: "Try again" },
+      { file: `${REL}/build-decision-1-2.md` },
+      { file: `${REL}/build-decision-2-1.md` },
+      { workflow: "debug" },
+      { q: 99 },
+    ];
+    for (const extra of cases) {
+      const cwd = repo();
+      seedWaiting(cwd);
+      fs.appendFileSync(statusOf(cwd), jsonl([decisionWaitAnswer(extra)]));
+      const result = await inspectWaiting(cwd, "build", "--check-answered");
+      expect(result.code, result.err).toBe(0);
+      expect(result.json, JSON.stringify(extra)).toMatchObject({ waiting: true, answered: false });
+    }
+    const partial = repo();
+    seedWaiting(partial, "build", true);
+    fs.appendFileSync(statusOf(partial), jsonl([decisionWaitAnswer()]));
+    const incomplete = await inspectWaiting(partial, "build", "--check-answered");
+    expect(incomplete.code, incomplete.err).toBe(0);
+    expect(incomplete.json).toMatchObject({ waiting: true, answered: false });
+    const cwd = repo();
+    seedWaiting(cwd);
+    const old = fs.readFileSync(statusOf(cwd), "utf8");
     write(
       cwd,
       `${REL}/status.jsonl`,
-      jsonl([{ type: "workflow-started", workflow, at: "2020-01-01T00:00:00Z", parentSha: base }]),
-    );
-    write(
-      cwd,
-      ".bkit/friction.jsonl",
       jsonl([
-        { ts: 1577836801000, kind: "friction", workflow, key: "fr1" },
-        { ts: 1577836799000, kind: "friction", workflow, key: "before-start" },
-        { ts: 1577836802000, kind: "friction", workflow: "other", key: "other-workflow" },
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-06-30T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        decisionWaitAnswer(),
+      ]) + old,
+    );
+    const staleRun = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(staleRun.code, staleRun.err).toBe(0);
+    expect(staleRun.json).toMatchObject({ waiting: true, answered: false });
+    const ownerOnly = repo();
+    seedWaiting(ownerOnly, "debug");
+    fs.appendFileSync(
+      statusOf(ownerOnly),
+      jsonl([
+        { type: "owner-pause", workflow: "debug", reason: "escalate", at: waitAt(4) },
+        { type: "owner-answer", workflow: "debug", by: "manager", answer: "Grant", at: waitAt(5) },
       ]),
     );
-    write(cwd, "a.txt", "base\nline1\n");
-    write(cwd, "b.txt", "new\n");
-    git(cwd, "add", "-A");
-    git(cwd, "commit", "-qm", "work");
-    return cwd;
-  }
-
-  /** The close's rows as `ledgers append` wrote them to `.bkit/stats.jsonl`. */
-  const statsOf = (cwd: string) => rows(path.join(cwd, ".bkit/stats.jsonl"));
-  const writtenOutcome = (cwd: string) => statsOf(cwd).find((x) => x.kind === "outcome");
-  const NO_LINES = { added: 0, deleted: 0, files: 0 };
-
-  // A close reads the running Claude Code or Antigravity session's transcripts: tests may run inside one.
-  beforeEach(() => {
-    vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
-    vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
-  });
-  afterEach(() => {
-    vi.unstubAllEnvs();
+    const unauthorized = await inspectWaiting(ownerOnly, "debug", "--check-answered");
+    expect(unauthorized.code, unauthorized.err).toBe(0);
+    expect(unauthorized.json).toMatchObject({ waiting: true, answered: false });
   });
 
-  describe("context peaks", () => {
-    const SID = "0f0e0d0c-1111-2222-3333-444455556666";
-    /** A Claude config dir whose session SID ran one `bkit-build-plan-tasks` subagent. */
-    function claudeDir() {
-      const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-claude-")));
-      dirs.push(dir);
-      const sub = path.join(dir, "projects", "-repo", SID, "subagents");
-      fs.mkdirSync(sub, { recursive: true });
-      const line = {
-        type: "assistant",
-        timestamp: "2026-01-01T00:00:00.000Z",
-        message: {
-          id: "m1",
-          model: "m",
-          usage: { input_tokens: 1, cache_creation_input_tokens: 2, cache_read_input_tokens: 3 },
-        },
-      };
-      fs.writeFileSync(path.join(sub, "agent-a.jsonl"), `${JSON.stringify(line)}\n`);
-      fs.writeFileSync(
-        path.join(sub, "agent-a.meta.json"),
-        JSON.stringify({ agentType: "bkit-build-plan-tasks" }),
-      );
-      return dir;
+  it("waiting locates the feature build from main for ship and debug", async () => {
+    const cwd = repo();
+    const worktree = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", worktree, "-b", `feat/${FID}`);
+    expect(fs.existsSync(path.join(worktree, ".git"))).toBe(true);
+    seedWaiting(cwd);
+    fs.appendFileSync(statusOf(cwd), jsonl([decisionWaitAnswer()]));
+    seedWaiting(worktree);
+    const mainBefore = fs.readFileSync(statusOf(cwd), "utf8");
+    for (const phase of ["ship", "debug"]) {
+      const result = await inspectWaiting(cwd, phase, "--check-answered");
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow: "build",
+        fid: FID,
+        issue: "12",
+      });
+      expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+      const summary = path.join(cwd, `${phase}-summary.md`);
+      const reported = await inspectWaiting(cwd, phase, `--summary-file=${summary}`);
+      expect(reported.code, reported.err).toBe(1);
+      expect(fs.readFileSync(summary, "utf8")).toContain(WAIT_QUESTION);
+    }
+    fs.appendFileSync(statusOf(worktree), jsonl([decisionWaitAnswer()]));
+    const featureBefore = fs.readFileSync(statusOf(worktree), "utf8");
+    for (const phase of ["ship", "debug"]) {
+      const answered = await inspectWaiting(cwd, phase, "--check-answered");
+      expect(answered.code, answered.err).toBe(0);
+      expect(answered.json).toMatchObject({
+        waiting: false,
+        answered: true,
+        workflow: "build",
+        fid: FID,
+      });
+    }
+    expect(fs.readFileSync(statusOf(cwd), "utf8")).toBe(mainBefore);
+    expect(fs.readFileSync(statusOf(worktree), "utf8")).toBe(featureBefore);
+  });
+
+  it("waiting exits 0 for a completed or failed run", async () => {
+    for (const type of ["workflow-done", "workflow-failed"]) {
+      const cwd = repo();
+      seedWaiting(cwd);
+      fs.appendFileSync(statusOf(cwd), jsonl([{ type, workflow: "build", at: waitAt(5) }]));
+      const result = await inspectWaiting(cwd);
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toMatchObject({ waiting: false, answered: false });
+    }
+  });
+
+  it("waiting leaves status.jsonl IN_PROGRESS with no workflow-failed row", async () => {
+    const cwd = repo();
+    seedWaiting(cwd);
+    const before = fs.readFileSync(statusOf(cwd), "utf8");
+    const result = await inspectWaiting(cwd);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json.waiting).toBe(true);
+    expect(fs.readFileSync(statusOf(cwd), "utf8")).toBe(before);
+    expect(rows(statusOf(cwd)).map((r) => r.type)).not.toContain("workflow-failed");
+    expect(rows(statusOf(cwd)).map((r) => r.type)).not.toContain("workflow-done");
+  });
+
+  it("waiting rejects why: rerun rows and unbound or CI manager answers", async () => {
+    const rerun = repo();
+    seedWaiting(rerun, "build");
+    fs.appendFileSync(
+      statusOf(rerun),
+      jsonl([decisionWaitAnswer({ by: "owner", why: "rerun", assumed: false })]),
+    );
+    const rerunRes = await inspectWaiting(rerun, "build", "--check-answered");
+    expect(rerunRes.code, rerunRes.err).toBe(0);
+    expect(rerunRes.json).toMatchObject({ waiting: true, answered: false });
+
+    const unbound = repo();
+    seedWaiting(unbound, "build");
+    const common = git(unbound, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", "other-run", "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, "999-other-feature\n");
+    fs.appendFileSync(
+      statusOf(unbound),
+      jsonl([decisionWaitAnswer({ by: "manager", assumed: true, step: 3 })]),
+    );
+    const unboundRes = await inspectWaiting(unbound, "build", "--check-answered");
+    expect(unboundRes.code, unboundRes.err).toBe(0);
+    expect(unboundRes.json).toMatchObject({ waiting: true, answered: false });
+
+    const ci = repo();
+    seedWaiting(ci, "build");
+    fs.appendFileSync(
+      statusOf(ci),
+      jsonl([decisionWaitAnswer({ by: "manager", assumed: true, step: 3 })]),
+    );
+    const ciRes = await inspectWaiting(ci, "build", "--check-answered");
+    expect(ciRes.code, ciRes.err).toBe(0);
+    expect(ciRes.json).toMatchObject({ waiting: true, answered: false });
+  });
+
+  it("waiting resolves fid from bare issue id and exits 0 when a fresh run has no status file", async () => {
+    const cwd = repo();
+    seedWaiting(cwd, "build");
+    for (const extra of ["--fid=12", "--fid="]) {
+      const resolved = await run(cwd, [
+        "workflows",
+        "waiting",
+        "--phase=build",
+        "--arg=12",
+        "--issue=12",
+        extra,
+        "--json",
+      ]);
+      expect(resolved.code, resolved.err).toBe(1);
+      expect(resolved.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow: "build",
+        fid: FID,
+        issue: "12",
+      });
     }
 
-    it("records each agent type's peak from the closing Claude Code session", async () => {
-      vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
-      vi.stubEnv("CLAUDE_CODE_SESSION_ID", SID);
-      const cwd = closable();
-      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-      const outcome = writtenOutcome(cwd);
-      expect(outcome?.context).toEqual({
-        host: "claude-code",
-        byAgent: { "bkit-build-plan-tasks": { peak: 6, runs: 1 } },
-      });
-      expect(validate(outcome)).toEqual({ ok: true });
+    const fresh = repo();
+    const freshByIssue = await run(fresh, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      "--arg=999",
+      "--issue=999",
+      "--json",
+    ]);
+    expect(freshByIssue.code, freshByIssue.err).toBe(0);
+    expect(freshByIssue.json).toMatchObject({
+      waiting: false,
+      answered: false,
+      workflow: "build",
+      issue: "999",
     });
 
-    it("counts subagents of an earlier chat the run's session rows name", async () => {
-      vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
-      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
-      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
-      const cwd = closable();
+    const freshBySlug = await run(fresh, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      "--arg=999-fresh-run",
+      "--fid=999-fresh-run",
+      "--json",
+    ]);
+    expect(freshBySlug.code, freshBySlug.err).toBe(0);
+    expect(freshBySlug.json).toMatchObject({
+      waiting: false,
+      answered: false,
+      workflow: "build",
+      fid: "999-fresh-run",
+    });
+
+    const gateMissing = await run(fresh, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      "--arg=999-fresh-run",
+      "--fid=999-fresh-run",
+      "--check-answered",
+      "--json",
+    ]);
+    expect(gateMissing.code, gateMissing.err).toBe(3);
+  });
+
+  it("waiting detects headless debug and ship question-handover waits without owner-pause", async () => {
+    for (const workflow of ["debug", "ship"]) {
+      const cwd = repo();
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow, at: waitAt(0) },
+          {
+            type: "step-done",
+            workflow,
+            step: `${workflow}-start-workflow`,
+            status: "DONE",
+            at: waitAt(1),
+          },
+          {
+            type: "engine-action",
+            action: "comment",
+            key: `${workflow}/1/question-handover/-/${workflow}-start-workflow/${waitAt(1)}/comment`,
+            hash: "abc123",
+            at: waitAt(2),
+          },
+        ]),
+      );
+      write(
+        cwd,
+        `${REL}/${workflow}-handover.md`,
+        `# Handover\n\n**Q1 — Open:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      );
+
+      const waitingRes = await inspectWaiting(cwd, workflow);
+      expect(waitingRes.code, waitingRes.err).toBe(1);
+      expect(waitingRes.json).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+        handover: `${REL}/${workflow}-handover.md`,
+      });
+      expect(JSON.stringify(waitingRes.json.question)).toContain(WAIT_QUESTION);
+
       fs.appendFileSync(
         statusOf(cwd),
         jsonl([
           {
-            type: "session",
-            workflow: "build",
-            at: "2020-01-01T00:00:01Z",
-            platform: "claude-code",
-            session: chatFingerprint("claude-code", SID),
+            type: "owner-answer",
+            workflow,
+            by: "owner",
+            answer: "Continue",
+            at: waitAt(4),
           },
         ]),
       );
-      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-      expect(writtenOutcome(cwd)?.context).toEqual({
-        host: "claude-code",
-        byAgent: { "bkit-build-plan-tasks": { peak: 6, runs: 1 } },
+      const answeredRes = await inspectWaiting(cwd, workflow, "--check-answered");
+      expect(answeredRes.code, answeredRes.err).toBe(0);
+      expect(answeredRes.json).toMatchObject({
+        waiting: false,
+        answered: true,
+        workflow,
+        fid: FID,
       });
-    });
 
-    it("records no context block, and still closes, outside a Claude Code session", async () => {
-      vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
-      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
-      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
-      const cwd = closable();
-      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-      expect(writtenOutcome(cwd)).not.toHaveProperty("context");
-    });
-
-    it("records orchestrator context peak from the closing Antigravity 2.0 session", async () => {
-      const appDataDir = fs.realpathSync(
-        fs.mkdtempSync(path.join(os.tmpdir(), "bkit-antigravity-")),
-      );
-      dirs.push(appDataDir);
-      vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
-      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
-      const cwd = repo();
-      const started = await run(cwd, wf("start", "build"));
-      expect(started.code).toBe(0);
-      const logDir = path.join(appDataDir, "brain", SID, ".system_generated", "logs");
-      fs.mkdirSync(logDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(logDir, "transcript.jsonl"),
+      const movedOn = repo();
+      write(
+        movedOn,
+        `${REL}/status.jsonl`,
         jsonl([
+          { type: "workflow-started", workflow, at: waitAt(0) },
           {
-            type: "PLANNER_RESPONSE",
-            created_at: started.json.row.at,
-            input_tokens: 100,
-            cache_read_tokens: 25,
-            output_tokens: 10,
+            type: "engine-action",
+            action: "comment",
+            key: `${workflow}/1/question-handover/-/-/comment`,
+            hash: "abc123",
+            at: waitAt(2),
           },
           {
-            type: "PLANNER_RESPONSE",
-            created_at: started.json.row.at,
-            input_tokens: 200,
-            cache_read_tokens: 50,
-            output_tokens: 15,
+            type: "step-done",
+            workflow,
+            step: `${workflow}-next-step`,
+            status: "DONE",
+            at: waitAt(3),
           },
         ]),
       );
-      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-      const outcome = writtenOutcome(cwd);
-      expect(outcome?.context).toEqual({
-        host: "antigravity",
-        byAgent: { orchestrator: { peak: 250, runs: 1 } },
-      });
-      expect(validate(outcome)).toEqual({ ok: true });
-      expect(rows(statusOf(cwd)).filter((x) => x.type === "session")).toEqual([
-        expect.objectContaining({
-          workflow: "build",
-          platform: "antigravity",
-          session: chatFingerprint("antigravity", SID),
-        }),
-      ]);
-    });
-  });
-
-  it("writes workflow-done and schema-valid counter + outcome rows", async () => {
-    const cwd = closable();
-    const head = git(cwd, "rev-parse", "HEAD");
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(0);
-    // The run's join key on its status row: what `runs dispatch` restates the outcome by.
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({
-      type: "workflow-done",
-      workflow: "build",
-      parentSha: head,
-    });
-    const all = statsOf(cwd);
-    // The grader's compliance rows come first: the report below must carry this run's grade.
-    expect(all.map((x) => x.kind)).toEqual(["compliance", "compliance", "counter", "outcome"]);
-    for (const row of all) expect(validate(row)).toEqual({ ok: true });
-    const [counter, outcome] = all.slice(2);
-    expect(counter).toMatchObject({
-      schema: 3,
-      kind: "counter",
-      repo: "cbartens/bkit",
-      bkit: { version: "4.6.3" },
-      by: { workflow: "build", step: "build-close-workflow" },
-      run: { parentSha: head },
-      counter: { name: "BUILD_ATTEMPT", value: 1, source: "shell-bus" },
-    });
-    expect(outcome).toMatchObject({
-      schema: 3,
-      kind: "outcome",
-      by: { workflow: "build", step: "build-close-workflow" },
-      run: { parentSha: head },
-      ending: "done",
-      // a.txt +1, b.txt +1; the status / friction logs committed with the work are left out
-      lines: {
-        total: { added: 2, deleted: 0, changed: 2, files: 2 },
-        code: { added: 2, deleted: 0, files: 2 },
-        tests: NO_LINES,
-        docs: NO_LINES,
-        merges: 0,
-      },
-      ledgers: {
-        deferrals: { repo: 0, added: 0 },
-        failures: { repo: 0, added: 0 },
-        friction: { added: 1 },
-      },
-      build: { verify: [], gapsRemediate: [], holistic: null, challenge: null, redTests: 0 },
-    });
-    expect((outcome!.time as { totalMinutes: number }).totalMinutes).toBeGreaterThan(0);
-    expect(outcome!.run).not.toHaveProperty("pr");
-    expect(outcome).not.toHaveProperty("plan");
-    expect(outcome).not.toHaveProperty("taskCount");
-    // The printed rows are the drafts the ledger copies were written from.
-    expect(r.json.outcomeRow).toMatchObject({ kind: "outcome", run: { parentSha: head } });
-    expect(r.json).toMatchObject({
-      telemetryWritten: true,
-      compliance: 0,
-      roadmapFoldNeeded: true,
-      featureStatus: "BUILT",
-      commit: null,
-      comment: null,
-    });
-    expect(r.json.report.length).toBeGreaterThan(0);
-  });
-
-  it("records ending held and publish false on the workflow-done row", async () => {
-    const cwd = closable();
-    const r = await run(cwd, wf("close", "build", "--ending=held", "--publish=false"));
-    expect(r.code).toBe(0);
-    const done = rows(statusOf(cwd)).filter((x) => x.type === "workflow-done");
-    expect(done).toHaveLength(1);
-    expect(done[0]).toMatchObject({ ending: "held", publish: false });
-    const outcome = writtenOutcome(cwd);
-    expect(outcome).toMatchObject({ ending: "held", publish: false });
-    expect(validate(outcome!)).toEqual({ ok: true });
-  });
-
-  it("defaults the close row to ending done", async () => {
-    const cwd = closable();
-    expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-    const done = rows(statusOf(cwd)).filter((x) => x.type === "workflow-done");
-    expect(done[0]).toMatchObject({ ending: "done" });
-    expect(done[0]).not.toHaveProperty("publish");
-    expect(writtenOutcome(cwd)).toMatchObject({ ending: "done" });
-    expect(writtenOutcome(cwd)).not.toHaveProperty("publish");
-  });
-
-  it("refuses an unknown ending", async () => {
-    const cwd = closable();
-    expect((await run(cwd, wf("close", "build", "--ending=paused"))).code).toBe(2);
-    expect((await run(cwd, wf("close", "build", "--publish=maybe"))).code).toBe(2);
-    expect(rows(statusOf(cwd)).some((x) => x.type === "workflow-done")).toBe(false);
-  });
-
-  it("stamps its compliance rows with the same run.parentSha as its counter and outcome, at the close step", async () => {
-    const cwd = closable();
-    expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-    const all = statsOf(cwd);
-    const head = git(cwd, "rev-parse", "HEAD");
-    expect(all.map((x) => (x.run as { parentSha: string }).parentSha)).toEqual([
-      head,
-      head,
-      head,
-      head,
-    ]);
-    for (const row of all) {
-      expect(row.by).toEqual({ workflow: "build", step: "build-close-workflow" });
+      write(movedOn, `${REL}/${workflow}-handover.md`, `# Handover\n\n${WAIT_QUESTION}\n`);
+      const movedOnRes = await inspectWaiting(movedOn, workflow);
+      expect(movedOnRes.code, movedOnRes.err).toBe(0);
+      expect(movedOnRes.json).toMatchObject({ waiting: false, answered: false });
     }
   });
 
-  it("writes plan source converted from a build-plan-convert row, ignores a planSource meta, and carries the repo / per-run ledger counts", async () => {
-    const cwd = closable();
+  it("waiting marks a loop pause with Q2+ items answered when the owner answers Q1 Try again", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      WAIT_DECISION,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+        "**Q2 — Existing finding:** Accept the bounded retry?",
+        "A) Accept — retain the bounded retry",
+        "B) Fix now — change the retry",
+        "Recommended: A) Accept — step 3: the retry is bounded",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Decide"],
+            recommended: "Decide",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: waitAt(3),
+          handover: `${REL}/build-handover.md`,
+        },
+        decisionWaitAnswer({ q: 1, answer: "Try again", by: "owner", assumed: false }),
+      ]),
+    );
+    write(
+      cwd,
+      `${REL}/build-handover.md`,
+      `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\n\nStopped by the recommendation; run stays IN_PROGRESS.\n`,
+    );
+
+    const result = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting marks a mixed pause answered when worker applied recommendations and the owner answered the hard blocker", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      WAIT_DECISION,
+      [
+        "Question: CHALLENGE_FINDINGS",
+        "From: challenge",
+        "Pause step: 8",
+        "",
+        "**Q1 — Bounded retry:** Fix the bounded retry?",
+        "A) Fix now — fix the bounded retry",
+        "B) Accept — retain the bounded retry",
+        "Recommended: A) Fix now — step 3: the fix is bounded",
+        "Default if unanswered: the run waits for you",
+        "",
+        "**Q2 — Unnamed sensitive file:** Allow editing `.github/workflows/ci.yml`?",
+        "A) Fix now — allow this edit",
+        "B) Stop — wait here",
+        "Recommended: none — owner decision required",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(3),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Fix now — recommended; applied without asking (HEADLESS)",
+          by: "worker",
+          assumed: false,
+          runtime: "HEADLESS",
+          step: 3,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(4), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: waitAt(4),
+          handover: `${REL}/build-handover.md`,
+        },
+        decisionWaitAnswer({ q: 2, answer: "Fix now", by: "owner", assumed: false, at: waitAt(5) }),
+      ]),
+    );
+    write(
+      cwd,
+      `${REL}/build-handover.md`,
+      "# Handover\n\n**Q2 — Unnamed sensitive file:** Allow editing `.github/workflows/ci.yml`?\n\nStopped headless; run stays IN_PROGRESS.\n",
+    );
+
+    const result = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting locates a feature worktree pause in a non-current month bucket when main has no logs for the fid", async () => {
+    const cwd = repo();
+    const worktree = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", worktree, "-b", `feat/${FID}`);
+    const oldMonth = "202401";
+    const oldRel = `docs/plans/${oldMonth}/logs/${FID}`;
+    const oldDecision = `${oldRel}/build-decision-1-1.md`;
+    write(
+      worktree,
+      oldDecision,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+      ].join("\n"),
+    );
+    write(
+      worktree,
+      `${oldRel}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(worktree, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: oldDecision,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Verify",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Stop"],
+            recommended: "Stop",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+      ]),
+    );
+    write(
+      worktree,
+      `${oldRel}/build-handover.md`,
+      `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\n\nStopped by the recommendation; run stays IN_PROGRESS.\n`,
+    );
+
+    const result = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--phase=build",
+      `--fid=${FID}`,
+      "--issue=12",
+    ]);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+      handover: `${oldRel}/build-handover.md`,
+    });
+    expect(String(result.json.question)).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting keeps a later headless stop open after an earlier answered owner-pause in the same step", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          step: "debug-start-workflow",
+          status: "DONE",
+          at: waitAt(1),
+        },
+        { type: "owner-pause", workflow: "debug", reason: "loop", at: waitAt(2) },
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          by: "owner",
+          answer: "Try again",
+          at: waitAt(3),
+        },
+        {
+          type: "question-handover",
+          workflow: "debug",
+          at: waitAt(4),
+          handover: `${REL}/debug-handover.md`,
+        },
+      ]),
+    );
+    write(
+      cwd,
+      `${REL}/debug-handover.md`,
+      `# Handover\n\n**Q1 — Loop:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+    );
+
+    const result = await inspectWaiting(cwd, "debug", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+  });
+
+  it("waiting keeps a lowercase stop owner-answer open instead of treating it as answered", async () => {
+    const debugCwd = repo();
+    seedWaiting(debugCwd, "debug");
+    fs.appendFileSync(
+      statusOf(debugCwd),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          by: "owner",
+          answer: "stop",
+          at: waitAt(4),
+        },
+      ]),
+    );
+    const debugRes = await inspectWaiting(debugCwd, "debug", "--check-answered");
+    expect(debugRes.code, debugRes.err).toBe(0);
+    expect(debugRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+
+    const buildCwd = repo();
+    seedWaiting(buildCwd, "build");
+    fs.appendFileSync(
+      statusOf(buildCwd),
+      jsonl([decisionWaitAnswer({ by: "owner", answer: "stop", assumed: false, at: waitAt(4) })]),
+    );
+    const buildRes = await inspectWaiting(buildCwd, "build", "--check-answered");
+    expect(buildRes.code, buildRes.err).toBe(0);
+    expect(buildRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting ignores broken symlinks and regular files in .worktrees while discovering sibling worktrees", async () => {
+    const cwd = repo();
+    const worktreesDir = path.join(cwd, ".worktrees");
+    const worktree = path.join(worktreesDir, FID);
+    git(cwd, "worktree", "add", "-q", worktree, "-b", `feat/${FID}`);
+    fs.writeFileSync(path.join(worktreesDir, "README.tmp"), "not a worktree\n");
+    fs.symlinkSync(path.join(worktreesDir, "missing-target"), path.join(worktreesDir, "broken-wt"));
+    seedWaiting(worktree);
+
+    const result = await inspectWaiting(cwd, "ship", "--check-answered");
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+    });
+    expect(JSON.stringify(result.json.question)).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting does not resurrect an earlier manager approval after an owner Stop rejection or manager Stop", async () => {
+    // 1. Owner records Stop over a manager's Accept (assumed) -> rejected: true, assumed: true.
+    const ownerVetoCwd = repo();
+    const planRel = `docs/plans/${M}/${FID}-plan.md`;
+    write(
+      ownerVetoCwd,
+      planRel,
+      [
+        "# Plan",
+        "",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Medium finding",
+        "  **Severity:** MEDIUM · **Fixable:** true",
+        "<!-- bkit:task 1 end -->",
+        "",
+      ].join("\n"),
+    );
+    write(
+      ownerVetoCwd,
+      WAIT_DECISION,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Pause step: 8",
+        `Plan: ${planRel}`,
+        "",
+        "**Q1 — Task 1:** Accept the medium finding?",
+        "A) Accept — retain as-is",
+        "B) Fix now — implement the fix",
+        "C) Stop — wait here",
+        "Recommended: A) Accept — step 3: bounded medium finding",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      ownerVetoCwd,
+      `${REL}/build-handover.md`,
+      "# Handover\n\n**Q1 — Task 1:** Accept the medium finding?\n\nStopped; run stays IN_PROGRESS.\n",
+    );
+    const commonOwner = git(
+      ownerVetoCwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    );
+    const markerOwner = path.join(commonOwner, "bkit-outbox", "manage", "waiting-veto", "active");
+    fs.mkdirSync(path.dirname(markerOwner), { recursive: true });
+    fs.writeFileSync(markerOwner, `${FID}\n`);
+    write(
+      ownerVetoCwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(ownerVetoCwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(4),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Accept (assumed) — bounded medium finding (manager, LOCAL, 2026-07-01)",
+          by: "manager",
+          assumed: true,
+          step: 3,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(5),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Stop — the owner's choice (owner, 2026-07-01)",
+          by: "owner",
+          assumed: true,
+          rejected: true,
+        },
+      ]),
+    );
+
+    const ownerVetoRes = await inspectWaiting(ownerVetoCwd, "build", "--check-answered");
+    expect(ownerVetoRes.code, ownerVetoRes.err).toBe(0);
+    expect(ownerVetoRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+
+    // 2. Manager changes an earlier continuation answer to Stop.
+    const managerStopCwd = repo();
+    seedWaiting(managerStopCwd, "build");
+    const commonMgr = git(
+      managerStopCwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    );
+    const markerMgr = path.join(commonMgr, "bkit-outbox", "manage", "waiting-mgr-stop", "active");
+    fs.mkdirSync(path.dirname(markerMgr), { recursive: true });
+    fs.writeFileSync(markerMgr, `${FID}\n`);
+    fs.appendFileSync(
+      statusOf(managerStopCwd),
+      jsonl([
+        decisionWaitAnswer({
+          by: "manager",
+          answer: "Try again",
+          assumed: false,
+          step: 3,
+          at: waitAt(4),
+        }),
+        decisionWaitAnswer({
+          by: "manager",
+          answer: "Stop",
+          assumed: false,
+          step: 3,
+          at: waitAt(5),
+        }),
+      ]),
+    );
+
+    const managerStopRes = await inspectWaiting(managerStopCwd, "build", "--check-answered");
+    expect(managerStopRes.code, managerStopRes.err).toBe(0);
+    expect(managerStopRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+  });
+
+  it("waiting does not replay a prior owner-pause answer across a newer headless Stop or accept lowercase stop", async () => {
+    for (const [workflow, reason] of [
+      ["ship", "merge"],
+      ["debug", "loop"],
+    ] as const) {
+      const cwd = repo();
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow, at: waitAt(0) },
+          {
+            type: "step-done",
+            workflow,
+            step: `${workflow}-start-workflow`,
+            status: "DONE",
+            at: waitAt(1),
+          },
+          {
+            type: "owner-pause",
+            workflow,
+            reason,
+            at: waitAt(2),
+          },
+          {
+            type: "owner-answer",
+            workflow,
+            by: "owner",
+            answer: "Continue",
+            at: waitAt(3),
+          },
+          {
+            type: "decision-answer",
+            workflow,
+            by: "worker",
+            chose: "B) Stop",
+            answer: "Stop — recommended; applied without asking (HEADLESS)",
+            at: waitAt(4),
+          },
+          {
+            type: "question-handover",
+            workflow,
+            at: waitAt(5),
+            handover: `${REL}/${workflow}-handover.md`,
+          },
+        ]),
+      );
+      write(
+        cwd,
+        `${REL}/${workflow}-handover.md`,
+        `# Handover\n\n**Q1 — Open:** ${WAIT_QUESTION}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      );
+
+      const replayed = await inspectWaiting(cwd, workflow, "--check-answered");
+      expect(replayed.code, replayed.err).toBe(0);
+      expect(replayed.json, workflow).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+      });
+
+      const lowerCwd = repo();
+      seedWaiting(lowerCwd, workflow);
+      fs.appendFileSync(
+        statusOf(lowerCwd),
+        jsonl([
+          {
+            type: "owner-answer",
+            workflow,
+            by: "owner",
+            answer: "B) stop",
+            at: waitAt(4),
+          },
+        ]),
+      );
+      const lowerRes = await inspectWaiting(lowerCwd, workflow, "--check-answered");
+      expect(lowerRes.code, lowerRes.err).toBe(0);
+      expect(lowerRes.json, `${workflow} lowercase stop`).toMatchObject({
+        waiting: true,
+        answered: false,
+        workflow,
+        fid: FID,
+      });
+    }
+  });
+
+  it("waiting handles empty --summary-file, --issue, --worktree, and --month flags without crashing", async () => {
+    const cwd = repo();
+    seedWaiting(cwd);
+
+    const result = await run(cwd, [
+      "workflows",
+      "waiting",
+      "--workflow=build",
+      `--fid=${FID}`,
+      "--summary-file=",
+      "--issue=",
+      "--worktree=",
+      "--month=",
+    ]);
+    expect(result.code, result.err).toBe(1);
+    expect(result.err).toBe("");
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+      issue: "12",
+      handover: `${REL}/build-handover.md`,
+    });
+    expect(String(result.json.question)).toContain(WAIT_QUESTION);
+  });
+
+  it("waiting includes Q2+ hard-blocker questions alongside loop pauses in output and --summary-file", async () => {
+    const blockerQuestion = "Allow editing `.github/workflows/ci.yml`?";
+    const seedLoopWithBlocker = (cwd: string, loopQuestion: string) => {
+      write(
+        cwd,
+        WAIT_DECISION,
+        [
+          "Question: VERIFY_GAPS",
+          "From: verify",
+          "Pause step: 7",
+          "Group: 1",
+          "Verify attempt: 2",
+          "",
+          `**Q2 — Unnamed sensitive file:** ${blockerQuestion}`,
+          "A) Fix now — allow this edit",
+          "B) Stop — wait here",
+          "Recommended: none — owner decision required",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      );
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+          {
+            type: "step-done",
+            workflow: "build",
+            at: waitAt(1),
+            step: "build-start-workflow",
+            status: "DONE",
+            artifacts: [],
+            parentSha: git(cwd, "rev-parse", "HEAD"),
+          },
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: waitAt(2),
+            file: WAIT_DECISION,
+            gate: "FAIL",
+            sourceChanged: false,
+            loop: {
+              title: "Verify",
+              question: loopQuestion,
+              options: ["Try again", "Decide"],
+              recommended: "Decide",
+              reason: "the limit is used up",
+              step: 3,
+              attempt: "2",
+              max: "2",
+            },
+          },
+          { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        ]),
+      );
+      write(
+        cwd,
+        `${REL}/build-handover.md`,
+        `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\n\nStopped by the recommendation; run stays IN_PROGRESS.\n`,
+      );
+    };
+
+    const cwd = repo();
+    seedLoopWithBlocker(cwd, WAIT_QUESTION);
+    const summary = path.join(cwd, "summary.md");
+    const result = await inspectWaiting(cwd, "build", `--summary-file=${summary}`);
+    expect(result.code, result.err).toBe(1);
+    expect(result.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "build",
+      fid: FID,
+    });
+    expect(String(result.json.question)).toContain(WAIT_QUESTION);
+    expect(String(result.json.question)).toContain(blockerQuestion);
+    const summaryText = fs.readFileSync(summary, "utf8");
+    expect(summaryText).toContain("### Waiting on open question");
+    expect(summaryText).toContain(WAIT_QUESTION);
+    expect(summaryText).toContain(blockerQuestion);
+
+    const blankCwd = repo();
+    seedLoopWithBlocker(blankCwd, "   ");
+    const blankRes = await inspectWaiting(blankCwd, "build");
+    expect(blankRes.code, blankRes.err).toBe(1);
+    expect(String(blankRes.json.question).trim()).not.toBe("");
+    expect(String(blankRes.json.question)).toContain(blockerQuestion);
+  });
+
+  it("waiting scrubs secrets and credential shapes from question output and summary file", async () => {
+    const cwd = repo();
+    seedWaiting(cwd, "debug");
+    const envSecret = "super-secret-env-token-98765";
+    const urlSecret = "url-secret-pass-42";
+    const bearerSecret = "bearer-secret-token-12345";
+    write(
+      cwd,
+      `${REL}/debug-handover.md`,
+      [
+        "# Handover",
+        "",
+        `**Q1 — Debug blocker:** ${WAIT_QUESTION}`,
+        `Authorization: Bearer ${bearerSecret}`,
+        `Webhook: https://alice:${urlSecret}@example.com/hook`,
+        `Token: ${envSecret}`,
+        "",
+      ].join("\n"),
+    );
+
+    const summary = path.join(cwd, "summary.md");
+    process.env.TEST_BKIT_API_TOKEN = envSecret;
+    try {
+      const result = await inspectWaiting(cwd, "debug", `--summary-file=${summary}`);
+      expect(result.code, result.err).toBe(1);
+      const question = String(result.json.question);
+      const summaryText = fs.readFileSync(summary, "utf8");
+      for (const output of [question, summaryText]) {
+        expect(output).not.toContain(envSecret);
+        expect(output).not.toContain(urlSecret);
+        expect(output).not.toContain(bearerSecret);
+        expect(output).toContain("<TEST_BKIT_API_TOKEN>");
+        expect(output).toContain("<redacted>");
+      }
+    } finally {
+      delete process.env.TEST_BKIT_API_TOKEN;
+    }
+  });
+
+  it("waiting marks a loop-plus-hard-blocker pause answered when worker applied Q1 Decide and the owner answered Q2", async () => {
+    const blockerQuestion = "Allow editing `.github/workflows/ci.yml`?";
+    const seedLoopPlusBlocker = (cwd: string, workerQ1Answer: string, extraRows: object[] = []) => {
+      write(
+        cwd,
+        WAIT_DECISION,
+        [
+          "Question: CHALLENGE_FINDINGS",
+          "From: challenge",
+          "Pause step: 8",
+          "",
+          `**Q2 — Unnamed sensitive file:** ${blockerQuestion}`,
+          "A) Fix now — allow this edit",
+          "B) Stop — wait here",
+          "Recommended: none — owner decision required",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      );
+      const records: object[] = [
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+          loop: {
+            title: "Challenge",
+            question: WAIT_QUESTION,
+            options: ["Try again", "Decide"],
+            recommended: "Decide",
+            reason: "the limit is used up",
+            step: 3,
+            attempt: "2",
+            max: "2",
+          },
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(3),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: workerQ1Answer,
+          by: "worker",
+          assumed: false,
+          runtime: "HEADLESS",
+          step: 3,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(4), reason: "decision" },
+        {
+          type: "question-handover",
+          workflow: "build",
+          at: waitAt(5),
+          handover: `${REL}/build-handover.md`,
+        },
+        ...extraRows,
+      ];
+      write(cwd, `${REL}/status.jsonl`, jsonl(records));
+      write(
+        cwd,
+        `${REL}/build-handover.md`,
+        `# Handover\n\n**Q2 — Unnamed sensitive file:** ${blockerQuestion}\n\nStopped headless; run stays IN_PROGRESS.\n`,
+      );
+    };
+
+    const ownerQ2Answer = decisionWaitAnswer({
+      q: 2,
+      answer: "Fix now",
+      by: "owner",
+      assumed: false,
+      at: waitAt(6),
+    });
+
+    // Before owner answers Q2: only Q2 is reported as open (Q1 Decide was already applied by worker).
+    const openCwd = repo();
+    seedLoopPlusBlocker(openCwd, "Decide — recommended; applied without asking (HEADLESS)");
+    const openRes = await inspectWaiting(openCwd, "build", "--check-answered");
+    expect(openRes.code, openRes.err).toBe(0);
+    expect(openRes.json).toMatchObject({ waiting: true, answered: false, workflow: "build" });
+    expect(String(openRes.json.question)).toContain(blockerQuestion);
+    expect(String(openRes.json.question)).not.toContain(WAIT_QUESTION);
+
+    // Once owner answers Q2: loop+hard-blocker pause settles as answered.
+    const answeredCwd = repo();
+    seedLoopPlusBlocker(answeredCwd, "Decide — recommended; applied without asking (HEADLESS)", [
+      ownerQ2Answer,
+    ]);
+    const answeredRes = await inspectWaiting(answeredCwd, "build", "--check-answered");
+    expect(answeredRes.code, answeredRes.err).toBe(0);
+    expect(answeredRes.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+    });
+
+    // Worker Try again on Q1 is still rejected even when the owner answered Q2.
+    const tryAgainCwd = repo();
+    seedLoopPlusBlocker(tryAgainCwd, "Try again", [ownerQ2Answer]);
+    const tryAgainRes = await inspectWaiting(tryAgainCwd, "build", "--check-answered");
+    expect(tryAgainRes.code, tryAgainRes.err).toBe(0);
+    expect(tryAgainRes.json).toMatchObject({ waiting: true, answered: false });
+  });
+
+  it("waiting rejects manager owner-answer on a debug Step 8 soak sensitive-file handover after Switch to soak", async () => {
+    const cwd = repo();
+    const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", "waiting-soak-sensitive", "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, `${FID}\n`);
+
+    const handoverRel = `${REL}/debug-handover.md`;
+    write(
+      cwd,
+      handoverRel,
+      "# Handover\n\n**Q1 — Sensitive file:** Allow editing `.github/workflows/ci.yml` during soak?\n\nStopped headless; run stays IN_PROGRESS.\n",
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          at: waitAt(1),
+          step: "debug-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(cwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-answer",
+          workflow: "debug",
+          at: waitAt(2),
+          point: "debug.fix",
+          chose: "Switch to soak",
+          by: "worker",
+          assumed: false,
+        },
+        { type: "workflow-meta", workflow: "debug", at: waitAt(3), debugMode: "SOAK" },
+        {
+          type: "owner-pause",
+          workflow: "debug",
+          at: waitAt(4),
+          reason: "sensitive-file",
+        },
+        {
+          type: "question-handover",
+          workflow: "debug",
+          at: waitAt(5),
+          handover: handoverRel,
+        },
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(6),
+          by: "manager",
+          assumed: true,
+          step: 3,
+          answer: "Allow edit",
+        },
+      ]),
+    );
+
+    const mgrRes = await inspectWaiting(cwd, "debug", "--check-answered");
+    expect(mgrRes.code, mgrRes.err).toBe(0);
+    expect(mgrRes.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+
+    // An owner answer on the same sensitive-file pause does settle it.
     fs.appendFileSync(
       statusOf(cwd),
       jsonl([
         {
-          type: "workflow-meta",
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(7),
+          by: "owner",
+          assumed: false,
+          answer: "Allow edit",
+        },
+      ]),
+    );
+    const ownerRes = await inspectWaiting(cwd, "debug", "--check-answered");
+    expect(ownerRes.code, ownerRes.err).toBe(0);
+    expect(ownerRes.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "debug",
+      fid: FID,
+    });
+  });
+
+  it("waiting does not treat a live-session Step 4 owner-pause with a stale Pause 1 build-handover.md as a released handover", async () => {
+    const cwd = repo();
+    const pause1Decision = `${REL}/build-decision-1-1.md`;
+    const pause2Decision = `${REL}/build-decision-1-2.md`;
+    const handoverRel = `${REL}/build-handover.md`;
+    const head = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      pause1Decision,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Verify attempt: 1",
+        "",
+        "**Q1 — Pause 1:** Allow retry?",
+        "A) Try again — run another round",
+        "B) Stop — wait here",
+        "Recommended: B) Stop — step 3: cap reached",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    write(
+      cwd,
+      pause2Decision,
+      [
+        "Question: CHALLENGE_FINDINGS",
+        "From: challenge",
+        "Pause step: 8",
+        "",
+        "**Q1 — Pause 2:** Fix the finding?",
+        "A) Fix now — apply the fix",
+        "B) Stop — wait here",
+        "Recommended: A) Fix now — step 3: bounded fix",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    // Stale Pause 1 handover still on disk.
+    write(
+      cwd,
+      handoverRel,
+      "# Handover\n\n**Q1 — Pause 1:** Allow retry?\n\nStopped headless; run stays IN_PROGRESS.\n",
+    );
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
           workflow: "build",
-          at: "2020-01-01T00:00:01Z",
-          planSource: "brief",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: head,
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: pause1Decision,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        { type: "question-handover", workflow: "build", at: waitAt(4), handover: handoverRel },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(5),
+          file: pause1Decision,
+          q: 1,
+          answer: "Try again",
+          by: "owner",
+          assumed: false,
         },
         {
           type: "step-done",
           workflow: "build",
-          step: "build-plan-convert",
-          at: "2020-01-01T00:00:02Z",
-          parentSha: "0".repeat(40),
-          attempt: 1,
-          artifacts: [`docs/plans/${M}/${FID}-plan.md`],
+          at: waitAt(6),
+          step: "build-decision",
+          status: "DONE",
+          artifacts: [pause1Decision],
+          parentSha: head,
+        },
+        // Live session hits Pause 2: writes Step 4 owner-pause and receives owner's reply,
+        // without releasing the lock or writing a Pause 2 question-handover.
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(7),
+          file: pause2Decision,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(8), reason: "decision" },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(9),
+          file: pause2Decision,
+          q: 1,
+          answer: "Fix now",
+          by: "owner",
+          assumed: false,
         },
       ]),
     );
-    write(
-      cwd,
-      `docs/plans/${M}/${FID}-plan.md`,
-      "<!-- bkit:group 1 start -->\n### GROUP 1: Work\n<!-- bkit:task 1 start -->\n- [ ] **TASK 1:** One.\n<!-- bkit:task 1 end -->\n<!-- bkit:group 1 end -->\n",
-    );
-    write(
-      cwd,
-      "docs/deferrals.jsonl",
-      jsonl([
-        { kind: "deferral", key: "d1", workflow: "plan", ts: 1 },
-        { kind: "deferral", key: "d1", workflow: "plan", ts: 2 },
-        { kind: "deferral", key: "d2", workflow: "build", ts: 1577836805000 },
-      ]) + "not json\n",
-    );
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(0);
-    const outcome = writtenOutcome(cwd);
-    expect(validate(outcome)).toEqual({ ok: true });
-    expect(outcome!.plan).toEqual({
-      source: "converted",
-      total: { tasks: 1, kb: 0 },
-      groups: [{ tasks: [{ tests: null, testFiles: null }] }],
-    });
-    expect((outcome!.ledgers as Record<string, unknown>).deferrals).toEqual({ repo: 2, added: 1 });
+
+    const liveRes = await inspectWaiting(cwd, "build", "--check-answered");
+    expect(liveRes.code, liveRes.err).toBe(0);
+    expect(liveRes.json).toMatchObject({ waiting: false, answered: false });
   });
 
-  it("counts plan tasks from the task headings, never the sub-step checkboxes", async () => {
-    const cwd = closable();
-    const taskBlock = (n: number) =>
-      [
-        `<!-- bkit:task ${n} start -->`,
-        `- [ ] **TASK ${n}:** Do ${n}.`,
-        "  - **DONE WHEN:** done.",
-        "  - **TEST FIRST:**",
-        `    - \`a.test.ts\` \`t${n}\``,
-        ...[1, 2, 3].map((i) => `  - [ ] Step ${n}.${i}`),
-        `<!-- bkit:task ${n} end -->`,
-      ].join("\n");
-    const group = (g: number, ...ns: number[]) =>
-      `<!-- bkit:group ${g} start -->\n### GROUP ${g}: Work\n${ns.map(taskBlock).join("\n")}\n<!-- bkit:group ${g} end -->`;
-    write(cwd, `docs/plans/${M}/${FID}-plan.md`, `# Plan\n\n${group(1, 1, 2)}\n${group(2, 3)}\n`);
-    expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-    const outcome = writtenOutcome(cwd);
-    expect(validate(outcome)).toEqual({ ok: true });
-    // Twelve `- [` lines, three tasks.
-    expect(outcome!.plan).toMatchObject({
-      source: "file",
-      total: { tasks: 3 },
-      groups: [
-        {
-          tasks: [
-            { tests: 1, testFiles: 1 },
-            { tests: 1, testFiles: 1 },
-          ],
-        },
-        { tasks: [{ tests: 1, testFiles: 1 }] },
-      ],
-    });
-  });
+  it("waiting keeps debug Step 8 sensitive-file handover owner-only after Switch to soak", async () => {
+    const setupSoakSensitive = (runName: string, extraRows: object[]) => {
+      const cwd = repo();
+      const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+      const marker = path.join(common, "bkit-outbox", "manage", runName, "active");
+      fs.mkdirSync(path.dirname(marker), { recursive: true });
+      fs.writeFileSync(marker, `${FID}\n`);
 
-  it("always writes the telemetry, whatever the runtime", async () => {
-    const cwd = closable("design");
-    const r = await run(cwd, wf("close", "design"));
-    expect(r.code).toBe(0);
-    expect(statsOf(cwd).map((x) => x.kind)).toEqual([
-      "compliance",
-      "compliance",
-      "counter",
-      "outcome",
+      const handoverRel = `${REL}/debug-handover.md`;
+      write(
+        cwd,
+        handoverRel,
+        "# Handover\n\n**Q1 — Sensitive file:** Allow editing `.github/workflows/ci.yml` during soak?\n\nStopped headless; run stays IN_PROGRESS.\n",
+      );
+      write(
+        cwd,
+        `${REL}/status.jsonl`,
+        jsonl([
+          { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+          {
+            type: "step-done",
+            workflow: "debug",
+            at: waitAt(1),
+            step: "debug-start-workflow",
+            status: "DONE",
+            artifacts: [],
+            parentSha: git(cwd, "rev-parse", "HEAD"),
+          },
+          {
+            type: "decision-answer",
+            workflow: "debug",
+            at: waitAt(2),
+            point: "debug.fix",
+            chose: "Switch to soak",
+            by: "worker",
+            assumed: false,
+          },
+          { type: "workflow-meta", workflow: "debug", at: waitAt(3), debugMode: "SOAK" },
+          ...extraRows,
+          {
+            type: "question-handover",
+            workflow: "debug",
+            at: waitAt(5),
+            handover: handoverRel,
+          },
+          {
+            type: "owner-answer",
+            workflow: "debug",
+            at: waitAt(6),
+            by: "manager",
+            assumed: true,
+            step: 3,
+            answer: "Approve",
+          },
+        ]),
+      );
+      return cwd;
+    };
+
+    const headlessCwd = setupSoakSensitive("waiting-soak-headless", []);
+    const headlessMgr = await inspectWaiting(headlessCwd, "debug", "--check-answered");
+    expect(headlessMgr.code, headlessMgr.err).toBe(0);
+    expect(headlessMgr.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+    });
+
+    const decisionPauseCwd = setupSoakSensitive("waiting-soak-decision", [
+      {
+        type: "owner-pause",
+        workflow: "debug",
+        at: waitAt(4),
+        reason: "decision",
+      },
     ]);
-    expect(r.json.featureStatus).toBe("DESIGNED");
-  });
-
-  it("with no workflow-started row: time null, per-run counts omitted, attempt 1", async () => {
-    const cwd = repo();
-    write(cwd, `${REL}/status.jsonl`, "");
-    const r = await run(cwd, wf("close", "debug"));
-    expect(r.code).toBe(0);
-    const outcome = writtenOutcome(cwd);
-    expect(validate(outcome)).toEqual({ ok: true });
-    expect(outcome!.time).toBeNull();
-    expect(outcome!.ledgers).toEqual({
-      deferrals: { repo: 0 },
-      failures: { repo: 0 },
-      friction: {},
+    const decisionPauseMgr = await inspectWaiting(decisionPauseCwd, "debug", "--check-answered");
+    expect(decisionPauseMgr.code, decisionPauseMgr.err).toBe(0);
+    expect(decisionPauseMgr.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
     });
-    expect(r.json.counterRow.counter.value).toBe(1);
-  });
 
-  it("counts attempts from distinct workflow-started rows (a union merge may duplicate one)", async () => {
-    const cwd = closable();
-    const first = rows(statusOf(cwd))[0];
     fs.appendFileSync(
-      statusOf(cwd),
-      jsonl([first!, { type: "workflow-started", workflow: "build", at: "2020-01-02T00:00:00Z" }]),
+      statusOf(decisionPauseCwd),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(7),
+          by: "owner",
+          assumed: false,
+          answer: "Approve",
+        },
+      ]),
     );
-    expect((await run(cwd, wf("close", "build"))).json.counterRow.counter.value).toBe(2);
-  });
-
-  it("an unwritable stats path is logged and never fails the close", async () => {
-    const cwd = closable();
-    fs.rmSync(path.join(cwd, ".bkit"), { recursive: true });
-    fs.writeFileSync(path.join(cwd, ".bkit"), "");
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(0);
-    expect(r.json.telemetryWritten).toBe(false);
-    expect(r.err).toContain("[bkit-telemetry] stats rows not written");
-    expect(r.json.outcomeRow).toBeNull();
-    expect(r.json.counterRow).toBeNull();
-  });
-
-  it("appends the completeness row before the workflow-done row", async () => {
-    const cwd = closable("build");
-    const r = await run(cwd, wf("close", "build", "--record-step"));
-    expect(r.code).toBe(0);
-    const all = rows(statusOf(cwd));
-    const at = all.findIndex((x) => x.type === "completeness");
-    expect(at).toBeGreaterThan(-1);
-    expect(all[at]).toMatchObject({ workflow: "build", journalSuspect: true });
-    expect(["CLEAN", "HOLEY"]).toContain(all[at]!.verdict);
-    expect(all[at - 1]).toMatchObject({ type: "step-done", step: "build-close-workflow" });
-    expect(all[at + 1]).toMatchObject({ type: "workflow-done", workflow: "build" });
-  });
-
-  it("close on a tracker-none consumer writes a CLEAN completeness row for a fully journaled run", async () => {
-    const cwd = closable("ship");
-    const workflow = "ship";
-    const AT = "2020-01-02T00:00:00Z";
-    const rendered = substituteWorkflow(
-      fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-ship.md"), "utf-8"),
-      "none",
-    ).output;
-    const replay = contractUnits(deriveContract(rendered, workflow)).flatMap((u) => {
-      const take = (position: "pre" | "post") =>
-        u.calls
-          .filter((c) => c.position === position)
-          .filter((c) => !c.branch)
-          .filter((c) => `${c.noun} ${c.verb}` !== "workflows start")
-          .map((c) => ({
-            type: "engine-call",
-            workflow,
-            at: AT,
-            noun: c.noun,
-            verb: c.verb,
-            flags: [],
-          }));
-      return [
-        ...take("pre"),
-        ...u.keys.map((k) => ({ type: "step-done", workflow, step: k, status: "DONE", at: AT })),
-        ...take("post"),
-      ];
+    const ownerRes = await inspectWaiting(decisionPauseCwd, "debug", "--check-answered");
+    expect(ownerRes.code, ownerRes.err).toBe(0);
+    expect(ownerRes.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "debug",
+      fid: FID,
     });
-    fs.appendFileSync(statusOf(cwd), jsonl(replay));
-    expect((await run(cwd, wf("close", workflow))).code).toBe(0);
-    const stored = rows(statusOf(cwd)).find((x) => x.type === "completeness");
-    expect(stored).toMatchObject({ workflow, holey: false, verdict: "CLEAN" });
   });
 
-  it("prints one telemetry line on stderr when the journal looks dead at close", async () => {
-    const cwd = closable("build");
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(0);
-    const lines = r.err.split("\n").filter((l) => l.includes("journal looks dead"));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("[bkit-telemetry] journal looks dead at close");
-    // stdout is still the one output object, with no journal field.
-    expect(JSON.stringify(r.json)).not.toContain("journal looks dead");
-    expect(r.json).not.toHaveProperty("journalSuspect");
-  });
-
-  it("writes one completeness row per close", async () => {
-    const cwd = closable("build");
-    expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-    expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-    const all = rows(statusOf(cwd));
-    expect(all.filter((x) => x.type === "completeness")).toHaveLength(2);
-    expect(all.filter((x) => x.type === "workflow-done")).toHaveLength(2);
-    expect(all.map((x) => x.type).slice(-4)).toEqual([
-      "completeness",
-      "workflow-done",
-      "completeness",
-      "workflow-done",
-    ]);
-  });
-
-  it("leaves out the previous run's rows that share a second with this run's start", async () => {
-    const cwd = closable("build");
-    const T = "2020-01-01T00:00:00Z";
+  it("waiting detects and resumes question-handover pauses when the handover markdown file is absent", async () => {
+    const debugCwd = repo();
     write(
-      cwd,
+      debugCwd,
       `${REL}/status.jsonl`,
       jsonl([
-        { type: "workflow-started", workflow: "build", at: "2019-12-31T00:00:00Z" },
-        { type: "step-done", workflow: "build", step: "build-stray-step", status: "DONE", at: T },
-        { type: "workflow-done", workflow: "build", at: T },
-        { type: "workflow-started", workflow: "build", at: T },
+        { type: "workflow-started", workflow: "debug", at: waitAt(0) },
+        {
+          type: "step-done",
+          workflow: "debug",
+          at: waitAt(1),
+          step: "debug-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(debugCwd, "rev-parse", "HEAD"),
+        },
+        { type: "question-handover", workflow: "debug", at: waitAt(2) },
       ]),
     );
-    expect((await run(cwd, wf("close", "build"))).code).toBe(0);
-    const stored = rows(statusOf(cwd)).find((x) => x.type === "completeness");
-    expect(stored?.unexpected).toEqual([]);
-  });
 
-  it("still closes when the completeness check throws", async () => {
-    const cwd = closable("build");
-    holes.throwCheck = true;
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(0);
-    const all = rows(statusOf(cwd));
-    expect(all.at(-1)).toMatchObject({ type: "workflow-done", workflow: "build" });
-    expect(all.some((x) => x.type === "completeness")).toBe(false);
-    const lines = r.err.split("\n").filter((l) => l.includes("completeness row not written"));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("forced checker failure");
-  });
-
-  it("still closes when the completeness row write throws", async () => {
-    const cwd = closable("build");
-    holes.unserialisable = true;
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(0);
-    const all = rows(statusOf(cwd));
-    expect(all.at(-1)).toMatchObject({ type: "workflow-done", workflow: "build" });
-    expect(all.some((x) => x.type === "completeness")).toBe(false);
-    const lines = r.err.split("\n").filter((l) => l.includes("completeness row not written"));
-    expect(lines).toHaveLength(1);
-  });
-
-  it("refuses without status.jsonl and writes nothing", async () => {
-    const cwd = repo();
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(3);
-    expect(fs.existsSync(path.join(cwd, ".bkit/stats.jsonl"))).toBe(false);
-  });
-
-  it("ship: run.pr, size of the squash commit, and coverage", async () => {
-    const cwd = closable("ship");
-    write(cwd, "c.txt", "1\n2\n3\n");
-    git(cwd, "add", "-A");
-    git(cwd, "commit", "-qm", "squash");
-    const squash = git(cwd, "rev-parse", "HEAD");
-    write(
-      cwd,
-      "coverage/unit/coverage-summary.json",
-      JSON.stringify({
-        total: {
-          lines: { pct: 91.5 },
-          branches: { pct: 80 },
-          functions: { pct: 70 },
-          statements: { pct: 90 },
-        },
-      }),
-    );
-    write(
-      cwd,
-      "coverage/e2e/coverage-summary.json",
-      JSON.stringify({ total: { lines: { pct: "n/a" } } }),
-    );
-    const r = await run(cwd, wf("close", "ship", "--pr-number=42", `--squash-sha=${squash}`));
-    expect(r.code).toBe(0);
-    const outcome = writtenOutcome(cwd);
-    expect(outcome).toMatchObject({
-      run: { pr: 42 },
-      lines: { total: { added: 3, files: 1 } },
-      ship: { coverage: { unit: { lines: 91.5, branches: 80, functions: 70, statements: 90 } } },
+    const openDebug = await inspectWaiting(debugCwd, "debug");
+    expect(openDebug.code, openDebug.err).toBe(1);
+    expect(openDebug.json).toMatchObject({
+      waiting: true,
+      answered: false,
+      workflow: "debug",
+      fid: FID,
+      handover: null,
     });
-    expect(validate(outcome)).toEqual({ ok: true });
-    expect((await run(cwd, wf("close", "ship", "--squash-sha=HEAD"))).code).toBe(2);
-  });
+    expect(openDebug.json.question).toEqual(expect.stringMatching(/\S/));
 
-  it("lists the feature's docs and this workflow's logs on the ref as links", async () => {
-    const cwd = closable("design");
-    write(cwd, `docs/plans/${M}/${FID}-design.md`, "d\n");
-    write(cwd, `docs/plans/${M}/99-other-design.md`, "d\n");
-    write(cwd, `docs/plans/${M}/archive/20260101T000000Z-${FID}-design.md`, "d\n");
-    write(cwd, `${REL}/design-summary.md`, "s\n");
-    write(cwd, `${REL}/plan-summary.md`, "s\n");
-    git(cwd, "add", "-A");
-    git(cwd, "commit", "-qm", "docs");
-    const r = await run(cwd, wf("close", "design"));
-    expect(r.json.artifacts.map((a: { path: string }) => a.path)).toEqual([
-      `docs/plans/${M}/${FID}-design.md`,
-      `${REL}/design-summary.md`,
-    ]);
-    expect(r.json.artifactLinks).toBe(
+    fs.appendFileSync(
+      statusOf(debugCwd),
+      jsonl([
+        {
+          type: "owner-answer",
+          workflow: "debug",
+          at: waitAt(3),
+          by: "owner",
+          assumed: false,
+          answer: "Continue",
+        },
+      ]),
+    );
+    const answeredDebug = await inspectWaiting(debugCwd, "debug", "--check-answered");
+    expect(answeredDebug.code, answeredDebug.err).toBe(0);
+    expect(answeredDebug.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "debug",
+      fid: FID,
+      handover: null,
+    });
+
+    const buildCwd = repo();
+    write(
+      buildCwd,
+      WAIT_DECISION,
       [
-        `- [${FID}-design.md](https://github.com/cbartens/bkit/blob/dev/docs/plans/${M}/${FID}-design.md)`,
-        `- [design-summary.md](https://github.com/cbartens/bkit/blob/dev/${REL}/design-summary.md)`,
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 7",
+        "Verify attempt: 1",
+        "",
+        "**Q1 — Verify:** Fix the gap?",
+        "A) Fix now — apply the fix",
+        "B) Stop — wait here",
+        "Recommended: A) Fix now — step 3: bounded fix",
+        "Default if unanswered: the run waits for you",
+        "",
       ].join("\n"),
     );
-    const other = await run(cwd, wf("close", "design", "--ref=feat/x", "--owner-repo=o/r"));
-    expect(other.json.artifacts).toEqual([]);
-  });
-
-  it("per-run counts are distinct keys; failures come from docs/failures.jsonl", async () => {
-    const cwd = closable();
-    fs.appendFileSync(
-      path.join(cwd, ".bkit/friction.jsonl"),
-      jsonl([{ ts: 1577836801500, kind: "friction", workflow: "build", key: "fr1" }]),
-    );
     write(
-      cwd,
-      "docs/failures.jsonl",
-      jsonl([
-        { ts: 1, kind: "failure", workflow: "plan", key: "x0" },
-        { ts: 1577836803000, kind: "failure", workflow: "build", key: "x1" },
-        { ts: 1577836804000, kind: "failure", workflow: "build", key: "x1" },
-      ]),
-    );
-    const r = await run(cwd, wf("close", "build"));
-    expect(r.code).toBe(0);
-    const outcome = writtenOutcome(cwd);
-    expect(outcome!.ledgers).toMatchObject({
-      friction: { added: 1 },
-      failures: { repo: 2, added: 1 },
-    });
-    expect(validate(outcome)).toEqual({ ok: true });
-  });
-
-  it("absent ledgers still give a schema-valid row with zero per-run counts", async () => {
-    const cwd = closable("design");
-    fs.rmSync(path.join(cwd, ".bkit/friction.jsonl"));
-    const r = await run(cwd, wf("close", "design"));
-    expect(r.code).toBe(0);
-    const outcome = writtenOutcome(cwd);
-    expect(outcome!.ledgers).toEqual({
-      deferrals: { repo: 0, added: 0 },
-      failures: { repo: 0, added: 0 },
-      friction: { added: 0 },
-    });
-    expect(validate(outcome)).toEqual({ ok: true });
-  });
-});
-
-// ---------------------------------------------------------------------------
-
-describe("bkit workflows close — commit, outbox, comment", () => {
-  function started(workflow = "build") {
-    const cwd = repo();
-    write(
-      cwd,
+      buildCwd,
       `${REL}/status.jsonl`,
-      jsonl([{ type: "workflow-started", workflow, at: "2020-01-01T00:00:00Z" }]),
-    );
-    git(cwd, "add", "-A");
-    git(cwd, "commit", "-qm", "start");
-    return cwd;
-  }
-
-  it("--message commits everything, and bkit:auto appends the auto-route marker", async () => {
-    const cwd = started();
-    const parent = git(cwd, "rev-parse", "HEAD");
-    const r = await run(
-      cwd,
-      wf("close", "build", "--message=chore(12-export-csv): close-workflow", "--label=bkit:auto"),
-    );
-    expect(r.code).toBe(0);
-    expect(r.json.parentSha).toBe(parent);
-    expect(r.json.commit).toBe(git(cwd, "rev-parse", "HEAD"));
-    expect(git(cwd, "log", "-1", "--format=%s")).toBe(
-      "chore(12-export-csv): close-workflow bkit [auto route]",
-    );
-    expect(git(cwd, "status", "--porcelain")).toBe("");
-  });
-
-  it("--message never commits the bkit.workflows.worktree.copy entries (.env)", async () => {
-    const cwd = started();
-    write(cwd, ".env", "SECRET=1\n");
-    write(cwd, "a.txt", "changed\n");
-    expect((await run(cwd, wf("close", "build", "--message=m"))).code).toBe(0);
-    expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).not.toContain(".env");
-    expect(git(cwd, "status", "--porcelain")).toBe("?? .env");
-  });
-
-  it("--message commits when bkit.workflows.worktree.copy names a path outside the checkout", async () => {
-    const cwd = started();
-    write(cwd, "package.json", JSON.stringify(outsideCopy));
-    git(cwd, "add", "package.json");
-    git(cwd, "commit", "-qm", "outside copy entry");
-    write(cwd, ".env", "SECRET=1\n");
-    write(cwd, "a.txt", "changed\n");
-    const r = await run(cwd, wf("close", "build", "--message=m"));
-    expect(r.code).toBe(0);
-    expect(git(cwd, "log", "-1", "--format=%s")).toBe("m");
-    expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).toContain("a.txt");
-    expect(git(cwd, "status", "--porcelain")).toBe("?? .env");
-  });
-
-  it("an exact bkit:auto match only — a near-miss label leaves the subject alone", async () => {
-    const cwd = started();
-    await run(cwd, wf("close", "build", "--message=m", "--label=bkit:auto-paused"));
-    expect(git(cwd, "log", "-1", "--format=%s")).toBe("m");
-  });
-
-  it("--verbose-ci-local appends the verbose marker only when the run's pushMode is LOCAL", async () => {
-    const cwd = started("build");
-    fs.appendFileSync(
-      statusOf(cwd),
       jsonl([
-        { type: "workflow-meta", workflow: "build", at: "2020-01-01T00:00:01Z", pushMode: "LOCAL" },
+        { type: "workflow-started", workflow: "build", at: waitAt(0), decisionLayout: "rows" },
+        {
+          type: "step-done",
+          workflow: "build",
+          at: waitAt(1),
+          step: "build-start-workflow",
+          status: "DONE",
+          artifacts: [],
+          parentSha: git(buildCwd, "rev-parse", "HEAD"),
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: waitAt(2),
+          file: WAIT_DECISION,
+          gate: "FAIL",
+          sourceChanged: false,
+        },
+        { type: "owner-pause", workflow: "build", at: waitAt(3), reason: "decision" },
+        { type: "question-handover", workflow: "build", at: waitAt(4) },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: waitAt(5),
+          file: WAIT_DECISION,
+          q: 1,
+          answer: "Fix now",
+          by: "owner",
+          assumed: false,
+        },
       ]),
     );
-    await run(cwd, wf("close", "build", "--message=m", "--verbose-ci-local"));
-    expect(git(cwd, "log", "-1", "--format=%s")).toBe("m bkit [verbose ci]");
-  });
 
-  it("--record-step writes the close step's row before workflow-done", async () => {
-    const cwd = started("design");
-    await run(cwd, wf("close", "design", "--record-step"));
-    const kinds = rows(statusOf(cwd)).map((x) => [x.type, x.step].join(":"));
-    expect(kinds.slice(-3)).toEqual([
-      "step-done:design-close-workflow",
-      "completeness:",
-      "workflow-done:",
-    ]);
-  });
-
-  it("--outbox writes the artifact links and telemetry, and --number prints the close comment", async () => {
-    const cwd = started();
-    const outbox = path.join(cwd, "tmp", "outbox");
-    const r = await run(
-      cwd,
-      wf("close", "build", `--outbox=${outbox}`, "--number=18", "--title=Close Workflow"),
-    );
-    expect(r.code).toBe(0);
-    expect(fs.existsSync(path.join(outbox, "close-artifacts.md"))).toBe(true);
-    expect(fs.readFileSync(path.join(outbox, "close-telemetry.md"), "utf-8")).toBe(
-      `${r.json.report.join("\n")}\n`,
-    );
-    expect(r.json.comment).toContain("Step 18 — Close Workflow");
-    expect(r.json.comment).toContain("#### Telemetry");
-    expect(fs.readFileSync(r.json.commentFile, "utf-8")).toBe(r.json.comment);
-    expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).not.toContain("tmp/bkit-comment-");
-  });
-
-  it("--number without --outbox is a usage error", async () => {
-    expect((await run(started(), wf("close", "build", "--number=18", "--title=t"))).code).toBe(2);
-  });
-
-  it("--flush is ship only", async () => {
-    expect((await run(started(), wf("close", "build", "--flush", "--outbox=tmp/o"))).code).toBe(2);
+    const answeredBuild = await inspectWaiting(buildCwd, "build", "--check-answered");
+    expect(answeredBuild.code, answeredBuild.err).toBe(0);
+    expect(answeredBuild.json).toMatchObject({
+      waiting: false,
+      answered: true,
+      workflow: "build",
+      fid: FID,
+      handover: null,
+    });
   });
 });
-
-// ---------------------------------------------------------------------------
-
-/** A run's status rows: started at `start` (ms), then failed. */
-const startedThenFailed = (workflow: string, start: number) =>
-  jsonl([
-    { type: "workflow-started", workflow, at: new Date(start).toISOString() },
-    { type: "workflow-failed", workflow, at: new Date(start + 500).toISOString() },
-  ]);
-
-/** What a `ghStub` does beyond its default: an open PR throughout, `pr create` and `pr merge` succeeding. */
-type GhOptions = {
-  /** `pr list` answers `[]` until `pr create` has run. */
-  openAfterCreate?: boolean;
-  /** `pr create` exits 1. */
-  createFails?: boolean;
-  /** `pr merge` exits 1, so the PR stays open. */
-  mergeFails?: boolean;
-};
-
-/** A gh on PATH that records its calls and answers one open PR on `head`, merging on request. */
-function ghStub(head: string, base: "dev" | "none" = "dev", options: GhOptions = {}) {
-  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-gh-")));
-  dirs.push(bin);
-  const baseField = base === "dev" ? ',"baseRefName":"dev"' : "";
-  const open = `[{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN"${baseField},"headRefName":"${head}"}]`;
-  fs.writeFileSync(
-    path.join(bin, "gh"),
-    [
-      "#!/bin/sh",
-      `echo "$*" >> "${bin}/calls"`,
-      'case "$1 $2" in',
-      options.createFails
-        ? '  "pr create") exit 1 ;;'
-        : `  "pr create") : > "${bin}/created"; exit 0 ;;`,
-      options.openAfterCreate
-        ? `  "pr list") if [ -f "${bin}/created" ]; then echo '${open}'; else echo '[]'; fi ;;`
-        : `  "pr list") echo '${open}' ;;`,
-      `  "pr view") if [ -f "${bin}/merged" ]; then echo '{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}'; else echo '{"number":9,"state":"OPEN"${baseField}}'; fi ;;`,
-      options.mergeFails
-        ? '  "pr merge") echo "merge blocked" >&2; exit 1 ;;'
-        : `  "pr merge") : > "${bin}/merged"; exit 0 ;;`,
-      "esac",
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-  const calls = () =>
-    fs.existsSync(path.join(bin, "calls"))
-      ? fs.readFileSync(path.join(bin, "calls"), "utf-8").trim().split("\n")
-      : [];
-  return { bin, calls };
-}
-
-/**
- * A branch an earlier attempt left on the bare `remote`: one commit on `branch` from the remote's
- * `dev` carrying `files`, pushed from a scratch clone. Returns the tip.
- */
-function leftBranch(
-  remote: string,
-  branch: string,
-  files: Record<string, string>,
-  links: Record<string, string> = {},
-) {
-  const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-left-")));
-  dirs.push(clone);
-  git(clone, "clone", "-q", remote, ".");
-  git(clone, "config", "user.email", "t@t");
-  git(clone, "config", "user.name", "t");
-  git(clone, "checkout", "-q", "-b", branch, "origin/dev");
-  for (const [rel, body] of Object.entries(files)) write(clone, rel, body);
-  for (const [rel, target] of Object.entries(links)) {
-    fs.mkdirSync(path.dirname(path.join(clone, rel)), { recursive: true });
-    fs.symlinkSync(target, path.join(clone, rel));
-  }
-  git(clone, "add", "-A");
-  git(clone, "commit", "-qm", "chore: an earlier attempt's record [skip ci]");
-  git(clone, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
-  return git(clone, "rev-parse", "HEAD");
-}
-
-/** A pre-receive hook that refuses only pushes to dev. */
-const DEV_ONLY_HOOK =
-  '#!/bin/sh\nwhile read o n ref; do [ "$ref" = refs/heads/dev ] && { echo "dev is protected" >&2; exit 1; }; done\nexit 0\n';
-
-async function withGhOnPath<T>(bin: string, fn: () => Promise<T>): Promise<T> {
-  const saved = process.env.PATH;
-  process.env.PATH = `${bin}${path.delimiter}${saved ?? ""}`;
-  try {
-    return await fn();
-  } finally {
-    process.env.PATH = saved;
-  }
-}
-
-/** A gh on PATH running `body` (a `case "$1 $2"` arm list); records its calls in `{bin}/calls`. */
-function rawGh(body: string[]) {
-  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-gh-")));
-  dirs.push(bin);
-  fs.writeFileSync(
-    path.join(bin, "gh"),
-    ["#!/bin/sh", `echo "$*" >> "${bin}/calls"`, 'case "$1 $2" in', ...body, "esac", ""].join("\n"),
-    { mode: 0o755 },
-  );
-  const calls = () =>
-    fs.existsSync(path.join(bin, "calls"))
-      ? fs.readFileSync(path.join(bin, "calls"), "utf-8").trim().split("\n")
-      : [];
-  return { bin, calls };
-}
 
 describe("bkit workflows handover", () => {
   function withRemote() {
@@ -2677,7 +3079,7 @@ describe("bkit workflows handover", () => {
     });
   });
 
-  it("--push never commits the bkit.workflows.worktree.copy entries (.env), gitignored or not", async () => {
+  it("--push never commits the bkit.workflows.worktrees.copy entries (.env), gitignored or not", async () => {
     const { cwd, remote } = withRemote();
     write(cwd, `${REL}/status.jsonl`, jsonl([{ type: "workflow-failed", workflow: "build" }]));
     write(cwd, ".env", "SECRET=1\n");
@@ -3821,325 +4223,75 @@ describe("bkit workflows handover", () => {
     expect((await run(cwd, wf("handover", "build", "--push", "--flush"))).code).toBe(2);
     expect((await run(cwd, wf("handover", "build", "--flush"))).code).toBe(2);
   });
-});
 
-// ---------------------------------------------------------------------------
-
-describe("bkit workflows close --flush (ship)", () => {
-  /** Remote with dev; the main checkout on dev; the feature in `.worktrees/{FID}` with a started run. */
-  function shipping(owned: boolean) {
-    const cwd = repo();
-    const remote = fs.realpathSync(
-      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-remote-")),
+  it("workflows handover carries the failed outcome row from a shared checkout", async () => {
+    // --push from shared dev checkout carries the failed debug outcome row.
+    const pushCase = withDevRemote();
+    const debugStarted = await run(pushCase.cwd, wf("start", "debug", `--month=${M}`));
+    const debugFailed = await run(
+      pushCase.cwd,
+      wf(
+        "fail",
+        "debug",
+        `--month=${M}`,
+        `--token=${debugStarted.json.lock.token}`,
+        "--cause=step-error",
+        "--step-number=2",
+        "--step-title=Diagnose",
+      ),
     );
-    dirs.push(remote);
-    git(remote, "init", "-q", "--bare");
-    git(cwd, "remote", "set-url", "origin", remote);
-    git(cwd, "push", "-q", "origin", "dev");
-    const wt = path.join(cwd, ".worktrees", FID);
-    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
-    write(
-      wt,
-      `${REL}/status.jsonl`,
-      jsonl([{ type: "workflow-started", workflow: "ship", at: "2020-01-01T00:00:00Z" }]),
+    expect(debugFailed.code).toBe(0);
+    const pushed = await run(pushCase.cwd, wf("handover", "debug", `--month=${M}`, "--push"));
+    expect(pushed.code).toBe(0);
+    expect(pushed.json).toMatchObject({ pushed: true, ref: "dev" });
+    const pushedStats = git(pushCase.remote, "show", "dev:.bkit/stats.jsonl")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(pushedStats).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "outcome",
+          ending: "failed",
+          cause: "step-error",
+          by: expect.objectContaining({ workflow: "debug" }),
+        }),
+      ]),
     );
-    const marker = path.join(cwd, ".git", "bkit-outbox", FID, ".worktree-owned");
-    if (owned) write(cwd, path.relative(cwd, marker), "");
-    const outbox = path.join(cwd, ".git", "bkit-outbox", FID);
-    fs.mkdirSync(outbox, { recursive: true });
-    const close = [
-      ...wf("close", "ship", `--month=${M}`, `--file=${statusOf(wt)}`),
-      "--pr-number=42",
-      `--squash-sha=${git(wt, "rev-parse", "HEAD")}`,
-      `--outbox=${outbox}`,
-      "--flush",
-      `--branch=feat/${FID}`,
-    ];
-    return { cwd, remote, wt, close };
-  }
 
-  it("preserves newer feature work when closing an already merged PR", async () => {
-    const { cwd, remote, wt, close } = shipping(true);
-    write(wt, "new-fix.ts", "export const fix = true;\n");
-    git(wt, "add", "new-fix.ts");
-    git(wt, "commit", "-qm", "fix: work after merged PR");
-    const newer = git(wt, "rev-parse", "HEAD");
-    const result = await run(wt, close);
-    expect(result.code, result.err).toBe(0);
-    expect(result.json.worktree).toMatchObject({ removed: false, branchDeleted: false });
-    expect(fs.existsSync(wt)).toBe(true);
-    expect(git(cwd, "rev-parse", `feat/${FID}`)).toBe(newer);
-    expect(fs.readFileSync(path.join(wt, "new-fix.ts"), "utf-8")).toBe(
-      "export const fix = true;\n",
+    // --flush for ship carries the failed ship outcome row onto dev.
+    const flushCase = withDevRemote();
+    const shipStarted = await run(flushCase.wt, wf("start", "ship", `--month=${M}`));
+    const shipFailed = await run(
+      flushCase.wt,
+      wf(
+        "fail",
+        "ship",
+        `--month=${M}`,
+        `--token=${shipStarted.json.lock.token}`,
+        "--cause=ci-failed",
+        "--step-number=4",
+        "--step-title=CI",
+      ),
     );
-    expect(git(remote, "show", `dev:${REL}/status.jsonl`)).toContain('"workflow-done"');
-    expect(git(remote, "ls-tree", "dev", "new-fix.ts")).toBe("");
-  });
-
-  it("preserves unlanded file deletions and ledger additions on close", async () => {
-    const { cwd, remote, wt, close } = shipping(true);
-    git(wt, "rm", "-q", "a.txt");
-    git(wt, "commit", "-qm", "fix: feature deletes a file");
-    const result = await run(wt, close);
-    expect(result.code, result.err).toBe(0);
-    expect(fs.existsSync(wt)).toBe(true);
-    expect(git(cwd, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
-    expect(fs.existsSync(path.join(wt, "a.txt"))).toBe(false);
-    expect(git(remote, "show", "dev:a.txt")).toBe("base");
-    expect(result.json.worktree).toMatchObject({ removed: false, branchDeleted: false });
-
-    const rowsOnly = shipping(true);
-    const ledger = '{"key":"feature-row","ts":123}\n';
-    write(rowsOnly.wt, "events.jsonl", ledger);
-    git(rowsOnly.wt, "add", "events.jsonl");
-    git(rowsOnly.wt, "commit", "-qm", "feat: feature ledger row");
-    const ledgerResult = await run(rowsOnly.wt, rowsOnly.close);
-    expect(ledgerResult.code, ledgerResult.err).toBe(0);
-    expect(ledgerResult.json.worktree).toMatchObject({ removed: false, branchDeleted: false });
-    expect(fs.readFileSync(path.join(rowsOnly.wt, "events.jsonl"), "utf-8")).toBe(ledger);
-    expect(git(rowsOnly.remote, "show", "dev:events.jsonl")).not.toContain("feature-row");
-  });
-
-  it("preserves dirty work and uncertain branch evidence during close", async () => {
-    const dirty = shipping(true);
-    write(dirty.wt, "a.txt", "uncommitted edit\n");
-    write(dirty.wt, "untracked.txt", "only copy\n");
-    const lock = await run(dirty.cwd, [
-      "locks",
-      "acquire",
-      "--kind=workflow",
-      "--workflow=ship",
-      `--fid=${FID}`,
-    ]);
-    expect(lock.code).toBe(0);
-    const dirtyResult = await run(dirty.wt, [...dirty.close, `--token=${lock.json.token}`]);
-    expect(dirtyResult.code, dirtyResult.err).toBe(0);
-    expect(dirtyResult.json.worktree).toMatchObject({ removed: false, branchDeleted: false });
-    expect(fs.readFileSync(path.join(dirty.wt, "a.txt"), "utf-8")).toBe("uncommitted edit\n");
-    expect(fs.readFileSync(path.join(dirty.wt, "untracked.txt"), "utf-8")).toBe("only copy\n");
-    expect(fs.existsSync(path.join(dirty.cwd, REL, ".lock"))).toBe(false);
-    expect(git(dirty.remote, "show", `dev:${REL}/status.jsonl`)).toContain('"workflow-done"');
-
-    const uncertain = shipping(true);
-    const original = git(uncertain.wt, "rev-parse", "HEAD");
-    removing.onEnter = () => {
-      git(
-        uncertain.cwd,
-        "remote",
-        "set-url",
-        "origin",
-        path.join(uncertain.cwd, "unreadable-origin.git"),
-      );
-    };
-    const uncertainResult = await run(uncertain.wt, uncertain.close);
-    expect(uncertainResult.code, uncertainResult.err).toBe(0);
-    expect(uncertainResult.json.worktree).toMatchObject({ removed: false, branchDeleted: false });
-    expect(fs.existsSync(uncertain.wt)).toBe(true);
-    expect(git(uncertain.cwd, "rev-parse", `feat/${FID}`)).toBe(original);
-    expect(uncertainResult.err).toMatch(/fetch|uncertain|unavailable|cannot.*read/i);
-  });
-
-  it("preserves a local feature ref changed after its cleanup proof", async () => {
-    const { cwd, wt, close } = shipping(true);
-    const candidate = path.join(cwd, "race-candidate");
-    git(cwd, "worktree", "add", "-q", candidate, "-b", "race-candidate", `feat/${FID}`);
-    write(candidate, "raced-fix.ts", "export const raced = true;\n");
-    git(candidate, "add", "raced-fix.ts");
-    git(candidate, "commit", "-qm", "fix: concurrent local feature work");
-    const raced = git(candidate, "rev-parse", "HEAD");
-    git(cwd, "worktree", "remove", candidate);
-    const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
-    const bin = path.join(cwd, "race-bin");
-    fs.mkdirSync(bin);
-    fs.symlinkSync(
-      path.resolve(__dirname, "../../../../../tests/fixtures/gh/bin/gh"),
-      path.join(bin, "git"),
+    expect(shipFailed.code).toBe(0);
+    const flushed = await run(flushCase.wt, wf("handover", "ship", `--month=${M}`, "--flush"));
+    expect(flushed.code).toBe(0);
+    expect(flushed.json).toMatchObject({ pushed: true, ref: "dev" });
+    const flushedStats = git(flushCase.remote, "show", "dev:.bkit/stats.jsonl")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(flushedStats).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "outcome",
+          ending: "failed",
+          cause: "ci-failed",
+          by: expect.objectContaining({ workflow: "ship" }),
+        }),
+      ]),
     );
-    const racedMarker = path.join(bin, "raced");
-    const body = path.join(bin, "git-body.sh");
-    fs.writeFileSync(
-      body,
-      [
-        `case "$*" in`,
-        `  *"update-ref -d refs/heads/feat/${FID}"*|*"branch -D feat/${FID}"*)`,
-        `    if [ ! -f '${racedMarker}' ]; then '${realGit}' -C '${cwd}' update-ref 'refs/heads/feat/${FID}' '${raced}'; : > '${racedMarker}'; fi ;;`,
-        `esac`,
-        `exec '${realGit}' "$@"`,
-      ].join("\n"),
-    );
-    const savedPath = process.env.PATH;
-    const savedBody = process.env.BKIT_FAKE_TOOL_SCRIPT;
-    try {
-      process.env.PATH = [bin, savedPath].join(path.delimiter);
-      process.env.BKIT_FAKE_TOOL_SCRIPT = body;
-      const result = await run(wt, close);
-      expect(result.code, result.err).toBe(0);
-      expect(fs.existsSync(racedMarker)).toBe(true);
-      expect(git(cwd, "rev-parse", `refs/heads/feat/${FID}`)).toBe(raced);
-      expect(result.json.worktree.branchDeleted).toBe(false);
-      expect(git(cwd, "show", `feat/${FID}:raced-fix.ts`)).toBe("export const raced = true;");
-    } finally {
-      restoreEnvironment("PATH", savedPath);
-      restoreEnvironment("BKIT_FAKE_TOOL_SCRIPT", savedBody);
-    }
-  });
-
-  it("lands ONE DONE commit on dev carrying the book, then removes the worktree and branch", async () => {
-    const { cwd, remote, wt, close } = shipping(true);
-    const head = git(cwd, "rev-parse", "HEAD");
-    const r = await run(wt, close);
-    expect(r.code).toBe(0);
-    expect(git(remote, "log", "-1", "--format=%s", "dev")).toBe(
-      "docs(12-export-csv): ship DONE bkit [skip ci]",
-    );
-    const landed = git(remote, "show", `dev:${REL}/status.jsonl`);
-    expect(landed).toContain('"workflow-done"');
-    expect(landed).toContain('"ship-close-workflow"');
-    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
-    expect(r.json.landed).toEqual({ ref: "dev", via: "head-push" });
-    expect(r.json.worktree).toMatchObject({ removed: true, branchDeleted: true });
-    expect(fs.existsSync(wt)).toBe(false);
-    expect(git(cwd, "branch", "--list", `feat/${FID}`)).toBe("");
-    expect(fs.existsSync(path.join(cwd, ".worktrees", `_land-${FID}`))).toBe(false);
-  });
-
-  it("a close that did not land keeps the lock, the worktree and the branch for the Failure Path", async () => {
-    const { cwd, wt, close } = shipping(true);
-    const lock = await run(cwd, [
-      "locks",
-      "acquire",
-      "--kind=workflow",
-      "--workflow=ship",
-      `--fid=${FID}`,
-    ]);
-    git(cwd, "remote", "set-url", "--push", "origin", path.join(cwd, "no-such-remote"));
-    const r = await run(wt, [...close, `--token=${lock.json.token}`]);
-    expect(r.code).toBe(10);
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(true);
-    expect(fs.existsSync(wt)).toBe(true);
-    expect(git(cwd, "branch", "--list", `feat/${FID}`)).not.toBe("");
-  });
-
-  it("a close that landed releases the lock", async () => {
-    const { cwd, wt, close } = shipping(true);
-    const lock = await run(cwd, [
-      "locks",
-      "acquire",
-      "--kind=workflow",
-      "--workflow=ship",
-      `--fid=${FID}`,
-    ]);
-    const r = await run(wt, [...close, `--token=${lock.json.token}`]);
-    expect(r.code).toBe(0);
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
-  });
-
-  it("removes the worktree before it releases the lock", async () => {
-    const { cwd, wt, close } = shipping(true);
-    const lock = await run(cwd, [
-      "locks",
-      "acquire",
-      "--kind=workflow",
-      "--workflow=ship",
-      `--fid=${FID}`,
-    ]);
-    const seen: { lock: boolean; worktree: boolean }[] = [];
-    removing.onEnter = () =>
-      seen.push({ lock: fs.existsSync(path.join(cwd, REL, ".lock")), worktree: fs.existsSync(wt) });
-    const r = await run(wt, [...close, `--token=${lock.json.token}`]);
-    expect(r.code).toBe(0);
-    expect(seen).toEqual([{ lock: true, worktree: true }]);
-    expect(fs.existsSync(wt)).toBe(false);
-    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
-  });
-
-  describe("close PR (dev refused the push)", () => {
-    /** A bare remote that refuses every push to dev, and a gh on PATH that records its calls. */
-    function refusedDev(base: "dev" | "none") {
-      const s = shipping(true);
-      fs.writeFileSync(
-        path.join(s.remote, "hooks", "pre-receive"),
-        '#!/bin/sh\nwhile read o n ref; do [ "$ref" = refs/heads/dev ] && { echo "dev is protected" >&2; exit 1; }; done\nexit 0\n',
-        { mode: 0o755 },
-      );
-      return { ...s, ...ghStub(`ship-close/${FID}`, base) };
-    }
-    const withGh = withGhOnPath;
-
-    it("closePr with base dev still merges", async () => {
-      const { wt, close, bin, calls } = refusedDev("dev");
-      const r = await withGh(bin, () => run(wt, close));
-      expect(r.code).toBe(0);
-      expect(r.json.landed).toEqual({ ref: `ship-close/${FID}`, via: "close-pr" });
-      expect(calls().some((c) => c.startsWith("pr merge"))).toBe(true);
-      expect(calls().find((c) => c.startsWith("pr create"))).toContain(
-        `--title docs(${FID}): ship DONE`,
-      );
-    });
-
-    it("a second refused close for one FID reuses the open ship-close PR", async () => {
-      const { remote, wt, close, bin, calls } = refusedDev("dev");
-      leftBranch(remote, `ship-close/${FID}`, {
-        [`${REL}/ship-earlier.md`]: "# Earlier close\n",
-      });
-      const r = await withGh(bin, () => run(wt, close));
-      expect(r.code, r.err).toBe(0);
-      expect(r.json.landed).toMatchObject({ ref: `ship-close/${FID}` });
-      expect(calls().filter((c) => c.startsWith("pr create"))).toEqual([]);
-      const tip = git(remote, "rev-parse", `ship-close/${FID}`);
-      expect(calls().find((c) => c.startsWith("pr merge"))).toContain(`--match-head-commit ${tip}`);
-      expect(git(remote, "show", `ship-close/${FID}:${REL}/ship-earlier.md`)).toBe(
-        "# Earlier close",
-      );
-    });
-
-    it("a second refused close waits for the reused PR head to reach the pushed tip before merging", async () => {
-      const s = shipping(true);
-      fs.writeFileSync(path.join(s.remote, "hooks", "pre-receive"), DEV_ONLY_HOOK, {
-        mode: 0o755,
-      });
-      const branch = `ship-close/${FID}`;
-      const leftover = leftBranch(s.remote, branch, {
-        [`${REL}/ship-earlier.md`]: "# Earlier close\n",
-      });
-      // The first two reads (the reuse probe, then the merge's own re-read) still see the
-      // leftover tip, as GitHub does until it has moved the PR's head; later reads see the push.
-      const open = `{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","baseRefName":"dev","headRefName":"${branch}","headRefOid":"'"$oid"'","isCrossRepository":false}`;
-      const read = [
-        `n=$(cat "$0.reads" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$0.reads"`,
-        `if [ $n -le 2 ]; then oid=${leftover}; else oid=$(git --git-dir="${s.remote}" rev-parse refs/heads/${branch}); : > "$0.seen"; fi`,
-      ].join("; ");
-      const gh = rawGh([
-        `  "pr list") ${read}; echo '[${open}]' ;;`,
-        `  "pr view") if [ -f "$0.merged" ]; then echo '{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}'; else ${read}; echo '${open}'; fi ;;`,
-        `  "pr merge") pushed=$(git --git-dir="${s.remote}" rev-parse refs/heads/${branch}); case "$*" in *"--match-head-commit $pushed"*) if [ -f "$0.seen" ]; then : > "$0.merged"; exit 0; fi ;; esac; echo "Head branch was modified" >&2; exit 1 ;;`,
-      ]);
-      const r = await withGhOnPath(gh.bin, () => run(s.wt, s.close));
-      expect(r.code, r.err).toBe(0);
-      expect(r.json.landed).toEqual({ ref: branch, via: "close-pr" });
-      const pushed = git(s.remote, "rev-parse", branch);
-      expect(pushed).not.toBe(leftover);
-      expect(gh.calls().filter((c) => c.includes(`--match-head-commit ${pushed}`))).toHaveLength(1);
-    });
-
-    it("closePr refuses when the PR base is unknown", async () => {
-      const { wt, close, bin, calls } = refusedDev("none");
-      const r = await withGh(bin, () => run(wt, close));
-      expect(r.code).toBe(0);
-      expect(r.json.landed).toEqual({ ref: `ship-close/${FID}`, via: "close-pr-open" });
-      expect(r.err).toContain("not merged");
-      expect(calls().filter((c) => c.startsWith("pr merge"))).toEqual([]);
-    });
-  });
-
-  it("leaves a worktree no workflow created, and its branch, in place", async () => {
-    const { cwd, wt, close } = shipping(false);
-    const r = await run(wt, close);
-    expect(r.code).toBe(0);
-    expect(r.json.worktree).toMatchObject({ removed: false, reason: "not-owned" });
-    expect(fs.realpathSync(String(r.json.worktree.branchBlockedBy))).toBe(fs.realpathSync(wt));
-    expect(fs.existsSync(wt)).toBe(true);
-    expect(git(cwd, "branch", "--list", `feat/${FID}`)).not.toBe("");
   });
 });
 
@@ -4297,7 +4449,88 @@ describe("bkit workflows links", () => {
   });
 });
 
+function failedWriteFetch(readSucceeds: boolean, current: string[]) {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    const { query } = JSON.parse(String(init.body)) as { query: string };
+    if (
+      readSucceeds &&
+      query.includes("labels") &&
+      !query.includes("comments") &&
+      !query.includes("issueLabels")
+    )
+      return new Response(
+        JSON.stringify({
+          data: { issue: { labels: { nodes: current.map((name) => ({ name })) } } },
+        }),
+      );
+    return new Response("denied", { status: 403 });
+  });
+}
+
 describe("--post on fail / links", () => {
+  it("fail --post fallback withholds the full label set and retains labels read before a write failure", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "fixture";
+    const current = ["customer", "bkit:build", "bkit:auto", "next:ship"];
+    for (const [readSucceeds, expectedLabels, expectedAdd] of [
+      [false, null, ["bkit:failed", "next:debug"]],
+      [
+        true,
+        ["customer", "bkit:build", "bkit:auto", "bkit:failed", "next:debug"],
+        ["bkit:failed", "next:debug"],
+      ],
+    ] as const) {
+      const cwd = repo();
+      write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+      vi.stubGlobal("fetch", failedWriteFetch(readSucceeds, current));
+      const result = await run(
+        cwd,
+        wf(
+          "fail",
+          "build",
+          "--post",
+          "--step-number=7",
+          "--step-title=Implement",
+          "--error=fixture",
+          "--next-step=/bkit-debug",
+        ).map((a) => a.replace(`--fid=${FID}`, "--fid=eng-12-fixture")),
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.labelsWrite).toMatchObject({ done: false, reason: "scope" });
+      expect(result.json.labels).toEqual(expectedLabels);
+      expect(result.json.add).toEqual(expectedAdd);
+      expect(result.json.trackerState).toBe("In Review");
+    }
+  });
+
+  it("fail --post prints the rule delta and no full set after a failed label read", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "fixture";
+    const cwd = repo();
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("denied", { status: 403 })),
+    );
+    const result = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--label=bkit:build",
+        "--label=bkit:auto",
+        "--label=next:ship",
+        "--next-step=/bkit-debug",
+        "--post",
+        "--step-number=7",
+        "--step-title=Implement",
+        "--error=fixture",
+      ).map((a) => a.replace(`--fid=${FID}`, "--fid=eng-12-fixture")),
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.labels).toBeNull();
+    expect(result.json.add).toEqual(["bkit:failed", "next:debug"]);
+    expect(result.json.remove).toEqual(["next:ship"]);
+  });
+
   const saved = process.env.BKIT_LINEAR_API_KEY;
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -5193,7 +5426,7 @@ describe("bkit workflows summary", () => {
     };
     const assumedRow = answer("build", "2020-01-01T00:05:00Z", {
       answer: "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-10-28)",
-      by: "headless",
+      by: "worker",
       assumed: true,
     });
     const shipRow = answer("ship", "2020-01-01T00:11:00Z", {
@@ -5228,9 +5461,7 @@ describe("bkit workflows summary", () => {
     write(buildTree, decisionRel, orchestrator);
     const b = await summarize(buildTree);
     expect(b.code).toBe(0);
-    expect(b.json.reasons).toContain(
-      "1 item(s) accepted without the owner (assumed; ship asks to confirm)",
-    );
+    expect(b.json.reasons).toContain("1 item(s) accepted without the owner (assumed)");
     expect(b.json.reasons).not.toContain("1 item(s) accepted at the Decision Pause");
   });
 
@@ -5268,8 +5499,50 @@ describe("bkit workflows summary", () => {
     expect(r.json.failures).toBe(0);
   });
 
+  const withOwnerPlanReview = (cwd: string) => {
+    const decRel = `${SREL}/build-decision-1-1.md`;
+    write(
+      cwd,
+      decRel,
+      [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        "",
+        "**Q1 — Plan review:** Review the plan summary before proceeding?",
+        "A) Accept — I have reviewed the plan",
+        "B) Stop — pause and adjust the plan",
+        "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      path.join(cwd, SREL, "status.jsonl"),
+      jsonl([
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2020-01-01T00:00:10Z",
+          file: decRel,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2020-01-01T00:00:20Z",
+          file: decRel,
+          q: 1,
+          answer: "A",
+          by: "owner",
+          assumed: false,
+        },
+      ]),
+    );
+  };
+
   it("a deferral closed later no longer lowers the verdict, while its history stays on disk", async () => {
     const cwd = tree([], planOf(task(1, true)));
+    withOwnerPlanReview(cwd);
     const ledger = jsonl([
       {
         kind: "deferral",
@@ -5301,6 +5574,7 @@ describe("bkit workflows summary", () => {
       ],
       planOf(task(1, true)),
     );
+    withOwnerPlanReview(cwd);
     const before = fs.readFileSync(path.join(cwd, SREL, "status.jsonl"), "utf-8");
     const r = await summarize(cwd);
     expect(r.json.verdict).toBe("PASS");
@@ -5402,6 +5676,7 @@ describe("bkit workflows summary", () => {
       [done("build-run-tests", "2020-01-01T00:10:00Z", { verdict: "PASS", failures: 0 })],
       planOf(task(1, true)),
     );
+    withOwnerPlanReview(passed);
     const p = await summarize(passed);
     expect(p.json.verdict).toBe("PASS");
     expect(p.json.nextStep).toBe("/bkit-ship #682");
@@ -5488,7 +5763,7 @@ describe("bkit workflows summary", () => {
           file: `${SREL}/build-decision-1-1.md`,
           q: 1,
           answer: "Fix now — recommended; applied without asking (LOCAL)",
-          by: "headless",
+          by: "worker",
         }),
         { type: "workflow-started", workflow: "debug", at: "2020-01-03T00:00:00Z" },
         choice("debug", "2020-01-03T00:01:00Z", "debug.fix"),
@@ -5533,12 +5808,57 @@ describe("bkit workflows summary", () => {
     expect(section).toContain("debug.fix");
   });
 
+  it("ship rolls up the settled-question rows of an earlier plan run", async () => {
+    const cwd = tree([]);
+    write(
+      cwd,
+      `${SREL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "plan", at: "2020-01-01T00:00:00Z" },
+        {
+          type: "decision-answer",
+          workflow: "plan",
+          at: "2020-01-01T00:01:00Z",
+          point: "plan.questions",
+          question: "Which format?",
+          chose: "A) CSV",
+          reason: "matches existing tools",
+          why: "settled",
+          assumed: false,
+          evidence: "src/a.ts:2",
+          runtime: "LOCAL",
+        },
+        { type: "workflow-started", workflow: "ship", at: "2020-01-04T00:00:00Z" },
+      ]),
+    );
+    const r = await summarize(cwd, "ship");
+    expect(r.code).toBe(0);
+    const md = fs.readFileSync(path.join(cwd, SREL, "ship-summary.md"), "utf-8");
+    const section = md.split("## Decisions Taken Without You\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("plan.questions");
+    expect(section).toContain("Which format?");
+    expect(section).toContain("settled as A) CSV");
+    expect(section).toContain("src/a.ts:2");
+  });
+
   it("refuses a status file with no run of the workflow, and a missing one", async () => {
     const cwd = tree([]);
     expect((await summarize(cwd, "ship")).code).toBe(16);
     fs.rmSync(path.join(cwd, SREL, "status.jsonl"));
     expect((await summarize(cwd)).code).toBe(3);
     expect((await summarize(cwd, "release")).code).toBe(2);
+  });
+
+  it("workflows summary marks a build from an unreviewed plan as CONCERNS", async () => {
+    const cwd = tree(
+      [done("build-run-tests", "2020-01-01T00:10:00Z", { verdict: "PASS", failures: 0 })],
+      planOf(task(1, true)),
+    );
+    const r = await summarize(cwd);
+    expect(r.code).toBe(0);
+    expect(r.json.verdict).toBe("CONCERNS");
+    const md = fs.readFileSync(path.join(cwd, SREL, "build-summary.md"), "utf-8");
+    expect(md).toContain("Built from a plan you haven't reviewed");
   });
 });
 
@@ -5587,5 +5907,564 @@ describe("bkit workflows start — the run's progress link", () => {
     expect(r.err).toContain("invocation association unavailable");
     const friction = fs.readFileSync(path.join(cwd, ".bkit/friction.jsonl"), "utf-8");
     expect(friction).toContain("comment-association");
+  });
+});
+
+describe("bkit workflows close — build.planReviewed", () => {
+  const PLAN_DEC_TEXT = [
+    "Question: PLAN_REVIEW",
+    "From: plan",
+    "",
+    "**Q1 — Plan review:** Review the plan summary before proceeding?",
+    "A) Accept — I have reviewed the plan",
+    "B) Stop — pause and adjust the plan",
+    "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+  ].join("\n");
+
+  function closablePlanReview(answer: Record<string, unknown>) {
+    const cwd = repo();
+    const base = git(cwd, "rev-parse", "HEAD");
+    const decRel = `${REL}/build-decision-1-1.md`;
+    write(cwd, decRel, PLAN_DEC_TEXT);
+    write(
+      cwd,
+      `${REL}/status.jsonl`,
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2020-01-01T00:00:00Z",
+          parentSha: base,
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2020-01-01T00:00:10Z",
+          file: decRel,
+          provenance: 1,
+        },
+        {
+          type: "decision-answer",
+          workflow: "build",
+          at: "2020-01-01T00:00:20Z",
+          file: decRel,
+          q: 1,
+          answer: "A",
+          ...answer,
+        },
+      ]),
+    );
+    write(cwd, "a.txt", "work\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "work");
+    return cwd;
+  }
+
+  it("workflows close records build planReviewed false when assumed and true when owner reviewed", async () => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wf-close-home-")));
+    dirs.push(home);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+    vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
+
+    const assumedCwd = closablePlanReview({ by: "worker", assumed: true });
+    expect((await run(assumedCwd, wf("close", "build"))).code).toBe(0);
+    const assumedOutcome = rows(path.join(assumedCwd, ".bkit/stats.jsonl")).find(
+      (x) => x.kind === "outcome",
+    );
+    expect((assumedOutcome?.build as { planReviewed?: unknown } | undefined)?.planReviewed).toBe(
+      false,
+    );
+
+    const ownerCwd = closablePlanReview({ by: "owner", assumed: false });
+    expect((await run(ownerCwd, wf("close", "build"))).code).toBe(0);
+    const ownerOutcome = rows(path.join(ownerCwd, ".bkit/stats.jsonl")).find(
+      (x) => x.kind === "outcome",
+    );
+    expect((ownerOutcome?.build as { planReviewed?: unknown } | undefined)?.planReviewed).toBe(
+      true,
+    );
+  });
+});
+
+describe("bkit workflows start & fail — manager escalate limits and Failure Path hand-off", () => {
+  const setEscalate = (
+    cwd: string,
+    workflow: string,
+    escalate: { ask: boolean; maxEscalate: number } | undefined,
+  ) => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8")) as Record<
+      string,
+      unknown
+    >;
+    const bkit = (pkg.bkit ?? {}) as Record<string, unknown>;
+    const workflows = (bkit.workflows ?? {}) as Record<string, unknown>;
+    if (escalate === undefined) {
+      delete workflows[workflow];
+    } else {
+      workflows[workflow] = {
+        ...((workflows[workflow] as Record<string, unknown> | undefined) ?? {}),
+        escalate,
+      };
+    }
+    bkit.workflows = workflows;
+    pkg.bkit = bkit;
+    fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify(pkg, null, 2));
+  };
+
+  const markManaged = (cwd: string, runId = "manage-1") => {
+    const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", runId, "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, "active\n");
+    return marker;
+  };
+
+  const appendManagerFix = (cwd: string, workflow: string, episode: string) => {
+    fs.appendFileSync(
+      statusOf(cwd),
+      `${JSON.stringify({
+        type: "directed-fix",
+        workflow,
+        at: new Date().toISOString(),
+        by: "manager",
+        words: "unstick worker",
+        episode,
+        step: "build-plan-verify",
+        attempt: 2,
+        why: "fix",
+        commit: "abc1234",
+        files: ["src/a.ts"],
+        fix: "applied fix",
+        resume: "build-plan-verify attempt 3",
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "claude-sonnet-5-5",
+        modelAfter: "claude-sonnet-5-5",
+        redTest: "src/a.test.ts",
+      })}\n`,
+    );
+  };
+
+  const startedRow = (cwd: string, workflow: string) =>
+    rows(statusOf(cwd)).find((r) => r.type === "workflow-started" && r.workflow === workflow);
+
+  const frozenEscalateCap = (frozen: Record<string, unknown> | undefined) =>
+    frozen?.maxEscalate ?? frozen?.max;
+
+  it("workflows start freezes valid bkit.workflows.<workflow>.escalate into workflow-started.limits and omits it when absent", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 3 });
+    const withSetting = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(withSetting.code, withSetting.err).toBe(0);
+    const buildStarted = startedRow(cwd, "build");
+    const frozen = (buildStarted?.limits as Record<string, Record<string, unknown>> | undefined)?.[
+      "build.escalate"
+    ];
+    expect(frozen).toBeDefined();
+    expect(frozen?.ask).toBe(true);
+    expect(frozenEscalateCap(frozen)).toBe(3);
+
+    const cwdAbsent = repo();
+    setEscalate(cwdAbsent, "plan", undefined);
+    const withoutSetting = await run(cwdAbsent, wf("start", "plan", `--month=${M}`));
+    expect(withoutSetting.code, withoutSetting.err).toBe(0);
+    const planStarted = startedRow(cwdAbsent, "plan");
+    const planLimits = planStarted?.limits as Record<string, unknown> | undefined;
+    expect(planLimits?.["plan.escalate"]).toBeUndefined();
+  });
+
+  it("workflows fail stops before Failure Path with handoff manager in managed run while keeping unmanaged and pre-lock runs unchanged", async () => {
+    // 1. Managed active run with remaining episodes -> exit 8, handoff: "manager", lock + status intact.
+    const cwd = repo();
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 2 });
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    markManaged(cwd);
+
+    const managed = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(managed.code, managed.err).toBe(8);
+    expect(managed.json).toMatchObject({
+      handoff: "manager",
+      used: 0,
+      max: 2,
+      remaining: 2,
+    });
+    expect(typeof managed.json.message).toBe("string");
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+
+    // 2. Managed pre-lock failure (no --token) -> unchanged normal Failure Path (exit 0).
+    const preLock = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, "--next-step=/bkit-build 12"),
+    );
+    expect(preLock.code, preLock.err).toBe(0);
+
+    // 3. Unmanaged active run -> unchanged normal Failure Path (exit 0, lock removed, workflow-failed written).
+    const unmanagedCwd = repo();
+    setEscalate(unmanagedCwd, "build", { ask: true, maxEscalate: 2 });
+    const uStart = await run(unmanagedCwd, wf("start", "build", `--month=${M}`));
+    expect(uStart.code, uStart.err).toBe(0);
+    const uLock = uStart.json.lock as { token: string; path: string };
+    const uFail = await run(
+      unmanagedCwd,
+      wf("fail", "build", `--month=${M}`, `--token=${uLock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(uFail.code, uFail.err).toBe(0);
+    expect(fs.existsSync(uLock.path)).toBe(false);
+    expect(rows(statusOf(unmanagedCwd)).some((r) => r.type === "workflow-failed")).toBe(true);
+  });
+
+  it("workflows fail stops with handoff owner and question at cap when ask is true", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    appendManagerFix(cwd, "build", "ep-1");
+    markManaged(cwd);
+
+    const atCap = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(atCap.code, atCap.err).toBe(8);
+    expect(atCap.json).toMatchObject({
+      handoff: "owner",
+      used: 1,
+      max: 1,
+      remaining: 0,
+      ask: true,
+    });
+    expect(typeof atCap.json.question).toBe("string");
+    expect(atCap.json.question.length).toBeGreaterThan(0);
+    expect(typeof atCap.json.grantCommand).toBe("string");
+    expect(atCap.json.grantCommand).toContain("counters grant");
+    expect(atCap.json.grantCommand).toContain("--point=build.escalate");
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+  });
+
+  it("workflows fail enters Failure Path when manager declined or cap used up with ask false", async () => {
+    // 1. Manager declined (--escalate-declined) enters normal Failure Path even when episodes remain.
+    const cwdDeclined = repo();
+    setEscalate(cwdDeclined, "build", { ask: true, maxEscalate: 2 });
+    const start1 = await run(cwdDeclined, wf("start", "build", `--month=${M}`));
+    expect(start1.code, start1.err).toBe(0);
+    const lock1 = start1.json.lock as { token: string; path: string };
+    markManaged(cwdDeclined);
+
+    const declined = await run(
+      cwdDeclined,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${lock1.token}`,
+        "--next-step=/bkit-debug 12",
+        "--escalate-declined",
+      ),
+    );
+    expect(declined.code, declined.err).toBe(0);
+    expect(fs.existsSync(lock1.path)).toBe(false);
+    expect(rows(statusOf(cwdDeclined)).some((r) => r.type === "workflow-failed")).toBe(true);
+
+    // 2. Cap used up with ask: false enters normal Failure Path.
+    const cwdAskFalse = repo();
+    setEscalate(cwdAskFalse, "build", { ask: false, maxEscalate: 1 });
+    const start2 = await run(cwdAskFalse, wf("start", "build", `--month=${M}`));
+    expect(start2.code, start2.err).toBe(0);
+    const lock2 = start2.json.lock as { token: string; path: string };
+    appendManagerFix(cwdAskFalse, "build", "ep-1");
+    markManaged(cwdAskFalse);
+
+    const exhausted = await run(
+      cwdAskFalse,
+      wf("fail", "build", `--month=${M}`, `--token=${lock2.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(exhausted.code, exhausted.err).toBe(0);
+    expect(fs.existsSync(lock2.path)).toBe(false);
+    expect(rows(statusOf(cwdAskFalse)).some((r) => r.type === "workflow-failed")).toBe(true);
+  });
+
+  it("workflows fail exits 17 loudly in managed run when escalate setting is missing", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", undefined);
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    markManaged(cwd);
+
+    const missing = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(missing.code, missing.err).toBe(17);
+    expect(missing.err).toContain("bkit.workflows.build.escalate");
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+  });
+
+  it("workflows fail rejects path-traversal --fid before resolving worktree or escalate settings", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", undefined);
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    markManaged(cwd);
+
+    // Sibling directory outside the repo that `path.join(root, ".worktrees", "../../<name>")` reaches.
+    const outsideName = `outside-${path.basename(cwd)}`;
+    const outside = path.join(path.dirname(cwd), outsideName);
+    fs.mkdirSync(outside, { recursive: true });
+    dirs.push(outside);
+    fs.writeFileSync(
+      path.join(outside, "package.json"),
+      JSON.stringify({
+        bkit: { workflows: { build: { escalate: { ask: true, maxEscalate: 9 } } } },
+      }),
+    );
+
+    const traversal = await run(cwd, [
+      "workflows",
+      "fail",
+      "--workflow=build",
+      `--fid=../../${outsideName}`,
+      `--file=${statusOf(cwd)}`,
+      `--month=${M}`,
+      `--token=${lock.token}`,
+      "--next-step=/bkit-debug 12",
+    ]);
+    expect(traversal.code, traversal.err).toBe(2);
+    expect(traversal.json).toBeUndefined();
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+
+    const invalidSlug = await run(cwd, [
+      "workflows",
+      "fail",
+      "--workflow=build",
+      "--fid=../escape",
+      "--next-step=/bkit-debug 12",
+    ]);
+    expect(invalidSlug.code, invalidSlug.err).toBe(2);
+  });
+
+  it("isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked parent directories", () => {
+    const cwdEmpty = repo();
+    expect(isManagedRun(cwdEmpty)).toBe(false);
+
+    // Symlinked parent directory under bkit-outbox/manage/ containing an active marker.
+    const cwdSym = repo();
+    const commonSym = git(cwdSym, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const targetDir = path.join(commonSym, "bkit-outbox", "target-run");
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, "active"), "active\n");
+    const manageSym = path.join(commonSym, "bkit-outbox", "manage");
+    fs.mkdirSync(manageSym, { recursive: true });
+    fs.symlinkSync(targetDir, path.join(manageSym, "manage-sym"));
+    expect(isManagedRun(cwdSym)).toBe(true);
+
+    // Unreadable manage/<parent> directory (0o000) fails closed without throwing EACCES.
+    const cwdPerm = repo();
+    const commonPerm = git(cwdPerm, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const managePerm = path.join(commonPerm, "bkit-outbox", "manage");
+    const lockedParent = path.join(managePerm, "manage-locked");
+    fs.mkdirSync(lockedParent, { recursive: true });
+    fs.writeFileSync(path.join(lockedParent, "active"), "active\n");
+    fs.chmodSync(lockedParent, 0o000);
+    try {
+      expect(isManagedRun(cwdPerm)).toBe(true);
+    } finally {
+      fs.chmodSync(lockedParent, 0o755);
+    }
+
+    // Unreadable manage/ directory itself (0o000) also fails closed without throwing EACCES.
+    fs.chmodSync(managePerm, 0o000);
+    try {
+      expect(isManagedRun(cwdPerm)).toBe(true);
+    } finally {
+      fs.chmodSync(managePerm, 0o755);
+    }
+  });
+
+  const runCounters = async (cwd: string, argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand([...argv, "--json"], [countersCommand], {
+      classicVerbs: new Set(),
+      cwd,
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+    return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
+  };
+
+  it("workflows fail enforces managed ship handoff when invoked from the main checkout while ship status lives in the feature worktree", async () => {
+    const cwd = repo();
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    setEscalate(cwd, "ship", { ask: true, maxEscalate: 2 });
+    setEscalate(wt, "ship", { ask: true, maxEscalate: 2 });
+
+    const started = await run(wt, wf("start", "ship", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    expect(started.json.file).toBe(statusOf(wt));
+    expect(fs.existsSync(statusOf(cwd))).toBe(false);
+    const lock = started.json.lock as { token: string; path: string };
+
+    markManaged(cwd);
+
+    // Invoked from the main checkout without --file, matching bkit-ship.md Failure Path step 1.
+    const handoff = await run(
+      cwd,
+      wf("fail", "ship", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(handoff.code, handoff.err).toBe(8);
+    expect(handoff.json).toMatchObject({
+      handoff: "manager",
+      route: "manager-handoff",
+      used: 0,
+      max: 2,
+      remaining: 2,
+    });
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(wt)).some((r) => r.type === "workflow-failed")).toBe(false);
+  });
+
+  it("workflows fail emits a grantCommand --file path that succeeds when executed from the caller checkout for a feature worktree", async () => {
+    const cwd = repo();
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
+    setEscalate(wt, "build", { ask: true, maxEscalate: 1 });
+
+    const started = await run(wt, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    appendManagerFix(wt, "build", "ep-1");
+    markManaged(cwd);
+
+    const atCap = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--file=${statusOf(wt)}`,
+        `--month=${M}`,
+        `--token=${lock.token}`,
+        "--next-step=/bkit-debug 12",
+      ),
+    );
+    expect(atCap.code, atCap.err).toBe(8);
+    expect(atCap.json).toMatchObject({
+      handoff: "owner",
+      route: "ask-owner",
+      used: 1,
+      max: 1,
+      remaining: 0,
+    });
+
+    const grantCommand = String(atCap.json.grantCommand);
+    const expectedRel = `.worktrees/${FID}/${REL}/status.jsonl`;
+    expect(grantCommand).toContain(`--file='${expectedRel}'`);
+    expect(grantCommand).not.toContain(cwd);
+
+    // Record owner-pause (escalate) and owner-answer (by=owner) after workflow-started, then execute grantCommand from cwd.
+    const tPause = new Date(Date.now() + 2_000).toISOString();
+    const tAnswer = new Date(Date.now() + 3_000).toISOString();
+    fs.appendFileSync(
+      statusOf(wt),
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: tPause, reason: "escalate" })}\n${JSON.stringify({ type: "owner-answer", workflow: "build", at: tAnswer, by: "owner", answer: "Grant" })}\n`,
+    );
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await runCounters(cwd, argv.slice(1));
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+    expect(rows(statusOf(wt))).toContainEqual(
+      expect.objectContaining({ type: "allowance-granted", point: "build.escalate" }),
+    );
+  });
+
+  it("workflows fail keeps --file relative in grantCommand when a feature worktree exists while status lives in the main checkout", async () => {
+    const cwd = repo();
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
+    setEscalate(wt, "build", { ask: true, maxEscalate: 1 });
+
+    // Start the workflow in the main checkout so status.jsonl lives in cwd even though .worktrees/{FID} exists.
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    expect(started.json.file).toBe(statusOf(cwd));
+    const lock = started.json.lock as { token: string; path: string };
+    appendManagerFix(cwd, "build", "ep-1");
+    markManaged(cwd);
+
+    const atCap = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(atCap.code, atCap.err).toBe(8);
+    expect(atCap.json).toMatchObject({
+      handoff: "owner",
+      route: "ask-owner",
+      used: 1,
+      max: 1,
+      remaining: 0,
+    });
+
+    const grantCommand = String(atCap.json.grantCommand);
+    const question = String(atCap.json.question);
+    const expectedRel = `${REL}/status.jsonl`;
+    expect(grantCommand).toContain(`--file='${expectedRel}'`);
+    expect(grantCommand).not.toContain(cwd);
+    expect(grantCommand).not.toContain(path.basename(cwd));
+    expect(question).not.toContain(cwd);
+    expect(question).not.toContain(path.basename(cwd));
+
+    const tPause = new Date(Date.now() + 2_000).toISOString();
+    const tAnswer = new Date(Date.now() + 3_000).toISOString();
+    fs.appendFileSync(
+      statusOf(cwd),
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: tPause, reason: "escalate" })}\n${JSON.stringify({ type: "owner-answer", workflow: "build", at: tAnswer, by: "owner", answer: "Grant" })}\n`,
+    );
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await runCounters(cwd, argv.slice(1));
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+  });
+});
+
+describe("artifactLinks", () => {
+  it("leaves out files under build-run-*/", () => {
+    const cwd = repo();
+    write(cwd, `${REL}/build-summary.md`, "current\n");
+    write(cwd, `${REL}/build-run-1/build-summary.md`, "archived\n");
+    write(cwd, `${REL}/build-run-1/build-plan-tasks-1-log.md`, "archived\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "docs");
+    const links = artifactLinks(cwd, "HEAD", M, FID, "build", "cbartens/bkit");
+    expect(links.map((l) => l.path)).toEqual([`${REL}/build-summary.md`]);
+    expect(links.some((l) => l.url.includes("build-run-"))).toBe(false);
   });
 });

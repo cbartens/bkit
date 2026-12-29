@@ -7,17 +7,36 @@ import { coversList, type Plan, type Workstream } from "./plans.js";
 import { issueIdOf, type FidTracker } from "./fids.js";
 import {
   decisionFileHeader,
+  decisionHeader,
   decisionItems,
-  gateRerun,
-  pauseStatus,
+  decisionRows,
+  gateRerunAtCounts,
+  hasOwnerPlanReview,
+  isPlanReviewHeader,
+  settledPause,
+  suppressedPlanReviewFiles,
   unwrittenPause,
+  type DecisionItem,
   type RerunFrom,
 } from "./open-decision.js";
-import { parsePlanBlocks } from "./plan-blocks.js";
-import { parseJson } from "../../shared/json.js";
+import { parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
+import { SKILL_GROUP_LINE, isGivableSkillPath } from "./context.js";
+import type { UnfilledProjectDoc } from "../../checks/after/tools.js";
+import { SETTLE_POINTS } from "../../shared/settings.js";
+import { managerUnstickEpisodes, type StatusRow } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
-import { challengeResolution, taskVerified } from "./summary-findings.js";
+import {
+  challengeResolution,
+  challengeRowVerdict,
+  reviewRowAssessment,
+  taskVerified,
+  type RejectedSummaryItem,
+  type UnsettledSummaryItem,
+} from "./summary-findings.js";
 import { RED_STEP, redTestsOf, TAKEOVER_STEP } from "./tests.js";
+import { scrubSecrets } from "./scrub-secrets.js";
+
+const MAX_TEST_PROOF_ASSERTION_CHARS = 500;
 
 /** What a taken-over test's red state proves, in the summary's words. */
 const handedWords = (state: string) => {
@@ -132,7 +151,6 @@ const RESOLVED_BY_RERUN: Readonly<
 };
 
 const RUN_TESTS = new Set(["build-run-tests", "debug-run-tests"]);
-const SEVERITY = /\*\*Severity:\*\*\s*(CRITICAL|HIGH|MEDIUM|LOW)\b/;
 const TEST_EXCEPTION = "**TEST EXCEPTION:**";
 
 type Row = Record<string, unknown>;
@@ -146,6 +164,8 @@ export interface SummaryInput {
   ref?: string;
   /** This run's status rows, in `at` order. */
   rows: Row[];
+  /** Active-run status rows for manager unstick extraction (including workflow-less rows). */
+  unstickRows?: Row[];
   /** The plan files the run worked from, repo-relative path and text. */
   plans: Array<{ path: string; text: string }>;
   /** Current deferrals whose keys this workflow touched since the run started, including closed ones. */
@@ -164,10 +184,18 @@ export interface SummaryInput {
   organised?: string;
   /** build: `false` = the run held (no push, no PR); absent or `true` = it publishes. */
   publish?: boolean;
-  /** ship: the choice rows (`decision-answer` with a `point`) of the feature's earlier design, build and debug runs. */
+  /** ship: the choice rows (`decision-answer` with a `point`) of the feature's earlier design, plan, build and debug runs. */
   featureRows?: Row[];
+  /** The canonical `decisions.jsonl` rows (`decided.by` `agent`) this run's subagents appended, linked by the run's own receipts. */
+  agentDecisions?: Row[];
+  /** Agent-written ledger rows since the run began that carry no run link (legacy or another run); never attributed to this run. */
+  unlinkedAgentDecisions?: number;
   /** ship: the PR's size; absent when `gh` could not read it. */
   pr?: { number: number; additions: number; deletions: number; changedFiles: number };
+  /** Unfilled project documents inspected on disk (missing, empty, or starter), after advisory suppression. */
+  unfilledDocs?: readonly UnfilledProjectDoc[];
+  /** build: whether an owner `decision-answer` row exists for the plan review (`hasOwnerPlanReview`). */
+  planReviewed?: boolean;
 }
 
 export interface Summary {
@@ -193,133 +221,6 @@ const taskGroupOf = (r: Row) => {
   const taskGroup = r.group ?? r.subPlan;
   return typeof taskGroup === "number" ? taskGroup : undefined;
 };
-
-/** One consolidated documentation gap: a topic and gap key, with every distinct piece of evidence and action. */
-interface DocWarning {
-  topic: string;
-  gap: string;
-  recommendedPath: string;
-  evidence: string[];
-  actions: string[];
-}
-
-const WARNING_FIELDS = [
-  "topic",
-  "gap",
-  "recommendedPath",
-  "alternativeEvidence",
-  "action",
-] as const;
-/** Each field's length cap after folding to one line, in `WARNING_FIELDS` order. */
-const WARNING_FIELD_MAX = [80, 80, 200, 400, 400] as const;
-/** Raw inputs (`*-input-N.md`) are untrusted: never a source of warnings. */
-const isRawInput = (rel: string) =>
-  /(^|\/)[a-z-]*-?input-[^/]*$/.test(rel) ||
-  /(^|\/)related-(issues|failures|deferrals)\.md$/.test(rel) ||
-  /(^|\/)context-related-[^/]*$/.test(rel);
-/** Text between the untrusted-content markers is external data: never a source of warnings. */
-const stripUntrusted = (text: string) => {
-  const open = /^[^\n]*={5} BEGIN UNTRUSTED ={5}/m.exec(text);
-  if (!open) return text;
-  // The fence ends at the LAST closing marker: any earlier closer inside the payload is forged.
-  const closers = [...text.matchAll(/^[^\n]*={5} END UNTRUSTED ={5}[^\n]*(?:\r?\n|$)/gm)].filter(
-    (m) => m.index >= open.index + open[0].length,
-  );
-  const last = closers.at(-1);
-  const end = last ? last.index + last[0].length : text.length;
-  return text.slice(0, open.index) + text.slice(end);
-};
-
-/**
- * The top-level `{...}` objects in a fence body, in order. Each may span several lines (prettier
- * rewrites a one-line record into that shape); braces inside strings are ignored. Text outside
- * an object and an unterminated object are dropped.
- */
-function jsonObjectChunks(body: string): string[] {
-  const chunks: string[] = [];
-  let depth = 0;
-  let start = -1;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i]!;
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"' && depth > 0) inString = true;
-    else if (ch === "{") {
-      if (depth === 0) start = i;
-      depth++;
-    } else if (ch === "}" && depth > 0) {
-      depth--;
-      if (depth === 0) chunks.push(body.slice(start, i + 1));
-    }
-  }
-  if (depth > 0) {
-    // An unterminated object must not swallow the records after it: rescan after its first line.
-    const nl = body.indexOf("\n", start);
-    if (nl !== -1) chunks.push(...jsonObjectChunks(body.slice(nl + 1)));
-  }
-  return chunks;
-}
-
-/**
- * The structured records under `## Documentation Warnings` (JSON objects, one per line or pretty-printed, in a
- * `jsonl` fence) of the run's own step artifacts, merged by normalised topic and gap. A missing
- * section, a malformed line or a record without all five non-empty fields is skipped. Each
- * field is folded to one line and capped (`oneLine`), and the path loses its backticks, so a
- * record cannot add lines or markup to the summary.
- */
-function documentationWarnings(rows: Row[], read: (rel: string) => string | null): DocWarning[] {
-  const merged = new Map<string, DocWarning>();
-  const seenFiles = new Set<string>();
-  for (const row of rows) {
-    if (row.type !== "step-done") continue;
-    for (const rel of artifactsOf(row)) {
-      if (!rel.endsWith(".md") || isRawInput(rel) || seenFiles.has(rel)) continue;
-      seenFiles.add(rel);
-      const raw = read(rel);
-      if (raw === null) continue;
-      const text = stripUntrusted(raw);
-      const section = /^## Documentation Warnings[ \t]*\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(
-        text,
-      );
-      const fence =
-        section === null
-          ? null
-          : /```jsonl[ \t]*\r?\n([\s\S]*?)(?:```|(?![\s\S]))/.exec(section[1]!);
-      if (fence === null) continue;
-      for (const chunk of jsonObjectChunks(fence[1]!)) {
-        const parsed = parseJson(chunk);
-        if (!parsed.ok) continue;
-        const value = parsed.value;
-        if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
-        const rec = value as Record<string, unknown>;
-        const fields = WARNING_FIELDS.map((f) => rec[f]);
-        if (!fields.every((f): f is string => typeof f === "string" && f.trim() !== "")) continue;
-        const [topic, gap, path, evidence, action] = fields.map((f, i) =>
-          oneLine(f, WARNING_FIELD_MAX[i]),
-        );
-        const recommendedPath = path!.replace(/`/g, "").replace(/ {2,}/g, " ").trim();
-        const key = `${topic!.toLowerCase()}\u0000${gap!.toLowerCase()}`;
-        const found = merged.get(key) ?? {
-          topic: topic!.toLowerCase(),
-          gap: gap!.toLowerCase(),
-          recommendedPath: recommendedPath!,
-          evidence: [],
-          actions: [],
-        };
-        if (!found.evidence.includes(evidence!)) found.evidence.push(evidence!);
-        if (!found.actions.includes(action!)) found.actions.push(action!);
-        merged.set(key, found);
-      }
-    }
-  }
-  return [...merged.values()];
-}
 
 /** The run's step rows grouped per step (and task group), in first-seen order. */
 function stepGroups(rows: Row[]): StepGroup[] {
@@ -369,7 +270,7 @@ function gateRerunPause(
     return undefined;
   const pause = rows.find((r, i) => {
     if (i <= index || i >= last.index) return false;
-    if (r.type !== "decision-answer" || r.by !== "rerun" || r.q !== 1) return false;
+    if (r.type !== "decision-answer" || r.why !== "rerun" || r.q !== 1) return false;
     if (typeof r.file !== "string" || read(r.file) === null) return false;
     const header = decisionFileHeader(read, r.file);
     return (
@@ -410,25 +311,20 @@ function gateRerunPause(
       .filter((r) => r.file === file && r.workflow === "build");
     const answer = events.filter((r) => r.type === "decision-answer" && r.q === 1).at(-1);
     if (
-      (answer?.by !== "owner" && answer?.by !== "headless") ||
+      (answer?.by !== "owner" && answer?.by !== "worker" && answer?.by !== "manager") ||
+      answer.why === "rerun" ||
       typeof answer.answer !== "string" ||
       answer.answer.split(" — ")[0] !== "Try again"
     )
       continue;
     const counted = events.filter((r) => r.type === "decision-counts").at(-1);
     if (counted === undefined || events.indexOf(counted) >= events.indexOf(answer)) continue;
-    // Use the pause as counts saw it. Answers recorded since then can settle other items.
-    const status = events
-      .slice(0, events.indexOf(counted) + 1)
-      .map((r) => JSON.stringify(r))
-      .join("\n");
-    const atCounts = (rel: string) => (rel === file ? text : status);
-    const header = decisionFileHeader(atCounts, file);
-    const rerun = gateRerun(
-      { gate: header.Gate ?? null, status: pauseStatus(atCounts, file), from: header.From ?? "" },
-      atCounts,
-      file,
-    );
+    // Use the pause as counts saw it: answers recorded since then can settle other items.
+    const statusRel = `${file.slice(0, file.lastIndexOf("/") + 1)}status.jsonl`;
+    const status = events.map((r) => JSON.stringify(r)).join("\n");
+    const scoped = (rel: string) => (rel === file ? text : rel === statusRel ? status : null);
+    const header = decisionFileHeader(scoped, file);
+    const rerun = gateRerunAtCounts(scoped, file);
     if (
       rerun.rerunFrom === rule.from &&
       header.Group === (sub === undefined ? undefined : String(sub)) &&
@@ -506,29 +402,65 @@ function exceptionEntries(lines: string[], fieldLines: number[]): string[] {
   return out;
 }
 
-/** The choice rows a workflow wrote for a choice it took without the owner, a repeated row once. */
+/** The choice rows a workflow wrote for a choice it took without the owner, keeping the latest row per file-backed `(workflow, file, q)` and `debug.sensitive-file` key and deduplicating others. */
 function choiceRowsOf(rows: Row[]): Row[] {
-  const seen = new Set<string>();
-  return rows.filter((r) => {
-    if (r.type !== "decision-answer" || typeof r.point !== "string") return false;
-    if (typeof r.question !== "string" || typeof r.chose !== "string") return false;
-    const key = JSON.stringify([
-      r.workflow,
-      r.point,
-      r.artifact ?? r.file,
-      r.q,
-      r.question,
-      r.chose,
-    ]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const byKey = new Map<string, number>();
+  const out: Row[] = [];
+  for (const r of rows) {
+    if (r.type !== "decision-answer" || typeof r.point !== "string") continue;
+    if (typeof r.question !== "string" || typeof r.chose !== "string") continue;
+    const isFileBacked = typeof r.file === "string" && typeof r.q === "number";
+    const key = isFileBacked
+      ? JSON.stringify(["file", r.workflow, r.file, r.q])
+      : JSON.stringify([r.workflow, r.point, r.artifact ?? r.file, r.q, r.question, r.chose]);
+    const prev = byKey.get(key);
+    if (prev !== undefined) {
+      if (isFileBacked || r.point === "debug.sensitive-file") out[prev] = r;
+      continue;
+    }
+    byKey.set(key, out.length);
+    out.push(r);
+  }
+  return out;
 }
 
+interface PlanReviewState {
+  ownerConfirmed: boolean;
+  suppressed: ReadonlySet<string>;
+  latestAssumedFile?: string;
+}
+
+/** Whether a folded decision item carries an owner Accept confirmation. */
+const isOwnerAccepted = (item: DecisionItem): boolean =>
+  !item.assumed &&
+  !item.rejected &&
+  !item.deferred &&
+  item.by === "owner" &&
+  item.decision !== null &&
+  /^Accept(?:$|[ \t]+—)/.test(item.decision);
+
 /** The state a rolled-up build row's item reached at ship, from the decision file's folded rows. */
-function stateAtShip(row: Row, read: (rel: string) => string | null): string {
+function stateAtShip(
+  row: Row,
+  read: (rel: string) => string | null,
+  planReview: PlanReviewState,
+): string {
   const file = str(row.file) ?? str(row.artifact) ?? "";
+  if (row.point === "build.plan" && row.q === 1 && planReview.suppressed.has(file)) {
+    if (planReview.ownerConfirmed) return "Confirmed by you in a later plan review.";
+    if (planReview.latestAssumedFile !== undefined && planReview.latestAssumedFile !== file) {
+      const latest = decisionItems(read, planReview.latestAssumedFile).find((i) => i.n === 1);
+      if (latest !== undefined) {
+        if (latest.rejected)
+          return latest.deferred
+            ? "Rejected by you at ship, written as a needs-decision deferral."
+            : "Rejected by you at ship.";
+        return latest.deferred
+          ? "Not confirmed at ship, written as a needs-decision deferral."
+          : "Not confirmed at ship.";
+      }
+    }
+  }
   if (read(file) === null) return `state unknown (${file} not found)`;
   const item = decisionItems(read, file).find((i) => i.n === row.q);
   if (item === undefined) return `state unknown (Q${String(row.q)} not found in ${file})`;
@@ -538,11 +470,43 @@ function stateAtShip(row: Row, read: (rel: string) => string | null): string {
       : "Rejected by you at ship.";
   if (item.decision === null)
     return `state unknown (no answer settles Q${String(row.q)} in ${file})`;
-  if (!item.assumed && item.by === "owner") return "Confirmed by you at ship.";
+  if (isOwnerAccepted(item)) return "Confirmed by you at ship.";
+  if (!item.assumed && item.verified) return "Verified by manager (test proof).";
+  if (!item.assumed && item.by === "owner")
+    return item.deferred
+      ? "Not confirmed at ship, written as a needs-decision deferral."
+      : `Not confirmed at ship (owner answered ${item.decision}).`;
   if (!item.assumed) return `state unknown (Q${String(row.q)} in ${file} has no owner answer)`;
   return item.deferred
     ? "Not confirmed at ship, written as a needs-decision deferral."
     : "Not confirmed at ship.";
+}
+
+/** A choice row's deciding step and goal as `step {n}, goal: {goal}`; empty for a row written before they were recorded. */
+function decidedBy(row: Row): string {
+  if (typeof row.step !== "number") return "";
+  const goal = str(row.goal);
+  return `step ${row.step}${goal === undefined ? "" : `, goal: ${goal}`}`;
+}
+
+/** Confirmation status for an assumed `build.*` choice row when `build-summary.md` is built. */
+function stateAtBuild(
+  row: Row,
+  read: (rel: string) => string | null,
+  planReview: PlanReviewState,
+): string {
+  const file = str(row.file) ?? str(row.artifact) ?? "";
+  if (file === "" || read(file) === null) return "Not confirmed: ship reports it and defers it.";
+  const item = decisionItems(read, file).find((i) => i.n === row.q);
+  if (item === undefined) return "Not confirmed: ship reports it and defers it.";
+  if (isOwnerAccepted(item)) return "Confirmed by you.";
+  if (row.point === "build.plan" && row.q === 1 && planReview.ownerConfirmed)
+    return "Confirmed by you in a later plan review.";
+  if (item.rejected) return "Rejected by you.";
+  if (!item.assumed && item.verified) return "Verified by manager (test proof).";
+  if (!item.assumed && item.by === "owner" && item.decision !== null)
+    return `Answered by you (${item.decision}); not confirmed.`;
+  return "Not confirmed: ship reports it and defers it.";
 }
 
 /** One line of `## Decisions Taken Without You` for a choice row. */
@@ -550,23 +514,45 @@ function choiceLine(
   row: Row,
   workflow: SummaryWorkflow,
   read: (rel: string) => string | null,
+  planReview: PlanReviewState,
 ): string {
   const point = String(row.point);
   const artifact = str(row.artifact) ?? str(row.file);
   const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
-  const who = `(${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+  const decided = decidedBy(row);
+  const writer = str(row.by);
+  const who = `(${writer === undefined ? "" : `${writer}, `}${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+  const note = decided === "" ? "" : ` Decided by ${decided}.`;
   const question = String(row.question);
   const numbered =
     typeof row.q === "number" && !/^Q\d+\b/.test(question) ? `Q${row.q} — ${question}` : question;
   const head = `- ${point} ${numbered}:`;
   if (point === "design.grill")
-    return `${head} the design assumes ${String(row.chose)} ${who}.${
+    return `${head} the design assumes ${String(row.chose)} ${who}${
+      decided !== "" && str(row.reason) !== undefined ? `: ${str(row.reason)}` : ""
+    }.${note}${
       row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""
     }${tail}`;
   const reason = str(row.reason) === undefined ? "" : ` — ${str(row.reason)}`;
-  const base = `${head} taken as ${String(row.chose)}${reason} ${who}.`;
+  if ((SETTLE_POINTS as readonly string[]).includes(point)) {
+    const evidence = str(row.evidence) === undefined ? "" : `; evidence ${str(row.evidence)}`;
+    return `${head} settled as ${String(row.chose)}${reason}${evidence} ${who}.${note} Answer after close to override.${tail}`;
+  }
+  const words = str(row.words);
+  const evidence = str(row.evidence);
+  const carriedOutParts: string[] = [];
+  if (words !== undefined) carriedOutParts.push(`owner words: "${words}"`);
+  if (evidence !== undefined) carriedOutParts.push(`decision: ${evidence}`);
+  const carriedOut = carriedOutParts.length > 0 ? `; ${carriedOutParts.join("; ")}` : "";
+  const base = `${head} taken as ${String(row.chose)}${reason}${carriedOut} ${who}.${note}`;
   if (row.assumed !== true || !point.startsWith("build.")) return `${base}${tail}`;
-  return `${base} ${workflow === "ship" ? stateAtShip(row, read) : "Needs your confirmation: ship asks."}${tail}`;
+  const state =
+    workflow === "ship"
+      ? stateAtShip(row, read, planReview)
+      : workflow === "build"
+        ? stateAtBuild(row, read, planReview)
+        : "Not confirmed: ship reports it and defers it.";
+  return `${base} ${state}${tail}`;
 }
 
 export function buildSummary(input: SummaryInput): Summary {
@@ -576,6 +562,16 @@ export function buildSummary(input: SummaryInput): Summary {
   const concerns: string[] = [];
   const resolved = new Map<string, string>();
   const resolvedFindings: string[] = [];
+  const rejectedFindings: RejectedSummaryItem[] = [];
+  const unsettledHighFindings: UnsettledSummaryItem[] = [];
+  const unmarkedFindings: Array<{ id: string; key: string }> = [];
+  const mergeByFinding = <T extends { id: string; key: string }>(target: T[], incoming: T[]) => {
+    for (const item of incoming) {
+      const idx = target.findIndex((x) => x.key === item.key || x.id === item.id);
+      if (idx >= 0) target[idx] = item;
+      else target.push(item);
+    }
+  };
   const reassessed: string[] = [];
   const read = (rel: string) => input.read(rel);
 
@@ -618,20 +614,11 @@ export function buildSummary(input: SummaryInput): Summary {
         if (rule === undefined) continue;
         const group = /^[0-9]+$/.test(header.Group ?? "") ? Number(header.Group) : undefined;
         if (rule.grouped && group === undefined) continue;
-        const items = decisionItems(read, rel, "build");
-        const gaps = items.filter((i) => i.title !== rule.loop);
-        const loop = items.filter((i) => i.title === rule.loop);
-        if (gaps.length === 0) continue;
-        const loopAnswered = (d: string | null) =>
-          rule.loopDecide ? /^Decide\b/.test(d ?? "") : d !== null;
-        if (!loop.every((i) => loopAnswered(i.decision))) continue;
+        if (!settledPause(read, rel)) continue;
+        const gaps = decisionItems(read, rel, "build").filter((i) => i.title !== rule.loop);
         const fixes = rule.fixNow ? gaps.filter((i) => /^Fix now\b/.test(i.decision ?? "")) : [];
-        if (!gaps.every((i) => fixes.includes(i) || /^Accept\b/.test(i.decision ?? ""))) continue;
         let how = "every item accepted";
-        if (fixes.length === 0) {
-          const source = header["Source changed"];
-          if (source !== undefined && source !== "false") continue;
-        } else {
+        if (fixes.length > 0) {
           const fixTasks = fixes.map((i) => tasks.find((t) => t.task === i.fixTask));
           if (fixTasks.some((t) => t === undefined || !taskVerified(input, t, index))) continue;
           how = `task ${fixes.map((i) => i.fixTask).join(", ")} verified`;
@@ -676,17 +663,61 @@ export function buildSummary(input: SummaryInput): Summary {
       if (row.verdict === "FAIL") fails.push(`${g.label} FAIL`);
       continue;
     }
-    if (row.verdict !== "FAIL" && row.verdict !== "CONCERNS") continue;
-    if (g.step === "debug-failure-reproduce" && notReproduced) continue;
     if (workflow === "build" && g.step === "build-challenge") {
       const assessment = challengeResolution(input, row, index, tasks);
       if (assessment !== undefined) {
-        fails.push(...assessment.failures);
-        concerns.push(...assessment.concerns);
-        resolvedFindings.push(...assessment.resolved);
+        mergeByFinding(rejectedFindings, assessment.rejected);
+        mergeByFinding(unsettledHighFindings, assessment.unsettledHigh);
+        mergeByFinding(unmarkedFindings, assessment.unmarkedFindings);
+        if (
+          assessment.effectiveVerdict === "FAIL" ||
+          assessment.effectiveVerdict === "CONCERNS" ||
+          row.verdict === "FAIL" ||
+          row.verdict === "CONCERNS"
+        ) {
+          fails.push(...assessment.failures);
+          concerns.push(...assessment.concerns);
+          resolvedFindings.push(...assessment.resolved);
+          if (assessment.flooredVerdict === "FAIL" && assessment.failures.length === 0) {
+            fails.push(`${g.label} FAIL`);
+          } else if (
+            assessment.flooredVerdict === "CONCERNS" &&
+            assessment.failures.length === 0 &&
+            assessment.concerns.length === 0
+          ) {
+            concerns.push(`${g.label} CONCERNS`);
+          }
+        }
+        continue;
+      }
+      const floored = challengeRowVerdict(input, row, tasks);
+      if (floored === "FAIL") {
+        fails.push(`${g.label} FAIL`);
+        continue;
+      }
+      if (floored === "CONCERNS") {
+        concerns.push(`${g.label} CONCERNS`);
         continue;
       }
     }
+    const isSectionReview =
+      ((workflow === "plan" && g.step === "plan-review") ||
+        (workflow === "design" && g.step === "design-review")) &&
+      row.reviewFindings !== undefined;
+    const sectionAssessment = isSectionReview
+      ? reviewRowAssessment(input, row, workflow, g.step)
+      : undefined;
+    const effectiveVerdict = sectionAssessment?.effectiveVerdict ?? str(row.verdict);
+    if (
+      sectionAssessment !== undefined &&
+      (sectionAssessment.missingReport || sectionAssessment.uncheckedNeedsValidation > 0)
+    ) {
+      if (effectiveVerdict === "FAIL") fails.push(`${g.label} FAIL`);
+      else concerns.push(`${g.label} CONCERNS`);
+      continue;
+    }
+    if (effectiveVerdict !== "FAIL" && effectiveVerdict !== "CONCERNS") continue;
+    if (g.step === "debug-failure-reproduce" && notReproduced) continue;
     if (
       workflow === "build" &&
       g.step === "build-plan-current" &&
@@ -700,11 +731,11 @@ export function buildSummary(input: SummaryInput): Summary {
     const spike = workflow === "design" && g.step === "design-spike";
     const answers = spike
       ? ["design-apply-review"]
-      : review || row.verdict === "FAIL"
+      : review || effectiveVerdict === "FAIL"
         ? (RESOLVED_BY[`${workflow}/${g.step}`] ?? [])
         : [];
     const runAnswers =
-      row.verdict === "FAIL" ? (RESOLVED_BY_RUN[`${workflow}/${g.step}`] ?? []) : [];
+      effectiveVerdict === "FAIL" ? (RESOLVED_BY_RUN[`${workflow}/${g.step}`] ?? []) : [];
     const sub = taskGroupOf(row);
     const needsScope = SAME_SCOPE.has(`${workflow}/${g.step}`);
     const fixScope = needsScope
@@ -722,7 +753,7 @@ export function buildSummary(input: SummaryInput): Summary {
         ({ row: r, index: i }) =>
           i > index &&
           (answers.includes(String(r.step)) || runAnswers.includes(String(r.step))) &&
-          (r.verdict === "PASS" || (review && r.verdict === "CONCERNS")) &&
+          (r.verdict === "PASS" || ((review || spike) && r.verdict === "CONCERNS")) &&
           (r.failures === undefined || r.failures === 0) &&
           (WHOLE_RUN.has(String(r.step)) || taskGroupOf(r) === sub) &&
           (!review || r.attempt === row.attempt) &&
@@ -748,14 +779,25 @@ export function buildSummary(input: SummaryInput): Summary {
         continue;
       }
     }
-    if (answer !== undefined && !spike && answer.row.verdict === "CONCERNS")
+    if (
+      answer !== undefined &&
+      sectionAssessment !== undefined &&
+      sectionAssessment.unsettledCritical > 0
+    ) {
+      concerns.push(
+        `${g.step}: ${sectionAssessment.unsettledCritical} unsettled CRITICAL finding(s) remain for owner review`,
+      );
       reassessed.push(
-        `${g.label} ${String(row.verdict)}, remaining findings assessed by ${String(answer.row.step)}`,
+        `${g.label} ${effectiveVerdict}, unsettled CRITICAL finding(s) addressed by ${String(answer.row.step)} for owner review`,
+      );
+    } else if (answer !== undefined && !spike && answer.row.verdict === "CONCERNS")
+      reassessed.push(
+        `${g.label} ${effectiveVerdict}, remaining findings assessed by ${String(answer.row.step)}`,
       );
     else if (answer !== undefined && !spike && DIAGNOSE.has(`${workflow}/${g.step}`))
       concerns.push(`${g.label} FAIL, tests passed since (${String(answer.row.step)})`);
     else if (answer !== undefined && !spike) resolved.set(g.key, String(answer.row.step));
-    else if (row.verdict === "FAIL") {
+    else if (effectiveVerdict === "FAIL") {
       const rule = RESOLVED_BY_RERUN[`${workflow}/${g.step}`];
       const pause =
         rule === undefined ? undefined : gateRerunPause(input.rows, groups, index, sub, rule, read);
@@ -770,9 +812,10 @@ export function buildSummary(input: SummaryInput): Summary {
   const decided = groups
     .filter((g) => g.step === "build-decision")
     .flatMap((g) => g.rows.flatMap(({ row }) => artifactsOf(row)));
-  const acceptItems = decided.flatMap((rel) =>
-    decisionItems(read, rel, "build")
-      .filter((i) => /^Accept\b/.test(i.decision ?? ""))
+  const acceptItems = decided.flatMap((rel) => {
+    const isPlanReview = isPlanReviewHeader(decisionHeader(read(rel) ?? ""));
+    return decisionItems(read, rel, "build")
+      .filter((i) => !(isPlanReview && i.n === 1) && /^Accept\b/.test(i.decision ?? ""))
       .map((i) => ({
         assumed: i.assumed,
         line: `${rel}: Decision: ${i.decision}`,
@@ -780,26 +823,92 @@ export function buildSummary(input: SummaryInput): Summary {
         n: i.n,
         title: i.title,
         decision: i.decision ?? "",
-      })),
-  );
-  // `Accept (assumed)`: taken without the owner (`ask: false` or headless); ship asks to confirm.
+      }));
+  });
+  // `Accept (assumed)`: taken without the owner (`ask: false` or headless); ship reports it and defers it.
   const assumedItems = acceptItems.filter((a) => a.assumed);
   const assumed = assumedItems.map((a) => a.line);
   const accepted = acceptItems.filter((a) => !a.assumed).map((a) => a.line);
   if (accepted.length > 0)
     concerns.push(`${accepted.length} item(s) accepted at the Decision Pause`);
   if (assumed.length > 0)
-    concerns.push(
-      `${assumed.length} item(s) accepted without the owner (assumed; ship asks to confirm)`,
-    );
+    concerns.push(`${assumed.length} item(s) accepted without the owner (assumed)`);
+  // A manager's answer is never the owner's: every verdict built on one reads CONCERNS.
+  const managerConcerned = new Set<string>();
+  for (const rel of decided)
+    for (const i of decisionItems(read, rel, "build").filter((d) => d.by === "manager")) {
+      managerConcerned.add(`${rel}\0${i.n}`);
+      concerns.push(`Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}`);
+    }
+  for (const r of choiceRowsOf(ownChoices)) {
+    if (r.by !== "manager") continue;
+    const file = str(r.file) ?? str(r.artifact) ?? "";
+    const key = `${file}\0${String(r.q ?? "")}`;
+    if (file !== "" && managerConcerned.has(key)) continue;
+    if (file !== "" && typeof r.q === "number" && read(file) !== null) {
+      const foldedItem = decisionItems(read, file).find((d) => d.n === r.q);
+      if (foldedItem !== undefined && foldedItem.by !== "manager") continue;
+    }
+    if (
+      r.point === "build.sensitive-file" ||
+      r.point === "debug.sensitive-file" ||
+      str(r.words) !== undefined ||
+      str(r.evidence) !== undefined
+    ) {
+      const ev = str(r.evidence) === undefined ? "" : ` (${str(r.evidence)})`;
+      concerns.push(
+        `Protected edit approved by the manager, not the owner: ${String(r.question ?? "")}${ev}`,
+      );
+    }
+  }
   // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
+  const suppressedPlan =
+    workflow === "ship" || workflow === "build"
+      ? suppressedPlanReviewFiles(read, "", input.decisionFiles)
+      : new Set<string>();
+  const ownerConfirmedPlan =
+    input.planReviewed === true ||
+    ((workflow === "ship" || workflow === "build") &&
+      hasOwnerPlanReview(read, "", input.decisionFiles));
+  const latestAssumedPlanFile =
+    workflow === "ship" && !ownerConfirmedPlan
+      ? input.decisionFiles
+          .filter((f) => {
+            const text = read(f);
+            return (
+              text !== null &&
+              isPlanReviewHeader(decisionHeader(text)) &&
+              decisionItems(read, f).some((i) => i.n === 1 && i.assumed)
+            );
+          })
+          .sort((a, b) =>
+            a
+              .slice(a.lastIndexOf("/") + 1)
+              .localeCompare(b.slice(b.lastIndexOf("/") + 1), undefined, { numeric: true }),
+          )
+          .at(-1)
+      : undefined;
+  const planReviewState: PlanReviewState = {
+    ownerConfirmed: ownerConfirmedPlan,
+    suppressed: suppressedPlan,
+    ...(latestAssumedPlanFile === undefined ? {} : { latestAssumedFile: latestAssumedPlanFile }),
+  };
   const unconfirmedItems =
     workflow === "ship"
-      ? input.decisionFiles.flatMap((rel) =>
-          decisionItems(read, rel)
-            .filter((i) => i.assumed)
-            .map((i) => ({ rel, item: i })),
-        )
+      ? input.decisionFiles.flatMap((rel) => {
+          const hadAssumed = new Set(
+            decisionRows(read, rel)
+              .filter((r) => r.type === "decision-answer" && r.assumed === true)
+              .map((r) => Number(r.q)),
+          );
+          return decisionItems(read, rel)
+            .filter(
+              (i) =>
+                (i.assumed || (hadAssumed.has(i.n) && !isOwnerAccepted(i) && !i.verified)) &&
+                !(i.n === 1 && suppressedPlan.has(rel)),
+            )
+            .map((i) => ({ rel, item: i }));
+        })
       : [];
   if (unconfirmedItems.length > 0)
     concerns.push(
@@ -810,6 +919,8 @@ export function buildSummary(input: SummaryInput): Summary {
     concerns.push(`${grillAssumed.length} grill answer(s) assumed without the owner`);
   if (input.deferralsAdded > 0)
     concerns.push(`${input.deferralsAdded} deferral(s) from this run remain open`);
+  const unreviewedPlan = workflow === "build" && input.planReviewed === false;
+  if (unreviewedPlan) concerns.unshift("Built from a plan you haven't reviewed");
 
   const verdict: SummaryVerdict =
     fails.length > 0 ? "FAIL" : concerns.length > 0 ? "CONCERNS" : "PASS";
@@ -867,7 +978,7 @@ export function buildSummary(input: SummaryInput): Summary {
       .filter((a) => !covered.has(`${a.rel}\0${a.n}`))
       .map(
         (a) =>
-          `- build Q${a.n} ${a.title}: taken as ${a.decision}. Needs your confirmation: ship asks. (\`${a.rel}\`)`,
+          `- build Q${a.n} ${a.title}: taken as ${a.decision}. Not confirmed: ship reports it and defers it. (\`${a.rel}\`)`,
       ),
     ...unconfirmedItems
       .filter((u) => !covered.has(`${u.rel}\0${u.item.n}`))
@@ -878,8 +989,58 @@ export function buildSummary(input: SummaryInput): Summary {
           }; each is a needs-decision deferral. (\`${u.rel}\`)`,
       ),
   ];
-  const taken = [...choices.map((r) => choiceLine(r, workflow, read)), ...legacy];
+  const agentLines = (input.agentDecisions ?? []).map((row) => {
+    const d = (row.decided ?? {}) as { step?: unknown; goal?: unknown };
+    const step = typeof d.step === "number" ? ` Decided by step ${d.step}` : " Decided by an agent";
+    const goal = typeof d.goal === "string" ? `, goal: ${d.goal}` : "";
+    return `- \`${String(row.key)}\`.${step}${goal}.`;
+  });
+  const unlinked = input.unlinkedAgentDecisions ?? 0;
+  const unlinkedLines =
+    unlinked > 0
+      ? [
+          `- ${unlinked} agent-written ledger row${unlinked === 1 ? "" : "s"} since this run began ${unlinked === 1 ? "has" : "have"} no run link (written before run linking or by another run), so linkage is unavailable and ${unlinked === 1 ? "it is" : "they are"} not listed here.`,
+        ]
+      : [];
+  const planReviewLines =
+    unreviewedPlan && !choices.some((r) => r.point === "build.plan")
+      ? ["- Plan review: Built from a plan you haven't reviewed (no owner review recorded)."]
+      : [];
+  const taken = [
+    ...planReviewLines,
+    ...choices.map((r) => choiceLine(r, workflow, read, planReviewState)),
+    ...agentLines,
+    ...unlinkedLines,
+    ...legacy,
+  ];
   out.push("", "## Decisions Taken Without You", "", ...(taken.length > 0 ? taken : ["None"]));
+
+  const statusRows = (input.unstickRows ?? input.rows).filter(
+    (r): r is StatusRow => typeof r.type === "string",
+  );
+  const unsticks = managerUnstickEpisodes(statusRows);
+  if (unsticks.length > 0) {
+    const commitRows = unsticks.reduce((sum, ep) => sum + ep.rows, 0);
+    const cell = (v: string) => oneLine(v).replace(/\|/g, "\\|") || "-";
+    const pair = (before: string, after: string) =>
+      before || after ? `${cell(before)} → ${cell(after)}` : "-";
+    out.push(
+      "",
+      "## Manager Unsticks",
+      "",
+      `Episodes: ${unsticks.length} (${commitRows} commit ${commitRows === 1 ? "row" : "rows"}).`,
+      "",
+      "| Episode | Step | Effort | Model | Commits | Files | Why |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    );
+    for (const ep of unsticks) {
+      const commits = ep.commits.map((c) => `\`${cell(c)}\``).join(", ") || "-";
+      const files = ep.files.map((f) => `\`${cell(f)}\``).join(", ") || "-";
+      out.push(
+        `| \`${cell(ep.episode)}\` | ${cell(ep.step)} | ${pair(ep.effortBefore, ep.effortAfter)} | ${pair(ep.modelBefore, ep.modelAfter)} | ${commits} | ${files} | ${cell(ep.why)} |`,
+      );
+    }
+  }
 
   out.push(
     "",
@@ -893,8 +1054,16 @@ export function buildSummary(input: SummaryInput): Summary {
     const artifact = artifactsOf(row)
       .map((a) => `\`${a}\``)
       .join(", ");
+    const displayVerdict =
+      workflow === "build" && g.step === "build-challenge"
+        ? challengeRowVerdict(input, row, tasks)
+        : ((workflow === "plan" && g.step === "plan-review") ||
+              (workflow === "design" && g.step === "design-review")) &&
+            row.reviewFindings !== undefined
+          ? reviewRowAssessment(input, row, workflow, g.step).effectiveVerdict
+          : (str(row.verdict) ?? "-");
     out.push(
-      `| ${g.label} | ${str(row.verdict) ?? "-"} | ${typeof row.failures === "number" ? row.failures : "-"} | ${g.rows.length} | ${artifact || "-"} |`,
+      `| ${g.label} | ${displayVerdict} | ${typeof row.failures === "number" ? row.failures : "-"} | ${g.rows.length} | ${artifact || "-"} |`,
     );
   }
 
@@ -918,8 +1087,16 @@ export function buildSummary(input: SummaryInput): Summary {
   for (const { g, row } of groups
     .flatMap((g) => g.rows.map(({ row, index }) => ({ g, row, index })))
     .sort((a, b) => a.index - b.index)) {
+    const displayVerdict =
+      workflow === "build" && g.step === "build-challenge"
+        ? challengeRowVerdict(input, row, tasks)
+        : ((workflow === "plan" && g.step === "plan-review") ||
+              (workflow === "design" && g.step === "design-review")) &&
+            row.reviewFindings !== undefined
+          ? reviewRowAssessment(input, row, workflow, g.step).effectiveVerdict
+          : (str(row.verdict) ?? "-");
     out.push(
-      `| ${g.label} | ${str(row.verdict) ?? "-"} | ${String(row.attempt ?? "-")} | ${
+      `| ${g.label} | ${displayVerdict} | ${String(row.attempt ?? "-")} | ${
         artifactsOf(row)
           .map((a) => `\`${a}\``)
           .join(", ") || "-"
@@ -939,7 +1116,13 @@ export function buildSummary(input: SummaryInput): Summary {
       out.push(
         `- challenge-1 skipped: small change (${String(gate.linesChanged)} lines, ${String(gate.filesChanged)} files)`,
       );
-    if (appended.length === 0 && low.length === 0 && !skipped) out.push("None");
+    const totalUnmarkedConfidence = unmarkedFindings.length;
+    const hasValidationSummary =
+      rejectedFindings.length > 0 ||
+      unsettledHighFindings.length > 0 ||
+      totalUnmarkedConfidence > 0;
+    if (appended.length === 0 && low.length === 0 && !skipped && !hasValidationSummary)
+      out.push("None");
     for (const t of appended)
       out.push(
         `- Task ${t.task} — ${SEVERITY.exec(t.text)![1]} — ${t.done ? "ticked" : "not ticked"} (\`${t.path}\`)`,
@@ -949,6 +1132,35 @@ export function buildSummary(input: SummaryInput): Summary {
       const label =
         r.reason === "out-of-goal" ? `Out of goal, ${String(r.severity ?? "?")}` : "LOW";
       out.push(`- ${label}, ${state}: ${String(r.key ?? "")} — ${String(r.description ?? "")}`);
+    }
+    if (totalUnmarkedConfidence > 0) {
+      out.push(`- unmarkedConfidence: ${totalUnmarkedConfidence}`);
+    }
+    const ranRejected = rejectedFindings.filter((r) => r.basis !== "read");
+    const readRejected = rejectedFindings.filter((r) => r.basis === "read");
+    if (ranRejected.length > 0) {
+      out.push("", "### Rejected Findings", "");
+      for (const r of ranRejected) {
+        out.push(
+          `- ${r.id} ${r.severity} ${r.location} — ${r.title} (${r.basis}): ${oneLine(r.why)}`,
+        );
+      }
+    }
+    if (readRejected.length > 0) {
+      out.push("", "### Read-Based Rejections", "");
+      for (const r of readRejected) {
+        out.push(
+          `- ${r.id} ${r.severity} ${r.location} — ${r.title} (read-based): ${oneLine(r.why)}`,
+        );
+      }
+    }
+    if (unsettledHighFindings.length > 0) {
+      out.push("", "### Unsettled High/Critical Findings", "");
+      for (const u of unsettledHighFindings) {
+        out.push(
+          `- ${u.id} ${u.severity} ${u.location} — ${u.title}${u.why ? `: ${oneLine(u.why)}` : ""}`,
+        );
+      }
     }
   }
 
@@ -980,6 +1192,72 @@ export function buildSummary(input: SummaryInput): Summary {
       out.push(
         `- TASK ${String(r.task)} added by the build: takes over \`${oneLine(String(r.name))}\` in \`${oneLine(String(r.test))}\` from TASK ${String(r.from)} — ${oneLine(String(r.reason ?? ""))}`,
       );
+
+    // Side-by-side proof table for active-run `test-proof` rows; omitted on clean builds.
+    const proofRows = input.rows.filter(
+      (r) =>
+        r.type === "test-proof" &&
+        (r.workflow === undefined || r.workflow === "build") &&
+        typeof r.test === "string" &&
+        typeof r.testName === "string",
+    );
+    if (proofRows.length > 0) {
+      const esc = (s: string) => oneLine(s).replaceAll("|", "\\|");
+      out.push(
+        "",
+        "## Test Proofs",
+        "",
+        "| Task | Test | Original Red | Proof Path | Pre-Fix SHA | Failing Assertion | Verdict |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+      );
+      for (const r of proofRows) {
+        const taskLabel = typeof r.task === "number" ? `TASK ${r.task}` : "—";
+        const testCell = `\`${esc(String(r.test))}\` :: \`${esc(String(r.testName))}\``;
+        const orig =
+          r.originalRed && typeof r.originalRed === "object"
+            ? (r.originalRed as Record<string, unknown>)
+            : undefined;
+        const origState = typeof orig?.state === "string" ? orig.state : "missing";
+        const origMsg =
+          typeof orig?.failureMessage === "string" && orig.failureMessage.trim()
+            ? ` — ${esc(orig.failureMessage)}`
+            : "";
+        const origCell = `\`${esc(origState)}\`${origMsg}`;
+        const outcomeCell = typeof r.outcome === "string" ? `\`${esc(r.outcome)}\`` : "—";
+        const shaCell =
+          typeof r.preFixSha === "string" && r.preFixSha.length > 0
+            ? `\`${esc(r.preFixSha.slice(0, 7))}\``
+            : "—";
+        const reviewer =
+          r.reviewer && typeof r.reviewer === "object"
+            ? (r.reviewer as Record<string, unknown>)
+            : undefined;
+        const replayFailure =
+          r.replayFailure && typeof r.replayFailure === "object"
+            ? (r.replayFailure as Record<string, unknown>)
+            : undefined;
+        const assertionRaw =
+          (typeof reviewer?.assertion === "string" && reviewer.assertion.trim()
+            ? reviewer.assertion
+            : undefined) ??
+          (typeof replayFailure?.message === "string" && replayFailure.message.trim()
+            ? replayFailure.message
+            : undefined);
+        const assertionCell = assertionRaw
+          ? esc(
+              scrubSecrets(assertionRaw, input.root ?? process.cwd()).slice(
+                0,
+                MAX_TEST_PROOF_ASSERTION_CHARS,
+              ),
+            )
+          : "—";
+        const verdictCell =
+          typeof reviewer?.verdict === "string" ? `\`${esc(reviewer.verdict)}\`` : "—";
+        out.push(
+          `| ${taskLabel} | ${testCell} | ${origCell} | ${outcomeCell} | ${shaCell} | ${assertionCell} | ${verdictCell} |`,
+        );
+      }
+    }
   }
 
   if (workflow === "plan") {
@@ -1026,14 +1304,14 @@ export function buildSummary(input: SummaryInput): Summary {
   }
 
   // Documentation warnings: advisory only, never part of the verdict.
-  const docWarnings = documentationWarnings(input.rows, read);
-  if (docWarnings.length > 0) {
+  const unfilledDocs = input.unfilledDocs ?? [];
+  if (unfilledDocs.length > 0) {
     out.push("", "## Documentation Warnings", "");
-    for (const w of docWarnings) {
-      out.push(`- **${w.topic}** (${w.gap}) — \`${w.recommendedPath}\``);
-      for (const e of w.evidence) out.push(`  - Evidence: ${e}`);
-      for (const a of w.actions) out.push(`  - Action: ${a}`);
-    }
+    for (const doc of unfilledDocs) out.push(`- \`${doc.path}\` — ${doc.state}`);
+    out.push(
+      "",
+      "Fill these project documents in the order of `.bkit/templates.md` § Project docs — adoption order.",
+    );
   }
 
   // Risks and action items.
@@ -1075,6 +1353,61 @@ export function buildSummary(input: SummaryInput): Summary {
   }
   out.push("", "## Risks and Action Items", "", ...(items.length > 0 ? items : ["None"]));
 
+  if (workflow === "build") {
+    const groups = new Map<string, { given: Set<string>; read: Set<string> }>();
+    const evidence = (group: string) => {
+      const entry = groups.get(group) ?? { given: new Set<string>(), read: new Set<string>() };
+      groups.set(group, entry);
+      return entry;
+    };
+    const seen = new Set<string>();
+    for (const row of input.rows) {
+      for (const artifact of artifactsOf(row)) {
+        if (seen.has(artifact)) continue;
+        const install = artifact.endsWith("/build-install-skills.md");
+        const logGroup = /build-plan-(?:tests|tasks)-(\d+)-log\.md$/.exec(artifact)?.[1];
+        const remediation =
+          row.step === "build-plan-gaps-remediate" ||
+          row.step === "build-plan-gaps-remediate-holistic";
+        if (!install && logGroup === undefined && !remediation) continue;
+        seen.add(artifact);
+        const text = input.read(artifact);
+        if (text === null) continue;
+        if (install) {
+          const section = text.split(/^## Skills by Group\s*$/m)[1]?.split(/^## /m)[0] ?? "";
+          for (const line of section.split("\n")) {
+            const mapping = SKILL_GROUP_LINE.exec(line);
+            if (!mapping) continue;
+            const entry = evidence(mapping[1]!);
+            for (const skill of mapping[2]!.split(/[\s,`]+/))
+              if (isGivableSkillPath(skill)) entry.given.add(skill);
+          }
+        } else {
+          for (const skill of text.matchAll(
+            /^SKILL — read: `(\.agents\/skills\/[^`/]+\/SKILL\.md)`/gm,
+          ))
+            evidence(logGroup ?? String(taskGroupOf(row) ?? "Holistic")).read.add(skill[1]!);
+        }
+      }
+    }
+    if (groups.size > 0) {
+      out.push("", "## Skills", "", "| Group | Given | Read |", "| --- | --- | --- |");
+      const list = (paths: Set<string>) => [...paths].map((p) => `\`${p}\``).join(", ") || "None.";
+      for (const [group, entry] of groups)
+        out.push(`| ${group} | ${list(entry.given)} | ${list(entry.read)} |`);
+    }
+  }
+
+  if (workflow === "ship") {
+    const artifact = input.rows
+      .flatMap(artifactsOf)
+      .find((a) => a.endsWith("/ship-prune-skills.md"));
+    const report = artifact === undefined ? null : input.read(artifact);
+    if (report !== null) {
+      const body = report.trim();
+      out.push("", body.startsWith("## Pruned Skills") ? body : `## Pruned Skills\n\n${body}`);
+    }
+  }
   out.push("", "## Recommended Next Step", "", "```text", nextStep, "```");
   if (step.or !== undefined && !notReproduced)
     out.push("", `Or, to address the reasons first: \`${withRef(step.or)}\``);

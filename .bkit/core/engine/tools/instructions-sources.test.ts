@@ -27,6 +27,7 @@ import {
   parseRuleEntries,
   refExists,
   ruleBullets,
+  sectionOf,
   syncCatalogs,
   syncRules,
   type RuleMasters,
@@ -37,7 +38,6 @@ const read = (rel: string) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8"
 const STORE = read(".bkit/instructions.md");
 const MASTERS: RuleMasters = {
   bkit: read(".bkit/core/.agents/rules.md"),
-  project: read(".agents/rules.md"),
 };
 const exists = (ref: string, section?: string) => refExists(REPO_ROOT, ref, section);
 
@@ -76,27 +76,15 @@ const STORE_MD = [
   "**Two:** second rule.",
   "```",
   "",
-  "## Project Rules",
-  "### mine",
-  "- rule: Project Rules",
-  "",
-  "```text",
-  "**Mine:** a project rule.",
-  "```",
-  "",
   "## Clauses",
 ].join("\n");
 
-const FIXTURE: RuleMasters = { bkit: RULES_MD, project: RULES_MD };
+const FIXTURE: RuleMasters = { bkit: RULES_MD };
 const yes = () => true;
 
-describe("rules and Project Rules", () => {
-  it("ruleBullets reads the bkit block and the Project Rules section, in file order", () => {
-    expect(ruleBullets(RULES_MD, "bkit")).toEqual([
-      "**One:** first rule.",
-      "**Two:** second rule.",
-    ]);
-    expect(ruleBullets(RULES_MD, "project")).toEqual(["**Mine:** a project rule."]);
+describe("Rules", () => {
+  it("ruleBullets reads the bkit block only, in file order", () => {
+    expect(ruleBullets(RULES_MD)).toEqual(["**One:** first rule.", "**Two:** second rule."]);
   });
 
   it("parseRuleEntries reads name, text, retired and refs", () => {
@@ -114,14 +102,13 @@ describe("rules and Project Rules", () => {
   });
 
   it("rule entries match rules.md bullets one to one", () => {
-    const deleted = { ...FIXTURE, bkit: RULES_MD.replace("- **Two:** second rule.\n", "") };
+    const deleted = { bkit: RULES_MD.replace("- **Two:** second rule.\n", "") };
     const findings = checkRules(STORE_MD, deleted, yes);
     expect(findings.join("\n")).toMatch(/`two`: no rules.md bullet at position 2/);
   });
 
   it("a rule inserted mid-list needs no edit to any other entry", () => {
     const inserted = {
-      ...FIXTURE,
       bkit: RULES_MD.replace("- **Two:**", "- **Middle:** a new rule.\n- **Two:**"),
     };
     const store = STORE_MD.replace(
@@ -141,13 +128,13 @@ describe("rules and Project Rules", () => {
   });
 
   it("two rules with one name fail, since names are rule IDs", () => {
-    expect(checkRules(STORE_MD.replace("### mine", "### one"), FIXTURE, yes)).toContain(
+    expect(checkRules(STORE_MD.replace("### two", "### one"), FIXTURE, yes)).toContain(
       "`one`: name used by another rule; names are rule IDs",
     );
   });
 
   it("a reworded rules.md bullet fails until sync retires the old text", () => {
-    const reworded = { ...FIXTURE, bkit: RULES_MD.replace("second rule.", "the second rule.") };
+    const reworded = { bkit: RULES_MD.replace("second rule.", "the second rule.") };
     expect(checkRules(STORE_MD, reworded, yes).join("\n")).toMatch(/`two`: text differs/);
     const synced = syncRules(STORE_MD, reworded);
     expect(checkRules(synced, reworded, yes)).toEqual([]);
@@ -155,6 +142,20 @@ describe("rules and Project Rules", () => {
     expect(two.text).toBe("**Two:** the second rule.");
     expect(two.retired).toEqual(["**Two:** second rule."]);
     expect(syncRules(synced, reworded)).toBe(synced);
+  });
+
+  it("a rule reworded back and forth retires neither its current text nor a duplicate", () => {
+    const original = { bkit: RULES_MD };
+    const reworded = { bkit: RULES_MD.replace("second rule.", "the second rule.") };
+    const back = syncRules(syncRules(STORE_MD, reworded), original);
+    const twoBack = parseRuleEntries(back, "Rules")[1]!;
+    expect(twoBack.text).toBe("**Two:** second rule.");
+    expect(twoBack.retired).toEqual(["**Two:** the second rule."]);
+    const again = syncRules(back, reworded);
+    const twoAgain = parseRuleEntries(again, "Rules")[1]!;
+    expect(twoAgain.text).toBe("**Two:** the second rule.");
+    expect(twoAgain.retired).toEqual(["**Two:** second rule."]);
+    expect(checkRules(again, reworded, yes)).toEqual([]);
   });
 
   it("a refs section that does not exist fails", () => {
@@ -173,6 +174,52 @@ describe("rules and Project Rules", () => {
 
   it("the repo store matches rules.md", () => {
     expect(checkRules(STORE, MASTERS, exists)).toEqual([]);
+  });
+
+  it("a rule below bkit:end needs no entry", () => {
+    const withProjectRule = {
+      bkit: `${RULES_MD}\n- **Extra:** another project rule.`,
+    };
+    expect(checkRules(STORE_MD, withProjectRule, yes)).toEqual([]);
+    expect(syncRules(STORE_MD, withProjectRule)).toBe(STORE_MD);
+  });
+
+  it("a Project Rules section in the store is reported", () => {
+    const withProjectSection = STORE_MD.replace(
+      "## Clauses",
+      [
+        "## Project Rules",
+        "### mine",
+        "- rule: Project Rules",
+        "",
+        "```text",
+        "**Mine:** a project rule.",
+        "```",
+        "",
+        "## Clauses",
+      ].join("\n"),
+    );
+    expect(checkRules(withProjectSection, FIXTURE, yes).join("\n")).toMatch(/Project Rules/);
+  });
+
+  it("the repo store holds no Project Rules section", () => {
+    expect(sectionOf(STORE, "Project Rules")).toBeUndefined();
+    expect(checkRules(STORE, MASTERS, exists)).toEqual([]);
+  });
+
+  it("decision-order and decide-or-ask match their rules.md master", () => {
+    const entries = parseRuleEntries(STORE, "Rules");
+    const masterBullets = ruleBullets(MASTERS.bkit);
+    for (const [name, label] of [
+      ["decision-order", "**Decision order:**"],
+      ["decide-or-ask", "**Decide or ask:**"],
+    ] as const) {
+      const entry = entries.find((e) => e.name === name);
+      expect(entry, `store entry ${name}`).toBeDefined();
+      const master = masterBullets.filter((b) => b.startsWith(label));
+      expect(master, `${label} bullet in .bkit/core/.agents/rules.md`).toHaveLength(1);
+      expect(entry?.text).toBe(master[0]);
+    }
   });
 });
 

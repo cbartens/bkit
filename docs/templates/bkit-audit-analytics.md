@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -19,7 +19,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Tracking decays quietly: an event renamed on one side only, funnel steps that stop firing after a refactor, tags that load before consent, and personal values in properties. Nothing errors, and the product still decides on the numbers. The code is the tracking plan as implemented. The failure this audit targets is a number the product trusts that the code no longer sends, or a payload that carries a person. What counts as personal, what consent requires and how far deletion must reach are `bkit-audit-privacy`'s rules. This audit applies them to payloads and consent mode.
 

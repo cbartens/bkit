@@ -1,0 +1,147 @@
+== Part A: plan-review / scope-check / design-review reports
+{
+  "reports": 213,
+  "passItemsRuleToday": 187,
+  "failItemsRuleToday": 26,
+  "newReaderRefusedOnPassingReport": 0,
+  "newReaderRefusedOnFailingReport": 0,
+  "itemsRead": 2099,
+  "emptyTitles": 0,
+  "boldLeadTitles": 1702,
+  "firstSentenceTitles": 397,
+  "titleLengthChars": {
+    "min": 1,
+    "p50": 64,
+    "p95": 200,
+    "max": 1174
+  },
+  "itemCountDiffersFromCountedItems": 0,
+  "nondeterministicReads": 0,
+  "oldItemsWithAFieldSubLine": 3,
+  "oldItemsWithInlineConfidenceEvidencePrior": 10,
+  "duplicateKeysWithinOneReport": 41,
+  "reportsWithDuplicateKeys": 10
+}
+refusal examples: []
+duplicate-key examples: [
+  'docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v2-2.md: |CRITICAL|Location',
+  'docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v2-2.md: |CRITICAL|Evidence',
+  'docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v2-2.md: |CRITICAL|Failure',
+  'docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v2-2.md: |CRITICAL|Required plan edit',
+  'docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v2.md: |CRITICAL|Evidence',
+  'docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v2.md: |CRITICAL|Gap',
+  'docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v2.md: |CRITICAL|Required plan change',
+  'docs/plans/202611/logs/787-show-authoring-rules/design-review-2.md: |OPTIONAL|Severity'
+]
+old field sub-line examples: [
+  'docs/plans/202612/logs/883-validate-findings-make/design-review-2.md:80 {"Evidence":"the design defines `id` as `{S}{round}-{n}` with `n` the position after the merge, and the check row as `{id, step, round, result, reason, evidence, sha}` with no finding key. `bkit-build.md:1109` sends exit 22 or 23 of `challenge merge` back through sub-steps 3 to 5 once: the reviewers write new reports and `steps finish --attempt=next` runs again. In the new flow exit 23 comes from the second merge, after the checks were recorded. The new reports number findings from scratch, so row `C1-3` now names a different finding."}',
+  'docs/plans/202612/logs/883-validate-findings-make/design-review-2.md:88 {"Evidence":"`bkit-build.md` Step 11 runs `steps finish` (sub-step 4) before `challenge merge` (sub-step 5), and `steps.ts` writes the `step-done` row with the reviewers\' worst-of verdict at that point. `status.jsonl` is append-only, and the design says the floor is \\"applied by `challenge merge` and `steps finish`\\" without naming a row, a field or a reader. For plan and design review, `steps finish` is the last write before any check."}',
+  'docs/plans/202612/logs/883-validate-findings-make/design-review-2.md:92 {"Evidence":"`needs-validation` is every `possible` High or Critical finding, and the reviewer sets `possible`. The issue\'s own counts show rounds adding dozens of findings (399 added tasks in 76 plans; one build added 42). `challenge merge` caps new tasks per merge at `maxChallengeTasks` (4 x `maxPerGroup`, `challenge.ts:55`), but no cap exists on checks. The design\'s mitigations (one check per finding, read-only commands, rows instead of context) lower the cost per check, not the count. Its own Risks section reports the orchestrator over the 160,000-token cap in 35 of 78 recorded runs."}'
+]
+{
+  "passingTodayWithH3HeadedFindings": [
+    "docs/plans/202611/logs/254-add-pi-dev/design-review-1.md",
+    "docs/plans/202611/logs/787-show-authoring-rules/design-review-2.md",
+    "docs/plans/202611/logs/836-record-host-model/design-review-1.md",
+    "docs/plans/202611/logs/836-record-host-model/design-review-2.md"
+  ],
+  "passingTodayWithDuplicateKeys": [
+    "docs/plans/202611/logs/787-show-authoring-rules/design-review-2.md",
+    "docs/plans/202611/logs/895-one-question-format/plan-scope-check.md",
+    "docs/plans/202611/logs/911-ship-failed-merge/plan-review-2.md",
+    "docs/plans/202611/logs/916-tests-lock-waiting/plan-scope-check.md",
+    "docs/plans/202611/logs/918-ad-hoc-agent/plan-review-2.md",
+    "docs/plans/202611/logs/918-ad-hoc-agent/plan-scope-check.md",
+    "docs/plans/202612/logs/1169-cut-hardening-stops/plan-review-2.md"
+  ],
+  "duplicateKeysInPassingReports": 22,
+  "shortTitleExamples": [
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v3-2.md:44 \"Plan\"",
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v2.md:15 \"Gap\"",
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v2.md:21 \"Gap\"",
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v2.md:27 \"Gap\"",
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v3.md:15 \"Gap\"",
+    "docs/plans/202611/logs/891-build-gate-stuck/plan-scope-check.md:31 \"The `\"",
+    "docs/plans/202611/logs/903-build-owner-s/plan-review-2.md:57 \"`\"",
+    "docs/plans/202611/logs/915-min-push-ignores/plan-review-2.md:88 \"CRLF\""
+  ],
+  "inlineFieldExamples": [
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v2-2.md:38",
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v2-2.md:45",
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-review-v2-2.md:52",
+    "docs/plans/202610/logs/715-retire-lite-workflows/plan-scope-check-v2.md:14"
+  ]
+}
+== Part A1b: title rules on reports that pass today (duplicate keys = collapsed items)
+{
+  "boldLeadElseFirstSentence": {
+    "dupKeys": 22,
+    "reports": 7,
+    "p95Len": 200
+  },
+  "boldLeadPlusNextSentence": {
+    "dupKeys": 2,
+    "reports": 1,
+    "p95Len": 464
+  },
+  "wholeTopLine": {
+    "dupKeys": 2,
+    "reports": 1,
+    "p95Len": 1273
+  }
+}
+== Part A2: new field lines on docs/plans/202612/logs/981-design-stop-between/plan-review-1.md
+{
+  "subLineFields": {
+    "Confidence": "possible",
+    "Evidence": "`.bkit/core/engine/commands/land.ts:40`",
+    "Location": "`.bkit/core/engine/commands/land.ts:40`"
+  },
+  "subLineTitle": "(plan edit) Exhaustive `pushToDev` callers missing from TASK 2 (`DevPush` union extension breaks compilation)",
+  "countedItemsBefore": 6,
+  "countedItemsAfterSubLines": 6,
+  "countedItemsOddAfterSubLines": null,
+  "inlineFields": {},
+  "inlineFlagged": true,
+  "outOfSetConfidence": "refused: out-of-set variant:13: Confidence \"high\" is not proven|likely|possible"
+}
+== Part B: build-challenge-N.md reports
+{
+  "reports": 202,
+  "parseFindingsOkToday": 200,
+  "parseFindingsRefusedToday": 2,
+  "findingsToday": 370,
+  "newRefusalsOnReportsThatParseToday": 0,
+  "oldBlocksWithConfidence": 0,
+  "oldBlocksWithEvidenceLine": 0,
+  "oldBlocksWithPrior": 0,
+  "locationValueChangedByWiderMeta": 0
+}
+today's refusal kinds: {
+  'verdict CONCERNS but no task block under ## Findings Log — the report is not in task-block': 2
+}
+== Part B2: new fields in docs/plans/202610/logs/699-engine-run-completeness/build-challenge-1.md meta line 16
+{
+  "planBlockErrors": [],
+  "parseFindingsSameAsBefore": true,
+  "firstFindingAfter": {
+    "severity": "MEDIUM",
+    "cls": "mechanical",
+    "fixable": true,
+    "location": ".bkit/core/engine/checks/status-holes.ts:592",
+    "title": "A run whose journal sees only ambient commands (gate scripts, hooks) and none of the workflow's own `\"{BKIT}\"` calls is still HOLEY after the TASK 22 fix, because the \"before the first `engine-call` row\" cut-off keys on any call: this run's own `status.jsonl` holds 102 build `engine-call` rows, all `disk prune` / `ci prose` / `ci slop` (zero `steps finish`), against 129 `step-done` rows, and `BKIT_ENGINE_JOURNAL=off node dist/cli.js completeness check --file=docs/plans/202610/logs/699-engine-run-completeness/status.jsonl` reports 41 evidence holes each lacking `steps finish`, so the close row TASK 22 set out to keep clean will still make the ship start warn (same pattern on a consumer that runs `bkit upgrade` on a feature branch: the worktree's scripts journal, the main checkout's `{BKIT}` does not)",
+    "doneWhen": "a visit whose own row-writing call (`steps finish` / `steps done` / the call that wrote its `step-done` row) has no journaled `engine-call` in its owned gaps is judged steps-only (no evidence hole, no `unexercised`), the way pre-journal visits are today; a visit whose writer call is journaled but which lacks another required call is still an evidence hole; and this run's own `status.jsonl` reports no evidence hole for a visit with no journaled `steps finish`. (The `journalSuspect` heartbeat does not fire on this shape either: `callCount` is 102, so `preJournal` is false.)",
+    "tests": [
+      "`.bkit/core/engine/checks/status-holes.test.ts` `a run whose journal saw only ambient calls reports no evidence hole for steps whose finish call was not journaled` fails on `build-worktree-setup`, `build-b` and `build-close-workflow` listed in `evidenceHoles` (probed) for rows `[call disk prune, step build-worktree-setup, call disk prune, step build-b, step build-close-workflow]` checked against the TASK 22 test's three-step contract"
+    ]
+  },
+  "widerMetaFields": {
+    "Severity": "MEDIUM",
+    "Class": "mechanical",
+    "Fixable": "true",
+    "Location": "`.bkit/core/engine/checks/status-holes.ts:592`",
+    "Confidence": "possible",
+    "Prior": "C1-2"
+  },
+  "evidenceOwnLine": "`src/a.ts:10` quoted line"
+}

@@ -136,6 +136,8 @@ jobs:
       skip: ${{ steps.ctx.outputs.skip }}
       phase: ${{ steps.ctx.outputs.phase }}
       arg: ${{ steps.ctx.outputs.arg }}
+      issue: ${{ steps.ctx.outputs.issue }}
+      fid: ${{ steps.ctx.outputs.fid }}
     steps:
       # With no router credential set, nothing below runs (no counter row, no checkout).
       # Which single job starts is decided by `Select agent job` after checkout.
@@ -338,11 +340,18 @@ jobs:
             fi
           fi
           bkit_cli() { (cd "$HEAD_DIR" && "$BKIT_BIN" "$@"); }
+          WAIT_RESUMED=false
+          ISSUE=""
+          FID=""
           if [ "$EVENT" = "workflow_dispatch" ]; then
             # Dispatched: phase + issue come straight from inputs.
             PHASE="$IN_PHASE"
             ARG="$IN_ISSUE"
-            FID="$IN_ISSUE"
+            if [[ "$IN_ISSUE" =~ ^#?[0-9]+$ || "$IN_ISSUE" =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]]; then
+              ISSUE="${IN_ISSUE#\#}"
+            else
+              FID="$IN_ISSUE"
+            fi
           else
             # CI-driven: success -> ship, failure -> debug; route by branch + conclusion.
             case "$CONCLUSION" in
@@ -528,6 +537,43 @@ jobs:
                 bkit_gate_row no-agent "bkit:auto present, no agent job selected"
                 return 1
               fi
+              if printf '%s' "$reply" | jq -e '.labels | index("bkit:question") != null' > /dev/null 2>&1; then
+                local wait_rc=0 wait_reply="" wait_waiting="" wait_answered="" wait_wf=""
+                wait_reply=$(bkit_cli workflows waiting --phase="$PHASE" --issue="$gate_issue" --fid="$FID" --check-answered --json 2>/dev/null) || wait_rc=$?
+                if [ "$wait_rc" -ne 0 ]; then
+                  echo "::warning::[bkit-cloud] gate: unreadable (reason=waiting-exit-$wait_rc) — bkit workflows waiting failed; no agent starts."
+                  bkit_gate_row unreadable "reason=waiting-exit-$wait_rc"
+                  return 1
+                fi
+                if ! printf '%s' "$wait_reply" | jq -e '(.waiting | type == "boolean") and (.answered | type == "boolean")' > /dev/null 2>&1; then
+                  echo "::warning::[bkit-cloud] gate: unreadable (reason=waiting-unparseable) — bkit workflows waiting printed unreadable JSON; no agent starts."
+                  bkit_gate_row unreadable "reason=waiting-unparseable"
+                  return 1
+                fi
+                wait_waiting=$(printf '%s' "$wait_reply" | jq -r '.waiting')
+                wait_answered=$(printf '%s' "$wait_reply" | jq -r '.answered')
+                wait_wf=$(printf '%s' "$wait_reply" | jq -r '.workflow // empty')
+                if [ "$wait_waiting" = "true" ] || [ "$wait_answered" != "true" ]; then
+                  echo "::notice::[bkit-cloud] gate: waiting — issue $gate_issue carries bkit:question with no matching answer; no agent starts."
+                  bkit_gate_row waiting "bkit:question open on the issue"
+                  return 1
+                fi
+                if [ "${BRANCH:-}" != "dev" ]; then
+                  case "$wait_wf" in
+                    build)
+                      PHASE=build
+                      ARG="$gate_issue"
+                      WAIT_RESUMED=true
+                      ;;
+                    debug | ship)
+                      PHASE="$wait_wf"
+                      ;;
+                  esac
+                fi
+                echo "::notice::[bkit-cloud] gate: pass — issue $gate_issue carries bkit:auto (resuming answered $wait_wf wait)."
+                bkit_gate_row pass "bkit:auto present (answered $wait_wf wait)"
+                return 0
+              fi
               echo "::notice::[bkit-cloud] gate: pass — issue $gate_issue carries bkit:auto."
               bkit_gate_row pass "bkit:auto present"
               return 0
@@ -658,15 +704,19 @@ jobs:
               # running" = the branch's status.jsonl has a build workflow-started
               # with no later workflow-done / workflow-failed AND its newest build
               # row is under 30 min old (the lock-staleness window — older means
-              # abandoned). Unreadable status fails open: dispatch.
-              git fetch -q origin "$BRANCH" 2>/dev/null || true
-              BUILD_STATUS=$(git ls-tree -r --name-only "origin/$BRANCH" -- docs/plans 2>/dev/null | grep -E "/logs/$FID/status\.jsonl$" | sort | tail -1 || true)
-              if [ -n "$BUILD_STATUS" ]; then
-                BUILD_AGE=$(git show "origin/$BRANCH:$BUILD_STATUS" 2>/dev/null | jq -rs '[.[] | select(.workflow=="build")] | sort_by(.at) as $r | ($r | map(select(.type=="workflow-started" or .type=="workflow-done" or .type=="workflow-failed")) | last | .type) as $t | if $t=="workflow-started" then (now - ($r | last | .at | fromdateiso8601) | floor) else empty end' 2>/dev/null || true)
-                if [ -n "$BUILD_AGE" ] && [ "$BUILD_AGE" -lt 1800 ]; then
-                  echo "::notice::Build for $FID still running on $BRANCH (last row ${BUILD_AGE}s ago) — no-op exit; the build owns the branch."
-                  echo "skip=true" >> "$GITHUB_OUTPUT"
-                  exit 0
+              # abandoned). A confirmed, answered handover with its lock released
+              # (WAIT_RESUMED=true) can resume within the window. Unreadable status
+              # fails open: dispatch.
+              if [ "$WAIT_RESUMED" != "true" ]; then
+                git fetch -q origin "$BRANCH" 2>/dev/null || true
+                BUILD_STATUS=$(git ls-tree -r --name-only "origin/$BRANCH" -- docs/plans 2>/dev/null | grep -E "/logs/$FID/status\.jsonl$" | sort | tail -1 || true)
+                if [ -n "$BUILD_STATUS" ]; then
+                  BUILD_AGE=$(git show "origin/$BRANCH:$BUILD_STATUS" 2>/dev/null | jq -rs '[.[] | select(.workflow=="build")] | sort_by(.at) as $r | ($r | map(select(.type=="workflow-started" or .type=="workflow-done" or .type=="workflow-failed")) | last | .type) as $t | if $t=="workflow-started" then (now - ($r | last | .at | fromdateiso8601) | floor) else empty end' 2>/dev/null || true)
+                  if [ -n "$BUILD_AGE" ] && [ "$BUILD_AGE" -lt 1800 ]; then
+                    echo "::notice::Build for $FID still running on $BRANCH (last row ${BUILD_AGE}s ago) — no-op exit; the build owns the branch."
+                    echo "skip=true" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
                 fi
               fi
 
@@ -687,6 +737,8 @@ jobs:
             echo "skip=false"
             echo "phase=$PHASE"
             echo "arg=$ARG"
+            echo "issue=${ISSUE:-}"
+            echo "fid=${FID:-}"
           } >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
@@ -764,6 +816,21 @@ jobs:
           BKIT_LINEAR_API_KEY: ${{ secrets.BKIT_LINEAR_API_KEY }}
           BKIT_JIRA_API_KEY: ${{ secrets.BKIT_JIRA_API_KEY }}
 
+      - name: Fail if waiting on open question
+        env:
+          BKIT_PHASE: ${{ needs.context.outputs.phase }}
+          BKIT_ARG: ${{ needs.context.outputs.arg }}
+          BKIT_ISSUE: ${{ needs.context.outputs.issue }}
+          BKIT_FID: ${{ needs.context.outputs.fid }}
+        run: |
+          BKIT_BIN="${GITHUB_WORKSPACE:-$PWD}/node_modules/.bin/bkit"
+          if [ ! -x "$BKIT_BIN" ]; then BKIT_BIN="bkit"; fi
+          set -- workflows waiting --phase="$BKIT_PHASE" --arg="$BKIT_ARG"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then set -- "$@" --summary-file="$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$BKIT_ISSUE" ]; then set -- "$@" --issue="$BKIT_ISSUE"; fi
+          if [ -n "$BKIT_FID" ]; then set -- "$@" --fid="$BKIT_FID"; fi
+          "$BKIT_BIN" "$@"
+
   # ---------------------------------------------------------------------------
   # opencode job — dispatch via `opencode run` CLI (a provider BKIT_ secret required).
   # Runs only when `Select agent job` chose opencode and the context job resolved a phase.
@@ -831,6 +898,21 @@ jobs:
           BKIT_ARG: ${{ needs.context.outputs.arg }}
         run: |
           opencode run "/bkit-auto $BKIT_PHASE $BKIT_ARG"
+
+      - name: Fail if waiting on open question
+        env:
+          BKIT_PHASE: ${{ needs.context.outputs.phase }}
+          BKIT_ARG: ${{ needs.context.outputs.arg }}
+          BKIT_ISSUE: ${{ needs.context.outputs.issue }}
+          BKIT_FID: ${{ needs.context.outputs.fid }}
+        run: |
+          BKIT_BIN="${GITHUB_WORKSPACE:-$PWD}/node_modules/.bin/bkit"
+          if [ ! -x "$BKIT_BIN" ]; then BKIT_BIN="bkit"; fi
+          set -- workflows waiting --phase="$BKIT_PHASE" --arg="$BKIT_ARG"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then set -- "$@" --summary-file="$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$BKIT_ISSUE" ]; then set -- "$@" --issue="$BKIT_ISSUE"; fi
+          if [ -n "$BKIT_FID" ]; then set -- "$@" --fid="$BKIT_FID"; fi
+          "$BKIT_BIN" "$@"
 
   # ---------------------------------------------------------------------------
   # codex job — dispatch via openai/codex-action (BKIT_OPENAI_API_KEY required).
@@ -918,6 +1000,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BKIT_LINEAR_API_KEY: ${{ secrets.BKIT_LINEAR_API_KEY }}
           BKIT_JIRA_API_KEY: ${{ secrets.BKIT_JIRA_API_KEY }}
+
+      - name: Fail if waiting on open question
+        env:
+          BKIT_PHASE: ${{ needs.context.outputs.phase }}
+          BKIT_ARG: ${{ needs.context.outputs.arg }}
+          BKIT_ISSUE: ${{ needs.context.outputs.issue }}
+          BKIT_FID: ${{ needs.context.outputs.fid }}
+        run: |
+          BKIT_BIN="${GITHUB_WORKSPACE:-$PWD}/node_modules/.bin/bkit"
+          if [ ! -x "$BKIT_BIN" ]; then BKIT_BIN="bkit"; fi
+          set -- workflows waiting --phase="$BKIT_PHASE" --arg="$BKIT_ARG"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then set -- "$@" --summary-file="$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$BKIT_ISSUE" ]; then set -- "$@" --issue="$BKIT_ISSUE"; fi
+          if [ -n "$BKIT_FID" ]; then set -- "$@" --fid="$BKIT_FID"; fi
+          "$BKIT_BIN" "$@"
 
       - name: Codex run summary
         if: always()

@@ -14,7 +14,7 @@ import { readStatusRows } from "./status.js";
 const TAKEOVER = "build-takeover";
 
 /** The FID a `feat/{FID}` branch names; undefined on any other branch. */
-function branchFid(cwd: string): string | undefined {
+export function branchFid(cwd: string): string | undefined {
   const branch = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const m = branch === null ? null : /^feat\/(.+)$/.exec(branch);
   return m === null || m === undefined ? undefined : m[1];

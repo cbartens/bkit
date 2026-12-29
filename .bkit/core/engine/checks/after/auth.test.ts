@@ -122,6 +122,57 @@ describe("hasGithubMcpServer", () => {
     fs.writeFileSync(path.join(tmpDir, ".mcp.json"), "{ not json");
     expect(hasGithubMcpServer(tmpDir)).toBe(false);
   });
+
+  it("returns true for a github server only in .opencode/opencode.json", () => {
+    fs.mkdirSync(path.join(tmpDir, ".opencode"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".opencode", "opencode.json"),
+      JSON.stringify({ mcp: { github: { type: "remote", url: "https://example.test/mcp" } } }),
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(true);
+  });
+
+  it("returns true for a github server only in .codex/config.toml", () => {
+    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".codex", "config.toml"),
+      '[mcp_servers.github]\nurl = "https://example.test/mcp"\n',
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(true);
+  });
+
+  it("returns false when the only github entry is disabled", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { github: { type: "http", disabled: true } } }),
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(false);
+  });
+
+  it("returns false for a github server only in an Antigravity plugin", () => {
+    const pluginDir = path.join(tmpDir, ".agents", "plugins", "bkit");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(path.join(pluginDir, "plugin.json"), JSON.stringify({ name: "bkit" }));
+    fs.writeFileSync(
+      path.join(pluginDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { github: { serverUrl: "https://example.test/mcp" } } }),
+    );
+    expect(hasGithubMcpServer(tmpDir)).toBe(false);
+  });
+
+  it("returns false when github is only in the user-global Antigravity config", () => {
+    const globalConfig = path.join(tmpDir, "global-mcp_config.json");
+    fs.writeFileSync(
+      globalConfig,
+      JSON.stringify({ mcpServers: { github: { serverUrl: "https://example.test/mcp" } } }),
+    );
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", globalConfig);
+    try {
+      expect(hasGithubMcpServer(tmpDir)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -407,7 +458,7 @@ describe("detectCiRouterSecrets per variant", () => {
 // ---------------------------------------------------------------------------
 
 describe("buildCloudDashboardsAdvisory", () => {
-  it("returns null when none of router / .claude / .cursor / .codex exist", () => {
+  it("returns null when no router and no host install exists", () => {
     expect(buildCloudDashboardsAdvisory(tmpDir)).toBeNull();
   });
 
@@ -425,19 +476,35 @@ describe("buildCloudDashboardsAdvisory", () => {
     expect(result!.action).not.toContain("Cursor Cloud Agents");
     expect(result!.action).not.toContain("Claude Code (web)");
     expect(result!.action).not.toContain("Codex Cloud");
+    expect(result!.action).not.toContain("Antigravity");
   });
 
   it.each([
     [".claude", "Claude Code (web)", ".claude/bkit-cloud.md"],
     [".cursor", "Cursor Cloud Agents", ".cursor/bkit-cloud.md"],
     [".codex", "Codex Cloud", ".codex/bkit-cloud.md"],
+    [".agents/plugins/bkit", "Antigravity Remote Agents", ".agents/plugins/bkit/bkit-cloud.md"],
   ])("%s/ alone: names that host's dashboard and its generated paste doc", (dir, host, doc) => {
     fs.mkdirSync(path.join(tmpDir, dir), { recursive: true });
     const result = buildCloudDashboardsAdvisory(tmpDir);
     expect(result).not.toBeNull();
     expect(result!.action).toContain(host);
-    expect(result!.action).toContain(doc);
+    const line = result!.action.split("\n").find((l) => l.includes(host))!;
+    expect(line).toContain(doc);
+    expect(line).toContain("**Needed** block");
     expect(result!.action).not.toContain("gh secret set");
+  });
+
+  it("links Cursor's dashboard at its current address", () => {
+    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    const action = buildCloudDashboardsAdvisory(tmpDir)!.action;
+    expect(action).toContain("https://cursor.com/dashboard/cloud-agents");
+    expect(action).not.toContain("grok.com/dashboard");
+  });
+
+  it("a repo with Codex skills only gets no Antigravity line", () => {
+    fs.mkdirSync(path.join(tmpDir, ".agents", "skills"), { recursive: true });
+    expect(buildCloudDashboardsAdvisory(tmpDir)).toBeNull();
   });
 
   it("names every installed host's dashboard when several are present", () => {
@@ -447,7 +514,7 @@ describe("buildCloudDashboardsAdvisory", () => {
     const action = buildCloudDashboardsAdvisory(tmpDir)!.action;
     expect(action).toContain("Claude Code (web)");
     expect(action).toContain("Cursor Cloud Agents");
-    expect(action).toContain("Runtime Secret");
+    expect(action).toContain("Runtime secret");
     expect(action).toContain("Codex Cloud");
   });
 
@@ -473,7 +540,7 @@ describe("buildCloudDashboardsAdvisory", () => {
         path.join(tmpDir, ".github", "workflows", "bkit-cloud.yml"),
         "name: bkit-auto\n",
       );
-      for (const dir of [".claude", ".cursor", ".codex"]) {
+      for (const dir of [".claude", ".cursor", ".codex", ".agents/plugins/bkit"]) {
         fs.mkdirSync(path.join(tmpDir, dir), { recursive: true });
       }
       const cloud = { agent: "cursor" };

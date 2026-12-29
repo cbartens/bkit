@@ -17,6 +17,7 @@ export function parseGithubBoardUrl(url) {
 /** Every point a workflow can stop and ask the owner at, as `<workflow>.<point>`. */
 export const ASK_POINTS = [
     "design.grill",
+    "build.plan",
     "build.verify",
     "build.holistic",
     "build.challenge",
@@ -25,8 +26,47 @@ export const ASK_POINTS = [
     "debug.soak",
     "ship.merge",
 ];
-/** The limit key a point's block holds. */
+/**
+ * The build pause questions a manager may answer, by `From`, as the `ask:` points they sit under
+ * in the managed-run authority table (Group 2). A bare string holds for every `From`.
+ */
+export const MANAGER_ANSWER_POINTS = {
+    PLAN_REVIEW: "build.plan",
+    VERIFY_GAPS: { verify: "build.verify", holistic: "build.holistic" },
+    TESTS_LOOP: "build.tests",
+    CHALLENGE: "build.challenge",
+};
+/** The build pause questions only the owner may answer, with the authority table row (Group 4) each sits under. */
+export const OWNER_ONLY_QUESTIONS = {
+    CHECK_HARM: "workflow:build.check-harm",
+    UNSETTLED: "workflow:build.unsettled",
+    UNPROVEN: "workflow:build.test-exception",
+    CHANGED_TESTS: "workflow:build.test-exception",
+};
+/** Conditional Group 2 build pause authority points unlocked only when live engine proof checks pass. */
+export const MANAGER_CONDITIONAL_POINTS = {
+    UNPROVEN: "workflow:build.test-proof-equivalent",
+};
+/** Points where an orchestrator settles open questions by `Decision order` before close. */
+export const SETTLE_POINTS = ["design.questions", "plan.questions"];
+/** Workflows that carry a `bkit.workflows.<workflow>.escalate` manager-unstick cap. */
+export const ESCALATE_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
+/** Seeded install/upgrade values for `bkit.workflows.<workflow>.escalate` (never a runtime fallback). */
+export const SEEDED_ESCALATE_DEFAULTS = {
+    design: { ask: true, maxEscalate: 2 },
+    plan: { ask: true, maxEscalate: 2 },
+    build: { ask: true, maxEscalate: 2 },
+    debug: { ask: true, maxEscalate: 2 },
+    ship: { ask: true, maxEscalate: 2 },
+};
+/** Whether `point` is the ask-only plan-review point. */
+export const isPlanAskPoint = (point) => point === "build.plan";
+/** The limit key a loop point's block holds. */
 export const limitKey = (point) => point === "design.grill" ? "maxTurns" : "maxAttempts";
+/** Minimum accepted `bkit.providers.autoCompactWindow` token count. */
+export const AUTO_COMPACT_WINDOW_MIN = 100_000;
+/** Maximum accepted `bkit.providers.autoCompactWindow` token count. */
+export const AUTO_COMPACT_WINDOW_MAX = 1_000_000;
 /**
  * The `{job}/{step}` CI steps of bkit's `bkit-ci.yml` template whose failure a
  * `bkit:generate` fixes: the capability register and the mirror drift check. Always
@@ -46,6 +86,7 @@ export const CONFIG_DEFAULTS = {
     worktreeCopy: [".env", ".env.local"],
     worktreeInstall: true,
     diskMinFreeGb: 40,
+    maxLoadPerCore: 1,
     issueTracker: DEFAULT_ISSUE_TRACKER,
     // The Status options of GitHub's Kanban and Team planning board templates.
     github: { project: null, projectUrl: null, progress: "In progress", review: "In review" },
@@ -64,13 +105,14 @@ export const CONFIG_DEFAULTS = {
     // `.bkit/workflows.md` § Ask points.
     asks: {
         "design.grill": { ask: true, max: 6 },
-        "build.verify": { ask: true, max: 2 },
-        "build.holistic": { ask: true, max: 2 },
-        "build.challenge": { ask: true, max: 2 },
-        "build.tests": { ask: true, max: 2 },
-        "debug.fix": { ask: true, max: 2 },
-        "debug.soak": { ask: true, max: 2 },
-        "ship.merge": { ask: true, max: 2 },
+        "build.plan": { ask: true },
+        "build.verify": { ask: false, max: 2 },
+        "build.holistic": { ask: false, max: 2 },
+        "build.challenge": { ask: false, max: 2 },
+        "build.tests": { ask: false, max: 2 },
+        "debug.fix": { ask: false, max: 2 },
+        "debug.soak": { ask: false, max: 2 },
+        "ship.merge": { ask: false, max: 2 },
     },
     // Plan caps, `.bkit/workflows.md` § Test-first.
     tasks: { maxPerGroup: 5, maxTestsPerGroup: 25, maxTestsPerTask: 10, maxTestFilesPerTask: 3 },
@@ -79,6 +121,7 @@ export const CONFIG_DEFAULTS = {
     issueTrackerExplicit: false,
     issueTrackerUnknown: null,
     cloudAgentsExplicit: false,
+    autoCompactWindow: 400000,
 };
 const nonEmptyString = (v) => typeof v === "string" && v.trim() !== "";
 const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
@@ -93,8 +136,16 @@ function trackerStates(raw, defaults) {
 const parseDepUpdater = (v) => v === "none" || DEP_UPDATERS.includes(v) ? v : null;
 const TASK_CAP_KEYS = Object.keys(CONFIG_DEFAULTS.tasks);
 const validCap = (v) => Number.isInteger(v) && v >= 1;
+const validMaxEscalate = (v) => Number.isInteger(v) && v >= 0;
+const validAutoCompactWindow = (v) => Number.isInteger(v) &&
+    v >= AUTO_COMPACT_WINDOW_MIN &&
+    v <= AUTO_COMPACT_WINDOW_MAX;
+/** True when `bkit.providers.autoCompactWindow` is set to a value outside the integer range 100,000-1,000,000. */
+export function invalidAutoCompactWindow(raw) {
+    return raw !== undefined && !validAutoCompactWindow(raw);
+}
 /**
- * The keys of a `bkit.workflows.tasks` value that fall back to their default: each set key
+ * The keys of a `bkit.workflows.plan.tasks` value that fall back to their default: each set key
  * that is not an integer >= 1, or `["tasks"]` when the value is set but not an object.
  */
 export function invalidTaskCaps(raw) {
@@ -132,7 +183,12 @@ function buildPublish(raw) {
         local: typeof local === "boolean" ? local : CONFIG_DEFAULTS.buildPublish.local,
     };
 }
-/** `bkit.workflows.tasks` read key by key; a missing or invalid key takes its default. */
+/** `bkit.testing.maxLoadPerCore` of a raw `bkit.testing` value; a missing or invalid one takes its default. */
+export function loadPerCoreLimit(testing) {
+    const { maxLoadPerCore: v } = record(testing);
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : CONFIG_DEFAULTS.maxLoadPerCore;
+}
+/** `bkit.workflows.plan.tasks` read key by key; a missing or invalid key takes its default. */
 export function taskCaps(raw) {
     const set = record(raw);
     const caps = { ...CONFIG_DEFAULTS.tasks };
@@ -168,22 +224,82 @@ export function invalidAskSettings(workflows) {
         const block = raw;
         if (block.ask !== undefined && typeof block.ask !== "boolean")
             bad.push(`${point}.ask`);
+        if (isPlanAskPoint(point))
+            continue;
         const key = limitKey(point);
         if (block[key] !== undefined && !validCap(block[key]))
             bad.push(`${point}.${key}`);
     }
     return bad;
 }
+/**
+ * The dotted keys under `bkit.workflows` where a set `<workflow>.escalate` block is invalid:
+ * non-object block, non-boolean `ask`, or `maxEscalate` not an integer >= 0.
+ */
+export function invalidEscalateSettings(workflows) {
+    const set = record(workflows);
+    const bad = [];
+    for (const workflow of ESCALATE_WORKFLOWS) {
+        const wfBlock = set[workflow];
+        if (wfBlock === null || typeof wfBlock !== "object" || Array.isArray(wfBlock))
+            continue;
+        const raw = wfBlock.escalate;
+        if (raw === undefined)
+            continue;
+        const point = `${workflow}.escalate`;
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+            bad.push(point);
+            continue;
+        }
+        const block = raw;
+        if (typeof block.ask !== "boolean")
+            bad.push(`${point}.ask`);
+        if (!validMaxEscalate(block.maxEscalate))
+            bad.push(`${point}.maxEscalate`);
+    }
+    return bad;
+}
+/**
+ * Strict reader for `bkit.workflows.<workflow>.escalate` from `root`'s `package.json`.
+ * Never substitutes a fallback default; missing or invalid values return `{ ok: false, reason }`.
+ */
+export function readEscalateSetting(root, workflow) {
+    const key = `bkit.workflows.${workflow}.escalate`;
+    const read = readPackageJson(root);
+    if (!read.ok) {
+        return { ok: false, reason: `${key}: package.json is missing or unreadable` };
+    }
+    const bkit = record(read.pkg.bkit);
+    const workflows = record(bkit.workflows);
+    const wf = workflows[workflow];
+    if (wf === null || typeof wf !== "object" || Array.isArray(wf)) {
+        return { ok: false, reason: `${key}: missing from package.json` };
+    }
+    const raw = wf.escalate;
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        return { ok: false, reason: `${key}: missing or not an object` };
+    }
+    const block = raw;
+    if (typeof block.ask !== "boolean") {
+        return { ok: false, reason: `${key}.ask: must be a boolean` };
+    }
+    if (!validMaxEscalate(block.maxEscalate)) {
+        return { ok: false, reason: `${key}.maxEscalate: must be an integer >= 0` };
+    }
+    return { ok: true, ask: block.ask, maxEscalate: block.maxEscalate };
+}
 /** Every ask point read from `bkit.workflows`; a missing or invalid key takes its default. */
 function askSettings(workflows) {
-    const out = {};
+    const out = { ...CONFIG_DEFAULTS.asks };
     for (const point of ASK_POINTS) {
         const block = record(askBlock(workflows, point));
+        const ask = typeof block.ask === "boolean" ? block.ask : CONFIG_DEFAULTS.asks[point].ask;
+        if (isPlanAskPoint(point)) {
+            out[point] = { ask };
+            continue;
+        }
         const limit = block[limitKey(point)];
-        out[point] = {
-            ask: typeof block.ask === "boolean" ? block.ask : CONFIG_DEFAULTS.asks[point].ask,
-            max: validCap(limit) ? limit : CONFIG_DEFAULTS.asks[point].max,
-        };
+        out[point] = { ask, max: validCap(limit) ? limit : CONFIG_DEFAULTS.asks[point].max };
     }
     return out;
 }
@@ -197,14 +313,15 @@ export function readBkitConfig(root) {
     const bkit = record(read.ok ? read.pkg.bkit : undefined);
     const tracker = record(bkit.tracker);
     const cloud = record(bkit.cloud);
-    const opencode = record(record(bkit.providers).opencode);
+    const agentHosts = record(bkit.providers);
+    const opencode = record(agentHosts.opencode);
     const testing = record(bkit.testing);
     const workflows = record(bkit.workflows);
-    const worktree = record(workflows.worktree);
+    const worktrees = record(workflows.worktrees);
     const ciSkip = testing.ciSkipPaths;
     const generated = testing.ciGenerated;
-    const copy = worktree.copy;
-    const minFreeGb = workflows.minFreeGb;
+    const copy = worktrees.copy;
+    const minFreeGb = worktrees.minFreeGb;
     const lanes = testing.ciRequired;
     const book = testing.minPushPaths;
     const provider = opencode.default;
@@ -223,10 +340,11 @@ export function readBkitConfig(root) {
         worktreeCopy: Array.isArray(copy) && copy.every(nonEmptyString)
             ? [...copy]
             : [...CONFIG_DEFAULTS.worktreeCopy],
-        worktreeInstall: typeof worktree.install === "boolean" ? worktree.install : CONFIG_DEFAULTS.worktreeInstall,
+        worktreeInstall: typeof worktrees.install === "boolean" ? worktrees.install : CONFIG_DEFAULTS.worktreeInstall,
         diskMinFreeGb: typeof minFreeGb === "number" && Number.isFinite(minFreeGb) && minFreeGb >= 0
             ? minFreeGb
             : CONFIG_DEFAULTS.diskMinFreeGb,
+        maxLoadPerCore: loadPerCoreLimit(testing),
         issueTracker: parseIssueTracker(tracker.default) ?? CONFIG_DEFAULTS.issueTracker,
         github: {
             project: github.project === false ? false : projectUrl ? parseGithubBoardUrl(projectUrl) : null,
@@ -255,7 +373,7 @@ export function readBkitConfig(root) {
             : [],
         cloudAgents: parseCloudAgents(cloud.agent) ?? CONFIG_DEFAULTS.cloudAgents,
         asks: askSettings(workflows),
-        tasks: taskCaps(workflows.tasks),
+        tasks: taskCaps(record(workflows.plan).tasks),
         buildPublish: buildPublish(record(workflows.build).publish),
         depUpdater: parseDepUpdater(record(bkit.dependencies).updater),
         issueTrackerExplicit: tracker.default !== undefined && tracker.default !== "",
@@ -265,6 +383,9 @@ export function readBkitConfig(root) {
             ? String(tracker.default)
             : null,
         cloudAgentsExplicit: cloud.agent !== undefined && cloud.agent !== "",
+        autoCompactWindow: validAutoCompactWindow(agentHosts.autoCompactWindow)
+            ? agentHosts.autoCompactWindow
+            : CONFIG_DEFAULTS.autoCompactWindow,
     };
 }
 /** The CI workflow file `bkit.testing.ciWorkflow` names, as `.github/workflows/<file>` relative to `root`. */

@@ -287,12 +287,25 @@ export type Step = {
   /** A row written before groups replaced sub-plans; read as its group. */
   subPlan?: number;
   failures?: number;
-  strategy?: "STANDARD" | "PIVOT" | "FINAL";
   scope?: string;
   ciGeneration?: number;
   reproduced?: string;
   /** Where a debug-run-tests verdict came from: `local` (a gate ran) or `ci` (selected CI evidence). */
   source?: string;
+  /** Review round number on `build-challenge`, `plan-review` and `design-review` rows. */
+  round?: number;
+  /** Snapshot of merged findings recorded on `build-challenge` rows. */
+  challengeFindings?: unknown;
+  /** Snapshot of merged findings recorded on `plan-review` and `design-review` rows. */
+  reviewFindings?: unknown;
+  /** Fix-loop trend recorded on fix-step `step-done` rows after round 1 (`#1193`). */
+  trend?: "closing" | "stuck" | "worse" | "unknown";
+  /** Execution tier recorded on fix-step `step-done` rows (`#1193`). */
+  tier?: "normal" | "raised";
+  /** Installed host model ID that ran the fix step (`#1193`). */
+  model?: string | null;
+  /** Installed host effort/variant string that ran the fix step (`#1193`). */
+  effort?: string | null;
 };
 
 export interface LocalEvidenceRef {
@@ -438,13 +451,27 @@ export type StatusEvent =
       ending?: "done" | "held";
       publish?: boolean;
     }
-  | { type: "workflow-failed"; workflow: string; at: string };
+  | {
+      type: "workflow-failed";
+      workflow: string;
+      at: string;
+      parentSha?: string;
+      cause?: string;
+      stepNumber?: string;
+      stepTitle?: string;
+      subStep?: string;
+      lastStep?: string;
+    }
+  | ({ type: "finding-check"; workflow: string; at: string } & Record<string, unknown>)
+  | ({ type: "test-replay-receipt"; workflow: string; at: string } & Record<string, unknown>)
+  | ({ type: "test-proof"; workflow: string; at: string } & Record<string, unknown>)
+  | ({ type: "test-proof-apply"; workflow: string; at: string } & Record<string, unknown>);
 
 // Identity for de-dup under union merge. `step-done` is unique per
-// (workflow, step, parentSha, at); workflow-level events per (type, workflow, at).
+// (workflow, step, parentSha, at, attempt); workflow-level events per (type, workflow, at).
 function identity(e: StatusEvent): string {
   if (e.type === "step-done")
-    return `S\u0000${e.workflow}\u0000${e.step}\u0000${e.parentSha}\u0000${e.at}${e.ciGeneration === undefined ? "" : `\u0000${e.status}\u0000${e.ciGeneration}`}`;
+    return `S\u0000${e.workflow}\u0000${e.step}\u0000${e.parentSha}\u0000${e.at}${e.attempt === undefined ? "" : `\u0000A${e.attempt}`}${e.ciGeneration === undefined ? "" : `\u0000${e.status}\u0000${e.ciGeneration}`}`;
   if (e.type === "workflow-meta" && e.ciSelection !== undefined)
     return `M\u0000${e.workflow}\u0000${e.at}\u0000${e.ciGeneration}\u0000${JSON.stringify(e.ciSelection)}`;
   return `W\u0000${e.type}\u0000${e.workflow}\u0000${e.at}`;
@@ -518,11 +545,367 @@ export function fold(events: StatusEvent[]): WorkflowRun[] {
 // rows it skips (runtime-resolved, transport-fallback, close-transport, ...).
 export type StatusRow = { type: string } & Record<string, unknown>;
 
-/** Row types only the engine appends: `decisions counts`, `decisions apply` and `decisions record`; `status row` refuses them. */
+/** One distinct manager unstick episode aggregated from `directed-fix` (`by: "manager"`) rows. */
+export interface UnstickEpisode {
+  episode: string;
+  rows: number;
+  commits: string[];
+  step: string;
+  why: string;
+  files: string[];
+  effortBefore: string;
+  effortAfter: string;
+  modelBefore: string;
+  modelAfter: string;
+  redTest: string;
+}
+
+const trimmedString = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+const stringOrFiniteNumber = (v: unknown): string => {
+  if (typeof v === "string") return v.trim();
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return "";
+};
+
+const rowFiles = (v: unknown): string[] => {
+  if (Array.isArray(v)) {
+    return v.map(trimmedString).filter((s) => s !== "");
+  }
+  const single = trimmedString(v);
+  return single !== "" ? [single] : [];
+};
+
+/**
+ * Strict weak ordering for status timestamps: missing or unparseable values partition before
+ * finite `Date.parse` timestamps, with finite values ordered chronologically and unparseable
+ * strings ordered lexicographically by code unit.
+ */
+export function tsCompare(a: unknown, b: unknown): number {
+  const ma = typeof a === "string" ? Date.parse(a) : Number.NaN;
+  const mb = typeof b === "string" ? Date.parse(b) : Number.NaN;
+  const validA = Number.isFinite(ma);
+  const validB = Number.isFinite(mb);
+  if (validA && validB) return ma - mb;
+  if (validA !== validB) return validA ? 1 : -1;
+  const sa = typeof a === "string" ? a : "";
+  const sb = typeof b === "string" ? b : "";
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const rec = value as Record<string, unknown>;
+  const keys = Object.keys(rec).sort();
+  return `{${keys
+    .filter((k) => rec[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`)
+    .join(",")}}`;
+}
+
+/** Deduplicate identical status rows (e.g. git `merge=union` duplicate lines), keeping first-seen order. */
+export function dedupeStatusRows<T extends Record<string, unknown>>(rows: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    const key = canonicalJson(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+/**
+ * Active-run status rows for `workflow`, filtered via `Date.parse` (`tsCompare(row.at, startAt) >= 0`),
+ * sorted chronologically by `at` (preserving file order on ties), and deduplicated against `merge=union`
+ * duplicate lines. Includes `workflow`-less rows (such as `directed-fix` rows without `workflow`) by default.
+ */
+export function activeRunStatusRows(
+  rows: readonly StatusRow[],
+  workflow: string,
+  opts?: { startAt?: string; includeWorkflowless?: boolean },
+): StatusRow[] {
+  const includeWorkflowless = opts?.includeWorkflowless ?? true;
+  const startAt =
+    opts?.startAt !== undefined
+      ? opts.startAt
+      : rows
+          .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
+          .sort((a, b) => tsCompare(a.at, b.at))
+          .at(-1)?.at;
+  let startedIdx = -1;
+  if (typeof startAt === "string") {
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const r = rows[i];
+      if (r && r.type === "workflow-started" && r.workflow === workflow && r.at === startAt) {
+        startedIdx = i;
+        break;
+      }
+    }
+  }
+  const matchesWorkflow = (r: StatusRow) =>
+    r.workflow === workflow || (includeWorkflowless && r.workflow === undefined);
+  const startMs = typeof startAt === "string" ? Date.parse(startAt) : Number.NaN;
+  const scoped =
+    typeof startAt !== "string"
+      ? rows.filter(matchesWorkflow)
+      : rows.filter((r, idx) => {
+          if (!matchesWorkflow(r)) return false;
+          const rowMs = typeof r.at === "string" ? Date.parse(r.at) : Number.NaN;
+          if (Number.isFinite(rowMs) && Number.isFinite(startMs)) {
+            if (rowMs > startMs) return true;
+            if (rowMs < startMs) return false;
+            return startedIdx < 0 || idx >= startedIdx;
+          }
+          return startedIdx >= 0 && idx > startedIdx;
+        });
+  return dedupeStatusRows(scoped.sort((a, b) => tsCompare(a.at, b.at)));
+}
+
+/**
+ * Extract distinct manager unstick episodes from `directed-fix` (`by: "manager"`) rows.
+ * Multi-commit episodes collapse by `episode` id in chronological (`at`) order, deduplicating
+ * identical `merge=union` rows and preserving the first `effortBefore`/`modelBefore`, the last
+ * `effortAfter`/`modelAfter`, all commits, and deduped `files`. Under `strict: true`, throws if
+ * a manager `directed-fix` row lacks a non-empty `episode`.
+ */
+export function managerUnstickEpisodes(
+  rows: readonly StatusRow[],
+  opts?: { strict?: boolean },
+): UnstickEpisode[] {
+  const ordered = dedupeStatusRows([...rows].sort((a, b) => tsCompare(a.at, b.at)));
+  const byEpisode = new Map<string, UnstickEpisode>();
+  for (const row of ordered) {
+    if (row.type !== "directed-fix" || row.by !== "manager") continue;
+    const episode = stringOrFiniteNumber(row.episode);
+    if (episode === "") {
+      if (opts?.strict) {
+        throw new Error('directed-fix row (by=manager) is missing required non-empty "episode"');
+      }
+      continue;
+    }
+    const commit = stringOrFiniteNumber(row.commit);
+    const files = rowFiles(row.files);
+    const effortBefore = trimmedString(row.effortBefore);
+    const effortAfter = trimmedString(row.effortAfter);
+    const modelBefore = trimmedString(row.modelBefore);
+    const modelAfter = trimmedString(row.modelAfter);
+    const redTest = trimmedString(row.redTest);
+    const existing = byEpisode.get(episode);
+    if (!existing) {
+      byEpisode.set(episode, {
+        episode,
+        rows: 1,
+        commits: commit !== "" ? [commit] : [],
+        step: trimmedString(row.step),
+        why: trimmedString(row.why),
+        files: [...new Set(files)],
+        effortBefore,
+        effortAfter,
+        modelBefore,
+        modelAfter,
+        redTest,
+      });
+    } else {
+      existing.rows += 1;
+      if (commit !== "") existing.commits.push(commit);
+      for (const f of files) {
+        if (!existing.files.includes(f)) existing.files.push(f);
+      }
+      if (effortAfter !== "") existing.effortAfter = effortAfter;
+      if (modelAfter !== "") existing.modelAfter = modelAfter;
+      if (redTest !== "") existing.redTest = redTest;
+    }
+  }
+  return [...byEpisode.values()];
+}
+
+/** Engine-only status row type recording once-per-chat compaction recommendations. */
+export const COMPACTION_ADVICE_ROW = "compaction-advice" as const;
+
+export type CompactionAdviceResult = "advised" | "delivered" | "unreadable";
+
+export type CompactionAdviceRow =
+  | {
+      type: typeof COMPACTION_ADVICE_ROW;
+      workflow: string;
+      at: string;
+      step: string;
+      stepLabel?: string;
+      platform: string;
+      session: string;
+      result: "advised";
+      size: number;
+      window: number;
+      posted: boolean;
+    }
+  | {
+      type: typeof COMPACTION_ADVICE_ROW;
+      workflow: string;
+      at: string;
+      step: string;
+      platform: string;
+      session: string;
+      result: "delivered";
+    }
+  | {
+      type: typeof COMPACTION_ADVICE_ROW;
+      workflow: string;
+      at: string;
+      step: string;
+      platform: string;
+      session: string;
+      result: "unreadable";
+      reason: "missing" | "unparseable" | "no-tokens" | "oversize-record";
+    };
+
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, `counters grant`, `decisions route`, `tests replay`, and `steps finish`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
+  "allowance-granted",
   "decision-counts",
   "decision-answer",
+  "decision-ledger-append",
+  COMPACTION_ADVICE_ROW,
+  "finding-check",
+  "test-replay-receipt",
+  "test-proof",
+  "test-proof-apply",
 ]);
+
+/** Directed status row types, their required and optional fields, `by` and `via` sets, and reserved prefixes. */
+export const DIRECTED_ROW_TYPES = {
+  types: {
+    "directed-fix": {
+      required: [
+        "by",
+        "words",
+        "episode",
+        "step",
+        "attempt",
+        "why",
+        "commit",
+        "files",
+        "fix",
+        "resume",
+      ],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: ["effortBefore", "effortAfter", "modelBefore", "modelAfter", "redTest"],
+      optional: ["group", "limit"],
+    },
+    "directed-signoff": {
+      required: ["by", "words", "episode", "boxes"],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: [],
+      optional: [],
+    },
+    "directed-change": {
+      required: ["by", "words", "episode", "supersedes", "why"],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: [],
+      optional: ["task"],
+    },
+  },
+  by: ["owner", "manager"],
+  via: ["direct", "manager"],
+  reservedPrefixes: ["directed-", "owner-", "manager-", "manage-"],
+  allowedOwnerTypes: ["owner-pause", "owner-answer"],
+} as const;
+
+type DirectedRowType = keyof typeof DIRECTED_ROW_TYPES.types;
+
+const isMissingField = (v: unknown): boolean =>
+  v === undefined ||
+  v === null ||
+  (typeof v === "number" && !Number.isFinite(v)) ||
+  (typeof v === "string" && v.trim() === "") ||
+  (Array.isArray(v) && v.length === 0);
+
+const isAllowedValue = (v: unknown, allowed: readonly string[]): boolean =>
+  typeof v === "string" && allowed.includes(v);
+
+/** Validate a hand-written status row type and fields against `DIRECTED_ROW_TYPES`; returns every refusal reason. */
+export function directedRowProblems(type: string, fields: Record<string, unknown>): string[] {
+  const allowedTypes = Object.keys(DIRECTED_ROW_TYPES.types);
+  if (Object.hasOwn(DIRECTED_ROW_TYPES.types, type)) {
+    const spec = DIRECTED_ROW_TYPES.types[type as DirectedRowType];
+    const problems: string[] = [];
+    for (const field of spec.required) {
+      if (isMissingField(fields[field])) {
+        problems.push(`missing required field "${field}" for ${type}`);
+      }
+    }
+    const by = fields["by"];
+    if (!isMissingField(by)) {
+      if (!isAllowedValue(by, DIRECTED_ROW_TYPES.by)) {
+        problems.push(
+          `invalid "by" value ${JSON.stringify(by)} (expected ${DIRECTED_ROW_TYPES.by.join(" | ")})`,
+        );
+      } else {
+        const extra = by === "owner" ? spec.requiredWhenOwner : spec.requiredWhenManager;
+        for (const field of extra) {
+          if (isMissingField(fields[field])) {
+            problems.push(`missing required field "${field}" for ${type} with by=${by}`);
+          }
+        }
+      }
+    }
+    const via = fields["via"];
+    if (via !== undefined && !(by === "owner" && isMissingField(via))) {
+      if (!isAllowedValue(via, DIRECTED_ROW_TYPES.via)) {
+        problems.push(
+          `invalid "via" value ${JSON.stringify(via)} (expected ${DIRECTED_ROW_TYPES.via.join(" | ")})`,
+        );
+      }
+    }
+    const episode = fields["episode"];
+    if (!isMissingField(episode) && stringOrFiniteNumber(episode) === "") {
+      problems.push(
+        `invalid "episode" value ${JSON.stringify(episode)} for ${type} (expected non-empty string or finite number)`,
+      );
+    }
+    if (type === "directed-fix") {
+      const commit = fields["commit"];
+      if (!isMissingField(commit) && stringOrFiniteNumber(commit) === "") {
+        problems.push(
+          `invalid "commit" value ${JSON.stringify(commit)} for ${type} (expected non-empty string or finite number)`,
+        );
+      }
+    }
+    return problems;
+  }
+
+  if (type === "owner-pause") return [];
+  if (type === "owner-answer") {
+    const by = fields["by"];
+    if (by !== undefined && !isAllowedValue(by, DIRECTED_ROW_TYPES.by)) {
+      return [
+        `invalid "by" value ${JSON.stringify(by)} for owner-answer (expected ${DIRECTED_ROW_TYPES.by.join(" | ")})`,
+      ];
+    }
+    return [];
+  }
+
+  const prefix = DIRECTED_ROW_TYPES.reservedPrefixes.find((p) => type.startsWith(p));
+  if (prefix !== undefined) {
+    if (prefix === "manage-") {
+      return [
+        `--type ${type} uses reserved prefix "manage-" (only \`bkit manage\` writes manage-* rows); allowed directed types: ${allowedTypes.join(", ")}`,
+      ];
+    }
+    const ownerNote =
+      prefix === "owner-" ? ` (or ${DIRECTED_ROW_TYPES.allowedOwnerTypes.join(", ")})` : "";
+    return [
+      `--type ${type} uses reserved prefix "${prefix}"; allowed directed types: ${allowedTypes.join(", ")}${ownerNote}`,
+    ];
+  }
+
+  return [];
+}
+
+/** The row `ledgers append --ledger=decisions` writes into a run's `status.jsonl` for each decision revision it appended. */
+export const DECISION_LEDGER_APPEND_ROW = "decision-ledger-append";
 
 /** The loop question a `decision-counts` row holds. */
 export type DecisionCountsLoop = {
@@ -531,20 +914,31 @@ export type DecisionCountsLoop = {
   options: string[];
   recommended: string | null;
   reason: string;
+  /** The `Decision order` step that picked the recommended option. */
+  step?: number;
   /** The attempt the loop is on and its limit, as the pause's `attempt X of Y` line gives them. */
   attempt?: string;
   max?: string;
+  /** True when the pause recommends retrying at the raised tier (`build.tests` / `debug.fix`). */
+  raised?: boolean;
   /** The `loopProgress` numbers the `## Progress` block prints. */
   progress?: {
     problems: string;
     gateFailures?: string;
     codeChanged: boolean | null;
-    lastStrategy: string | null;
-    nextStrategy: string;
-    finalSpent: boolean;
     minutesPerRound: number | null;
     trend: string;
   };
+};
+
+/** Challenge merge trend row appended by `bkit challenge merge` on non-validate merges. */
+export type ChallengeMergeRow = {
+  type: "challenge-merge";
+  workflow: string;
+  at: string;
+  round: number;
+  trend?: "closing" | "stuck" | "worse" | "unknown";
+  inGoalCounts?: string;
 };
 
 /** The engine's counts for one decision file, appended by `decisions counts`. */
@@ -557,6 +951,8 @@ export type DecisionCountsRow = {
   gate?: string;
   loop?: DecisionCountsLoop;
   baseCheck?: Record<string, unknown>;
+  /** `1` once the pause was registered with a deciding step on every recommendation; absent on an earlier pause. */
+  provenance?: number;
 } & Record<string, unknown>;
 
 /** One answer to one question of a decision file, appended by `decisions apply`. `decisions record` appends `DecisionRecordRow` under the same type. */
@@ -575,9 +971,21 @@ export type DecisionAnswerRow = {
   fixTask?: number;
   reasonFile?: string;
   runtime?: string;
+  /** `actionHash` of the question text a plan review's `Q1` showed; an `Accept` counts only for that text. */
+  questionHash?: string;
+  /** The `Decision order` step that picked the answer, and the goal when one decided. */
+  step?: number;
+  goal?: string;
+  /** Owner's exact words and decision link when the manager approves an edit carrying out an owner decision. */
+  words?: string;
+  evidence?: string;
+  /** True only on engine-verified `by: "manager"` closures (e.g. `workflow:build.test-proof-equivalent`). */
+  verified?: boolean;
+  /** `proofId` of the matching live-verified `test-proof` row in `status.jsonl`. */
+  proofRef?: string;
 } & Record<string, unknown>;
 
-/** One choice made without asking the owner, appended by `decisions record`; it has no decision file, `q`, `answer` or `by`. */
+/** One choice made without asking the owner. A `decisions record` row has no decision file, `q` or `answer`; a `decisions apply --by=worker` row adds these fields to its `file`, `q` and `answer` and has no `artifact`. */
 export type DecisionRecordRow = {
   type: "decision-answer";
   workflow: string;
@@ -586,10 +994,18 @@ export type DecisionRecordRow = {
   question: string;
   chose: string;
   reason: string;
+  /** Who decided: `"worker"` for a row `decisions record` writes, `"manager"` for a managed run's answer. */
+  by?: string;
+  /** How it was decided: `"headless"`, `"ask:false"`, `"settled"` for a settle-point row, or `"managed-run"`. */
   why: string;
   runtime: string;
   artifact?: string;
   assumed?: boolean;
+  /** Checked citation for a settled-question row (`{path}:{line}`, decision key, URL, `ladder:{rung}` or `goal:{name}`). */
+  evidence?: string;
+  /** The `Decision order` step that picked the choice, and the goal when one decided. */
+  step?: number;
+  goal?: string;
 } & Record<string, unknown>;
 
 /**
@@ -667,8 +1083,8 @@ export function appendLine(event: StatusEvent | StatusRow | InvocationEvent): st
 // Queries — the reads routing and counters make. Two opposite scopings: attempt
 // counts and verdict/failures/mode reads look at the ACTIVE
 // run only, so a resumed run never inherits a finished run's spent budget;
-// strategy reads ALL runs, so a test that also failed in an earlier run's
-// attempt still counts toward the fix round's STANDARD / PIVOT / FINAL label.
+// repeatTests reads ALL runs, so a test that also failed in an earlier run's
+// attempt still counts as a repeated failing test.
 // ---------------------------------------------------------------------------
 
 /** `status.jsonl` timestamp: UTC, whole seconds (`date -u +%FT%TZ`). */
@@ -730,24 +1146,11 @@ export function activeDoneStepsSinceClean(
     .filter((s) => matches(s, f));
 }
 
-/** DONE rows for the step across ALL runs of `workflow`: debug's limits span every run. */
+/** DONE rows for the step across ALL runs of `workflow` (used by `--all-runs` and `:all`). */
 export function allRunsDoneSteps(runs: WorkflowRun[], workflow: string, f: StepFilter): Step[] {
   return runs
     .filter((r) => r.workflow === workflow)
     .flatMap((r) => r.steps.filter((s) => matches(s, f)));
-}
-
-/** The last DONE row for the step across ALL runs of `workflow`. */
-export function lastDoneStepAllRuns(
-  runs: WorkflowRun[],
-  workflow: string,
-  f: StepFilter,
-): Step | undefined {
-  return runs
-    .filter((r) => r.workflow === workflow)
-    .flatMap((r) => r.steps)
-    .filter((s) => matches(s, f))
-    .at(-1);
 }
 
 /**
@@ -1162,27 +1565,23 @@ export function appendHeld(
   }
 }
 
-export type Strategy = NonNullable<Step["strategy"]>;
-
 /**
- * The next fix round's label, from the tests failing now. Reads the `test-run` rows of one
- * test step across every run of the workflow; the latest row's `failedTests` are the tests
- * failing now. For each, it counts the distinct earlier attempts (run and attempt) whose rows
- * list it; re-runs under one attempt count once, and a row without `failedTests` lists none.
- * Rows with no `attempt` share one key per run, so they count as one attempt.
- * The highest count gives the label: 0 `STANDARD`, 1 `PIVOT`, 2 or more `FINAL`.
- * `repeatTests` holds the tests with a count of 1 or more, in the latest row's order.
+ * Tests failing now that also failed in at least one earlier attempt, in the latest row's order.
+ * Reads the `test-run` rows of one test step across every run of the workflow; the latest row's
+ * `failedTests` are the tests failing now. Re-runs under one attempt count once, and a row without
+ * `failedTests` lists none. Rows with no `attempt` share one key per run, so they count as one
+ * attempt.
  *
  * `current` is the attempt the fix round follows, for a test step that does not run on every
  * round (a group gate runs only after a passing verify). A latest row from an older run or
- * another attempt says nothing about the tests failing now: `STANDARD`, no `repeatTests`.
+ * another attempt says nothing about the tests failing now: returns `[]`.
  */
-export function repeatStrategy(
+export function repeatTests(
   rows: readonly StatusRow[],
   workflow: string,
   step: string,
   current?: number,
-): { strategy: Strategy; repeatTests: string[] } {
+): string[] {
   let run = 0;
   const attempts: { key: string; run: number; attempt: unknown; tests: readonly string[] }[] = [];
   for (const r of rows) {
@@ -1195,17 +1594,14 @@ export function repeatStrategy(
     attempts.push({ key: `${run}:${String(r.attempt)}`, run, attempt: r.attempt, tests });
   }
   const latest = attempts.at(-1);
-  if (latest === undefined) return { strategy: "STANDARD", repeatTests: [] };
-  if (current !== undefined && (latest.run !== run || Number(latest.attempt) !== current))
-    return { strategy: "STANDARD", repeatTests: [] };
+  if (latest === undefined || latest.run !== run) return [];
+  if (current !== undefined && (typeof latest.attempt !== "number" || latest.attempt !== current))
+    return [];
   const earlier = attempts.filter((a) => a.key !== latest.key);
-  let highest = 0;
-  const repeatTests: string[] = [];
+  const repeated: string[] = [];
   for (const name of new Set(latest.tests)) {
     const count = new Set(earlier.filter((a) => a.tests.includes(name)).map((a) => a.key)).size;
-    if (count > 0) repeatTests.push(name);
-    highest = Math.max(highest, count);
+    if (count > 0) repeated.push(name);
   }
-  const strategy = highest === 0 ? "STANDARD" : highest === 1 ? "PIVOT" : "FINAL";
-  return { strategy, repeatTests };
+  return repeated;
 }

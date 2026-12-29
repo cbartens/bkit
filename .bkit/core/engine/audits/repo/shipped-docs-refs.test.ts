@@ -569,10 +569,42 @@ function managedStarterProblems(): string[] {
   return problems;
 }
 
+function summaryDocWarningProblems(): string[] {
+  const phaseWorkflows = ["bkit-design", "bkit-plan", "bkit-build", "bkit-debug", "bkit-ship"].map(
+    (n) => `.bkit/core/workflows/${n}.md`,
+  );
+  const problems: string[] = [];
+  for (const rel of phaseWorkflows) {
+    const text = readRepo(rel);
+    if (!text.includes("## Documentation Warnings"))
+      problems.push(`${rel}: missing ## Documentation Warnings reference`);
+    if (!/\bunfilled\b/i.test(text))
+      problems.push(`${rel}: does not describe unfilled project documents`);
+    for (const state of ["missing", "empty", "starter"]) {
+      if (!new RegExp(`\\b${state}\\b`).test(text))
+        problems.push(`${rel}: does not name state "${state}"`);
+    }
+    if (
+      /attributed documentation gaps|each agent gave|`## Documentation Warnings` records/.test(text)
+    )
+      problems.push(`${rel}: still references agent-attributed documentation warning records`);
+  }
+  const catalog = readRepo(".bkit/core/.bkit/workflows.md");
+  if (/attributed warnings once per topic and gap|warnings from the applicable tasks/.test(catalog))
+    problems.push(".bkit/core/.bkit/workflows.md: still references agent-attributed doc warnings");
+  if (!/unfilled project document/i.test(catalog))
+    problems.push(".bkit/core/.bkit/workflows.md: does not describe unfilled project documents");
+  return problems;
+}
+
 describe("documentation warning contracts", () => {
   it("ships documentation warning contracts for plan and no-plan paths", () => {
     expect(contractProblems()).toEqual([]);
     expect(managedStarterProblems()).toEqual([]);
+  });
+
+  it("phase workflow summaries describe the engine-listed unfilled project docs, not agent-attributed gaps", () => {
+    expect(summaryDocWarningProblems()).toEqual([]);
   });
 });
 
@@ -659,17 +691,25 @@ describe("starter section citations", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The shipped authoring doc names no bkit-repo-only command
+// Shipped docs and execution surfaces name no bkit-repo-only command
 // ---------------------------------------------------------------------------
 
 /** Commands and files that exist only in the bkit repo, never in a consumer repo. */
 const BKIT_ONLY_COMMANDS =
-  /instructions\.ts|instructions:sync|instructions:show|instructions\.test\.ts/;
+  /instructions\.ts|instructions:sync|instructions:show|instructions(?:-coverage)?\.test\.ts/;
 
-describe("shipped authoring doc", () => {
-  it("the shipped authoring.md names no command that exists only in the bkit repo", () => {
+describe("shipped repo-only references", () => {
+  it("no shipped doc or execution surface names a command that exists only in the bkit repo", () => {
+    expect(fs.existsSync(path.join(REPO_ROOT, ".bkit/core/.bkit/authoring.md"))).toBe(true);
+    const hits = [...FILES, ...EXECUTION_SURFACES].flatMap((rel) =>
+      allLines(rel, BKIT_ONLY_COMMANDS),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it("the shipped authoring.md names no bkit engine test file", () => {
     const rel = ".bkit/core/.bkit/authoring.md";
     expect(fs.existsSync(path.join(REPO_ROOT, rel))).toBe(true);
-    expect(allLines(rel, BKIT_ONLY_COMMANDS)).toEqual([]);
+    expect(allLines(rel, /\.bkit\/core\/engine\/\S*\.test\.ts/)).toEqual([]);
   });
 });

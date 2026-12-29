@@ -216,6 +216,24 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("gh-mcp").fires(cwd)).toBe(false);
   });
 
+  it("gh-mcp tip stays quiet for an OpenCode-only github server with the token set", () => {
+    pkg({ tracker: { default: "github" } });
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { github: { type: "remote", url: "https://x" } } }),
+    );
+    vi.stubEnv("CI", "");
+    vi.stubEnv("BKIT_GH_TOKEN", "tok");
+    expect(tip("gh-mcp").fires(cwd)).toBe(false);
+    expect(tip("gh-mcp").steps).toContain(".opencode/opencode.json");
+    expect(tip("gh-mcp").steps).toContain(".codex/config.toml");
+  });
+
+  it("gh-mcp tip names the Antigravity route, agy mcp add", () => {
+    expect(tip("gh-mcp").ask).toContain("agy mcp add");
+    expect(tip("gh-mcp").steps).toContain("agy mcp add");
+  });
+
   it("gh-mcp stays quiet about the token inside the pre-push hook's inner run", () => {
     pkg({ tracker: { default: "github" } });
     write(".mcp.json", JSON.stringify({ mcpServers: { github: { url: "https://x" } } }));
@@ -451,6 +469,25 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("serena").fires(cwd)).toBe(false);
   });
 
+  it("serena tip names the Cursor snippet and the Antigravity workspace plugin", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { serena: { type: "local", command: ["s"] } } }),
+    );
+    write(".cursor/agents/x.md");
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    const { ask } = tip("serena").resolve!(cwd);
+    expect(ask).toContain("bkit-serena.cursor.json");
+    expect(ask).toContain(".cursor/mcp.json");
+    expect(ask).toContain(".agents/plugins/bkit-serena/");
+    expect(ask).not.toContain("bkit-serena.antigravity.json");
+  });
+
   it("serena resolve names only the installed hosts still missing serena with per-host targets including Cursor and Antigravity", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
     write(".serena/project.yml", "project_name: demo\n");
@@ -470,8 +507,8 @@ describe("SETUP_TIPS — detection", () => {
     expect(secondary.ask).toContain("bkit-serena.opencode.json");
     expect(secondary.ask).toContain(".opencode/opencode.json");
     expect(secondary.ask).toContain(".cursor/mcp.json");
-    expect(secondary.ask).toMatch(/bkit-serena\.antigravity\.json|--context ide/);
-    expect(secondary.ask).toMatch(/agy mcp add|bkit-serena\.antigravity\.json/);
+    expect(secondary.ask).toContain("bkit-serena.cursor.json");
+    expect(secondary.ask).toContain(".bkit/templates/.agents/plugins/bkit-serena/");
     expect(secondary.steps).toContain(".bkit/templates.md");
 
     write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
@@ -483,7 +520,19 @@ describe("SETUP_TIPS — detection", () => {
     expect(cursorAndAntigravity.ask).not.toContain(".codex/config.toml");
     expect(cursorAndAntigravity.ask).not.toContain(".opencode/opencode.json");
     expect(cursorAndAntigravity.ask).toContain(".cursor/mcp.json");
-    expect(cursorAndAntigravity.ask).toMatch(/agy mcp add|bkit-serena\.antigravity\.json/);
+    expect(cursorAndAntigravity.ask).toContain(".agents/plugins/bkit-serena/");
+    expect(cursorAndAntigravity.ask).not.toContain("agy mcp remove");
+
+    write(".agents/plugins/serena-local/plugin.json", JSON.stringify({ name: "serena-local" }));
+    write(
+      ".agents/plugins/serena-local/mcp_config.json",
+      JSON.stringify({ mcpServers: { serena: { command: "/bin/bash" } } }),
+    );
+    const cursorOnly = serenaTip.resolve!(cwd);
+    expect(cursorOnly.ask).not.toContain("agy mcp add");
+    expect(cursorOnly.ask).toContain(
+      "`mcpServers.serena` from scripts/serena/bkit-serena.cursor.json to .cursor/mcp.json",
+    );
 
     fs.rmSync(path.join(cwd, ".mcp.json"));
     const withClaude = serenaTip.resolve!(cwd);
@@ -491,7 +540,7 @@ describe("SETUP_TIPS — detection", () => {
     expect(withClaude.ask).toContain(".mcp.json");
   });
 
-  it("serena on an Antigravity-only install resolves agy mcp add instructions and goes quiet once global mcp_config.json declares serena", () => {
+  it("serena on an Antigravity-only install recommends the workspace plugin and goes quiet once global mcp_config.json declares serena", () => {
     fs.rmSync(path.join(cwd, ".claude"), { recursive: true, force: true });
     const globalConfig = path.join(cwd, "global-mcp_config.json");
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", globalConfig);
@@ -502,7 +551,8 @@ describe("SETUP_TIPS — detection", () => {
     expect(serenaTip.fires(cwd)).toBe(true);
     expect(serenaTip.resolve).toBeDefined();
     const resolved = serenaTip.resolve!(cwd);
-    expect(resolved.ask).toContain("agy mcp add");
+    expect(resolved.ask).toContain(".bkit/templates/.agents/plugins/bkit-serena/");
+    expect(resolved.ask).not.toContain("agy mcp add");
     expect(resolved.ask).not.toContain("bkit-serena.mcp.json");
     expect(resolved.ask).not.toContain(".codex/config.toml");
     expect(resolved.ask).not.toContain(".opencode/opencode.json");
@@ -513,6 +563,33 @@ describe("SETUP_TIPS — detection", () => {
       JSON.stringify({ mcpServers: { serena: { command: "/bin/bash" } } }),
     );
     expect(serenaTip.fires(cwd)).toBe(false);
+  });
+
+  it("serena tip stays quiet when an Antigravity workspace plugin registers serena under the serena_ws alias without a global config", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    expect(tip("serena").fires(cwd)).toBe(true);
+
+    write(".agents/plugins/bkit-serena/plugin.json", JSON.stringify({ name: "bkit-serena" }));
+    write(
+      ".agents/plugins/bkit-serena/mcp_config.json",
+      JSON.stringify({
+        mcpServers: {
+          serena_ws: {
+            command: "/bin/bash",
+            args: [
+              "-c",
+              'root=$(git rev-parse --show-toplevel) && exec "$root/scripts/serena/bkit-serena-mcp.sh"',
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(tip("serena").fires(cwd)).toBe(false);
   });
 
   it("serena resolve prompts only for .serena/project.yml when every installed host already configures serena", () => {
@@ -541,10 +618,135 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("claude-connectors").fires(cwd)).toBe(true);
     write(
       ".claude/settings.json",
-      JSON.stringify({ autoCompactWindow: 300000, disableClaudeAiConnectors: false }),
+      JSON.stringify({ autoCompactWindow: 400000, disableClaudeAiConnectors: false }),
     );
     expect(tip("compaction-window").fires(cwd)).toBe(false);
     expect(tip("claude-connectors").fires(cwd)).toBe(false);
+  });
+
+  it("compaction-window resolve uses configured bkit.providers.autoCompactWindow in ask, steps and caution", () => {
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
+    fs.mkdirSync(path.join(cwd, ".codex", "agents"), { recursive: true });
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "");
+
+    const t = tip("compaction-window");
+    expect(t.fires(cwd)).toBe(true);
+    expect(t.resolve).toBeDefined();
+    const resolved = t.resolve!(cwd);
+    expect(resolved.ask).toContain("250000");
+    expect(resolved.ask).not.toContain("300000");
+    expect(resolved.ask).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+    expect(resolved.steps).toContain("250000");
+    expect(resolved.steps).not.toContain("300000");
+    expect(resolved.steps).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+    expect(resolved.caution).toContain("250,000 tokens");
+    expect(resolved.caution).not.toContain("300,000");
+  });
+
+  it("compaction-window fires on Antigravity install unless AGY_CLI_AUTO_COMPACT_OVERRIDE is set", () => {
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
+
+    // Unset → fires
+    delete process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const resolved = tip("compaction-window").resolve!(cwd);
+    expect(resolved.ask).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+    expect(resolved.steps).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+
+    // Whitespace-only → still fires
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "   ");
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+
+    // Non-empty → stays quiet on Antigravity-only install
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "250000");
+    expect(tip("compaction-window").fires(cwd)).toBe(false);
+
+    // Matching Claude + Antigravity with unset override → fires
+    fs.mkdirSync(path.join(cwd, ".claude", "agents"), { recursive: true });
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 250000 }));
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "");
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+  });
+
+  it("compaction-window fires on an Antigravity override that differs from the setting and names both values", () => {
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
+
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "300000");
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const resolved = tip("compaction-window").resolve!(cwd);
+    expect(resolved.ask).toContain(
+      "Change `AGY_CLI_AUTO_COMPACT_OVERRIDE` in your shell profile from 300000 to 250000",
+    );
+    expect(resolved.steps).toContain(
+      "Antigravity CLI: export `AGY_CLI_AUTO_COMPACT_OVERRIDE=250000` (currently 300000; differs from `bkit.providers.autoCompactWindow`: 250000).",
+    );
+
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "not-a-number");
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    expect(tip("compaction-window").resolve!(cwd).steps).toContain("currently not-a-number");
+
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", " 250000 ");
+    expect(tip("compaction-window").fires(cwd)).toBe(false);
+  });
+
+  it("compaction-window fires on Claude or Codex value mismatch and names both values", () => {
+    write("package.json", JSON.stringify({ bkit: { providers: { autoCompactWindow: 250000 } } }));
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const claudeMismatch = tip("compaction-window").resolve!(cwd);
+    expect(claudeMismatch.ask).toContain("300000");
+    expect(claudeMismatch.ask).toContain("250000");
+    expect(claudeMismatch.steps).toContain("300000");
+    expect(claudeMismatch.steps).toContain("250000");
+
+    // Non-numeric Claude value with unsafe chars is sanitized via stripUnsafeTipChars
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 'auto`\x1b[31m"\n' }));
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const unsafeClaude = tip("compaction-window").resolve!(cwd);
+    expect(unsafeClaude.ask).toContain("auto");
+    expect(unsafeClaude.ask).not.toContain("\x1b");
+    expect(unsafeClaude.ask).not.toContain("\n");
+
+    // Matching Claude, mismatched Codex
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 250000 }));
+    fs.mkdirSync(path.join(cwd, ".codex", "agents"), { recursive: true });
+    write(".codex/config.toml", 'model_auto_compact_token_limit = "auto"\n');
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const codexMismatch = tip("compaction-window").resolve!(cwd);
+    expect(codexMismatch.ask).toContain("auto");
+    expect(codexMismatch.ask).toContain("250000");
+    expect(codexMismatch.steps).toContain("auto");
+    expect(codexMismatch.steps).toContain("250000");
+  });
+
+  it("compaction-window stays silenceable via bkit.advisories.ignore", () => {
+    // Mismatch trigger silenced
+    write(
+      "package.json",
+      JSON.stringify({
+        bkit: {
+          providers: { autoCompactWindow: 250000 },
+          advisories: { ignore: ["compaction-window"] },
+        },
+      }),
+    );
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));
+    const mismatchResult = collectTips(cwd);
+    expect(mismatchResult.tips.some((t) => t.id === "compaction-window")).toBe(false);
+    expect(mismatchResult.suppressed).toContainEqual({ id: "compaction-window", scope: "." });
+
+    // Antigravity-only trigger silenced
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "");
+    const agyResult = collectTips(cwd);
+    expect(agyResult.tips.some((t) => t.id === "compaction-window")).toBe(false);
+    expect(agyResult.suppressed).toContainEqual({ id: "compaction-window", scope: "." });
   });
 
   it("host-specific tips stay quiet without their host", () => {
@@ -664,22 +866,42 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("pre-push-direnv").fires(cwd)).toBe(false);
   });
 
-  it("disk-prune fires only once a pre-push hook exists without either step file", () => {
-    expect(tip("disk-prune").fires(cwd)).toBe(false);
-    write(".husky/pre-push");
-    expect(tip("disk-prune").fires(cwd)).toBe(true);
-    write("scripts/cleanup/bkit-disk-prune.mjs");
-    expect(tip("disk-prune").fires(cwd)).toBe(false);
-  });
-
-  it("disk-prune stays quiet once the machine step file exists", () => {
-    write(".husky/pre-push");
+  it("disk-prune fires until both repo and machine step files exist (or repo alone in CI)", () => {
     const config = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tip-config-"));
     vi.stubEnv("XDG_CONFIG_HOME", config);
+    vi.stubEnv("CI", "");
+    vi.stubEnv("CLAUDE_CODE_REMOTE", "");
+    vi.stubEnv("CURSOR_REMOTE_AGENT", "");
     try {
+      const t = tip("disk-prune");
+      expect(t.fires(cwd)).toBe(false);
+      write(".husky/pre-push");
+      // Neither file exists: fires with combined ask.
+      expect(t.fires(cwd)).toBe(true);
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.mjs");
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.machine.mjs");
+
+      // Repo file exists, machine file still missing: keeps firing for the machine file.
+      write("scripts/cleanup/bkit-disk-prune.mjs");
+      expect(t.fires(cwd)).toBe(true);
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.machine.mjs");
+      expect(t.resolve?.(cwd).ask).not.toContain("bkit-disk-prune.mjs");
+
+      // In CI, repo file alone is enough (no machine file expected).
+      vi.stubEnv("CI", "true");
+      expect(t.fires(cwd)).toBe(false);
+      vi.stubEnv("CI", "");
+
+      // Machine file added: now both exist, tip stays quiet.
       fs.mkdirSync(path.join(config, "bkit"));
       fs.writeFileSync(path.join(config, "bkit", "disk-prune.mjs"), "export default [];\n");
-      expect(tip("disk-prune").fires(cwd)).toBe(false);
+      expect(t.fires(cwd)).toBe(false);
+
+      // Machine file exists alone, repo file missing: fires for the repo file.
+      fs.rmSync(path.join(cwd, "scripts/cleanup/bkit-disk-prune.mjs"));
+      expect(t.fires(cwd)).toBe(true);
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.mjs");
+      expect(t.resolve?.(cwd).ask).not.toContain("bkit-disk-prune.machine.mjs");
     } finally {
       vi.unstubAllEnvs();
       fs.rmSync(config, { recursive: true, force: true });

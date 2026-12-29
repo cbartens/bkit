@@ -80,6 +80,53 @@ function runFigureSections(f, source) {
             ],
         ]));
     }
+    if (f.failures.failedRuns > 0) {
+        out.push("### Failed runs", "");
+        out.push(`${f.failures.failedRuns} of ${f.failures.totalRuns} runs failed (${pct(f.failures.failureRate)}).`, "");
+        out.push(...table(["Cause", "Failed runs"], f.failures.byCause.map((c) => [c.cause, c.count])));
+    }
+    const split = f.buildTimeSplit;
+    if (split.runs > 0) {
+        const fmtMin = (v) => (v === null ? "—" : v.toFixed(1));
+        out.push("### Build time split", "");
+        out.push(...table(["Kind", "Median (min)", "p90 (min)"], [
+            ["Agent work", fmtMin(split.agentWork.p50), fmtMin(split.agentWork.p90)],
+            ["Tests", fmtMin(split.tests.p50), fmtMin(split.tests.p90)],
+            ["Lock wait", fmtMin(split.lockWait.p50), fmtMin(split.lockWait.p90)],
+            ["Owner wait", fmtMin(split.ownerWait.p50), fmtMin(split.ownerWait.p90)],
+            ["Idle", fmtMin(split.idle.p50), fmtMin(split.idle.p90)],
+        ]));
+        const byHost = Object.entries(split.idleByHost)
+            .map(([host, c]) => `${host} ${c.idleMeasuredRuns} of ${c.runs}`)
+            .join(", ");
+        out.push(`Idle measured on ${split.idleMeasuredRuns} of ${split.runs} split build runs${byHost === "" ? "" : ` (${byHost})`}.`, "");
+    }
+    const lock = f.testsLockBusy;
+    if (lock.runs > 0) {
+        out.push("### Tests lock & concurrency", "");
+        out.push(...table([
+            "Split builds",
+            "Slots",
+            "Active window (min)",
+            "Held (min)",
+            "Busy share",
+            "Queue (min)",
+            "Give-ups",
+            "Peak concurrent",
+        ], [
+            [
+                lock.runs,
+                lock.slots ?? "—",
+                lock.activeWindowMinutes.toFixed(1),
+                lock.heldMinutes.toFixed(1),
+                lock.busyShare === null ? "—" : pct(lock.busyShare),
+                lock.queueMinutes.toFixed(1),
+                lock.giveUps,
+                lock.peakConcurrentBuilds,
+            ],
+        ]));
+        out.push(lock.adviceLine, "");
+    }
     out.push("### Change size vs failures", "");
     out.push(`A run counts as an error when it added failures. Dispatch-size threshold: ${regression.dispatchSizeThreshold} lines added.`, "");
     out.push(...table(["Lines added", "Runs", "Errors", "Error rate"], regression.buckets
@@ -90,6 +137,49 @@ function runFigureSections(f, source) {
         out.push("### Build challenge size", "");
         out.push(`Small changes (under ${CHALLENGE_SMALL.lines} lines and ${CHALLENGE_SMALL.files} files) run the security reviewer alone.`, "");
         out.push(...table(["Runs", "Small (challenge-1 skipped)", "Large"], [[challengeGate.runs, challengeGate.small, challengeGate.large]]));
+    }
+    if (f.planReview.total > 0) {
+        out.push("### Plan review", "");
+        out.push(`Builds built without your review: ${f.planReview.unreviewed} of ${f.planReview.total}.`, "");
+    }
+    if (f.testProof.runs > 0) {
+        const tp = f.testProof;
+        const skips = Object.entries(tp.replaySkippedByReason)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}=${v}`)
+            .join(", ");
+        out.push("### Test proof", "");
+        out.push(...table([
+            "Runs",
+            "Unproven",
+            "Attempted",
+            "Red",
+            "Rejected floor",
+            "Replay proven",
+            "History equivalent",
+            "Owner required",
+            "Reviewer errors",
+            "Hash drift refusals",
+            "Manager verified",
+            "Owner waivers",
+            "Skipped by reason",
+        ], [
+            [
+                tp.runs,
+                tp.unprovenInput,
+                tp.replayAttempted,
+                tp.replayRed,
+                tp.replayRejectedFloor,
+                tp.verdictReplayProven,
+                tp.verdictHistoryEquivalent,
+                tp.verdictOwnerRequired,
+                tp.reviewerErrors,
+                tp.hashDriftRefusals,
+                tp.managerVerifiedClosures,
+                tp.ownerWaivers,
+                skips || "—",
+            ],
+        ]));
     }
     const context = f.agentContext;
     out.push("### Agent context peaks", "");
@@ -102,7 +192,45 @@ function runFigureSections(f, source) {
         out.push(`Cap: ${context.cap} tokens per agent. ${context.recorded} of ${context.outcomes} runs recorded context.`, "");
         out.push(...table(["Agent type", "Subagents", "Runs", "Peak (tokens)", "Runs over cap"], context.byAgent.map((a) => [a.agent, a.subagents, a.runs, a.peak, a.overCap])));
     }
-    const { compactionRereads } = f;
+    if (f.hosts.length > 0) {
+        out.push("### Hosts and models per run", "");
+        out.push("The host of each run and its main chat's model and effort. Source: `read` from the run's own chat, `matched` from a chat in the run's repo that starts the run's workflow for its issue during the run, `configured` from the installed agent file.", "");
+        out.push(...table(["Workflow", "Run", "Host", "Model", "Effort", "Source"], f.hosts.map((h) => [
+            h.workflow,
+            `\`${h.run.slice(0, 12)}\``,
+            h.host,
+            h.model ?? "—",
+            h.effort ?? "—",
+            h.source,
+        ])));
+    }
+    if (f.unsticks.episodes > 0) {
+        out.push("### Manager unsticks", "");
+        out.push(`${f.unsticks.episodes} ${f.unsticks.episodes === 1 ? "episode" : "episodes"} across ${f.unsticks.runs} ${f.unsticks.runs === 1 ? "run" : "runs"} (${f.unsticks.rows} commit ${f.unsticks.rows === 1 ? "row" : "rows"}).`, "");
+        out.push(...table(["Effort before", "Effort after", "Model before", "Model after", "Episodes"], f.unsticks.transitions.map((t) => [
+            t.effortBefore,
+            t.effortAfter,
+            t.modelBefore,
+            t.modelAfter,
+            t.episodes,
+        ])));
+    }
+    const { compactionRereads, compactionAdvice } = f;
+    if (compactionAdvice.runs > 0) {
+        out.push("### Compaction recommendations", "");
+        out.push(...table(["Runs", "Advised", "Unadvised", "Unreadable"], [
+            [
+                compactionAdvice.runs,
+                compactionAdvice.advised,
+                compactionAdvice.unadvised,
+                compactionAdvice.unreadable,
+            ],
+        ]));
+        if (compactionAdvice.midStepDecisionNeeded) {
+            const crossing = compactionAdvice.recentAdvised + compactionAdvice.recentUnadvised;
+            out.push(`Mid-step hook decision flag: ${compactionAdvice.recentUnadvised} of ${crossing} window-crossing chats went unadvised across the last ${compactionAdvice.recentRuns} recommend-once runs (more than 1 in 5). Revisit the deferred mid-step hook decision.`, "");
+        }
+    }
     out.push("### Post-compaction rules re-reads", "");
     if (compactionRereads.rate === null) {
         out.push("No compactions recorded (0/0, n/a).", "");
@@ -124,7 +252,7 @@ function runFigureSections(f, source) {
  * The report as markdown sections under `## ` headings. `title` is the `# ` heading;
  * `header` the block under it: which rows were read, and the rules for reading the file.
  */
-export function renderStatsMarkdown(report, title, header) {
+export function renderStatsMarkdown(report, title = "bkit stats", header = "") {
     const { counts, runs, deferralDiscipline } = report;
     const out = [`# ${title}`, "", header, ""];
     out.push("## Rows", "");

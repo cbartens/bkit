@@ -101,8 +101,23 @@ describe("loadBkitEnv — .bkit/.env parsing", () => {
     expect(loadFile(`KEY='hello world'`)["KEY"]).toBe("hello world");
   });
 
-  it("does NOT strip mismatched quotes", () => {
-    expect(loadFile(`KEY="hello'`)["KEY"]).toBe(`"hello'`);
+  it("leaves out a key whose quote never closes and names it, never its value", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(loadFile(`KEY="hello'\nB=2`)).toEqual({ B: "2" });
+    const lines = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(lines).toMatch(/\.bkit\/\.env.*\bKEY\b/);
+    expect(lines).not.toContain("hello");
+  });
+
+  it("says nothing about an unclosed quote for a key the shell already sets", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeBkitEnv('KEY="hello');
+    expect(loadBkitEnv(tmpDir, { KEY: "shell" })).toEqual({ KEY: "shell" });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("loads a quoted value over several lines and drops a trailing comment", () => {
+    expect(loadFile('PEM="a\nb"\nKEY=value # note')).toEqual({ PEM: "a\nb", KEY: "value" });
   });
 
   it("handles multiple keys", () => {

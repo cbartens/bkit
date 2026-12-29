@@ -2,7 +2,7 @@
 # bkit install does not write this file and does not overwrite a copy.
 # Shape and reference lines: .bkit/trackers.md § Issue shapes.
 name: Task
-description: You know what to build and how to tell it is done. This issue is the plan.
+description: One change that lands in one PR. You know what to build and how to tell it is done.
 type: Task
 labels: ["task"]
 body:
@@ -61,12 +61,12 @@ body:
       label: Tasks
       description: |
         List the tasks in build order. The preferred shape is the same group and task blocks a plan uses:
-        - Pack tasks into the fewest groups that stay within `bkit.workflows.tasks.maxPerGroup` tasks (default 5) and `bkit.workflows.tasks.maxTestsPerGroup` **TEST FIRST** tests (default 25), without splitting off a 0-test docs or rebuild tail group when the preceding group has room.
+        - Pack tasks into the fewest groups that stay within `bkit.workflows.plan.tasks.maxPerGroup` tasks (default 5) and `bkit.workflows.plan.tasks.maxTestsPerGroup` **TEST FIRST** tests (default 25), without splitting off a 0-test docs or rebuild tail group when the preceding group has room.
         - Each task is a block. Task numbers are unique across the issue.
         - **CREATE** / **READ** / **UPDATE** / **DELETE**: one line per file the task touches, as `` `symbol` in `file`: what to do `` or `` `file`: what to do ``.
         - **DEPENDS ON**: the numbers of the tasks it builds on, in the same group or an earlier one.
         - **DONE WHEN**: a check you can verify in the code. For example, a file exists, a test passes, or a behaviour is observable.
-        - **TEST FIRST**: the matrix tests that fail before the code exists. A task has 1 to `bkit.workflows.tasks.maxTestsPerTask` tests (default 10), across up to `bkit.workflows.tasks.maxTestFilesPerTask` test files (default 3). Write one line each, as `` `test file` `test name` fails on what goes wrong ``.
+        - **TEST FIRST**: the matrix tests that fail before the code exists. A task has 1 to `bkit.workflows.plan.tasks.maxTestsPerTask` tests (default 10), across up to `bkit.workflows.plan.tasks.maxTestFilesPerTask` test files (default 3). Write one line each, as `` `test file` `test name` fails on what goes wrong ``.
         - **If** the task is docs, config, a pure refactor, or covered by E2E / @live only → write `n/a — reason` under **TEST FIRST**.
         - **TEST EXCEPTION**: written only by the owner. It lists the tests you accept without a proven red, each written as in **TEST FIRST** and ending `— reason`. It counts once it is committed alone in the plan.
         - A **TEST EXCEPTION** written here is a request. The build copies it word for word and does not honour it until the owner confirms it at the build's Decision Pause, where Accept rewrites it with the owner's reason and date.
@@ -74,6 +74,8 @@ body:
         Free text works too. The build converts it.
 
         A plan file for this issue wins. Once one exists, the build reads its tasks only from the plan, never from here.
+
+        To change the plan after filing, edit it in place, in the plan file once one exists, else in this issue. Then post a comment listing each changed item, each renumbered task's old and new numbers, and each removed item with its reason under `### Dropped`, because the newest text wins over earlier comments that describe the old plan.
       placeholder: |
         <!-- bkit:group 1 start -->
         ### TASK GROUP 1: Saving items
@@ -114,6 +116,16 @@ body:
     attributes:
       label: Out of Scope
       description: Nearby work this change must not do, and where it belongs instead.
+  - type: textarea
+    id: smallest-fix
+    attributes:
+      label: Smallest fix
+      description: The smallest change that gives the outcome, what it leaves out, and what it gives up. Say if the issue as written is larger and why.
+  - type: textarea
+    id: discovery
+    attributes:
+      label: How it was found
+      description: Say whether this was seen on a real run (name the run, log or session) or found only by reading code, and which.
   - type: textarea
     id: references
     attributes:

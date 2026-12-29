@@ -172,12 +172,61 @@ function requireHookFn(
   };
 }
 
+/**
+ * OpenCode v2.6.5's event stream as `ctx.event.subscribe({ types })` returns it: an async
+ * iterable of `{ type, data }` events. `emit` hands one event to the plugin's reader and
+ * settles once the reader asks for the next one (it has handled this one) or after a short
+ * wait (it never reads the stream).
+ */
+function makeEventStream(): {
+  stream: AsyncIterable<unknown>;
+  emit: (event: unknown) => Promise<void>;
+} {
+  const queue: unknown[] = [];
+  let waiting: ((r: IteratorResult<unknown>) => void) | undefined;
+  let handled: (() => void) | undefined;
+  const stream: AsyncIterable<unknown> = {
+    [Symbol.asyncIterator]() {
+      return {
+        next() {
+          handled?.();
+          handled = undefined;
+          const event = queue.shift();
+          if (event !== undefined) return Promise.resolve({ value: event, done: false });
+          return new Promise<IteratorResult<unknown>>((resolve) => {
+            waiting = resolve;
+          });
+        },
+        return() {
+          return Promise.resolve({ value: undefined, done: true });
+        },
+      };
+    },
+  };
+  const emit = async (event: unknown): Promise<void> => {
+    const done = new Promise<void>((resolve) => {
+      handled = resolve;
+    });
+    if (waiting) {
+      const resolve = waiting;
+      waiting = undefined;
+      resolve({ value: event, done: false });
+    } else {
+      queue.push(event);
+    }
+    await Promise.race([done, new Promise<void>((resolve) => setTimeout(resolve, 300))]);
+  };
+  return { stream, emit };
+}
+
 async function setupV2WithEvents(plugin: RulesPlugin): Promise<{
   after: (input: unknown, output?: unknown) => Promise<void>;
   compactListeners: Array<(payload: unknown) => unknown>;
+  emit: (event: unknown) => Promise<void>;
 }> {
   const hooks: Record<string, HookFn> = {};
   const events: Record<string, Array<(payload: unknown) => unknown>> = {};
+  const { stream, emit } = makeEventStream();
   await plugin.setup({
     tool: {
       hook: async (name: string, cb: HookFn) => {
@@ -185,16 +234,23 @@ async function setupV2WithEvents(plugin: RulesPlugin): Promise<{
       },
     },
     event: {
-      subscribe: async (name: string, cb: (payload: unknown) => unknown) => {
-        const list = events[name] ?? [];
-        list.push(cb);
-        events[name] = list;
+      subscribe: async (options?: { types?: string[] }) => {
+        for (const type of options?.types ?? []) {
+          // a listener plays one v2.6.5 event for `{ sessionID }` through the stream
+          const list = events[type] ?? [];
+          list.push((payload: unknown) =>
+            emit({ type, data: { sessionID: (payload as { sessionID?: string }).sessionID } }),
+          );
+          events[type] = list;
+        }
+        return stream;
       },
     },
   });
   return {
     after: requireHookFn(hooks["execute.after"], "execute.after"),
     compactListeners: events["session.compaction.ended"] ?? [],
+    emit,
   };
 }
 
@@ -288,6 +344,49 @@ describe("opencode plugin — the rules-read advisory", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("opencode bkit-rules re-arms post-compaction advisory for v2.6.5 compaction events", async () => {
+    const shellSrc = fs.readFileSync(path.join(PARTS_DIR, "preflight-rules.sh"), "utf-8");
+    const compactMatch = /^BKIT_RULES_COMPACT_ADVISORY='([^']*)'$/m.exec(shellSrc);
+    expect(compactMatch).not.toBeNull();
+    const compactAdvisory = compactMatch![1]!;
+
+    const freshPath = path.join(GENERATED, `bkit-rules-v265-${Date.now()}.mjs`);
+    fs.writeFileSync(
+      freshPath,
+      readTemplate(path.join(HOOK_SOURCES, ".opencode", "plugin", "bkit-rules.js")),
+    );
+    const loaded: { default: RulesPlugin } = await import(pathToFileURL(freshPath).href);
+    // setupV2WithEvents resolves although the event stream never ends: setup does not wait on it
+    const { after, emit } = await setupV2WithEvents(loaded.default);
+
+    const adviceOf = async (sessionID: string): Promise<string> => {
+      const res: { content: { type: string; text: string }[] } = { content: [] };
+      await after({ tool: "read", sessionID, status: "completed", result: res }, {});
+      return res.content.map((p) => p.text).join("");
+    };
+
+    const armed = newSession();
+    const other = newSession();
+    expect(await adviceOf(armed)).toBe(shellAdvisory());
+    expect(await adviceOf(other)).toBe(shellAdvisory());
+    expect(await adviceOf(armed)).toBe("");
+
+    // an event of another type, and a compaction event without a session id, re-arm nothing
+    await emit({ type: "session.compaction.started", data: { sessionID: armed } });
+    await emit({ type: "session.compaction.ended", data: {} });
+    expect(await adviceOf(armed)).toBe("");
+
+    await emit({ type: "session.compaction.ended", data: { sessionID: armed } });
+    expect(await adviceOf(armed)).toBe(compactAdvisory);
+    expect(await adviceOf(armed)).toBe("");
+    // only the compacted session is re-armed
+    expect(await adviceOf(other)).toBe("");
+
+    // the stream keeps being read: a second compaction re-arms again
+    await emit({ type: "session.compaction.ended", data: { sessionID: armed } });
+    expect(await adviceOf(armed)).toBe(compactAdvisory);
   });
 
   it("opencode bkit-rules.js re-arms with compact advisory on 1.x session.compacted and 2.x session.compaction.ended", async () => {
@@ -1033,5 +1132,191 @@ describe("group 4 — non-POSIX rules advisory state persistence", () => {
     } finally {
       fs.chmodSync(stateDirWorld, 0o700);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The host record: at session start each host's hook writes its host name into the
+// session's state file, so `bkit workflows start` in that chat can confirm its host.
+// ---------------------------------------------------------------------------
+
+describe("session-start host records", () => {
+  const [CLAUDE_SHELL_HOOK, CURSOR_SHELL_HOOK] = ["claude", "cursor"].map((host) => {
+    const out = path.join(GENERATED, `${host}-bkit-preflight.sh`);
+    fs.writeFileSync(
+      out,
+      readTemplate(path.join(HOOK_SOURCES, `.${host}`, "hooks", "bkit-preflight.sh")),
+    );
+    return out;
+  });
+
+  /** Run a rendered shell hook with only PATH and TMPDIR set: no tracker issue, outside git. */
+  function runShellHook(hook: string, input: string, tmpRoot: string) {
+    const result = spawnSync("bash", [hook], {
+      cwd: GENERATED,
+      env: { PATH: process.env.PATH ?? "", TMPDIR: tmpRoot },
+      input,
+      encoding: "utf-8",
+      timeout: 10_000,
+    });
+    return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  }
+
+  /** The advisory text in any host's stdout envelope, or "" for none. */
+  function adviceOf(stdout: string): string {
+    const doc = JSON.parse(stdout);
+    return String(
+      doc.hookSpecificOutput?.additionalContext ??
+        doc.additional_context ??
+        doc.injectSteps?.[0]?.systemMessage?.systemMessage ??
+        "",
+    );
+  }
+
+  /** Start one session on each host's session-start hook under `tmpRoot`; returns each host's session id and advice. */
+  async function startEveryHost(tmpRoot: string) {
+    const ids = {
+      "claude-code": newSession(),
+      codex: newSession(),
+      opencode: newSession(),
+      cursor: newSession(),
+      antigravity: newSession(),
+    };
+    const env = { ...process.env, TMPDIR: tmpRoot };
+    const runs: Record<string, { status: number | null; advice: string }> = {};
+    const claude = runShellHook(
+      CLAUDE_SHELL_HOOK,
+      JSON.stringify({
+        session_id: ids["claude-code"],
+        transcript_path: "/x.jsonl",
+        cwd: "/w",
+        permission_mode: "default",
+        source: "startup",
+      }),
+      tmpRoot,
+    );
+    runs["claude-code"] = { status: claude.status, advice: adviceOf(claude.stdout) };
+    const codex = runHook(
+      CODEX_HOOK,
+      JSON.stringify({
+        hook_event_name: "SessionStart",
+        source: "startup",
+        session_id: ids.codex,
+        cwd: "/w",
+      }),
+      env,
+    );
+    runs.codex = { status: codex.status, advice: adviceOf(codex.stdout) };
+    // Cursor's session id is the composer's `conversation_id`, not `session_id`.
+    const cursor = runShellHook(
+      CURSOR_SHELL_HOOK,
+      JSON.stringify({
+        session_id: "cursor-other-id",
+        conversation_id: ids.cursor,
+        is_background_agent: false,
+        composer_mode: "agent",
+        model_id: "composer-2.5",
+        model_params: [],
+      }),
+      tmpRoot,
+    );
+    runs.cursor = { status: cursor.status, advice: adviceOf(cursor.stdout) };
+    const agy = runHook(
+      ANTIGRAVITY_HOOK,
+      JSON.stringify({
+        conversationId: ids.antigravity,
+        hookEventName: "SessionStart",
+        workspacePaths: ["/w"],
+      }),
+      env,
+    );
+    runs.antigravity = { status: agy.status, advice: adviceOf(agy.stdout) };
+    vi.stubEnv("TMPDIR", tmpRoot);
+    try {
+      const plugin = await loadPlugin();
+      const opencode = await runV2(plugin, {
+        tool: "read",
+        sessionID: ids.opencode,
+        id: "call-1",
+        input: {},
+      });
+      runs.opencode = { status: opencode.threw ? 1 : 0, advice: opencode.advice };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    return { ids, runs };
+  }
+
+  /** The host a session's state file names under `tmpRoot`, or null when it names none. */
+  function recordedHost(tmpRoot: string, id: string): unknown {
+    const file = path.join(tmpRoot, STATE_DIR_NAME, `${safeKey(id)}.json`);
+    if (!fs.existsSync(file)) return null;
+    const body = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
+    return body.host ?? null;
+  }
+
+  it("each host's session-start hook records its host for its session id in the state dir", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(GENERATED, "hosts-"));
+    const { ids, runs } = await startEveryHost(tmpRoot);
+    for (const [host, id] of Object.entries(ids)) {
+      expect(runs[host]?.status, host).toBe(0);
+      expect(runs[host]?.advice, host).toContain(".agents/rules.md");
+      expect(recordedHost(tmpRoot, id), host).toBe(host);
+    }
+    // Cursor keys its record by `conversation_id`, never by `session_id`.
+    expect(recordedHost(tmpRoot, "cursor-other-id")).toBeNull();
+  });
+
+  it("a hook that cannot write its host record still emits the advisory and exits 0", async () => {
+    const locked = unwritableStateRoot("bkit-rules-advisory", STATE_DIR_NAME);
+    const { ids, runs } = await startEveryHost(locked);
+    for (const [host, id] of Object.entries(ids)) {
+      expect(runs[host]?.status, host).toBe(0);
+      expect(runs[host]?.advice, host).toContain(".agents/rules.md");
+      expect(recordedHost(locked, id), host).toBeNull();
+    }
+    // The same hooks do write the record once the state dir can be written.
+    const open = fs.mkdtempSync(path.join(GENERATED, "hosts-"));
+    const again = await startEveryHost(open);
+    for (const [host, id] of Object.entries(again.ids)) {
+      expect(again.runs[host]?.status, host).toBe(0);
+      expect(recordedHost(open, id), host).toBe(host);
+    }
+  });
+
+  it("a consumer driver that names no host still records its host from the managed block", async () => {
+    // The driver below `bkit:end` is consumer-owned and keeps its old calls on upgrade.
+    const withoutHost = (rel: string, host: string) =>
+      readTemplate(path.join(HOOK_SOURCES, rel)).replaceAll(`, ${JSON.stringify(host)})`, ")");
+    const codexSrc = withoutHost(path.join(".codex", "hooks", "bkit-rules.cjs"), "codex");
+    const opencodeSrc = withoutHost(path.join(".opencode", "plugin", "bkit-rules.js"), "opencode");
+    expect(codexSrc).not.toContain('"codex")');
+    expect(opencodeSrc).not.toContain('"opencode")');
+    const codexHook = path.join(GENERATED, "codex-no-host-bkit-rules.cjs");
+    fs.writeFileSync(codexHook, codexSrc);
+    const opencodePlugin = path.join(GENERATED, `opencode-no-host-${Date.now()}.mjs`);
+    fs.writeFileSync(opencodePlugin, opencodeSrc);
+
+    const tmpRoot = fs.mkdtempSync(path.join(GENERATED, "hosts-"));
+    const codexId = newSession();
+    const opencodeId = newSession();
+    const codex = runHook(
+      codexHook,
+      JSON.stringify({ hook_event_name: "SessionStart", source: "startup", session_id: codexId }),
+      { ...process.env, TMPDIR: tmpRoot },
+    );
+    expect(codex.status).toBe(0);
+    vi.stubEnv("TMPDIR", tmpRoot);
+    try {
+      const { default: plugin } = (await import(pathToFileURL(opencodePlugin).href)) as {
+        default: RulesPlugin;
+      };
+      const opencode = await runV2(plugin, { tool: "read", sessionID: opencodeId, id: "c1" });
+      expect(opencode.threw).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(recordedHost(tmpRoot, codexId)).toBe("codex");
+    expect(recordedHost(tmpRoot, opencodeId)).toBe("opencode");
   });
 });

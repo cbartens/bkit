@@ -2,7 +2,7 @@
 name: utility-pre-release-check
 description: Senior pre-release reviewer auditing a bkit candidate against what it advertises.
 effort: high
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools:
   - Read
   - Grep
@@ -13,7 +13,7 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
+autoCompactWindow: 400000
 ---
 
 **Role:** Senior pre-release reviewer auditing a bkit candidate against what it advertises.
@@ -103,7 +103,7 @@ autoCompactWindow: 300000
 15. Authoring: check every `.md` file that `git diff --name-only {BASE}..HEAD` lists against `.bkit/authoring.md`. Confirm each with Read before recording it.
     - Take the file's row in § Which Sections Apply, and check the file against every rule in every section that row lists.
     - **If** no row matches the file → skip it.
-    - Skip a rule whose `Checked by:` names a test, because step 6 already ran it.
+    - Skip a rule listed in `docs/testing.md` § Authoring rule test coverage, because step 6 already ran its test.
     - **If** a breach would make an agent misread or skip an instruction → `HIGH`.
     - **Else** → grade it at the report step.
 16. Workflow integrity: audit every `.bkit/core/workflows/bkit-*.md` for flow / logic defects that would strand a live run. Confirm each with Read before recording it.

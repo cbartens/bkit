@@ -8,10 +8,276 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import type { Step } from "../../ledgers/status";
-import { loopProgress, loopTrend } from "./counters";
+import { continuedByOwner, formatEscalateOwnerQuestion, loopProgress, loopTrend } from "./counters";
 import { ASK_POINTS } from "../../shared/settings";
+import { sourceChangedSinceVerify } from "./open-decision";
 
 const dirs: string[] = [];
+async function planProgressMatrix(holistic: boolean) {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-plan-progress-")));
+  dirs.push(cwd);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  const logs = path.join(cwd, "docs/plans/202610/logs/1-x");
+  fs.mkdirSync(logs, { recursive: true });
+  const plan = path.join(cwd, "docs/plans/202610/1-x-plan.md");
+  const original = "# Plan\n- [ ] **TASK 1:** Fix\n  - **DONE WHEN:** old criterion\n";
+  fs.writeFileSync(plan, original);
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const first = git("rev-parse", "HEAD");
+  const check = holistic ? "build-plan-verify-holistic" : "build-plan-verify";
+  const fix = holistic ? "build-plan-gaps-remediate-holistic" : "build-plan-gaps-remediate";
+  const file = path.join(logs, "status.jsonl");
+  for (const [kind, count, trend] of [
+    ["substantive", 2, "closing"],
+    ["same", 5, "stuck"],
+    ["higher", 7, "worse"],
+    ["tick", 2, "stuck"],
+    ["other", 2, "stuck"],
+    ["latest", 2, "stuck"],
+    ["unknown", 2, "closing"],
+    ["scope", 2, "unknown"],
+  ] as const) {
+    git("checkout", first, "--", "docs/plans/202610/1-x-plan.md");
+    fs.writeFileSync(
+      plan,
+      kind === "tick"
+        ? original.replace("[ ]", "[x]")
+        : kind === "other"
+          ? original
+          : original.replace("old criterion", `criterion ${kind}`),
+    );
+    if (kind === "other")
+      fs.writeFileSync(path.join(cwd, "docs/plans/202610/2-other-plan.md"), "other fix\n");
+    git("add", "docs/plans/202610");
+    git("commit", "-qm", kind, "--allow-empty");
+    const last = git("rev-parse", "HEAD");
+    const rows = [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", check, "2026-10-01T00:01:00Z", {
+        failures: 5,
+        parentSha: kind === "unknown" ? "abcdefabcdef" : first,
+        group: holistic ? undefined : 1,
+        scope: kind === "scope" ? "other" : "same",
+        attempt: 1,
+      }),
+      done("build", check, "2026-10-01T00:02:00Z", {
+        failures: count,
+        parentSha: last,
+        group: holistic ? undefined : 1,
+        scope: "same",
+        attempt: 2,
+      }),
+    ];
+    if (kind === "latest")
+      rows.push(
+        done("build", check, "2026-10-01T00:03:00Z", {
+          failures: count,
+          parentSha: last,
+          group: holistic ? undefined : 1,
+          scope: "same",
+          attempt: 3,
+        }),
+      );
+    fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    git("add", "docs/plans/202610/logs/1-x/status.jsonl");
+    git("commit", "-qm", `record ${kind} verification`);
+    const direct = loopProgress(file, cwd, "build", check, fix, holistic ? undefined : 1);
+    expect(direct.trend, kind).toBe(trend);
+    expect(direct.codeChanged, kind).toBe(
+      kind === "unknown" || kind === "scope" ? null : kind === "substantive",
+    );
+    expect(sourceChangedSinceVerify(file, cwd, holistic ? null : 1), kind).toBe(false);
+    const testRows = rows.map((row) => ({ ...row, step: "build-run-tests" }));
+    const testFile = path.join(logs, "tests-status.jsonl");
+    fs.writeFileSync(testFile, testRows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    expect(
+      loopProgress(
+        testFile,
+        cwd,
+        "build",
+        "build-run-tests",
+        "build-plan-tasks",
+        holistic ? undefined : 1,
+      ).codeChanged,
+      kind,
+    ).toBe(kind === "unknown" || kind === "scope" ? null : false);
+    const group = holistic ? [] : ["--group=1"];
+    const progress = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${file}`,
+        "--workflow=build",
+        `--check=${check}`,
+        `--fix=${fix}`,
+        ...group,
+      ],
+      cwd,
+    );
+    expect(progress.code, progress.err).toBe(0);
+    expect(progress.json.trend, kind).toBe(trend);
+    fs.writeFileSync(
+      path.join(logs, "decision.md"),
+      `Question: ${holistic ? "HOLISTIC" : "VERIFY"}_GAPS\nFrom: ${holistic ? "holistic" : "verify"}\nGroup: 1\n`,
+    );
+    const decision = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${path.join(logs, "decision.md")}`,
+        `--file=${file}`,
+        `--loop=${holistic ? "holistic" : "verify"}`,
+        "--attempt=2",
+        "--max=2",
+        ...group,
+      ],
+      cwd,
+    );
+    expect(decision.code, decision.err).toBe(0);
+    const countRows = fs
+      .readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      countRows.filter((row) => row.type === "decision-counts").at(-1).loop.progress.trend,
+      kind,
+    ).toBe(trend);
+    expect(decision.json.show.join("\n"), kind).toContain(`Trend: ${trend}`);
+  }
+}
+
+it("loopProgress reports trend closing when a plan-only fix reduces verify failures", async () => {
+  await expect(planProgressMatrix(false)).resolves.toBeUndefined();
+});
+
+it("loopProgress counts only substantive current-plan fixes for holistic progress", async () => {
+  await expect(planProgressMatrix(true)).resolves.toBeUndefined();
+});
+
+it("loopProgress counts substantive current-plan fixes in a nested subdirectory checkout", async () => {
+  const repoRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-sub-plan-")));
+  dirs.push(repoRoot);
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  const subCwd = path.join(repoRoot, "packages/app");
+  const logs = path.join(subCwd, "docs/plans/202610/logs/1-x");
+  fs.mkdirSync(logs, { recursive: true });
+  const plan = path.join(subCwd, "docs/plans/202610/1-x-plan.md");
+  const original = "# Plan\n- [ ] **TASK 1:** Fix\n  - **DONE WHEN:** old criterion\n";
+  fs.writeFileSync(plan, original);
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  const first = git("rev-parse", "HEAD");
+
+  fs.writeFileSync(plan, original.replace("old criterion", "updated criterion"));
+  git("add", "-A");
+  git("commit", "-qm", "substantive plan fix");
+  const last = git("rev-parse", "HEAD");
+
+  const file = path.join(logs, "status.jsonl");
+  const rows = [
+    started("build", "2026-10-01T00:00:00Z"),
+    done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+      failures: 5,
+      parentSha: first,
+      group: 1,
+      scope: "same",
+      attempt: 1,
+    }),
+    done("build", "build-plan-verify", "2026-10-01T00:02:00Z", {
+      failures: 2,
+      parentSha: last,
+      group: 1,
+      scope: "same",
+      attempt: 2,
+    }),
+  ];
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  git("add", "-A");
+  git("commit", "-qm", "record verify rounds");
+
+  const direct = loopProgress(
+    file,
+    subCwd,
+    "build",
+    "build-plan-verify",
+    "build-plan-gaps-remediate",
+    1,
+  );
+  expect(direct.codeChanged).toBe(true);
+  expect(direct.trend).toBe("closing");
+
+  const progress = await run(
+    [
+      "counters",
+      "progress",
+      `--file=${file}`,
+      "--workflow=build",
+      "--check=build-plan-verify",
+      "--fix=build-plan-gaps-remediate",
+      "--group=1",
+    ],
+    subCwd,
+  );
+  expect(progress.code, progress.err).toBe(0);
+  expect(progress.json.codeChanged).toBe(true);
+  expect(progress.json.trend).toBe("closing");
+
+  // Tick-only control in the same nested subdirectory checkout stays stuck.
+  git("checkout", first, "--", "packages/app/docs/plans/202610/1-x-plan.md");
+  fs.writeFileSync(plan, original.replace("[ ]", "[x]"));
+  git("add", "-A");
+  git("commit", "-qm", "tick only");
+  const tickSha = git("rev-parse", "HEAD");
+  const tickRows = [
+    started("build", "2026-10-01T00:00:00Z"),
+    done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+      failures: 5,
+      parentSha: first,
+      group: 1,
+      scope: "same",
+      attempt: 1,
+    }),
+    done("build", "build-plan-verify", "2026-10-01T00:02:00Z", {
+      failures: 2,
+      parentSha: tickSha,
+      group: 1,
+      scope: "same",
+      attempt: 2,
+    }),
+  ];
+  fs.writeFileSync(file, tickRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  git("add", "-A");
+  git("commit", "-qm", "record tick-only verify rounds");
+
+  const tickDirect = loopProgress(
+    file,
+    subCwd,
+    "build",
+    "build-plan-verify",
+    "build-plan-gaps-remediate",
+    1,
+  );
+  expect(tickDirect.codeChanged).toBe(false);
+  expect(tickDirect.trend).toBe("stuck");
+});
 afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
@@ -71,6 +337,787 @@ const derive = (file: string, step: string, position: string, ...extra: string[]
     `--position=${position}`,
     ...extra,
   ]);
+
+const tierLoops = [
+  {
+    loop: "verify",
+    workflow: "build",
+    check: "build-plan-verify",
+    fix: "build-plan-gaps-remediate",
+    tierStep: "build-plan-gaps-remediate",
+    roundStep: "build-plan-gaps-remediate",
+    agent: "bkit-build-plan-gaps-remediate",
+    gate: "build-group-gate",
+    group: 1,
+  },
+  {
+    loop: "holistic",
+    workflow: "build",
+    check: "build-plan-verify-holistic",
+    fix: "build-plan-gaps-remediate-holistic",
+    tierStep: "build-plan-gaps-remediate-holistic",
+    roundStep: "build-plan-gaps-remediate-holistic",
+    agent: "bkit-build-plan-gaps-remediate",
+    gate: "build-holistic-gate",
+  },
+  {
+    loop: "tests",
+    workflow: "build",
+    check: "build-run-tests",
+    fix: "build-failure-diagnose",
+    tierStep: "build-failure-diagnose",
+    roundStep: "build-failure-remediate",
+    agent: "bkit-debug-failure-diagnose",
+  },
+  {
+    loop: "fix",
+    workflow: "debug",
+    check: "debug-run-tests",
+    fix: "debug-failure-remediate",
+    tierStep: "debug-failure-diagnose",
+    roundStep: "debug-failure-remediate",
+    agent: "bkit-debug-failure-diagnose",
+  },
+] as const;
+
+function tierFixture(item: (typeof tierLoops)[number], max = 3) {
+  const cwd = pkgDir({});
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    if (result.status !== 0 || result.error)
+      throw new Error(result.error?.message ?? result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  git("config", "user.name", "test");
+  git("config", "user.email", "test@example.invalid");
+  let tick = 0;
+  const at = () => new Date(Date.UTC(2026, 11, 1, 0, 0, tick++)).toISOString();
+  const point = `${item.workflow}.${item.loop}`;
+  const rows: object[] = [
+    { ...started(item.workflow, at()), limits: { [point]: { ask: true, max } } },
+  ];
+  const file = path.join(cwd, "status.jsonl");
+  const group = "group" in item ? { group: item.group } : {};
+  const testStep =
+    "gate" in item ? `${item.gate}${"group" in item ? `-${item.group}` : ""}` : item.check;
+  let attempt = 0;
+  const save = () =>
+    fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const check = (failures: number | undefined, names?: string[], scope = "unit") => {
+    attempt++;
+    fs.writeFileSync(path.join(cwd, "source.ts"), `export const round = ${attempt};\n`);
+    git("add", "source.ts");
+    git("commit", "-qm", `round ${attempt}`);
+    rows.push({
+      type: "test-run",
+      workflow: item.workflow,
+      step: testStep,
+      at: at(),
+      attempt,
+      run: 1,
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: failures ?? null,
+      scope,
+      log: "fixture.log",
+      failedTests: names ?? [`round-${attempt}`],
+    });
+    rows.push(
+      done(item.workflow, item.check, at(), {
+        attempt,
+        ...group,
+        failures: "gate" in item && failures !== undefined ? 0 : failures,
+        scope,
+        parentSha: git("rev-parse", "HEAD"),
+        verdict: "CONCERNS",
+      }),
+    );
+    save();
+  };
+  const fixed = (tier: "normal" | "raised") => {
+    rows.push(done(item.workflow, item.tierStep, at(), { attempt, ...group, tier }));
+    if (item.roundStep !== item.tierStep)
+      rows.push(done(item.workflow, item.roundStep, at(), { attempt, ...group }));
+    save();
+  };
+  const progress = () =>
+    run(
+      [
+        "counters",
+        "progress",
+        `--file=${file}`,
+        `--workflow=${item.workflow}`,
+        `--loop=${item.loop}`,
+        ...("gate" in item ? [`--gate=${item.gate}`] : []),
+        ...("group" in item ? [`--group=${item.group}`] : []),
+      ],
+      cwd,
+    );
+  const restart = () => {
+    rows.push(finished(item.workflow, at()), {
+      ...started(item.workflow, at()),
+      limits: { [point]: { ask: true, max } },
+    });
+    attempt = 0;
+    save();
+  };
+  return { cwd, file, rows, at, save, check, fixed, progress, point, group, testStep, restart };
+}
+
+describe("fix-loop tier selection", () => {
+  it("counters progress sums build-group-gate failures with loop verify and preserves legacy check/fix including build-failure-remediate", async () => {
+    const verify = tierFixture(tierLoops[0]);
+    verify.check(3);
+    Object.assign(verify.rows.at(-1)!, { failures: 1 });
+    verify.fixed("normal");
+    verify.check(2);
+    Object.assign(verify.rows.at(-1)!, { failures: 2 });
+    verify.save();
+    const loop = await verify.progress();
+    expect(loop.code).toBe(0);
+    expect(loop.json).toMatchObject({
+      counts: "4 → 4",
+      gateCounts: "3 → 2",
+      rowTrend: "stuck",
+      tier: "raised",
+      agent: "bkit-build-plan-gaps-remediate-raised",
+      repeatTests: [],
+    });
+    expect(
+      loop.json.rounds.map((round: { failures: number; gateFailures: number }) => [
+        round.failures,
+        round.gateFailures,
+      ]),
+    ).toEqual([
+      [4, 3],
+      [4, 2],
+    ]);
+    const legacy = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${verify.file}`,
+        "--workflow=build",
+        "--check=build-plan-verify",
+        "--fix=build-plan-gaps-remediate",
+        "--group=1",
+        "--gate=build-group-gate",
+      ],
+      verify.cwd,
+    );
+    expect(legacy.code).toBe(0);
+    expect(legacy.json).toEqual(loop.json);
+
+    const tests = tierFixture(tierLoops[2]);
+    tests.check(4);
+    tests.fixed("normal");
+    tests.check(4);
+    const remediate = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${tests.file}`,
+        "--workflow=build",
+        "--check=build-run-tests",
+        "--fix=build-failure-remediate",
+      ],
+      tests.cwd,
+    );
+    expect(remediate.code).toBe(0);
+    expect(remediate.json).toMatchObject({
+      counts: "4 → 4",
+      rowTrend: "stuck",
+      tier: "raised",
+      agent: "bkit-debug-failure-diagnose-raised",
+      repeatTests: [],
+    });
+  });
+
+  it("counters progress carries a prior raise only into matching owner-granted rounds after the limit", async () => {
+    for (const item of tierLoops) {
+      const f = tierFixture(item, 2);
+      f.check(4);
+      f.fixed("normal");
+      f.check(4);
+      f.fixed("raised");
+      f.check(1);
+      expect((await f.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        alreadyRaised: true,
+        repeatTests: [],
+        agent: item.agent,
+      });
+      f.rows.push({
+        type: "allowance-granted",
+        workflow: item.workflow,
+        point: f.point,
+        ...f.group,
+        value: 2,
+        at: f.at(),
+      });
+      f.save();
+      expect((await f.progress()).json).toMatchObject({
+        tier: "raised",
+        rowTrend: "closing",
+        alreadyRaised: true,
+        repeatTests: [],
+        agent: `${item.agent}-raised`,
+      });
+      f.fixed("raised");
+      f.check(1);
+      f.fixed("normal");
+      expect((await f.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        agent: item.agent,
+      });
+      const blocked = await run(
+        [
+          "counters",
+          "route",
+          "--name=next fix",
+          `--file=${f.file}`,
+          `--workflow=${item.workflow}`,
+          `--point=${f.point}`,
+          `--of=${item.roundStep}:next`,
+          ...Object.entries(f.group).map(([key, value]) => `--${key}=${value}`),
+        ],
+        f.cwd,
+      );
+      expect(blocked.code).toBe(1);
+      expect(blocked.json).toMatchObject({ value: 5, max: 4, exceeded: true });
+
+      const unraised = tierFixture(item, 2);
+      unraised.check(4);
+      unraised.fixed("normal");
+      unraised.check(3);
+      unraised.fixed("normal");
+      unraised.check(1);
+      unraised.rows.push({
+        type: "allowance-granted",
+        workflow: item.workflow,
+        point: unraised.point,
+        ...unraised.group,
+        value: 2,
+        at: unraised.at(),
+      });
+      unraised.save();
+      expect((await unraised.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        alreadyRaised: false,
+        agent: item.agent,
+      });
+
+      f.restart();
+      f.check(4);
+      f.fixed("normal");
+      f.check(1);
+      expect((await f.progress()).json).toMatchObject({
+        tier: "normal",
+        rowTrend: "closing",
+        alreadyRaised: false,
+        repeatTests: [],
+        agent: item.agent,
+      });
+    }
+
+    const grouped = tierFixture(tierLoops[0], 2);
+    grouped.rows.push(
+      done("build", "build-plan-gaps-remediate", grouped.at(), { group: 2, tier: "raised" }),
+      {
+        type: "allowance-granted",
+        workflow: "build",
+        point: "build.verify",
+        group: 2,
+        value: 2,
+        at: grouped.at(),
+      },
+    );
+    grouped.check(4);
+    grouped.fixed("normal");
+    grouped.check(1);
+    expect((await grouped.progress()).json).toMatchObject({
+      tier: "normal",
+      alreadyRaised: false,
+      agent: tierLoops[0].agent,
+    });
+
+    const holistic = tierFixture(tierLoops[1], 2);
+    holistic.check(4);
+    holistic.fixed("normal");
+    holistic.check(4);
+    holistic.fixed("raised");
+    holistic.rows.push({
+      type: "allowance-granted",
+      workflow: "build",
+      point: "build.holistic",
+      value: 2,
+      at: holistic.at(),
+    });
+    holistic.check(0);
+    Object.assign(holistic.rows.at(-2)!, { verdict: "PASS", failures: 0, failedTests: [] });
+    Object.assign(holistic.rows.at(-1)!, { verdict: "PASS", failures: 0 });
+    holistic.save();
+    holistic.check(1);
+    expect((await holistic.progress()).json).toMatchObject({
+      tier: "normal",
+      rowTrend: null,
+      alreadyRaised: false,
+      repeatTests: [],
+      agent: tierLoops[1].agent,
+    });
+  });
+
+  it("counters progress raises on repeats during closing or unknown after round one", async () => {
+    for (const item of tierLoops) {
+      for (const scenario of [
+        { failures: 1, trend: "closing" },
+        { failures: undefined, trend: "unknown" },
+      ]) {
+        const f = tierFixture(item);
+        f.rows.push({
+          type: "test-run",
+          workflow: item.workflow,
+          step: f.testStep,
+          at: f.at(),
+          attempt: 0,
+          run: 1,
+          verdict: "FAIL",
+          exitCode: 1,
+          failures: 1,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests: ["recurring"],
+        });
+        f.check(4, ["recurring"]);
+        expect((await f.progress()).json).toMatchObject({
+          rowTrend: null,
+          tier: "normal",
+          agent: item.agent,
+        });
+        f.fixed("normal");
+        f.check(scenario.failures, ["recurring"]);
+        const repeated = await f.progress();
+        expect(repeated.code).toBe(0);
+        expect(repeated.json).toMatchObject({
+          rowTrend: scenario.trend,
+          repeatTests: ["recurring"],
+          tier: "raised",
+          agent: `${item.agent}-raised`,
+        });
+        f.fixed("raised");
+        f.check(undefined, ["new-failure"], "integration");
+        expect((await f.progress()).json).toMatchObject({
+          rowTrend: "unknown",
+          repeatTests: [],
+          alreadyRaised: true,
+          tier: "normal",
+          agent: item.agent,
+        });
+      }
+    }
+  });
+
+  it("counters progress returns to normal after 4 → 4 → 1 failures without repeats on ordinary rounds", async () => {
+    for (const item of tierLoops) {
+      const f = tierFixture(item);
+      f.check(4);
+      expect((await f.progress()).json).toMatchObject({ tier: "normal", agent: item.agent });
+      f.fixed("normal");
+      f.check(4);
+      expect((await f.progress()).json).toMatchObject({
+        tier: "raised",
+        agent: `${item.agent}-raised`,
+        rowTrend: "stuck",
+        repeatTests: [],
+      });
+      f.fixed("raised");
+      f.check(1);
+      const saved = fs.readFileSync(f.file, "utf8");
+      const ordinary = await f.progress();
+      expect(ordinary.code).toBe(0);
+      expect(ordinary.json).toMatchObject({
+        counts: "4 → 4 → 1",
+        rowTrend: "closing",
+        codeChanged: true,
+        alreadyRaised: true,
+        repeatTests: [],
+        tier: "normal",
+        agent: item.agent,
+      });
+      const resumed = await f.progress();
+      expect(resumed.json).toEqual(ordinary.json);
+      expect(fs.readFileSync(f.file, "utf8")).toBe(saved);
+      expect(saved).not.toContain('"allowance-granted"');
+    }
+  });
+
+  it("counters progress selects normal on round one and raises on stuck or worse in all four eligible loops", async () => {
+    for (const item of tierLoops) {
+      for (const { failures, trend } of [
+        { failures: 4, trend: "stuck" },
+        { failures: 5, trend: "worse" },
+      ]) {
+        const f = tierFixture(item);
+        f.check(4, ["recurring"]);
+        const first = await f.progress();
+        expect(first.code).toBe(0);
+        expect(first.json).toMatchObject({
+          rowTrend: null,
+          tier: "normal",
+          agent: item.agent,
+          alreadyRaised: false,
+        });
+        f.fixed("normal");
+        f.check(failures, ["different"]);
+        const next = await f.progress();
+        expect(next.code).toBe(0);
+        expect(next.json).toMatchObject({
+          rowTrend: trend,
+          tier: "raised",
+          agent: `${item.agent}-raised`,
+          repeatTests: [],
+        });
+      }
+    }
+  });
+
+  it("counters progress keeps holistic completedRounds active-run scoped while resetting alreadyRaised after clean PASS", async () => {
+    const holistic = tierLoops.find((item) => item.loop === "holistic")!;
+
+    // Scenario A (max = 2): 1 fix before clean PASS, then reopened loop runs 2 fixes (normal, raised),
+    // receives 1 allowance (max = 4), runs 4th active-run fix (raised), and closes on the next check.
+    // Active-run completedRounds = 4 (nextFixNumber = 5 > 4), so grantedRound must be false -> normal.
+    const cleanPass = (f: ReturnType<typeof tierFixture>) => {
+      f.rows.push(
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "build-holistic-gate",
+          at: f.at(),
+          attempt: 99,
+          verdict: "PASS",
+          exitCode: 0,
+          failures: 0,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests: [],
+        },
+        done("build", "build-plan-verify-holistic", f.at(), {
+          attempt: 99,
+          verdict: "PASS",
+          failures: 0,
+        }),
+      );
+      f.save();
+    };
+
+    const exhausted = tierFixture(holistic, 2);
+    exhausted.check(2);
+    exhausted.fixed("normal");
+    cleanPass(exhausted);
+    exhausted.check(4);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "normal",
+      alreadyRaised: false,
+    });
+    exhausted.fixed("normal");
+    exhausted.check(4);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "raised",
+      rowTrend: "stuck",
+      alreadyRaised: false,
+    });
+    exhausted.fixed("raised");
+    exhausted.rows.push({
+      type: "allowance-granted",
+      workflow: "build",
+      point: "build.holistic",
+      value: 2,
+      at: exhausted.at(),
+    });
+    exhausted.save();
+    exhausted.check(2);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "raised",
+      rowTrend: "closing",
+      alreadyRaised: true,
+    });
+    exhausted.fixed("raised");
+    exhausted.check(1);
+    expect((await exhausted.progress()).json).toMatchObject({
+      tier: "normal",
+      rowTrend: "closing",
+      alreadyRaised: true,
+      agent: holistic.agent,
+    });
+
+    // Scenario B (max = 3): 1 fix before clean PASS, then reopened loop runs 2 fixes (normal, raised),
+    // hits active-run limit (3 fixes completed), receives 1 allowance (allowance = 3, max = 6),
+    // and closes on the next check. Active-run completedRounds = 3 (nextFixNumber = 4 > 3 && <= 6),
+    // so grantedRound must be true -> raised.
+    const granted = tierFixture(holistic, 3);
+    granted.check(2);
+    granted.fixed("normal");
+    cleanPass(granted);
+    granted.check(4);
+    granted.fixed("normal");
+    granted.check(4);
+    granted.fixed("raised");
+    granted.rows.push({
+      type: "allowance-granted",
+      workflow: "build",
+      point: "build.holistic",
+      value: 3,
+      at: granted.at(),
+    });
+    granted.save();
+    granted.check(1);
+    expect((await granted.progress()).json).toMatchObject({
+      tier: "raised",
+      rowTrend: "closing",
+      alreadyRaised: true,
+      agent: `${holistic.agent}-raised`,
+    });
+  });
+
+  it("counters progress keeps fix round one normal with null rowTrend when prior checks ran without a fix round", async () => {
+    const debugFix = tierFixture(tierLoops.find((item) => item.loop === "fix")!);
+    debugFix.check(0, []);
+    debugFix.check(1, ["repro.test.ts::reproduces bug"]);
+    const debugRes = await debugFix.progress();
+    expect(debugRes.code, debugRes.err).toBe(0);
+    expect(debugRes.json).toMatchObject({
+      rowTrend: null,
+      tier: "normal",
+      agent: "bkit-debug-failure-diagnose",
+      alreadyRaised: false,
+    });
+
+    const verify = tierFixture(tierLoops.find((item) => item.loop === "verify")!);
+    verify.check(2, ["verify.test.ts::restored case"]);
+    verify.check(2, ["verify.test.ts::restored case"]);
+    const verifyRes = await verify.progress();
+    expect(verifyRes.code, verifyRes.err).toBe(0);
+    expect(verifyRes.json).toMatchObject({
+      rowTrend: null,
+      tier: "normal",
+      agent: "bkit-build-plan-gaps-remediate",
+      alreadyRaised: false,
+    });
+  });
+
+  it("counters progress resets repeatTests after a clean holistic PASS and honours explicit --gate in loopTier", async () => {
+    const holistic = tierLoops.find((item) => item.loop === "holistic")!;
+    const h = tierFixture(holistic);
+    h.check(2, ["pre-clean-shared-test", "pre-clean-other"]);
+    h.fixed("normal");
+    h.rows.push(
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-holistic-gate",
+        at: h.at(),
+        attempt: 99,
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        scope: "unit",
+        log: "fixture.log",
+        failedTests: [],
+      },
+      done("build", "build-plan-verify-holistic", h.at(), {
+        attempt: 99,
+        verdict: "PASS",
+        failures: 0,
+      }),
+    );
+    h.save();
+    h.check(3, ["post-clean-a", "post-clean-b", "post-clean-c"]);
+    h.fixed("normal");
+    h.check(1, ["pre-clean-shared-test"]);
+    const holisticRes = await h.progress();
+    expect(holisticRes.code, holisticRes.err).toBe(0);
+    expect(holisticRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: [],
+      tier: "normal",
+      agent: holistic.agent,
+    });
+
+    // Explicit --gate=custom-group-gate must drive repeatTests in loopTier.
+    const verify = tierLoops.find((item) => item.loop === "verify")!;
+    const explicitGate = tierFixture(verify);
+    const pushCustomGate = (attempt: number, failures: number, failedTests: string[]) => {
+      explicitGate.rows.push(
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "custom-group-gate-1",
+          at: explicitGate.at(),
+          attempt,
+          run: 1,
+          verdict: "FAIL",
+          exitCode: 1,
+          failures,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests,
+        },
+        done("build", "build-plan-verify", explicitGate.at(), {
+          attempt,
+          group: 1,
+          failures: 0,
+          verdict: "CONCERNS",
+        }),
+      );
+      explicitGate.save();
+    };
+    pushCustomGate(1, 3, ["custom-repeat", "custom-a", "custom-b"]);
+    explicitGate.rows.push(
+      done("build", "build-plan-gaps-remediate", explicitGate.at(), {
+        attempt: 1,
+        group: 1,
+        tier: "normal",
+      }),
+    );
+    pushCustomGate(2, 1, ["custom-repeat"]);
+    const explicitRes = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${explicitGate.file}`,
+        "--workflow=build",
+        "--loop=verify",
+        "--group=1",
+        "--gate=custom-group-gate",
+      ],
+      explicitGate.cwd,
+    );
+    expect(explicitRes.code, explicitRes.err).toBe(0);
+    expect(explicitRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: ["custom-repeat"],
+      tier: "raised",
+      agent: `${verify.agent}-raised`,
+    });
+
+    // Legacy --check/--fix without --gate must not read build-group-gate-1 repeatTests.
+    const omittedGate = tierFixture(verify);
+    const pushVerifyOnly = (attempt: number, failures: number) => {
+      omittedGate.rows.push(
+        {
+          type: "test-run",
+          workflow: "build",
+          step: "build-group-gate-1",
+          at: omittedGate.at(),
+          attempt,
+          run: 1,
+          verdict: "FAIL",
+          exitCode: 1,
+          failures: 1,
+          scope: "unit",
+          log: "fixture.log",
+          failedTests: ["stale-gate-repeat"],
+        },
+        done("build", "build-plan-verify", omittedGate.at(), {
+          attempt,
+          group: 1,
+          failures,
+          verdict: "CONCERNS",
+        }),
+      );
+      omittedGate.save();
+    };
+    pushVerifyOnly(1, 3);
+    omittedGate.rows.push(
+      done("build", "build-plan-gaps-remediate", omittedGate.at(), {
+        attempt: 1,
+        group: 1,
+        tier: "normal",
+      }),
+    );
+    pushVerifyOnly(2, 1);
+    const omittedRes = await run(
+      [
+        "counters",
+        "progress",
+        `--file=${omittedGate.file}`,
+        "--workflow=build",
+        "--check=build-plan-verify",
+        "--fix=build-plan-gaps-remediate",
+        "--group=1",
+      ],
+      omittedGate.cwd,
+    );
+    expect(omittedRes.code, omittedRes.err).toBe(0);
+    expect(omittedRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: [],
+      tier: "normal",
+      agent: verify.agent,
+    });
+  });
+
+  it("counters progress resets repeatTests after a clean holistic PASS that followed a red-gate rerun", async () => {
+    const holistic = tierLoops.find((item) => item.loop === "holistic")!;
+    const h = tierFixture(holistic);
+    h.check(2, ["pre-clean-other-a", "pre-clean-other-b"]);
+    h.fixed("normal");
+    // Real Step 10 writes build-plan-verify-holistic step-done first, then build-holistic-gate
+    // test-run rows for the same attempt (a red gate run followed by a passing gate rerun).
+    h.rows.push(
+      done("build", "build-plan-verify-holistic", h.at(), {
+        attempt: 99,
+        verdict: "PASS",
+        failures: 0,
+      }),
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-holistic-gate",
+        at: h.at(),
+        attempt: 99,
+        run: 1,
+        verdict: "FAIL",
+        exitCode: 1,
+        failures: 1,
+        scope: "unit",
+        log: "fixture.log",
+        failedTests: ["pre-clean-rerun-test"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-holistic-gate",
+        at: h.at(),
+        attempt: 99,
+        run: 2,
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        scope: "unit",
+        log: "fixture.log",
+        failedTests: [],
+      },
+    );
+    h.save();
+    h.check(3, ["post-clean-a", "post-clean-b", "post-clean-c"]);
+    h.fixed("normal");
+    h.check(1, ["pre-clean-rerun-test"]);
+    const holisticRes = await h.progress();
+    expect(holisticRes.code, holisticRes.err).toBe(0);
+    expect(holisticRes.json).toMatchObject({
+      rowTrend: "closing",
+      repeatTests: [],
+      tier: "normal",
+      agent: holistic.agent,
+    });
+  });
+});
 
 describe("bkit counters derive", () => {
   const rows = [
@@ -460,23 +1507,34 @@ describe("bkit counters route --point", () => {
     "debug.soak": 2,
     "ship.merge": 2,
   };
+  const DEFAULT_ASK = new Set<string>(["design.grill", "build.plan"]);
 
-  it("takes each point's default limit and asks when nothing is set", async () => {
+  it("route and max return ask false by default for non-grill points and true for design.grill", async () => {
     const cwd = pkgDir({});
-    expect(Object.keys(DEFAULT_MAX)).toEqual([...ASK_POINTS]);
-    for (const point of ASK_POINTS) {
+    expect(Object.keys(DEFAULT_MAX)).toEqual(ASK_POINTS.filter((p) => p !== "build.plan"));
+    expect((await run(["counters", "max", "--point=build.plan"], cwd)).json).toEqual({
+      ask: true,
+      limitsFrom: "package.json",
+    });
+    for (const point of Object.keys(DEFAULT_MAX)) {
       const max = DEFAULT_MAX[point]!;
+      const ask = DEFAULT_ASK.has(point);
       expect((await route(String(max), point, cwd)).json).toEqual({
         value: max,
         exceeded: false,
         next: "step-8",
         max,
-        ask: true,
+        ask,
         limitsFrom: "package.json",
       });
       const over = await route(String(max + 1), point, cwd);
       expect(over.code).toBe(1);
-      expect(over.json).toMatchObject({ exceeded: true, next: "failure-path", ask: true });
+      expect(over.json).toMatchObject({ exceeded: true, next: "failure-path", ask });
+      expect((await run(["counters", "max", `--point=${point}`], cwd)).json).toEqual({
+        value: max,
+        ask,
+        limitsFrom: "package.json",
+      });
     }
   });
 
@@ -501,7 +1559,7 @@ describe("bkit counters route --point", () => {
 
   it("an invalid limit or ask takes its default", async () => {
     const cwd = pkgDir({ workflows: { ship: { merge: { ask: "no", maxAttempts: 0 } } } });
-    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 2, ask: true });
+    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 2, ask: false });
   });
 
   /** route over a status log whose active build run started with `start`. */
@@ -627,9 +1685,11 @@ describe("bkit counters route --point", () => {
   });
 
   it("a headless run never asks", async () => {
+    const cwd = pkgDir({ workflows: { debug: { fix: { ask: true } } } });
+    expect((await route("1", "debug.fix", cwd)).json).toMatchObject({ ask: true });
     vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
     try {
-      expect((await route("1", "debug.fix", pkgDir({}))).json).toMatchObject({ ask: false });
+      expect((await route("1", "debug.fix", cwd)).json).toMatchObject({ ask: false });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -671,7 +1731,7 @@ describe("bkit counters grant", () => {
     );
 
   it("grants one more full allowance at the used-up limit, and route counts it", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { verify: { ask: true } } } });
     const file = log([start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")]);
     const before = await route(file, cwd);
     expect(before.code).toBe(1);
@@ -701,7 +1761,7 @@ describe("bkit counters grant", () => {
   });
 
   it("grants nothing below the limit, and nothing when nobody can agree", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { verify: { ask: true } } } });
     const below = log([start, verify("2026-10-01T00:10:00Z")]);
     expect((await grant(below, cwd)).json).toMatchObject({ granted: false, reason: "below-limit" });
     const used = log([start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")]);
@@ -716,6 +1776,113 @@ describe("bkit counters grant", () => {
       vi.unstubAllEnvs();
     }
     expect(fs.readFileSync(used, "utf-8")).not.toContain("allowance-granted");
+  });
+
+  it("grant gives the allowance for an owner answer at an ask:false pause", async () => {
+    const off = pkgDir({ workflows: { build: { verify: { ask: false, maxAttempts: 2 } } } });
+    const pause = "docs/plans/202610/logs/1-x/build-decision-1-1.md";
+    const base = [start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")];
+    const counts = {
+      type: "decision-counts",
+      workflow: "build",
+      at: "2026-10-01T00:21:00Z",
+      file: pause,
+      loop: {
+        title: "Verify",
+        question: "decide the items below instead of another round?",
+        options: ["Try again", "Stop"],
+        recommended: "Stop",
+        reason: "step 3: the limit is used up",
+        step: 3,
+        attempt: "2",
+        max: "2",
+      },
+    };
+    const automaticStop = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-10-01T00:22:00Z",
+      file: pause,
+      q: 1,
+      answer: "Stop — recommended; applied without asking (LOCAL)",
+      by: "worker",
+      assumed: false,
+    };
+    // Only the automatic Stop: nobody agreed, so nothing is granted.
+    const unanswered = log([...base, counts, automaticStop]);
+    const refused = await grant(unanswered, off);
+    expect(refused.code).toBe(1);
+    expect(refused.json).toMatchObject({ granted: false, reason: "ask-off" });
+
+    // The owner answered the stopped question with Try again: the allowance is granted.
+    const answered = log([
+      ...base,
+      counts,
+      automaticStop,
+      {
+        ...automaticStop,
+        at: "2026-10-01T00:30:00Z",
+        answer: "Try again — the owner wants another round (owner, 2026-12-11)",
+        by: "owner",
+      },
+    ]);
+    const granted = await grant(answered, off);
+    expect(granted.code, JSON.stringify(granted.json)).toBe(0);
+    expect(granted.json).toMatchObject({
+      granted: true,
+      reason: null,
+      value: 2,
+      max: 4,
+      grants: 1,
+    });
+    const row = JSON.parse(fs.readFileSync(answered, "utf-8").trim().split("\n").at(-1)!);
+    expect(row).toMatchObject({ type: "allowance-granted", point: "build.verify", group: 1 });
+    expect((await route(answered, off)).json).toMatchObject({ max: 4, grants: 1, exceeded: false });
+  });
+
+  it("grant at an ask:false debug or ship point needs an owner answer after the pause", async () => {
+    for (const [workflow, point, name, key] of [
+      ["debug", "debug.soak", "SOAK_ATTEMPT", "soak"],
+      ["ship", "ship.merge", "MERGE_ATTEMPT", "merge"],
+    ] as const) {
+      const off = pkgDir({ workflows: { [workflow]: { [key]: { ask: false, maxAttempts: 2 } } } });
+      const row = (type: string, at: string) => ({ type, workflow, at });
+      const grantAt = (file: string) =>
+        run(
+          [
+            "counters",
+            "grant",
+            `--name=${name}`,
+            "--value=2",
+            `--file=${file}`,
+            `--workflow=${workflow}`,
+            `--point=${point}`,
+          ],
+          off,
+        );
+      const paused = log([
+        started(workflow, "2026-10-01T00:00:00Z"),
+        row("owner-pause", "2026-10-01T00:10:00Z"),
+      ]);
+      const refused = await grantAt(paused);
+      expect(refused.code).toBe(1);
+      expect(refused.json).toMatchObject({ granted: false, reason: "ask-off" });
+
+      const answered = log([
+        started(workflow, "2026-10-01T00:00:00Z"),
+        row("owner-pause", "2026-10-01T00:10:00Z"),
+        row("owner-answer", "2026-10-01T00:20:00Z"),
+      ]);
+      const granted = await grantAt(answered);
+      expect(granted.code, JSON.stringify(granted.json)).toBe(0);
+      expect(granted.json).toMatchObject({ granted: true, max: 4, grants: 1 });
+      const last = JSON.parse(fs.readFileSync(answered, "utf-8").trim().split("\n").at(-1)!);
+      expect(last).toMatchObject({ type: "allowance-granted", workflow, point });
+
+      // The same answer does not grant a second allowance.
+      const again = await grantAt(answered);
+      expect(again.json).toMatchObject({ granted: false, reason: "ask-off" });
+    }
   });
 
   it("a grant raises only the loop it was given for", async () => {
@@ -814,47 +1981,11 @@ describe("bkit counters progress", () => {
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({
       counts: "5 → 2",
-      lastStrategy: "STANDARD",
-      nextStrategy: "STANDARD",
-      finalSpent: false,
       minutesPerRound: 20,
       trend: "closing",
       recommend: "try-again",
     });
     expect(r.json.rounds).toHaveLength(2);
-  });
-
-  it("loop progress prints the same nextStrategy as status route", async () => {
-    const gate = (at: string, attempt: number, failedTests: string[]) => ({
-      type: "test-run",
-      workflow: "build",
-      step: "build-group-gate-1",
-      at,
-      attempt,
-      verdict: "FAIL",
-      failures: failedTests.length,
-      failedTests,
-    });
-    const file = log([
-      started("build", "2026-10-01T00:00:00Z"),
-      verify("2026-10-01T00:10:00Z", 5, "a", { attempt: 1 }),
-      gate("2026-10-01T00:11:00Z", 1, ["t1"]),
-      fix("2026-10-01T00:20:00Z", "STANDARD"),
-      verify("2026-10-01T00:30:00Z", 2, "b", { attempt: 2 }),
-      gate("2026-10-01T00:31:00Z", 2, ["t2"]),
-    ]);
-    const route = await run([
-      "status",
-      "route",
-      `--file=${file}`,
-      "--workflow=build",
-      "--step=build-plan-gaps-remediate",
-      "--group=1",
-    ]);
-    const r = await progress(file);
-    expect(r.code).toBe(0);
-    expect(route.json.nextStrategy).toBe("STANDARD");
-    expect(r.json.nextStrategy).toBe(route.json.nextStrategy);
   });
 
   it("reports the same count as stuck and a rising count as worse", async () => {
@@ -874,8 +2005,6 @@ describe("bkit counters progress", () => {
     expect((await progress(rose)).json).toMatchObject({
       trend: "worse",
       recommend: "stop",
-      nextStrategy: "STANDARD",
-      finalSpent: true,
     });
   });
 
@@ -1437,7 +2566,7 @@ describe("bkit counters max", () => {
     const all = (await run(["counters", "max"], cwd)).json;
     expect(Object.keys(all.points)).toEqual([...ASK_POINTS]);
     expect(all.points["debug.fix"]).toEqual({ ask: false, max: 4 });
-    expect(all.points["ship.merge"]).toEqual({ ask: true, max: 2 });
+    expect(all.points["ship.merge"]).toEqual({ ask: false, max: 2 });
   });
 
   it("refuses an unknown point", async () => {
@@ -1718,5 +2847,1465 @@ describe("bkit counters --since-clean retired from route and grant", () => {
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
     expect(r.err).toContain("unknown flag --since-clean");
+  });
+});
+
+describe("bkit counters progress without strategy fields", () => {
+  it("loop progress omits lastStrategy, nextStrategy, and finalSpent", async () => {
+    const file = log([
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        parentSha: "a",
+        group: 1,
+      }),
+      done("build", "build-plan-gaps-remediate", "2026-10-01T00:20:00Z", {
+        strategy: "STANDARD",
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:30:00Z", {
+        failures: 2,
+        parentSha: "b",
+        group: 1,
+      }),
+    ]);
+
+    const r = await run([
+      "counters",
+      "progress",
+      `--file=${file}`,
+      "--workflow=build",
+      "--check=build-plan-verify",
+      "--fix=build-plan-gaps-remediate",
+      "--group=1",
+    ]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      counts: "5 → 2",
+      codeChanged: null,
+      trend: "closing",
+      recommend: "try-again",
+    });
+    expect(typeof r.json.trendLine).toBe("string");
+    expect(r.json.trendLine.length).toBeGreaterThan(0);
+    expect("lastStrategy" in r.json).toBe(false);
+    expect("nextStrategy" in r.json).toBe(false);
+    expect("finalSpent" in r.json).toBe(false);
+  });
+
+  it("loopProgress reports stuck when the latest round makes no source change after an earlier closing round", () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-stuck-latest-"));
+    dirs.push(repo);
+    const sh = (...a: string[]) =>
+      spawnSync("git", a, {
+        cwd: repo,
+        encoding: "utf-8",
+      }).stdout.trim();
+    sh("init", "-q");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "r1");
+    const sha1 = sh("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(repo, "src.ts"), "export const v = 1;\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r2-src");
+    const sha2 = sh("rev-parse", "HEAD");
+    const logs = path.join(repo, "docs", "plans", "202610", "logs", "1-x");
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(path.join(logs, "note.md"), "blocked retry log only\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r3-log-only");
+    const sha3 = sh("rev-parse", "HEAD");
+    const file = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      file,
+      [
+        started("build", "2026-10-01T00:00:00Z"),
+        done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+          failures: 5,
+          attempt: 1,
+          parentSha: sha1,
+          group: 1,
+        }),
+        done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+          failures: 2,
+          attempt: 2,
+          parentSha: sha2,
+          group: 1,
+        }),
+        done("build", "build-plan-verify", "2026-10-01T00:30:00Z", {
+          failures: 2,
+          attempt: 3,
+          parentSha: sha3,
+          group: 1,
+        }),
+      ]
+        .map((x) => JSON.stringify(x))
+        .join("\n") + "\n",
+    );
+
+    const p = loopProgress(
+      file,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(p.counts).toBe("5 → 2 → 2");
+    expect(p.codeChanged).toBe(false);
+    expect(p.trend).toBe("stuck");
+    expect(p.recommend).toBe("stop");
+    expect(p.trendLine).toMatch(/no source code changed/i);
+  });
+
+  it("loopProgress rejects option-like and NUL-bearing parentSha values without invoking git", () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-sha-guard-"));
+    dirs.push(repo);
+    const sh = (...a: string[]) =>
+      spawnSync("git", a, {
+        cwd: repo,
+        encoding: "utf-8",
+      }).stdout.trim();
+    sh("init", "-q");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "r1");
+    const sha1 = sh("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(repo, "src.ts"), "export const v = 1;\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r2-src");
+    const sha2 = sh("rev-parse", "HEAD");
+
+    const logs = path.join(repo, "docs", "plans", "202610", "logs", "1-x");
+    fs.mkdirSync(logs, { recursive: true });
+
+    const writeLog = (name: string, rows: object[]) => {
+      const file = path.join(logs, name);
+      fs.writeFileSync(file, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
+      return file;
+    };
+
+    // 1. Option-like first.parentSha must not reach git diff (e.g. --output=... truncates files)
+    const sentinelFirst = path.join(repo, "sentinel-first.txt");
+    fs.writeFileSync(sentinelFirst, "keep-first\n");
+    const fileFirst = writeLog("status-first.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: `--output=${sentinelFirst}`,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 2,
+        attempt: 2,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pFirst = loopProgress(
+      fileFirst,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pFirst.codeChanged).toBeNull();
+    expect(fs.readFileSync(sentinelFirst, "utf-8")).toBe("keep-first\n");
+
+    // 2. Option-like prev.parentSha (3-round prev..last path) must not reach git diff
+    const sentinelPrev = path.join(repo, "sentinel-prev.txt");
+    fs.writeFileSync(sentinelPrev, "keep-prev\n");
+    const filePrev = writeLog("status-prev.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: sha1,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 3,
+        attempt: 2,
+        parentSha: `--output=${sentinelPrev}`,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:30:00Z", {
+        failures: 2,
+        attempt: 3,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pPrev = loopProgress(
+      filePrev,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pPrev.codeChanged).toBe(true);
+    expect(pPrev.trend).toBe("closing");
+    expect(fs.readFileSync(sentinelPrev, "utf-8")).toBe("keep-prev\n");
+
+    // 3. NUL-bearing parentSha must return codeChanged: null without throwing TypeError
+    const fileNul = writeLog("status-nul.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: `${sha1}\0bad`,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 2,
+        attempt: 2,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pNul = loopProgress(
+      fileNul,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pNul.codeChanged).toBeNull();
+
+    // 4. Non-string parentSha in status.jsonl must return codeChanged: null without throwing
+    const fileNonStr = writeLog("status-nonstr.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: 1234567,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 2,
+        attempt: 2,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pNonStr = loopProgress(
+      fileNonStr,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pNonStr.codeChanged).toBeNull();
+  });
+});
+
+describe("continuedByOwner — loop re-run rows", () => {
+  it("a Try again with why rerun does not count as the owner continuing", () => {
+    const pause = "build-decision-1-1.md";
+    const rows = (answer: Record<string, unknown>) => [
+      started("build", "2026-10-01T00:00:00Z"),
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        file: pause,
+        loop: { title: "Verify", options: ["Try again", "Stop"], recommended: "Stop" },
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: pause,
+        q: 1,
+        answer: "Try again — the gate re-runs",
+        ...answer,
+      },
+    ];
+    expect(
+      continuedByOwner(log(rows({ by: "owner", why: "rerun" })), "build", "build.verify"),
+    ).toBe(false);
+    expect(
+      continuedByOwner(log(rows({ by: "manager", why: "rerun" })), "build", "build.verify"),
+    ).toBe(false);
+    expect(continuedByOwner(log(rows({ by: "owner" })), "build", "build.verify")).toBe(true);
+  });
+});
+
+describe("continuedByOwner — build.challenge UNSETTLED", () => {
+  const writeUnsettled = (rows: object[], question = "UNSETTLED") => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-unsettled-"));
+    dirs.push(dir);
+    fs.writeFileSync(
+      path.join(dir, "build-decision-1-1.md"),
+      `Question: ${question}\nFrom: summary\n`,
+      "utf-8",
+    );
+    const file = path.join(dir, "status.jsonl");
+    fs.writeFileSync(file, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf-8");
+    return file;
+  };
+
+  it("requires owner Try again on every UNSETTLED item, rejects manager/partial/missing-questions, and respects lastGrant", () => {
+    const baseStart = started("build", "2026-10-01T00:00:00Z");
+    const counts = {
+      type: "decision-counts",
+      workflow: "build",
+      at: "2026-10-01T00:01:00Z",
+      file: "build-decision-1-1.md",
+      questions: 2,
+    };
+    const q1Owner = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-10-01T00:02:00Z",
+      file: "build-decision-1-1.md",
+      q: 1,
+      by: "owner",
+      answer: "Try again",
+    };
+    const q2Owner = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-10-01T00:02:01Z",
+      file: "build-decision-1-1.md",
+      q: 2,
+      by: "owner",
+      answer: "Try again",
+    };
+
+    // All items answered Try again by owner -> true.
+    expect(
+      continuedByOwner(
+        writeUnsettled([baseStart, counts, q1Owner, q2Owner]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(true);
+
+    // Only Q1 Try again, Q2 Stop -> false (must not short-circuit on loop === undefined).
+    expect(
+      continuedByOwner(
+        writeUnsettled([baseStart, counts, q1Owner, { ...q2Owner, answer: "Stop" }]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Manager Try again -> false (D34: owner only).
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          counts,
+          { ...q1Owner, by: "manager" },
+          { ...q2Owner, by: "manager" },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Non-UNSETTLED pause -> false.
+    expect(
+      continuedByOwner(
+        writeUnsettled([baseStart, counts, q1Owner, q2Owner], "CHALLENGE"),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Bare decision-counts row (no questions field) with 0 items in file -> false.
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-10-01T00:01:00Z",
+            file: "build-decision-1-1.md",
+          },
+          q1Owner,
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Invalid non-integer questions count -> false.
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-10-01T00:01:00Z",
+            file: "build-decision-1-1.md",
+            questions: "bad",
+          },
+          q1Owner,
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Already granted after that UNSETTLED pause -> false (respects lastGrant).
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          counts,
+          q1Owner,
+          q2Owner,
+          {
+            type: "allowance-granted",
+            workflow: "build",
+            at: "2026-10-01T00:03:00Z",
+            point: "build.challenge",
+          },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+  });
+
+  it("continuedByOwner ignores non-UNSETTLED pauses whose body quotes Question: UNSETTLED", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-quoted-unsettled-"));
+    dirs.push(dir);
+    fs.writeFileSync(
+      path.join(dir, "build-decision-1-1.md"),
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        "**Q1 — Verify loop:** Should we run verify again? The log mentions:",
+        "Question: UNSETTLED",
+        "A) Try again — run verify again",
+        "B) Decide — settle the items below",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    const statusFile = path.join(dir, "status.jsonl");
+    const rows = [
+      started("build", "2026-10-01T00:00:00Z"),
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        file: "build-decision-1-1.md",
+        questions: 1,
+        loop: { title: "Verify loop", attempt: 2, max: 2 },
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: "build-decision-1-1.md",
+        q: 1,
+        by: "owner",
+        answer: "Try again — run verify again",
+      },
+    ];
+    fs.writeFileSync(statusFile, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf-8");
+
+    expect(continuedByOwner(statusFile, "build", "build.challenge")).toBe(false);
+  });
+
+  it("continuedByOwner reads decisionHeader Question for UNSETTLED and ignores Question UNSETTLED prose in other pauses", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-unsettled-header-"));
+    dirs.push(dir);
+
+    // Owner-approved UNSETTLED pause with non-contiguous question numbers (Q2, Q4).
+    fs.writeFileSync(
+      path.join(dir, "build-decision-1-1.md"),
+      [
+        "Question: UNSETTLED",
+        "From: build-challenge",
+        "",
+        "**Q2 — First unsettled item:** Still unsettled after round 2.",
+        "A) Try again — grant one more challenge round",
+        "B) Stop — stop the build here",
+        "",
+        "**Q4 — Second unsettled item:** Also unsettled after round 2.",
+        "A) Try again — grant one more challenge round",
+        "B) Stop — stop the build here",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    // Later CHALLENGE pause whose body quotes `Question: UNSETTLED` on its own line.
+    fs.writeFileSync(
+      path.join(dir, "build-decision-2-1.md"),
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "",
+        "**Q1 — Quoted unsettled header:** The reviewer noted:",
+        "Question: UNSETTLED",
+        "A) Accept — record as accepted",
+        "B) Fix now — add a fix task",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    const statusFile = path.join(dir, "status.jsonl");
+    const writeRows = (rows: Array<Record<string, unknown>>) => {
+      fs.writeFileSync(statusFile, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf-8");
+      return statusFile;
+    };
+
+    const baseRows: Array<Record<string, unknown>> = [
+      started("build", "2026-10-01T00:00:00Z"),
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        file: "build-decision-1-1.md",
+        questions: 2,
+      },
+    ];
+
+    // Answering contiguous Q1/Q2 instead of the parsed Q2/Q4 must NOT satisfy the pause.
+    expect(
+      continuedByOwner(
+        writeRows([
+          ...baseRows,
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:00Z",
+            file: "build-decision-1-1.md",
+            q: 1,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:01Z",
+            file: "build-decision-1-1.md",
+            q: 2,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Answering parsed Q2 and Q4 as owner, followed by a later CHALLENGE pause quoting
+    // `Question: UNSETTLED` in its body, must still recognize the UNSETTLED approval.
+    expect(
+      continuedByOwner(
+        writeRows([
+          ...baseRows,
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:00Z",
+            file: "build-decision-1-1.md",
+            q: 2,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:01Z",
+            file: "build-decision-1-1.md",
+            q: 4,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-10-01T00:03:00Z",
+            file: "build-decision-2-1.md",
+            questions: 1,
+          },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("bkit counters escalate and escalate grant", () => {
+  const managerFix = (
+    workflow: string,
+    at: string,
+    episode: string | undefined,
+    commit = "abc1234",
+  ): Record<string, unknown> => ({
+    type: "directed-fix",
+    workflow,
+    at,
+    by: "manager",
+    words: "unstick worker",
+    ...(episode === undefined ? {} : { episode }),
+    step: "build-plan-verify",
+    attempt: 2,
+    why: "test fix",
+    commit,
+    files: ["src/a.ts"],
+    fix: "fixed issue",
+    resume: "build-plan-verify attempt 3",
+    effortBefore: "medium",
+    effortAfter: "high",
+    modelBefore: "claude-sonnet-5-5",
+    modelAfter: "claude-sonnet-5-5",
+    redTest: "src/a.test.ts",
+  });
+
+  const ownerFix = (workflow: string, at: string, episode: string): Record<string, unknown> => ({
+    type: "directed-fix",
+    workflow,
+    at,
+    by: "owner",
+    via: "direct",
+    words: "owner fix",
+    episode,
+    step: "build-plan-verify",
+    attempt: 1,
+    why: "owner fix",
+    commit: "own1234",
+    files: ["src/a.ts"],
+    fix: "owner fixed",
+    resume: "build-plan-verify attempt 2",
+  });
+
+  const escalate = (file: string, workflow: string, cwd: string) =>
+    run(["counters", "escalate", `--file=${file}`, `--workflow=${workflow}`], cwd);
+
+  it("counters escalate exits 0 while distinct manager episodes remain under maxEscalate", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 2 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      ownerFix("build", "2026-12-08T10:01:00Z", "owner-ep-1"),
+      managerFix("build", "2026-12-08T10:02:00Z", "ep-1", "aaa1111"),
+      managerFix("build", "2026-12-08T10:03:00Z", "ep-1", "bbb2222"),
+    ]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      allowed: true,
+      used: 1,
+      max: 2,
+      remaining: 1,
+    });
+  });
+
+  it("counters escalate scopes episodes by active run, prefers frozen limits over later package.json edits, and exits 3 on missing episode", async () => {
+    // Later package.json edit sets maxEscalate: 1, but frozen limit in workflow-started is 3.
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: false, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T09:00:00Z"),
+      managerFix("build", "2026-12-08T09:01:00Z", "old-ep-1"),
+      managerFix("build", "2026-12-08T09:02:00Z", "old-ep-2"),
+      finished("build", "2026-12-08T09:05:00Z"),
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-08T10:00:00Z",
+        limits: { "build.escalate": { ask: true, maxEscalate: 3, max: 3 } },
+      },
+      managerFix("debug", "2026-12-08T10:01:00Z", "other-wf-ep"),
+      managerFix("build", "2026-12-08T10:02:00Z", "active-ep-1"),
+    ]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      allowed: true,
+      used: 1,
+      max: 3,
+      remaining: 2,
+      limitsFrom: "run",
+    });
+
+    const badFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", undefined),
+    ]);
+    const bad = await escalate(badFile, "build", cwd);
+    expect(bad.code).toBe(3);
+  });
+
+  it("counters escalate exits 1 at cap with ask-owner question and grantCommand when ask is true", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 2 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      managerFix("build", "2026-12-08T10:02:00Z", "ep-2"),
+    ]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({
+      allowed: false,
+      used: 2,
+      max: 2,
+      remaining: 0,
+      route: "ask-owner",
+    });
+    expect(typeof r.json.question).toBe("string");
+    expect(r.json.question.length).toBeGreaterThan(0);
+    expect(typeof r.json.grantCommand).toBe("string");
+    expect(r.json.grantCommand).toContain("counters grant");
+    expect(r.json.grantCommand).toContain("--point=build.escalate");
+  });
+
+  it("counters escalate exits 1 with route fail when ask is false or headless", async () => {
+    const offCwd = pkgDir({ workflows: { build: { escalate: { ask: false, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const off = await escalate(file, "build", offCwd);
+    expect(off.code).toBe(1);
+    expect(off.json).toMatchObject({ allowed: false, route: "fail", ask: false });
+
+    const onCwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
+    try {
+      const headless = await escalate(file, "build", onCwd);
+      expect(headless.code).toBe(1);
+      expect(headless.json).toMatchObject({ allowed: false, route: "fail", ask: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("counters escalate exits 5 loudly when maxEscalate setting is missing from package.json", async () => {
+    const cwd = pkgDir({ workflows: {} });
+    const file = log([started("build", "2026-12-08T10:00:00Z")]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(5);
+    expect(r.err).toContain("bkit.workflows.build.escalate");
+  });
+
+  it("counters grant for escalate enforces owner-only escalate pause order on build and non-build workflows and raises maxEscalate 0 by 1", async () => {
+    const cwd = pkgDir({
+      workflows: {
+        build: { escalate: { ask: false, maxEscalate: 0 } },
+        plan: { escalate: { ask: true, maxEscalate: 1 } },
+      },
+    });
+    const grantEscalate = (file: string, workflow: string, value: number) =>
+      run(
+        [
+          "counters",
+          "grant",
+          "--name=ESCALATE",
+          `--value=${value}`,
+          `--file=${file}`,
+          `--workflow=${workflow}`,
+          `--point=${workflow}.escalate`,
+        ],
+        cwd,
+      );
+
+    // Build workflow with maxEscalate: 0 and ask: false — refuses without owner pause/answer,
+    // refuses by: manager, refuses non-escalate pause, succeeds with owner-answer after escalate pause,
+    // raises cap from 0 to 1, and refuses replay without a fresh pause/answer.
+    const buildFile = log([started("build", "2026-12-08T10:00:00Z")]);
+    expect((await grantEscalate(buildFile, "build", 0)).code).toBe(1);
+
+    // Non-escalate pause + owner answer must be refused.
+    fs.appendFileSync(
+      buildFile,
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "other" })}\n` +
+        `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:02:00Z", by: "owner", answer: "Grant" })}\n`,
+    );
+    expect((await grantEscalate(buildFile, "build", 0)).code).toBe(1);
+
+    // Escalate pause + manager answer must be refused.
+    fs.appendFileSync(
+      buildFile,
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "escalate" })}\n` +
+        `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:04:00Z", by: "manager", answer: "Grant" })}\n`,
+    );
+    expect((await grantEscalate(buildFile, "build", 0)).code).toBe(1);
+
+    // Escalate pause + owner answer succeeds and raises maxEscalate: 0 by 1.
+    fs.appendFileSync(
+      buildFile,
+      `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:05:00Z", by: "owner", answer: "Grant" })}\n`,
+    );
+    const grantedBuild = await grantEscalate(buildFile, "build", 0);
+    expect(grantedBuild.code).toBe(0);
+    expect(grantedBuild.json).toMatchObject({ granted: true, max: 1, grants: 1 });
+
+    // Replaying grant after the allowance-granted row without a new owner-answer must be refused.
+    expect((await grantEscalate(buildFile, "build", 1)).code).toBe(1);
+
+    // Non-build workflow (plan.escalate) also enforces owner-only pause/answer order.
+    const planFile = log([
+      started("plan", "2026-12-08T10:00:00Z"),
+      managerFix("plan", "2026-12-08T10:01:00Z", "ep-1"),
+      { type: "owner-pause", workflow: "plan", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "plan",
+        at: "2026-12-08T10:03:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+    const grantedPlan = await grantEscalate(planFile, "plan", 1);
+    expect(grantedPlan.code).toBe(0);
+    expect(grantedPlan.json).toMatchObject({ granted: true, max: 2, grants: 1 });
+  });
+
+  it("counters grant for escalate rejects non-escalate pause answers after a prior grant or intervening pause and honors timestamp order", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const grantEscalate = (file: string, value: number) =>
+      run(
+        [
+          "counters",
+          "grant",
+          "--name=ESCALATE",
+          `--value=${value}`,
+          `--file=${file}`,
+          "--workflow=build",
+          "--point=build.escalate",
+        ],
+        cwd,
+      );
+
+    // 1) A non-escalate decision pause + owner answer after an earlier escalate grant must be refused.
+    const postGrantFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      {
+        type: "allowance-granted",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        point: "build.escalate",
+        value: 1,
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:04:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:05:00Z",
+        by: "owner",
+        answer: "A",
+      },
+    ]);
+    const postGrant = await grantEscalate(postGrantFile, 2);
+    expect(postGrant.code).toBe(1);
+    expect(postGrant.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // 2) An intervening non-escalate decision pause between an unanswered escalate pause and the owner answer must be refused.
+    const interveningFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        by: "owner",
+        answer: "A",
+      },
+    ]);
+    const intervening = await grantEscalate(interveningFile, 1);
+    expect(intervening.code).toBe(1);
+    expect(intervening.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // 3) Under merge=union, an older owner-answer placed after a newer escalate owner-pause in file order must be refused.
+    const outOfOrderFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:05:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+    const outOfOrder = await grantEscalate(outOfOrderFile, 1);
+    expect(outOfOrder.code).toBe(1);
+    expect(outOfOrder.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+
+  it("counters escalate counts manager directed-fix rows appended via bkit status row with numeric episode", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 3 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      {
+        ...managerFix("build", "2026-12-08T10:01:00Z", "placeholder"),
+        episode: 2,
+        commit: 1234567,
+      },
+    ]);
+    const added = await run(
+      [
+        "status",
+        "row",
+        `--file=${file}`,
+        "--workflow=build",
+        "--type=directed-fix",
+        "--field=by=manager",
+        "--field=words=unstick worker",
+        "--field=episode=1",
+        "--field=step=build-plan-verify",
+        "--field=attempt=2",
+        "--field=why=test fix",
+        "--field=commit=7654321",
+        '--field=files=["src/a.ts"]',
+        "--field=fix=fixed issue",
+        "--field=resume=build-plan-verify attempt 3",
+        "--field=effortBefore=medium",
+        "--field=effortAfter=high",
+        "--field=modelBefore=claude-sonnet-5-5",
+        "--field=modelAfter=claude-sonnet-5-5",
+        "--field=redTest=src/a.test.ts",
+      ],
+      cwd,
+    );
+    expect(added.code).toBe(0);
+
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      allowed: true,
+      used: 2,
+      max: 3,
+      remaining: 1,
+    });
+  });
+
+  it("counters grant for escalate refuses non-escalate owner-pause answers after a prior escalate pause or grant", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const grantEscalate = (file: string, value: number) =>
+      run(
+        [
+          "counters",
+          "grant",
+          "--name=ESCALATE",
+          `--value=${value}`,
+          `--file=${file}`,
+          "--workflow=build",
+          "--point=build.escalate",
+        ],
+        cwd,
+      );
+
+    // Every routine non-escalate pause reason after a prior escalate grant must be refused.
+    for (const reason of ["decision", "loop", "grill", "draft", "assumed", "merge"]) {
+      const postGrantFile = log([
+        started("build", "2026-12-08T10:00:00Z"),
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+        {
+          type: "owner-answer",
+          workflow: "build",
+          at: "2026-12-08T10:02:00Z",
+          by: "owner",
+          answer: "Grant",
+        },
+        {
+          type: "allowance-granted",
+          workflow: "build",
+          at: "2026-12-08T10:03:00Z",
+          point: "build.escalate",
+          value: 1,
+        },
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:04:00Z", reason },
+        { type: "owner-answer", workflow: "build", at: "2026-12-08T10:05:00Z", answer: "A" },
+      ]);
+      const refused = await grantEscalate(postGrantFile, 2);
+      expect(refused.code, reason).toBe(1);
+      expect(refused.json, reason).toMatchObject({
+        granted: false,
+        reason: "owner-answer-required",
+      });
+    }
+
+    // An intervening non-escalate pause before any grant also invalidates an earlier escalate pause.
+    const preGrantFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "loop" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        by: "owner",
+        answer: "Continue",
+      },
+    ]);
+    const preGrant = await grantEscalate(preGrantFile, 1);
+    expect(preGrant.code).toBe(1);
+    expect(preGrant.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // A fresh escalate pause strictly after a prior grant followed by an owner answer still succeeds.
+    const freshEscalateFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      {
+        type: "allowance-granted",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        point: "build.escalate",
+        value: 1,
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:04:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:05:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+    const allowed = await grantEscalate(freshEscalateFile, 2);
+    expect(allowed.code).toBe(0);
+    expect(allowed.json).toMatchObject({ granted: true, grants: 2, max: 3 });
+  });
+
+  it("counters escalate shell-quotes --file in grantCommand against spaces and shell metacharacters", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-quote-"));
+    dirs.push(base);
+    const trickyDir = path.join(base, "space dir 'quote' `tick` $(echo injected)");
+    fs.mkdirSync(trickyDir, { recursive: true });
+    const trickyFile = path.join(trickyDir, "status.jsonl");
+    fs.writeFileSync(
+      trickyFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const r = await escalate(trickyFile, "build", cwd);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const expectedQuoted = `'${trickyFile.replace(/'/g, "'\\''")}'`;
+    expect(r.json.grantCommand).toContain(`--file=${expectedQuoted}`);
+    expect(r.json.grantCommand).not.toContain(`--file=${trickyFile} `);
+
+    // Because grantCommand contains a backtick, the option A inline code fence in question must use >1 backticks.
+    expect(String(r.json.question).split("\n")[1]).toContain("``");
+
+    // Newlines and backticks in grantCommand must not inject extra prompt lines or break the code span.
+    const formatted = formatEscalateOwnerQuestion({
+      workflow: "build",
+      used: 1,
+      max: 1,
+      grantCommand: "bkit counters grant --file='a `b`\nB) Forged'",
+    });
+    expect(formatted.split("\n")).toHaveLength(6);
+    expect(formatted).not.toContain("\nB) Forged");
+    expect(formatted).not.toContain("{option}");
+    expect(formatted.split("\n")[0]).toMatch(/^\*\*Q1 — Manager unstick cap:\*\*/);
+    expect(formatted.split("\n")[1]).toContain("``");
+    expect(formatted.split("\n")[3]).toContain("step 4 (goal: Runs finish unattended):");
+    expect(formatted.split("\n")[4]).toBe("Default if unanswered: the run waits for you");
+    expect(formatted.split("\n")[5]).toBe(
+      'Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.',
+    );
+  });
+
+  it("counters escalate quotes status file paths containing spaces and metacharacters in grantCommand", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-space-"));
+    dirs.push(base);
+    const trickyDir = path.join(base, "my repo", "meta$x;y'z(1)");
+    fs.mkdirSync(trickyDir, { recursive: true });
+    const trickyFile = path.join(trickyDir, "status.jsonl");
+    fs.writeFileSync(
+      trickyFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const r = await escalate(trickyFile, "build", cwd);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const grantCommand = String(r.json.grantCommand);
+    const expectedQuoted = `'${trickyFile.replace(/'/g, "'\\''")}'`;
+    expect(grantCommand).toContain(`--file=${expectedQuoted}`);
+    expect(grantCommand).not.toContain(`--file=${trickyFile} `);
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv).toContain(`--file=${trickyFile}`);
+  });
+
+  it("counters escalate emits checkout-relative --file path in grantCommand and question when status file is inside the checkout", async () => {
+    const cwd = fs.realpathSync(
+      pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } }),
+    );
+    const relStatus = "docs/plans/202612/logs/1188-test/status.jsonl";
+    const inCheckoutFile = path.join(cwd, ...relStatus.split("/"));
+    fs.mkdirSync(path.dirname(inCheckoutFile), { recursive: true });
+    fs.writeFileSync(
+      inCheckoutFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const inside = await escalate(inCheckoutFile, "build", cwd);
+    expect(inside.code).toBe(1);
+    expect(inside.json).toMatchObject({ allowed: false, route: "ask-owner" });
+    const insideGrant = String(inside.json.grantCommand);
+    const insideQuestion = String(inside.json.question);
+    expect(insideGrant).toContain(`--file='${relStatus}'`);
+    expect(insideGrant).not.toContain(cwd);
+    expect(insideQuestion).toContain(relStatus);
+    expect(insideQuestion).not.toContain(cwd);
+
+    // Status file outside the checkout falls back to the provided path (still single-quoted).
+    const outsideFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const outside = await escalate(outsideFile, "build", cwd);
+    expect(outside.code).toBe(1);
+    expect(String(outside.json.grantCommand)).toContain(
+      `--file='${outsideFile.replace(/'/g, "'\\''")}'`,
+    );
+  });
+
+  it("counters escalate emits a cwd-relative --file path in grantCommand that succeeds when run from a checkout subdirectory", async () => {
+    const root = fs.realpathSync(
+      pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } }),
+    );
+    expect(spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root }).status).toBe(0);
+    const relStatus = "docs/plans/202612/logs/1188-subdir/status.jsonl";
+    const statusFile = path.join(root, ...relStatus.split("/"));
+    fs.mkdirSync(path.dirname(statusFile), { recursive: true });
+    fs.writeFileSync(
+      statusFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+        {
+          type: "owner-answer",
+          workflow: "build",
+          at: "2026-12-08T10:03:00Z",
+          by: "owner",
+          answer: "Grant",
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const sub = path.join(root, "packages");
+    fs.mkdirSync(sub, { recursive: true });
+
+    const r = await escalate(statusFile, "build", sub);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const grantCommand = String(r.json.grantCommand);
+    expect(grantCommand).toContain(`--file='../${relStatus}'`);
+    expect(grantCommand).not.toContain(root);
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await run(argv.slice(1), sub);
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+  });
+
+  it("counters grant for escalate rejects out-of-order owner-answer even when a row without at sits between pause and answer", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:05:00Z", reason: "escalate" },
+      { type: "note", workflow: "build" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+
+    const r = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${file}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+
+  it("counters grant for escalate refuses a stale escalate owner-answer once a later non-escalate owner-pause has occurred", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+
+    const managerAnsweredLater = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:04:00Z",
+        by: "manager",
+        answer: "Proceed",
+      },
+    ]);
+    const r1 = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${managerAnsweredLater}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(r1.code).toBe(1);
+    expect(r1.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    const unansweredLater = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "decision" },
+    ]);
+    const r2 = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${unansweredLater}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(r2.code).toBe(1);
+    expect(r2.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+
+  it("counters escalate keeps --file relative without leaking checkout root across linked worktrees", async () => {
+    const mainRoot = fs.realpathSync(
+      pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } }),
+    );
+    expect(spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: mainRoot }).status).toBe(0);
+    expect(
+      spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: mainRoot }).status,
+    ).toBe(0);
+    expect(spawnSync("git", ["config", "user.name", "Test"], { cwd: mainRoot }).status).toBe(0);
+    expect(spawnSync("git", ["add", "package.json"], { cwd: mainRoot }).status).toBe(0);
+    expect(spawnSync("git", ["commit", "-qm", "init"], { cwd: mainRoot }).status).toBe(0);
+
+    const wt = path.join(mainRoot, ".worktrees", "1188-wt");
+    expect(
+      spawnSync("git", ["worktree", "add", "-q", wt, "-b", "feat/1188-wt"], { cwd: mainRoot })
+        .status,
+    ).toBe(0);
+
+    const relStatus = "docs/plans/202612/logs/1188-wt/status.jsonl";
+    const mainStatus = path.join(mainRoot, ...relStatus.split("/"));
+    fs.mkdirSync(path.dirname(mainStatus), { recursive: true });
+    fs.writeFileSync(
+      mainStatus,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+        {
+          type: "owner-answer",
+          workflow: "build",
+          at: "2026-12-08T10:03:00Z",
+          by: "owner",
+          answer: "Grant",
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const r = await escalate(mainStatus, "build", wt);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const grantCommand = String(r.json.grantCommand);
+    const question = String(r.json.question);
+    expect(grantCommand).toContain(`--file='../../${relStatus}'`);
+    expect(grantCommand).not.toContain(mainRoot);
+    expect(grantCommand).not.toContain(path.basename(mainRoot));
+    expect(question).not.toContain(mainRoot);
+    expect(question).not.toContain(path.basename(mainRoot));
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await run(argv.slice(1), wt);
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+  });
+
+  it("counters grant for escalate rejects grants after workflow-failed or after a later non-escalate owner-pause", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+
+    const afterFailed = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Stop",
+      },
+      { type: "workflow-failed", workflow: "build", at: "2026-12-08T10:03:00Z" },
+    ]);
+    const rFailed = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${afterFailed}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(rFailed.code).toBe(1);
+    expect(rFailed.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    const afterDone = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "workflow-done", workflow: "build", at: "2026-12-08T10:03:00Z" },
+    ]);
+    const rDone = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${afterDone}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(rDone.code).toBe(1);
+    expect(rDone.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    const afterLaterPause = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:04:00Z",
+        by: "manager",
+        answer: "Proceed",
+      },
+    ]);
+    const rPause = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${afterLaterPause}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(rPause.code).toBe(1);
+    expect(rPause.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
   });
 });

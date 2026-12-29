@@ -22,8 +22,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { BKIT_GATE_CHANGED_SCRIPT, BKIT_LINT_FILE_SCRIPT, BKIT_TEST_FILE_SCRIPT, } from "../../install/manifest.js";
 import { clampLogPath } from "../../ledgers/clamp-log.js";
-import { appendLine, createExclusive, statusTimestamp, validateCiSelection, testRunProblem, } from "../../ledgers/status.js";
-import { CommandError, EXIT, git, outboxRel, outboxRoot, runGit, wholeNumber, } from "../lib.js";
+import { COMPACT_LEDGERS } from "../../ledgers/compact.js";
+import { fold, normalizeEvent } from "../../ledgers/telemetry.js";
+import { appendLine, createExclusive, statusTimestamp, validateCiSelection, testRunProblem, tsCompare, } from "../../ledgers/status.js";
+import { CommandError, EXIT, classifyLockOutcome, git, outboxRel, outboxRoot, runGit, wholeNumber, } from "../lib.js";
 import { parseJson } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
 import { readPackageJson } from "../../shared/package-json.js";
@@ -32,13 +34,17 @@ import { CONFIG_DEFAULTS, readBkitConfig, taskCaps } from "../../shared/settings
 import { FILE_FLAG, GROUP_FLAG, WORKFLOW_FLAG, positiveInt, readStatusRows, readRuns, statusFile, str, } from "./status.js";
 import { CODE_SPAN, NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, isEngineAppendedGroupTitle, parsePlanBlocks, reuseInventory, spanValue, supersessionInventory, } from "./plan-blocks.js";
 import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
+import { scrubSecrets } from "./scrub-secrets.js";
+import { RED_PROVEN, RED_STEP, baselineDiff, blobText, blockHash, isGitObjectSha, isNamedCase, judgeGreen, judgeRed, lineDiff, redKey, resolveContainedPath, sameTestName, testBlock, testSpan, } from "./test-identity.js";
 import { activeRunStart } from "./counters.js";
-import { FAILED_TESTS_CAP, REPORT_ENV, caseLabel, checkoutRelPath, failedTestsField, fileHash, inventoryJunitReports, reportFailures, publishTargetProblem, resolvePreservingLeaf, runGateUnderLock, runTestFile, runToLog, } from "./junit.js";
+import { resolveGroupStartSha } from "./open-decision.js";
+import { BKIT_LOAD_CHECKED, FAILED_TESTS_CAP, REPORT_ENV, caseLabel, checkoutRelPath, failedTestsField, fileHash, inventoryJunitReports, reportFailures, publishTargetProblem, resolveLoadBudgetS, resolvePreservingLeaf, resolveSpanTestMs, appendTestSpan, runGateUnderLock, runTestFile, runToLog, testsLockStatus, waitForRoom, } from "./junit.js";
 import { clampFile } from "./context.js";
 import { minPushPathspecs } from "../ci/ci.js";
 import { requiredPushGate, runWithReceipt } from "../ci/push-gate.js";
 import { testsBaseVerb } from "./tests-base.js";
-import { changedBetween, changedFiles, commitExists, declares, snapshotTree, deletedFiles, importersOf, testsChangedVerb, } from "./tests-changed.js";
+import { testsReplayVerb } from "./test-proof.js";
+import { changedBetween, changedFiles, commitExists, declares, deletedFiles, fileRefQueries, importersOf, lineReferencesFile, parseFileRefTarget, runGitGrep, runStartSlopEnv, snapshotTree, testsChangedVerb, } from "./tests-changed.js";
 import { ORIGIN_DEV, featureBase } from "./feature-base.js";
 import { HELPER_WHO_FLAG, helperGateWho, lockScript, testsJumpVerb } from "./tests-jump.js";
 import { readPlanRows } from "./ledgers.js";
@@ -394,6 +400,10 @@ function appendTestRun(top, file, r, displayArg = file) {
         ...(r.failedTests === undefined ? {} : { failedTests: r.failedTests }),
         ...(r.failedTestsTruncated === undefined ? {} : { failedTestsTruncated: true }),
         ...(r.localEvidence === undefined ? {} : { localEvidence: r.localEvidence }),
+        ...(r.startedAt === undefined ? {} : { startedAt: r.startedAt }),
+        ...(r.durationMs === undefined ? {} : { durationMs: r.durationMs }),
+        ...(r.lockWaitMs === undefined ? {} : { lockWaitMs: r.lockWaitMs }),
+        ...(r.slots === undefined ? {} : { slots: r.slots }),
         ...r.evidence,
     };
     const problem = testRunProblem(row);
@@ -406,38 +416,11 @@ function appendTestRun(top, file, r, displayArg = file) {
 // ---------------------------------------------------------------------------
 // Test-first: JUnit reading, plan `Test first:` lines, red / green judgement
 // ---------------------------------------------------------------------------
-/** The status row step a group's red writes: one row per `tests red` run, a state and blob per planned test. */
-export const RED_STEP = "build-tests-red";
+export { RED_PROVEN, RED_STEP, baselineDiff, blockHash, isGitObjectSha, isNamedCase, judgeGreen, judgeRed, lineDiff, redKey, resolveContainedPath, sameTestName, testBlock, testSpan, };
 /** The status row step `steps finish` writes for a contradicted planned test: one row per takeover task it adds. */
 export const TAKEOVER_STEP = "build-takeover";
-/**
- * The states that count as a red: the test failed, its file did not load, the tests step
- * vouched for its pass, it is an existing test updated and passing, whose diff the
- * verifier judges (it may add expectations, never remove or loosen one), or it is a test
- * taken over from an earlier task, written in this build and passing after its rewrite
- * (reported as changed hands, not proven failing).
- */
-export const RED_PROVEN = new Set([
-    "red",
-    "red-not-loaded",
-    "passed-accepted",
-    "updated",
-    "taken-over",
-]);
-/** The `build-tests-red` rows of `workflow` in status.jsonl, in file order; `group` narrows. */
-function redRows(file, workflow, group) {
-    if (!fs.existsSync(file))
-        return [];
-    return readStatusRows(file).filter((r) => r.type === "step-done" &&
-        r.workflow === workflow &&
-        r.step === RED_STEP &&
-        typeof r.group === "number" &&
-        (group === undefined || r.group === group));
-}
 /** A red row's `tests`, as written. */
 export const redTestsOf = (row) => Array.isArray(row.tests) ? row.tests : [];
-/** The key a planned test is looked up by: task numbers are unique across the plan. */
-export const redKey = (task, test, name) => JSON.stringify([task, test, name]);
 /** The number this group's next red row carries: its rows so far, plus one. */
 function redAttempt(file, workflow, group) {
     if (!fs.existsSync(file))
@@ -450,15 +433,69 @@ function redAttempt(file, workflow, group) {
             row.group === group);
     }).length + 1);
 }
+/** True when a `test-proof` row's candidate hashes still match the test file on disk under `top`. */
+export function isLiveTestProof(top, row) {
+    const test = typeof row.test === "string" ? row.test : null;
+    const testName = typeof row.testName === "string" ? row.testName : null;
+    if (test === null || testName === null)
+        return false;
+    const abs = resolveContainedPath(top, test);
+    if (abs === null)
+        return false;
+    const buf = fs.readFileSync(abs);
+    const candidateBlock = typeof row.candidateBlock === "string" ? row.candidateBlock : null;
+    if (candidateBlock !== null) {
+        return blockHash(buf.toString("utf-8"), testName) === candidateBlock;
+    }
+    const candidateBlob = typeof row.candidateBlob === "string" ? row.candidateBlob : null;
+    const candidateFileSha256 = typeof row.candidateFileSha256 === "string" ? row.candidateFileSha256 : null;
+    if (candidateBlob === null && candidateFileSha256 === null)
+        return false;
+    if (candidateBlob !== null) {
+        const liveBlob = createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+        if (liveBlob !== candidateBlob)
+            return false;
+    }
+    if (candidateFileSha256 !== null) {
+        const liveSha256 = createHash("sha256").update(buf).digest("hex");
+        if (liveSha256 !== candidateFileSha256)
+            return false;
+    }
+    return true;
+}
+/** Active-run slice of `rows` for `workflow` (rows at or after the latest `workflow-started` row). */
+function activeRunSlice(rows, workflow) {
+    let startIndex = 0;
+    let run;
+    for (let i = rows.length - 1; i >= 0; i--) {
+        const r = rows[i];
+        if (r.type === "workflow-started" && (workflow === undefined || r.workflow === workflow)) {
+            startIndex = i;
+            run = typeof r.run === "number" ? r.run : undefined;
+            break;
+        }
+    }
+    return { startIndex, run };
+}
 /**
  * Every planned test the red rows recorded, keyed by task, file and name. A later row's entry
  * wins, so a retry or a later task of the group overrides only the tests it ran, except that a
- * proven red is never replaced by an unproven result for the same test lines. `group` narrows
- * to one group.
+ * proven red is never replaced by an unproven result for the same test lines. Active-run
+ * `test-proof` rows with `outcome === "red-replayed"` (filtered by `isLiveProof` when supplied)
+ * fold on top without mutating `build-tests-red` rows. `group` narrows to one group.
  */
-export function redEntries(file, workflow, group) {
+export function redEntries(file, workflow, group, isLiveProof) {
     const out = new Map();
-    for (const row of redRows(file, workflow, group))
+    if (!fs.existsSync(file))
+        return out;
+    const allRows = readStatusRows(file);
+    for (const row of allRows) {
+        if (row.type !== "step-done" ||
+            row.workflow !== workflow ||
+            row.step !== RED_STEP ||
+            typeof row.group !== "number" ||
+            (group !== undefined && row.group !== group))
+            continue;
         for (const t of redTestsOf(row)) {
             const key = redKey(t.task, t.test, t.testName);
             const earlier = out.get(key);
@@ -470,16 +507,40 @@ export function redEntries(file, workflow, group) {
             if (!keepsProof)
                 out.set(key, t);
         }
+    }
+    const active = activeRunSlice(allRows, workflow);
+    for (let i = active.startIndex; i < allRows.length; i++) {
+        const row = allRows[i];
+        if (row.type !== "test-proof" || row.workflow !== workflow || row.outcome !== "red-replayed")
+            continue;
+        if (active.run !== undefined && typeof row.run === "number" && row.run !== active.run)
+            continue;
+        const task = typeof row.task === "number" ? row.task : null;
+        const test = typeof row.test === "string" ? row.test : null;
+        const testName = typeof row.testName === "string" ? row.testName : null;
+        const candidateBlob = typeof row.candidateBlob === "string" ? row.candidateBlob : null;
+        const candidateBlock = typeof row.candidateBlock === "string" ? row.candidateBlock : null;
+        if (task === null || test === null || testName === null)
+            continue;
+        const key = redKey(task, test, testName);
+        if (group !== undefined && !out.has(key))
+            continue;
+        if (isLiveProof !== undefined && !isLiveProof(row))
+            continue;
+        const earlier = out.get(key);
+        out.set(key, {
+            ...(earlier ?? {}),
+            task,
+            test,
+            testName,
+            state: "red-replayed",
+            blob: candidateBlob,
+            block: candidateBlock,
+        });
+    }
     return out;
 }
-/**
- * The plan beside a run's status file: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` →
- * `docs/plans/{YYYYMM}/{FID}-plan.md`.
- */
-export function runPlanPath(statusFile) {
-    const logs = path.dirname(statusFile);
-    return path.join(path.dirname(path.dirname(logs)), `${path.basename(logs)}-plan.md`);
-}
+export { runPlanPath } from "./open-decision.js";
 /**
  * The lock's baseline per planned test, from the status rows in order: every `build-tests-red`
  * entry (a proven red is never replaced by an unproven result for the same lines); the latest
@@ -488,15 +549,51 @@ export function runPlanPath(statusFile) {
  */
 export function lockBaselines(rows, planned) {
     const out = new Map();
-    /** The newest blob any red recorded per test file (a later tests step's additions included). */
+    /** The newest blob any red step recorded per test file (a later tests step's additions included). */
     const newestBlob = new Map();
-    for (const row of rows) {
+    const active = activeRunSlice(rows);
+    for (let idx = 0; idx < rows.length; idx++) {
+        const row = rows[idx];
+        if (row.type === "test-proof" && row.outcome === "red-replayed") {
+            if (idx < active.startIndex)
+                continue;
+            if (active.run !== undefined && typeof row.run === "number" && row.run !== active.run)
+                continue;
+            const recordedAt = typeof row.at === "string" ? row.at : undefined;
+            const task = typeof row.task === "number" ? row.task : null;
+            const test = typeof row.test === "string" ? row.test : null;
+            const testName = typeof row.testName === "string" ? row.testName : null;
+            const candidateBlob = typeof row.candidateBlob === "string" ? row.candidateBlob : null;
+            const candidateBlock = typeof row.candidateBlock === "string" ? row.candidateBlock : null;
+            if (task === null || test === null || testName === null)
+                continue;
+            const key = redKey(task, test, testName);
+            if (planned !== null && !planned.has(key))
+                continue;
+            const earlier = out.get(key);
+            out.set(key, {
+                ...(earlier ?? {}),
+                task,
+                test,
+                testName,
+                state: "red-replayed",
+                blob: candidateBlob,
+                block: candidateBlock,
+                reasons: earlier?.reasons ?? [],
+                fromChange: false,
+                text: candidateBlob,
+                origin: earlier?.origin ?? candidateBlob,
+                recordedAt,
+            });
+            continue;
+        }
         if (row.type !== "step-done")
             continue;
         if (row.step === RED_STEP && typeof row.group === "number") {
+            const recordedAt = typeof row.at === "string" ? row.at : undefined;
             for (const t of redTestsOf(row)) {
                 if (isGitObjectSha(t.blob))
-                    newestBlob.set(t.test, t.blob);
+                    newestBlob.set(t.test, { blob: t.blob, at: recordedAt });
                 const key = redKey(t.task, t.test, t.testName);
                 if (planned !== null && !planned.has(key))
                     continue;
@@ -506,13 +603,16 @@ export function lockBaselines(rows, planned) {
                     !RED_PROVEN.has(t.state) &&
                     typeof earlier.block === "string" &&
                     earlier.block === t.block;
-                if (!keepsProof)
+                if (keepsProof)
+                    earlier.recordedAt = recordedAt;
+                else
                     out.set(key, {
                         ...t,
                         reasons: earlier?.reasons ?? [],
                         fromChange: false,
                         text: t.blob,
                         origin: t.blob,
+                        recordedAt,
                     });
                 // A later task's entry, whatever its state and with or without `from`, is the new
                 // baseline of every earlier key of another task naming the same test: the earlier
@@ -527,18 +627,25 @@ export function lockBaselines(rows, planned) {
                             fromChange: false,
                             text: t.blob,
                             origin: t.blob,
+                            recordedAt,
                         });
             }
         }
     }
     // A test no line names (block null) is locked by its whole file, against the file's newest red blob.
+    // A `red-replayed` entry preserves its own `candidateBlob` instead of being overwritten by an earlier red blob.
     for (const b of out.values()) {
-        const blob = newestBlob.get(b.test);
-        if (b.fromChange || b.block !== null || blob === undefined || b.blob === null)
+        const newest = newestBlob.get(b.test);
+        if (b.fromChange ||
+            b.state === "red-replayed" ||
+            b.block !== null ||
+            newest === undefined ||
+            b.blob === null)
             continue;
-        b.blob = blob;
-        b.text = blob;
-        b.origin = blob;
+        b.blob = newest.blob;
+        b.text = newest.blob;
+        b.origin = newest.blob;
+        b.recordedAt = newest.at;
     }
     return out;
 }
@@ -645,7 +752,10 @@ export function plannedKeys(plan) {
  * test whose own lines (`testBlock`) no longer hash to the recorded block. A record with no
  * block (written before per-test locking, or when no line carried the name) derives the block
  * from the recorded blob (a `changedTests` record from its `after` blob); when that holds no
- * block either, the whole file's blob is compared.
+ * block either, the whole file's blob is compared. A baseline recorded before the active run's
+ * `workflow-started` row, with no `workflow-failed` row between the two, is compared at the run's
+ * start commit instead when the test's lines (or its whole file) differ there and that commit is
+ * readable, so only this run's edits touch it.
  * Other edits to a test file are free. With `plan` (the plan's text), only tests a `TEST FIRST`
  * line still names are checked: a name the plan dropped locks nothing. Each result carries the
  * test's task, its current block and the reasons already recorded, for `finish`.
@@ -655,8 +765,8 @@ export function touchedTests(top, file, workflow, plan) {
     const texts = new Map();
     const textOf = (test) => {
         if (!texts.has(test)) {
-            const abs = path.join(top, test);
-            texts.set(test, fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null);
+            const abs = resolveContainedPath(top, test);
+            texts.set(test, abs !== null ? fs.readFileSync(abs, "utf-8") : null);
         }
         return texts.get(test);
     };
@@ -665,18 +775,49 @@ export function touchedTests(top, file, workflow, plan) {
         : fs.existsSync(path.join(top, file))
             ? path.join(top, file)
             : path.resolve(file);
-    for (const t of lockBaselines(workflowRows(statusAbs, workflow), plannedKeys(plan)).values()) {
+    const rows = workflowRows(statusAbs, workflow);
+    const start = activeRunStart(statusAbs, workflow);
+    const startSha = typeof start?.parentSha === "string" &&
+        runGit(top, ["cat-file", "-e", `${start.parentSha}^{commit}`]).ok
+        ? start.parentSha
+        : undefined;
+    const failedAts = rows.filter((r) => r.type === "workflow-failed").map((r) => r.at);
+    const startFiles = new Map();
+    /**
+     * The test file at the active run's start commit, for a baseline recorded before that run
+     * started by a run that did not fail: a failed run's handover commits its edits, which the
+     * next run's start commit then holds.
+     */
+    const atRunStart = (t) => {
+        if (startSha === undefined || typeof t.recordedAt !== "string")
+            return undefined;
+        const recordedAt = t.recordedAt;
+        if (tsCompare(recordedAt, start?.at) >= 0)
+            return undefined;
+        if (failedAts.some((at) => tsCompare(at, recordedAt) >= 0 && tsCompare(at, start?.at) < 0))
+            return undefined;
+        if (!startFiles.has(t.test)) {
+            const blob = git(top, ["rev-parse", "--verify", "-q", `${startSha}:${t.test}`]);
+            startFiles.set(t.test, { blob, text: blobText(top, blob) });
+        }
+        return startFiles.get(t.test);
+    };
+    for (const t of lockBaselines(rows, plannedKeys(plan)).values()) {
         const now = blockHash(textOf(t.test), t.testName);
+        const startFile = atRunStart(t);
+        let text = t.text;
+        let runStart = false;
         const hit = (wholeFile) => touched.push({
             test: t.test,
             name: t.testName,
             task: t.task,
             block: now,
             reasons: t.reasons,
-            text: t.text,
+            text,
             origin: t.origin,
             fromChange: t.fromChange,
             wholeFile,
+            runStart,
         });
         let block = t.block ?? null;
         if (block === null)
@@ -687,311 +828,36 @@ export function touchedTests(top, file, workflow, plan) {
                     hit(true);
                 continue;
             }
-            if (git(top, ["hash-object", "--", t.test]) !== t.blob)
+            // A file that differs at the run start from an earlier run's red is locked at its run-start blob.
+            let blob = t.blob;
+            if (startFile !== undefined && startFile.blob !== blob) {
+                blob = startFile.blob;
+                text = startFile.blob;
+                runStart = true;
+            }
+            const abs = resolveContainedPath(top, t.test);
+            const liveBlob = abs !== null ? git(top, ["hash-object", "--", abs]) : null;
+            if (liveBlob === null
+                ? blob !== null || resolveContainedPath(top, t.test, { allowMissing: true }) === null
+                : liveBlob !== blob)
                 hit(true);
             continue;
+        }
+        // A test whose lines differ at the run start from an earlier run's red is locked at its run-start lines.
+        if (startFile !== undefined) {
+            const startBlock = blockHash(startFile.text, t.testName);
+            if (startBlock !== block) {
+                block = startBlock;
+                text = startFile.blob;
+                runStart = true;
+            }
         }
         if (now !== block)
             hit(false);
     }
     return touched;
 }
-/**
- * The line diff of the test's own lines from the baseline text `blob` to the file now, and
- * whether it only adds lines; null when either side cannot be read.
- */
-export function baselineDiff(top, blob, test, name) {
-    // A null blob is a red that recorded the file `missing`: every line of the test is added.
-    const was = blob === null ? "" : testBlock(blobText(top, blob), name);
-    const abs = path.join(top, test);
-    const now = fs.existsSync(abs) ? testBlock(fs.readFileSync(abs, "utf-8"), name) : null;
-    if (was === null || now === null)
-        return null;
-    const d = lineDiff(was, now);
-    return { additive: d.removed === 0, diff: d.text };
-}
-/** Strict Git object hash: 40-hex SHA-1 or 64-hex SHA-256. */
-export const isGitObjectSha = (blob) => typeof blob === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(blob);
-/** The text a recorded blob holds, untrimmed; null when it is not a SHA or the object store lacks it. */
-function blobText(top, blob) {
-    if (!isGitObjectSha(blob))
-        return null;
-    const res = spawnSync("git", ["cat-file", "-p", blob], { cwd: top, encoding: "utf-8" });
-    return res.status === 0 ? res.stdout : null;
-}
-/** Leading whitespace width, a tab counting as one column. */
-const indentOf = (line) => line.length - line.trimStart().length;
-/** A line that only closes the block opened at its own indent. */
-const CLOSER = /^(?:[)\]}]|end\b)/;
-const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** A comment line: a name in it is prose, not the test. */
-const COMMENT = /^(?:\/\/|\/\*|\*|#|--|<!--)/;
-/** A line opening a suite (`describe`, `context`, `suite`, a class), not a test. */
-const SUITE = /^(?:[\w$]+\.)?(?:describe|context|suite|class)\b/;
-/**
- * The first line `matches` that is no comment and opens no suite; else the first matching
- * suite line, so a suite that alone carries the name still yields a block; else -1.
- */
-function testStart(lines, matches) {
-    let suite = -1;
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trimStart();
-        if (!matches(lines[i]) || COMMENT.test(line))
-            continue;
-        if (!SUITE.test(line))
-            return i;
-        if (suite < 0)
-            suite = i;
-    }
-    return suite;
-}
-/** A quoted string on a line (`"…"`, `'…'` or a backtick string), its escapes kept. */
-const QUOTED = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
-/**
- * A title placeholder of Vitest's `test.each`: the printf forms (`%s`, `%d`, `%i`, `%f`, `%j`,
- * `%o`, `%#`, `%$`, and Jest's `%p`), `%%` (a literal `%`) and `$name` / `$name.path` / `$0`.
- */
-const PLACEHOLDER = /%[sdifjop#$%]|\$[$\p{ID_Continue}.]+/gu;
-/**
- * The holes of the quoted string `title` when it is a title template that expands to the whole
- * of `name`, else null: it holds at least one placeholder and literal text beyond spaces, and
- * with each placeholder standing for any text, its literal text matches `name` exactly and in
- * order. The literal pieces are matched in order by leftmost `indexOf`, so the check is linear
- * in the name per piece; each hole's text is what lies between the pieces it sits between.
- */
-function expandsTo(title, name) {
-    const raw = title.replace(/\\(.)/g, "$1");
-    /** The literal pieces around the holes; `pieces.length - 1` is the hole count. */
-    const pieces = [""];
-    const index = [];
-    let last = 0;
-    for (const m of raw.matchAll(PLACEHOLDER)) {
-        pieces[pieces.length - 1] += raw.slice(last, m.index) + (m[0] === "%%" ? "%" : "");
-        last = m.index + m[0].length;
-        if (m[0] === "%%")
-            continue;
-        const isIndex = m[0] === "%#" || m[0] === "%$";
-        // Neighbouring placeholders, with nothing between them, are one hole.
-        if (pieces.length === 1 || pieces.at(-1) !== "") {
-            pieces.push("");
-            index.push(isIndex);
-        }
-        else
-            index[index.length - 1] = index.at(-1) && isIndex;
-    }
-    pieces[pieces.length - 1] += raw.slice(last);
-    if (pieces.length < 2 || pieces.join("").trim() === "")
-        return null;
-    const first = pieces[0];
-    const end = pieces.at(-1);
-    if (first.length + end.length > name.length)
-        return null;
-    if (!name.startsWith(first) || !name.endsWith(end))
-        return null;
-    const limit = name.length - end.length;
-    const holes = [];
-    let pos = first.length;
-    for (let k = 1; k < pieces.length - 1; k++) {
-        const piece = pieces[k];
-        const at = name.indexOf(piece, pos);
-        if (at < 0 || at + piece.length > limit)
-            return null;
-        holes.push({ text: name.slice(pos, at), index: index[k - 1] });
-        pos = at + piece.length;
-    }
-    holes.push({ text: name.slice(pos, limit), index: index.at(-1) });
-    return holes;
-}
-/** The text before an each-title, spaces removed, ends a curried call: `)(` or a backtick and `(`. */
-const CURRIED = /[)`]\($/;
-/** A line whose first character closes a table: `]`, `)`, `}` or a backtick. */
-const TABLE_CLOSER = /^[)\]}`]/;
-/** Whether the first `.each` of `table` (spaces removed) takes a table written inline: `([` or a backtick. */
-function inlineTable(table) {
-    const at = table.indexOf(".each");
-    return at >= 0 && /^(?:\(\[|`)/.test(table.slice(at + ".each".length));
-}
-/** An identifier character, or `$`: a value's text next to one is part of a longer word. */
-const WORD_CHAR = /[$\p{ID_Continue}]/u;
-/** Whether `value` occurs in `table` as a whole value: no identifier character or `$` on either side. */
-function holdsValue(table, value) {
-    for (let at = table.indexOf(value); at >= 0; at = table.indexOf(value, at + 1)) {
-        const prev = table[at - 1] ?? "";
-        const next = table[at + value.length] ?? "";
-        if (!WORD_CHAR.test(prev) && !WORD_CHAR.test(next))
-            return true;
-    }
-    return false;
-}
-/**
- * The lines of the each-test named `name` (`testSpan`'s last way), or null when no quoted
- * string proves itself the title of that test. Candidates go in file order, a non-suite line
- * before a suite line and comment lines skipped; the first that meets all three wins:
- * - the string is the first argument of a curried call (`CURRIED`, on its line or, when the
- *   string opens its line, on the line before);
- * - the table opens inside the block: when the call's line starts with a closing character, the
- *   block starts at the nearest earlier line of the same indent, past deeper or blank lines only;
- * - the table is written inline and each hole's text is one of its values: in the block's text
- *   up to the title, spaces removed, the first `.each` is followed by `([` or a backtick, no
- *   `...` spread appears, and each hole's text, spaces removed, occurs as a whole value
- *   (`holdsValue`); a hole only `%#` / `%$` make is digits instead, and an empty hole fails.
- */
-function eachSpan(lines, name) {
-    for (const suites of [false, true])
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            const lead = line.trimStart();
-            if (COMMENT.test(lead) || SUITE.test(lead) !== suites)
-                continue;
-            for (const m of line.matchAll(QUOTED)) {
-                const holes = expandsTo(m[1] ?? m[2] ?? m[3], name);
-                if (holes === null)
-                    continue;
-                const before = line.slice(0, m.index).replace(/\s/g, "");
-                const opensLine = before === "" && i > 0;
-                if (!CURRIED.test(opensLine ? lines[i - 1].replace(/\s/g, "") : before))
-                    continue;
-                const from = opensLine ? i - 1 : i;
-                let start = from;
-                if (TABLE_CLOSER.test(lines[from].trimStart())) {
-                    const base = indentOf(lines[from]);
-                    start = -1;
-                    for (let j = from - 1; j >= 0; j--) {
-                        if (lines[j].trim() === "" || indentOf(lines[j]) > base)
-                            continue;
-                        if (indentOf(lines[j]) === base)
-                            start = j;
-                        break;
-                    }
-                    if (start < 0)
-                        continue;
-                }
-                const table = [...lines.slice(start, i), line.slice(0, m.index)]
-                    .join("")
-                    .replace(/\s/g, "");
-                if (!inlineTable(table) || table.includes("..."))
-                    continue;
-                const proven = holes.every(({ text, index }) => {
-                    const bare = text.replace(/\s/g, "");
-                    if (bare === "")
-                        return false;
-                    return index ? /^\d+$/.test(bare) : holdsValue(table, bare);
-                });
-                if (proven)
-                    return { start: start + 1, end: blockEnd(lines, from) + 1 };
-            }
-        }
-    return null;
-}
-/** The 0-based last line of the block opened at `from`: deeper lines, then one closing line at its indent. */
-function blockEnd(lines, from) {
-    const base = indentOf(lines[from]);
-    let end = from;
-    for (let i = from + 1; i < lines.length; i++) {
-        const line = lines[i];
-        if (line.trim() === "")
-            continue;
-        if (indentOf(line) > base) {
-            end = i;
-            continue;
-        }
-        if (indentOf(line) === base && CLOSER.test(line.trimStart()))
-            end = i;
-        break;
-    }
-    return end;
-}
-/**
- * The lines of the test named `name` in `text`, or null when no line names it. The test
- * starts on the first line naming it as a quoted string (else as a whole word) that is no
- * comment and opens no suite, or on the line before when the string opens its line and that
- * line ends with `(`; it runs through every deeper-indented line after the start, and one
- * closing line (`}`, `)`, `]`, `end`) at the start's indent. Else an `it.each` / `test.each`
- * title template that expands to the whole name and proves itself that test's title
- * (`eachSpan`) starts it at the line that opens its table. A suite path (`suite > test`) tries
- * its last segment, by the same three ways, before a template of the whole path.
- * Framework-agnostic: it needs only a name, quoted strings and indentation.
- */
-export function testBlock(text, name) {
-    if (text === null)
-        return null;
-    const span = testSpan(text, name);
-    return span === null
-        ? null
-        : text
-            .split("\n")
-            .slice(span.start - 1, span.end)
-            .join("\n");
-}
-/**
- * The 1-based first and last line of the test named `name` in `text` (the lines
- * `testBlock` returns), or null when no line names it.
- */
-export function testSpan(text, name) {
-    const lines = text.split("\n");
-    const quoted = [`"${name}"`, `'${name}'`, `\`${name}\``];
-    let at = testStart(lines, (l) => quoted.some((q) => l.includes(q)));
-    if (at < 0) {
-        const word = new RegExp(`(^|[^\\w])${escapeRegExp(name)}([^\\w]|$)`);
-        at = testStart(lines, (l) => word.test(l));
-    }
-    if (at < 0) {
-        // A suite path (`suite > test`, as a JUnit report names it): the last segment is the test.
-        const last = name.split(" > ").pop();
-        const span = last === name ? null : testSpan(text, last);
-        return span ?? eachSpan(lines, name);
-    }
-    let start = at;
-    while (start > 0 &&
-        /^["'`]/.test(lines[start].trimStart()) &&
-        /\($/.test(lines[start - 1].trimEnd()))
-        start -= 1;
-    return { start: start + 1, end: blockEnd(lines, start) + 1 };
-}
-/**
- * The line diff of a test's own lines, `before` to `after`: unified lines (` `, `-`, `+`)
- * over a longest common subsequence, and the counts of lines removed and added. A change
- * that removes no line cannot have dropped an expectation; it can still have disabled one,
- * which only a read of the added lines tells.
- */
-export function lineDiff(before, after) {
-    const a = before === "" ? [] : before.split("\n");
-    const b = after.split("\n");
-    const lcs = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
-    for (let i = a.length - 1; i >= 0; i--)
-        for (let j = b.length - 1; j >= 0; j--)
-            lcs[i][j] =
-                a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-    const out = [];
-    let removed = 0;
-    let added = 0;
-    let i = 0;
-    let j = 0;
-    while (i < a.length || j < b.length) {
-        if (i < a.length && j < b.length && a[i] === b[j]) {
-            out.push(` ${a[i]}`);
-            i++;
-            j++;
-        }
-        else if (i < a.length && (j >= b.length || lcs[i + 1][j] >= lcs[i][j + 1])) {
-            out.push(`-${a[i]}`);
-            removed++;
-            i++;
-        }
-        else {
-            out.push(`+${b[j]}`);
-            added++;
-            j++;
-        }
-    }
-    return { text: out.join("\n"), removed, added };
-}
-/** The sha-1 of a test's own lines (`testBlock`), or null when `text` holds no such test. */
-export function blockHash(text, name) {
-    const block = testBlock(text, name);
-    return block === null ? null : createHash("sha1").update(block).digest("hex");
-}
-/** The commit the group started at: its `build-group-start` row's `parentSha`. */
+/** The commit the group started at: its `build-group-start` row's `parentSha`, mapped onto HEAD after a rebase. */
 function groupStartSha(file, workflow, group) {
     if (!fs.existsSync(file))
         return undefined;
@@ -1001,71 +867,18 @@ function groupStartSha(file, workflow, group) {
         r.step === "build-group-start" &&
         r.group === group)
         .at(-1);
-    return typeof row?.parentSha === "string" ? row.parentSha : undefined;
+    return typeof row?.parentSha === "string"
+        ? resolveGroupStartSha(file, row, row.parentSha)
+        : undefined;
 }
 const NO_TEST_FILE_HINT = `declare "${BKIT_TEST_FILE_SCRIPT}" in package.json: it runs the one test file passed as its ` +
     `argument and writes a JUnit report to $${REPORT_ENV} ` +
     "(.bkit/workflows.md § Local gate scripts)";
-/** A report case is the named test when its name is the name, or ends with it as the last segment. */
-export const isNamedCase = (caseName, want) => caseName === want || caseName.endsWith(` ${want}`);
-const caseNames = (cases) => cases.length === 0
-    ? "the report holds no tests"
-    : `the report holds ${cases
-        .slice(0, 5)
-        .map((c) => `"${c.name}"`)
-        .join(", ")}${cases.length > 5 ? ", …" : ""}`;
-/** The stem a load error names: the test file's base name without its extension. */
-const fileStem = (file) => path.posix.basename(file).replace(/\.[^.]*$/, "");
-/**
- * How `want` stood in a red run of `file`, from its JUnit report: `red` (the named test
- * failed or errored), `red-not-loaded` (the file ran no test, or the only cases are failures
- * named after the file itself: a load error, which an import of unwritten code is),
- * `vacuous` (the named test passed, so it proves nothing before the task's code), `missing`
- * (it did not run, or was skipped) or `no-report`.
- */
-export function judgeRed(cases, want, file) {
-    if (cases === null)
-        return {
-            state: "no-report",
-            detail: `no JUnit report at $${REPORT_ENV} — ${BKIT_TEST_FILE_SCRIPT} must write one`,
-        };
-    const named = cases.filter((c) => isNamedCase(c.name, want));
-    if (named.length === 0) {
-        const stem = fileStem(file);
-        if (cases.length === 0 || cases.every((c) => c.state !== "passed" && c.name.includes(stem)))
-            return {
-                state: "red-not-loaded",
-                detail: `\`${file}\` did not load${cases[0]?.message ? `: ${cases[0].message}` : ""}`,
-            };
-        return { state: "missing", detail: `"${want}" did not run; ${caseNames(cases)}` };
-    }
-    if (named.some((c) => c.state === "passed"))
-        return {
-            state: "vacuous",
-            detail: `"${want}" passes at its red, so it proves nothing`,
-        };
-    if (named.some((c) => c.state === "skipped"))
-        return { state: "missing", detail: `"${want}" was skipped, not run` };
-    const failed = named.find((c) => c.state !== "passed");
-    return { state: "red", detail: `${failed.state}${failed.message ? `: ${failed.message}` : ""}` };
-}
-/** Why a run is not green for `want`, or null when every case of the named test passed. */
-export function judgeGreen(cases, want) {
-    if (cases === null)
-        return `no JUnit report at $${REPORT_ENV} — ${BKIT_TEST_FILE_SCRIPT} must write one`;
-    const named = cases.filter((c) => isNamedCase(c.name, want));
-    if (named.length === 0)
-        return `the named test "${want}" did not run; ${caseNames(cases)}`;
-    const bad = named.find((c) => c.state !== "passed");
-    return bad === undefined
-        ? null
-        : `"${want}" ${bad.state}${bad.message ? `: ${bad.message}` : ""}`;
-}
 /** The task field naming a task's tests, and the one recording an accepted missing red. */
 export const TEST_FIRST = "**TEST FIRST:**";
 export const TEST_EXCEPTION = "**TEST EXCEPTION:**";
 const asObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
-/** The plan caps `package.json` `bkit.workflows.tasks` sets for the checkout `cwd` sits in (`work` or committed `head`). */
+/** The plan caps `package.json` `bkit.workflows.plan.tasks` sets for the checkout `cwd` sits in (`work` or committed `head`). */
 export function planCaps(cwd, side = "work") {
     const top = toplevel(cwd);
     if (side === "work")
@@ -1074,7 +887,7 @@ export function planCaps(cwd, side = "work") {
         return { ...CONFIG_DEFAULTS.tasks };
     const parsed = parseJson(runGit(top, ["show", "HEAD:package.json"]).stdout);
     const workflows = parsed.ok ? asObject(asObject(parsed.value).bkit).workflows : undefined;
-    return taskCaps(asObject(workflows).tasks);
+    return taskCaps(asObject(asObject(workflows).plan).tasks);
 }
 /** `ledgers check` on the plan text as plan-check problems: the line absent or unfilled, or each key with no row. */
 function ledgerRowProblems(root, text) {
@@ -1099,14 +912,6 @@ function ledgerRowProblems(root, text) {
 }
 /** The caps as the plan-check report and help state them. */
 export const capsText = (c) => `${c.maxPerGroup} tasks and ${c.maxTestsPerGroup} TEST FIRST tests per group; ${c.maxTestsPerTask} tests across ${c.maxTestFilesPerTask} test files per task`;
-/** The test a JUnit-style suite path (`suite > test`) names: its last segment. */
-const lastSegment = (name) => name.split(" > ").pop().trim();
-/**
- * Two planned test names name one test: equal, or, when one of them has no ` > ` (a bare
- * test name against a suite path), equal in their last segment. Two suite paths must match
- * whole: `a > works` and `b > works` are two tests.
- */
-export const sameTestName = (a, b) => a === b || ((!a.includes(" > ") || !b.includes(" > ")) && lastSegment(a) === lastSegment(b));
 /**
  * Every planned test a later task names that an earlier task (plan order, done tasks
  * included) also names in the same file: the later task takes the test over. `from` is
@@ -1156,8 +961,8 @@ function existingTestNames(text, top) {
         for (const x of s.tests) {
             if (takenOver.has(redKey(t.task, x.test, x.name)))
                 continue;
-            const abs = path.join(top, x.test);
-            if (!fs.existsSync(abs))
+            const abs = resolveContainedPath(top, x.test);
+            if (abs === null)
                 continue;
             if (testBlock(fs.readFileSync(abs, "utf-8"), x.name) !== null)
                 out.push({ line: t.testFirst?.line ?? t.line, task: t.task, test: x.test, name: x.name });
@@ -1575,15 +1380,7 @@ export const EXCEPTION_REFUSED = "exception-refused";
 /** The status row step plan-execute's finish writes; its commit carries the code of each task its log records DONE. */
 export const PLAN_TASKS_STEP = "build-plan-tasks";
 const repoRel = (top, cwd, p) => path.relative(top, path.resolve(cwd, p)).split(path.sep).join("/");
-/**
- * The task numbers a plan-execute log records `DONE — TASK N` for, in log order. `verbs`
- * widens the reader to the log's other closing lines (`BLOCKED`), so one parser serves
- * every caller; the default reads `DONE` only, which is what "the task is done" means.
- */
-export function doneTasks(log, verbs = ["DONE"]) {
-    const closing = verbs.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-    return [...log.matchAll(new RegExp(`^(?:${closing})\\s*[—–-]+\\s*TASK\\s+(\\d+)\\b`, "gim"))].map((m) => Number(m[1]));
-}
+export { doneTasks } from "./plan-blocks.js";
 /**
  * Why a task's `TEST EXCEPTION` lines do not count, or null when they do: every
  * line committed, and last changed by a commit that does not write the status file.
@@ -1630,48 +1427,92 @@ function namesOldPath(stem, targets) {
 }
 /** The gap for a DELETE line whose file or symbol the tree still holds or refers to. */
 export const DELETE_STILL_REFERENCED = "delete-still-referenced";
+/** The repo-relative keyed ledgers, whose readers fold rows by key (`.bkit/jsonl.md` § Read Idiom). */
+const KEYED_LEDGERS = new Set(Object.values(COMPACT_LEDGERS));
+/**
+ * The 1-based lines of a keyed ledger's `text` a reader still reads: each fold winner,
+ * plus every line that is not a JSON object row. A row a newer same-key row supersedes
+ * is left out.
+ */
+function currentLedgerLines(text) {
+    const rows = [];
+    const lines = new Set();
+    text.split("\n").forEach((body, i) => {
+        const parsed = parseJson(body.trim());
+        const value = parsed.ok ? parsed.value : undefined;
+        if (value !== null && typeof value === "object" && !Array.isArray(value))
+            rows.push({ line: i + 1, row: normalizeEvent(value) });
+        else
+            lines.add(i + 1);
+    });
+    // `fold` keeps an already-normalized row as the same object, so a winner matches by reference.
+    const winners = new Set(fold(rows.map((r) => r.row)).values());
+    for (const r of rows)
+        if (winners.has(r.row))
+            lines.add(r.line);
+    return lines;
+}
 /**
  * One `delete-still-referenced` gap per DELETE line of `tasks` the tree at `top` still
- * holds: a file-only line whose file exists, or whose file name (no extension) a tracked
- * or untracked file names as a word; a symbol (a dotted key's last segment) named as a
+ * holds: a file-only line whose file exists, or whose path / import specifier a tracked
+ * or untracked file still references; a symbol (a dotted key's last segment) named as a
  * word; a `§ heading` written as `§ heading`, or still a heading of its file. The plan
- * file and the folder it sits in are not searched. A line naming what a task of
- * `planTasks` CREATEs is a move, not checked. A file-only line whose file name a CREATE
- * of `planTasks` reuses is a file move: the created file, and lines whose every mention
- * of the name is a path to the created file, are not references. A word search hits
- * other things of the same name, so this is a gap for verify to judge, never a refusal.
+ * file, the folder it sits in, and run logs under `docs/plans/.../logs/` are not searched.
+ * A line naming what a task of `planTasks` CREATEs is a move, not checked. A file-only
+ * line whose file name a CREATE of `planTasks` reuses is a file move: the created file,
+ * and lines whose every mention of the name is a path to the created file, are not
+ * references. In a keyed ledger only the current row per key counts; a superseded row is
+ * history. A failed `git grep` is returned in `failures` as a tool failure, never as a
+ * `delete-still-referenced` gap.
  */
 function deleteGaps(top, planRel, tasks, planTasks) {
     const created = planTasks.flatMap((t) => t.create);
     const planDir = path.posix.dirname(planRel);
-    const excludes = [`:(exclude)${planRel}`, ...(planDir === "." ? [] : [`:(exclude)${planDir}`])];
-    const grep = (term, word, keep) => {
-        const res = spawnSync("git", [
+    const excludes = [
+        `:(exclude)${planRel}`,
+        ...(planDir === "." ? [] : [`:(exclude)${planDir}`]),
+        ":(glob,exclude)docs/plans/**/logs/**",
+    ];
+    const ledgerLines = new Map();
+    const current = (file, line) => {
+        if (!KEYED_LEDGERS.has(file))
+            return true;
+        let lines = ledgerLines.get(file);
+        if (lines === undefined) {
+            lines = currentLedgerLines(fs.readFileSync(path.join(top, file), "utf-8"));
+            ledgerLines.set(file, lines);
+        }
+        return lines.has(Number(line));
+    };
+    const grep = (terms, opts = {}) => {
+        if (terms.length === 0)
+            return { hits: [] };
+        const res = runGitGrep(top, [
             "grep",
             "-n",
             "-z",
             "-I",
             "--untracked",
-            ...(word ? ["-w"] : []),
+            ...(opts.word ? ["-w"] : []),
             "-F",
-            "-e",
-            term,
+            ...terms.flatMap((t) => ["-e", t]),
             "--",
-            ".",
+            opts.scope ?? ".",
             ...excludes,
-        ], { cwd: top, encoding: "utf-8" });
-        if (res.status === 1)
+        ]);
+        if (res.failed)
+            return { failed: res.failure };
+        if (res.noMatch)
             return { hits: [] };
-        if (res.status !== 0)
-            return {
-                failed: `git grep exited ${res.status ?? res.signal}: ${(res.stderr ?? "").trim()}`,
-            };
         const hits = res.stdout
-            .split("\n")
+            .split(/\r?\n/)
             .filter(Boolean)
-            .map((l) => l.split("\0"))
-            .filter(([file, , text]) => keep === undefined || keep(file, text ?? ""))
-            .map((parts) => parts.slice(0, 2).join(":"));
+            .map((l) => {
+            const [hitFile, line, ...rest] = l.split("\0");
+            return [hitFile, line, rest.join("\0")];
+        })
+            .filter(([hitFile, line, text]) => current(hitFile, line) && (opts.keep === undefined || opts.keep(hitFile, text)))
+            .map(([hitFile, line]) => `${hitFile}:${line}`);
         return { hits };
     };
     const listed = (hits) => hits
@@ -1679,6 +1520,7 @@ function deleteGaps(top, planRel, tasks, planTasks) {
         .map((h) => `\`${h}\``)
         .join(", ") + (hits.length > 5 ? `, and ${hits.length - 5} more` : "");
     const gaps = [];
+    const failures = [];
     for (const t of tasks)
         for (const ref of t.delete) {
             const file = path.posix.normalize(ref.file);
@@ -1701,28 +1543,43 @@ function deleteGaps(top, planRel, tasks, planTasks) {
                     gap(`DELETE \`${ref.file}\`: the file still exists`);
                     continue;
                 }
-                const stem = path.posix.basename(file).replace(/\.[^.]*$/, "");
-                what = `DELETE \`${ref.file}\` is still referenced as \`${stem}\``;
-                found = grep(stem, true, movedTo.length === 0 ? undefined : namesOldPath(stem, movedTo));
+                const target = parseFileRefTarget(file);
+                what = `DELETE \`${ref.file}\` is still referenced as \`${target.stem}\``;
+                const movedCheck = movedTo.length === 0 ? undefined : namesOldPath(target.stem, movedTo);
+                const allHits = [];
+                let failed;
+                for (const q of fileRefQueries(target)) {
+                    const res = grep(q.terms, {
+                        scope: q.scope,
+                        keep: (hitFile, text) => lineReferencesFile(hitFile, text, target) &&
+                            (movedCheck === undefined || movedCheck(hitFile, text)),
+                    });
+                    if (res.failed !== undefined) {
+                        failed = res.failed;
+                        break;
+                    }
+                    allHits.push(...res.hits);
+                }
+                found = failed !== undefined ? { failed } : { hits: allHits };
             }
             else if (ref.symbol.startsWith("§")) {
                 const heading = ref.symbol.replace(/^§\s*/, "").trim();
                 what = `DELETE ${ref.symbol} in \`${ref.file}\` is still referenced`;
-                found = grep(`§ ${heading}`, false);
+                found = grep([`§ ${heading}`]);
                 if (exists && found.hits !== undefined)
                     found.hits.push(...headingLines(fs.readFileSync(abs, "utf-8"), heading).map((n) => `${file}:${n}`));
             }
             else {
                 const bare = ref.symbol.replace(/\(\)$/, "");
                 what = `DELETE \`${ref.symbol}\` in \`${ref.file}\` is still referenced`;
-                found = grep(bare.split(".").at(-1), true);
+                found = grep([bare.split(".").at(-1)], { word: true });
             }
             if (found.failed !== undefined)
-                gap(`${what.replace(/ is still referenced.*$/, "")}: references not checked — ${found.failed}`);
+                failures.push(`${what.replace(/ is still referenced.*$/, "")}: reference check failed (tool failure) — ${found.failed}`);
             else if (found.hits.length > 0)
                 gap(`${what}: ${listed([...new Set(found.hits)].sort())}`);
         }
-    return gaps;
+    return { gaps, failures };
 }
 /** The `Updated` entry for a planned test: its own lines at `base` against the file now. */
 function updatedEntry(top, task, t, base) {
@@ -1730,8 +1587,8 @@ function updatedEntry(top, task, t, base) {
     if (base === null)
         return entry;
     const shown = runGit(top, ["show", `${base}:${t.test}`]);
-    const abs = path.join(top, t.test);
-    if (!shown.ok || !fs.existsSync(abs))
+    const abs = resolveContainedPath(top, t.test);
+    if (!shown.ok || abs === null)
         return entry;
     const was = testBlock(shown.stdout, t.name);
     const now = testBlock(fs.readFileSync(abs, "utf-8"), t.name);
@@ -2073,6 +1930,7 @@ export const testsCommand = {
     summary: "Run the deepest declared local gate, or one test file to record a red and audit a green.",
     verbs: {
         base: testsBaseVerb,
+        replay: testsReplayVerb,
         changed: testsChangedVerb,
         jump: testsJumpVerb,
         progress: {
@@ -2154,7 +2012,7 @@ export const testsCommand = {
             },
         },
         run: {
-            summary: "Run the first declared --gate, or with --changed-since only the files changed since that commit, writing exclusive execution output before admission and with --file binding localEvidence onto the test-run row before publishing compatibility views; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).",
+            summary: "Run the first declared --gate, or with --changed-since only the files changed since that commit, writing exclusive execution output before admission and with --file binding localEvidence onto the test-run row before publishing compatibility views; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held or machine load stayed at or above its limit (read from the lock status file, never from the exit code alone).",
             use: "by-hand",
             flags: [
                 HELPER_WHO_FLAG,
@@ -2237,7 +2095,7 @@ export const testsCommand = {
                 artifact: "--artifact as given, else null",
                 clamp: "the artifact's clamp record (raw = the log, source = scope), else null",
                 row: `the ${TEST_RUN_ROW} row appended to --file ({type, workflow, at, step, attempt?, run, verdict, exitCode, failures, scope, log, artifact?, source, tested?, failedTests?, failedTestsTruncated?, localEvidence?}; run = this step's test-run rows in the workflow's active run, this one included; tested = on a local row, the commit (no ref) holding the tree the gate ran on, left off when git cannot build it; failedTests = on a FAIL, each failing case as \`{file or classname} > {name}\` (a CI evidence round: \`job:{name}\` per failed job), unique, sorted, at most ${FAILED_TESTS_CAP}, failedTestsTruncated true when cut; localEvidence = optional {version, id, manifest, sha256} binding the private sealed capture for an executed local gate), else null; a tests-lock wait writes no row`,
-                lockHolder: "tests-lock holder when the wait gave up, else null",
+                lockHolder: "tests-lock holder or machine-load reading when the wait gave up, else null",
             },
             textOmit: ["clamp", "row"],
             exitCodes: {
@@ -2481,11 +2339,17 @@ export const testsCommand = {
                     // The gate's run under the tests lock, kept for the receipt's lock-wait check.
                     const lock = {};
                     const runGate = () => {
+                        const slopEnv = runStartSlopEnv(top, status === undefined || workflow === undefined
+                            ? undefined
+                            : { file: status, workflow });
+                        if (slopEnv.SLOP_BASE_REF)
+                            ctx.log(`slop base: ${slopEnv.SLOP_BASE_REF} — the run's start commit`);
                         lock.run = runGateUnderLock(useChanged ? [...scriptCommand(gate), ...changed] : scriptCommand(gate), top, execLog, {
                             [REPORT_DIR_ENV]: execReports,
+                            ...slopEnv,
                             LOCAL_STACK_LOCK_WAIT_S: String(waitS),
                             LOCAL_STACK_LOCK_WHO: who,
-                        });
+                        }, { note: ctx.log });
                         return lock.run.exitCode;
                     };
                     // The required full gate leaves a push receipt, so the branch's first push
@@ -2501,14 +2365,41 @@ export const testsCommand = {
                     const lockExit = lock.run?.lock ?? "gate";
                     const lockWait = lockExit === "lock-wait";
                     const lockHolder = lockWait ? (lock.run?.status?.holder ?? null) : null;
+                    const spanLockWaitMs = lock.run?.lockWaitMs ?? 0;
+                    const spanTestMs = resolveSpanTestMs(lock.run?.status, lock.run?.durationMs ?? 0, spanLockWaitMs, lockWait);
+                    const spanSlots = lock.run?.slots ?? null;
+                    const writeSpan = () => {
+                        if (lock.run === undefined || lock.run.status?.outcome === "load-high")
+                            return;
+                        appendTestSpan(top, {
+                            file: status,
+                            workflow,
+                            fid,
+                            step: step ?? "tests-run",
+                            startedAt: lock.run.startedAt,
+                            endedAt: lock.run.endedAt,
+                            testMs: spanTestMs,
+                            lockWaitMs: spanLockWaitMs,
+                            outcome: testsLockStatus(lock.run.status)?.outcome ?? (lockWait ? "gave-up" : "acquired"),
+                            slots: spanSlots,
+                        });
+                    };
                     const lines = lockExit === "gate"
                         ? Number(tailRaw) > 0
                             ? tailLines(execLog, Number(tailRaw))
                             : []
-                        : logText.split(/\r?\n/).filter((line) => line.startsWith("[machine-lock]"));
+                        : lock.run?.status?.outcome === "load-high"
+                            ? logText.split(/\r?\n/).filter((line) => line !== "")
+                            : logText.split(/\r?\n/).filter((line) => line.startsWith("[machine-lock]"));
                     for (const line of lines)
                         ctx.log(line);
                     if (lockWait) {
+                        if (status !== undefined) {
+                            withStatusAppendLock(top, status, () => writeSpan(), statusArg);
+                        }
+                        else {
+                            writeSpan();
+                        }
                         ctx.emit({
                             source: "local",
                             verdict: null,
@@ -2745,7 +2636,7 @@ export const testsCommand = {
                                     }
                                 }
                             }
-                            return appendTestRun(top, status, {
+                            const appended = appendTestRun(top, status, {
                                 workflow: workflow,
                                 step: step,
                                 attempt,
@@ -2760,8 +2651,20 @@ export const testsCommand = {
                                 tested,
                                 ...failedFields,
                                 localEvidence,
+                                ...(lock.run === undefined
+                                    ? {}
+                                    : {
+                                        startedAt: lock.run.startedAt,
+                                        durationMs: spanTestMs,
+                                        lockWaitMs: spanLockWaitMs,
+                                        slots: spanSlots,
+                                    }),
                             }, statusArg);
+                            writeSpan();
+                            return appended;
                         }, statusArg);
+                    if (status === undefined)
+                        writeSpan();
                     // Publish compatibility views only after private sealing and formal row publication complete.
                     if (logPublishFailed === null) {
                         try {
@@ -2827,7 +2730,7 @@ export const testsCommand = {
             },
         },
         red: {
-            summary: "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 2 no unconsumed build-plan-tests row for the group in an active run, 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run.",
+            summary: "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 2 no unconsumed build-plan-tests row for the group in an active run, 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run, 81 tests lock held or machine load stayed at or above its limit (nothing written).",
             use: "workflow",
             flags: [
                 FILE_FLAG,
@@ -2914,15 +2817,19 @@ export const testsCommand = {
                 // found, and rows from before per-test locking, stand while the whole file is unchanged.
                 const proven = lockBaselines(workflowRows(status, workflow), null);
                 const textOf = (test) => {
-                    const abs = path.join(top, test);
-                    return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+                    const abs = resolveContainedPath(top, test);
+                    return abs !== null ? fs.readFileSync(abs, "utf-8") : null;
                 };
                 const standing = (t) => {
                     const earlier = proven.get(redKey(t.task, t.test, t.testName));
                     if (earlier === undefined || !RED_PROVEN.has(earlier.state))
                         return false;
-                    if (earlier.block === undefined || earlier.block === null)
-                        return git(top, ["hash-object", "--", t.test]) === earlier.blob;
+                    if (earlier.block === undefined || earlier.block === null) {
+                        const abs = resolveContainedPath(top, t.test);
+                        if (abs === null)
+                            return false;
+                        return git(top, ["hash-object", "--", abs]) === earlier.blob;
+                    }
                     return blockHash(textOf(t.test), t.testName) === earlier.block;
                 };
                 const startSha = groupStartSha(status, workflow, group);
@@ -2998,10 +2905,12 @@ export const testsCommand = {
                 const outputs = [];
                 const couldNotRun = (script, exitCode) => `${gateScope(script)} could not run (exit ${exitCode}: ${exitCode === 126 ? "not executable" : "command not found"}) — no test executed`;
                 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tests-red-"));
+                const initialWaitS = resolveLoadBudgetS(process.env);
+                let remainingWaitS = initialWaitS;
                 try {
                     for (const file of [...new Set(tests.map((t) => t.test))]) {
                         const mine = tests.filter((t) => t.test === file);
-                        if (!fs.existsSync(path.join(top, file))) {
+                        if (resolveContainedPath(top, file) === null) {
                             for (const t of mine) {
                                 t.state = "missing";
                                 details.set(t, `\`${file}\` does not exist`);
@@ -3019,7 +2928,22 @@ export const testsCommand = {
                             continue;
                         const runLog = path.join(dir, "run.log");
                         if (lint) {
-                            const linted = runToLog([...scriptCommand(BKIT_LINT_FILE_SCRIPT), file], top, runLog);
+                            const room = waitForRoom({
+                                cwd: top,
+                                env: process.env,
+                                budgetS: remainingWaitS,
+                                note: ctx.log,
+                            });
+                            remainingWaitS = Math.max(0, remainingWaitS - room.waitedS);
+                            if (!room.ok) {
+                                ctx.log(`${room.message} — not started`);
+                                return EXIT.AGENT_WAIT;
+                            }
+                            const lintEnv = { [BKIT_LOAD_CHECKED]: "1" };
+                            if (remainingWaitS !== initialWaitS) {
+                                lintEnv.LOCAL_STACK_LOCK_WAIT_S = String(remainingWaitS);
+                            }
+                            const linted = runToLog([...scriptCommand(BKIT_LINT_FILE_SCRIPT), file], top, runLog, lintEnv);
                             outputs.push({
                                 title: `Lint output — \`${file}\``,
                                 text: fs.readFileSync(runLog, "utf-8"),
@@ -3036,17 +2960,36 @@ export const testsCommand = {
                                 continue;
                             }
                         }
-                        const { exitCode, cases } = runTestFile(top, file, runLog);
-                        outputs.push({
-                            title: `Runner output — \`${file}\``,
-                            text: fs.readFileSync(runLog, "utf-8"),
-                        });
+                        const ran = runTestFile(top, file, runLog, { budgetS: remainingWaitS, note: ctx.log });
+                        remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+                        const { exitCode, cases } = ran;
+                        if (ran.lockStatus?.outcome !== "load-high") {
+                            appendTestSpan(top, {
+                                file: status,
+                                workflow,
+                                step: "tests-red",
+                                startedAt: ran.startedAt,
+                                endedAt: ran.endedAt,
+                                testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+                                lockWaitMs: ran.lockWaitMs,
+                                outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+                                slots: ran.slots,
+                            });
+                        }
+                        const output = fs.readFileSync(runLog, "utf-8");
+                        outputs.push({ title: `Runner output — \`${file}\``, text: output });
+                        const printed = { output, names: mine.map((t) => t.testName) };
+                        if (classifyLockOutcome(exitCode, ran.lockStatus) === "lock-wait") {
+                            if (ran.lockStatus?.holder)
+                                ctx.log(`${ran.lockStatus.holder} — not started`);
+                            return EXIT.AGENT_WAIT;
+                        }
                         if (COULD_NOT_RUN_EXIT_CODES.has(exitCode)) {
                             ctx.log(couldNotRun(BKIT_TEST_FILE_SCRIPT, exitCode));
                             return EXIT_COULD_NOT_RUN;
                         }
                         for (const t of mine) {
-                            const judged = judgeRed(cases, t.testName, file);
+                            const judged = judgeRed(cases, t.testName, file, printed);
                             if (t.from !== undefined && judged.state === "vacuous") {
                                 const pre = blockAtRunStart(t);
                                 if (pre === null) {
@@ -3078,6 +3021,19 @@ export const testsCommand = {
                             else {
                                 t.state = judged.state;
                                 details.set(t, judged.detail);
+                                if (judged.state === "red" && cases !== null) {
+                                    const failedCase = cases.find((c) => isNamedCase(c.name, t.testName) &&
+                                        c.state !== "passed" &&
+                                        c.state !== "skipped");
+                                    if (failedCase !== undefined) {
+                                        const msg = scrubSecrets(failedCase.message, top).slice(0, 500);
+                                        const detail = scrubSecrets(failedCase.detail, top).slice(0, 2000);
+                                        if (msg !== "")
+                                            t.failureMessage = msg;
+                                        if (detail !== "")
+                                            t.failureDetail = detail;
+                                    }
+                                }
                             }
                         }
                     }
@@ -3136,7 +3092,7 @@ export const testsCommand = {
             },
         },
         green: {
-            summary: "Audit a plan's test-first evidence (each TEST FIRST test red at its group's tests step, by the build-tests-red row, or accepted there as passing before any task code; the named test passing now); a taken-over test is listed under takenOver with its diff since the earlier task's red, never as a gap or unproven; exit 0 no gaps, 1 gaps or a plan with no task markers.",
+            summary: "Audit a plan's test-first evidence (each TEST FIRST test red at its group's tests step, by the build-tests-red row, or accepted there as passing before any task code; the named test passing now); a taken-over test is listed under takenOver with its diff since the earlier task's red, never as a gap or unproven; exit 0 no gaps, 1 gaps or a plan with no task markers, 4 a script could not run, 81 tests lock held or machine load stayed at or above its limit (nothing written).",
             use: "workflow",
             flags: [
                 FILE_FLAG,
@@ -3161,7 +3117,7 @@ export const testsCommand = {
                 reason: "why test-first is not enforced",
                 plan: "the plan file audited",
                 verdict: "PASS no gaps | FAIL a gap's fixable is false | CONCERNS every gap's fixable is true | null when a gap needs a diff read, or the audit could not run",
-                gaps: "[{task, kind, detail, fixable, logLine}]: no-test-first | test-first-malformed | test-first-unread (task null: a plan-level format problem) | not-green | exception-refused (a task whose only test field is a TEST EXCEPTION not honoured) | delete-still-referenced (a DELETE line's file still exists, or its name is still found in the tree); fixable is null when the gap needs a diff read; logLine is the line the verifier appends",
+                gaps: "[{task, kind, detail, fixable, logLine}]: no-test-first | test-first-malformed | test-first-unread (task null: a plan-level format problem) | not-green (a missing test file under an honoured TEST EXCEPTION is no gap: the report lists it under the exception as accepted unwritten) | exception-refused (a task whose only test field is a TEST EXCEPTION not honoured) | delete-still-referenced (a DELETE line's file still exists, or its name is still found in the tree); fixable is null when the gap needs a diff read; logLine is the line the verifier appends",
                 alreadyLanded: "[{task, test, name, reason}]: tests the tests step accepted as passing before any task code (passed-accepted on the red row); no red is due for them",
                 unproven: "[{task, test, name, detail}]: tests with no proven red (no build-tests-red row, or a state other than red, red-not-loaded, updated or passed-accepted) and no honoured TEST EXCEPTION; never a gap — the owner answers them once, at the end of the build",
                 takenOver: "[{task, from, test, name, state, diff, additive}]: planned tests a later task took over (a red entry with from); diff / additive compare the test's own lines at the earlier owner's red with the file now (null when a side cannot be read); never a gap, never unproven",
@@ -3169,7 +3125,7 @@ export const testsCommand = {
                 log: "where the report was written (as given)",
             },
             exitCodes: {
-                [EXIT_COULD_NOT_RUN]: `${BKIT_TEST_FILE_SCRIPT} could not run (exit 126 / 127)`,
+                [EXIT_COULD_NOT_RUN]: `${BKIT_TEST_FILE_SCRIPT} could not run (exit 126 / 127), or git grep failed while checking DELETE references`,
             },
             run: (ctx) => {
                 const workflow = String(ctx.flags.workflow);
@@ -3227,7 +3183,7 @@ export const testsCommand = {
                     ctx.log(`test-first not enforced: ${reason}`);
                     return refusal === undefined ? EXIT.OK : EXIT.NO;
                 }
-                const reds = redEntries(statusPath, workflow);
+                const reds = redEntries(statusPath, workflow, undefined, (proof) => isLiveTestProof(top, proof));
                 const touched = touchedTests(top, statusPath, workflow, planText);
                 const drifted = new Set(touched.map((c) => redKey(c.task, c.test, c.name)));
                 const audited = new Set();
@@ -3242,21 +3198,41 @@ export const testsCommand = {
                 const rows = [];
                 const outputs = [];
                 const greens = new Map();
-                /** One run per test file; null when the script could not run. */
+                let remainingWaitS = resolveLoadBudgetS(process.env);
+                /** One run per test file; "could-not-run" or "lock-wait" when the script did not run. */
                 const greenRun = (test) => {
                     const cached = greens.get(test);
                     if (cached !== undefined)
                         return cached;
                     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-green-"));
                     const runLog = path.join(dir, "output.log");
-                    const { exitCode, cases } = runTestFile(top, test, runLog);
+                    const ran = runTestFile(top, test, runLog, { budgetS: remainingWaitS, note: ctx.log });
+                    remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+                    if (ran.lockStatus?.outcome !== "load-high") {
+                        appendTestSpan(top, {
+                            file: statusPath,
+                            workflow,
+                            step: "tests-green",
+                            startedAt: ran.startedAt,
+                            endedAt: ran.endedAt,
+                            testMs: resolveSpanTestMs(ran.lockStatus, ran.durationMs, ran.lockWaitMs),
+                            lockWaitMs: ran.lockWaitMs,
+                            outcome: testsLockStatus(ran.lockStatus)?.outcome ?? "acquired",
+                            slots: ran.slots,
+                        });
+                    }
                     const tail = tailLines(runLog, DEFAULT_TAIL).join("\n");
                     fs.rmSync(dir, { recursive: true, force: true });
-                    if (COULD_NOT_RUN_EXIT_CODES.has(exitCode)) {
-                        ctx.log(couldNotRunMessage(exitCode));
-                        return null;
+                    if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {
+                        if (ran.lockStatus?.holder)
+                            ctx.log(`${ran.lockStatus.holder} — not started`);
+                        return "lock-wait";
                     }
-                    const run = { cases, tail };
+                    if (COULD_NOT_RUN_EXIT_CODES.has(ran.exitCode)) {
+                        ctx.log(couldNotRunMessage(ran.exitCode));
+                        return "could-not-run";
+                    }
+                    const run = { cases: ran.cases, tail };
                     greens.set(test, run);
                     return run;
                 };
@@ -3335,13 +3311,23 @@ export const testsCommand = {
                             row.red = red.state;
                             noRed(`the tests step left it as \`${red.state}\`, not red`);
                         }
-                        if (!fs.existsSync(path.join(top, t.test))) {
-                            row.green = "file missing";
-                            gap("not-green", `\`${t.test}\` does not exist`);
+                        // An honoured exception counts only from a human commit, so a test file it
+                        // names that does not exist is one the owner accepted as unwritten.
+                        if (resolveContainedPath(top, t.test) === null) {
+                            if (clearing !== undefined) {
+                                row.green = "accepted unwritten";
+                                clearing.cleared.push(`the unwritten test \`${t.test}\` "${t.name}"`);
+                            }
+                            else {
+                                row.green = "file missing";
+                                gap("not-green", `\`${t.test}\` does not exist`);
+                            }
                             continue;
                         }
                         const green = greenRun(t.test);
-                        if (green === null)
+                        if (green === "lock-wait")
+                            return EXIT.AGENT_WAIT;
+                        if (green === "could-not-run")
                             return EXIT_COULD_NOT_RUN;
                         const why = judgeGreen(green.cases, t.name);
                         row.green = why === null ? "passed" : "not passed";
@@ -3352,7 +3338,13 @@ export const testsCommand = {
                         }
                     }
                 }
-                gaps.push(...deleteGaps(top, repoRel(top, ctx.cwd, plan), parsed.tasks.filter((t) => group === undefined || t.group === group), parsed.tasks));
+                const deleted = deleteGaps(top, repoRel(top, ctx.cwd, plan), parsed.tasks.filter((t) => group === undefined || t.group === group), parsed.tasks);
+                if (deleted.failures.length > 0) {
+                    for (const failure of deleted.failures)
+                        ctx.log(failure);
+                    return EXIT_COULD_NOT_RUN;
+                }
+                gaps.push(...deleted.gaps);
                 for (const e of parsed.errors)
                     gaps.push(gapOf(null, "test-first-unread", `\`${plan}:${e.line}\` ${e.message} — tests there were not audited; the plan's blocks need fixing`));
                 // A planned test of a group this audit skips still holds its recorded lines.
@@ -3394,7 +3386,7 @@ export const testsCommand = {
             },
         },
         "plan-check": {
-            summary: `Check a plan's group and task blocks: the block format, DONE WHEN and TEST FIRST on every task, DEPENDS ON order, the caps from package.json \`bkit.workflows.tasks\` (defaults: ${capsText(CONFIG_DEFAULTS.tasks)}), a Reuse Inventory NEW row per CREATE file, a Supersession Inventory row per DELETE, a \`Task\` on every Derived Test Matrix row and a row per test-bearing task, and that each READ / UPDATE / DELETE file and symbol exists; lists each later task's TEST FIRST test an earlier task also names under takeovers, reported only; exit 0 no problems, 1 refused.`,
+            summary: `Check a plan's group and task blocks: the block format, DONE WHEN and TEST FIRST on every task, DEPENDS ON order, the caps from package.json \`bkit.workflows.plan.tasks\` (defaults: ${capsText(CONFIG_DEFAULTS.tasks)}), a Reuse Inventory NEW row per CREATE file, a Supersession Inventory row per DELETE, a \`Task\` on every Derived Test Matrix row and a row per test-bearing task, and that each READ / UPDATE / DELETE file and symbol exists; lists each later task's TEST FIRST test an earlier task also names under takeovers, reported only; exit 0 no problems, 1 refused.`,
             use: "by-hand",
             flags: [
                 {

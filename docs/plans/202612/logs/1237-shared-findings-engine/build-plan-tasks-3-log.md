@@ -1,0 +1,10 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+DONE — TASK 7: Author the shared finding-fields clause and local entries in `.bkit/instructions.md` and apply them to `bkit-build-challenge-1.md` and `bkit-build-challenge-2.md` — added `challenge-field-confidence` clause and updated Findings Log templates in both prompts; `instructions.ts` and all 6 audit tests (539/539) pass (`.bkit/instructions.md`, `.bkit/core/prompts/bkit-build-challenge-1.md`, `.bkit/core/prompts/bkit-build-challenge-2.md`)
+DONE — TASK 8: Update `bkit-build.md` (`Resume`, Decision Pause, Step 11 `validate`/`CHECK_HARM`/`review open`, Step 15 `UNSETTLED` stop), hand-edit `.bkit/instructions.md` `#### bkit-build`, refresh render snapshots, and add workflow-shape guards — updated `bkit-build.md`, `.bkit/instructions.md`, and render snapshots; all 4 recorded workflow-shape tests plus `instructions-coverage`, `instructions-sources`, `status-holes`, `render/trackers`, `prompt-notation`, and `agent-wording` pass (`.bkit/core/workflows/bkit-build.md`, `.bkit/instructions.md`, `.bkit/core/engine/render/__snapshots__/trackers.test.ts.snap`)
+DONE — TASK 9: Update docs and indexes, refresh capability graph on working tree, check word ceilings, build `dist/`, render mirrors via `upgrade`, and run scratch consumer dogfood check — updated all 8 docs, ran `instructions:sync`, `cli:sync`, `bkit:generate`, working-tree `graphify` (`bkit:graph:check` exit 0), `cli.ts check` (`0 write(s) would occur.`), and scratch consumer dogfood (`review --help`, `install`, `check` exit 0); `bkit:text:ceiling check` reports unavoidable net-new overrun (`prompts` +92 at 84192/84100, `workflows` +278 at 56482/56204) for owner `pnpm bkit:text:ceiling update --reason` per D24 (`docs/observability.md`, `docs/deployments.md`, `docs/data-schema.md`, `docs/testing.md`, `.bkit/core/.bkit/cli.md`, `.bkit/core/.bkit/jsonl.md`, `.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/prompts.md`, `docs/capabilities.md`, `dist/`, host mirrors)

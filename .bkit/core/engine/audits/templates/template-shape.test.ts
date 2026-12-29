@@ -1,9 +1,11 @@
-// audits/templates/template-shape.test.ts — the plan and audit templates hold shape only.
+// audits/templates/template-shape.test.ts — the plan and audit templates hold their fill-in
+// instructions, and the prompts hold the rules for acting on them.
 //
-// A template is copied into every plan and report it seeds, so each instruction line in
-// it is paid for again in every copy and every read of that copy. Instructions live in
-// the prompts that act on them (`.bkit/instructions.md` records who carries what); the
-// templates keep headings, tables, placeholders, checkbox labels and owner callouts.
+// A template is copied into every plan and report it seeds, so each rule line in
+// it is paid for again in every copy and every read of that copy. Rules live in the
+// prompts that act on them (`.bkit/instructions.md` records who carries what); the
+// templates keep headings, tables, placeholders, checkbox labels, owner callouts and the
+// instructions for filling them in. An audit template also carries its procedure.
 // The few lines engine code parses out of a plan stay, and keep their exact form.
 
 import * as fs from "node:fs";
@@ -68,7 +70,7 @@ const STANDING_WORD = /\b(?:NEVER|ALWAYS|MUST|ONLY)\b/;
 
 const PLAN_HEADINGS = [
   "# [Plan Title] Implementation Plan",
-  "## Context & Goals",
+  "## Context",
   "## 👤 ⚠️ Acceptance Scenario",
   "### Narrative",
   "### Success Criteria",
@@ -169,7 +171,7 @@ describe("template shape", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("plan template is shape only", () => {
+  it("plan template holds fill-in instructions, no acting rules", () => {
     const block = planTemplate();
     const found = PLAN_INSTRUCTION_MARKERS.filter((m) => block.includes(m));
     const standing = standingLines(block);
@@ -190,7 +192,7 @@ describe("template shape", () => {
     }
   });
 
-  it("audit templates are shape only", () => {
+  it("audit templates hold their procedure, no shared rules", () => {
     const blocks = auditTemplates().map((name) => ({
       name,
       lines: managed(path.join(templatesDir(), name)).split("\n"),
@@ -207,6 +209,30 @@ describe("template shape", () => {
       lostSteps,
       promptDefers: /Follow all instruction in template|Template read-only rules/.test(prompt),
     }).toEqual({ leftovers: [], lostSteps: [], promptDefers: false });
+  });
+
+  // `Success Criteria` is the plan's one list of what done means; a heading naming goals
+  // invites a second list that drifts from it.
+  it("no template uses the Context & Goals heading", () => {
+    const wrong = fs
+      .readdirSync(templatesDir())
+      .filter((f) => f.endsWith(".md"))
+      .filter((f) =>
+        /^#{1,6} Context & Goals\s*$/m.test(fs.readFileSync(path.join(templatesDir(), f), "utf-8")),
+      )
+      .sort();
+    expect(wrong).toEqual([]);
+  });
+
+  it("no prompt names the Context & Goals heading", () => {
+    const wrong = fs
+      .readdirSync(promptsDir())
+      .filter((f) => f.endsWith(".md"))
+      .filter((f) =>
+        fs.readFileSync(path.join(promptsDir(), f), "utf-8").includes("Context & Goals"),
+      )
+      .sort();
+    expect(wrong).toEqual([]);
   });
 
   it("audit templates carry Title and Key columns in their Findings table", () => {
@@ -242,6 +268,21 @@ describe("template shape", () => {
     expect(carriers).toEqual([]);
   });
 
+  it("plan template names sensitive-file changes inside Breaking Changes", () => {
+    const text = planTemplate();
+    const from = text.indexOf("## 👤 ⚠️ Breaking Changes & Naming Review");
+    expect(from).toBeGreaterThan(-1);
+    const section = text.slice(from + 1).split(/^## /m)[0]!;
+    const listAt = section.indexOf("**Sensitive-file changes:**");
+    expect(listAt, "Sensitive-file changes list inside Breaking Changes").toBeGreaterThan(-1);
+    const boxAt = section.search(/^- \[ \] \*\*Breaking Changes confirmed:\*\*/m);
+    expect(boxAt, "the existing Breaking Changes confirmed box").toBeGreaterThan(-1);
+    expect(listAt).toBeLessThan(boxAt);
+    const box = section.slice(boxAt).split("\n")[0]!;
+    expect(box).toMatch(/sensitive/i);
+    expect(section.match(/^- \[[ x]\] \*\*Breaking Changes confirmed:\*\*/gm)).toHaveLength(1);
+  });
+
   it("no plan prompt defers a rule to the template", () => {
     const deferral =
       /per template\b|template rule|template shape|per `docs\/templates\/bkit-plan\.md` §|Follow all instruction in template/;
@@ -251,5 +292,61 @@ describe("template shape", () => {
       .filter((f) => deferral.test(fs.readFileSync(path.join(promptsDir(), f), "utf-8")))
       .sort();
     expect(deferring).toEqual([]);
+  });
+
+  it("bkit-audit-testing.md includes Step 12 Bloat, Bloat report section, and sequential steps 1 to 15", () => {
+    const block = managed(path.join(templatesDir(), "bkit-audit-testing.md"));
+    const steps = [...block.matchAll(/^- \[ \] \*\*Step (\d+) — ([^:*]+):\*\*/gm)].map((m) => ({
+      num: Number(m[1]),
+      title: m[2],
+    }));
+    expect(steps.map((s) => s.num)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(steps.slice(11)).toEqual([
+      { num: 12, title: "Bloat" },
+      { num: 13, title: "Route" },
+      { num: 14, title: "Standards" },
+      { num: 15, title: "Anything Else" },
+    ]);
+    const step12Start = block.indexOf("**Step 12 — Bloat:**");
+    const step13Start = block.indexOf("**Step 13 — Route:**");
+    const step12 = block.slice(step12Start, step13Start);
+    expect(step12).toMatch(/mutation/i);
+    expect(step12).toMatch(/read-only fixture|shared[^\n]*fixture/i);
+    expect(step12).toMatch(/retired/i);
+    expect(step12).toMatch(/security|secret/i);
+    expect(step12).toMatch(/migration/i);
+    expect(block).toContain("**No test weakened:** no test was weakened, skipped or deleted.");
+    expect(block).toContain("**Git:** Steps 1, 15 —");
+    expect(block).toContain("**Web:** Step 14 —");
+    expect(block).toContain("Steps 6-12");
+    const report = block.slice(block.indexOf("\n## Report\n"));
+    expect(report).toMatch(/^### Bloat$/m);
+  });
+
+  it("plan template Gate 1 states confirmation boxes record owner review and do not stop the build", () => {
+    const block = planTemplate();
+    const gateStart = block.indexOf("### 🔒 Gate 1: Prerequisites Check");
+    expect(gateStart, "Gate 1 heading").toBeGreaterThan(-1);
+    const gate = block.slice(gateStart).split(/\n## /)[0]!;
+    expect(gate).toContain("**Acceptance Scenario confirmed:**");
+    expect(gate).toContain("**Breaking Changes confirmed:**");
+    expect(gate).toContain("**Open Questions confirmed:**");
+    expect(gate).not.toMatch(/ticked by a human/i);
+    expect(gate).toMatch(/record.*owner review|owner review/i);
+    expect(gate).toMatch(/do not stop|does not stop|not stop the build/i);
+    expect(gate).toMatch(/decision-answer/);
+    expect(standingLines(gate)).toEqual([]);
+  });
+
+  it("plan-generate, plan-update, and build-plan-convert prompts include [check this first] marker guidance", () => {
+    const generate = fs.readFileSync(path.join(promptsDir(), "bkit-plan-generate.md"), "utf-8");
+    const update = fs.readFileSync(path.join(promptsDir(), "bkit-plan-update.md"), "utf-8");
+    const convert = fs.readFileSync(path.join(promptsDir(), "bkit-build-plan-convert.md"), "utf-8");
+    expect(generate).toContain("[check this first]");
+    expect(generate).toMatch(/\b(two|2)\b/i);
+    expect(update).toContain("[check this first]");
+    expect(update).toMatch(/preserve|keep/i);
+    expect(convert).toContain("[check this first]");
+    expect(convert).toMatch(/\b(two|2)\b/i);
   });
 });

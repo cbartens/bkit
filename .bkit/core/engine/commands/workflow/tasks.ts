@@ -19,7 +19,13 @@ import { parseJson } from "../../shared/json.js";
 import type { TaskCaps } from "../../shared/settings.js";
 import { CommandError, EXIT, type CommandSpec, git, runGit } from "../lib.js";
 import { EXIT_DIFF_FAILED, fetchRemoteRef } from "./branches.js";
-import { decisionFileHeader, decisionItems } from "./open-decision.js";
+import {
+  acceptedTaskNumbers,
+  decisionProblem,
+  decisionFileHeader,
+  pendingTakeoverGroup,
+  pendingTakeoverGroups,
+} from "./open-decision.js";
 const DIFF_BASE = "origin/dev";
 import {
   codeSpan,
@@ -34,10 +40,10 @@ import {
 } from "./plan-blocks.js";
 import { positiveInt, readStatusRows, str } from "./status.js";
 import { writeStepRow } from "./steps.js";
+import { candidateCompletionProblem } from "./context.js";
 import {
   checkPlanText,
   doneTasks,
-  readTestFirst,
   redEntries,
   redKey,
   planCaps,
@@ -59,9 +65,53 @@ interface Plan {
   tasks: PlanTaskBlock[];
 }
 
+/** Resolve a plan-related input without allowing lexical or symbolic link escapes. */
+export function containedPlanInput(cwd: string, arg: string): string {
+  const file = path.resolve(cwd, arg);
+  const outside = (base: string, target: string) => {
+    const rel = path.relative(base, target);
+    return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  };
+  const refuse = () => {
+    throw new CommandError(EXIT.USAGE, `${arg} must name a file inside the checkout`);
+  };
+  if (!path.isAbsolute(arg) && outside(path.resolve(cwd), file)) refuse();
+  const realpath = fs.realpathSync.native ?? fs.realpathSync;
+  try {
+    let existing = file;
+    while (!fs.lstatSync(existing, { throwIfNoEntry: false })) {
+      const parent = path.dirname(existing);
+      if (parent === existing) refuse();
+      existing = parent;
+    }
+    const realRoot = realpath(cwd);
+    const realExisting = realpath(existing);
+    if (outside(realRoot, realExisting)) refuse();
+    const realTarget =
+      existing === file ? realExisting : path.join(realExisting, path.relative(existing, file));
+    const rel = path.relative(realRoot, realTarget);
+    if (rel !== "") {
+      let cur = realRoot;
+      for (const seg of rel.split(path.sep)) {
+        if (seg.toLowerCase() === ".git") refuse();
+        cur = path.join(cur, seg);
+        if (
+          fs.statSync(cur, { throwIfNoEntry: false })?.isDirectory() === true &&
+          fs.lstatSync(path.join(cur, ".git"), { throwIfNoEntry: false }) !== undefined
+        )
+          refuse();
+      }
+    }
+  } catch (error) {
+    if (error instanceof CommandError) throw error;
+    refuse();
+  }
+  return file;
+}
+
 /** The plan at `arg`, its blocks parsed: exit 2 for no such file or a block that does not parse, 1 for no task blocks. */
 function readPlan(cwd: string, arg: string): Plan {
-  const file = path.resolve(cwd, arg);
+  const file = containedPlanInput(cwd, arg);
   if (fs.statSync(file, { throwIfNoEntry: false })?.isFile() !== true)
     throw new CommandError(EXIT.USAGE, `${arg} does not exist`);
   const text = fs.readFileSync(file, "utf-8");
@@ -83,12 +133,19 @@ function groupTasks(plan: Plan, arg: string, group: number): PlanTaskBlock[] {
   return plan.tasks.filter((t) => t.group === group);
 }
 
+/** Thrown when the task list passed to `preparePlanTick` is malformed, unknown, or out of group. */
+export class PlanTickTasksError extends CommandError {
+  constructor(message: string) {
+    super(EXIT.USAGE, message);
+  }
+}
+
 /**
  * The task numbers a repeated value names: comma- or space-separated, each a positive
  * integer. The token `none` names nothing to tick, so the verify header's empty form
  * (`Tasks: none`) passes straight through as `ticked: []`.
  */
-function taskNumbers(values: readonly string[], flag: string): number[] {
+function taskNumbers(values: readonly string[], label: string): number[] {
   const numbers: number[] = [];
   let none = false;
   for (const value of values)
@@ -98,14 +155,11 @@ function taskNumbers(values: readonly string[], flag: string): number[] {
         continue;
       }
       if (!/^[1-9][0-9]*$/.test(token))
-        throw new CommandError(
-          EXIT.USAGE,
-          `--${flag} must name positive task numbers, got "${token}"`,
-        );
+        throw new PlanTickTasksError(`${label} must name positive task numbers, got "${token}"`);
       const n = Number(token);
       if (!numbers.includes(n)) numbers.push(n);
     }
-  if (numbers.length === 0 && !none) throw new CommandError(EXIT.USAGE, `--${flag} names no task`);
+  if (numbers.length === 0 && !none) throw new PlanTickTasksError(`${label} names no task`);
   return numbers;
 }
 
@@ -157,23 +211,6 @@ export function gapsShortfall(text: string): string | null {
   return read < Number(want)
     ? `the header says Gaps: ${want} but the Gaps section holds ${read} gap line${read === 1 ? "" : "s"}`
     : null;
-}
-
-/**
- * The first header fact that stops `--decision` from ticking, or null: `From` is `verify` or
- * `holistic`, no `Gate: FAIL` header, and a verify file's `Group` is `group`. Headers count
- * only in the header block, merged with the `decision-counts` row (`decisionFileHeader`).
- */
-function decisionProblem(header: Record<string, string>, group: number | undefined): string | null {
-  const from = header.From;
-  if (from === undefined) return "no From header";
-  if (from !== "verify" && from !== "holistic") return `From is "${from}", not verify or holistic`;
-  if (/^FAIL\b/.test(header.Gate ?? "")) return "Gate: FAIL header: the gate is red";
-  if (from === "holistic") return null;
-  if (header.Group === undefined) return "no Group header";
-  if (group === undefined) return "missing required flag --group for a From: verify file";
-  if (header.Group !== String(group)) return `Group is "${header.Group}", not group ${group}`;
-  return null;
 }
 
 /** `task`'s heading line inside its block: its box and number, or null when the block holds none. */
@@ -240,44 +277,6 @@ function takeoverRows(statusPath: string): TakeoverRow[] {
       test: r.test as string,
       name: r.name as string,
     }));
-}
-
-/**
- * All takeover groups whose tests half has not run: the plan's tasks a `build-takeover`
- * row names, in ascending group order, holding at least one planned test with no
- * `tests red` entry.
- */
-function pendingTakeoverGroups(
-  text: string,
-  statusPath: string,
-): Array<{ group: number; tasks: number[] }> {
-  const named = new Set(takeoverRows(statusPath).map((r) => r.task));
-  const tasks = parsePlanBlocks(text).tasks.filter((t) => !t.done && named.has(t.task));
-  const openTasks = new Set(tasks.map((t) => t.task));
-  const groups = [...new Set(tasks.map((t) => t.group))].sort((a, b) => a - b);
-  const reds = redEntries(statusPath, "build");
-  const out: Array<{ group: number; tasks: number[] }> = [];
-  for (const group of groups) {
-    const open = readTestFirst(text, group).some(
-      (s) =>
-        openTasks.has(s.task) &&
-        s.kind === "test" &&
-        s.tests.some((t) => !reds.has(redKey(s.task, t.test, t.name))),
-    );
-    if (open) out.push({ group, tasks: tasks.filter((t) => t.group === group).map((t) => t.task) });
-  }
-  return out;
-}
-
-/**
- * The earliest takeover group whose tests half has not run, or null when every takeover
- * group's tests are recorded.
- */
-function pendingTakeovers(
-  text: string,
-  statusPath: string,
-): { group: number; tasks: number[] } | null {
-  return pendingTakeoverGroups(text, statusPath)[0] ?? null;
 }
 
 /** A plan line's text: one line, no backticks or pipes, so it never breaks a field or a table cell. */
@@ -629,6 +628,120 @@ export function addTakeoverTasks(
   return entryToUnique.map((index) => allocated.get(index)!);
 }
 
+export interface PlanTickPreparation {
+  planFile: string;
+  group: number | null;
+  ticked: number[];
+  originalText: string;
+  nextText: string;
+}
+
+/**
+ * Validate and compute the `[ ]` -> `[x]` plan edits without writing disk, so callers can
+ * fail before side effects (tracker comments, commits) and roll back cleanly on failure.
+ */
+export function preparePlanTick(opts: {
+  cwd: string;
+  planArg: string;
+  group?: number;
+  tasks?: readonly string[];
+  tasksLabel?: string;
+  greenArg?: string;
+  decisionArg?: string;
+  allowCrossGroup?: boolean;
+}): PlanTickPreparation {
+  const {
+    cwd,
+    planArg,
+    group,
+    tasks: tasksFlag,
+    tasksLabel = "--tasks",
+    greenArg,
+    decisionArg,
+    allowCrossGroup,
+  } = opts;
+  for (const arg of [planArg, greenArg, decisionArg])
+    if (arg !== undefined) containedPlanInput(cwd, arg);
+  if (greenArg === "") throw new CommandError(EXIT.USAGE, "--green must be non-empty");
+  if (decisionArg === "") throw new CommandError(EXIT.USAGE, "--decision must be non-empty");
+  if (tasksFlag === undefined && greenArg === undefined && decisionArg === undefined)
+    throw new CommandError(EXIT.USAGE, "give one of --tasks, --green and --decision");
+  let decisionFile: string | undefined;
+  const readDecision = (p: string) => (fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null);
+  if (decisionArg !== undefined) {
+    decisionFile = path.resolve(cwd, decisionArg);
+    if (fs.statSync(decisionFile, { throwIfNoEntry: false })?.isFile() !== true)
+      throw new CommandError(EXIT.USAGE, `--decision ${decisionArg} does not exist`);
+  }
+  // Only a holistic decision alone (or an explicit cross-group verify tick) may leave out --group.
+  const holisticOnly =
+    decisionFile !== undefined &&
+    decisionFileHeader(readDecision, decisionFile).From === "holistic" &&
+    tasksFlag === undefined &&
+    greenArg === undefined;
+  if (group === undefined && !holisticOnly && allowCrossGroup !== true)
+    throw new CommandError(EXIT.USAGE, "missing required flag --group");
+  const plan = readPlan(cwd, planArg);
+  const candidates = group === undefined ? plan.tasks : groupTasks(plan, planArg, group);
+  let named = tasksFlag === undefined ? undefined : taskNumbers(tasksFlag, tasksLabel);
+  for (const n of named ?? []) {
+    const task = plan.tasks.find((t) => t.task === n);
+    if (task === undefined) throw new PlanTickTasksError(`${planArg} has no TASK ${n}`);
+    if (group !== undefined && task.group !== group)
+      throw new PlanTickTasksError(`TASK ${n} is in group ${task.group}, not group ${group}`);
+  }
+  if (decisionFile !== undefined) {
+    const problem = decisionProblem(decisionFileHeader(readDecision, decisionFile), group);
+    if (problem !== null)
+      throw new CommandError(
+        EXIT.USAGE,
+        `--decision ${decisionArg}: ${problem}, so nothing is ticked`,
+      );
+    const accepted = acceptedTaskNumbers(readDecision, decisionFile);
+    named = [...(named ?? []), ...accepted.filter((n) => candidates.some((t) => t.task === n))];
+  }
+  const gapped = new Set<number>();
+  if (greenArg !== undefined) {
+    const greenFile = path.resolve(cwd, greenArg);
+    if (fs.statSync(greenFile, { throwIfNoEntry: false })?.isFile() !== true)
+      throw new CommandError(EXIT.USAGE, `--green ${greenArg} does not exist`);
+    const greenText = fs.readFileSync(greenFile, "utf-8");
+    const candidateProblem = candidateCompletionProblem(greenText);
+    if (candidateProblem !== null)
+      throw new CommandError(EXIT.USAGE, `--green ${greenArg}: ${candidateProblem}`);
+    const gaps = gappedTasks(greenText);
+    if (gaps === null)
+      throw new CommandError(
+        EXIT.USAGE,
+        `--green ${greenArg}: report has no Gaps section, so nothing is ticked`,
+      );
+    const shortfall = gapsShortfall(greenText);
+    if (shortfall !== null)
+      throw new CommandError(EXIT.USAGE, `--green ${greenArg}: ${shortfall}, so nothing is ticked`);
+    for (const n of gaps) gapped.add(n);
+  }
+  const wanted = named ?? candidates.map((t) => t.task);
+  const lines = plan.text.split(/\r?\n/);
+  const eol = plan.text.includes("\r\n") ? "\r\n" : "\n";
+  const ticked: number[] = [];
+  for (const n of wanted) {
+    if (gapped.has(n)) continue;
+    const task = candidates.find((t) => t.task === n);
+    if (task === undefined) continue;
+    const head = headBox(lines, task);
+    if (head === null || head.ticked) continue;
+    lines[head.index] = lines[head.index]!.replace(/^(\s*)- \[ \] /, "$1- [x] ");
+    ticked.push(n);
+  }
+  return {
+    planFile: plan.file,
+    group: group ?? null,
+    ticked,
+    originalText: plan.text,
+    nextText: lines.join(eol),
+  };
+}
+
 export const tasksCommand: CommandSpec = {
   noun: "tasks",
   summary: "Tick a plan's task boxes, from the tasks a verify judged satisfied.",
@@ -674,98 +787,20 @@ export const tasksCommand: CommandSpec = {
       },
       run: (ctx) => {
         const planArg = String(ctx.flags.plan);
-        const group = positiveInt(ctx.flags.group, "group");
-        const tasksFlag = ctx.flags.tasks as string[] | undefined;
-        const greenArg = str(ctx.flags.green);
-        if (greenArg === "") throw new CommandError(EXIT.USAGE, "--green must be non-empty");
-        const decisionArg = str(ctx.flags.decision);
-        if (decisionArg === "") throw new CommandError(EXIT.USAGE, "--decision must be non-empty");
-        if (tasksFlag === undefined && greenArg === undefined && decisionArg === undefined)
-          throw new CommandError(EXIT.USAGE, "give one of --tasks, --green and --decision");
-        let decisionFile: string | undefined;
-        const readDecision = (p: string) => (fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null);
-        if (decisionArg !== undefined) {
-          decisionFile = path.resolve(ctx.cwd, decisionArg);
-          if (fs.statSync(decisionFile, { throwIfNoEntry: false })?.isFile() !== true)
-            throw new CommandError(EXIT.USAGE, `--decision ${decisionArg} does not exist`);
-        }
-        // Only a holistic decision alone may leave out --group: its accepted tasks span groups.
-        const holisticOnly =
-          decisionFile !== undefined &&
-          decisionFileHeader(readDecision, decisionFile).From === "holistic" &&
-          tasksFlag === undefined &&
-          greenArg === undefined;
-        if (group === undefined && !holisticOnly)
-          throw new CommandError(EXIT.USAGE, "missing required flag --group");
-        const plan = readPlan(ctx.cwd, planArg);
-        const candidates = group === undefined ? plan.tasks : groupTasks(plan, planArg, group);
-        let named = tasksFlag === undefined ? undefined : taskNumbers(tasksFlag, "tasks");
-        for (const n of named ?? []) {
-          const task = plan.tasks.find((t) => t.task === n);
-          if (task === undefined) throw new CommandError(EXIT.USAGE, `${planArg} has no TASK ${n}`);
-          if (task.group !== group)
-            throw new CommandError(
-              EXIT.USAGE,
-              `TASK ${n} is in group ${task.group}, not group ${group}`,
-            );
-        }
-        if (decisionFile !== undefined) {
-          const problem = decisionProblem(decisionFileHeader(readDecision, decisionFile), group);
-          if (problem !== null)
-            throw new CommandError(
-              EXIT.USAGE,
-              `--decision ${decisionArg}: ${problem}, so nothing is ticked`,
-            );
-          // A title names its task only at its start (`Task {N}`): a gap that mentions a task elsewhere ticks nothing.
-          const accepted = decisionItems(readDecision, decisionFile)
-            .filter((it) => it.decision !== null && /^Accept\b/.test(it.decision))
-            .map((it) => /^task\s+(\d+)\b/i.exec(it.title.trim()))
-            .filter((m): m is RegExpExecArray => m !== null)
-            .map((m) => Number(m[1]));
-          named = [
-            ...(named ?? []),
-            ...accepted.filter((n) => candidates.some((t) => t.task === n)),
-          ];
-        }
-        const gapped = new Set<number>();
-        if (greenArg !== undefined) {
-          const greenFile = path.resolve(ctx.cwd, greenArg);
-          if (fs.statSync(greenFile, { throwIfNoEntry: false })?.isFile() !== true)
-            throw new CommandError(EXIT.USAGE, `--green ${greenArg} does not exist`);
-          const greenText = fs.readFileSync(greenFile, "utf-8");
-          const gaps = gappedTasks(greenText);
-          if (gaps === null)
-            throw new CommandError(
-              EXIT.USAGE,
-              `--green ${greenArg}: report has no Gaps section, so nothing is ticked`,
-            );
-          const shortfall = gapsShortfall(greenText);
-          if (shortfall !== null)
-            throw new CommandError(
-              EXIT.USAGE,
-              `--green ${greenArg}: ${shortfall}, so nothing is ticked`,
-            );
-          for (const n of gaps) gapped.add(n);
-        }
-        const wanted = named ?? candidates.map((t) => t.task);
-        const lines = plan.text.split(/\r?\n/);
-        const eol = plan.text.includes("\r\n") ? "\r\n" : "\n";
-        const ticked: number[] = [];
-        for (const n of wanted) {
-          if (gapped.has(n)) continue;
-          const task = candidates.find((t) => t.task === n);
-          if (task === undefined) continue;
-          const head = headBox(lines, task);
-          if (head === null || head.ticked) continue;
-          lines[head.index] = lines[head.index]!.replace(/^(\s*)- \[ \] /, "$1- [x] ");
-          ticked.push(n);
-        }
-        if (ticked.length > 0) fs.writeFileSync(plan.file, lines.join(eol));
-        for (const n of ticked) ctx.log(`ticked TASK ${n}`);
+        const prepared = preparePlanTick({
+          cwd: ctx.cwd,
+          planArg,
+          group: positiveInt(ctx.flags.group, "group"),
+          tasks: ctx.flags.tasks as string[] | undefined,
+          greenArg: str(ctx.flags.green),
+          decisionArg: str(ctx.flags.decision),
+        });
+        if (prepared.ticked.length > 0) fs.writeFileSync(prepared.planFile, prepared.nextText);
+        for (const n of prepared.ticked) ctx.log(`ticked TASK ${n}`);
         ctx.emit({
           plan: planArg,
-          group: group ?? null,
-          ticked,
+          group: prepared.group,
+          ticked: prepared.ticked,
         });
         return EXIT.OK;
       },
@@ -857,7 +892,7 @@ export const tasksCommand: CommandSpec = {
             "tasks takeover only reads, with --pending: steps finish adds the takeover tasks",
           );
         const plan = readPlan(ctx.cwd, planArg);
-        const pending = pendingTakeovers(plan.text, path.resolve(ctx.cwd, statusArg));
+        const pending = pendingTakeoverGroup(plan.text, path.resolve(ctx.cwd, statusArg));
         if (pending !== null)
           ctx.log(
             `takeover group ${pending.group} has tests to record: TASK ${pending.tasks.join(", ")}`,

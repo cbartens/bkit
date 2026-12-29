@@ -3,9 +3,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
+import { detectMarkerStyle } from "../../install/managed-block.js";
 import { parsePlanBlocks } from "../../commands/workflow/plan-blocks.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
-import { ASK_POINTS, CONFIG_DEFAULTS, invalidAskSettings, invalidBuildPublish, invalidTaskCaps, limitKey, readBkitConfig, } from "../../shared/settings.js";
+import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, ESCALATE_WORKFLOWS, SEEDED_ESCALATE_DEFAULTS, invalidAskSettings, invalidAutoCompactWindow, invalidBuildPublish, invalidEscalateSettings, invalidTaskCaps, isPlanAskPoint, limitKey, readBkitConfig, } from "../../shared/settings.js";
 import { isCloudOrCi } from "./env.js";
 // ---------------------------------------------------------------------------
 // Blocker detectors
@@ -46,25 +47,68 @@ export function detectNotGitRepo(cwd, modules) {
     };
 }
 /**
- * Advisory: `package.json` `bkit.workflows.tasks` holds a plan cap that is not an integer >= 1.
+ * Blocker for `bkit upgrade` only: no bkit install here. An install is recorded in
+ * `.bkit/version`; one without that record still has bkit's managed block in
+ * `.agents/rules.md`.
+ */
+export function detectNotInstalled(cwd) {
+    if (fs.existsSync(path.join(cwd, ".bkit", "version")))
+        return null;
+    const rules = path.join(cwd, ".agents", "rules.md");
+    if (fs.existsSync(rules) && detectMarkerStyle(fs.readFileSync(rules, "utf-8")) !== null) {
+        return null;
+    }
+    return {
+        id: "bkit-not-installed",
+        severity: "blocker",
+        detect: "bkit is not installed in the current directory: it has no .bkit/version.",
+        action: "Run `pnpm bkit install --claude` (or another host: `--codex`, `--cursor`, `--antigravity`, `--opencode=<provider>`) to install it here. If bkit is installed in another directory, such as the repo root, run `pnpm bkit upgrade` there.",
+    };
+}
+/**
+ * Advisory: `package.json` `bkit.providers.autoCompactWindow` holds a value outside the integer range
+ * 100,000-1,000,000. `readBkitConfig` falls back to the default `300000`.
+ */
+export function detectInvalidAutoCompactWindow(cwd) {
+    const bkit = bkitBlock(cwd);
+    if (bkit === null)
+        return null;
+    const raw = bkit.providers
+        ?.autoCompactWindow;
+    if (!invalidAutoCompactWindow(raw))
+        return null;
+    const min = AUTO_COMPACT_WINDOW_MIN.toLocaleString("en-US");
+    const max = AUTO_COMPACT_WINDOW_MAX.toLocaleString("en-US");
+    const fallback = CONFIG_DEFAULTS.autoCompactWindow;
+    return {
+        id: "bkit-auto-compact-window-invalid",
+        severity: "advisory",
+        detect: `package.json \`bkit.providers.autoCompactWindow\` is ${JSON.stringify(raw)}, which is not a whole number from ${min} to ${max}, so the default ${fallback} is used instead.`,
+        action: `Set \`bkit.providers.autoCompactWindow\` in package.json to a whole number from ${min} to ${max}, or delete it to use the default ${fallback}.`,
+    };
+}
+/**
+ * Advisory: `package.json` `bkit.workflows.plan.tasks` holds a plan cap that is not an integer >= 1.
  * Each such key falls back to its default in `readBkitConfig`.
  */
 export function detectInvalidTaskCaps(cwd) {
     const workflows = bkitWorkflows(cwd);
     if (workflows === null)
         return null;
-    const bad = invalidTaskCaps(workflows.tasks);
+    const bad = invalidTaskCaps(workflows.plan?.tasks);
     if (bad.length === 0)
         return null;
     const caps = CONFIG_DEFAULTS.tasks;
     const keys = bad[0] === "tasks" ? Object.keys(caps) : bad;
-    const named = bad.map((k) => `\`bkit.workflows.${k === "tasks" ? k : `tasks.${k}`}\``).join(", ");
+    const named = bad
+        .map((k) => `\`bkit.workflows.plan.${k === "tasks" ? k : `tasks.${k}`}\``)
+        .join(", ");
     return {
         id: "bkit-tasks-invalid",
         severity: "advisory",
         detect: `package.json ${named} is not a whole number of 1 or more, so the plan check uses the default instead.`,
         action: `Set each to a whole number of 1 or more in package.json, or delete it to keep the default: ${keys
-            .map((k) => `\`bkit.workflows.tasks.${k}\` (default ${caps[k]})`)
+            .map((k) => `\`bkit.workflows.plan.tasks.${k}\` (default ${caps[k]})`)
             .join(", ")}.`,
     };
 }
@@ -102,9 +146,9 @@ export function detectBuildPublish(cwd) {
     }
     return out;
 }
-const TASK_CAP_KEY = /`bkit\.workflows\.tasks\.(\w+)`/g;
+const TASK_CAP_KEY = /`bkit\.workflows\.plan\.tasks\.(\w+)`/g;
 /**
- * Each `bkit.workflows.tasks.<key>` the text names with a `(default N)` after it, on the same
+ * Each `bkit.workflows.plan.tasks.<key>` the text names with a `(default N)` after it, on the same
  * line and before the next named key.
  */
 export function taskCapDefaultsNamed(text) {
@@ -145,12 +189,12 @@ export function detectTaskCapFormStale(cwd) {
         return null;
     const detect = staleByForm
         .map(({ form, rows }) => `${form} shows plan caps that differ from package.json: ${rows
-        .map(([k, v]) => `\`bkit.workflows.tasks.${k}\` (default ${v}) is ${caps[k]}`)
+        .map(([k, v]) => `\`bkit.workflows.plan.tasks.${k}\` (default ${v}) is ${caps[k]}`)
         .join(", ")}.`)
         .join(" ");
     const edits = staleByForm
         .map(({ form, rows }) => `In ${form}, change the number in each "(default N)" after the key: ${rows
-        .map(([k, v]) => `\`bkit.workflows.tasks.${k}\` "(default ${v})" → "(default ${caps[k]})"`)
+        .map(([k, v]) => `\`bkit.workflows.plan.tasks.${k}\` "(default ${v})" → "(default ${caps[k]})"`)
         .join(", ")}.`)
         .join(" ");
     const plural = staleByForm.length > 1 ? "the forms show" : "the form shows";
@@ -158,16 +202,23 @@ export function detectTaskCapFormStale(cwd) {
         id: "bkit-tasks-form-stale",
         severity: "advisory",
         detect,
-        action: `${edits} Or set the key in package.json \`bkit.workflows.tasks\` to the number ${plural}.`,
+        action: `${edits} Or set the key in package.json \`bkit.workflows.plan.tasks\` to the number ${plural}.`,
     };
 }
-/** `package.json` `bkit.workflows` as an object; null when the file or block is unusable. */
-function bkitWorkflows(cwd) {
+/** `package.json` `bkit` as an object; null when the file or block is unusable. */
+function bkitBlock(cwd) {
     const read = readJsonFile(path.join(cwd, "package.json"));
     if (!read.ok)
         return null;
     const bkit = read.value?.bkit;
-    if (bkit === null || typeof bkit !== "object" || Array.isArray(bkit))
+    return bkit !== null && typeof bkit === "object" && !Array.isArray(bkit)
+        ? bkit
+        : null;
+}
+/** `package.json` `bkit.workflows` as an object; null when the file or block is unusable. */
+function bkitWorkflows(cwd) {
+    const bkit = bkitBlock(cwd);
+    if (bkit === null)
         return null;
     const workflows = bkit.workflows;
     return workflows !== null && typeof workflows === "object" && !Array.isArray(workflows)
@@ -189,13 +240,40 @@ export function detectInvalidAskSettings(cwd) {
     const defaults = bad.map((k) => {
         const point = ASK_POINTS.find((p) => k === p || k.startsWith(`${p}.`));
         const d = CONFIG_DEFAULTS.asks[point];
-        return `\`bkit.workflows.${point}\` (default \`{ "ask": ${d.ask}, "${limitKey(point)}": ${d.max} }\`)`;
+        const fields = isPlanAskPoint(point)
+            ? `"ask": ${d.ask}`
+            : `"ask": ${d.ask}, "${limitKey(point)}": ${CONFIG_DEFAULTS.asks[point].max}`;
+        return `\`bkit.workflows.${point}\` (default \`{ ${fields} }\`)`;
     });
     return {
         id: "bkit-ask-settings-invalid",
         severity: "advisory",
         detect: `package.json ${bad.map((k) => `\`bkit.workflows.${k}\``).join(", ")} is not valid (\`ask\` takes true or false, a limit a whole number of 1 or more), so the default is used instead.`,
         action: `Fix or delete each in package.json: ${[...new Set(defaults)].join(", ")}.`,
+    };
+}
+/**
+ * Advisory when a `bkit.workflows.<workflow>.escalate` block holds a non-object, a non-boolean
+ * `ask`, or a `maxEscalate` that is not a whole number of 0 or more. Managed runs fail loudly on
+ * invalid or missing escalate settings rather than falling back to a default.
+ */
+export function detectInvalidEscalateSettings(cwd) {
+    const workflows = bkitWorkflows(cwd);
+    if (workflows === null)
+        return null;
+    const bad = invalidEscalateSettings(workflows);
+    if (bad.length === 0)
+        return null;
+    const fixes = bad.map((k) => {
+        const wf = ESCALATE_WORKFLOWS.find((w) => k === `${w}.escalate` || k.startsWith(`${w}.escalate.`));
+        const d = SEEDED_ESCALATE_DEFAULTS[wf];
+        return `\`bkit.workflows.${wf}.escalate\` (e.g. \`{ "ask": ${d.ask}, "maxEscalate": ${d.maxEscalate} }\`)`;
+    });
+    return {
+        id: "bkit-escalate-settings-invalid",
+        severity: "advisory",
+        detect: `package.json ${bad.map((k) => `\`bkit.workflows.${k}\``).join(", ")} is not valid (\`ask\` takes true or false, \`maxEscalate\` a whole number of 0 or more), so managed runs will fail loudly.`,
+        action: `Fix each in package.json: ${[...new Set(fixes)].join(", ")}.`,
     };
 }
 const PLAN_FILE = /^(.+)-plan\.md$/;

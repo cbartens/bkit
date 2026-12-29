@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -21,7 +21,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Migrations and integration tests exercise queries, but neither checks that privileges, policies and constraints match what the code assumes. The failure this audit targets is **a control that reads as enforced in the migration text but is not enforced in the live catalogue**: for example, a `REVOKE` undone by the platform's default privileges, a tenant table with no row-level policy, or a `CHECK` that evaluates to `NULL` (not `FALSE`) for the shape it should reject. Only the catalogue knows, so query it.
 

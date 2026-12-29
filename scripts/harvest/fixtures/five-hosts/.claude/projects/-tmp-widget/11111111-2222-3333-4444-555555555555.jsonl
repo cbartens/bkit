@@ -1,0 +1,8 @@
+{"type":"user","timestamp":"2026-10-19T01:00:00.000Z","cwd":"/work/widget","gitBranch":"feat/650-secret-branch","version":"2.1.0","message":{"role":"user","content":"<command-name>/bkit-plan</command-name>\n<command-args>650</command-args>"}}
+{"type":"user","timestamp":"2026-10-19T01:01:00.000Z","message":{"role":"user","content":"also see #651 please"}}
+{"type":"assistant","timestamp":"2026-10-19T01:02:00.000Z","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":990,"output_tokens":5},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"B=/r/node_modules/.bin/bkit; \"$B\" workflows close --workflow=plan"}}]}}
+{"type":"user","timestamp":"2026-10-19T01:03:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"{\"counterRow\":{\"counterSource\":\"shell-bus\",\"parentSha\":\"d3187b9daa21f7652a4d85f3c89aae040280b72b\"}}"}]}}
+{"type":"assistant","timestamp":"2026-10-19T01:04:00.000Z","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":2990,"output_tokens":5},"content":[{"type":"tool_use","id":"t2","name":"mcp__github__issue_read","input":{}}]}}
+{"type":"user","timestamp":"2026-10-19T01:05:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"boom"}]}}
+{"type":"assistant","timestamp":"2026-10-19T01:05:00.000Z","message":{"id":"x1","model":"<synthetic>","content":[{"type":"text","text":"API Error"}]}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-10-19T01:06:00.000Z"}

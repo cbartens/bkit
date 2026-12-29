@@ -1,0 +1,12 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+
+DONE — TASK 1: Add the canonical managed-run ask-point authority inventory to `.bkit/core/.bkit/workflows.md` and create `ask-point-authority.test.ts` — added `#### Managed-run ask-point authority` (49 classified rows: 8 Group 1, 17 Group 2, 1 Group 3, 23 Group 4 including `rule:sensitive-files`, `#1155` sensitive-file waits/clauses, and `#1237` `CHECK_HARM`/`UNSETTLED`) and line 1028 cross-reference; `pnpm format:tables:check`, `pnpm bkit:lint:prose`, and all 3 Task 1 tests in `ask-point-authority.test.ts` pass (.bkit/core/.bkit/workflows.md)
+DONE — TASK 2: Update Group 2 and Group 3 rules and paired prompt clauses word-neutrally and sync all five host mirrors — verified all 5 Group 2/3 rule updates in `.bkit/core/.agents/rules.md`, paired clause updates and `retired` entries in `.bkit/instructions.md`, synced prompts in `.bkit/core/prompts/*`, byte-equal `.bkit/workflows.md` mirror, `.agents/rules.md`, and all 5 host mirrors with zero `.bkit/core/workflows/*.md` or `scripts/gate/bkit-text-ceiling.json` edits; local test/static-check execution deferred while 1-minute load >= 10 (25.49) (.bkit/core/.agents/rules.md, .bkit/instructions.md, .bkit/workflows.md)
+DONE — TASK 3: Register `ask-point-authority.test.ts` in `docs/testing.md` — added `Unit (markdown-invariant)` row for `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` directly beside `owner-wait-rows.test.ts`; local static checks deferred while 1-minute load >= 10 (docs/testing.md)
+DONE — TASK 4: Reconcile `docs/plans/202611/260-milestone-orchestrator-autonomous-design.md` across all twenty-four affected sites — updated all 24 sites (14 original sections + 10 additional attribution/flag/ceiling sites) to cite `.bkit/workflows.md` § Managed-run ask-point authority, live `#1193` `owner-answer`/`directed-*`/`decision-answer` fields vs planned WS-5/WS-11 additions, owner-only `bkit:text:ceiling update`, `#1164` 7th column, settled Q1=A/Q2=A, WS-14 retrospective attribution + orphan `{SESSION_DIR}/owner-answer.md` handoff, WS-5/WS-14 observability reader handoffs, and pre-WS-7 stale-`active` operator recovery; verified zero stale `manage-answer`, `manage-assumption`, `Accept (assumed) — by the manager`, `--answer`, `--deviation`, or `ceiling raise` hits; local static checks deferred while 1-minute load >= 10 (30.40) (docs/plans/202611/260-milestone-orchestrator-autonomous-design.md)

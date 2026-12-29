@@ -1,31 +1,31 @@
-Verdict: PASS
+Verdict: CONCERNS
 Failures: 0
-Fingerprint: ba7795ada35f112d7a94d6b6fd790789875c5351e7de63a39c63e073341934be
+
 <!-- verdict:end -->
 
 # Build Challenge
 
 Lens: Bugs and edge cases — null safety, off-by-one, error paths, data integrity.
 
-## Scope
+## Findings Log
 
-- Inputs: `docs/plans/202611/985-install-settings-merge-plan.md` and `tmp/bkit-diff-985-install-settings-merge.md`, read in full (no `partial diff coverage` line).
-- Code traced: `.bkit/core/engine/install/write.ts` (`deepContains`, `mergeManagedList`, `mergeManagedJson`, the retired-list helpers, `writeTier2JsonContained`); `.bkit/core/engine/commands/install/upgrade.ts` (`runUpgrade` JSON branch, the `enrichClaudeSettingsAllows` call at 1016-1029, `runUpgradeAdvisories` at 1082); `.bkit/core/engine/install/modules/claude.ts` (`runClaudeModule`, `enrichClaudeSettingsAllows`); `.bkit/core/engine/install/cloud-env.ts` (`extractConsumerListBlock`, `extractMcpServers`, `resolveClaudeDerivedAllows`); `.bkit/core/engine/commands/install/install.ts` (dispatch, post-write refresh, checklist); `.bkit/core/engine/commands/install/check.ts` (`reportCheckDrift`); `.bkit/core/engine/shared/json.ts` (`parseJson`); the call sites in `cursor.ts`, `codex.ts` and `antigravity.ts`.
-- Docs: `.agents/docs.md`; `docs/architecture.md`; `docs/security.md` (Trust boundaries through Untrusted Content); `docs/migrations.md` (rules and the new row); `docs/knowledge.jsonl` and `docs/capabilities.md` searched for the settings merge (KN-8, KN-17 and KN-19 apply, and the diff keeps all three: deep containment, template wins, malformed JSON throws); `docs/data-schema.md` header (no schema change). `.bkit/workflows.md`, `.bkit/prompts.md`, `.agents/skills.md` and `docs/observability.md` were not loaded in full: they cover workflows, subagents, skills and logging, which the diff does not touch.
-- Not run: no test, build or install (mandate).
+<!-- bkit:task 1 start -->
 
-## Vectors Checked Without a Finding
+- [ ] **TASK 1:** A contributor or cloud agent runs the integration suite as root (uid 0), and `a failed opencode.json write prints no removed line and leaves the retired key in the file` goes red with no product fault: root writes straight through the `0o444` mode the test relies on, so `reconcileOpencodeJson` never throws and the file loses `curl *`
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/modules/opencode.integration.test.ts:1330` · **Goal:** in · **Confidence:** likely · **Evidence:** the case makes the write fail only through `fs.chmodSync(DST, 0o444)` (`opencode.integration.test.ts:1330`) and then expects `toThrow()` (`:1340`) and `curl *` still `ask`; root bypasses file mode bits on Linux and macOS, so `fs.writeFileSync` at `opencode.ts:480` succeeds there. The case has no `skipIf` for uid 0, unlike `run-facts.test.ts:1034` (`it.skipIf(process.getuid?.() === 0)`). CI runs `ubuntu-latest` as a non-root user (`.github/workflows/bkit-ci.yml:38`), so CI stays green; the red appears only in a root sandbox. Not run as root
+  - **DONE WHEN:** the case makes the `.opencode/opencode.json` write fail without depending on file mode bits (for example, an injected write error for `DST`), or skips under uid 0 the way `run-facts.test.ts:1034` does; it still fails on old code that prints `removed "curl *": "ask"` before a failed write, and it passes for non-root and root runs alike.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/modules/opencode.integration.test.ts` `reconcileOpencodeJson — retired entries reporting > a failed opencode.json write prints no removed line and leaves the retired key in the file` fails when the suite runs as root (uid 0): `toThrow` receives no error because the write goes through mode `0o444`, and `held.permission.bash["curl *"]` is `undefined` instead of `"ask"`
 
-- Null and shape: a `null` or array root, an array `permissions`, a non-array `allow`, non-string items and inherited keys all come back unchanged from the prune and the find; malformed JSON still throws before the prune.
-- Boundaries: the file matches when the destination is relative, absolute, uses backslashes or starts with `./`; the stem strips only one trailing `*`.
-- Error paths: `assertRetirableEntry` throws before any file match and before any write, so a bad list entry fails closed; no `catch` wraps the prune.
-- Dry run and real run record the same single `.claude/settings.json` write in each traced case: retired grant present and not derived; present, recorded in `claudeAllowDerived` and no longer derived; `Linear` in `mcp-servers`. On install, `enrichClaudeSettingsAllows` dedupes by path; upgrade uses its own `WriteSet`.
-- Convergence: `derivedKeep` is passed on both the install and the upgrade path, so a derived retired value is neither pruned nor re-added; a second run is contained and unchanged and writes nothing.
-- Provenance: a real run prunes before enrichment reads the file, so `claudeAllowDerived` drops the retired grant and leaves no orphaned record.
-- A rewrite triggered only by the prune goes through `mergeManagedJson` (lists reordered to template order, bkit hook groups replaced). This follows the ownership model in `.bkit/core/.bkit/install.md` § JSON ownership model that every drift merge already uses, so it opens no new data-loss path.
+<!-- bkit:task 1 end -->
 
-## Notes
+<!-- bkit:task 2 start -->
 
-- The three LOW round-1 findings deferred in `docs/deferrals.jsonl` (`985-install-settings-merge-challenge-low-bkit-core-engine-install-write-ts-408`, `-513`, `-516`) are not raised again.
-- Observation, no task, because no test can fail on the current code: `upgrade.integration.test.ts` `upgrade over a seeded old-shape settings file removes the retired grant and keeps the person's` asserts `toContain("0 write(s) would occur")`. That assertion also matches `10 write(s) would occur`, and the test never checks the exit status of `check`. In `claude.integration.test.ts` `dry run over a seeded old-shape settings file reports the file as drift and names the retired entry`, the seed lacks the template's entries, so the drift assertion holds even without the prune; the advisory assertion is what carries the test. The upgrade half of task 6 (`runUpgrade` passing `derivedKeep`) has no test of its own.
-- Cosmetic, not raised: a real `bkit upgrade` reports an edited copy twice (the `console.warn` in `runUpgrade`, then the checklist from `runUpgradeAdvisories`); a retired value listed twice in `allow` is named twice in the advisory.
+- [ ] **TASK 2:** A person whose sibling checkout keeps `.bkit/.env` as a symbolic link to one shared env file (or whose `~/.config/bkit/launchd.env` is a dotfiles link) runs `scripts/secrets/bkit-rotate-gh-token.sh`: the script swaps the link for a regular file holding the new token, prints a check mark, and the shared file keeps the old token
+      **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `scripts/secrets/bkit-rotate-gh-token.sh:112` · **Goal:** out · **Confidence:** proven · **Evidence:** the embedded Python reads the mode through the link (`os.stat(path)`, `:97`), creates the temporary file in the link's folder (`tempfile.mkstemp(dir=os.path.dirname(path))`, `:108`) and renames it over the link (`os.replace(tmp, path)`, `:112`); a rename replaces the link itself, not its target. The success line at `:115` reads the new regular file, so it reports the file as current. Probe `/private/tmp/claude-501/s/097942378648/scratchpad/rotate-probe-46228` (the script's own Python, fake values, a linked `tokens.txt`): the link became a regular file holding the new value, and the shared target still held the old value. `docs/security.md:169` says the script "updates every sibling checkout's `.bkit/.env`, the launchd env file". The file came in through the `origin/dev` merge `034cedb05`, so it is outside this plan's goal
+  - **DONE WHEN:** the rewrite resolves a symbolic link to its target (for example, `os.path.realpath(path)` before the stat, the temporary file and the replace), so the link stays a link and the target holds the new token; a regular file is rewritten as it is today, mode kept.
+  - **TEST FIRST:**
+    - `scripts/secrets/bkit-rotate-gh-token.test.mjs` `rewrites a symlinked env file through its link and keeps the link` fails on `<root>/a/.bkit/.env` no longer being a symbolic link while the shared target still holds the old token (stub `pbpaste`, `pbcopy` and `curl` on `PATH` with a fake token and an HTTP 200 `{"login":"x"}` reply, pass `--root` a temporary folder, point `BKIT_LAUNCHD_ENV` at a missing file)
+
+<!-- bkit:task 2 end -->
+

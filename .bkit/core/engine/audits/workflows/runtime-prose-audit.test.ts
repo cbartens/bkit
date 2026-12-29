@@ -129,6 +129,28 @@ describe("bkit-runtime-prose-audit (presence, NOT behaviour)", () => {
       expect(auto).toMatch(/^- \*\*External tools:\*\* [^\n]*exit 80\) → \*\*Failure Path\*\*/m);
     });
 
+    it("bkit-auto Commands bullet omits gh MCP fallback and exit 80 routing", () => {
+      const auto = readWorkflow("bkit-auto.md");
+      const commands = auto.split("\n").find((line) => line.startsWith("- **Commands:**"));
+      expect(commands).toBeDefined();
+      expect(commands).not.toContain("gh MCP fallback");
+      expect(commands).not.toMatch(/\bexit 80\b/);
+      expect(commands).toContain(
+        "exit 81 → end turn, re-run block before any step **Route** is matched, its **Else** included, unless the block's **Route** names its own exit 81 route",
+      );
+      expect(auto).not.toContain("gh MCP fallback");
+    });
+
+    it("bkit-auto Commands bullet routes no exit 80 to gh MCP fallback", () => {
+      const auto = readWorkflow("bkit-auto.md");
+      const commands = auto.split("\n").find((line) => line.startsWith("- **Commands:**"));
+      expect(commands).toBeDefined();
+      expect(commands).not.toMatch(/exit 80\s*→/);
+      expect(commands).not.toContain("gh MCP fallback");
+      expect(auto).not.toContain("gh MCP fallback");
+      expect(auto).toMatch(/^- \*\*External tools:\*\* [^\n]*exit 80\) → \*\*Failure Path\*\*/m);
+    });
+
     it("every phase workflow carries the same gh MCP fallback line, and its transport-row call passes --file", () => {
       const phases = WORKFLOW_FILES.filter((f) => f !== "bkit-auto.md");
       const lines = phases.map((f) =>

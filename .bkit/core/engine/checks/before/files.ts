@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { deepContains, type JsonValue } from "../../install/write.js";
+import { CURSOR_HOOK_EVENTS } from "../../install/manifest.js";
 import { extractManagedBlock, stripManagedBlock } from "../../install/managed-block.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { readTemplate } from "../../render/parts.js";
@@ -206,6 +207,46 @@ export function detectTier2JsonDrift(cwd: string, relPath: string): PreflightFin
   };
 }
 
+const CURSOR_UNKNOWN_EVENTS_SHOWN = 5;
+const CURSOR_KEY_SHOWN_CHARS = 80;
+
+/** JSON-quote a key, cut to a fixed length, with every character outside printable ASCII shown as an escape. */
+function quoteKey(key: string): string {
+  const cut = key.length > CURSOR_KEY_SHOWN_CHARS;
+  const quoted = JSON.stringify(key.slice(0, CURSOR_KEY_SHOWN_CHARS)).replace(
+    /[^\x20-\x7e]/g,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return cut ? `${quoted.slice(0, -1)}…"` : quoted;
+}
+
+/**
+ * Advisory: detect `hooks` keys in `.cursor/hooks.json` that are no documented Cursor event.
+ * Cursor refuses the whole file while it names one, so no bkit hook runs.
+ */
+export function detectCursorHooksUnknownEvent(cwd: string): PreflightFinding | null {
+  const absPath = path.join(cwd, ".cursor", "hooks.json");
+  if (!fs.existsSync(absPath)) return null;
+  const parsed = parseJson(fs.readFileSync(absPath, "utf-8"));
+  if (!parsed.ok) return null;
+  const doc = parsed.value as JsonValue;
+  const hooks =
+    typeof doc === "object" && doc !== null && !Array.isArray(doc) ? doc["hooks"] : undefined;
+  if (typeof hooks !== "object" || hooks === null || Array.isArray(hooks)) return null;
+  const known: readonly string[] = CURSOR_HOOK_EVENTS;
+  const unknown = Object.keys(hooks).filter((k) => !known.includes(k));
+  if (unknown.length === 0) return null;
+  const shown = unknown.slice(0, CURSOR_UNKNOWN_EVENTS_SHOWN).map((k) => `\`${quoteKey(k)}\``);
+  const rest = unknown.length - shown.length;
+  const names = shown.join(", ") + (rest > 0 ? ` and ${rest} more` : "");
+  return {
+    id: "cursor-hooks-unknown-event",
+    severity: "advisory",
+    detect: `.cursor/hooks.json names ${unknown.length === 1 ? "an event" : "events"} Cursor does not know: ${names}.`,
+    action: `Cursor refuses the whole \`.cursor/hooks.json\` while it names an unknown event, so no bkit hook runs. Rename ${names} to a documented event (\`sessionStop\` → \`sessionEnd\`) or remove ${unknown.length === 1 ? "it" : "them"}.`,
+  };
+}
+
 /**
  * Advisory: detect when a markered-text file's bkit-managed block is missing a line the
  * template's block carries.
@@ -268,5 +309,18 @@ export function detectTier2TextDrift(cwd: string, relPath: string): PreflightFin
 export const MARKERED_TEXT_DRIFT_PATHS: readonly string[] = [
   "AGENTS.md",
   "CLAUDE.md",
+  "GEMINI.md",
   ".gitignore",
+];
+
+/**
+ * Consumer JSON files `detectTier2JsonDrift` checks by deep containment against the raw
+ * shipped template. Per-tracker or per-provider renders are not on it.
+ */
+export const JSON_DRIFT_PATHS: readonly string[] = [
+  ".claude/settings.json",
+  ".cursor/hooks.json",
+  ".codex/hooks.json",
+  ".agents/plugins/bkit/hooks.json",
+  ".agents/plugins/bkit/plugin.json",
 ];

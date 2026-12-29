@@ -56,6 +56,17 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
+// The repository this plugin file sits in, when it is installed at `<root>/.opencode/plugin/`;
+// undefined for any other location. A detached OpenCode server's own `process.cwd()` is not
+// the repository, so this is the root when no directory arrives with the call.
+const PLUGIN_PROJECT_ROOT = (() => {
+  const dir =
+    import.meta.dirname ?? path.dirname(decodeURIComponent(new URL(import.meta.url).pathname));
+  return path.basename(dir) === "plugin" && path.basename(path.dirname(dir)) === ".opencode"
+    ? path.resolve(dir, "..", "..")
+    : undefined;
+})();
+
 // opencode edit-like tool names, lowercase in opencode's plugin API.
 // The terminal tool (`shell` in v2, `bash` before v2) is NOT in this list.
 const EDIT_TOOLS = new Set(["write", "edit", "patch", "apply_patch"]);
@@ -79,13 +90,15 @@ const GATEGUARD_PROCESS_PERSISTS = true;
 // returns the advisory to emit or null. Never touches opencode's client, stderr,
 // or the throw path — the driver below owns all three, so it can fold in its own
 // checks without bkit's block needing to change.
-function bkitGateguard(toolName, filePath, sessionId, isNewOverride) {
+function bkitGateguard(toolName, filePath, sessionId, isNewOverride, cwd) {
   if (!EDIT_TOOLS.has(toolName)) return null;
   // A write to a not-yet-existing path is a NEW file and gets the reuse checklist.
   const isNewFile =
     isNewOverride ??
-    (toolName === "write" && typeof filePath === "string" && !fs.existsSync(filePath));
-  return firstTouchAdvice(filePath, sessionId, isNewFile);
+    (toolName === "write" &&
+      typeof filePath === "string" &&
+      !fs.existsSync(path.resolve(cwd ?? process.cwd(), filePath)));
+  return firstTouchAdvice(filePath, sessionId, isNewFile, cwd);
 }
 
 // bkit:end
@@ -155,9 +168,9 @@ function isDenyThrow(err) {
 }
 
 /** Throws the edit-tier refusal for the first target that has one (a live file, a ledger, a workflow file or a path outside the repository). */
-function refuseEditTier(targets, sessionID) {
+function refuseEditTier(targets, sessionID, root) {
   for (const { file } of targets) {
-    const gate = editTierGate(file, sessionID, undefined, undefined, "opencode");
+    const gate = editTierGate(file, sessionID, undefined, root, "opencode");
     if (!gate) continue;
     const refusal = new Error(gate.reason);
     refusal.bkitEditTier = true;
@@ -171,10 +184,10 @@ function refuseEditTier(targets, sessionID) {
 // Bounded: a call that never reaches after (a deny-mode throw) is dropped on overflow.
 const NEW_FILE_BY_CALL = new Map();
 
-function snapshotNewFile(callID, tool, filePath) {
+function snapshotNewFile(callID, tool, filePath, root) {
   if (callID === undefined || tool !== "write" || typeof filePath !== "string") return;
   if (NEW_FILE_BY_CALL.size > 256) NEW_FILE_BY_CALL.clear();
-  NEW_FILE_BY_CALL.set(callID, !fs.existsSync(filePath));
+  NEW_FILE_BY_CALL.set(callID, !fs.existsSync(path.resolve(root ?? process.cwd(), filePath)));
 }
 
 function takeNewFile(callID) {
@@ -190,11 +203,11 @@ function takeNewFile(callID) {
  * A multi-file patch checks every target (each is marked warned) and throws once with
  * all their checklists, so the retry is not blocked again file by file.
  */
-function denyFirstTouch(tool, targets, sessionID) {
+function denyFirstTouch(tool, targets, sessionID, root) {
   if (process.env.BKIT_GATEGUARD !== "deny") return;
   const contexts = [];
   for (const { file, isNew } of targets) {
-    const result = bkitGateguard(tool, file, sessionID, isNew);
+    const result = bkitGateguard(tool, file, sessionID, isNew, root);
     if (result && result.mode === "deny") contexts.push(result.context);
   }
   if (contexts.length > 0) throw new Error(contexts.join("\n\n"));
@@ -206,7 +219,7 @@ function denyFirstTouch(tool, targets, sessionID) {
  * the pre-write snapshot (see NEW_FILE_BY_CALL), not the post-write filesystem; a patch
  * target carries its own new-file flag from its `*** Add File:` header.
  */
-function advisoryFor(tool, targets, sessionID, isNewFile) {
+function advisoryFor(tool, targets, sessionID, isNewFile, root) {
   const mode = process.env.BKIT_GATEGUARD;
   if (mode === "off" || mode === "deny") return null;
   if (!EDIT_TOOLS.has(tool)) return null;
@@ -215,7 +228,7 @@ function advisoryFor(tool, targets, sessionID, isNewFile) {
   const blocks = [];
   const seen = new Set();
   for (const target of targets) {
-    const prepared = prepareAdvice(target.file, sessionID, target.isNew ?? isNewFile);
+    const prepared = prepareAdvice(target.file, sessionID, target.isNew ?? isNewFile, root);
     if (!prepared || seen.has(prepared.key)) continue;
     seen.add(prepared.key);
     blocks.push(prepared);
@@ -224,22 +237,31 @@ function advisoryFor(tool, targets, sessionID, isNewFile) {
   return delivered ? delivered.context : null;
 }
 
+/** The project root for one call: the event's directory, the remembered one, else the plugin's own repository. */
+function projectRoot(eventDirectory, rememberedDirectory) {
+  for (const d of [eventDirectory, rememberedDirectory]) {
+    if (typeof d === "string" && d) return path.resolve(d);
+  }
+  return PLUGIN_PROJECT_ROOT;
+}
+
 /** OpenCode 1.x before hook: `(input, output)`, tool args on `output.args`. */
-async function bkitGateGuardBeforeV1(hookInput, output) {
+async function bkitGateGuardBeforeV1(rememberedDirectory, hookInput, output) {
   try {
     const { tool, sessionID, callID } = hookInput ?? {};
     if (!EDIT_TOOLS.has(tool)) return;
     const targets = gateGuardTargets(tool, output?.args);
-    snapshotNewFile(callID, tool, targets[0]?.file);
-    refuseEditTier(targets, sessionID);
-    denyFirstTouch(tool, targets, sessionID);
+    const root = projectRoot(hookInput?.directory, rememberedDirectory);
+    snapshotNewFile(callID, tool, targets[0]?.file, root);
+    refuseEditTier(targets, sessionID, root);
+    denyFirstTouch(tool, targets, sessionID, root);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
 }
 
 /** OpenCode 1.x after hook: append the checklist to `output.output`, the result text. */
-async function bkitGateGuardAfterV1(hookInput, output) {
+async function bkitGateGuardAfterV1(rememberedDirectory, hookInput, output) {
   try {
     const { tool, sessionID, callID, args } = hookInput ?? {};
     const isNewFile = takeNewFile(callID);
@@ -250,6 +272,7 @@ async function bkitGateGuardAfterV1(hookInput, output) {
       gateGuardTargets(tool, args ?? output.args),
       sessionID,
       isNewFile,
+      projectRoot(hookInput?.directory, rememberedDirectory),
     );
     if (!context) return;
     const existing = typeof output.output === "string" ? output.output : "";
@@ -260,21 +283,22 @@ async function bkitGateGuardAfterV1(hookInput, output) {
 }
 
 /** OpenCode 2.0 before hook: one event, tool args on `event.input`. Snapshot + deny. */
-async function bkitGateGuardBeforeV2(event) {
+async function bkitGateGuardBeforeV2(rememberedDirectory, event) {
   try {
     const tool = event?.tool;
     if (!EDIT_TOOLS.has(tool)) return;
     const targets = gateGuardTargets(tool, event?.input);
-    snapshotNewFile(event?.id, tool, targets[0]?.file);
-    refuseEditTier(targets, event?.sessionID);
-    denyFirstTouch(tool, targets, event?.sessionID);
+    const root = projectRoot(event?.directory, rememberedDirectory);
+    snapshotNewFile(event?.id, tool, targets[0]?.file, root);
+    refuseEditTier(targets, event?.sessionID, root);
+    denyFirstTouch(tool, targets, event?.sessionID, root);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
 }
 
 /** OpenCode 2.0 after hook: append the checklist to `event.result.content`. */
-async function bkitGateGuardAfterV2(event) {
+async function bkitGateGuardAfterV2(rememberedDirectory, event) {
   try {
     const tool = event?.tool;
     const isNewFile = takeNewFile(event?.id);
@@ -285,6 +309,7 @@ async function bkitGateGuardAfterV2(event) {
       gateGuardTargets(tool, event?.input),
       event?.sessionID,
       isNewFile,
+      projectRoot(event?.directory, rememberedDirectory),
     );
     if (!context) return;
     const content = Array.isArray(event.result.content) ? event.result.content : [];
@@ -297,13 +322,15 @@ async function bkitGateGuardAfterV2(event) {
 const bkitGateGuardPlugin = {
   id: "bkit-gateguard",
   async setup(ctx) {
-    await ctx.tool.hook("execute.before", bkitGateGuardBeforeV2);
-    await ctx.tool.hook("execute.after", bkitGateGuardAfterV2);
+    const directory = ctx?.directory ?? ctx?.location?.directory;
+    await ctx.tool.hook("execute.before", bkitGateGuardBeforeV2.bind(null, directory));
+    await ctx.tool.hook("execute.after", bkitGateGuardAfterV2.bind(null, directory));
   },
-  async server() {
+  async server(input) {
+    const directory = input?.directory;
     return {
-      "tool.execute.before": bkitGateGuardBeforeV1,
-      "tool.execute.after": bkitGateGuardAfterV1,
+      "tool.execute.before": bkitGateGuardBeforeV1.bind(null, directory),
+      "tool.execute.after": bkitGateGuardAfterV1.bind(null, directory),
     };
   },
 };

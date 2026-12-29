@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_AGENTS_DIR,
   applyAntigravityPrompt,
   applyAntigravitySkill,
+  rewritePromptFrontmatter,
 } from "../../render/hosts.js";
 import {
   getCoreRoot,
@@ -17,6 +18,7 @@ import {
   getWorkflowsRoot,
   getPromptsRoot,
 } from "../../shared/package-roots.js";
+import { ANTIGRAVITY_CLOUD_RELPATH, writeAntigravityCloudDoc } from "../cloud-env.js";
 import { type IssueTracker, DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -34,15 +36,18 @@ import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite 
 //   .agents/plugins/bkit/skills/bkit-<wf>/SKILL.md — workflow entry points (skills)
 //   .agents/plugins/bkit/agents/<name>.md         — subagent prompt definitions
 //   .agents/plugins/bkit/hooks.json + hooks/      — SessionStart + PreToolUse hooks
+//   .agents/plugins/bkit/bkit-cloud.md            — generated cloud setup doc (gitignored)
 //
 // `.agents/` ROOT stays the dedicated Codex install: Codex workflow skills live at
 // `.agents/skills/bkit-<wf>/SKILL.md` and this module never writes there.
 //
-// Workflow skills delegate subagents natively via `invoke_subagent` (`TypeName: "self"`,
-// `Workspace: "inherit"`, `Model: "inherit"`) when the subagent's `model:` / `effort:` pins
-// match the session, and `swarm` (`action: "add"`, `model: "<model>-<effort>"`,
-// `workspace: "inherit"`) across model or effort boundaries, pointing each fresh subagent at
-// `.agents/plugins/bkit/agents/<name>.md`.
+// Workflow skills resolve one effective model and effort per subagent (role default from
+// `.agents/plugins/bkit/agents/<name>.md`, with any explicit dispatch pin taking precedence):
+// private `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`)
+// applies only when the session matches both model and effort; otherwise `swarm`
+// (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`, repeating
+// `<model>-<effort>` in the brief) runs the subagent in a fresh context, leaving the role
+// pending rather than silently falling back when `swarm` is unavailable.
 //
 // `.agents/plugins/` may hold consumer plugins, so every sweep here is scoped to the
 // `bkit` plugin directory (and, within it, to `bkit-` prefixed entries).
@@ -109,6 +114,32 @@ export function renderAntigravityAgentsSkills(ctx: ModuleContext): string[] {
         const rel = path.join(dest, f);
         console.log(`${logPrefix} ${tag}write: ${rel}`);
         trackMirrorWrite(ctx, rel, written);
+      }
+    }
+
+    if (ctx.raisedSubagents?.length) {
+      const raisedEfforts = ctx.raisedEffortByHost?.antigravity ?? ctx.raisedEffortLookup;
+      for (const spec of ctx.raisedSubagents) {
+        const baseFile = `${spec.base}.md`;
+        const raisedFile = `${spec.raised}.md`;
+        sourceSet.add(raisedFile);
+        const raisedEffort = raisedEfforts?.get(spec.raised);
+        const transform = (c: string) => {
+          const resolved = substituteWorkflow(c, issueTracker).output;
+          const rewritten = rewritePromptFrontmatter(resolved, {
+            name: spec.raised,
+            ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+          });
+          return stampManagedVersion(
+            applyAntigravityPrompt(rewritten, modelLookup, effortMap),
+            version,
+          );
+        };
+        if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+          const rel = path.join(dest, raisedFile);
+          console.log(`${logPrefix} ${tag}write: ${rel}`);
+          trackMirrorWrite(ctx, rel, written);
+        }
       }
     }
 
@@ -228,6 +259,17 @@ export function runAntigravityModule(ctx: ModuleContext): void {
     }
   }
 
+  // Generated copy-paste-ready Remote Agents setup doc. Twin of `.claude/bkit-cloud.md`
+  // (runClaudeModule): UNTRACKED + gitignored, inlines REAL secret values resolved from
+  // `.envrc`, never enters ws.writes / canonicalHashes / `bkit check` drift. Skipped on
+  // dry-run (`bkit check`), which never writes secrets. Upgrade regenerates it via the same
+  // helper (see runUpgrade caller).
+  if (!dryRun && writeAntigravityCloudDoc(process.cwd(), ctx.tokens)) {
+    console.log(
+      `${logPrefix} ${tag}antigravity: ${ANTIGRAVITY_CLOUD_RELPATH} (generated — gitignored, holds resolved secrets)`,
+    );
+  }
+
   advisories.push({
     id: "antigravity-setup",
     severity: "advisory",
@@ -236,7 +278,7 @@ export function runAntigravityModule(ctx: ModuleContext): void {
     action:
       "Three things that differ from the other hosts:\n" +
       "1. Workflows are SKILLS here, not slash commands: Antigravity discovers them under `.agents/plugins/bkit/skills/bkit-<wf>/SKILL.md` (the plugin activates per project — no toggle).\n" +
-      '2. Workflow skills use hybrid subagent delegation in fresh contexts, instructing each subagent to read and follow `.agents/plugins/bkit/agents/<name>.md`: `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`) when the subagent\'s `model:` and `effort:` pins match the session, and `swarm` (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) across model or effort boundaries.\n' +
+      '2. Workflow skills resolve one effective `model` and `effort` per subagent (reading `.agents/plugins/bkit/agents/<name>.md` and honoring any explicit dispatch pin) and spawn in fresh contexts: `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`) only when the session matches both model and effort, and `swarm` (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`, repeating `<model>-<effort>` in the brief) whenever model or effort differs (leaving the role pending if `swarm` is unavailable, never silently falling back).\n' +
       "3. Rules (`SessionStart`), GateGuard, ReadGuard and guardrails (`PreToolUse` on IDE + App 2.0 tool names: `write_to_file` / `replace_file_content` / `multi_replace_file_content` / `write_file` / `edit_file` / `view_file` / `read_file` / `run_command`) are wired from `.agents/plugins/bkit/hooks.json`. See .bkit/providers.md.",
   });
 

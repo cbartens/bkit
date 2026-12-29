@@ -54,13 +54,13 @@ Everything a senior team would otherwise write down over years, in files you can
 <!-- prettier-ignore -->
 | What | How many | What it does for you |
 | --- | --- | --- |
-| [Agents](.bkit/prompts.md) | 40 | Single-job specialists, each with its own model, thinking depth and tool list. A reviewer can read code but can't change it. |
+| [Agents](.bkit/prompts.md) | 41 | Single-job specialists, each with its own model, thinking depth and tool list. A reviewer can read code but can't change it. |
 | [Workflows](.bkit/workflows.md) | 6 | The five phases plus a cloud router. Every step ends in a checklist and a mechanical check before the next one starts. |
 | [Agent rules](.agents/rules.md) | 70+ | One rulebook every agent follows: read before editing, never defer silently, report honestly, never rewrite history. |
 | [Writing rules](.bkit/authoring.md) | 50+ | How every prompt, workflow, rule and doc is worded, [matched practice by practice](.bkit/authoring.md#who-says-what) against Anthropic's, OpenAI's and Google's prompting guides, so one text works on every model. |
 | [Guardrails](.bkit/providers.md#guardrails) | 10+ hook files | Block dangerous commands and secret reads, and make agents investigate before they edit, on all five AI tools. |
 | [Audits](.bkit/pipeline.md#audits) | 35 | Security, privacy, accessibility, performance, reliability, database, LLM usage, cost and more. Findings feed straight into a plan. |
-| [Project docs](.bkit/shared/docs/) | 10 + [index](.agents/docs.md) | Architecture, data schema, deployments, testing, security, monitoring, design system, tech stack, setup, and an index telling each agent what to read at each step. |
+| [Project docs](.bkit/templates/docs/) | 10 + [index](.agents/docs.md) | Architecture, data schema, deployments, testing, security, monitoring, design system, tech stack, setup, and an index telling each agent what to read at each step. |
 | [Templates](.bkit/templates.md) | 60+ | A full CI pipeline, cloud agents, git hooks, linters, dependency updates, secrets sync, code search, a map of your code that marks likely problems, and 10+ ready-made connectors for your platforms. |
 
 **These are the files your agents read, so they're written for agents,** to the writing rules above: short, dense, tables over prose. For day-to-day use, start with [`.bkit/README.md`](.bkit/README.md); for every agent in the order it runs, see the [pipeline reference](.bkit/pipeline.md).
@@ -72,7 +72,7 @@ Everything a senior team would otherwise write down over years, in files you can
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/bkit-pipeline-dark.svg">
-    <img alt="The bkit pipeline: design, plan, build and ship, with debug fixing failed tests. 30 agents across the five phases, and your sign-off after design, after plan and before merge." src=".github/assets/bkit-pipeline-light.svg" width="100%">
+    <img alt="The bkit pipeline: design, plan, build and ship, with debug fixing failed tests. 32 agents across the five phases, and your sign-off after design, after plan and before merge." src=".github/assets/bkit-pipeline-light.svg" width="100%">
   </picture>
 </p>
 
@@ -110,35 +110,37 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/bkit-models-dark.svg">
-    <img alt="The Claude model and effort behind each bkit agent: Opus 5.5 for /bkit-design, /bkit-plan, /bkit-debug and 27 agents; Sonnet 5.5 for /bkit-build, /bkit-ship and 13 agents. Pick the model at launch and leave the effort alone." src=".github/assets/bkit-models-light.svg" width="100%">
+    <img alt="Opus 5.6 runs all five Claude workflows and 28 agents. Sonnet 5.6 runs 13 agents. Use Fable 5.2 manually to refine an idea or investigate a stuck bug." src=".github/assets/bkit-models-light.svg" width="100%">
   </picture>
 </p>
 
-**How the picks are made.** Two different questions, one table. **Subscription tools** — Claude, Codex, Antigravity, Cursor — are paid for up front, so each agent gets the best model that vendor's plan includes for its job: depth where the reasoning is, cheaper rungs where the work is volume, spending the included usage where it buys most. They are never imitations of another vendor. **OpenCode gateways** — OpenRouter, Ollama, OpenCode Zen, OpenCode Go — bill per token, so Claude is the yardstick there: each agent gets the cheapest model that comes closest to the Claude model it would run on, within budget. OpenRouter is the overflow for when the subscription's weekly usage is spent. Its default runs almost everything on DeepSeek and puts `gpt-6.1-sol` on the four checks where a miss would ship unnoticed. Covering a two-day gap that way costs about **US$52**, roughly a quarter of a US$200-a-month Claude Max plan, or about one week's share of it. Option 2 in [Model Presets](.bkit/prompts.md#model-presets) doubles the weekly budget to about US$100 for work that matters more than the cost. Every score is from the public LiveBench 2.0 benchmark, **Long Agentic** category, release 2026-11-06, so rows stay comparable; v1's Agentic Coding category is retired and does not convert.
+**How the picks are made.** Two different questions, one table. **Subscription tools** — Claude, Codex, Antigravity, Cursor — are paid for up front, so each agent gets the best model that vendor's plan includes for its job: depth where the reasoning is, cheaper rungs where the work is volume, spending the included usage where it buys most. Codex follows the Claude tier for each role and keeps the same reasoning effort. **OpenCode gateways** — OpenRouter, Ollama, OpenCode Zen, OpenCode Go — bill per token, so Claude is the yardstick there: each agent gets the cheapest model that comes closest to the Claude model it would run on, within budget. OpenRouter is the overflow for when the subscription's weekly usage is spent. Its default runs almost everything on DeepSeek and puts `gpt-6.2-sol` on the four checks where a miss would ship unnoticed. Covering a two-day gap that way costs about **US$52**, roughly a quarter of a US$200-a-month Claude Max plan, or about one week's share of it. Option 2 in [Model Presets](.bkit/prompts.md#model-presets) doubles the weekly budget to about US$100 for work that matters more than the cost. Every score is from the public LiveBench 2.0 benchmark, **Long Agentic** category, release 2026-11-06, so rows stay comparable; v1's Agentic Coding category is retired and does not convert.
 
 <!-- prettier-ignore -->
 | Tool | Hardest jobs: design, plans, reviews, security, audits | Everyday jobs: writing code and docs, the second model in each review pair |
 | --- | --- | --- |
-| Claude | `claude-opus-5-5` · bar **72.8** | `claude-sonnet-5-5` · bar **62.5** |
-| Codex | `gpt-6-astra` · 74.7; `gpt-6.1-sol` · 64.7 for the builders | `gpt-6.1-sol` · 64.7 |
-| Antigravity | `gemini-4-neon` · 82.6; `gemini-4-carbon` · 71.8 for the builders | `gemini-4-carbon` · 71.8 |
-| Cursor | `cursor-grok-4.5-high` · not measured | `composer-2.5` · not measured |
-| OpenCode + OpenRouter | `deepseek/deepseek-v4.1-flash-1017` · 38.8; `openai/gpt-6.1-sol` · 64.7 for the four key gates | `deepseek/deepseek-v4.1-flash-1017` · 38.8 |
-| OpenCode + Ollama | `deepseek-v4.1-flash:1017` · 38.8 | `deepseek-v4.1-flash:1017` · 38.8 |
-| OpenCode + OpenCode Zen | `deepseek-v4.1-flash` · not measured; `gpt-6.1-sol` · 64.7 for the four key gates | `deepseek-v4.1-flash` · not measured |
-| OpenCode + OpenCode Go | `deepseek-v4.1-flash` · not measured; `gemini-4-argon` · 58.5 for the four key gates | `deepseek-v4.1-flash` · not measured |
+| Claude | `claude-opus-5-6` · bar **72.8** | `claude-sonnet-5-6` · bar **62.5** |
+| Codex | `gpt-6.3-astra` · 74.4 for all 28 Opus roles | `gpt-6.2-sol` · 63.6 for all 13 Sonnet roles |
+| Antigravity | `gemini-4-neon` · 82.6 | `gemini-4-neon` · 82.6 |
+| Cursor | `grok-4.7-high` · 45.3; `grok-4.7-xhigh` · 45.3 for reviews; `grok-4.7-medium` · 45.3 for ledger updates | `composer-2.5` · not measured |
+| OpenCode + OpenRouter | `deepseek/deepseek-v4.1-flash-1214` · 45.8; `openai/gpt-6.2-sol` · 63.6 for the four key gates | `deepseek/deepseek-v4.1-flash-1214` · 45.8 |
+| OpenCode + Ollama | `deepseek-v4.1-flash:1214` · 45.8 | `deepseek-v4.1-flash:1214` · 45.8 |
+| OpenCode + OpenCode Zen | `deepseek-v4.1-flash` · 45.8; `gpt-6.2-sol` · 63.6 for the four key gates | `deepseek-v4.1-flash` · 45.8 |
+| OpenCode + OpenCode Go | `deepseek-v4.1-flash` · 45.8; `gemini-4-argon` · 58.5 for the four key gates | `deepseek-v4.1-flash` · 45.8 |
 
 **Reading the table:**
 
-- **Every score comes from the same benchmark.** `claude-opus-5-5` scores **72.8** and `claude-sonnet-5-5` **62.5** on Long Agentic: the bars every OpenCode pick is measured against.
-- **Four key gates get the strongest model the budget carries.** These are the checks where a miss reaches the merge unnoticed: `bkit-build-plan-verify` (decides a build is done), `bkit-ship-deferred-sweep` (last check before merge), `bkit-debug-failure-diagnose` (picks the root cause the fix chases) and `bkit-build-challenge-2` (the security review). On OpenCode that is `gpt-6.1-sol` on OpenRouter and Zen, `gemini-4-argon` on Go, which has no Sol, and DeepSeek on Ollama, which has nothing stronger.
-- **DeepSeek thinks at its maximum on every OpenCode agent**, because it sits under the Claude bar. `gpt-6.1-sol` already sits near the bar, so it keeps the agent's own Claude effort: effort only goes as high as it takes to get close to Claude, never past it.
-- **On Cursor, bkit pins Cursor's own models**, the ones its plan includes: `cursor-grok-4.5-high` and `composer-2.5`. Neither is measured on LiveBench 2.0 — the catalogue offers no Grok 4.6/4.7 and no Opus 5.5 / Sonnet 5.5, re-probed 2026-10-28. Claude and GPT models in Cursor spend paid API credits, so they're opt-in through [Model Overrides](.bkit/prompts.md#model-overrides).
+- **Every score comes from the same benchmark.** The bars every OpenCode pick is measured against are the Claude 5.5 scores on Long Agentic: **72.8** for Opus and **62.5** for Sonnet. LiveBench has not scored Opus 5.6 or Sonnet 5.6 yet.
+- **Four key gates get the strongest model the budget carries.** These are the checks where a miss reaches the merge unnoticed: `bkit-build-plan-verify` (decides a build is done), `bkit-ship-deferred-sweep` (last check before merge), `bkit-debug-failure-diagnose` (picks the root cause the fix chases) and `bkit-build-challenge-2` (the security review). On OpenCode that is `gpt-6.2-sol` on OpenRouter and Zen, `gemini-4-argon` on Go, which has no Sol, and DeepSeek on Ollama, which has nothing stronger.
+- **DeepSeek thinks at its maximum on every OpenCode agent**, because it sits under the Claude bar. `gpt-6.2-sol` already sits near the bar, so it keeps the agent's own Claude effort: effort only goes as high as it takes to get close to Claude, never past it.
+- **On Cursor, bkit pins Cursor's own models**, the ones its plan includes: `grok-4.7` and `composer-2.5`. `grok-4.7` scores 45.3 on LiveBench 2.0; `composer-2.5` is not measured. Claude and GPT models in Cursor spend paid API credits, so they're opt-in through [Model Overrides](.bkit/prompts.md#model-overrides).
 - **"Not measured" means LiveBench 2.0 hasn't scored that model.** Those Cursor picks follow each vendor's own description of the model. Check them before you rely on them.
 - **Ollama needs a paid plan for every column.** The free models are not scored.
-- **Want a different model for one agent?** On Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).
+- **Want a different model for one agent?** On Codex, Antigravity, Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).
 
-**On Claude, each agent also sets its own effort**, so the effort you leave your session on never changes theirs. Start each `/bkit-*` command on the model the picture above shows and leave effort at the default. Session setup in full: [`.bkit/prompts.md` § Orchestrators](.bkit/prompts.md#orchestrators-slash-commands).
+**On Codex**, start each of the five workflows on `gpt-6.3-astra` at `medium` effort and the manager on the same model at `high`. The table above lists the models the agents use independently of the session.
+
+**On Claude**, start each workflow on Opus 5.6 at the default effort. Use `claude --model claude-fable-5-2` outside the workflow to refine an idea or investigate a stuck bug. Each agent sets its own effort. See [session setup](.bkit/prompts.md#orchestrators-slash-commands).
 
 <a id="why-its-different"></a>
 
@@ -153,7 +155,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 
 New to how AI models produce answers? [This 21-slide primer](.github/assets/bkit-how-ai-llms-produce-answers.pdf) shows why an answer is only as good as the model's input, and why bkit gives every agent rich input and checks what it produces.
 
-**Most AI development frameworks are prompts:** they describe good work and trust the agent to deliver it. But an agent can be talked into calling something done, and a prompt can't stop it. **bkit builds fences instead.** Reviewer agents that didn't write the work fence in the design and the plan. They never see each other's verdicts, and several review groups mix models on purpose, so one model's blind spot is less likely to get past all of them. From the first line of code, automated checks join them, and those can't be argued with. **The fences are code, not instructions:** `bkit` won't let a step finish without its verdict and files, won't pass a task whose test it didn't see fail first, and stops a fix that didn't work after one round.
+**Most AI development frameworks are prompts:** they describe good work and trust the agent to deliver it. But an agent can be talked into calling something done, and a prompt can't stop it. **bkit builds fences instead.** Reviewer agents that didn't write the work fence in the design and the plan. They never see each other's verdicts, and several review groups mix models on purpose, so one model's blind spot is less likely to get past all of them. From the first line of code, automated checks join them, and those can't be argued with. **The fences are code, not instructions:** `bkit` won't let a step finish without its verdict and files, won't pass a task whose test it didn't see fail first, and stops a fix loop at its limit (2 rounds by default).
 
 <a id="agents-and-ci"></a>
 
@@ -219,7 +221,7 @@ How the lanes join into the one final check, and what happens on green or red: [
 **CI checks the code agents write; the engine checks the run itself.** Agents are good at judgement, not bookkeeping. Ask a model to count fix rounds, confirm a test failed before its code existed, or remember where a stopped run left off, and it can get it wrong, and differently on each tool. bkit doesn't ask. Anything with one right answer is a `bkit` command, plain TypeScript covered by 5,800+ tests, and the agents keep only the calls that need judgement.
 
 - **Steps that can't be faked.** A step can't finish until `bkit steps gate` finds its verdict and files, whatever the agent reports. A test counts as written first only once `bkit tests red` has seen it fail before its code existed.
-- **Limits no answer can raise.** `bkit counters route` counts fix rounds and stops at the limit set under `bkit.workflows` in `package.json` (2 attempts by default), however sure the agent is.
+- **Limits an agent can't argue past.** `bkit loops next` in build, and `bkit counters route` in debug and ship, count the rounds and stop at the limit set under `bkit.workflows` in `package.json` (2 attempts by default), however sure the agent is. A loop gets more rounds only after a recorded answer says to go on.
 - **The same answer on every tool.** Where a stopped run resumes, what goes in a ledger row and what each agent's brief holds are worked out by code, so Claude, Codex, Antigravity, Cursor and OpenCode run the same steps the same way.
 - **Fewer tokens, as a bonus.** No model turn is spent on bookkeeping, and each build agent starts on a brief of a few KB instead of the whole plan ([spending fewer tokens](#token-costs)).
 
@@ -251,7 +253,7 @@ How the lanes join into the one final check, and what happens on green or red: [
 | Known bugs | `docs/failures.jsonl` | `/bkit-debug`; a utility agent closes fixed ones | Plan reviewers |
 | A feature's running record | Tracker issue comments (GitHub, Linear or Jira) | Every step appends one new comment and never edits older ones | Every step reads the whole issue; design, plan and debug also search other issues, closed ones included |
 | Audit findings | `docs/audits/{YYYYMM}/` | `@bkit-audit-generate` | `/bkit-plan` when fixing |
-| Run state and stats | `.bkit/status.jsonl`, `.bkit/stats.jsonl` | The engine, after every step | `bkit` on resume (any tool); `bkit stats` for your own numbers |
+| Run state and stats | `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `.bkit/stats.jsonl` | The engine, after every step | `bkit` on resume (any tool); `bkit stats` for your own numbers |
 
 **Here's one run working through it** — a feature building _"Add password reset"_ (issue #123), with the exact file each phase draws from and the exact row it leaves behind:
 
@@ -345,36 +347,38 @@ config:
 flowchart LR
   %% Generated by bkit-graphify-rollup.py — do not edit
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
-    n_bkit_core_engine_checks["checks<br/>325 symbols · 19 files"]
+    n_bkit_core_engine_checks["checks<br/>376 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>2201 symbols · 60 files"]
-    n_bkit_core_engine_install["install<br/>489 symbols · 22 files"]
-    n_bkit_core_engine_ledgers["ledgers<br/>254 symbols · 6 files"]
-    n_bkit_core_engine_render["render<br/>68 symbols · 4 files"]
-    n_bkit_core_engine_shared["shared<br/>161 symbols · 13 files<br/>1 open finding"]
-    n_bkit_core_engine_tools["tools<br/>183 symbols · 4 files"]
+    n_bkit_core_engine_commands["commands<br/>3017 symbols · 68 files"]
+    n_bkit_core_engine_install["install<br/>549 symbols · 22 files"]
+    n_bkit_core_engine_ledgers["ledgers<br/>306 symbols · 6 files"]
+    n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
+    n_bkit_core_engine_shared["shared<br/>332 symbols · 15 files<br/>1 open finding"]
+    n_bkit_core_engine_tools["tools<br/>193 symbols · 4 files"]
   end
-  nscripts_harvest["scripts/harvest<br/>216 symbols · 2 files"]
-  n_bkit_core_engine_commands -->|539| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|456| n_bkit_core_engine_shared
-  n_bkit_core_engine_commands -->|246| n_bkit_core_engine_install
-  n_bkit_core_engine_install -->|198| n_bkit_core_engine_shared
-  n_bkit_core_engine_checks -->|160| n_bkit_core_engine_shared
-  n_bkit_core_engine_checks -->|96| n_bkit_core_engine_install
-  n_bkit_core_engine_commands -->|89| n_bkit_core_engine_checks
-  n_bkit_core_engine_install -->|66| n_bkit_core_engine_render
-  n_bkit_core_engine_commands -->|43| n_bkit_core_engine_render
+  nscripts_harvest["scripts/harvest<br/>178 symbols · 4 files"]
+  n_bkit_core_engine_commands -->|688| n_bkit_core_engine_ledgers
+  n_bkit_core_engine_commands -->|607| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|261| n_bkit_core_engine_install
+  n_bkit_core_engine_install -->|215| n_bkit_core_engine_shared
+  n_bkit_core_engine_checks -->|171| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|106| n_bkit_core_engine_checks
+  n_bkit_core_engine_checks -->|102| n_bkit_core_engine_install
+  n_bkit_core_engine_install -->|78| n_bkit_core_engine_render
+  n_bkit_core_engine_commands -->|75| n_bkit_core_engine_render
   n_bkit_core_engine_cli -->|35| n_bkit_core_engine_commands
-  n_bkit_core_engine_ledgers -->|20| n_bkit_core_engine_shared
-  n_bkit_core_engine_install -->|19| n_bkit_core_engine_checks
+  n_bkit_core_engine_ledgers -->|24| n_bkit_core_engine_shared
+  n_bkit_core_engine_install -->|22| n_bkit_core_engine_checks
+  nscripts_harvest -->|20| n_bkit_core_engine_commands
+  nscripts_harvest -->|19| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|18| n_bkit_core_engine_commands
   n_bkit_core_engine_shared -->|16| n_bkit_core_engine_install
+  n_bkit_core_engine_install -->|15| n_bkit_core_engine_ledgers
+  n_bkit_core_engine_render -->|15| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|15| n_bkit_core_engine_cli
   n_bkit_core_engine_commands -->|15| n_bkit_core_engine_cli
   nscripts_harvest -->|14| n_bkit_core_engine_ledgers
   n_bkit_core_engine_checks -->|13| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_render -->|12| n_bkit_core_engine_shared
-  n_bkit_core_engine_install -->|11| n_bkit_core_engine_ledgers
   n_bkit_core_engine_tools -->|11| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|10| n_bkit_core_engine_cli
   n_bkit_core_engine_cli -->|7| n_bkit_core_engine_install
@@ -400,7 +404,7 @@ flowchart LR
   linkStyle 6 stroke:#59636e,stroke-width:6px
   linkStyle 7 stroke:#59636e,stroke-width:6px
   linkStyle 8 stroke:#59636e,stroke-width:6px
-  linkStyle 9 stroke:#59636eb3,stroke-width:3px
+  linkStyle 9 stroke:#59636e,stroke-width:6px
   linkStyle 10 stroke:#59636eb3,stroke-width:3px
   linkStyle 11 stroke:#59636eb3,stroke-width:3px
   linkStyle 12 stroke:#59636eb3,stroke-width:3px
@@ -409,14 +413,16 @@ flowchart LR
   linkStyle 15 stroke:#59636eb3,stroke-width:3px
   linkStyle 16 stroke:#59636eb3,stroke-width:3px
   linkStyle 17 stroke:#59636eb3,stroke-width:3px
-  linkStyle 18 stroke:#59636e80,stroke-width:2px
-  linkStyle 19 stroke:#59636e80,stroke-width:2px
+  linkStyle 18 stroke:#59636eb3,stroke-width:3px
+  linkStyle 19 stroke:#59636eb3,stroke-width:3px
   linkStyle 20 stroke:#59636e80,stroke-width:2px
   linkStyle 21 stroke:#59636e80,stroke-width:2px
   linkStyle 22 stroke:#59636e80,stroke-width:2px
   linkStyle 23 stroke:#59636e80,stroke-width:2px
   linkStyle 24 stroke:#59636e80,stroke-width:2px
   linkStyle 25 stroke:#59636e80,stroke-width:2px
+  linkStyle 26 stroke:#59636e80,stroke-width:2px
+  linkStyle 27 stroke:#59636e80,stroke-width:2px
 ```
 
 <!-- graph:packages:end -->
@@ -430,7 +436,7 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 - **Best model for each job, on every tool.** Each agent has its own model and thinking depth, per tool and provider: deep reasoning models for architecture and security review, faster ones for writing code and docs. Starting a session on a cheaper model never quietly downgrades the reviewers. [Which model does each job](#models).
 - **It tests ideas before you commit to them.** When reviewers flag an unknown a design depends on, design writes throwaway probe code to settle it before you approve. A design reviewer also checks failure modes and monitoring, not just whether it can be built.
 - **Big features are built a group at a time.** The plan's tasks are grouped by the code they share. Each group gets a fresh agent and a short brief from `bkit`, never the whole plan, and an independent check of just that group's changes before the next group starts. [The engine](#engine).
-- **The right expertise for each feature, added and removed for you.** Before build writes code, an agent works out which tools the plan needs (say Stripe or Supabase) and installs one matching skill (a packaged set of instructions for that tool) from [skills.sh](https://skills.sh) for each one not already covered. It only takes a skill from the official publisher, or one with 1,000+ installs and 100+ stars on its repo. It never runs scripts a skill brings along. When the feature ships, bkit removes every skill not listed in `.agents/skills.md`, so add one there to keep it. Put `[skills=false]` in the issue to skip it.
+- **The right expertise for each feature, added and removed for you.** Before build writes code, an agent works out which tools the plan needs (say Stripe or Supabase) and installs one matching skill (a packaged set of instructions for that tool) from [skills.sh](https://skills.sh) for each one not already covered. It only takes a skill from the official publisher, or one with 1,000+ installs and 100+ stars on its repo. It never runs scripts a skill brings along. The build agents get the path of each skill their tasks need, and log which ones they read. When the feature ships, bkit says which unlisted skills look worth keeping, then removes every skill not listed in `.agents/skills.md`, so add one there to keep it. Put `[skills=false]` in the issue to skip it.
 - **Numbers on your own work.** Every run records its time, size of change, retries and the tokens each agent read in `.bkit/stats.jsonl`, and posts them to the issue next to the median of your last five runs.
 
 ### It fits how you work
@@ -451,8 +457,8 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 
 - **Decide in plain English, not code.** Before any code is written you approve two short documents: a design ("three ways to build this; we recommend this one, because…") and a plan ("these twelve steps, and how we'll know each is done").
 - **Three sign-offs, and production stays yours.** The workflows stop after the design, after the plan and before merging. bkit merges into your `dev` branch and never touches `main`: promoting to production is always your call. Cloud mode ships on green without you only for issues you've labelled `bkit:auto`; removing the label stops it.
-- **A fix that doesn't work comes back to you.** After one automatic fix round, build asks before trying again, with a report: problems per round, code changed, and whether it's closing in, stuck or getting worse. Each place a run can ask has its own setting under `bkit.workflows` in `package.json`: whether to ask, and a hard limit (2 attempts by default) that no answer can raise.
-- **Questions don't stall the build.** When build needs your decision, it keeps working on the tasks the question doesn't touch. With nobody at the keyboard, it goes ahead on its own recommendation, marks it as assumed, and won't merge until you confirm it.
+- **A fix that doesn't work comes back to you.** After one automatic fix round, build decides whether to try again from a report: problems per round, code changed, and whether it's closing in, stuck or getting worse. When a round does not help, the next one runs on a stronger model or at higher effort. At the limit, or when a problem can't be fixed, the run stops and hands it back to you. Each place a run can ask has its own setting under `bkit.workflows` in `package.json`: whether to ask you first (by default only the design interview and the question about a plan nobody reviewed do), and, for every loop, a hard limit (2 attempts by default). A loop goes past its limit only after a recorded answer says to go on.
+- **Questions don't stall the build.** When build needs your decision, it keeps working on the tasks the question doesn't touch. With nobody at the keyboard, it goes ahead on its own recommendation and marks it as assumed; ship lists each assumed item and records it as a decision still waiting for you, then carries on. A question it has no recommendation for stops the run, which waits on the issue with the label `bkit:question` until you answer.
 - **Guardrails on the AI itself.** Dangerous commands like force-pushing or rewriting history are blocked, private keys can't be read, and each agent only gets the tools its job needs. [What each guard does](.bkit/providers.md#guardrails) and [what it tells agents](.bkit/prompts.md#hook-injected-text).
 
 <a id="token-costs"></a>
@@ -498,7 +504,7 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 
 - **Fresh agents with short briefs.** `bkit context brief` cuts each group's part out of the plan, a few KB, and a new agent builds from that. No build agent sees the whole plan or runs past about 160k tokens: it hands over to a fresh one.
 - **Code does the bookkeeping.** Anything with one right answer comes from a `bkit` command, not a model turn: ledger rows, whether a test failed before its code was written, run summaries, where a stopped run resumes, how many fix rounds a step has had. That saves the turns, and code gives the same answer every time, on every tool and every model.
-- **Fewer rounds.** One plan review round, with two reviewers and a scope check side by side. One automatic fix round, then you decide. On a small change, build runs only the security reviewer.
+- **Fewer rounds.** One plan review round, with two reviewers and a scope check side by side. At most two automatic fix rounds by default, then you decide. On a small change, build runs only the security reviewer.
 - **Each agent carries only its own rules.** bkit's rules sit in the prompts of the agents that act on them, and plans hold tasks, not pages of instructions.
 - **Find the definition first, then read only those lines.** Reading files through the shell (`sed`, `grep`, `cat`) was about 60% of what shell output cost in our transcripts. A whole file can be thousands of lines when the change needs ten.
 - **List matching files first, then search inside them.** A broad search can return hundreds of lines the agent never needed, and they stay in the conversation.
@@ -514,7 +520,7 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 - **Set up Serena,** so agents ask where code is defined and what uses it, like your editor does. That's cheaper than reading whole files, and it doesn't miss callers that text search would.
 - **Switch off claude.ai connectors** (MCP servers from your claude.ai account) in Claude for this project: `"disableClaudeAiConnectors": true` in `.claude/settings.json`. Otherwise their tool lists are re-sent with every request, used or not.
 - **Lock MCP servers to this project.** A server that can see your whole account makes agents look up account and project IDs before every task; locked, those extra calls disappear.
-- **Summarise long sessions earlier:** `"autoCompactWindow": 300000` in `.claude/settings.json`, or `model_auto_compact_token_limit` in `.codex/config.toml`. By default a session grows close to the model's full size before it summarises, and every request re-reads all of it. Summaries lose some detail, so for your main session bkit suggests this rather than setting it. bkit's own Claude subagents already summarise at 300,000 tokens at the latest.
+- **Summarise long sessions earlier:** configure `bkit.providers.autoCompactWindow` in `package.json` (default `400000`), then run `bkit upgrade`. bkit renders `autoCompactWindow` into its Claude subagents from that setting, and the setup tip suggests matching values for `.claude/settings.json`, `.codex/config.toml` (`model_auto_compact_token_limit`) and Antigravity CLI (`AGY_CLI_AUTO_COMPACT_OVERRIDE`). Without a setting, Claude Code summarises at about 400K tokens on models with a 1M window, and other hosts let a session grow close to the model's full size first. Every request re-reads the whole session. Summaries lose some detail, so for your main session bkit suggests this rather than setting it.
 
 <a id="measurements"></a>
 

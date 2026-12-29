@@ -1,6 +1,6 @@
 {
   "name": "@cbartens/bkit",
-  "version": "6.3.0",
+  "version": "6.4.0",
   "private": false,
   "description": "A workflow harness for AI coding agents that follows a senior engineering team's process: agents design, plan, build, debug and ship your features. Battle-tested over 2,000 commits. Works with Claude Code, Codex, Antigravity, Cursor and OpenCode.",
   "keywords": [
@@ -64,7 +64,7 @@
     "bkit:deps:audit": "pnpm audit",
     "bkit:test:file": "node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-file.mjs",
     "bkit:gate:changed": "bash scripts/ci/bkit-machine-lock.sh run --lock tests -- node scripts/gate/bkit-gate-changed.mjs",
-    "bkit:generate": "pnpm build && pnpm cli:sync && pnpm instructions:sync && pnpm bkit upgrade && vitest run .bkit/core/engine/render -u && bash -c 'if command -v graphify >/dev/null 2>&1; then pnpm bkit:graph:refresh; else echo \"[bkit] graphify missing — skipping the capability register (install graphify to rebuild docs/capabilities.md)\"; fi'",
+    "bkit:generate": "pnpm cli:sync && pnpm exec prettier --write --ignore-unknown .bkit/core .bkit/shared .bkit/templates .bkit/instructions.md && pnpm build || exit $?; rc=0; pnpm instructions:sync || rc=1; pnpm bkit upgrade || rc=1; ${BKIT_LOCK_WAIT_S:+env LOCAL_STACK_LOCK_WAIT_S=${LOCAL_STACK_LOCK_WAIT_S:-$BKIT_LOCK_WAIT_S}} vitest run .bkit/core/engine/render -u || rc=1; if command -v graphify >/dev/null 2>&1; then pnpm bkit:graph:refresh --worktree || rc=1; else echo \"[bkit] graphify missing — skipping the capability register (install graphify to rebuild docs/capabilities.md)\"; fi; exit $rc",
     "bkit:lint:file": "oxlint -c .oxlintrc.json --type-aware --tsconfig tsconfig.test.json --deny-warnings --no-error-on-unmatched-pattern",
     "bkit": "node dist/cli.js",
     "typecheck": "tsc --noEmit && pnpm bkit:typecheck:tests",
@@ -81,7 +81,7 @@
     "bkit:lint:workflows": "bash -c 'if command -v actionlint >/dev/null 2>&1; then actionlint; else echo \"[bkit] actionlint missing — skipping workflow lint (install actionlint to enable)\"; fi'",
     "test": "node scripts/ci/bkit-test-awake.mjs vitest run",
     "harvest": "tsx scripts/harvest/bkit-harvest.mjs",
-    "test:harvest": "node scripts/ci/bkit-test-awake.mjs node scripts/harvest/bkit-harvest.test.mjs",
+    "test:harvest": "node scripts/ci/bkit-test-awake.mjs tsx scripts/harvest/bkit-harvest.test.mjs",
     "test:integration": "node scripts/ci/bkit-test-awake.mjs vitest run integration.test",
     "test:coverage:unit": "node scripts/ci/bkit-test-awake.mjs vitest run -c vitest.unit.config.ts --coverage --coverage.reportsDirectory=coverage/unit --exclude '**/*.integration.test.ts' --coverage.include='.bkit/core/engine/{cli,commands/analysis,install/cloud-env,commands/comply,commands/install/install,commands/launch,install/manifest,install/managed-block,shared/package-roots,shared/protected-paths,checks/after/index,checks/after/auth,checks/after/ci-yml,checks/after/github,checks/after/managed,checks/after/tools,checks/after/suppression,checks/before/index,checks/before/context-fetch,checks/before/env,checks/before/files,checks/before/mcp,checks/before/repo,checks/before/version,ledgers/status,ledgers/telemetry,install/write,install/placeholders,install/template-copies,render/trackers,render/hosts,render/models,commands/install/uninstall,commands/install/upgrade,install/version-file,tools/instructions,tools/cli-doc}.ts' --coverage.include='.bkit/core/engine/commands/**/*.ts' --coverage.include='.bkit/core/engine/shared/{settings,package-json,package-manager,timeouts}.ts'",
     "bkit:test:bats": "node scripts/ci/bkit-test-awake.mjs --shell 'pnpm exec bats ${BKIT_TEST_REPORT_DIR:+--report-formatter junit --output \"$BKIT_TEST_REPORT_DIR\"} tests/shell/*.bats'",
@@ -105,20 +105,20 @@
     "bkit:test:awake": "node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-file.mjs scripts/ci/bkit-test-awake.test.mjs"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
-    "@vitest/coverage-v8": "5.1.0",
+    "@types/node": "24.19.5",
+    "@vitest/coverage-v8": "5.1.2",
     "bats": "1.13.0",
     "bkit": "link:.",
     "husky": "9.1.7",
-    "lint-staged": "17.6.0",
-    "oxlint": "1.92.0",
-    "oxlint-tsgolint": "7.0.2006",
-    "prettier": "3.9.10",
+    "lint-staged": "17.7.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "prettier": "3.10.3",
     "slop-scan": "0.3.0",
-    "tsx": "4.23.15",
-    "typescript": "7.0.2",
-    "vite": "6.4.5",
-    "vitest": "5.1.0",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vite": "6.4.6",
+    "vitest": "5.1.2",
     "yaml": "2.9.1"
   },
   "pnpm": {
@@ -132,6 +132,7 @@
   },
   "bkit": {
     "tracker": {
+      "comments": "Where issues live. default: github, linear, jira or none. github.project: board URL, false = no board sync. linear.team / project: scope for related issues. jira.site / project: site URL and project key. progress / review: state set when a workflow starts / hands over to you. Read .bkit/trackers.md § Set up the tracker.",
       "default": "github",
       "github": {
         "project": "https://github.com/users/cbartens/projects/1",
@@ -151,10 +152,9 @@
         "review": "In Review"
       }
     },
-    "cloud": {
-      "agent": "claude"
-    },
     "providers": {
+      "comments": "Agent hosts and models. autoCompactWindow: tokens before an agent's chat is summarised (100000-1000000), run `bkit upgrade` after a change. opencode.default: provider OpenCode agents use. opencode.installed: all OpenCode providers set up. Read .bkit/providers.md § Context compaction, § Provider models.",
+      "autoCompactWindow": 400000,
       "opencode": {
         "default": "openrouter",
         "installed": [
@@ -163,92 +163,139 @@
         ]
       }
     },
-    "testing": {
-      "minPushPaths": [
-        "docs/**"
-      ],
-      "ciWorkflow": "bkit-ci.yml",
-      "ciCapstone": "bkit-tests-check",
-      "ciRequired": [],
-      "ciSkipPaths": [
-        "CHANGELOG.md",
-        "README.md"
-      ],
-      "ciGenerated": [
-        "bkit-tests-static/Assert Dist Freshness"
-      ]
-    },
     "workflows": {
-      "minFreeGb": 40,
-      "worktree": {
+      "comments": "Settings per workflow, in run order; ask points and limits are fixed when a run starts. worktrees: the checkout a run works in. Read .bkit/workflows.md § Ask points.",
+      "worktrees": {
+        "comments": "Separate checkout per run. minFreeGb: free disk (GB) below which cleanup runs before a worktree is made, and hourly instead of daily in the background. copy: paths copied from the main checkout. install: install dependencies. Read .bkit/workflows.md § Worktree Model, .bkit/templates.md § Disk prune.",
+        "minFreeGb": 40,
         "copy": [
           ".env",
           ".env.local"
         ],
         "install": true
       },
-      "tasks": {
-        "maxPerGroup": 5,
-        "maxTestsPerGroup": 25,
-        "maxTestsPerTask": 10,
-        "maxTestFilesPerTask": 3
-      },
       "design": {
+        "comments": "grill: interview before the design is written; ask: true = ask you, false = use the recommended answers; maxTurns: most interview turns, final approval included. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "grill": {
           "ask": true,
           "maxTurns": 6
+        },
+        "escalate": {
+          "ask": true,
+          "maxEscalate": 3
+        }
+      },
+      "plan": {
+        "comments": "tasks: plan size caps, also used when build writes or extends a plan; maxPerGroup: tasks per group; maxTestsPerGroup / maxTestsPerTask: new tests per group / task; maxTestFilesPerTask: test files per task. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run. Read .bkit/workflows.md § Test-first.",
+        "tasks": {
+          "maxPerGroup": 5,
+          "maxTestsPerGroup": 25,
+          "maxTestsPerTask": 10,
+          "maxTestFilesPerTask": 3
+        },
+        "escalate": {
+          "ask": true,
+          "maxEscalate": 3
         }
       },
       "build": {
+        "comments": "plan: ask: true = ask you once whether to review the plan, false = go ahead and record it unreviewed; it has no round limit. verify: check each task group against the plan. holistic: check the whole feature. challenge: bug and security review. tests: full test run. For these, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. publish.local: true = local builds push and open a PR, false = hold until /bkit-ship; publish.remote: cloud builds always publish, must stay true. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
+        "plan": {
+          "ask": true,
+          "maxAttempts": 3
+        },
         "verify": {
           "ask": false,
           "maxAttempts": 2
         },
         "holistic": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "challenge": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "tests": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "publish": {
-          "remote": true,
-          "local": false
+          "remote": false,
+          "local": true
+        },
+        "escalate": {
+          "ask": true,
+          "maxEscalate": 3
         }
       },
       "debug": {
+        "comments": "fix: diagnose-and-fix rounds. soak: add logging and retry when the cause stays unknown. For both, ask: true = ask you, false = take the recommendation; maxAttempts: rounds before the run asks or stops. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "fix": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "soak": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
+        },
+        "escalate": {
+          "ask": true,
+          "maxEscalate": 3
         }
       },
       "ship": {
+        "comments": "merge: merging the PR; ask: true = ask you, false = take the recommendation; maxAttempts: refused or failed merges before the run asks or stops. escalate: manager session unsticking a run; maxEscalate: times per run, 0 = never; ask: at that limit, true = ask you, false = fail the run.",
         "merge": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
+        },
+        "escalate": {
+          "ask": true,
+          "maxEscalate": 3
         }
       }
     },
-    "prompts": {
-      "roadmapNext": 25
+    "testing": {
+      "comments": "maxLoadPerCore: tests wait while machine load per core is at or above this, 0 = off. minPushPaths: extra paths that need only the light push check. ciSkipPaths: extra docs ship may push without a CI run. ciWorkflow: CI workflow file. ciCapstone: CI job that must pass before a merge. ciRequired: CI jobs that block a merge when skipped. ciGenerated: CI steps whose failure `bkit:generate` fixes. Read .bkit/workflows.md § Tests lock, § Consumer CI contract, .bkit/templates.md § Git hooks.",
+      "maxLoadPerCore": 3,
+      "minPushPaths": [
+        "docs/**"
+      ],
+      "ciSkipPaths": [
+        "CHANGELOG.md",
+        "README.md"
+      ],
+      "ciWorkflow": "bkit-ci.yml",
+      "ciCapstone": "bkit-tests-check",
+      "ciRequired": [],
+      "ciGenerated": [
+        "bkit-tests-static/Assert Dist Freshness"
+      ]
+    },
+    "cloud": {
+      "comments": "agent: cloud agent that takes the next phase after CI: claude, opencode, codex, cursor or none. Read .bkit/cloud.md § Routing decision.",
+      "agent": "claude",
+      "environments": {
+        "claude": "env_01GGxyw22GBSUa4VHcb18geK",
+        "codex": "dd85f2f5-fb7f-4dba-b394-f842bc0cff75~asenvcfg_d3a2463803ec819182b4d8abcf2754d0",
+        "cursor": "2bc0a515-0120-11f2-88af-d6c969ff3bb3"
+      }
     },
     "dependencies": {
+      "comments": "updater: renovate, dependabot or none; must match the config in the repo. Read .bkit/install.md § Optional post-install decisions.",
       "updater": "renovate"
     },
     "advisories": {
+      "comments": "ignore: ids of bkit tips and advisories to silence. Read .bkit/advisories.md.",
       "ignore": []
+    },
+    "prompts": {
+      "comments": "roadmapNext: number of next items the roadmap update lists. Read .bkit/prompts.md.",
+      "roadmapNext": 25
     }
   },
   "dependencies": {
-    "cross-spawn": "7.0.6"
+    "cross-spawn": "7.1.2"
   }
 }

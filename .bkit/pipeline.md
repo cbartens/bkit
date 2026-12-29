@@ -1,6 +1,6 @@
 # bkit — Pipeline Reference
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
 > **Purpose:** A reference for people: the five-phase pipeline, every subagent (the phases in the order they run, then the audit and the utilities) and every audit template. It serves evaluation and onboarding, and it is not one of the docs agents load during a workflow. How bkit compares with other frameworks and with _Agentic Design Patterns_ is in `.bkit/comparison.md`.
@@ -23,7 +23,7 @@
 
 ## What this is
 
-bkit turns a single coding-agent request into gated, peer-reviewed engineering. Each of its five commands, `/bkit-design` → `/bkit-plan` → `/bkit-build` → `/bkit-debug` → `/bkit-ship`, fans out to specialised single-purpose subagents: 40 in total, counting the phases, the audit and the utilities. Many run in parallel under different lenses, such as bug review and security review, so the output gets an independent review before a person sees it. The same pipeline runs on five hosts: Claude, Codex, Antigravity, Cursor and OpenCode.
+bkit turns a single coding-agent request into gated, peer-reviewed engineering. Each of its five commands, `/bkit-design` → `/bkit-plan` → `/bkit-build` → `/bkit-debug` → `/bkit-ship`, fans out to specialised single-purpose subagents: 41 in total, counting the phases, the audit and the utilities. Many run in parallel under different lenses, such as bug review and security review, so the output gets an independent review before a person sees it. The same pipeline runs on five hosts: Claude, Codex, Antigravity, Cursor and OpenCode.
 
 Beside those commands, 35 read-only audit templates live at `docs/templates/bkit-audit-*.md`. `@bkit-audit-generate` runs one and writes `docs/audits/{YYYYMM}/{slug}.md`. `/bkit-plan` takes a design, one or more of those reports, or both.
 
@@ -47,7 +47,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
 /bkit-design ───── output: detailed design ───────────────────────────────────
   1. grill              (human interview, one decision frontier per round;
                          last round confirms a DRAFT acceptance scenario;
-                         skipped headless: recommended answers recorded as assumed)
+                         skipped headless: defaults recorded as assumed)
   2. fetch related       (semantic tracker search, rank order → related-issues.md)
   3. brainstorm x 3 (parallel, distinct lenses, no sibling reads)
      • pragmatic  • optimal-tradeoff  • risk / pre-mortem
@@ -61,7 +61,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
   9. summary             (engine-written from status rows, tracker-facing)
 
 /bkit-plan ───── output: detailed plan ───────────────────────────────────────
-  1. generate plan       (task groups within bkit.workflows.tasks caps, in build order;
+  1. generate plan       (task groups within bkit.workflows.plan.tasks caps, in build order;
                          engine plan-check right after, one fix retry)
   2. fetch context       (tracker: related issues; ledgers: prior deferrals,
                          prior failures, strongest term-overlap first, top 40
@@ -101,7 +101,10 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
   11. run tests          (deepest declared local gate, plus bkit check;
                          includes integration when declared, excludes @live)
     ↳ on test failure → debug-failure-diagnose + debug-failure-remediate, run inside build
-  12. summary            (engine-written from status rows + plan tasks, tracker-facing;
+  12. test proof         (only for planned tests never seen failing: the engine replays each
+                         one on the code from before the fix; one reviewer judges what the
+                         replay leaves open; what stays unproven → Decision Pause)
+  13. summary            (engine-written from status rows + plan tasks, tracker-facing;
                          no plan file or an unticked task → FAIL)
   → publish=true: PR opened; CI runs the adopted scaffold below
     publish=false on a local run: worktree retained, no push or PR
@@ -114,7 +117,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
            unresolved CI reproduction blocks resolution
   Normal mode (localisable failure):
   3. diagnose           (reads docs/knowledge.jsonl for prior failures;
-                        Standard → Pivot → Final strategy escalation)
+                        repeat-test retry routing)
   4. remediate          (apply diagnosis fix)
   5. re-run tests
   6. summary            (engine-written from status rows)
@@ -123,7 +126,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
   1. soak loop          (one accumulating context per iteration:
                         instrument OR smallest evidence-backed fix;
                         strips all scaffolding before declaring a fix;
-                        configured soak limit applies across feature runs)
+                        configured soak limit applies per run)
   CI-only failure: exact pushed-head CI proof required before close
   Escape hatch:
   abort-handover       (unrecoverable failure → human handover doc + stop)
@@ -202,7 +205,7 @@ Output: a PR to `dev`. This is the heaviest phase: most of its steps verify rath
 <!-- prettier-ignore -->
 | Subagent | Lens / focus | What it does |
 | --- | --- | --- |
-| `bkit-build-plan-convert` | Plan writer | Runs only when the plan is missing, has no task markers, or is older than an issue comment. Writes `{FID}-plan.md` as groups of task blocks within the `bkit.workflows.tasks` caps, from the build-input file (prompt and issue) and any existing plan, whose other sections it keeps. Where they disagree, the newer text wins. |
+| `bkit-build-plan-convert` | Plan writer | Runs only when the plan is missing, has no task markers, or is older than an issue comment. Writes `{FID}-plan.md` as groups of task blocks within the `bkit.workflows.plan.tasks` caps, from the build-input file (prompt and issue) and any existing plan, whose other sections it keeps. Where they disagree, the newer text wins. |
 | `bkit-build-plan-current` | Plan freshness | Judges whether changes landed since the plan was written leave it executable; findings feed execute. |
 | `bkit-build-install-skills` | Setup | Installs the skills the plan needs for this build. |
 | `bkit-build-plan-tests` | Test writer | Writes one task group's planned tests from its tests brief, touching test files only; the engine then records each one failing. |
@@ -212,8 +215,9 @@ Output: a PR to `dev`. This is the heaviest phase: most of its steps verify rath
 | `bkit-build-plan-verify` | Holistic critic | Whole-of-plan verification pass across everything built, with its own fix loop through `bkit-build-plan-gaps-remediate` (holistic mode). |
 | `bkit-build-challenge-1` | Bug-hunting | Adversarial review of the full diff. Writes each finding as a plan task with a test first. Forbidden from reading its sibling. Parallel. Runs only on a large change (300+ lines or 10+ files, `docs/plans/**` excluded, measured by `bkit challenge gate`). A small change runs `-2` alone. `bkit challenge merge` then appends the findings to the plan, and execute and verify fix them. |
 | `bkit-build-challenge-2` | Security | Same diff, security lens. Runs on every change, alone on a small one. |
-| `bkit-debug-failure-diagnose` | Diagnostician | When tests fail, diagnoses with Standard / Pivot / Final strategy escalation. Shared with debug. |
+| `bkit-debug-failure-diagnose` | Diagnostician | When tests fail, diagnoses with repeat-test retry routing and a `BLOCKED —` escape hatch. Shared with debug. |
 | `bkit-debug-failure-remediate` | Fixer | When tests fail, applies the diagnosed fix. |
+| `bkit-build-test-proof` | Test-proof reviewer | Runs only when a planned test never failed before its code existed and the engine's replay on the pre-fix code leaves something to judge. Reads the engine's evidence packet, runs no command, and rules each test proven by replay, equivalent by history, or left to the owner. `bkit tests replay --apply` checks every ruling before it counts. |
 
 <a id="bkit-debug"></a>
 
@@ -224,7 +228,7 @@ Output: a remediated commit on the adopted branch, which may be `dev`. The phase
 - Normal mode diagnoses a failure that can be localised, then remediates it.
 - Soak mode runs one accumulating-context instrument-or-fix loop for failures that cannot be localised or that appear only at runtime.
 
-Normal mode escalates to soak when diagnose cannot localise the failure, or when the configured fix-attempt limit is used. Fix and soak limits are counted across the feature's debug runs. Soak mode adds observation logging (`[DEBUG-OBSERVE]`), and strips it before the fix ships.
+Normal mode escalates to soak when diagnose cannot localise the failure, or when the configured fix-attempt limit is used. Fix and soak limits are counted within the active run. Soak mode adds observation logging (`[DEBUG-OBSERVE]`), and strips it before the fix ships.
 
 **Context fetch.** On each failed attempt, `/bkit-debug` runs each `context-fetch` bash block below `<!-- bkit:end -->` in `.agents/context.md`. The contexts are failing CI logs, the diff since the last green run, end-to-end reports, runtime errors (Sentry, Vercel, Supabase, Stripe and more) and web search (Tavily). It writes one artifact per context, and narrates `CHECKED` / `SELF-SKIPPED` / `NOT CONFIGURED` before fetching. The fetch is fail-soft and driven by the blocks: bkit hardcodes no CI host, workflow filename or test framework, and a context with no block is never read as a clean result.
 
@@ -234,15 +238,15 @@ Normal mode escalates to soak when diagnose cannot localise the failure, or when
 | Subagent | Lens / focus | What it does |
 | --- | --- | --- |
 | `bkit-debug-failure-reproduce` | Reproducer (`[repro]` only) | Writes tests that fail on the reported symptoms, never a fix. On selected CI evidence, a successful reproduction is required for the current generation; failure to reproduce blocks resolution. On the local path, a successful reproduction returns to Run Tests, while failure to reproduce proceeds to Summary. |
-| `bkit-debug-failure-diagnose` | Diagnostician | Reproduces and diagnoses. Accumulates per-attempt context; escalates Standard → Pivot → Final. |
-| `bkit-debug-failure-remediate` | Fixer | Applies whatever the strategy-aware diagnosis produced, with a test loop. |
+| `bkit-debug-failure-diagnose` | Diagnostician | Reproduces and diagnoses. Accumulates per-attempt context and routes retries from `Repeat tests`. |
+| `bkit-debug-failure-remediate` | Fixer | Applies whatever the diagnosis produced, with a test loop. |
 
 **Soak mode**
 
 <!-- prettier-ignore -->
 | Subagent | Lens / focus | What it does |
 | --- | --- | --- |
-| `bkit-debug-failure-soak` | Instrument-or-fix loop | One accumulating context against the failing boundary; each iteration either adds `[DEBUG-OBSERVE]` instrumentation or applies the smallest evidence-backed fix, stripping all scaffolding before declaring a fix. Bounded by `SOAK_ATTEMPT` (counted across every debug run of the feature). |
+| `bkit-debug-failure-soak` | Instrument-or-fix loop | One accumulating context against the failing boundary; each iteration either adds `[DEBUG-OBSERVE]` instrumentation or applies the smallest evidence-backed fix, stripping all scaffolding before declaring a fix. Bounded by `SOAK_ATTEMPT` (counted within the active run). |
 
 **Escape hatch**
 

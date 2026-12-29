@@ -4,7 +4,8 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claudeSettingsHas,
-  codexTopLevelHas,
+  claudeSettingsValue,
+  codexTopLevelValue,
   codexUnapprovedMcpServers,
   hasJsTestRunner,
   hasLintStagedConfig,
@@ -12,6 +13,7 @@ import {
   hasTestLinter,
   hasUnsharedFriction,
   listAntigravityGlobalMcpServers,
+  listMcpServerHeaders,
   listMcpServers,
   missingMcpHosts,
   readsBkitText,
@@ -1093,19 +1095,100 @@ describe("claudeSettingsHas", () => {
   });
 });
 
-describe("codexTopLevelHas", () => {
-  it("accepts the key above the first table header", () => {
+describe("claudeSettingsValue", () => {
+  it("claudeSettingsValue reads shared and local settings with local precedence", () => {
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: false,
+      value: undefined,
+    });
+
+    // Shared settings only
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 300000,
+    });
+
+    // Local overrides shared
+    write(".claude/settings.local.json", JSON.stringify({ autoCompactWindow: 250000 }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 250000,
+    });
+
+    // Local omits key → falls through to shared
+    write(".claude/settings.local.json", JSON.stringify({ otherKey: true }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 300000,
+    });
+
+    // Malformed local → falls through to shared
+    write(".claude/settings.local.json", "{ not json");
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 300000,
+    });
+
+    // Explicit null is distinct from absent
+    write(".claude/settings.local.json", JSON.stringify({ autoCompactWindow: null }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: null,
+    });
+  });
+});
+
+describe("codexTopLevelValue", () => {
+  it("codexTopLevelValue reads top-level numeric value and ignores table keys", () => {
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: false,
+      raw: "",
+      numberValue: null,
+    });
+
+    // Plain integer above table
     write(".codex/config.toml", "model_auto_compact_token_limit = 300000\n[mcp_servers.x]\n");
-    expect(codexTopLevelHas(cwd, "model_auto_compact_token_limit")).toBe(true);
-  });
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: true,
+      raw: "300000",
+      numberValue: 300000,
+    });
 
-  it("rejects the key inside a table, where Codex ignores it", () => {
+    // Commented table header, multiline string with bracketed line, TOML underscore integer, inline comment
+    write(
+      ".codex/config.toml",
+      [
+        "# [profiles.commented]",
+        'note = """',
+        "[not_a_table]",
+        '"""',
+        "model_auto_compact_token_limit = 300_000 # inline comment",
+        "[profiles.x]",
+        "model_auto_compact_token_limit = 200_000",
+      ].join("\n") + "\n",
+    );
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: true,
+      raw: "300_000",
+      numberValue: 300000,
+    });
+
+    // Non-numeric top-level value
+    write(".codex/config.toml", 'model_auto_compact_token_limit = "auto"\n');
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: true,
+      raw: '"auto"',
+      numberValue: null,
+    });
+
+    // Key only inside a table is ignored
     write(".codex/config.toml", "[profiles.x]\nmodel_auto_compact_token_limit = 300000\n");
-    expect(codexTopLevelHas(cwd, "model_auto_compact_token_limit")).toBe(false);
-  });
-
-  it("is false with no config file", () => {
-    expect(codexTopLevelHas(cwd, "model_auto_compact_token_limit")).toBe(false);
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: false,
+      raw: "",
+      numberValue: null,
+    });
   });
 });
 
@@ -1271,5 +1354,158 @@ describe("hasUnsharedFriction", () => {
       `${friction()}\n${friction({ ts: 1_700_000_001_000, status: "TRIAGED" })}\n`,
     );
     expect(hasUnsharedFriction(cwd)).toBe(false);
+  });
+});
+
+describe("listMcpServerHeaders", () => {
+  const HEADER = "X-MCP-Toolsets";
+
+  it("reads the header from .cursor/mcp.json", () => {
+    write(
+      ".cursor/mcp.json",
+      JSON.stringify({
+        mcpServers: { github: { url: "https://g", headers: { [HEADER]: "issues,projects" } } },
+      }),
+    );
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".cursor/mcp.json", value: "issues,projects" },
+    ]);
+  });
+
+  it("reads the header from .opencode/opencode.json", () => {
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({
+        mcp: { github: { type: "remote", url: "https://g", headers: { [HEADER]: "issues" } } },
+      }),
+    );
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".opencode/opencode.json", value: "issues" },
+    ]);
+  });
+
+  it("reads an inline Codex http_headers table", () => {
+    write(
+      ".codex/config.toml",
+      `[mcp_servers.github]\nurl = "https://g"\nhttp_headers = { "${HEADER}" = "issues,projects" }\n`,
+    );
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".codex/config.toml", value: "issues,projects" },
+    ]);
+  });
+
+  it("reads a Codex http_headers sub-table", () => {
+    write(
+      ".codex/config.toml",
+      `[mcp_servers.github]\nurl = "https://g"\n\n[mcp_servers.github.http_headers]\n"${HEADER}" = "issues,projects"\n`,
+    );
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".codex/config.toml", value: "issues,projects" },
+    ]);
+  });
+
+  it("reads an enabled Antigravity plugin and skips a disabled one", () => {
+    const mcp = (value: string) =>
+      JSON.stringify({
+        mcpServers: { github: { serverUrl: "https://g", headers: { [HEADER]: value } } },
+      });
+    write(".agents/plugins/on/plugin.json", JSON.stringify({ name: "on" }));
+    write(".agents/plugins/on/mcp_config.json", mcp("issues,projects"));
+    write(".agents/plugins/off/plugin.json", JSON.stringify({ name: "off", disabled: true }));
+    write(".agents/plugins/off/mcp_config.json", mcp("hidden"));
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".agents/plugins/on/mcp_config.json", value: "issues,projects" },
+    ]);
+  });
+
+  it("skips disabled JSON and TOML entries", () => {
+    write(
+      ".mcp.json",
+      JSON.stringify({
+        mcpServers: { github: { url: "https://g", disabled: true, headers: { [HEADER]: "a" } } },
+      }),
+    );
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({
+        mcp: { github: { url: "https://g", enabled: false, headers: { [HEADER]: "b" } } },
+      }),
+    );
+    write(
+      ".codex/config.toml",
+      `[mcp_servers.github]\nurl = "https://g"\nenabled = false\nhttp_headers = { "${HEADER}" = "c" }\n`,
+    );
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([]);
+  });
+
+  it("returns only the named header, never an Authorization value", () => {
+    write(
+      ".cursor/mcp.json",
+      JSON.stringify({
+        mcpServers: {
+          github: {
+            url: "https://g",
+            headers: { Authorization: "Bearer secret-token", [HEADER]: "issues" },
+          },
+        },
+      }),
+    );
+    const result = listMcpServerHeaders(cwd, "github", HEADER);
+    expect(result).toEqual([{ file: ".cursor/mcp.json", value: "issues" }]);
+    expect(JSON.stringify(result)).not.toContain("secret-token");
+    expect(listMcpServerHeaders(cwd, "github", "Missing-Header")).toEqual([]);
+  });
+
+  it("skips a malformed JSON or TOML config without throwing", () => {
+    write(".mcp.json", "{ not json");
+    write(".cursor/mcp.json", "[1, 2");
+    write(".codex/config.toml", "[mcp_servers.github\nhttp_headers = {");
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { github: { url: "https://g", headers: { [HEADER]: "ok" } } } }),
+    );
+    expect(() => listMcpServerHeaders(cwd, "github", HEADER)).not.toThrow();
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".opencode/opencode.json", value: "ok" },
+    ]);
+  });
+
+  it("a Codex http_headers table adds no server and leaves codexUnapprovedMcpServers and missingMcpHosts unchanged", () => {
+    const base = `[mcp_servers.github]\nurl = "https://g"\n`;
+    write(".codex/config.toml", base);
+    const servers = listMcpServers(cwd);
+    const unapproved = codexUnapprovedMcpServers(cwd);
+    const missing = missingMcpHosts(cwd, "github");
+
+    write(".codex/config.toml", `${base}http_headers = { "${HEADER}" = "issues" }\n`);
+    expect(listMcpServers(cwd)).toEqual(servers);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(unapproved);
+    expect(missingMcpHosts(cwd, "github")).toEqual(missing);
+
+    write(".codex/config.toml", `${base}\n[mcp_servers.x.http_headers]\n"${HEADER}" = "issues"\n`);
+    expect(listMcpServers(cwd)).toEqual(servers);
+    expect(listMcpServers(cwd).some((s) => s.name === "x")).toBe(false);
+    expect(codexUnapprovedMcpServers(cwd)).toEqual(unapproved);
+    expect(missingMcpHosts(cwd, "github")).toEqual(missing);
+  });
+
+  it("reads a Codex http_headers sub-table written before its server table", () => {
+    write(
+      ".codex/config.toml",
+      `[mcp_servers.github.http_headers]\n"${HEADER}" = "context,issues"\n\n[mcp_servers.github]\nurl = "https://g"\n`,
+    );
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".codex/config.toml", value: "context,issues" },
+    ]);
+  });
+
+  it("reads a dotted Codex http_headers key written before the server url", () => {
+    write(
+      ".codex/config.toml",
+      `[mcp_servers]\ngithub.http_headers = { "${HEADER}" = "context,issues" }\ngithub.url = "https://g"\n`,
+    );
+    expect(listMcpServerHeaders(cwd, "github", HEADER)).toEqual([
+      { file: ".codex/config.toml", value: "context,issues" },
+    ]);
   });
 });

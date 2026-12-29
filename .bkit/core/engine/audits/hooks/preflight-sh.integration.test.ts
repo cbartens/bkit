@@ -157,6 +157,141 @@ describe("Cursor sessionStart preflight.sh runtime behaviour", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("LINEAR_ISSUE_ID not set");
   });
+
+  const withAllowlist = (body: string): string => {
+    const cwd = fixtureRepo("none");
+    fs.mkdirSync(path.join(cwd, ".bkit"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".bkit", "allowlist.json"), body);
+    return cwd;
+  };
+
+  const noJqPath = (): string => {
+    const bin = fs.mkdtempSync(path.join(GENERATED, "no-jq-"));
+    for (const tool of [
+      "bash",
+      "cat",
+      "grep",
+      "git",
+      "python3",
+      "env",
+      "dirname",
+      "sh",
+      "tr",
+      "sed",
+    ]) {
+      const found = spawnSync("which", [tool], { encoding: "utf-8" }).stdout.trim();
+      if (found) fs.symlinkSync(found, path.join(bin, tool));
+    }
+    return bin;
+  };
+
+  it("background agent with a matching BKIT_CLOUD_ALLOWLIST_FINGERPRINT prints no allowlist warning and exits 0", () => {
+    const cwd = withAllowlist(
+      JSON.stringify({
+        domains: ["github.com"],
+        fingerprint: "11111111",
+        widenedFingerprint: "abcd1234",
+      }),
+    );
+    const result = runPreflight(
+      CURSOR_HOOK,
+      { BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "abcd1234" },
+      BACKGROUND,
+      { cwd },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(onlyDocument(result.stdout)).toContain(".agents/rules.md");
+
+    // IDE session skips the cloud branch altogether, even with a differing fingerprint.
+    const ide = runPreflight(
+      CURSOR_HOOK,
+      { BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "deadbeef" },
+      '{"is_background_agent": false}',
+      { cwd },
+    );
+    expect(ide.status).toBe(0);
+    expect(ide.stderr).toBe("");
+  });
+
+  it("background agent with an unset or differing BKIT_CLOUD_ALLOWLIST_FINGERPRINT warns once naming .cursor/bkit-cloud.md and exits 0", () => {
+    const cwd = withAllowlist(
+      JSON.stringify({
+        domains: ["github.com"],
+        fingerprint: "11111111",
+        widenedFingerprint: "abcd1234",
+      }),
+    );
+
+    const unset = runPreflight(CURSOR_HOOK, {}, BACKGROUND, { cwd });
+    expect(unset.status).toBe(0);
+    expect(onlyDocument(unset.stdout)).toContain(".agents/rules.md");
+    expect(unset.stderr.trim().split("\n")).toHaveLength(1);
+    expect(unset.stderr).toContain(".cursor/bkit-cloud.md § Network access");
+    expect(unset.stderr).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
+    expect(unset.stderr).toContain("abcd1234");
+
+    const differing = runPreflight(
+      CURSOR_HOOK,
+      { BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "deadbeef" },
+      BACKGROUND,
+      { cwd },
+    );
+    expect(differing.status).toBe(0);
+    expect(onlyDocument(differing.stdout)).toContain(".agents/rules.md");
+    expect(differing.stderr.trim().split("\n")).toHaveLength(1);
+    expect(differing.stderr).toContain(".cursor/bkit-cloud.md § Network access");
+    expect(differing.stderr).toContain("deadbeef");
+    expect(differing.stderr).toContain("abcd1234");
+
+    const malformed = runPreflight(
+      CURSOR_HOOK,
+      { BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "not-hex-SECRET-value" },
+      BACKGROUND,
+      { cwd },
+    );
+    expect(malformed.status).toBe(0);
+    expect(onlyDocument(malformed.stdout)).toContain(".agents/rules.md");
+    expect(malformed.stderr.trim().split("\n")).toHaveLength(1);
+    expect(malformed.stderr).toContain(".cursor/bkit-cloud.md § Network access");
+    expect(malformed.stderr).toContain("abcd1234");
+    expect(malformed.stderr).not.toContain("not-hex-SECRET-value");
+  });
+
+  it("background agent with no widenedFingerprint or no jq skips the allowlist check and exits 0", () => {
+    const olderInstall = withAllowlist(
+      JSON.stringify({ domains: ["github.com"], fingerprint: "11111111" }),
+    );
+    const noField = runPreflight(CURSOR_HOOK, {}, BACKGROUND, { cwd: olderInstall });
+    expect(noField.status).toBe(0);
+    expect(noField.stderr).toBe("");
+
+    const badJson = withAllowlist("{ not valid json\n");
+    const invalid = runPreflight(CURSOR_HOOK, {}, BACKGROUND, { cwd: badJson });
+    expect(invalid.status).toBe(0);
+    expect(invalid.stderr).toBe("");
+
+    const missingFile = runPreflight(CURSOR_HOOK, {}, BACKGROUND, { cwd: fixtureRepo("none") });
+    expect(missingFile.status).toBe(0);
+    expect(missingFile.stderr).toBe("");
+
+    const withField = withAllowlist(
+      JSON.stringify({
+        domains: ["github.com"],
+        fingerprint: "11111111",
+        widenedFingerprint: "abcd1234",
+      }),
+    );
+    const withoutJq = runPreflight(CURSOR_HOOK, {}, BACKGROUND, {
+      cwd: withField,
+      path: noJqPath(),
+    });
+    expect(withoutJq.status).toBe(0);
+    expect(onlyDocument(withoutJq.stdout)).toContain(".agents/rules.md");
+    expect(withoutJq.stderr.trim().split("\n")).toHaveLength(1);
+    expect(withoutJq.stderr).toMatch(/jq/i);
+    expect(withoutJq.stderr).toMatch(/skip/i);
+  });
 });
 
 describe("preflight.sh — the rules-read advisory", () => {

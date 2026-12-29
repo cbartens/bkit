@@ -10,7 +10,7 @@ import * as path from "node:path";
 import type { WriteSet } from "../write.js";
 import type { TokenMap } from "../placeholders.js";
 import type { ModuleFlag, CloudVariant } from "../../cli.js";
-import type { EffortMap } from "../../render/models.js";
+import type { EffortMap, RaisedSubagentSpec } from "../../render/models.js";
 import type { PreflightFinding } from "../../checks/before/index.js";
 import { getCoreRoot, getSharedRoot } from "../../shared/package-roots.js";
 import { getInstallManifest, type IssueTracker } from "../manifest.js";
@@ -73,6 +73,20 @@ export interface ModuleContext {
    */
   effortMap: EffortMap;
   /**
+   * Raised subagent twin definitions parsed from `.bkit/prompts.md` `### Raised subagent pins`.
+   * Optional so isolated unit-test harnesses can omit them; production install, upgrade, and
+   * uninstall always populate them.
+   */
+  raisedSubagents?: readonly RaisedSubagentSpec[];
+  /** Anthropic (Claude) model lookup including raised twins, from `.bkit/prompts.md` § Models. */
+  anthropicModelLookup?: Map<string, string>;
+  /** Default/Claude raised effort lookup (`name -> effort | null`). */
+  raisedEffortLookup?: Map<string, string | null>;
+  /** Per-host resolved raised effort lookups (`host -> (name -> effort | null)`). */
+  raisedEffortByHost?: Partial<
+    Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity", Map<string, string | null>>
+  >;
+  /**
    * opencode provider chosen via `--opencode=<provider>`. null = not specified.
    * Used by runOpencodeModule to seed the provider block in opencode.json.
    */
@@ -116,6 +130,21 @@ export interface ModuleContext {
    * (commands/install/install.ts) and upgrade (commands/install/upgrade.ts) set it.
    */
   installedModules?: ReadonlySet<ModuleFlag>;
+  /**
+   * Configured compaction window (`bkit.providers.autoCompactWindow`) for Claude subagent rendering.
+   * Optional: defaults to `CONFIG_DEFAULTS.autoCompactWindow` (400000) when absent in isolated tests.
+   */
+  autoCompactWindow?: number;
+  /**
+   * Count of existing `.claude/agents/bkit-*.md` writes that differed solely on their
+   * `autoCompactWindow:` frontmatter line. Incremented by `renderClaudeAgentsCommands`.
+   */
+  autoCompactWindowOnlyWrites?: number;
+  /**
+   * Set by core's `postDispatch` when `.bkit/version` has a drift cause independent of
+   * `wroteEntries > 0` (version change, stale rendered hash, pruned entry, or derived allows change).
+   */
+  versionPinIndependentDrift?: boolean;
 }
 
 export type ModuleFn = (ctx: ModuleContext) => void;

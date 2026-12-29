@@ -224,12 +224,15 @@ export const NEXT_LABEL_PREFIX = "next:";
 
 /** The issue label that opts a feature into CI auto-routing. */
 export const AUTO_LABEL = "bkit:auto";
+export const QUESTION_LABEL = "bkit:question";
 /** Commit-subject suffix the CI auto-route gate matches; carried only while the issue has `AUTO_LABEL`. */
 export const AUTO_ROUTE_SUFFIX = " bkit [auto route]";
 
 export interface LabelTransition {
   phase?: string;
   failed?: boolean;
+  question?: boolean;
+  next?: string | null;
 }
 
 export function transitionLabels(current: string[], t: LabelTransition) {
@@ -246,9 +249,23 @@ export function transitionLabels(current: string[], t: LabelTransition) {
     for (const l of have) if (l.startsWith(NEXT_LABEL_PREFIX)) remove.add(l);
     want(label, true);
   }
-  // A phase starting supersedes any earlier Failure Path.
-  const failed = t.failed ?? (t.phase !== undefined ? false : undefined);
+  if (t.next !== undefined) {
+    const label =
+      t.next === undefined || t.next === null || t.next === "none"
+        ? null
+        : `${NEXT_LABEL_PREFIX}${t.next}`;
+    for (const l of have) if (l.startsWith(NEXT_LABEL_PREFIX) && l !== label) remove.add(l);
+    if (label !== null) want(label, true);
+  }
+  if (t.question === true)
+    for (const label of have) if (label.startsWith(NEXT_LABEL_PREFIX)) remove.add(label);
+  // A phase starting or question waiting supersedes any earlier Failure Path.
+  const failed = t.failed ?? (t.phase !== undefined || t.question === true ? false : undefined);
   if (failed !== undefined) want("bkit:failed", failed);
+  const question =
+    t.question ??
+    (t.phase !== undefined || t.failed === true || t.next !== undefined ? false : undefined);
+  if (question !== undefined) want(QUESTION_LABEL, question);
   return {
     add,
     remove: [...remove],
@@ -259,7 +276,7 @@ export function transitionLabels(current: string[], t: LabelTransition) {
 /**
  * The issue state the workflows set for the same transition, on a tracker whose
  * board status is the issue state: `bkit.tracker.linear` or `bkit.tracker.jira`. A shipped
- * or failed issue waits on a human (`review`); a phase starting is `progress`.
+ * or failed issue or an open question waits on a human (`review`); a phase starting is `progress`.
  * The workflows write it alone, so a name the team or project lacks leaves the
  * labels landed. Null under github (the Projects v2 board moves instead) and
  * none, or when the transition sets no state.
@@ -272,7 +289,7 @@ export function trackerState(
   const states =
     cfg.issueTracker === "linear" ? cfg.linear : cfg.issueTracker === "jira" ? cfg.jira : null;
   if (states === null) return null;
-  if (t.phase === "merged" || t.failed === true) return states.review;
+  if (t.phase === "merged" || t.failed === true || t.question === true) return states.review;
   if (t.phase !== undefined) return states.progress;
   if (board === "review") return states.review;
   if (board === "progress") return states.progress;
@@ -346,6 +363,11 @@ function boardPayload(
 /** The flags of a label transition, checked. */
 function labelTransition(ctx: RunContext): { t: LabelTransition; board: BoardState | undefined } {
   const phase = str(ctx.flags.phase);
+  const next = str(ctx.flags.next);
+  if (next !== undefined && !["design", "plan", "build", "debug", "ship", "none"].includes(next))
+    throw new CommandError(EXIT.USAGE, "--next must be design, plan, build, debug, ship, or none");
+  if (phase !== undefined && next !== undefined)
+    throw new CommandError(EXIT.USAGE, "--phase cannot be combined with --next");
   if (phase !== undefined && !PHASE_LABELS.includes(`bkit:${phase}`)) {
     throw new CommandError(
       EXIT.USAGE,
@@ -353,13 +375,22 @@ function labelTransition(ctx: RunContext): { t: LabelTransition; board: BoardSta
     );
   }
   const failed = onOff(ctx.flags.failed, "failed");
+  const question = onOff(ctx.flags.question, "question");
+  if (question === true && (phase !== undefined || failed === true || next !== undefined))
+    throw new CommandError(
+      EXIT.USAGE,
+      "--question=on cannot be combined with --phase, --failed=on or --next",
+    );
   if (phase !== undefined && failed === true)
     throw new CommandError(EXIT.USAGE, "--phase clears bkit:failed; drop --failed=on");
   const board = str(ctx.flags.board);
   if (board !== undefined && !BOARD_STATES.has(board)) {
     throw new CommandError(EXIT.USAGE, "--board must be progress or review");
   }
-  return { t: { phase, failed }, board: board as BoardState | undefined };
+  return {
+    t: { phase, failed, question, next: next === "none" ? null : next },
+    board: board as BoardState | undefined,
+  };
 }
 
 type BoardState = "progress" | "review";
@@ -390,7 +421,7 @@ function labelsVerb(ctx: RunContext): number | Promise<number> {
 /**
  * `--write`: read the issue's labels, write the transition (and the Linear / Jira
  * state), then move the board item. Each write that fails prints `done: false`
- * with its reason; the workflow sends the printed payload through the MCP instead.
+ * with its reason; unknown labels are null so fallback cannot replace them.
  */
 async function labelsWrite(ctx: RunContext): Promise<number> {
   const { t, board } = labelTransition(ctx);
@@ -418,18 +449,19 @@ async function labelsWrite(ctx: RunContext): Promise<number> {
   const read = await attempt("labels", ctx.log, async () => {
     current = await readLabels(target);
   });
-  const out = transitionOut(ctx, current, t, board);
-  const tracker =
-    "done" in read && !read.done
-      ? read
-      : await attempt("labels", ctx.log, () =>
-          writeLabels(target, {
-            add: out.add,
-            remove: out.remove,
-            labels: out.labels,
-            state: out.trackerState,
-          }),
-        );
+  const readFailed = "done" in read && !read.done;
+  const transition = transitionOut(ctx, current, t, board);
+  const out = readFailed ? { ...transition, labels: null } : transition;
+  const tracker = readFailed
+    ? read
+    : await attempt("labels", ctx.log, () =>
+        writeLabels(target, {
+          add: transition.add,
+          remove: transition.remove,
+          labels: transition.labels,
+          state: transition.trackerState,
+        }),
+      );
   let boardWrite: TrackerOutcome | null = null;
   const project = readBkitConfig(repoRoot(ctx.cwd)).github;
   if (payload !== null && board !== undefined && project.project) {
@@ -468,12 +500,11 @@ const FIELD_LABELS: Record<string, string> = {
   scope: "Scope",
   group: "Group",
   attempt: "Attempt",
-  strategy: "Strategy",
 };
 
 /**
  * ` - Name: value` fields in the order the flags were given — the templates order
- * them differently step to step (Strategy before or after Attempt), and each
+ * them differently step to step (Group before or after Attempt), and each
  * template's order is kept. Relies on parseFlags filling its result in argv order.
  */
 function headerFields(ctx: RunContext): Array<[string, string]> {
@@ -1001,16 +1032,26 @@ export const issuesCommand: CommandSpec = {
       run: blockedByVerb,
     },
     labels: {
-      summary: "Label arithmetic for a transition, the tracker state, and the board payload.",
+      summary: "Phase or next-workflow label arithmetic, the tracker state, and the board payload.",
       use: "workflow",
       flags: [
         { name: "label", type: "string", repeatable: true, help: "a label the issue carries now" },
         {
           name: "phase",
           type: "string",
-          help: "set this phase: design | plan | build | debug | ship | merged (drops next:* and bkit:failed)",
+          help: "set this phase: design | plan | build | debug | ship | merged (drops next:*, bkit:failed and bkit:question)",
         },
         { name: "failed", type: "string", help: "bkit:failed on | off (a phase implies off)" },
+        {
+          name: "question",
+          type: "string",
+          help: "bkit:question on | off (on keeps the phase, clears next:* and bkit:failed, and sets review state)",
+        },
+        {
+          name: "next",
+          type: "string",
+          help: "set next workflow: design | plan | build | debug | ship | none (keeps the phase; refuses --phase)",
+        },
         {
           name: "board",
           type: "string",
@@ -1032,7 +1073,8 @@ export const issuesCommand: CommandSpec = {
       output: {
         add: "labels to add",
         remove: "labels to remove",
-        labels: "the full label set to write",
+        labels:
+          "the full label set to write; null after a failed read: the fallback reads the issue's labels once and applies `add` / `remove`",
         changed: "whether add or remove is non-empty",
         autoRouteSuffix: `"${AUTO_ROUTE_SUFFIX}" when the label set carries ${AUTO_LABEL}, else ""`,
         trackerState:
@@ -1078,7 +1120,6 @@ export const issuesCommand: CommandSpec = {
         { name: "group", type: "string", help: "header field Group (x of x/y)" },
         { name: "group-count", type: "string", help: "y of Group x/y" },
         { name: "attempt", type: "string", help: "header field Attempt" },
-        { name: "strategy", type: "string", help: "header field Strategy" },
         {
           name: "field",
           type: "string",

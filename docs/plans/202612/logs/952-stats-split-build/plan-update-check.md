@@ -5,7 +5,7 @@ Existence: 0
 
 # Plan Check
 
-Plan: `docs/plans/202612/952-stats-split-build-plan.md`. Caps: 5 tasks and 25 TEST FIRST tests per group; 10 tests across 3 test files per task.
+Plan: `docs/plans/202612/logs/952-stats-split-build/plan-v2-reviewed.md`. Caps: 5 tasks and 25 TEST FIRST tests per group; 10 tests across 3 test files per task.
 
 ## Groups
 
@@ -13,8 +13,8 @@ Plan: `docs/plans/202612/952-stats-split-build-plan.md`. Caps: 5 tasks and 25 TE
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
 | 1 | Failed-run outcome rows, closed-list causes, and failed-runs stats | 3 | 9 | 9.4 |
-| 2 | Five-way time split, Claude transcript idle reader, harvest parity, and concurrency advice | 3 | 11 | 11.9 |
-| 3 | Lock-wait status-file timings, workflow test-span emitters, machine-lock migration, and docs/dist sync | 4 | 7 | 13.2 |
+| 2 | Five-way time split, Claude transcript idle reader, harvest parity, and concurrency advice | 3 | 11 | 13.0 |
+| 3 | Lock-wait status-file timings, workflow test-span emitters, machine-lock migration, and docs/dist sync | 4 | 7 | 15.1 |
 
 ## Tasks
 

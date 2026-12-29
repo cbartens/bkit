@@ -5,6 +5,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseJson, readTextFile } from "../../shared/json.js";
+import { oneLine } from "../../shared/text.js";
+/** Longest an ask rule may be when shown in a finding, in characters. */
+const ASK_ENTRY_MAX = 200;
 const USER_FILES = [
     {
         host: "claude",
@@ -86,7 +89,7 @@ function asObject(value) {
         ? value
         : null;
 }
-/** Ask entries in a JSON host file: Claude/Cursor `permissions.ask`, OpenCode `permission.*: ask`. */
+/** Ask entries: Claude/Cursor `permissions.ask`, OpenCode V1 `permission` and V2 `permissions` (2.1.4). */
 function jsonAsks(doc) {
     const out = [];
     const ask = asObject(doc["permissions"])?.["ask"];
@@ -94,6 +97,16 @@ function jsonAsks(doc) {
         for (const row of ask)
             if (typeof row === "string")
                 out.push(row);
+    const rules = doc["permissions"];
+    if (Array.isArray(rules)) {
+        for (const row of rules) {
+            const rule = asObject(row);
+            if (typeof rule?.["action"] !== "string" || rule["effect"] !== "ask")
+                continue;
+            const resource = typeof rule["resource"] === "string" ? `.${rule["resource"]}` : "";
+            out.push(`${rule["action"]}${resource}: ask`);
+        }
+    }
     const permission = asObject(doc["permission"]);
     for (const [tool, value] of Object.entries(permission ?? {})) {
         const table = asObject(value);
@@ -200,7 +213,11 @@ function readLocalAsks(cwd) {
     return byFile;
 }
 function askFinding(id, where, entries, local) {
-    const shown = entries.slice(0, 5).join("; ");
+    const file = oneLine(where);
+    const shown = entries
+        .slice(0, 5)
+        .map((entry) => oneLine(entry, ASK_ENTRY_MAX))
+        .join("; ");
     const more = entries.length > 5 ? ` (+${entries.length - 5} more)` : "";
     const owner = local
         ? "they are this repo's own rules"
@@ -208,14 +225,17 @@ function askFinding(id, where, entries, local) {
     return {
         id,
         severity: "advisory",
-        detect: `${where} holds ${entries.length} ask rule${entries.length === 1 ? "" : "s"}: ${shown}${more}. The guard refuses a recoverable command once instead of asking, so an ask here halts a run until a person answers.`,
-        action: `bkit leaves these rows in place because ${owner}. An ask rule makes the host stop and wait for a person, so an unattended run halts at that command. If runs should not wait for a row, remove it from ${where}.`,
+        detect: `${file} holds ${entries.length} ask rule${entries.length === 1 ? "" : "s"}: ${shown}${more}. The guard refuses a recoverable command once instead of asking, so an ask here halts a run until a person answers.`,
+        action: `bkit leaves these rows in place because ${owner}. An ask rule makes the host stop and wait for a person, so an unattended run halts at that command. If runs should not wait for a row, remove it from ${file}.`,
     };
 }
 function idFor(prefix, where) {
     return `${prefix}-${where.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.slice(0, 120);
 }
-/** Ask rules in the repo-local host files (`.claude/settings.local.json`, Codex rules, `opencode.json`, Cursor). */
+/**
+ * Ask rules in the repo-local host files (`.claude/settings.local.json`, Codex rules,
+ * `opencode.json`, Cursor).
+ */
 export function detectHostPermissionAsks(cwd) {
     return [...readLocalAsks(cwd)].map(([file, entries]) => askFinding(idFor("host-local-ask", file), file, entries, true));
 }
@@ -226,6 +246,7 @@ function codexValue(top, key) {
     const hit = new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, "m").exec(top);
     return hit?.[1] ?? null;
 }
+// OpenCode has no separate global permission-mode preset; jsonAsks checks its permission rules.
 function alignmentFindings(host, file, text) {
     const out = [];
     const push = (key, detect, action) => void out.push({
@@ -243,6 +264,14 @@ function alignmentFindings(host, file, text) {
         const reviewer = codexValue(top, "approvals_reviewer");
         if (reviewer === "user") {
             push("approvals-reviewer", `approvals_reviewer = "user" routes every approval to a person.`, `Remove approvals_reviewer or set it to "auto_review" in ${file}. bkit does not write this file.`);
+        }
+        const sandboxMode = codexValue(top, "sandbox_mode");
+        const defaultPermissions = codexValue(top, "default_permissions");
+        if (sandboxMode !== null && defaultPermissions !== null) {
+            push("sandbox-override", `sandbox_mode = "${sandboxMode}" silently overrides default_permissions = "${defaultPermissions}", so the permission profile does not take effect.`, `Remove legacy sandbox_mode (and any [sandbox_workspace_write] table) from ${file} so default_permissions = "${defaultPermissions}" (for example [permissions.bkit] with extends = ":workspace", ".git" = "write", ".git/hooks" = "read", and network.enabled = true) takes effect. Warning: setting default_permissions = "bkit" with network.enabled = true in ~/.codex/config.toml applies workstation-wide across all Codex repositories. To opt in per repository, configure .codex/config.toml. To opt in per session, put default_permissions = "bkit" and [permissions.bkit] in ~/.codex/bkit.config.toml and run codex --profile bkit, or keep default_permissions = ":workspace" with [permissions.bkit] in ~/.codex/config.toml and run codex -c default_permissions=bkit (never omit default_permissions in ~/.codex/config.toml when defining [permissions.bkit]). Note: .git/config stays writable so Git can update branch tracking config, so setting .git/hooks read-only does not stop Git config directives. bkit-guardrails.cjs catches git config core.hooksPath only in trusted .codex/ repos and does not block direct .git/config edits or core.fsmonitor, core.sshCommand, credential.helper, or diff.external. Use [permissions.bkit] only on trusted repositories. bkit does not write this file.`);
+        }
+        else if (sandboxMode === "workspace-write") {
+            push("sandbox-mode", `sandbox_mode = "workspace-write" keeps .git read-only, which blocks git worktree add during bkit worktrees setup.`, `Remove legacy sandbox_mode (and any [sandbox_workspace_write] table) from ${file} and add default_permissions = "bkit" with [permissions.bkit] (extends = ":workspace", network.enabled = true) and [permissions.bkit.filesystem.":workspace_roots"] (".git" = "write", ".git/hooks" = "read"). Warning: setting default_permissions = "bkit" with network.enabled = true in ~/.codex/config.toml applies workstation-wide across all Codex repositories. To opt in per repository, configure .codex/config.toml. To opt in per session, put default_permissions = "bkit" and [permissions.bkit] in ~/.codex/bkit.config.toml and run codex --profile bkit, or keep default_permissions = ":workspace" with [permissions.bkit] in ~/.codex/config.toml and run codex -c default_permissions=bkit (never omit default_permissions in ~/.codex/config.toml when defining [permissions.bkit]). Note: .git/config stays writable so Git can update branch tracking config, so setting .git/hooks read-only does not stop Git config directives. bkit-guardrails.cjs catches git config core.hooksPath only in trusted .codex/ repos and does not block direct .git/config edits or core.fsmonitor, core.sshCommand, credential.helper, or diff.external. Use [permissions.bkit] only on trusted repositories. bkit does not write this file.`);
         }
         return out;
     }

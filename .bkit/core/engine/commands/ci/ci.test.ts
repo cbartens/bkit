@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 import { runCommand } from "../lib";
+import { testsCommand } from "../workflow/tests";
 import {
   ciCommand,
   EXIT_VALE_FAILED,
@@ -29,6 +30,7 @@ const ENV_KEYS = [
   "PATH",
   "TMPDIR",
   "SLOP_BASE_REF",
+  "BKIT_SLOP_RUN_START_BASE",
   "FAKE_SLOP_JSON",
   "FAKE_SLOP_EXIT",
   "FAKE_SLOP_LOG",
@@ -61,6 +63,7 @@ const diedOfSigterm = (res: { status: number | null; signal: NodeJS.Signals | nu
 beforeEach(() => {
   savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   delete process.env.SLOP_BASE_REF;
+  delete process.env.BKIT_SLOP_RUN_START_BASE;
   // The base worktree lands under os.tmpdir(); a private TMPDIR lets each test prove it was removed.
   tmpRoot = mkdir("bkit-ci-tmp-");
   process.env.TMPDIR = tmpRoot;
@@ -507,6 +510,234 @@ describe("bkit ci slop — real slop-scan", () => {
     process.env.PATH = pathWith(REPO_BIN);
     return { cwd, base };
   };
+
+  it(
+    "a local build excludes inherited findings against stale origin/dev and still rejects a feature finding",
+    async () => {
+      const { cwd, base: a } = realRepo({ "x.ts": CLEAN });
+      git(cwd, "update-ref", "refs/remotes/origin/dev", a);
+      // The gate calls the source command in a real child; slop-scan is the installed binary.
+      const driver = path.join(mkdir("bkit-ci-gate-"), "slop.mts");
+      fs.writeFileSync(
+        driver,
+        [
+          `import { runCommand } from ${JSON.stringify(path.join(__dirname, "..", "lib.ts"))};`,
+          `import { ciCommand } from ${JSON.stringify(path.join(__dirname, "ci.ts"))};`,
+          'process.exitCode = await runCommand(["ci", "slop", "--json"], [ciCommand], { classicVerbs: new Set(), cwd: process.cwd() });',
+        ].join("\n"),
+      );
+      write(
+        cwd,
+        "package.json",
+        JSON.stringify({
+          scripts: {
+            "bkit:gate:static": `${JSON.stringify(requireTsx())} ${JSON.stringify(driver)}`,
+          },
+        }),
+      );
+      write(cwd, ".gitignore", "/logs/\n/docs/plans/\n");
+      write(cwd, "y.ts", EMPTY_CATCH);
+      const b = commit(cwd, "local dev inherits a finding");
+      git(cwd, "branch", "dev", b);
+      const featureBranch = git(cwd, "branch", "--show-current");
+      const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+      write(
+        cwd,
+        statusRel,
+        `${JSON.stringify({ type: "workflow-started", workflow: "build", parentSha: b, at: "2026-12-01T00:00:00Z" })}\n`,
+      );
+      write(cwd, "feature.txt", "feature work without a finding\n");
+      commit(cwd, "feature work");
+      git(cwd, "checkout", "dev");
+      write(cwd, "later.txt", "local dev advanced\n");
+      const laterDev = commit(cwd, "advance dev after run start");
+      git(cwd, "checkout", featureBranch);
+      expect(git(cwd, "merge-base", "dev", "HEAD")).toBe(b);
+      expect(git(cwd, "rev-parse", "dev")).toBe(laterDev);
+      expect(git(cwd, "rev-parse", "origin/dev")).toBe(a);
+      expect(process.env.SLOP_BASE_REF).toBeUndefined();
+
+      // The explicitly supplied scanner base is a guard; the gate below supplies none.
+      const explicit = await run(cwd, [`--base=${b}`]);
+      expect(explicit.code).toBe(0);
+      expect(explicit.json).toMatchObject({ base: b, passed: true, findings: [] });
+      const stale = await run(cwd, [`--base=${a}`]);
+      expect(stale.code).toBe(1);
+      expect(stale.json.findings).toContainEqual(expect.objectContaining({ path: "y.ts" }));
+
+      const gate = async (log: string) => {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await runCommand(
+          [
+            "tests",
+            "run",
+            "--gate=bkit:gate:static",
+            `--file=${statusRel}`,
+            "--workflow=build",
+            "--step=build-group-gate-1",
+            `--log=${log}`,
+            "--json",
+          ],
+          [testsCommand],
+          {
+            classicVerbs: new Set(),
+            cwd,
+            io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+          },
+        );
+        const text = fs.readFileSync(path.join(cwd, log), "utf8");
+        const scannerLine = text.split("\n").find((line) => line.startsWith('{"passed":'));
+        expect(scannerLine, text).toBeDefined();
+        return {
+          code,
+          result: JSON.parse(out.join("")) as Record<string, unknown>,
+          scanner: JSON.parse(scannerLine!) as Record<string, unknown>,
+          err: err.join(""),
+          text,
+        };
+      };
+      const inherited = await gate("logs/inherited.log");
+      expect(inherited.code, inherited.text).toBe(0);
+      expect(inherited.result).toMatchObject({ verdict: "PASS", exitCode: 0 });
+      expect(inherited.scanner).toMatchObject({ base: b, passed: true, findings: [] });
+      expect(inherited.err).toContain(`slop base: ${b} — the run's start commit`);
+
+      write(cwd, "z.ts", EMPTY_CATCH.replace("risky", "featureRisk"));
+      commit(cwd, "feature introduces a finding");
+      const feature = await gate("logs/feature.log");
+      expect(feature.code, feature.text).toBe(1);
+      expect(feature.result).toMatchObject({ verdict: "FAIL", exitCode: 1 });
+      expect(feature.scanner).toMatchObject({ base: b, passed: false });
+      expect(feature.scanner.findings).toContainEqual(expect.objectContaining({ path: "z.ts" }));
+      expect(feature.scanner.findings).not.toContainEqual(
+        expect.objectContaining({ path: "y.ts" }),
+      );
+      expect(git(cwd, "rev-parse", "origin/dev")).toBe(a);
+      expectCleaned(cwd);
+    },
+    localLimit(60_000),
+  );
+
+  it(
+    "run-start gates reject an uncommitted feature finding while HEAD still equals the start",
+    async () => {
+      const { cwd, base: a } = realRepo({ "x.ts": CLEAN });
+      git(cwd, "update-ref", "refs/remotes/origin/dev", a);
+      git(cwd, "checkout", "-qb", "feat/1-x");
+      const driver = path.join(mkdir("bkit-ci-dirty-gate-"), "slop.mts");
+      fs.writeFileSync(
+        driver,
+        [
+          `import { runCommand } from ${JSON.stringify(path.join(__dirname, "..", "lib.ts"))};`,
+          `import { ciCommand } from ${JSON.stringify(path.join(__dirname, "ci.ts"))};`,
+          'process.exitCode = await runCommand(["ci", "slop", "--json"], [ciCommand], { classicVerbs: new Set(), cwd: process.cwd() });',
+        ].join("\n"),
+      );
+      write(
+        cwd,
+        "package.json",
+        JSON.stringify({
+          scripts: {
+            "bkit:gate:static": `${JSON.stringify(requireTsx())} ${JSON.stringify(driver)}`,
+          },
+        }),
+      );
+      write(cwd, ".gitignore", "/logs/\n/docs/plans/\n");
+      write(cwd, "y.ts", EMPTY_CATCH);
+      const b = commit(cwd, "local dev inherits a finding");
+      git(cwd, "branch", "dev", b);
+      const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+      write(
+        cwd,
+        statusRel,
+        `${JSON.stringify({ type: "workflow-started", workflow: "build", parentSha: b, at: "2026-12-01T00:00:00Z" })}\n`,
+      );
+      write(cwd, "z.ts", EMPTY_CATCH.replace("risky", "featureRisk"));
+      expect(process.env.SLOP_BASE_REF).toBeUndefined();
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(b);
+      expect(git(cwd, "rev-parse", "origin/dev")).toBe(a);
+      expect(git(cwd, "ls-files", "--others", "--exclude-standard")).toBe("z.ts");
+
+      const gate = async (argv: string[]) => {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+          classicVerbs: new Set(),
+          cwd,
+          io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+        });
+        return {
+          code,
+          result: JSON.parse(out.join("")) as Record<string, unknown>,
+          err: err.join(""),
+        };
+      };
+      // Execute both direct-call paths before asserting, so a regression shows both outcomes.
+      const direct = await gate([
+        "run",
+        "--gate=bkit:gate:static",
+        `--file=${statusRel}`,
+        "--workflow=build",
+        "--step=build-group-gate-2",
+        "--log=logs/dirty.log",
+      ]);
+      const changed = await gate(["changed", "--fallback=bkit:gate:static"]);
+      const outcomes = [
+        { ...direct, output: fs.readFileSync(path.join(cwd, "logs/dirty.log"), "utf8") },
+        { ...changed, output: changed.err },
+      ];
+      expect(outcomes.map((result) => result.code)).toEqual([1, 1]);
+      for (const outcome of outcomes) {
+        expect(outcome.result).toMatchObject({ verdict: "FAIL", exitCode: 1 });
+        const scannerLine = outcome.output
+          .split("\n")
+          .map((line) => line.replace(/^[^{]*/, ""))
+          .find((line) => line.startsWith('{"passed":'));
+        expect(scannerLine, outcome.output).toBeDefined();
+        const scanner = JSON.parse(scannerLine!) as Record<string, unknown>;
+        expect(scanner).toMatchObject({ base: b, passed: false, skipped: null });
+        expect(scanner.findings).toContainEqual(
+          expect.objectContaining({ path: "z.ts", ruleId: "defensive.empty-catch" }),
+        );
+        expect(scanner.findings).not.toContainEqual(expect.objectContaining({ path: "y.ts" }));
+      }
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(b);
+      expect(git(cwd, "ls-files", "--others", "--exclude-standard")).toBe("z.ts");
+      expectCleaned(cwd);
+    },
+    localLimit(60_000),
+  );
+
+  it("only an inferred run-start base scans a dirty HEAD, while explicit bases and clean trees skip", async () => {
+    const { cwd, base } = realRepo({ "x.ts": CLEAN });
+    const head = git(cwd, "rev-parse", "HEAD");
+    process.env.SLOP_BASE_REF = head;
+    process.env.BKIT_SLOP_RUN_START_BASE = head;
+    const clean = await run(cwd, []);
+    expect(clean.code).toBe(0);
+    expect(clean.json).toMatchObject({ passed: true, skipped: "base-is-head", base: head });
+
+    write(cwd, "z.ts", EMPTY_CATCH);
+    const inferred = await run(cwd, []);
+    expect(inferred.code).toBe(1);
+    expect(inferred.json).toMatchObject({ passed: false, skipped: null, base: head });
+    expect(inferred.json.findings).toContainEqual(expect.objectContaining({ path: "z.ts" }));
+    for (const argv of [[`--base=${head}`], [head]]) {
+      const explicit = await run(cwd, argv);
+      expect(explicit.code).toBe(0);
+      expect(explicit.json).toMatchObject({ passed: true, skipped: "base-is-head", base: head });
+    }
+    process.env.BKIT_SLOP_RUN_START_BASE = base;
+    const mismatched = await run(cwd, []);
+    expect(mismatched.code).toBe(0);
+    expect(mismatched.json).toMatchObject({ passed: true, skipped: "base-is-head", base: head });
+    delete process.env.BKIT_SLOP_RUN_START_BASE;
+    const inherited = await run(cwd, []);
+    expect(inherited.code).toBe(0);
+    expect(inherited.json).toMatchObject({ passed: true, skipped: "base-is-head", base: head });
+    expectCleaned(cwd);
+  });
 
   it(
     "a genuinely new finding fails the gate",

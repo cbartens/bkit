@@ -1,0 +1,56 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:186` — Success Criterion 5 in the Q1 draft contradicts Criterion 1 and current behaviour. The draft says "A clean install for any host raises none of these findings".
+  - **Status:** open
+- **P1-2** [CRITICAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:448` — The Antigravity half of Task 1 rests on a host fact that the repo docs contradict, and no open question covers it. Task 1 makes a `github` entry in an enabled `.agents/plugins/<name>/mcp_config.json` gate the `BKIT_GH_TOKEN` shell advisory.
+  - **Status:** open
+- **P1-3** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:426` — `DEPENDS ON` omits Task 1 for Tasks 3 and 4. Both tasks add cases inside `describe("#1041 — host-neutral MCP and drift checks")`, which Task 1 creates in `check.integration.test.ts`.
+  - **Status:** open
+- **P1-4** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:404` — The plan says `checks/after/` already imports `checks/tips/detect.ts`, but it does not. No file in `.bkit/core/engine/checks/after/` imports `checks/tips/detect`, while `checks/tips/catalogue.ts:40-42` imports `checks/after/auth.js` and `github.js`.
+  - **Status:** open
+- **P1-5** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:153` — The Breaking Changes row overstates the `GEMINI.md` exit-code change. `GEMINI.md` is written by `writeTier2` with html-comment markers (`install/modules/antigravity.ts:188`), which pushes an `update` write when the managed block differs (`install/write.ts:1207-1214`).
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:509` — Task 4's READ line points `findTemplateSource` at the wrong file. The function is defined in `.bkit/core/engine/shared/package-roots.ts:150`.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:531` — Task 5 does not list `.bkit/version`. `pnpm tsx .bkit/core/engine/cli.ts upgrade` records a new canonical hash for the re-rendered `.bkit/install.md`, so `.bkit/version` changes in the same commit.
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:236` — The board-sync docs will disagree with the new advisory text. After Task 3, the advisory names `.codex/config.toml` `http_headers` and `.agents/plugins/<name>/mcp_config.json`.
+  - **Status:** open
+- **P1-9** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:85` — Some edge cases have no matrix row. These Edge Cases rows have no `Derived Test Matrix` row: "A malformed ...
+  - **Status:** open
+- **P1-10** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:239` — `Suggested Scope Expansion` keeps an item that is already in scope. Row 5 (`1123-has-github-mcp-server-codex-opencode-parity`) says Task 1 covers it.
+  - **Status:** open
+- **P1-11** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:435` — No task reads `.bkit/authoring.md` before editing agent-read text. Tasks 1 and 3 rewrite advisory and tip text that agents act on, as well as rows of `.bkit/core/.bkit/install.md`.
+  - **Status:** open
+- **P1-12** [CRITICAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:539` — Task 5 words its doc-mirror check as a source-to-mirror match, a known-broken pattern, and omits `.bkit/version`. No upgrade can make `.bkit/install.md` byte-match its source.
+  - **Status:** open
+- **P1-13** [OPTIONAL] `.bkit/core/engine/checks/tips/detect.ts:395` — High-risk shared surfaces are touched and guarded only by existing tests. These are the surfaces:
+  - **Status:** open
+- **P1-14** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:463` — A header-only Codex sub-table may start creating a server entry. Today a statement at path length 4 is dropped (`detect.ts:415`), and a section header creates a table only for `[mcp_servers.<name>]` (`parseCodexMcpHeader`, `detect.ts:306`).
+  - **Status:** open
+- **P1-15** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:87` — The `.codex/hooks.json` drift check is not gated on a bkit Codex install.
+  - **Status:** open
+- **P1-16** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:106` — The `gh-mcp` tip text change has no assertion. Matrix row "The `gh-mcp` tip stays quiet for an OpenCode-only `github` server with the token set" checks `fires` only.
+  - **Status:** open
+- **P1-17** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:153` — The Breaking Changes row misstates the `GEMINI.md` exit-code change. The owner confirms this section, so the wording should be right.
+  - **Status:** open
+- **P1-18** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:17` — Two of the plan's code references are off.
+  - **Status:** open
+- **P1-19** [CRITICAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:44` — The Acceptance Scenario has no Narrative and no Success Criteria. The plan correctly writes the `⚠️ MISSING` marker, because #1041 is a bug-shape issue with no Narrative field, no design and no audit report, but the testable contract stays empty until the owner answers Q1; once the owner accepts the Q1 draft or writes their own, plan-update copies it word for word into `### Narrative` and `### Success Criteria` and re-checks every criterion against a `Derived Test Matrix` row.
+  - **Status:** open
+- **P1-20** [CRITICAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:85` — The malformed-config Edge Case has no Derived Test Matrix row and no test. The Edge Cases table promises that a malformed `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml` or `mcp_config.json` is skipped with no throw, and the new `listMcpServerHeaders` reader (Task 2) and the reworked `detectProjectsToolset` (Task 3) both carry that error handling, but no matrix row and no task names a test for it; add a Unit row (for example `listMcpServerHeaders skips a malformed JSON or TOML config without throwing`, target `.bkit/core/engine/checks/tips/detect.test.ts`, Task 2) and name it in Task 2's `DONE WHEN` or `TEST FIRST`, splitting the group if the 25-test cap is exceeded.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:192` — Q3 names identifiers before it says the question in plain English. The **Open questions** rule asks for the question, each option and the reason in plain English before any file, test or identifier is named; Q3's question text names `reconcileMcpJson`, `buildMcpJson`, `setConsumerBkitField` and the cloud module before the options.
+  - **Status:** open
+- **P1-22** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:235` — A "Needs your decision" item sits outside Open Questions. The `Suggested Scope Expansion` row for the `tracker-setup-github` action text ("Ensure the `github` MCP server is configured in `.mcp.json` and `.cursor/mcp.json`") asks the owner to decide, but no Open Question carries it with lettered options, a `Recommended` and a `Default if unanswered`.
+  - **Status:** open
+- **P1-23** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:316` — Reuse Inventory rows record only in-repo searches. The **Reuse Inventory** contract asks for in-repo, framework built-in and current-practice searches.
+  - **Status:** open
+- **P1-24** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:443` — The doc edits have no content check. Tasks 1 and 3 rewrite the `gh-mcp-token-*` and `github-project-board-sync-unconfigured` rows in `.bkit/core/.bkit/install.md`.
+  - **Status:** open
+- **P1-25** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:88` — The extra-keys Edge Case has no test for the three new JSON drift paths. The Edge Case says consumer-added groups in `.codex/hooks.json` or keys in `plugin.json` raise no drift.
+  - **Status:** open
+- **P1-26** [OPTIONAL] `docs/plans/202612/logs/1041-host-neutral-install/plan-v1-draft.md:486` — The detect wording in Task 3 must keep the phrase existing tests assert. Task 3 rewrites the missing phrase (today "the `projects` toolset is missing from `.mcp.json` `X-MCP-Toolsets`", `.bkit/core/engine/checks/after/github.ts:213`) to name each file.
+  - **Status:** open

@@ -7,7 +7,7 @@
  * envelope (ts/kind/repo/bkitVersion/step), validate each row against the stats
  * schema, compute ship's size fields, and fail open with
  * `[bkit-telemetry] append failed` — all pinned in
- * commands/workflow/workflows.test.ts (`bkit workflows close`) and
+ * commands/workflow/workflows-close.test.ts (`bkit workflows close`) and
  * commands/comply.test.ts.
  *
  * What stays here is the invariant that keeps those commands the ONLY writers:
@@ -80,5 +80,84 @@ describe("an invocation id handed to a subagent names that subagent", () => {
 
   it.each(handed)("$name: the invocation for @$agent carries --agent=$agent", ({ line, agent }) => {
     expect(line).toContain(`--agent=${agent}`);
+  });
+});
+
+/** Numbered sub-steps (`1. ...`, `2. ...`) inside the `## ` section matching `heading`. */
+function sectionSubSteps(content: string, heading: RegExp): string[][] {
+  const lines = content.split("\n");
+  const start = lines.findIndex((l) => /^## /.test(l) && heading.test(l));
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^## /.test(l));
+  const body = end < 0 ? rest : rest.slice(0, end);
+  const subSteps: string[][] = [];
+  for (const line of body) {
+    if (/^\d+\.\s/.test(line)) subSteps.push([line]);
+    else if (subSteps.length > 0) subSteps.at(-1)!.push(line);
+  }
+  return subSteps;
+}
+
+/** Whether `targetLine` is nested inside a `**If** \`TEST_ATTEMPT\`` guard in `subStepLines`. */
+function isNestedUnderTestAttemptGuard(
+  subStepLines: string[],
+  targetPredicate: (l: string) => boolean,
+): boolean {
+  const header = subStepLines[0] ?? "";
+  if (/^\d+\.\s+\*\*If\*\*\s+`TEST_ATTEMPT`/i.test(header)) return true;
+  const guardLine = subStepLines.find((l) => /\*\*If\*\*\s+`TEST_ATTEMPT`/i.test(l));
+  const targetLine = subStepLines.find(targetPredicate);
+  if (guardLine === undefined || targetLine === undefined) return false;
+  return targetLine.search(/\S/) > guardLine.search(/\S/);
+}
+
+/**
+ * `ledgers append` refuses a decision row without `--invocation`, so every
+ * dispatch of a subagent that writes decision rows must hand it an Invocation id.
+ */
+describe("a decision-writing subagent is handed an Invocation id", () => {
+  it("every dispatch of a decision-writing subagent hands it an Invocation id", () => {
+    const dispatch =
+      /invoke `@(bkit-plan-generate|bkit-plan-update|bkit-debug-failure-remediate)`/i;
+    const idRef = /invocation( id)?: `?\{[A-Z_]*INVOCATION\}/i;
+    const dispatches = WORKFLOW_FILES.flatMap((name) => {
+      const lines = fs.readFileSync(path.join(WORKFLOWS_DIR, name), "utf-8").split("\n");
+      return lines
+        .map((line, i) => ({
+          at: `${name}:${i + 1}`,
+          line,
+          next: lines.slice(i + 1, i + 2).join(""),
+        }))
+        .filter((l) => dispatch.test(l.line));
+    });
+    const missing = dispatches
+      .filter((d) => ![d.line, d.next].some((l) => idRef.test(l)))
+      .map((d) => d.at);
+    const seen = dispatches.length;
+    expect(seen).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
+  });
+
+  it("build Step 14 mints the subagent invocation unconditionally outside the resume-only TEST_ATTEMPT guard", () => {
+    const build = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf-8");
+    const subSteps = sectionSubSteps(build, /Step 14 — Failure Remediate/);
+    const isStep14Invocation = (l: string) =>
+      /status invocation\b[^\n]*--step=build-failure-remediate[^\n]*--agent=bkit-debug-failure-remediate/.test(
+        l,
+      );
+    const invIdx = subSteps.findIndex((s) => s.some(isStep14Invocation));
+    const dispatchIdx = subSteps.findIndex((s) =>
+      s.some((l) => l.includes("Invoke `@bkit-debug-failure-remediate`")),
+    );
+    expect(
+      invIdx,
+      "Step 14 mints status invocation for bkit-debug-failure-remediate",
+    ).toBeGreaterThanOrEqual(0);
+    expect(dispatchIdx, "Step 14 invokes @bkit-debug-failure-remediate").toBeGreaterThan(invIdx);
+    expect(
+      isNestedUnderTestAttemptGuard(subSteps[invIdx]!, isStep14Invocation),
+      "status invocation must run unconditionally outside the resume-only TEST_ATTEMPT guard",
+    ).toBe(false);
   });
 });

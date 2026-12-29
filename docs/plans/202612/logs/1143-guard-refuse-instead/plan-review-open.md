@@ -1,0 +1,46 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:21` — Related Issues misses two open issues that edit the same functions and test file. The plan says the tracker search was inconclusive, but `plan-related-issues.md` was refreshed by `plan-fetch-context` after `plan-generate` ran, and it now holds #1282 and #1279.
+  - **Status:** open
+- **P1-2** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:153` — Q3 leaves out #1234's conditional Cursor row and #1279's claim on the exemption. #1234 also writes a `--by=owner` ask row into `.cursor/cli.json` "if Cursor CLI supports a project-level ask rule".
+  - **Status:** open
+- **P1-3** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:421` — Task 3 leaves `.bkit/version` out of its UPDATE lines. `pnpm tsx .bkit/core/engine/cli.ts upgrade` re-pins the canonical hash of `.bkit/providers.md`, so Task 3 changes `.bkit/version` too, and an uncommitted re-pin shows as drift in `bkit check`.
+  - **Status:** open
+- **P1-4** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:425` — Task 3's `dist/` check for `permissions` already passes today. `dist/checks/after/host-permissions.js` already contains `permissions`, so this part of `DONE WHEN` proves nothing about Task 2 reaching `dist/`.
+  - **Status:** open
+- **P1-5** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:56` — No test row covers the new Cursor branch on a file that cannot be parsed. The Edge Cases row "`~/.cursor/cli-config.json` is not valid JSON → No finding" and Process Sketch bullet 5 describe a behaviour of new code.
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:139` — The second `[check this first]` assumption is checked only after the build. If `"unrestricted"` turns off the guard hook, Task 1's action text must name `"auto-review"` instead.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:72` — The Edge Cases do not cover an OpenCode V2 ask that a later rule overrides. The plan cites the V2 `permissions` array as "Ordered tool permission rules", so a later `allow` for the same `action` and `resource` makes an earlier `ask` dead, but `jsonAsks` would still list it.
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:387` — Task 1's header-comment edit adds a second host list to maintain. The file header comment lists no hosts today, so "names Cursor among the hosts whose user-level mode setting is checked" adds a new host list.
+  - **Status:** open
+- **P1-9** [OPTIONAL] `plan-v1-draft.md:425` — Name a `package.json` in Task 3's dogfood repo. A bare `git init` scratch repo has no `package.json`, so preflight raises the `no-package-json` blocker and both `install --cursor` and `check` exit 1 before Phase 3; `.bkit/advisories.md` never gets the two advisories.
+  - **Status:** open
+- **P1-10** [OPTIONAL] `plan-v1-draft.md:425` — Use a V2-only token in Task 3's `dist/` check. Today's `dist/checks/after/host-permissions.js` already holds `permissions` 9 times, so that half of the check passes before Task 2 is built.
+  - **Status:** open
+- **P1-11** [OPTIONAL] `plan-v1-draft.md:56` — Pin the unparsable Cursor file in a Task 1 test. The Process Sketch and Edge Cases say an invalid `~/.cursor/cli-config.json` yields no finding, but no matrix row checks it.
+  - **Status:** open
+- **P1-12** [OPTIONAL] `plan-v1-draft.md:21` — List #1279 and #1282 as overlapping plans. Both plan edits to `alignmentFindings`, `detectUserHostSettings` and `host-permissions.test.ts`.
+  - **Status:** open
+- **P1-13** [OPTIONAL] `plan-v1-draft.md:139` — Prove the host facts behind the fixtures against the installed hosts. The OpenCode V2 field names (`action`, `resource`, `effect`) and the claim that Cursor keeps the guard hook under `"unrestricted"` come from the binary text and vendor docs.
+  - **Status:** open
+- **P1-14** [OPTIONAL] `plan-v1-draft.md:154` — Q3's premise may miss a Cursor row. #1234's issue text writes the `--by=owner` row into `.cursor/cli.json` "if Cursor CLI supports a project-level ask rule", and `readLocalAsks` reads that file's `permissions.ask`.
+  - **Status:** open
+- **P1-15** [CRITICAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:38` — The Acceptance Scenario has no Narrative and no Success Criteria. Both fields read the `⚠️ MISSING` marker, so the feature's contract has no outcome to confirm.
+  - **Status:** open
+- **P1-16** [CRITICAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:21` — Related Issues misreports the tracker search and leaves out two open issues that change the same code. `Context` says the related-issue search found nothing ("Search inconclusive").
+  - **Status:** open
+- **P1-17** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:142` — The open questions name identifiers before the plain-English point. These items break the **Open questions** format:
+  - **Status:** open
+- **P1-18** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:311` — The new Cursor advisory text promises something nobody has verified. The planned action text says "bkit's deny rules and guard hook still apply" once `approvalMode` is `"unrestricted"`.
+  - **Status:** open
+- **P1-19** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:425` — Task 3's check on the rebuilt `dist/` cannot fail. `dist/checks/after/host-permissions.js contains ...
+  - **Status:** open
+- **P1-20** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:425` — The Task 3 dogfood run reads the planning machine's real Claude, Codex and Antigravity user files. The run sets only `BKIT_CURSOR_USER_CONFIG` and `BKIT_OPENCODE_USER_CONFIG`.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `docs/plans/202612/logs/1143-guard-refuse-instead/plan-v1-draft.md:79` — Some edge cases have no test row. These Edge Cases rows have no `Derived Test Matrix` row and no named existing test:
+  - **Status:** open

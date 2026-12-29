@@ -211,6 +211,21 @@ describe("mergeCanonicalHashes — ledgers are never hashed", () => {
   });
 });
 
+describe("mergeCanonicalHashes — status logs", () => {
+  it("mergeCanonicalHashes keeps status logs out of canonicalHashes", () => {
+    const log = "docs/plans/202612/logs/1300-x/status.jsonl";
+    fs.mkdirSync(path.join(tmpDir, path.dirname(log)), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, log), "{}\n", "utf-8");
+    fs.writeFileSync(path.join(tmpDir, "live.md"), "live", "utf-8");
+    const { canonicalHashes } = mergeCanonicalHashes(
+      tmpDir,
+      { [log]: "old", "live.md": "old" },
+      { [log]: "new", "fresh.md": "fresh" },
+    );
+    expect(canonicalHashes).toEqual({ "live.md": "old", "fresh.md": "fresh" });
+  });
+});
+
 describe("mergeCanonicalHashes — fresh overwrites, absent paths are pruned", () => {
   it("drops an entry whose path is no longer on disk, and counts it", () => {
     fs.writeFileSync(path.join(tmpDir, "live.md"), "live", "utf-8");

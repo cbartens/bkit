@@ -1,4 +1,4 @@
-Problems: 0
+Problems: 1
 Existence: 0
 
 <!-- verdict:end -->
@@ -12,11 +12,10 @@ Plan: `docs/plans/202611/logs/836-record-host-model/plan-v1-draft.md`. Caps: 5 t
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Evidence contracts, fold and caller identity | 3 | 13 | 5.2 |
-| 2 | Native readers and durable bounded checkpoints | 3 | 19 | 7.3 |
-| 3 | Lifecycle and five-host dispatch transport | 2 | 8 | 5.0 |
-| 4 | Commit operation attribution | 2 | 7 | 4.6 |
-| 5 | Reporting, documentation and actual-boundary completion | 4 | 4 | 5.8 |
+| 1 | Evidence contracts, fold and caller identity | 3 | 14 | 8.0 |
+| 2 | Native readers and acknowledged bounded checkpoints | 3 | 21 | 13.0 |
+| 3 | Lifecycle, dispatch and commit operation attribution | 4 | 18 | 16.5 |
+| 4 | Reporting, boundary proof and final documentation | 4 | 5 | 10.0 |
 
 ## Tasks
 
@@ -24,23 +23,23 @@ Plan: `docs/plans/202611/logs/836-record-host-model/plan-v1-draft.md`. Caps: 5 t
 | Task | Group | Tests | Test files |
 | --- | --- | --- | --- |
 | 1 | 1 | 4 | 2 |
-| 2 | 1 | 4 | 1 |
-| 3 | 1 | 5 | 2 |
+| 2 | 1 | 5 | 2 |
+| 3 | 1 | 5 | 3 |
 | 4 | 2 | 6 | 1 |
 | 5 | 2 | 6 | 1 |
-| 6 | 2 | 7 | 1 |
-| 7 | 3 | 4 | 1 |
-| 8 | 3 | 4 | 2 |
-| 9 | 4 | 3 | 1 |
-| 10 | 4 | 4 | 1 |
-| 11 | 5 | 4 | 2 |
-| 12 | 5 | 0 | 0 |
-| 13 | 5 | 0 | 0 |
-| 14 | 5 | 0 | 0 |
+| 6 | 2 | 9 | 2 |
+| 7 | 3 | 5 | 2 |
+| 8 | 3 | 5 | 3 |
+| 9 | 3 | 3 | 1 |
+| 10 | 3 | 5 | 2 |
+| 11 | 4 | 5 | 3 |
+| 12 | 4 | 0 | 0 |
+| 13 | 4 | 0 | 0 |
+| 14 | 4 | 0 | 0 |
 
 ## Problems
 
-None.
+- `docs/plans/202611/logs/836-record-host-model/plan-v1-draft.md:867` `stray` — task-like text outside every task block: - [ ] **Documentation and Distribution:** Task 14's completion evidence includes generated contract checks, matching `dist/`, refreshed mirrors and inspected fresh/existing consumer footprints; file footprint alone does not prove a host capability.
 
 ## Existence (refuses the plan)
 

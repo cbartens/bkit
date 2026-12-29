@@ -30,7 +30,13 @@ export const WORKFLOW_STEPS = {
         { step: "design-spike", number: 7, title: "Spike" },
         { step: "design-apply-review", number: 8, title: "Apply Review" },
         { step: "design-organise", number: 9, title: "Design Organise" },
-        { step: "design-summary", number: 10, title: "Summary" },
+        // A failing summary stops the run: Step 10 again.
+        {
+            step: "design-summary",
+            number: 10,
+            title: "Summary",
+            resumeOnVerdict: { FAIL: "design-summary" },
+        },
         { step: "design-workstream-suggest", number: 11, title: "Suggest Plans" },
         { step: "design-close-workflow", number: 12, title: "Close Workflow" },
     ],
@@ -63,7 +69,8 @@ export const WORKFLOW_STEPS = {
             title: "Plan Execute",
             resumeOnVerdict: { HANDOVER: "build-plan-tasks" },
         },
-        // Verify, its group gate and the gaps fix route on the verify verdict: Step 8 again.
+        // Verify, an unpassed group gate and the gaps fix route on the verify verdict: Step 8 again.
+        // A passing group gate after a PASS verify resumes at Step 7 (`resumePoint`).
         { step: "build-plan-verify", number: 8, title: "Plan Verify", resumeAt: "build-plan-verify" },
         { step: "build-group-gate", number: 8, title: "Plan Verify", resumeAt: "build-plan-verify" },
         {
@@ -91,8 +98,8 @@ export const WORKFLOW_STEPS = {
         // Step 10 when no group is open.
         {
             step: "build-plan-gaps-remediate-holistic",
-            number: 10,
-            title: "Plan Verify Holistic",
+            number: 9,
+            title: "Plan Gaps Remediate",
             resumeAt: "build-plan-tasks",
         },
         // The reports are written: Step 11 continues at `bkit challenge merge`.
@@ -106,6 +113,7 @@ export const WORKFLOW_STEPS = {
             title: "Failure Remediate",
             resumeAt: "build-run-tests",
         },
+        { step: "build-test-proof", number: 15, title: "Test Proof", resumeAt: "build-summary" },
         { step: "build-summary", number: 15, title: "Summary" },
         { step: "build-create-pr", number: 16, title: "Close Workflow & Create PR" },
         { step: "build-close-workflow", number: 16, title: "Close Workflow & Create PR" },
@@ -196,10 +204,13 @@ export const DECISION_ROUTES = {
     build: {
         step: "build-decision",
         routes: {
+            plan: "build-plan-current",
+            challenge: "build-challenge",
             fix: "build-plan-tasks",
             verify: "build-plan-verify",
             holistic: "build-plan-verify-holistic",
             tests: "build-run-tests",
+            summary: "build-summary",
             // Try again: a verify loop goes on to its gaps fix (Step 9 or Step 10's), a tests loop to Step 13.
             retry: {
                 "build-plan-verify": "build-plan-gaps-remediate",
@@ -223,23 +234,62 @@ export const DECISION_ROUTES = {
         },
     },
 };
+/**
+ * The verification step that runs again when its commit is missing: the group's for a verify
+ * pause, the whole build's for a holistic one; Plan Execute first while a takeover task is unticked.
+ */
+export function recoveryTarget(scope, openTakeover) {
+    if (openTakeover)
+        return "build-plan-tasks";
+    return scope === "group" ? "build-plan-verify" : "build-plan-verify-holistic";
+}
+/** The step a decision `route` leads to, given the step before the pause and any open takeover. */
+export function resolveDecisionTarget(workflow, route, priorStep, flags = {}) {
+    const table = DECISION_ROUTES[workflow];
+    if (table === undefined || !Object.hasOwn(table.routes, route))
+        return undefined;
+    if (workflow === "build" && route === "fix" && priorStep === "build-run-tests")
+        return "build-failure-remediate";
+    const target = table.routes[route];
+    const resolved = typeof target === "string"
+        ? target
+        : priorStep === undefined
+            ? undefined
+            : Object.hasOwn(target, priorStep)
+                ? target[priorStep]
+                : undefined;
+    if (flags.openTakeover === true &&
+        (resolved === "build-plan-verify-holistic" ||
+            (route === "continue" && resolved === "build-challenge")))
+        return "build-plan-tasks";
+    return resolved;
+}
+/** The challenge state after a pause routed `route` from `from`: a challenge `fix` starts the next round. */
+export function nextChallengeState(state, max, from, route) {
+    if (from !== "challenge" || route !== "fix")
+        return state;
+    return { round: Math.min(state.round + 1, max), done: state.round >= max };
+}
 export const isResumable = (w) => w in WORKFLOW_STEPS;
 /** A completed numbered position, with build groups expanded in plan order. */
 export function runProgress(input) {
     const table = WORKFLOW_STEPS[input.workflow];
-    const entry = table.find((s) => input.number === undefined ? s.step === input.step : s.number === input.number);
+    const entry = table.find((s) => s.number === input.number && s.step === input.step) ??
+        table.find((s) => s.number === input.number) ??
+        table.find((s) => input.step !== undefined && s.step === input.step);
     if (entry === undefined)
         throw new Error("unknown workflow progress position");
     const steps = new Set(table.map((s) => s.number)).size;
     const groups = input.groups?.length ? input.groups : [1];
     const ordinal = Math.max(1, groups.indexOf(input.group ?? groups[0]) + 1);
-    const grouped = input.workflow === "build" && entry.number >= 7 && entry.number <= 9;
+    const holisticFix = entry.step === "build-plan-gaps-remediate-holistic";
+    const grouped = input.workflow === "build" && entry.number >= 7 && entry.number <= 9 && !holisticFix;
     const total = input.workflow === "build" ? 13 + 3 * groups.length : steps;
     const position = input.workflow !== "build" || entry.number < 7
         ? entry.number
         : grouped
             ? 6 + 3 * (ordinal - 1) + entry.number - 6
-            : 6 + 3 * groups.length + entry.number - 9;
+            : 6 + 3 * groups.length + (holisticFix ? 10 : entry.number) - 9;
     const percent = entry.number === steps ? 100 : Math.min(99, Math.round((100 * position) / total));
     const filled = Math.min(10, Math.max(0, Math.round(percent / 10)));
     let progressLine = `Progress: ${"█".repeat(filled)}${"░".repeat(10 - filled)} ${percent}% · Step ${entry.number}/${steps} ${entry.title}`;
@@ -250,12 +300,19 @@ export function runProgress(input) {
     return { percent, progressLine };
 }
 const CHALLENGE_ROUTES = new Set(["build-plan-tasks", "build-decision", "build-run-tests"]);
+const isChallengeRoute = (s) => {
+    if (!CHALLENGE_ROUTES.has(s.step))
+        return false;
+    if (s.step === "build-decision" && s.route === "challenge")
+        return false;
+    return true;
+};
 const roundOf = (s) => {
     const round = Number(s.round);
     return Number.isInteger(round) && round >= 1 ? round : 1;
 };
 /** The run's DONE `build-challenge` rows and the route rows after them, in order. */
-const challengeRows = (steps) => steps.filter((s) => s.status === "DONE" && (s.step === "build-challenge" || CHALLENGE_ROUTES.has(s.step)));
+const challengeRows = (steps) => steps.filter((s) => s.status === "DONE" && (s.step === "build-challenge" || isChallengeRoute(s)));
 /** Whether a challenge row at round `max` or later has a route row after it: no round is left. */
 function challengeDone(steps, max) {
     const rows = challengeRows(steps);
@@ -281,7 +338,7 @@ function challengeRound(steps, max) {
     return done.length === 0 ? 1 : Math.min(Math.max(...done) + 1, max);
 }
 /** Where `workflow`'s active run resumes; Step 1 when no run is active or no known step is DONE. */
-export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks["build.challenge"].max) {
+export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks["build.challenge"].max, openTakeover = false) {
     const table = WORKFLOW_STEPS[workflow];
     const retired = RETIRED_STEPS[workflow] ?? {};
     const decision = DECISION_ROUTES[workflow];
@@ -302,14 +359,13 @@ export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks[
     const routeOf = (s) => {
         if (decision === undefined || s.step !== decision.step)
             return undefined;
-        const route = decision.routes[String(s.route)];
-        if (typeof route !== "object")
-            return route;
         const prior = steps
             .slice(0, steps.lastIndexOf(s))
             .filter((r) => r.status === "DONE" && r.step !== decision.step && byStep.has(r.step))
             .at(-1);
-        return prior === undefined ? undefined : route[prior.step];
+        return resolveDecisionTarget(workflow, String(s.route), prior?.step, {
+            openTakeover,
+        });
     };
     const done = steps.filter((s) => s.status === "DONE" && (byStep.has(s.step) || s.step in retired || routeOf(s) !== undefined));
     const last = done.filter((s) => byStep.get(s.step)?.setup !== true).at(-1) ?? done.at(-1);
@@ -324,6 +380,17 @@ export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks[
     }
     const group = last.group ?? last.subPlan ?? null;
     const verdict = String(last.verdict);
+    // A passing group gate finishes a PASS verify round: Step 7 picks the next pending group.
+    if (last.step === "build-group-gate" &&
+        typeof last.verdict === "string" &&
+        last.verdict !== "FAIL") {
+        const lastVerify = done
+            .slice(0, done.lastIndexOf(last))
+            .filter((s) => s.step === "build-plan-verify" && (s.group ?? s.subPlan ?? null) === group)
+            .at(-1);
+        if (lastVerify?.verdict === "PASS")
+            return at(byStep.get("build-plan-tasks"), last.step, null);
+    }
     const target = retired[last.step] ??
         byStep.get(last.step).resumeOnVerdict?.[verdict] ??
         byStep.get(last.step).resumeAt;

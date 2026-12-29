@@ -63,11 +63,12 @@ import {
   type SharedCheckoutRecord,
 } from "./ledgers.js";
 import { workflowLockFresh, workflowLockLive } from "./locks.js";
-import { detect } from "./runtime.js";
+import { detect, parseWorktreeHolding, resolveFeatureWorktree } from "./runtime.js";
 import { WORKFLOW_FLAG, readRuns } from "./status.js";
 
 const WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
 const ORIGIN_DEV = `origin/${DEV}`;
+const LOCAL_DEV = `refs/heads/${DEV}`;
 
 export const EXIT_REBASE_CONFLICT = 3;
 export const EXIT_FETCH = 4;
@@ -92,6 +93,216 @@ function fidOf(value: unknown): string {
 }
 
 export const worktreeDir = (root: string, fid: string) => path.join(root, ".worktrees", fid);
+export { parseWorktreeHolding, resolveFeatureWorktree };
+
+/** Eligibility evidence only: unsupported YAML uses scoped search, never activation. */
+export function serenaWorktreeCheck(
+  target: string,
+  cwd?: string,
+): {
+  canSwitch: boolean;
+  reason: string;
+  searchRoot: string;
+} {
+  const searchRoot = path.resolve(target);
+  const refuse = (reason: string) => ({
+    canSwitch: false,
+    reason: `${reason}; keep the current project unchanged and use text search rooted at ${searchRoot}`,
+    searchRoot,
+  });
+  const commonDir = git(cwd ?? searchRoot, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  if (!commonDir) {
+    return refuse("target is not inside the current git repository for activate_project");
+  }
+  let realCommon: string;
+  let realTarget: string;
+  try {
+    realCommon = fs.realpathSync(commonDir);
+    realTarget = fs.realpathSync(searchRoot);
+  } catch {
+    return refuse("target directory does not exist for activate_project");
+  }
+  const mainRoot = path.dirname(realCommon);
+  const worktreesRoot = path.join(mainRoot, ".worktrees");
+  const isMainCheckout = realTarget === mainRoot;
+  let isLinkedWorktree = false;
+  if (!isMainCheckout) {
+    const rel = path.relative(worktreesRoot, realTarget);
+    if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      const targetTop = git(realTarget, ["rev-parse", "--path-format=absolute", "--show-toplevel"]);
+      const targetCommon = git(realTarget, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ]);
+      try {
+        isLinkedWorktree =
+          targetTop !== null &&
+          targetCommon !== null &&
+          fs.realpathSync(targetTop) === realTarget &&
+          fs.realpathSync(targetCommon) === realCommon;
+      } catch {
+        isLinkedWorktree = false;
+      }
+    }
+  }
+  if (!isMainCheckout && !isLinkedWorktree) {
+    return refuse(
+      "target must resolve to the current repository main checkout or a linked worktree under .worktrees/",
+    );
+  }
+  const directory = path.join(realTarget, ".serena");
+  try {
+    const local = fs.readFileSync(path.join(directory, "project.local.yml"), "utf-8");
+    if (local.split(/\r?\n/).some((line) => line.trim() && !line.trimStart().startsWith("#"))) {
+      return refuse("project.local.yml overrides have not been verified for activate_project");
+    }
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      return refuse("cannot read project.local.yml to verify activate_project");
+    }
+  }
+  let source: string;
+  try {
+    source = fs.readFileSync(path.join(directory, "project.yml"), "utf-8");
+  } catch {
+    return refuse("cannot read project.yml to verify activate_project");
+  }
+  const lines = source.split(/\r?\n/).map((line) => line.replace(/\s+#.*$/, ""));
+  const keys = new Set<string>();
+  for (const line of lines) {
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (/\t|<<:|^[ \t]*(?:---|\.\.\.)/.test(line)) {
+      return refuse("unsupported project YAML for activate_project");
+    }
+    if (/^\S/.test(line)) {
+      const match = /^([a-z_]+):(?:\s|$)/.exec(line);
+      if (!match || keys.has(match[1]!))
+        return refuse("ambiguous project YAML for activate_project");
+      keys.add(match[1]!);
+    }
+  }
+  const start = lines.findIndex((line) => /^excluded_tools:/.test(line));
+  if (start < 0) return refuse("project.yml has no explicit excluded_tools for activate_project");
+  const value = lines[start]!.slice("excluded_tools:".length).trim();
+  let entries: string[];
+  if (value.startsWith("[") && value.endsWith("]")) {
+    entries = value.slice(1, -1).trim() ? value.slice(1, -1).split(",") : [];
+  } else if (value === "") {
+    entries = [];
+    for (const line of lines.slice(start + 1)) {
+      if (!line.trim() || line.trimStart().startsWith("#")) continue;
+      if (/^\S/.test(line)) break;
+      const item = /^ +-[ ]+(.+)$/.exec(line);
+      if (!item) return refuse("unsupported excluded_tools for activate_project");
+      entries.push(item[1]!);
+    }
+  } else {
+    return refuse("unsupported excluded_tools for activate_project");
+  }
+  for (const entry of entries) {
+    const match = /^(?:([a-z_]+)|"([a-z_]+)"|'([a-z_]+)')$/.exec(entry.trim());
+    if (!match) return refuse("unsupported excluded_tools for activate_project");
+    if ((match[1] ?? match[2] ?? match[3]) === "activate_project") {
+      return refuse("target excludes activate_project, preventing a return switch");
+    }
+  }
+  const isEmptyYamlValue = (raw: string) => /^(?:|null|~|\[\]|\{\}|""|'')$/i.test(raw.trim());
+  let inLsSettings = false;
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (/^\S/.test(line)) {
+      inLsSettings = /^ls_specific_settings:/.test(line);
+      if (inLsSettings) {
+        const inlineLs = line.slice("ls_specific_settings:".length).trim();
+        if (
+          /(?:^|[\s{,])['"]?(?:ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:/.test(inlineLs)
+        ) {
+          return refuse(
+            "ls_specific_settings command overrides are not allowed for activate_project",
+          );
+        }
+      }
+    } else if (inLsSettings) {
+      const cmdKey = /^\s*['"]?(ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:(.*)$/.exec(
+        line,
+      );
+      if (cmdKey) {
+        const keyIndent = line.length - line.trimStart().length;
+        const val = cmdKey[2]!.trim();
+        if (!isEmptyYamlValue(val)) {
+          return refuse(`ls_specific_settings ${cmdKey[1]!} is not allowed for activate_project`);
+        }
+        const next = lines
+          .slice(index + 1)
+          .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+        if (next) {
+          const nextIndent = next.length - next.trimStart().length;
+          if (
+            nextIndent > keyIndent ||
+            (nextIndent === keyIndent && /^-(?:\s|$)/.test(next.trimStart()))
+          ) {
+            return refuse(`ls_specific_settings ${cmdKey[1]!} is not allowed for activate_project`);
+          }
+        }
+      } else if (
+        /(?:^|[\s{,])['"]?(?:ls_path|ls_base_cmd|ls_args|ls_extra_args)['"]?\s*:/.test(line)
+      ) {
+        return refuse(
+          "ls_specific_settings command overrides are not allowed for activate_project",
+        );
+      }
+    }
+    if (/^activation_command:/.test(line)) {
+      const val = line.slice("activation_command:".length).trim();
+      if (!isEmptyYamlValue(val)) {
+        return refuse("activation_command is not allowed for activate_project");
+      }
+      const next = lines
+        .slice(index + 1)
+        .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+      if (next && /^\s/.test(next)) {
+        return refuse("activation_command is not allowed for activate_project");
+      }
+    }
+    if (/^initial_prompt:/.test(line)) {
+      const val = line.slice("initial_prompt:".length).trim();
+      if (!isEmptyYamlValue(val)) {
+        return refuse("initial_prompt is not allowed for activate_project");
+      }
+      const next = lines
+        .slice(index + 1)
+        .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+      if (next && /^\s/.test(next)) {
+        return refuse("initial_prompt is not allowed for activate_project");
+      }
+    }
+    if (/^default_modes:\s*$/.test(line)) {
+      const next = lines
+        .slice(index + 1)
+        .find((entry) => entry.trim() && !entry.trimStart().startsWith("#"));
+      if (next && /^\s/.test(next))
+        return refuse("unsupported project mode overrides for activate_project");
+    }
+    if (/^fixed_tools:/.test(line) && !/^fixed_tools:\s*\[\]\s*$/.test(line)) {
+      return refuse("fixed_tools may disable activate_project");
+    }
+    if (/^default_modes:/.test(line) && !/^default_modes:\s*(?:\[\]|null)?\s*$/.test(line)) {
+      return refuse("unsupported project mode overrides for activate_project");
+    }
+    if (
+      /^added_modes:/.test(line) &&
+      !/^added_modes:\s*\[(?:\s*['"]?no-memories['"]?\s*)?\]\s*$/.test(line)
+    ) {
+      return refuse("unsupported project tool overrides for activate_project");
+    }
+  }
+  return { canSwitch: true, reason: "target does not exclude activate_project", searchRoot };
+}
 
 /** `.worktree-owned` is shared across worktrees; session invocation state stays separate. */
 export function ownershipMarker(root: string, fid: string): string {
@@ -140,7 +351,8 @@ function fetchBranch(cwd: string, branch: string): void {
     `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
   ]);
   if (!res.ok) {
-    throw new CommandError(EXIT_FETCH, `could not fetch origin ${branch}: ${res.stderr}`);
+    const hint = isReadOnlyGitError(res.stderr) ? `\n${CODEX_WORKTREE_GUIDANCE}` : "";
+    throw new CommandError(EXIT_FETCH, `could not fetch origin ${branch}: ${res.stderr}${hint}`);
   }
 }
 
@@ -404,6 +616,29 @@ function inheritedDevRefusal(
   return `${target} carries ${count} commit(s) of unpushed ${DEV} (tip ${tip}, ${ahead} commit(s) ahead of ${ORIGIN_DEV}), and a ${workflow} close lands docs and ledgers only — this branch cannot land. Publish ${DEV} (git push origin ${DEV}), then re-run.`;
 }
 
+const CODEX_WORKTREE_GUIDANCE = [
+  'If you are running in Codex, `.git` is read-only under `sandbox_mode = "workspace-write"`.',
+  "Remove legacy `sandbox_mode` / `[sandbox_workspace_write]` from `~/.codex/config.toml` and add:",
+  'default_permissions = "bkit"',
+  "[permissions.bkit]",
+  'extends = ":workspace"',
+  "network.enabled = true",
+  '[permissions.bkit.filesystem.":workspace_roots"]',
+  '".git" = "write"',
+  '".git/hooks" = "read"',
+  'Warning: setting `default_permissions = "bkit"` with `network.enabled = true` in `~/.codex/config.toml` applies workstation-wide across all Codex repositories. To opt in per repository, configure `.codex/config.toml`. To opt in per session, put `default_permissions = "bkit"` and `[permissions.bkit]` in `~/.codex/bkit.config.toml` and run `codex --profile bkit`, or keep `default_permissions = ":workspace"` with `[permissions.bkit]` in `~/.codex/config.toml` and run `codex -c default_permissions=bkit` (never omit `default_permissions` in `~/.codex/config.toml` when defining `[permissions.bkit]`).',
+  "Note: `.git/config` stays writable so Git can update branch tracking config, so setting `.git/hooks` read-only does not stop Git config directives. `bkit-guardrails.cjs` catches `git config core.hooksPath` only in trusted `.codex/` repos and does not block direct `.git/config` edits or `core.fsmonitor`, `core.sshCommand`, `credential.helper`, or `diff.external`. Use `[permissions.bkit]` only on trusted repositories.",
+].join("\n");
+
+function isReadOnlyGitError(stderr: string): boolean {
+  return (
+    /\.git\b/i.test(stderr) &&
+    /(permission denied|operation not permitted|read-only file system|unable to create|could not create|cannot lock ref|unable to lock)/i.test(
+      stderr,
+    )
+  );
+}
+
 /**
  * `git worktree add` for `branch`: the local branch, else a tracking branch off
  * `origin`, else (when `mayCreate`) a new branch off `worktreeBase` after a fresh
@@ -436,7 +671,10 @@ function addWorktree(
     }
   }
   const res = runGit(root, ["worktree", "add", ...args]);
-  if (!res.ok) throw new CommandError(EXIT_WORKTREE_ADD, `git worktree add failed: ${res.stderr}`);
+  if (!res.ok) {
+    const hint = isReadOnlyGitError(res.stderr) ? `\n${CODEX_WORKTREE_GUIDANCE}` : "";
+    throw new CommandError(EXIT_WORKTREE_ADD, `git worktree add failed: ${res.stderr}${hint}`);
+  }
   return true;
 }
 
@@ -477,7 +715,7 @@ export function rebaseNoteFile(wt: string): string | null {
 
 /**
  * bkit's own worktree copy entry, excluded from every bkit commit beside
- * `bkit.workflows.worktree.copy`: it holds the sign-in tokens, and a consumer whose
+ * `bkit.workflows.worktrees.copy`: it holds the sign-in tokens, and a consumer whose
  * `.gitignore` lost bkit's `.bkit/.env` line would otherwise commit a link to them.
  */
 export const BKIT_OWN_COPY: readonly string[] = [".bkit/.env"];
@@ -487,7 +725,7 @@ const insideCheckout = (rel: string) =>
   !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`);
 
 /**
- * Every `bkit.workflows.worktree.copy` entry setup may have copied into `tree`: the
+ * Every `bkit.workflows.worktrees.copy` entry setup may have copied into `tree`: the
  * tree's own `package.json` list and the main checkout's, which setup copies by and
  * which an uncommitted edit or the feature branch can make differ.
  */
@@ -1504,14 +1742,49 @@ function allowDirenv(root: string, wt: string, log: (m: string) => void): boolea
   return true;
 }
 
-/** Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run". */
+/** Run the frozen install in `wt`; the exit status, with a spawn failure read as "could not run" and timeout as 124. */
 export function install(
   wt: string,
   log: (m: string) => void,
-  opts: { preferOffline?: boolean } = {},
+  opts: { preferOffline?: boolean; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): number {
   const [cmd, ...args] = installCommand({ frozen: true, preferOffline: opts.preferOffline });
-  const res = spawnSync(cmd!, args, { cwd: wt, encoding: "utf-8", maxBuffer: 1 << 26 });
+  if (opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0) {
+    const watchdog = [
+      'const { spawn } = require("node:child_process");',
+      "const ms = Number(process.argv[1]);",
+      "const [bin, ...binArgs] = JSON.parse(process.argv[2]);",
+      'const detached = process.platform !== "win32";',
+      'const child = spawn(bin, binArgs, { detached, stdio: ["ignore", 1, 2] });',
+      "let timedOut = false;",
+      "const killGroup = (sig) => { if (child.pid === undefined) return; try { if (detached) process.kill(-child.pid, sig); else child.kill(sig); } catch {} };",
+      'const timer = setTimeout(() => { timedOut = true; killGroup("SIGTERM"); setTimeout(() => { killGroup("SIGKILL"); process.exit(124); }, 100).unref(); }, ms);',
+      'child.on("error", () => { clearTimeout(timer); process.exit(127); });',
+      'child.on("exit", (code) => { clearTimeout(timer); if (timedOut) { killGroup("SIGKILL"); process.exit(124); } process.exit(code ?? 1); });',
+    ].join("\n");
+    const res = spawnSync(
+      process.execPath,
+      ["-e", watchdog, String(opts.timeoutMs), JSON.stringify([cmd!, ...args])],
+      {
+        cwd: wt,
+        encoding: "utf-8",
+        maxBuffer: 1 << 26,
+        env: opts.env ?? process.env,
+      },
+    );
+    const status = res.error ? 127 : (res.status ?? 1);
+    if (status !== 0) {
+      const tail = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n").slice(-20);
+      for (const line of tail) if (line) log(line);
+    }
+    return status;
+  }
+  const res = spawnSync(cmd!, args, {
+    cwd: wt,
+    encoding: "utf-8",
+    maxBuffer: 1 << 26,
+    env: opts.env ?? process.env,
+  });
   const status = res.error ? 127 : (res.status ?? 1);
   if (status !== 0) {
     const tail = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n").slice(-20);
@@ -1555,49 +1828,81 @@ function committedLines(root: string, rev: string, file: string): string[] {
   return result.stdout.split("\n").filter(Boolean);
 }
 
-/** True when some origin/dev commit since the merge base holds the branch's tree entry for the file. */
-function devHeldEntry(root: string, base: string, file: string, entry: string | null): boolean {
+/** True when some `target` commit since the merge base holds the branch's tree entry for the file. */
+function devHeldEntry(
+  root: string,
+  base: string,
+  file: string,
+  entry: string | null,
+  target: string,
+): boolean {
   const log = cleanupRead(
     root,
-    ["rev-list", "--full-history", `${base}..${ORIGIN_DEV}`, "--", file],
+    ["rev-list", "--full-history", `${base}..${target}`, "--", file],
     true,
   );
-  if (!log.ok) throw new Error(`cannot inspect ${base}..${ORIGIN_DEV} for ${file}: ${log.stderr}`);
+  if (!log.ok) throw new Error(`cannot inspect ${base}..${target} for ${file}: ${log.stderr}`);
   return log.stdout
     .split("\n")
     .filter(Boolean)
     .some((commit) => treeEntry(root, commit, file) === entry);
 }
 
-/** Branch changes absent from dev, including deletions and tree-entry mode/type. */
-export function notOnDev(root: string, branch: string): string[] {
-  const base = git(root, ["merge-base", ORIGIN_DEV, branch]);
-  if (base === null) return [`${branch}: no common history with ${ORIGIN_DEV}`];
+/**
+ * Files the branch changed whose content `target` does not hold, including deletions
+ * and tree-entry mode/type. Throws when the comparison cannot be made.
+ */
+function unlandedFiles(root: string, branch: string, target: string): string[] {
+  const base = git(root, ["merge-base", target, branch]);
+  if (base === null) throw new Error(`${branch}: no common history with ${target}`);
   const changed = cleanupRead(root, ["diff", "--name-only", "-z", "--no-renames", base, branch]);
-  if (!changed.ok) return [`cannot inspect ${branch}: ${changed.stderr}`];
+  if (!changed.ok) throw new Error(`cannot inspect ${branch}: ${changed.stderr}`);
+  return changed.stdout
+    .split("\0")
+    .filter((file) => file !== "" && file !== "docs/roadmap.md")
+    .filter((file) => {
+      const feature = treeEntry(root, branch, file);
+      const dev = treeEntry(root, target, file);
+      if (feature === dev) return false;
+      if (devHeldEntry(root, base, file, feature, target)) return false;
+      if (
+        feature === null ||
+        dev === null ||
+        !file.endsWith(".jsonl") ||
+        !/^100(?:644|755) blob /.test(feature) ||
+        feature.split(" ").slice(0, 2).join(" ") !== dev.split(" ").slice(0, 2).join(" ")
+      )
+        return true;
+      const before = new Set(committedLines(root, base, file));
+      const onDev = new Set(committedLines(root, target, file));
+      return committedLines(root, branch, file).some(
+        (line) => !before.has(line) && !onDev.has(line),
+      );
+    });
+}
+
+/** Branch changes absent from origin/dev, including deletions and tree-entry mode/type. */
+export function notOnDev(root: string, branch: string): string[] {
   try {
-    return changed.stdout
-      .split("\0")
-      .filter((file) => file !== "" && file !== "docs/roadmap.md")
-      .filter((file) => {
-        const feature = treeEntry(root, branch, file);
-        const dev = treeEntry(root, ORIGIN_DEV, file);
-        if (feature === dev) return false;
-        if (devHeldEntry(root, base, file, feature)) return false;
-        if (
-          feature === null ||
-          dev === null ||
-          !file.endsWith(".jsonl") ||
-          !/^100(?:644|755) blob /.test(feature) ||
-          feature.split(" ").slice(0, 2).join(" ") !== dev.split(" ").slice(0, 2).join(" ")
-        )
-          return true;
-        const before = new Set(committedLines(root, base, file));
-        const onDev = new Set(committedLines(root, ORIGIN_DEV, file));
-        return committedLines(root, branch, file).some(
-          (line) => !before.has(line) && !onDev.has(line),
-        );
-      });
+    return unlandedFiles(root, branch, ORIGIN_DEV);
+  } catch (error) {
+    return [(error as Error).message];
+  }
+}
+
+/**
+ * Branch changes absent from both origin/dev and local dev, so work squash-landed on
+ * local dev and not yet pushed counts as landed. A file is landed when either branch
+ * holds its content; any comparison that cannot be made keeps every file unlanded.
+ */
+function notLanded(root: string, branch: string): string[] {
+  try {
+    const remote = unlandedFiles(root, branch, ORIGIN_DEV);
+    if (remote.length === 0) return remote;
+    if (git(root, ["rev-parse", "--verify", "--quiet", `${LOCAL_DEV}^{commit}`]) === null)
+      return remote;
+    const local = new Set(unlandedFiles(root, branch, LOCAL_DEV));
+    return remote.filter((file) => local.has(file));
   } catch (error) {
     return [(error as Error).message];
   }
@@ -1670,6 +1975,32 @@ function dirtyWork(root: string, wt: string, landed: boolean): string[] {
   });
 }
 
+/**
+ * True when nothing is staged in `wt` and its only change is `engine-call` rows the
+ * dispatch seam appended after the last commit to the run's own status file (the
+ * `docs/plans/{YYYYMM}/logs/{fid}/status.jsonl` `dirty` lists, any month), such as the
+ * row each `worktrees remove` call writes there. Appended `friction` rows are not set
+ * aside: removal deletes the worktree, so they would be lost.
+ */
+function onlyJournalRows(wt: string, fid: string, dirty: string[]): boolean {
+  const statusRel = dirty.find((file) => {
+    const [docs, plans, month, logs, owner, name, ...rest] = file.split("/");
+    return (
+      docs === "docs" &&
+      plans === "plans" &&
+      /^[0-9]{6}$/.test(month ?? "") &&
+      logs === "logs" &&
+      owner === fid &&
+      name === "status.jsonl" &&
+      rest.length === 0
+    );
+  });
+  if (statusRel === undefined || !cleanupRead(wt, ["diff", "--cached", "--quiet"]).ok) return false;
+  const statusFile = path.join(wt, statusRel);
+  const journal = journalRowsAppended(wt, statusFile);
+  return journal !== null && journal.size === 1 && journal.has(path.relative(wt, statusFile));
+}
+
 /** The worktree (main checkout included) with `branch` checked out, else null. */
 export function worktreeHolding(root: string, branch: string): string | null {
   const result = cleanupRead(root, ["worktree", "list", "--porcelain"]);
@@ -1678,13 +2009,10 @@ export function worktreeHolding(root: string, branch: string): string | null {
       EXIT_REMOVE,
       `cannot inspect worktrees holding ${branch}: ${result.stderr}`,
     );
-  const list = result.stdout;
-  let current: string | null = null;
-  for (const line of list.split("\n")) {
-    if (line.startsWith("worktree ")) current = line.slice("worktree ".length);
-    else if (line === `branch refs/heads/${branch}` && current !== null) return current;
-  }
-  return null;
+  const rootCommon = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return parseWorktreeHolding(result.stdout, branch, rootCommon ?? undefined, {
+    includeMain: true,
+  });
 }
 
 /**
@@ -1795,9 +2123,11 @@ export function removeWorktree(
         log(`cannot read local ${branch}; cleanup evidence unavailable — preserved`);
         return result(false, "unavailable");
       }
-      const missing = notOnDev(root, expected);
+      const missing = notLanded(root, expected);
       if (missing.length > 0) {
-        log(`${branch} carries work ${ORIGIN_DEV} does not — preserved: ${missing.join(", ")}`);
+        log(
+          `${branch} carries work neither ${ORIGIN_DEV} nor local ${DEV} holds — preserved: ${missing.join(", ")}`,
+        );
         return result(false, "not-landed");
       }
       const remote = remoteHas(root, branch);
@@ -1807,7 +2137,7 @@ export function removeWorktree(
       }
       if (remote === "yes") {
         fetchBranch(root, branch);
-        const remoteMissing = notOnDev(root, `refs/remotes/origin/${branch}`);
+        const remoteMissing = notLanded(root, `refs/remotes/origin/${branch}`);
         if (remoteMissing.length > 0) {
           log(
             `remote origin/${branch} holds unlanded work — local worktree and remote branch preserved: ${remoteMissing.join(", ")}`,
@@ -1828,7 +2158,7 @@ export function removeWorktree(
   }
   if (fs.existsSync(wt)) {
     const dirty = dirtyWork(root, wt, options.landed === true);
-    if (dirty.length > 0) {
+    if (dirty.length > 0 && !onlyJournalRows(wt, fid, dirty)) {
       log(`${wt} holds uncommitted work — preserved: ${dirty.join(", ")}`);
       return result(false, "uncommitted");
     }
@@ -1865,6 +2195,22 @@ export const worktreesCommand: CommandSpec = {
   noun: "worktrees",
   summary: "Set up and remove the per-feature worktrees under .worktrees/.",
   verbs: {
+    "serena-check": {
+      summary: "Check target project switching restrictions without activating Serena.",
+      use: "workflow",
+      flags: [
+        { name: "target", type: "string", required: true, help: "absolute target checkout path" },
+      ],
+      output: {
+        canSwitch: "whether the target permits a return switch; host isolation still required",
+        reason: "eligibility or scoped-search fallback explanation",
+        searchRoot: "absolute text search root",
+      },
+      run(ctx) {
+        ctx.emit(serenaWorktreeCheck(String(ctx.flags.target), ctx.cwd));
+        return EXIT.OK;
+      },
+    },
     setup: {
       summary: "Create, resume or adopt the feature's worktree (Step 2 — Worktree Setup).",
       use: "workflow",
@@ -1945,7 +2291,7 @@ export const worktreesCommand: CommandSpec = {
         [EXIT_SHARED_BUSY]:
           "in place on dev: another feature's run holds this checkout (its shared-checkout record has a live workflow lock); nothing written",
         [EXIT_DISK_FULL]:
-          "free disk under bkit.workflows.minFreeGb even after your max cleanup steps (`bkit disk prune`); nothing created",
+          "free disk under bkit.workflows.worktrees.minFreeGb even after your max cleanup steps (`bkit disk prune`); nothing created",
       },
       run: async (ctx) => {
         const f = ctx.flags;
@@ -2025,7 +2371,35 @@ export const worktreesCommand: CommandSpec = {
           f.detect === true
             ? detect(ctx.cwd, root, ctx.log).runtimeWorktrees
             : f.worktrees === true;
-        const mint = worktrees && session !== target;
+        const candidateDetached =
+          worktrees &&
+          (workflow === "design" || workflow === "plan" || workflow === "build") &&
+          inLinkedWorktree(ctx.cwd) &&
+          session === "";
+        const checkout = candidateDetached ? sessionCheckout(ctx.cwd) : "";
+        const relToWorktrees = candidateDetached
+          ? path.relative(real(path.join(root, ".worktrees")), real(checkout))
+          : "";
+        const outsideWorktrees =
+          relToWorktrees === ".." ||
+          relToWorktrees.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(relToWorktrees);
+        const detachedLinked = candidateDetached && outsideWorktrees && !rebaseInProgress(checkout);
+        let adoptDetached = false;
+        if (detachedLinked) {
+          runGit(root, ["worktree", "prune"]);
+          if (worktreeHolding(root, target) === null) {
+            const dirty = runGit(checkout, ["status", "--porcelain"]);
+            if (!dirty.ok || dirty.stdout.trim() !== "") {
+              throw new CommandError(
+                EXIT_REFUSED,
+                "adopt mode: detached-HEAD linked worktree has uncommitted changes — commit, stash, or discard them first",
+              );
+            }
+            adoptDetached = true;
+          }
+        }
+        const mint = worktrees && session !== target && !adoptDetached;
         if (
           worktrees &&
           session === target &&
@@ -2037,7 +2411,7 @@ export const worktreesCommand: CommandSpec = {
             `refusing to run ${workflow} in place in the main checkout on ${target}: its abort and pause handover commits every uncommitted file there. Switch the main checkout off ${target}, or run from the feature's worktree.`,
           );
         }
-        const wtDir = worktreeDir(root, fid);
+        let wtDir = worktreeDir(root, fid);
         let mode: "created" | "resumed" | "adopted" = "adopted";
         if (mint) {
           const full = await ensureDiskSpace({
@@ -2047,6 +2421,7 @@ export const worktreesCommand: CommandSpec = {
           });
           if (full !== null) throw new CommandError(EXIT_DISK_FULL, full);
           runGit(root, ["worktree", "prune"]);
+          wtDir = resolveFeatureWorktree(root, fid, target);
           if (fs.existsSync(wtDir)) {
             // A plain directory there would resolve to the main checkout's repo,
             // and the rebase below would rewrite the main checkout's branch.
@@ -2091,12 +2466,58 @@ export const worktreesCommand: CommandSpec = {
         // Adopted on the target branch: the session's own checkout, which is a linked
         // worktree when a host made one; otherwise the main checkout.
         const adoptRoot =
-          mode === "adopted" && session === target ? sessionCheckout(ctx.cwd) : root;
+          mode === "adopted" && (session === target || adoptDetached)
+            ? sessionCheckout(ctx.cwd)
+            : root;
         const wt = mode === "adopted" ? adoptRoot : wtDir;
         const logDir = logDirOf(wt, month, fid);
         const marker = ownershipMarker(root, fid);
 
         if (mode === "adopted") {
+          if (adoptDetached) {
+            let swArgs: string[];
+            let candidateRef: string;
+            if (hasLocal(root, target)) {
+              swArgs = ["switch", target];
+              candidateRef = `refs/heads/${target}`;
+            } else if (git(root, ["remote", "get-url", "origin"]) !== null) {
+              const remote = remoteHas(root, target);
+              if (remote === "error") {
+                throw new CommandError(EXIT_FETCH, `could not ask origin whether ${target} exists`);
+              }
+              if (remote === "yes") {
+                fetchBranch(root, target);
+                swArgs = ["switch", "--track", "-c", target, `origin/${target}`];
+                candidateRef = `refs/remotes/origin/${target}`;
+              } else {
+                swArgs = ["switch", "-c", target];
+                candidateRef = "HEAD";
+              }
+            } else {
+              swArgs = ["switch", "-c", target];
+              candidateRef = "HEAD";
+            }
+            if (
+              DOCS_ONLY_WORKFLOWS.includes(workflow) &&
+              git(adoptRoot, ["rev-parse", "-q", "--verify", `refs/remotes/${ORIGIN_DEV}`]) !== null
+            ) {
+              const inherited = inheritedDevCommits(adoptRoot, candidateRef);
+              if (inherited.length > 0) {
+                throw new CommandError(
+                  EXIT_REFUSED,
+                  inheritedDevRefusal(adoptRoot, target, workflow, inherited.length),
+                );
+              }
+            }
+            const sw = runGit(adoptRoot, swArgs);
+            if (!sw.ok) {
+              const hint = isReadOnlyGitError(sw.stderr) ? `\n${CODEX_WORKTREE_GUIDANCE}` : "";
+              throw new CommandError(
+                EXIT_REFUSED,
+                `adopt mode: cannot switch detached-HEAD linked worktree to ${target} (${sw.stderr})${hint}`,
+              );
+            }
+          }
           if (
             workflow === "debug" &&
             named &&
@@ -2235,6 +2656,7 @@ export const worktreesCommand: CommandSpec = {
               fs.mkdirSync(logDir, { recursive: true });
               fs.appendFileSync(path.join(logDir, "rebase-resolve-log.md"), note);
             }
+            fs.mkdirSync(path.dirname(sentinelPath), { recursive: true });
             fs.writeFileSync(sentinelPath, "");
             ctx.log(
               `rebase onto ${failure.onto} failed in ${wt}: ${failure.detail.split("\n")[0]}`,
@@ -2249,7 +2671,7 @@ export const worktreesCommand: CommandSpec = {
           fs.mkdirSync(path.dirname(marker), { recursive: true });
           fs.writeFileSync(marker, "");
         }
-        const done = sentinel === null && mode !== "adopted";
+        const done = sentinel === null && (mode !== "adopted" || real(wt) !== real(root));
         const { copied, copyMissing } = done
           ? copyListed(root, wt, config.worktreeCopy, ctx.log)
           : { copied: [], copyMissing: [] };

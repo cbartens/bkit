@@ -1,0 +1,14 @@
+Verdict: FAIL
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+BLOCKED — TASK 23: Codex exception to the standard form — in-scope source and generated guards implemented; 4 affected nonplanned tests still assume quoted-path Codex standard or retry: guardrails-tiers.test.ts:1519,1604,1691 and guardrails-parity.integration.test.ts:2062; the build worker paused for owner approval of additional scope. Affected run: 23 failed | 209 passed (232), exit 1.
+BLOCKED — TASK 26: Codex owner-answer prompt rule — both required execpolicy checks report prompt, generation exit 0; verifyShellPermissionParity returns codex "bkit decisions apply --by=owner": got allow, expected ask (18 failures in shell-permissions.test.ts), requiring parity representative handling outside approved codexSpecsForAskRow scope; host-permissions.test.ts:427 fixture still emits plain bkit rows and counts 3 instead of 1. the build worker paused for owner approval of additional scope; changed-file lint/typecheck not run after stop.
+DONE — TASK 23: Codex exception to the standard form — stale Codex fixtures use npx bkit and retain managed refusal, retry and chaining assertions; final affected run 232/232 passed (.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts)
+DONE — TASK 26: Codex owner-answer prompt rule — both npx spellings and plain negative controls covered; affected run 232/232 passed, generation and build exited 0, both execpolicy checks exited 0 with prompt (dist/install/shell-permissions.js)
+BLOCKED — TASK 26: Codex owner-answer prompt rule — both changed-file gates stopped at the 20-minute limit with exit 143; host retry related stage had 7831 passed and 2 failed, then the named stage stopped; install/modules/index.integration.test.ts:1111 expects codex allow for the quoted path but receives deny and line 1137 retains a stale plain Codex prompt expectation; shared-checkout.integration.test.ts:201 git branch --show-current did not finish within 1 ms (the running test remaining time); no static pass; paused for scope confirmation and unfinished verification
+BLOCKED — TASK 23: Codex exception to the standard form — Q49 mandatory changed-file gate completed with exitCode 1 and verdict FAIL; lint rejects guardrails-parity.integration.test.ts:2057:11 with vitest(no-conditional-in-test), and format fails guardrails-tiers.test.ts and guardrails-tiers.js; related stage has 4 failed and 7829 passed, named Vitest has 1 failed and 8335 passed with 3 skipped; five subprocess deadline failures remain causally unresolved (manager-diagnose-2.md)
+BLOCKED — TASK 26: Codex owner-answer prompt rule — Q49 mandatory gate failed related, named, lint, format; TypeScript and prose completed without reported errors, but local lint and formatting do not pass, so rule 12 requires FAIL; prior affected tests and execpolicy prompt evidence do not satisfy the mandatory gate (/Users/christian/Documents/GitHub/bkit/tmp/manage-1094/1234-q49-gate.log)

@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -18,7 +18,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A prompt is written against one model maker's advice at one point in time. The model behind it changes, the advice changes, and the prompt does not. Examples: rules pile up without reasons, emphasis written for an older model makes a newer one over-apply a rule, and the output format drifts from the parser that reads it. Nothing fails a test: the model still answers, a little worse. The failure this audit targets is a prompt that the current guide for its model says will degrade results, which nobody re-read after the model or the guide changed.
 
@@ -221,4 +221,4 @@ PENDING
 - **Tool gaps (Pre-Flight Web):** WebFetch may summarise and refuse verbatim passages over ~125 characters → ask per-topic short-quote questions, or fetch the page's `.md` variant (works for OpenAI docs).
 - **Evals (Step 9):** look for `Evals` in `docs/audits/*/llm*.md`; `.bkit/core/engine/**/*.test.ts` files that read `.bkit/core/prompts/` assert text shape, not model behaviour — never count them as evals.
 - **Deliberate choices (Step 9):** the dense, telegraphic style (`.bkit/authoring.md` § Prompts and Workflows; `.bkit/core/prompts/bkit-utility-compress-markdown.md`) is deliberate. Judge it once against current guides in `Deliberate Choices`; re-raise only when a guide changes. Other recorded choices → `.bkit/prompts.md` § Special Behaviors (inline protocol clauses, auto-approval line, output cap, untrusted-input bullet) and § Frontmatter Conventions (effort ladder; measurements in `.bkit/providers.md` § Agentic-coding parity board); `docs/decisions.jsonl` via `jq` over `key` / `summary`.
-- **Gate boilerplate (Step 11):** supplied templates in `.bkit/core/docs/templates/` (copies in `docs/templates/`) hold shape only; their shared gate rules live in `bkit-audit-generate` (`Gates`) and `bkit-build-plan-tasks` (`Plan gates`); judge those lines against the same guides in `Beyond the Steps`.
+- **Gate boilerplate (Step 11):** supplied templates in `.bkit/core/docs/templates/` (copies in `docs/templates/`) hold their fill-in instructions, and the rules for acting on them live in the prompts: the shared gate rules in `bkit-audit-generate` (`Gates`) and `bkit-build-plan-tasks` (`Plan gates`). Judge those lines against the same guides in `Beyond the Steps`.

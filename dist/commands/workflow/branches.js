@@ -22,20 +22,22 @@ import { bodySkipToken, CommandError, DEV, EXIT, ghUnavailable, git, isSharedBra
 import { bkitVersionStatus } from "../../shared/bkit-latest.js";
 import { parseBkitVersion, serializeBkitVersion, } from "../../install/version-file.js";
 import { DEV_REFSPEC, fetchDev, landBackoffMs, landDir, pushToDev, sleep } from "../land.js";
+import { readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
+import { schedule as scheduleDiskPrune } from "./disk.js";
 import { activeRecord, bookPathspecs, checkOnlyBookkeeping, commitBookkeeping, gitRaw, markRecordPushed, nulList, recordOnBranch, } from "./ledgers.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
-import { underTestsLock } from "./junit.js";
+import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import { EXIT_BASE_NOT_DEV, FORCE_BUILD, closeTransportRow, crossCheckRows, mergePr, openPrFor, probePr, } from "./prs.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { appendFeature } from "./roadmap.js";
 import { detect } from "./runtime.js";
 import { FID_PATTERNS } from "./fids.js";
 import { defaultRange } from "./feature-base.js";
-import { stepBase } from "./step-base.js";
+import { branchFid, stepBase } from "./step-base.js";
 import { readRuns, readStatusRows, readStatusRowsAt } from "./status.js";
 import { declaredName, testSource } from "./test-blocks.js";
-import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, copyExcludes, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, worktreeDir, } from "./worktrees.js";
+import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
 import { COULD_NOT_RUN_EXIT_CODES, LOCKFILE_REGENERATE, installCommand, scriptCommand, } from "../../shared/package-manager.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { str } from "./status.js";
@@ -775,11 +777,12 @@ function rebasedFid(top) {
     return m && FID_PATTERNS.none.test(m[1]) ? { fid: m[1] } : null;
 }
 /** Git collapses a failing pre-push hook's status, so the hook's tests-lock status file alone decides. */
-function runPush(cwd, args, branch) {
+function runPush(cwd, args, branch, fid) {
+    const top = topLevel(cwd);
     const who = `bkit branches push ${branch}`;
     const wait = wholeNumber(process.env.BKIT_LOCK_WAIT_S, "BKIT_LOCK_WAIT_S", 60);
     let res;
-    const { status, lock } = underTestsLock((lockEnv) => {
+    const { status, lock, startedAt, endedAt, lockWaitMs, slots } = underTestsLock((lockEnv) => {
         res = runGit(cwd, args, {
             LOCAL_STACK_LOCK_WAIT_S: String(wait),
             LOCAL_STACK_LOCK_WHO: who,
@@ -787,6 +790,19 @@ function runPush(cwd, args, branch) {
         });
         return res.ok ? 0 : null;
     });
+    const testsStatus = testsLockStatus(status);
+    if (testsStatus !== null && testsStatus.outcome !== "load-high") {
+        appendTestSpan(top, {
+            fid: fid ?? branchFid(top),
+            step: "branches-push",
+            startedAt,
+            endedAt,
+            testMs: testsStatus.heldMs ?? 0,
+            lockWaitMs,
+            outcome: testsStatus.outcome,
+            slots,
+        });
+    }
     return {
         ...res,
         lockHolder: lock === "lock-wait" ? (status?.holder ?? null) : null,
@@ -886,7 +902,7 @@ export async function pushBranch(cwd, o, log) {
         REMOTE,
         branch,
     ];
-    const res = runPush(cwd, args, branch);
+    const res = runPush(cwd, args, branch, o.fid);
     if (!res.ok) {
         log(`git ${args.join(" ")} failed: ${res.stderr}`);
         return notPushed(res.lockExit ?? EXIT_PUSH_FAILED, { lockHolder: res.lockHolder });
@@ -1071,7 +1087,7 @@ async function pushOwnCommits(cwd, rec, o, log, notPushed) {
             REMOTE,
             `${last}:refs/heads/${rec.branch}`,
         ];
-        const res = runPush(cwd, args, rec.branch);
+        const res = runPush(cwd, args, rec.branch, rec.fid);
         if (res.ok) {
             log(`pushed ${rec.branch}: the run's ${pending.length} commit(s) are all local dev holds`);
             return {
@@ -2505,6 +2521,22 @@ function syncVerb(ctx) {
     ctx.emit(out);
     return EXIT.OK;
 }
+/** Start a best-effort detached `min` disk prune after local dev updates; never throws. */
+function maybePruneDisk(root, log) {
+    try {
+        const plan = scheduleDiskPrune({
+            cwd: root,
+            mode: "min",
+            minFreeGb: readBkitConfig(root).diskMinFreeGb,
+        });
+        if (plan.started !== null) {
+            log(`disk prune (${plan.started}) started in the background`);
+        }
+    }
+    catch (err) {
+        log(`disk prune skipped: ${err.message}`);
+    }
+}
 /**
  * Ship Step 11: after the merge, bring local dev up to origin/dev by a pure
  * fast-forward without checking anything out, then a frozen install when the
@@ -2520,6 +2552,7 @@ function syncDevVerb(ctx) {
     const devLocal = fastForwardDev(root, git(root, ["rev-parse", UPSTREAM]) ?? "", ctx.log);
     const branch = currentBranch(root);
     const installed = branch === DEV && devLocal === "fast-forwarded" ? install(ctx, root) : null;
+    maybePruneDisk(root, ctx.log);
     ctx.emit({ devLocal, branch, installed });
     return installed === false ? EXIT_INSTALL_FAILED : EXIT.OK;
 }
@@ -2562,13 +2595,16 @@ function devPushesOf(root, status, log) {
 }
 class Stop extends CommandError {
 }
+function worktreeLabel(root, fid, wt) {
+    return wt === worktreeDir(root, fid) ? `.worktrees/${fid}` : wt;
+}
 /** This run's artifacts written untracked into the main checkout instead of the worktree stop the close. */
-function strayCheck(root, month, fid) {
+function strayCheck(root, month, fid, branch, wt = resolveFeatureWorktree(root, fid, branch)) {
     const stray = (git(root, ["status", "--porcelain", "-uall", "--", `docs/plans/${month}/logs/${fid}/`]) ?? "")
         .split("\n")
         .filter((l) => l.startsWith("??"));
     if (stray.length) {
-        throw new Stop(EXIT_LAND_STOPPED, `${fid} artifacts written to the main checkout instead of the worktree:\n${stray.join("\n")}\nMove them under .worktrees/${fid}/ or delete them, then re-run.`);
+        throw new Stop(EXIT_LAND_STOPPED, `${fid} artifacts written to the main checkout instead of the worktree:\n${stray.join("\n")}\nMove them under ${worktreeLabel(root, fid, wt)}/ or delete them, then re-run.`);
     }
 }
 /** Non-empty lines of `rev:p`, trimmed; [] when `p` is absent there. */
@@ -2881,8 +2917,7 @@ function unpushedDevCause(root, inherited, total, then) {
  * worktree. The worktree copy entries setup copied in (`copyExcludes`) are never
  * committed, so they are not work left behind.
  */
-function uncommitted(root, fid) {
-    const wt = worktreeDir(root, fid);
+function uncommitted(root, fid, branch, wt = resolveFeatureWorktree(root, fid, branch)) {
     if (!fs.existsSync(wt))
         return [];
     const status = runGit(wt, ["status", "--porcelain", "-uall", "--", ".", ...copyExcludes(wt)]);
@@ -2901,9 +2936,11 @@ async function landVerb(ctx) {
     try {
         const devPushes = devPushesOf(root, worktreeStatus, ctx.log);
         const branch = str(ctx.flags.branch) || (devPushes ? `feat/${fid}` : currentBranch(ctx.cwd));
+        const resolvedWt = resolveFeatureWorktree(root, fid, branch);
+        const wtLabel = worktreeLabel(root, fid, resolvedWt);
         const pr = str(ctx.flags.pr);
         if (devPushes && pr === undefined)
-            strayCheck(root, month, fid);
+            strayCheck(root, month, fid, branch, resolvedWt);
         const landed = (pr === undefined ? await landDirect(ctx, root, { workflow, fid, month, branch }) : null) ??
             (await landPr(ctx, root, {
                 workflow,
@@ -2949,9 +2986,9 @@ async function landVerb(ctx) {
             throw new Stop(EXIT_LANDED_UNVERIFIED, `${branch} carries work ${UPSTREAM} does not — ${branch} and its worktree kept:\n${notLanded.join("\n")}${unpushedDevCause(root, inherited.length, notLanded.length, "; the close landed without it.")}`);
         }
         let worktree = null;
-        const left = devPushes ? uncommitted(root, fid) : [];
+        const left = devPushes ? uncommitted(root, fid, branch, resolvedWt) : [];
         if (left.length) {
-            ctx.log(`.worktrees/${fid} holds work that was never committed, so it is not on ${UPSTREAM} — it and ${branch} kept; commit or move it, then remove them by hand:\n${left.join("\n")}`);
+            ctx.log(`${wtLabel} holds work that was never committed, so it is not on ${UPSTREAM} — it and ${branch} kept; commit or move it, then remove them by hand:\n${left.join("\n")}`);
             worktree = { removed: false, reason: "uncommitted", files: left };
         }
         else if (devPushes) {
@@ -2960,7 +2997,7 @@ async function landVerb(ctx) {
             }
             catch (err) {
                 // The close landed; a leftover worktree is a human's to remove.
-                ctx.log(`worktree removal failed — remove .worktrees/${fid} by hand: ${err.message}`);
+                ctx.log(`worktree removal failed — remove ${wtLabel} by hand: ${err.message}`);
             }
         }
         const released = releaseLock(workflowLockPath(root, month, fid), {
@@ -2970,6 +3007,7 @@ async function landVerb(ctx) {
         });
         if (released.removeFailed)
             throw new Stop(EXIT_LOCK_LEFT, "Lock removal failed");
+        maybePruneDisk(root, ctx.log);
         ctx.emit({
             shape: landed.shape,
             transport: landed.transport,
@@ -3039,10 +3077,16 @@ function anchorReadVerb(ctx) {
     if (field !== undefined && !ANCHOR_FIELDS.includes(field)) {
         throw new CommandError(EXIT.USAGE, `--field must be one of ${ANCHOR_FIELDS.join(", ")}`);
     }
-    const against = str(ctx.flags.against);
+    const named = str(ctx.flags.against);
+    const onDevBase = ctx.flags.againstDevBase === true;
+    if (named !== undefined && onDevBase) {
+        throw new CommandError(EXIT.USAGE, "give --against or --against-dev-base, not both");
+    }
+    // The dev the feature branch is based on: a landing on local dev not yet pushed still counts.
+    const against = onDevBase ? devBase(ctx.cwd) : named;
     const skip = (reason, message, fields) => {
         ctx.log(message);
-        ctx.emit({ ...fields, value: null, skip: reason, landed: null });
+        ctx.emit({ ...fields, value: null, skip: reason, landed: null, against: against ?? null });
         return EXIT_ANCHOR_SKIP;
     };
     const none = Object.fromEntries(ANCHOR_FIELDS.map((f) => [f, null]));
@@ -3056,7 +3100,7 @@ function anchorReadVerb(ctx) {
     const fields = Object.fromEntries(ANCHOR_FIELDS.map((f) => [f, anchor[f] ?? null]));
     const value = field === undefined ? null : (anchor[field] ?? null);
     if (against === undefined) {
-        ctx.emit({ ...fields, value, skip: null, landed: null });
+        ctx.emit({ ...fields, value, skip: null, landed: null, against: null });
         return EXIT.OK;
     }
     const base = anchor.baseSha ?? "";
@@ -3071,7 +3115,7 @@ function anchorReadVerb(ctx) {
     const landed = diff.stdout.split("\n").filter(Boolean).length;
     if (landed === 0)
         return skip("nothing-landed", `nothing landed on ${against} since ${base}`, fields);
-    ctx.emit({ ...fields, value, skip: null, landed });
+    ctx.emit({ ...fields, value, skip: null, landed, against });
     return EXIT.OK;
 }
 // ---------------------------------------------------------------------------
@@ -3251,7 +3295,7 @@ export const branchesCommand = {
             run: regenerateVerb,
         },
         push: {
-            summary: "Push the current branch with exactly one git push: plain for dev/main, --force-with-lease otherwise; when the pre-push hook's lock status file says so, 81 tests lock held, 4 tests lock refused the run or stopped it at the hold limit.",
+            summary: "Push the current branch with exactly one git push: plain for dev/main, --force-with-lease otherwise; when the pre-push hook's lock status file says so, 81 tests lock held or push gate gave up on load, 4 tests lock refused the run or stopped it at the hold limit.",
             use: "workflow",
             flags: [
                 {
@@ -3297,7 +3341,7 @@ export const branchesCommand = {
             ],
             output: {
                 pushed: "true when the push ran and succeeded",
-                lockHolder: "the tests-lock holder on exit 81 (null otherwise)",
+                lockHolder: "the tests-lock holder or machine-load reading on exit 81 (null otherwise)",
                 replayed: "true when the run's commits went out as copies cherry-picked onto a fresh origin/dev (an in-place run on dev whose local dev holds other commits); sha is then the landed origin/dev commit",
                 ref: "the branch pushed — link handover artifacts to this ref; null when nothing was pushed",
                 sha: "HEAD commit pushed (null when not pushed)",
@@ -3600,6 +3644,11 @@ export const branchesCommand = {
                     type: "string",
                     help: `ref to compare baseSha with, e.g. ${UPSTREAM}: exits ${EXIT_ANCHOR_SKIP} when the check should be skipped`,
                 },
+                {
+                    name: "against-dev-base",
+                    type: "boolean",
+                    help: `as --against, on the ${DEV} a feature branch is based on: local ${DEV} while it is a fast-forward of ${UPSTREAM} (landings not yet pushed count), else ${UPSTREAM}; not with --against`,
+                },
             ],
             output: {
                 baseSha: "anchor baseSha (null when absent)",
@@ -3611,6 +3660,7 @@ export const branchesCommand = {
                 value: "the --field value (null when absent or no --field)",
                 skip: "with --against: no-file | no-anchor | unreachable | nothing-landed (null = run the check)",
                 landed: "with --against: paths changed between baseSha and the ref",
+                against: "the ref compared with (null without --against or --against-dev-base)",
             },
             exitCodes: {
                 [EXIT_ANCHOR_SKIP]: "--against: skip the check (no file, no anchor, base unreachable, nothing landed)",

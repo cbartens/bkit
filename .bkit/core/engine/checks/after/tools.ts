@@ -194,7 +194,7 @@ const BKIT_STUBS: BkitStub[] = [
   {
     id: "bkit-tests-scope",
     description:
-      "Promote run-level detection into a standalone always-on `bkit-tests-scope` job that emits ONE bkit-test-plan JSON (run_level / web_affected / run_e2e / run_live / run_migration), consumed by every tier via `fromJSON(needs.bkit-tests-scope.outputs.plan).<field>`. `run_migration` (#385) gates migration-lane HEAVY replay steps only — the migration job itself stays always-on so e2e/live can `needs:` it. This is the foundation of the scaffold that makes 'CI green' mean 'the planned tests actually ran'. The FULL CI SCAFFOLD REFERENCE (JOB 1) in `.bkit/templates/.github/workflows/bkit-ci.yml` lays the job out step by step (a single-package repo drops the [M] steps; the plan then comes from the commit markers and the event alone); `.bkit/templates.md` § CI workflow covers the `bkit-tests-check` capstone it feeds. Add the planner to the capstone's `needs:` and gate each lane on `run_level != 'none'`. NAME: keep it inside the bkit-tests-* namespace so bkit's CI-Dispatch Gate (which polls for any bkit-tests-* check on the pushed HEAD) can see it. NAMESPACE TRAP: it is the PLANNER, not a test lane — any capstone/guard that treats every bkit-tests-* job as a lane must exempt it BY NAME and assert its result explicitly, or a scope failure goes unasserted and the capstone stays green.",
+      "Promote run-level detection into a standalone always-on `bkit-tests-scope` job that emits ONE bkit-test-plan JSON (run_level / web_affected / run_e2e / run_live / run_migration), consumed by every tier via `fromJSON(needs.bkit-tests-scope.outputs.plan).<field>`. `run_migration` gates migration-lane HEAVY replay steps only — the migration job itself stays always-on so e2e/live can `needs:` it. This is the foundation of the scaffold that makes 'CI green' mean 'the planned tests actually ran'. The FULL CI SCAFFOLD REFERENCE (JOB 1) in `.bkit/templates/.github/workflows/bkit-ci.yml` lays the job out step by step (a single-package repo drops the [M] steps; the plan then comes from the commit markers and the event alone); `.bkit/templates.md` § CI workflow covers the `bkit-tests-check` capstone it feeds. Add the planner to the capstone's `needs:` and gate each lane on `run_level != 'none'`. NAME: keep it inside the bkit-tests-* namespace so bkit's CI-Dispatch Gate (which polls for any bkit-tests-* check on the pushed HEAD) can see it. NAMESPACE TRAP: it is the PLANNER, not a test lane — any capstone/guard that treats every bkit-tests-* job as a lane must exempt it BY NAME and assert its result explicitly, or a scope failure goes unasserted and the capstone stays green.",
   },
   {
     id: "affected-graph",
@@ -209,7 +209,7 @@ const BKIT_STUBS: BkitStub[] = [
   {
     id: "bkit-tests-migration",
     description:
-      "Add always-on `bkit-tests-migration` (#385): (1) prove every migration replays from an EMPTY database (+ seed) on a fresh ephemeral instance; (2) on every push to `dev`/`main`, `db push --linked --include-all` to the shared remote (NOT inside e2e — that races @live). NO job-level `if:` — e2e/live `needs:` this lane; a skip cascades. Gate HEAVY replay steps via `plan.run_migration` (preferred) or an in-job Detect step. Remote push is un-gated by `run_migration` (self-heal) and runs AFTER replay so from-empty failure never reaches remote. Capstone asserts `result == success` whenever scope succeeded. Supply stack reset+seed (Supabase: `db reset --local`; Prisma: `migrate reset`; Drizzle/raw: replay + seed). Fold into bkit-tests-check `needs:` — NOT in series before static/unit (they share no state).",
+      "Add always-on `bkit-tests-migration`: (1) prove every migration replays from an EMPTY database (+ seed) on a fresh ephemeral instance; (2) on every push to `dev`/`main`, `db push --linked --include-all` to the shared remote (NOT inside e2e — that races @live). NO job-level `if:` — e2e/live `needs:` this lane; a skip cascades. Gate HEAVY replay steps via `plan.run_migration` (preferred) or an in-job Detect step. Remote push is un-gated by `run_migration` (self-heal) and runs AFTER replay so from-empty failure never reaches remote. Capstone asserts `result == success` whenever scope succeeded. Supply stack reset+seed (Supabase: `db reset --local`; Prisma: `migrate reset`; Drizzle/raw: replay + seed). Fold into bkit-tests-check `needs:` — NOT in series before static/unit (they share no state).",
   },
   {
     id: "bkit-tests-integration",
@@ -483,22 +483,31 @@ function assessDocText(cwd: string, name: StarterName, text: string): DocAssessm
   return meaningful.length === 0 ? "unpopulated" : "candidate";
 }
 
-/**
- * Report the state of the ten project documents (`docs/architecture.md` ... `docs/setup.md`):
- * the index missing, a document absent, empty, an untouched starter, still opening with the
- * starter's introduction, present but unindexed, or unreadable. A document the index lists at
- * another path (same basename, or a Scope cell `Equivalent to docs/<topic>.md`) counts for its
- * topic. `docs/areas.md` is reported too when it is absent or unfilled. Findings are
- * advisories only and read no file outside the repository. A document that differs from every
- * starter is a candidate for the agent to assess; the mechanical read makes no claim about
- * what it covers.
- */
-export function detectProjectDocs(cwd: string): PreflightFinding[] {
+/** Per-document unfilled state reported by project-doc scans and run summaries. */
+export type UnfilledProjectDocState = "missing" | "empty" | "starter";
+
+/** One unfilled project document: repo-relative path and why it is unfilled. */
+export interface UnfilledProjectDoc {
+  path: string;
+  state: UnfilledProjectDocState;
+}
+
+interface ProjectDocScan {
+  index: ReturnType<typeof readProjectIndex>;
+  unfilled: UnfilledProjectDoc[];
+  unindexed: string[];
+  unindexedWrapped: string[];
+  unindexedBlocked: string[];
+  duplicates: string[];
+  ambiguous: string[];
+  cleanup: string[];
+}
+
+function scanProjectDocs(cwd: string): ProjectDocScan {
   const index = readProjectIndex(cwd);
   const rows = index.status === "ok" ? index.rows : [];
   const indexedPaths = new Set(rows.map((r) => r.path));
-  const missing: string[] = [];
-  const unpopulated: string[] = [];
+  const unfilled: UnfilledProjectDoc[] = [];
   const unindexed: string[] = [];
   const unindexedWrapped: string[] = [];
   const unindexedBlocked: string[] = [];
@@ -507,14 +516,17 @@ export function detectProjectDocs(cwd: string): PreflightFinding[] {
   const cleanup: string[] = [];
 
   const areasState = inspectRepoFile(cwd, AREAS_DOC_PATH);
-  if (areasState === "absent") missing.push(AREAS_DOC_PATH);
+  if (areasState === "absent") unfilled.push({ path: AREAS_DOC_PATH, state: "missing" });
   else if (areasState !== "regular") {
     ambiguous.push(`${AREAS_DOC_PATH} (${areasState.unsafe})`);
   } else {
     const read = readTextFile(path.join(cwd, AREAS_DOC_PATH));
     if (!read.ok) ambiguous.push(`${AREAS_DOC_PATH} (it could not be read)`);
-    else if (assessDocText(cwd, AREAS_DOC, read.text) !== "candidate") {
-      unpopulated.push(AREAS_DOC_PATH);
+    else {
+      const assessed = assessDocText(cwd, AREAS_DOC, read.text);
+      if (assessed === "empty") unfilled.push({ path: AREAS_DOC_PATH, state: "empty" });
+      else if (assessed === "unpopulated")
+        unfilled.push({ path: AREAS_DOC_PATH, state: "starter" });
     }
   }
 
@@ -534,7 +546,7 @@ export function detectProjectDocs(cwd: string): PreflightFinding[] {
             `${candidates.join(", ")} (${recommended}: every indexed row for it is unusable)`,
           );
         } else {
-          missing.push(recommended);
+          unfilled.push({ path: recommended, state: "missing" });
         }
         continue;
       }
@@ -546,7 +558,7 @@ export function detectProjectDocs(cwd: string): PreflightFinding[] {
     }
     const state = target === recommended ? defaultState : inspectRepoFile(cwd, target);
     if (state === "absent") {
-      missing.push(recommended);
+      unfilled.push({ path: recommended, state: "missing" });
       continue;
     }
     if (state !== "regular") {
@@ -561,7 +573,8 @@ export function detectProjectDocs(cwd: string): PreflightFinding[] {
     const wrapper = stripManagedWrapper(read.text);
     if (wrapper.status === "ambiguous") cleanup.push(`${target} (${wrapper.problem})`);
     const assessed = assessDocText(cwd, topic, read.text);
-    if (assessed === "empty" || assessed === "unpopulated") unpopulated.push(target);
+    if (assessed === "empty") unfilled.push({ path: target, state: "empty" });
+    else if (assessed === "unpopulated") unfilled.push({ path: target, state: "starter" });
     else if (index.status === "ok" && !indexedPaths.has(target)) {
       const covering = findIndexedEquivalent(
         rows,
@@ -575,6 +588,50 @@ export function detectProjectDocs(cwd: string): PreflightFinding[] {
       else unindexed.push(target);
     }
   }
+
+  return {
+    index,
+    unfilled,
+    unindexed,
+    unindexedWrapped,
+    unindexedBlocked,
+    duplicates,
+    ambiguous,
+    cleanup,
+  };
+}
+
+/**
+ * Unfilled project documents (`docs/areas.md` and the ten recommended topics, or their indexed
+ * equivalents) with each document's state (`missing`, `empty`, or `starter`).
+ */
+export function listUnfilledProjectDocs(cwd: string): UnfilledProjectDoc[] {
+  return scanProjectDocs(cwd).unfilled;
+}
+
+/**
+ * Report the state of the ten project documents (`docs/architecture.md` ... `docs/setup.md`):
+ * the index missing, a document absent, empty, an untouched starter, still opening with the
+ * starter's introduction, present but unindexed, or unreadable. A document the index lists at
+ * another path (same basename, or a Scope cell `Equivalent to docs/<topic>.md`) counts for its
+ * topic. `docs/areas.md` is reported too when it is absent or unfilled. Findings are
+ * advisories only and read no file outside the repository. A document that differs from every
+ * starter is a candidate for the agent to assess; the mechanical read makes no claim about
+ * what it covers.
+ */
+export function detectProjectDocs(cwd: string): PreflightFinding[] {
+  const {
+    index,
+    unfilled,
+    unindexed,
+    unindexedWrapped,
+    unindexedBlocked,
+    duplicates,
+    ambiguous,
+    cleanup,
+  } = scanProjectDocs(cwd);
+  const missing = unfilled.filter((d) => d.state === "missing").map((d) => d.path);
+  const unpopulated = unfilled.filter((d) => d.state !== "missing").map((d) => d.path);
 
   const findings: PreflightFinding[] = [];
   if (index.status === "missing") {

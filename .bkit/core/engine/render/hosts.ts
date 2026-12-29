@@ -108,7 +108,7 @@ const OPENCODE_VARIANT_LEVELS: Record<
     "gemini-4-carbon": ["low", "medium", "high"],
     "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
     "gemini-4-neon": ["low", "medium", "high", "xhigh"],
-    "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
     "mimo-v2.6-pro": [],
     "kimi-k3": ["none", "low", "high", "max"],
   },
@@ -120,7 +120,7 @@ const OPENCODE_VARIANT_LEVELS: Record<
     "gemini-4-carbon": ["low", "medium", "high"],
     "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
     "gemini-4-neon": ["low", "medium", "high", "xhigh"],
-    "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
     "kimi-k3": ["low", "high", "max"],
   },
   "opencode-go": {
@@ -137,7 +137,7 @@ const VARIANT_RANK = ["none", "low", "medium", "high", "xhigh", "max"];
 
 /**
  * Models at or above the sonnet bar on the LiveBench 2.0 board (`providers.md` § LiveBench 2.0
- * board). They keep the agent's own Claude effort on opencode; every other model takes the
+ * board), plus the Claude models bkit pins. They keep the agent's own Claude effort on opencode; every other model takes the
  * "OpenCode" ladder, which raises it to the top rung to close the gap to the bar.
  */
 const OPENCODE_AT_BAR_MODELS = [
@@ -145,15 +145,21 @@ const OPENCODE_AT_BAR_MODELS = [
   "claude-fable-5.1",
   "gemini-4-neon",
   "gpt-6-astra",
+  "gpt-6.3-astra",
+  "claude-opus-5.6",
   "claude-opus-5.5",
   "gemini-4-carbon",
-  "gpt-6.1-sol",
+  "gpt-6.2-sol",
+  "claude-sonnet-5.6",
   "claude-sonnet-5.5",
 ];
 
-/** The effort ladder for `model` on opencode: the agent's own for an at-bar model, else "opencode". */
-function opencodeEffortProgram(model: string): string {
-  const slug = model.split("/").pop() ?? model;
+/**
+ * The effort ladder for `model` on opencode: the agent's own for an at-bar model, else "opencode".
+ * Zen writes a Claude version with a hyphen (`claude-opus-5-6`), OpenRouter with a dot.
+ */
+export function opencodeEffortProgram(model: string): string {
+  const slug = (model.split("/").pop() ?? model).replace(/^(claude-[a-z]+-\d+)-(\d+)$/, "$1.$2");
   return OPENCODE_AT_BAR_MODELS.includes(slug) ? "claude" : "opencode";
 }
 
@@ -214,7 +220,6 @@ export function applyOpencodeAgent(
   const effort = parsed.get("effort");
   const toolsBlock = extractFrontmatterField(fmBlock, "tools");
 
-  // autoCompactWindow dropped: no per-agent setting, see providers.md § Context compaction.
   let newFm = "---\n";
   newFm += `mode: subagent\n`;
   newFm += `name: ${name}\n`;
@@ -243,6 +248,63 @@ export function applyOpencodeAgent(
   newFm += "---\n";
 
   return newFm + afterFm;
+}
+
+function assertSafeFrontmatterValue(field: string, value: string): void {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      throw new Error(`Invalid frontmatter ${field}: control characters are not allowed`);
+    }
+  }
+}
+
+/**
+ * Rewrite `name`, and optionally `model` and `effort`, in a markdown prompt's YAML frontmatter
+ * while preserving body, `tools`, `permissionMode`, `maxTurns`, `autoCompactWindow`, and other
+ * keys verbatim. Passing `effort: null` removes any `effort:` line.
+ */
+export function rewritePromptFrontmatter(
+  content: string,
+  updates: { name: string; model?: string; effort?: string | null },
+): string {
+  assertSafeFrontmatterValue("name", updates.name);
+  if (updates.model !== undefined) assertSafeFrontmatterValue("model", updates.model);
+  if (updates.effort !== undefined && updates.effort !== null) {
+    assertSafeFrontmatterValue("effort", updates.effort);
+  }
+
+  const fmMatch = content.match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/);
+  if (!fmMatch) return content;
+  const open = fmMatch[1]!;
+  let fmBlock = fmMatch[2]!;
+  const close = fmMatch[3]!;
+  const afterFm = content.slice(fmMatch[0].length);
+  const eol = open.includes("\r\n") ? "\r\n" : "\n";
+
+  fmBlock = /^name:\s*.*$/m.test(fmBlock)
+    ? fmBlock.replace(/^name:\s*.*$/m, () => `name: ${updates.name}`)
+    : `name: ${updates.name}${eol}${fmBlock}`;
+
+  if (updates.model !== undefined) {
+    const model = updates.model;
+    fmBlock = /^model:\s*.*$/m.test(fmBlock)
+      ? fmBlock.replace(/^model:\s*.*$/m, () => `model: ${model}`)
+      : `${fmBlock}${eol}model: ${model}`;
+  }
+
+  if (updates.effort !== undefined) {
+    if (updates.effort === null) {
+      fmBlock = fmBlock.replace(/^effort:\s*.*\r?\n?/m, "").replace(/\r?\n$/, "");
+    } else {
+      const effort = updates.effort;
+      fmBlock = /^effort:\s*.*$/m.test(fmBlock)
+        ? fmBlock.replace(/^effort:\s*.*$/m, () => `effort: ${effort}`)
+        : `${fmBlock}${eol}effort: ${effort}`;
+    }
+  }
+
+  return `${open}${fmBlock}${close}${afterFm}`;
 }
 
 /**
@@ -279,7 +341,11 @@ export function escapeTomlMultiline(body: string): string {
 
 /** Emit a TOML `key = "value"` line, escaping the basic-string metacharacters. */
 function tomlString(key: string, value: string): string {
-  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+  const escaped = value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n");
   return `${key} = "${escaped}"\n`;
 }
 
@@ -310,7 +376,6 @@ export function applyCodexAgent(
   const body = afterFm.trim();
 
   const effort = parsed.get("effort");
-  // autoCompactWindow dropped: a role file's model_auto_compact_token_limit is discarded (openai/codex core/src/agent/role.rs:37-48).
   let out = "";
   out += tomlString("name", name);
   out += tomlString("description", parsed.get("description") ?? "");
@@ -376,10 +441,16 @@ function rewriteInvocations(content: string, tools: { agent: string; skill: stri
   result = result.replace(/using `Agent` tool/g, `using \`${tools.agent}\` tool`);
   result = result.replace(/`Skill` tool/g, `\`${tools.skill}\` tool`);
   result = result.replace(/using `Skill` tool/g, `using \`${tools.skill}\` tool`);
-  // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare).
-  result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*?)`@([a-z][a-z0-9-]*)`/gm, "$1`/$2`");
+  // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare) — every token.
+  result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*)$/gm, (line) =>
+    line.replace(/`@([a-z][a-z0-9-]*)`/g, "`/$1`"),
+  );
   // Bare `@agent` immediately after **Subagent:** (exact-line form).
   result = result.replace(/^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm, "$1/$2");
+  // Actionable retry / re-ask `invoke \`@bkit-...\`` lines — every `@bkit-*` token on the line.
+  result = result.replace(/^([^\n]*\binvoke `@bkit-[a-z0-9-]+`[^\n]*)$/gm, (line) =>
+    line.replace(/`@(bkit-[a-z0-9-]+)`/g, "`/$1`"),
+  );
   result = result.replace(/Invoke using `@name`/g, "Invoke using `/name`");
   return result;
 }
@@ -436,12 +507,12 @@ export function applyT1(content: string): string {
 // Parse simple YAML frontmatter block (key: value, or key: | multiline)
 export function parseFrontmatter(fmBlock: string): Map<string, string> {
   const map = new Map<string, string>();
-  const lines = fmBlock.split("\n");
+  const lines = fmBlock.split(/\r?\n/);
   let i = 0;
 
   while (i < lines.length) {
     const line = lines[i];
-    const keyMatch = line.match(/^([a-zA-Z_][a-zA-Z0-9_-]*):\s*(.*)/);
+    const keyMatch = line.match(/^([a-zA-Z_][a-zA-Z0-9_-]*):[ \t]*([^\n]*)/);
     if (!keyMatch) {
       i++;
       continue;
@@ -534,7 +605,6 @@ export function applyT3(
   const effort = parsed.get("effort");
   const toolsBlock = extractFrontmatterField(fmBlock, "tools");
 
-  // autoCompactWindow dropped: no per-agent setting, see providers.md § Context compaction.
   let newFm = "---\n";
   newFm += `name: ${name}\n`;
   if (description.includes("\n")) {
@@ -566,18 +636,20 @@ export const ANTIGRAVITY_AGENTS_DIR = ".agents/plugins/bkit/agents";
  * `run_command` runs every command in a fresh shell with no persistent `cd`.
  */
 const ANTIGRAVITY_SUBAGENT_PROTOCOL =
-  '- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters), then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`) (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step\'s `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.\n' +
+  '- **Subagent spawns:** Spawn every subagent (including fresh dispatches, retries, and re-asks) in a fresh context, never by reading its prompt into your own context. Resolve one effective `<model>` and `<effort>` first: read the role default `model:` and `effort:` from `.agents/plugins/bkit/agents/<name>.md`, and let any explicit dispatch pin override that default. Compare both model and effort with your current session: only when the session matches both model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`). Whenever the effective model or effort differs from the session, this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters) and repeat that exact `<model>-<effort>` ID in the `brief`, then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`). When the effective model or effort differs and the exact `swarm` route is unavailable, report which `<model>-<effort>` could not be started and leave the role pending; never silently fall back to `invoke_subagent` or an inherited model or effort. NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step\'s `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent; any fresh retry or re-ask follows this same rule.\n' +
   '- **Shell cwd:** `run_command` runs each command in a fresh shell (no persistent `cd`). Prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**.\n';
 
 /**
  * Antigravity command/skill invocation rewrite.
- * - Rewrites `` `Agent` tool `` to `` `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`) ``
- *   so subagents run in fresh isolated conversations instead of inlining into the orchestrator.
+ * - Rewrites `` `Agent` tool `` to `` `invoke_subagent` / `swarm` route (per **Subagent spawns**) ``
+ *   so every dispatch resolves one effective model and effort before choosing private
+ *   `invoke_subagent` vs `swarm`.
  * - Rewrites `` `Skill` tool `` (and `bkit-auto` Step 2 / Gate 2 exit wording) to reading and
  *   executing the target plugin skill file (`.agents/plugins/bkit/skills/<name>/SKILL.md`)
  *   in-session via `read_file` / `view_file`.
  * - Resolves `**Subagent:** @name` and actionable retry `invoke \`@bkit-...\`` references to
- *   `<agentsDir>/<name>.md`. Does NOT rewrite body prose or gate-checklist `@agent` refs.
+ *   `<agentsDir>/<name>.md` using the same **Subagent spawns** rule. Does NOT rewrite body prose
+ *   or gate-checklist `@agent` refs.
  * - Rewrites stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines,
  *   `bkit-debug` Step 2, and `bkit-ship` Step 1 sub-step 8 to fresh-shell `run_command`
  *   guidance.
@@ -590,7 +662,7 @@ export function applyAntigravityToolRewrites(
   const hasAgentTool = /`Agent` tool/.test(content);
   let result = content.replace(
     /`Agent` tool/g,
-    '`invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`)',
+    "`invoke_subagent` / `swarm` route (per **Subagent spawns**)",
   );
   result = result.replace(
     /Invoke the matching phase skill with the `Skill` tool, then exit\./g,
@@ -604,24 +676,27 @@ export function applyAntigravityToolRewrites(
     /^(- \[ \] )Orchestrator exits and the dispatched skill owns the session$/gm,
     "$1Phase skill read and executed in-session (`.agents/plugins/bkit/skills/<name>/SKILL.md`)",
   );
-  // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare).
-  result = result.replace(
-    /^([^\n]*?\*\*Subagent:\*\*[^\n]*?)`@([a-z][a-z0-9-]*)`/gm,
-    `$1\`${agentsDir}/$2.md\``,
+  // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare) — every token.
+  result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*)$/gm, (line) =>
+    line.replace(/`@([a-z][a-z0-9-]*)`/g, `\`${agentsDir}/$1.md\``),
   );
   // Bare `@agent` immediately after **Subagent:** (exact-line form).
   result = result.replace(
     /^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm,
-    `$1\`${agentsDir}/$2.md\` via \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`,
+    `$1\`${agentsDir}/$2.md\` via \`invoke_subagent\` / \`swarm\` route (per **Subagent spawns**)`,
   );
-  // Actionable retry / re-ask `invoke \`@bkit-...\`` directives outside **Subagent:** lines and gate checklists.
-  result = result.replace(
-    /\binvoke `@(bkit-[a-z0-9-]+)`/g,
-    `invoke \`${agentsDir}/$1.md\` (via \`send_message\` to the active subagent or a fresh \`invoke_subagent\` / \`swarm\` spawn)`,
+  // Actionable retry / re-ask `invoke \`@bkit-...\`` directives outside **Subagent:** lines and gate checklists — every `@bkit-*` token on the line.
+  result = result.replace(/^([^\n]*\binvoke `@bkit-[a-z0-9-]+`[^\n]*)$/gm, (line) =>
+    line
+      .replace(
+        /\binvoke `@(bkit-[a-z0-9-]+)`/g,
+        `invoke \`${agentsDir}/$1.md\` (via \`send_message\` / \`@name\` to continue the active subagent, or a fresh \`invoke_subagent\` / \`swarm\` spawn per **Subagent spawns**)`,
+      )
+      .replace(/`@(bkit-[a-z0-9-]+)`/g, `\`${agentsDir}/$1.md\``),
   );
   result = result.replace(
     /Invoke using `@name`/g,
-    `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`,
+    `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` / \`swarm\` route (per **Subagent spawns**)`,
   );
   result = result.replace(
     /cwd persists across subsequent Bash calls\. \*\*If\*\* steps ever find `pwd` != `\{WORKTREE_PATH\}` → \*\*Failure Path\*\*/g,
@@ -662,17 +737,33 @@ const ANTIGRAVITY_HIGH_CAP_MODELS = ["gemini-4-argon", "gemini-4-carbon", "gemin
 /** Antigravity Google models whose top effort rung is `xhigh` (no `max`). */
 const ANTIGRAVITY_XHIGH_CAP_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"];
 
+/** Clamp a mapped Antigravity effort rung to the pinned Google model's ceiling. */
+export function clampAntigravityEffort(model: string, mapped: string): string {
+  if (
+    (mapped === "xhigh" || mapped === "max") &&
+    ANTIGRAVITY_HIGH_CAP_MODELS.some((m) => model.includes(m))
+  ) {
+    return "high";
+  }
+  if (mapped === "max" && ANTIGRAVITY_XHIGH_CAP_MODELS.some((m) => model.includes(m))) {
+    return "xhigh";
+  }
+  return mapped;
+}
+
 /**
  * Convert a Claude-format subagent prompt (`.bkit/core/prompts/*.md`) into an Antigravity
  * prompt (`.agents/plugins/bkit/agents/<name>.md`).
  *
- * Antigravity workflow skills spawn each subagent via `invoke_subagent` (`TypeName: "self"`,
- * `Workspace: "inherit"`) and instruct it to read and follow its `.agents/plugins/bkit/agents/<name>.md`
- * prompt file in a fresh conversation. The frontmatter keeps the Google model pin from
- * `.bkit/prompts.md` § Models (`gemini-4-*`), the thinking `effort` remapped through the
- * `Antigravity` column and clamped to the model's top rung, and the `tools:` block respelled
- * to Antigravity tool names. Claude-only fields (permissionMode, maxTurns, is_background,
- * readonly) are dropped. Hard-fails with non-zero exit if the model lookup is missing.
+ * Antigravity workflow skills spawn each subagent via the **Subagent spawns** rule
+ * (`invoke_subagent` when the session matches both effective model and effort, or `swarm`
+ * with exact `<model>-<effort>` otherwise) and instruct it to read and follow its
+ * `.agents/plugins/bkit/agents/<name>.md` prompt file in a fresh conversation. The frontmatter
+ * keeps the Google model pin from `.bkit/prompts.md` § Models (`gemini-4-*`), the thinking
+ * `effort` remapped through the `Antigravity` column and clamped to the model's top rung, and
+ * the `tools:` block respelled to Antigravity tool names. Claude-only fields (permissionMode,
+ * maxTurns, is_background, readonly) are dropped. Hard-fails with non-zero exit if the model
+ * lookup is missing.
  */
 export function applyAntigravityPrompt(
   content: string,
@@ -687,7 +778,6 @@ export function applyAntigravityPrompt(
   const effort = parsed.get("effort");
   const toolsBlock = extractFrontmatterField(fmBlock, "tools");
 
-  // autoCompactWindow dropped: no per-agent setting, see providers.md § Context compaction.
   let newFm = "---\n";
   newFm += `name: ${name}\n`;
   if (description.includes("\n")) {
@@ -701,14 +791,7 @@ export function applyAntigravityPrompt(
     // Per-model ceiling: carbon/argon/3.8-flash stop at `high`, and neon/hydrogen stop at
     // `xhigh`, so an agent never asks Antigravity for a rung the pinned model does not expose.
     const mapped = lookupEffort(effortMap, "antigravity", effort);
-    const clamped =
-      (mapped === "xhigh" || mapped === "max") &&
-      ANTIGRAVITY_HIGH_CAP_MODELS.some((m) => model.includes(m))
-        ? "high"
-        : mapped === "max" && ANTIGRAVITY_XHIGH_CAP_MODELS.some((m) => model.includes(m))
-          ? "xhigh"
-          : mapped;
-    newFm += `effort: ${clamped}\n`;
+    newFm += `effort: ${clampAntigravityEffort(model, mapped)}\n`;
   }
   newFm += antigravityToolsBlock(toolsBlock);
   newFm += "---\n";
@@ -716,12 +799,29 @@ export function applyAntigravityPrompt(
   return newFm + afterFm;
 }
 
+/** Bytes of a skill body that an interactive Antigravity CLI chat loads for `/<skill>`. */
+const ANTIGRAVITY_SKILL_LOAD_BYTES = 24_000;
+
+/**
+ * The line that tells the agent to read a skill the CLI loader would cut, or `""` for a skill
+ * that fits. `skill` is the whole rendered file: its frontmatter outweighs the version marker
+ * that install adds to the body afterwards, so a skill that fits here still fits once stamped.
+ */
+function antigravityReadInFullLine(skill: string, skillName: string): string {
+  if (Buffer.byteLength(skill) <= ANTIGRAVITY_SKILL_LOAD_BYTES) return "";
+  const lastSection = [...skill.matchAll(/^#{2,6} (.+)$/gm)].at(-1)?.[1];
+  const last = lastSection ? ` The last section is § ${lastSection.trim()}.` : "";
+  return `\n**Whole prompt:** Read this file in full with \`read_file\` / \`view_file\` (\`.agents/plugins/bkit/skills/${skillName}/SKILL.md\`) before you do anything else, because the skill loader passes on only its first 24,000 bytes.${last}\n`;
+}
+
 /**
  * Convert a workflow orchestrator (`.bkit/core/workflows/*.md`) into an Antigravity
  * SKILL.md (`.agents/plugins/bkit/skills/<name>/SKILL.md`). Antigravity auto-discovers
  * skills under a workspace plugin's `skills/`; `name` and `description` are frontmatter
- * keys, and the body is the workflow steps with subagent calls rewritten to
- * `invoke_subagent` and fresh-shell `run_command` cwd guidance (see applyAntigravityToolRewrites).
+ * keys, and the body is the workflow steps with subagent calls rewritten to the
+ * `invoke_subagent` / `swarm` effective-pin route and fresh-shell `run_command` cwd guidance
+ * (see applyAntigravityToolRewrites). A skill over the CLI's loader limit opens with a line
+ * that tells the agent to read the whole file first.
  */
 export function applyAntigravitySkill(
   content: string,
@@ -742,5 +842,8 @@ export function applyAntigravitySkill(
     description = `${description} (Antigravity)`;
   }
   const rewritten = applyAntigravityToolRewrites(body, agentsDir);
-  return `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n${rewritten}`;
+  const frontmatter = `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n`;
+  const readInFull = antigravityReadInFullLine(frontmatter + rewritten, skillName);
+  const gap = readInFull && !/^\r?\n/.test(rewritten) ? "\n" : "";
+  return `${frontmatter}${readInFull}${gap}${rewritten}`;
 }

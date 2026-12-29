@@ -1,0 +1,13 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+
+DONE — TASK 20: `candidateAdditionBacked` matches `Fix task:` across unrelated questions, collides `Q1` with `Q10`, ignores superseded `decision-answer` rows, and the challenge-addition test passes vacuously on a malformed fixture — folded `decision-answer` rows to the latest answer per `(file, q)`, scoped `**Q{q}\b` question blocks via `candidateDecisionQuestionBlock`, and verified `^Fix task: {task}$` and the challenge finding id inside that block only; `challenge addition requires folded Fix now answer on its own question block` passes; note: `validated challenge additions receive fresh coverage` is a locked Group 1 planned test in `.bkit/core/engine/commands/workflow/review.integration.test.ts` and was not edited (requires a takeover task to rewrite its fixture) (.bkit/core/engine/commands/workflow/context.ts)
+DONE — TASK 21: `persistCandidateFullReview` wipes `## Full Review Handover` when `artifact === sourceReport`, skips reset checks on secondary identity fields and uncertain handovers, and persists local `cwd` contrary to `docs/data-schema.md` — omitted `cwd` from persisted handover JSON and `candidateFullIdentity`, re-read `artifact` after writing `## Full Review Handover` so same-file `artifact === sourceReport` preserves both sections, and rejected identity mutations across all identity fields as well as overwriting an uncertain (`input === null`) pending handover (.bkit/core/engine/commands/workflow/context.ts)
+DONE — TASK 22: CRLF (`\r\n`) files break `readCandidateCoverage`, `candidateSection`, and `clearCandidateFullReview`, and `withoutCandidateSection` concatenates subsequent `## ` headings onto the preceding line — already landed (`passed-accepted`); verified `candidate coverage and handover sections handle CRLF and preserve subsequent headings when cleared` passes (.bkit/core/engine/commands/workflow/context.ts)
+DONE — TASK 23: `persistCandidateFullReview` writes the absolute local checkout path (`cwd`) into tracked verification reports and context artifacts, leaking local username and consumer path metadata — omitted `cwd` from serialized `## Full Review Handover` and `## Pending Full Review` JSON bodies and bound runtime `cwd` in `pendingCandidateFullReviews` (.bkit/core/engine/commands/workflow/context.ts)
+DONE — TASK 24: `candidateCompletionProblem` allows `partial: true`, empty `fresh`, and duplicate task coverage in `## Review Coverage` to pass production verification and tick plan tasks — rejected `partial === true`, empty `fresh`, and duplicate task entries in `fresh` in `candidateCompletionProblem` so `bkit steps finish` and `bkit tasks tick --green` refuse them (.bkit/core/engine/commands/workflow/context.ts)

@@ -102,6 +102,8 @@ The command layer supplies the run or session identity, the adapter delivers the
 
 The ledger layer owns row encoding, mutation and replay receipts. The checkout holds the shared records, while the Git-common outbox holds private operation receipts. See `.bkit/core/engine/ledgers/` and [Ledger contracts](../.bkit/jsonl.md).
 
+**Decision append to summary.** `bkit ledgers append --ledger=decisions` (`commands/workflow/ledgers.ts`) writes the ledger rows, with the engine filling `decided.by` from the writer kind. Inside a run it then appends one engine-only `decision-ledger-append` row per revision to that run's `status.jsonl` (`ledgers/status.ts`), before it reports success. An in-run decision append with no `--operation` gets one the engine issues from the invocation and the rows, so repeating the identical call finishes a missing link without a second ledger row. `bkit workflows summary` (`commands/workflow/workflows.ts`) reads those links, keeps the canonical winning `decided.by` `agent` revisions they name, and passes them to `summary.ts`. A row with no link is not attributed to a run; the summary reports that linkage is unavailable. No new component or package boundary.
+
 ### Roadmap Ledger & Board
 
 `bkit roadmap fold` in `.bkit/core/engine/commands/workflow/roadmap.ts` projects feature rows from `.bkit/issues.jsonl` into the status section of `docs/roadmap.md`. The fold preserves the owner's notes and the analysis maintained by the roadmap utility. Phase close can refresh the board without discarding either.
@@ -129,11 +131,11 @@ The npm package contains the built CLI and its install payload. A consumer insta
 | Installed catalogs, install state and shared workflow telemetry | `.bkit/` | Catalog name, `version` or named JSONL ledger. |
 | Compiler output | `dist/` | Generated JavaScript mirrors the engine source paths. |
 | Project knowledge, design and verification evidence | `docs/` | Topic documents and ledgers, dated `plans/` and `audits/`, and `templates/` for rendered managed templates. |
-| Engine tests and fixtures | Beside the engine code, under `.bkit/core/engine/audits/`, or under `tests/` | Vitest suffixes, `tests/shell/*.bats`, reusable `tests/fixtures/` and manual `tests/experiments/`. See `docs/testing.md`. |
+| Engine tests and fixtures | Beside the engine code, under `.bkit/core/engine/audits/`, or under `tests/` | Vitest suffixes, `tests/shell/*.bats`, reusable `tests/fixtures/`, hand-run Vitest tests in `tests/manual/*.manual.ts` and manual `tests/experiments/`. See `docs/testing.md`. |
 | Operational, authoring and maintenance scripts | `scripts/` | Group under the existing function, such as `ci/`, `gate/`, `graphify/`, `harvest/`, `readme/`, `secrets/` or `serena/`. |
 | Workflow automation, issue forms and dependency configuration | `.github/` | `workflows/*.yml`, issue templates and `renovate.json5`. |
 | Git hooks, dependency patches and local tool rules | `.husky/`, `patches/`, `.vale/`, `.serena/` and repository root | Use the tool's native name. Root configs include `vitest.*.ts`, TypeScript configs, the package manifest and lockfile. |
-| Published guides and local architecture viewer | Repository root and `floorplan/` | Root README, full guide, changelog and license. The viewer, graph and editable descriptions follow `floorplan/README.md`. |
+| Published guides | Repository root | Root README, full guide, changelog and license. |
 | Maintainer-local cross-repository reports and scratch work | `harvest/` and `tmp/` | Report names from `scripts/harvest/` and per-task scratch directories. |
 
 ## Environments

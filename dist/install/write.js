@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { updateManagedBlock, extractFullManagedBlock, extractManagedBlock, findLineAnchoredMarkers, findUnmarkedCopy, selectMarkers, } from "./managed-block.js";
 import { readTemplate } from "../render/parts.js";
 import { parseJson } from "../shared/json.js";
+import { oneLine } from "../shared/text.js";
 import { applyTokens } from "./placeholders.js";
 import { sha256 } from "./version-file.js";
 export function deepContains(template, consumer, pathPrefix = "") {
@@ -228,11 +229,58 @@ function mergeManagedList(base, override) {
     return [...override, ...extras];
 }
 /**
+ * Strip the commands `isStripped` accepts from the hook groups of one event (`hooks[]` entries
+ * and a top-level `command`). A group left with no command is dropped; every other hook stays.
+ */
+function stripHookCommands(entries, isStripped, onStrip) {
+    let changed = false;
+    const next = [];
+    const hit = (command) => {
+        const stripped = isStripped(command);
+        if (stripped)
+            onStrip?.(command);
+        return stripped;
+    };
+    for (const entry of entries) {
+        if (!isPlainObject(entry)) {
+            next.push(entry);
+            continue;
+        }
+        if (Array.isArray(entry.hooks)) {
+            const keptHooks = entry.hooks.filter((h) => !(isPlainObject(h) && typeof h.command === "string" && hit(h.command)));
+            const topStripped = typeof entry.command === "string" && hit(entry.command);
+            if (keptHooks.length !== entry.hooks.length || topStripped) {
+                changed = true;
+                if (keptHooks.length > 0) {
+                    const updated = { ...entry, hooks: keptHooks };
+                    if (topStripped)
+                        delete updated.command;
+                    next.push(updated);
+                }
+                else if (!topStripped && typeof entry.command === "string") {
+                    const updated = { ...entry };
+                    delete updated.hooks;
+                    next.push(updated);
+                }
+                continue;
+            }
+            next.push(entry);
+            continue;
+        }
+        if (typeof entry.command === "string" && hit(entry.command)) {
+            changed = true;
+            continue;
+        }
+        next.push(entry);
+    }
+    return { entries: next, changed };
+}
+/**
  * Strip `bkit-*` hook commands from `doc.hooks.<event>` when `template.hooks` places that
  * exact `bkit-*` hook file under another event and no longer under `<event>`. Emptied groups
  * are dropped; consumer-added hooks in the same or sibling groups stay intact.
  */
-function pruneMovedBkitHooks(doc, template) {
+function pruneMovedBkitHooks(doc, template, moved) {
     if (!isPlainObject(doc) || !isPlainObject(template))
         return doc;
     if (!isPlainObject(doc.hooks) || !isPlainObject(template.hooks))
@@ -270,40 +318,15 @@ function pruneMovedBkitHooks(doc, template) {
             const file = bkitHookFile(cmd);
             return (file !== undefined && allTemplateHookFiles.has(file) && !(keepInEvent?.has(file) ?? false));
         };
-        let eventChanged = false;
-        const nextEntries = [];
-        for (const entry of existingEntries) {
-            if (!isPlainObject(entry)) {
-                nextEntries.push(entry);
-                continue;
-            }
-            if (Array.isArray(entry.hooks)) {
-                const filteredHooks = entry.hooks.filter((h) => !(isPlainObject(h) && typeof h.command === "string" && isMovedCommand(h.command)));
-                const topMoved = typeof entry.command === "string" && isMovedCommand(entry.command);
-                if (filteredHooks.length !== entry.hooks.length || topMoved) {
-                    eventChanged = true;
-                    if (filteredHooks.length > 0) {
-                        const updated = { ...entry, hooks: filteredHooks };
-                        if (topMoved)
-                            delete updated.command;
-                        nextEntries.push(updated);
-                    }
-                    else if (!topMoved && typeof entry.command === "string") {
-                        const updated = { ...entry };
-                        delete updated.hooks;
-                        nextEntries.push(updated);
-                    }
-                    continue;
-                }
-                nextEntries.push(entry);
-                continue;
-            }
-            if (typeof entry.command === "string" && isMovedCommand(entry.command)) {
-                eventChanged = true;
-                continue;
-            }
-            nextEntries.push(entry);
-        }
+        const stripped = stripHookCommands(existingEntries, isMovedCommand, (command) => moved?.push({
+            event,
+            command,
+            targets: [...templateFilesByEvent]
+                .filter(([, files]) => files.has(bkitHookFile(command) ?? ""))
+                .map(([e]) => e),
+        }));
+        const eventChanged = stripped.changed;
+        const nextEntries = stripped.entries;
         if (!eventChanged) {
             setOwnProperty(nextHooksMap, event, existingEntries);
             continue;
@@ -379,72 +402,56 @@ export function trackerEntryInSync(existing, owned) {
 }
 /** The `rm` root-delete commands with a `/*` root that v6.2.0 shipped as host deny rows. */
 const OVER_BROAD_ROOT_RM_ARGS = ["rm -rf", "rm -fr"].flatMap((rm) => ["/*", "~/*", "$HOME/*", "${HOME}/*"].map((root) => `${rm} ${root}`));
-/**
- * Exact `"deny"` and `"ask"` keys a release shipped in `.opencode/opencode.json`
- * `permission.bash` and a later one dropped, pruned by `reconcileOpencodeJson` unless the
- * template still ships the key. Register: docs/migrations.md.
- */
-export const RETIRED_OPENCODE_BASH_ENTRIES = {
-    ...Object.fromEntries([
-        "sudo *",
-        "doas *",
-        "brew install*",
-        "pnpm publish*",
-        "npm publish*",
-        "bun publish*",
-        "curl *",
-        "wget *",
-        "git push*",
-        "git -* push*",
-        "git push * --force-with-lease*",
-        "git reset*",
-        "git -* reset*",
-        "git reset --hard*",
-        "git clean -fd*",
-        "git clean -fdx*",
-        "git filter-branch*",
-        "git checkout -- .*",
-        "git restore .*",
-        "git stash*",
-        "git -* stash*",
-        "git stash drop*",
-        "git stash clear*",
-        "git rebase -i*",
-        "gh repo delete*",
-        "gh pr close*",
-        "gh pr merge*",
-        "gh release delete*",
-        "git reset *--hard*",
-        "git -* reset *--hard*",
-        "git clean -*f*",
-        "git checkout *.",
-        "git checkout * . *",
-        "git restore *.",
-        "git restore * . *",
-        "git rebase * -i",
-        "git rebase * -i *",
-        "git rebase *--interactive*",
-        "git * --no-verify",
-        "git * --no-verify *",
-        "git commit -n*",
-        "git commit * -n",
-        "git commit * -n *",
-        "*bkit*tests jump*",
-        "*cli.js tests jump*",
-        "*cli.ts tests jump*",
-    ].map((key) => [key, "ask"])),
-    // v6.2.0, dropped in v6.3.0: `*` matches any text, so these denied more than the hook.
-    ...Object.fromEntries(["chmod -R 777 /*", ...OVER_BROAD_ROOT_RM_ARGS].map((key) => [key, "deny"])),
-};
-/**
- * Exact `"ask"` keys a release shipped in `.opencode/opencode.json` `permission.read` and
- * `permission.webfetch` and a later one dropped, pruned by `reconcileOpencodeJson` unless the
- * template still ships the key. Register: docs/migrations.md.
- */
-export const RETIRED_OPENCODE_PERMISSION_ENTRIES = {
-    read: { "*.env": "ask", "*.env.*": "ask" },
-    webfetch: { "*": "ask" },
-};
+const OPENCODE_FILE = ".opencode/opencode.json";
+/** The `permission.bash` keys v6.2.0 and earlier shipped as `"ask"` rows. */
+const OPENCODE_ASK_BASH_KEYS = [
+    "sudo *",
+    "doas *",
+    "brew install*",
+    "pnpm publish*",
+    "npm publish*",
+    "bun publish*",
+    "curl *",
+    "wget *",
+    "git push*",
+    "git -* push*",
+    "git push * --force-with-lease*",
+    "git reset*",
+    "git -* reset*",
+    "git reset --hard*",
+    "git clean -fd*",
+    "git clean -fdx*",
+    "git filter-branch*",
+    "git checkout -- .*",
+    "git restore .*",
+    "git stash*",
+    "git -* stash*",
+    "git stash drop*",
+    "git stash clear*",
+    "git rebase -i*",
+    "gh repo delete*",
+    "gh pr close*",
+    "gh pr merge*",
+    "gh release delete*",
+    "git reset *--hard*",
+    "git -* reset *--hard*",
+    "git clean -*f*",
+    "git checkout *.",
+    "git checkout * . *",
+    "git restore *.",
+    "git restore * . *",
+    "git rebase * -i",
+    "git rebase * -i *",
+    "git rebase *--interactive*",
+    "git * --no-verify",
+    "git * --no-verify *",
+    "git commit -n*",
+    "git commit * -n",
+    "git commit * -n *",
+    "*bkit*tests jump*",
+    "*cli.js tests jump*",
+    "*cli.ts tests jump*",
+];
 /** Every `permissions.ask` row the v6.2.0 release shipped in `.claude/settings.json`. */
 const V620_CLAUDE_ASK_ROWS = [
     "Bash(sudo:*)",
@@ -490,6 +497,27 @@ const V620_CLAUDE_ASK_ROWS = [
     "Read(./.bkit/.env)",
 ];
 export const RETIRED_SETTINGS_ENTRIES = [
+    // OpenCode, shipped through v6.2.0, dropped in v6.3.0: the template ships no ask row.
+    ...OPENCODE_ASK_BASH_KEYS.map((key) => ({
+        file: OPENCODE_FILE,
+        path: "permission.bash",
+        key,
+        value: "ask",
+    })),
+    // OpenCode, v6.2.0, dropped in v6.3.0: `*` matches any text, so these denied more than the hook.
+    ...["chmod -R 777 /*", ...OVER_BROAD_ROOT_RM_ARGS].map((key) => ({
+        file: OPENCODE_FILE,
+        path: "permission.bash",
+        key,
+        value: "deny",
+    })),
+    ...["*.env", "*.env.*"].map((key) => ({
+        file: OPENCODE_FILE,
+        path: "permission.read",
+        key,
+        value: "ask",
+    })),
+    { file: OPENCODE_FILE, path: "permission.webfetch", key: "*", value: "ask" },
     // v6.2.0, dropped in v6.3.0: the shipped permission files carry no ask rule.
     ...V620_CLAUDE_ASK_ROWS.map((value) => ({
         file: ".claude/settings.json",
@@ -502,11 +530,30 @@ export const RETIRED_SETTINGS_ENTRIES = [
         path: "permissions.deny",
         value: `Bash(${cmd})`,
     })),
+    // v6.3.0, dropped in v6.4.0: `bkit:text:ceiling` has no `raise` command.
+    {
+        file: OPENCODE_FILE,
+        path: "permission.bash",
+        key: "pnpm bkit:text:ceiling raise*",
+        value: "deny",
+    },
+    {
+        file: ".claude/settings.json",
+        path: "permissions.deny",
+        value: "Bash(pnpm bkit:text:ceiling raise:*)",
+    },
     // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push is a hard deny, and Claude evaluates deny before allow.
     {
         file: ".claude/settings.json",
         path: "permissions.allow",
         value: "Bash(git push --force-with-lease:*)",
+    },
+    // Cursor, v2.0.0-v6.3.0: `sessionStop` is no Cursor event, so Cursor refused the whole file.
+    {
+        file: ".cursor/hooks.json",
+        path: "hooks.sessionStop",
+        value: "echo '[bkit] session stopped'",
+        hook: true,
     },
     // v3.0.0-v5.4.0, dropped in v5.5.0.
     { file: ".claude/settings.json", path: "permissions.allow", value: "mcp__claude_ai_Linear__*" },
@@ -531,32 +578,65 @@ export const RETIRED_SETTINGS_ENTRIES = [
 ];
 const REGISTERED_RETIRED_ENTRIES = new Set(RETIRED_SETTINGS_ENTRIES);
 /**
- * Arbitrary caller-supplied entries may retire `permissions.allow` only; an exact bkit-shipped
- * entry registered in `RETIRED_SETTINGS_ENTRIES` may also retire a superseded `permissions.deny`
- * or `permissions.ask` row.
+ * A caller-supplied member row may retire `permissions.allow` only, and a caller-supplied
+ * hook-command row only a `bkit-*` hook file under `hooks.<event>`; a row registered in
+ * `RETIRED_SETTINGS_ENTRIES` may also retire a superseded deny, ask or map-key entry.
  */
 function assertRetirableEntry(entry) {
-    if (entry.path !== "permissions.allow" && !REGISTERED_RETIRED_ENTRIES.has(entry)) {
-        throw new Error(`[bkit] retired settings entry "${entry.value}" names ${entry.path}; only permissions.allow entries can be retired`);
+    if (REGISTERED_RETIRED_ENTRIES.has(entry))
+        return;
+    if (entry.hook === true) {
+        if (/^hooks\.[^.]+$/.test(entry.path) && bkitHookFile(entry.value) !== undefined)
+            return;
+        throw new Error(`[bkit] retired hook command "${entry.value}" names ${entry.path}; only a bkit-* hook file under hooks.<event> can be retired`);
+    }
+    if (entry.key !== undefined || entry.path !== "permissions.allow") {
+        throw new Error(`[bkit] retired settings entry "${entry.key ?? entry.value}" names ${entry.path}; only permissions.allow entries can be retired`);
     }
 }
 function matchesRetiredFile(rel, file) {
     const norm = rel.replace(/\\/g, "/");
     return norm === file || norm.endsWith("/" + file);
 }
-function arrayAt(doc, dotted) {
+function valueAt(doc, dotted) {
     let cur = doc;
     for (const key of dotted.split(".")) {
-        if (cur === null || typeof cur !== "object" || Array.isArray(cur))
+        if (!isPlainObject(cur))
             return undefined;
-        cur = cur[key];
+        cur = Object.hasOwn(cur, key) ? cur[key] : undefined;
     }
+    return cur;
+}
+function arrayAt(doc, dotted) {
+    const cur = valueAt(doc, dotted);
     return Array.isArray(cur) ? cur : undefined;
+}
+function objectAt(doc, dotted) {
+    const cur = valueAt(doc, dotted);
+    return isPlainObject(cur) ? cur : undefined;
+}
+/** True when the rendered template ships the row's member, key or hook command at its path. */
+function templateShips(template, entry) {
+    if (template === undefined)
+        return false;
+    if (entry.key !== undefined) {
+        const map = objectAt(template, entry.path);
+        return map !== undefined && Object.hasOwn(map, entry.key);
+    }
+    const held = arrayAt(template, entry.path);
+    if (held === undefined)
+        return false;
+    if (entry.hook === true) {
+        return held.some((g) => isPlainObject(g) && groupCommands(g).includes(entry.value));
+    }
+    return held.includes(entry.value);
 }
 const retiredStem = (entry) => entry.value.replace(/\*$/, "");
 /**
- * Retired entries still present (`retired`), and entries that only start like one
- * (`edited`: kept, each reported once against the retired entry with the longest stem).
+ * Retired entries still present (`retired`), and entries that only start like one or hold a
+ * retired key under another value (`edited`: kept, each reported once against the retired
+ * entry with the longest stem). A member, key or hook command the rendered `template` ships
+ * at the path gives no finding.
  */
 export function findRetiredSettingsEntries(rel, doc, template, list = RETIRED_SETTINGS_ENTRIES) {
     const retired = [];
@@ -564,12 +644,12 @@ export function findRetiredSettingsEntries(rel, doc, template, list = RETIRED_SE
     for (const entry of list)
         assertRetirableEntry(entry);
     const forFile = list.filter((e) => matchesRetiredFile(rel, e.file));
-    for (const dotted of new Set(forFile.map((e) => e.path))) {
+    const members = forFile.filter((e) => e.key === undefined && e.hook !== true);
+    for (const dotted of new Set(members.map((e) => e.path))) {
         const held = arrayAt(doc, dotted);
         if (!held)
             continue;
-        const onPath = forFile.filter((e) => e.path === dotted);
-        const shipped = template === undefined ? [] : (arrayAt(template, dotted) ?? []);
+        const onPath = members.filter((e) => e.path === dotted);
         for (const item of held) {
             if (typeof item !== "string")
                 continue;
@@ -581,10 +661,11 @@ export function findRetiredSettingsEntries(rel, doc, template, list = RETIRED_SE
             });
             const exact = onPath.find((e) => e.value === item);
             if (exact) {
-                retired.push(finding(exact));
+                if (!templateShips(template, exact))
+                    retired.push(finding(exact));
                 continue;
             }
-            if (shipped.includes(item))
+            if (template !== undefined && (arrayAt(template, dotted) ?? []).includes(item))
                 continue;
             const like = onPath
                 .filter((e) => item.startsWith(retiredStem(e)))
@@ -593,39 +674,86 @@ export function findRetiredSettingsEntries(rel, doc, template, list = RETIRED_SE
                 edited.push(finding(like));
         }
     }
+    for (const entry of forFile) {
+        if (entry.key !== undefined) {
+            const map = objectAt(doc, entry.path);
+            if (!map || !Object.hasOwn(map, entry.key) || templateShips(template, entry))
+                continue;
+            const held = map[entry.key];
+            const finding = {
+                file: entry.file,
+                path: entry.path,
+                key: entry.key,
+                value: typeof held === "string" ? held : JSON.stringify(held),
+                retired: entry.value,
+            };
+            (held === entry.value ? retired : edited).push(finding);
+        }
+        else if (entry.hook === true) {
+            const groups = arrayAt(doc, entry.path) ?? [];
+            const present = groups.some((g) => isPlainObject(g) && groupCommands(g).includes(entry.value));
+            if (!present || templateShips(template, entry))
+                continue;
+            retired.push({
+                file: entry.file,
+                path: entry.path,
+                value: entry.value,
+                retired: entry.value,
+                hook: true,
+            });
+        }
+    }
     return { retired, edited };
 }
+const findingLabel = (e) => e.key === undefined ? `"${oneLine(e.value)}"` : `"${oneLine(e.key)}": "${oneLine(e.value)}"`;
 /**
- * Report what {@link writeTier2JsonContained} found, naming each retired value once. A
- * `bkit check` dry run gets one advisory; any other run prints one line per removed entry
- * and then, once for the file, how to keep a removed grant. A look-alike is printed only
- * when no advisory list is passed (`bkit upgrade`), so one upgrade run names it once and
- * `bkit check` / `bkit install` never report it.
+ * Report what {@link writeTier2JsonContained} or `reconcileOpencodeJson` found, naming each
+ * retired entry once. A `bkit check` dry run adds the file's entries to the one
+ * `retired-settings-entry` advisory; any other run prints one line per removed entry and
+ * then, once for the file, how to keep a removed `.claude/settings.json` grant. A look-alike
+ * or a retired key held with another value is printed only when no advisory list is passed
+ * (`bkit upgrade`), so one upgrade run names it once and `bkit check` / `bkit install` never
+ * report it.
  */
-function reportRetiredSettingsEntries(dstPath, found, dryRun, advisories, derivedKeep) {
-    const retired = [...new Map(found.retired.map((e) => [e.value, e])).values()];
+export function reportRetiredSettingsEntries(dstPath, found, dryRun, advisories, derivedKeep) {
+    const retired = [
+        ...new Map(found.retired.map((e) => [[e.file, e.path, e.key ?? "", e.value].join("\0"), e])).values(),
+    ];
+    const named = (e) => e.movedTo
+        ? `${findingLabel(e)} (${oneLine(e.path)}, now ${e.movedTo.join(", ")})`
+        : `${findingLabel(e)} (${oneLine(e.path)})`;
     if (dryRun && advisories) {
         if (retired.length === 0)
             return;
+        const detect = `${dstPath}: retired entries bkit removes: ${retired.map(named).join(", ")}.`;
+        const held = advisories.find((a) => a.id === "retired-settings-entry");
+        if (held) {
+            held.detect = `${held.detect} ${detect}`;
+            return;
+        }
         advisories.push({
             id: "retired-settings-entry",
             severity: "advisory",
-            detect: `${dstPath}: retired entries bkit removes: ${retired.map((e) => `"${e.value}" (${e.path})`).join(", ")}.`,
+            detect,
             action: "Run bkit upgrade to remove a retired entry.",
         });
         return;
     }
     for (const e of retired) {
-        console.log(dryRun
-            ? `[bkit] ${e.file}: would remove "${e.value}" from ${e.path}, an entry bkit retired.`
-            : `[bkit] ${e.file}: removed "${e.value}" from ${e.path}, an entry bkit retired.`);
+        const what = e.movedTo
+            ? `a hook bkit now runs under ${e.movedTo.join(", ")}`
+            : "an entry bkit retired";
+        console.log(`[bkit] ${e.file}: ${dryRun ? "would remove" : "removed"} ${findingLabel(e)} from ${oneLine(e.path)}, ${what}.`);
     }
-    if (retired.length > 0)
-        console.log(keepRemovedGrantAdvice(retired, derivedKeep, dryRun));
+    const grants = retired.filter((e) => e.key === undefined && e.hook !== true && e.file === ".claude/settings.json");
+    if (grants.length > 0)
+        console.log(keepRemovedGrantAdvice(grants, derivedKeep, dryRun));
     if (advisories)
         return;
     for (const e of found.edited) {
-        console.warn(`[bkit] ${e.file}: ${e.path} holds "${e.value}", which starts like the retired entry "${e.retired}"; bkit removes exact matches only, so it is kept.`);
+        console.warn(e.key === undefined
+            ? `[bkit] ${e.file}: ${e.path} holds "${oneLine(e.value)}", which starts like the retired entry "${e.retired}"; bkit removes exact matches only, so it is kept.`
+            : `[bkit] ${e.file}: ${e.path} holds ${findingLabel(e)}, another value than the retired "${e.key}": "${e.retired}"; bkit removes exact matches only, so it is kept.`);
     }
 }
 /**
@@ -661,28 +789,55 @@ function keepRemovedGrantAdvice(retired, derivedKeep, dryRun) {
     }
     return `[bkit] ${retired[0].file}: ${parts.join(" ")}`;
 }
-/** The document without the exact retired strings; a document holding none comes back as is. */
-export function pruneRetiredSettingsEntries(rel, doc, list = RETIRED_SETTINGS_ENTRIES) {
+/**
+ * The document without the exact retired entries (members, map keys holding the retired value,
+ * hook commands); a document holding none comes back as is. With a rendered `template`, a
+ * member, key or hook command it ships at the row's path stays, and a hook-command row only
+ * acts when a template is passed.
+ */
+export function pruneRetiredSettingsEntries(rel, doc, list = RETIRED_SETTINGS_ENTRIES, template) {
     let out = doc;
     for (const entry of list) {
         assertRetirableEntry(entry);
         if (!matchesRetiredFile(rel, entry.file))
             continue;
+        if (entry.hook === true && template === undefined)
+            continue;
+        if (templateShips(template, entry))
+            continue;
         const keys = entry.path.split(".");
         const walk = (node, i) => {
-            if (node === null || typeof node !== "object" || Array.isArray(node))
+            if (!isPlainObject(node))
                 return node;
-            const obj = node;
-            const child = obj[keys[i]];
+            const child = Object.hasOwn(node, keys[i]) ? node[keys[i]] : undefined;
             if (child === undefined)
                 return node;
             if (i === keys.length - 1) {
-                if (!Array.isArray(child) || !child.includes(entry.value))
+                if (entry.key !== undefined) {
+                    if (!isPlainObject(child) || !Object.hasOwn(child, entry.key))
+                        return node;
+                    if (child[entry.key] !== entry.value)
+                        return node;
+                    const rest = Object.entries(child).filter(([k]) => k !== entry.key);
+                    return { ...node, [keys[i]]: Object.fromEntries(rest) };
+                }
+                if (!Array.isArray(child))
                     return node;
-                return { ...obj, [keys[i]]: child.filter((x) => x !== entry.value) };
+                if (entry.hook === true) {
+                    const stripped = stripHookCommands(child, (c) => c === entry.value);
+                    if (!stripped.changed)
+                        return node;
+                    if (stripped.entries.length === 0) {
+                        return Object.fromEntries(Object.entries(node).filter(([k]) => k !== keys[i]));
+                    }
+                    return { ...node, [keys[i]]: stripped.entries };
+                }
+                if (!child.includes(entry.value))
+                    return node;
+                return { ...node, [keys[i]]: child.filter((x) => x !== entry.value) };
             }
             const next = walk(child, i + 1);
-            return next === child ? node : { ...obj, [keys[i]]: next };
+            return next === child ? node : { ...node, [keys[i]]: next };
         };
         out = walk(out, 0);
     }
@@ -705,7 +860,9 @@ export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws, advisories
 /** Values bkit derives into this file at install time; never pruned or reported as retired. */
 derivedKeep = [], 
 /** Optional rendered template JSON string (e.g. `renderClaudeSettingsJson`). */
-contentOverride) {
+contentOverride, 
+/** Root the moved-hook finding names its file against; defaults to the working directory. */
+projectRoot = process.cwd()) {
     const srcRaw = contentOverride ?? fs.readFileSync(srcPath, "utf-8");
     const templateRead = parseJson(srcRaw);
     if (!templateRead.ok) {
@@ -734,11 +891,25 @@ contentOverride) {
     }
     const existing = existingRead.value;
     // Take back entries a release retired and strip bkit hooks moved to another event.
-    const liveList = RETIRED_SETTINGS_ENTRIES.filter((e) => !derivedKeep.includes(e.value));
-    const settingsPruned = pruneRetiredSettingsEntries(dstPath, existing, liveList);
-    const pruned = pruneMovedBkitHooks(settingsPruned, template);
+    const liveList = RETIRED_SETTINGS_ENTRIES.filter((e) => matchesRetiredFile(dstPath, e.file) && !derivedKeep.includes(e.value));
+    const settingsPruned = pruneRetiredSettingsEntries(dstPath, existing, liveList, template);
+    const moved = [];
+    const pruned = pruneMovedBkitHooks(settingsPruned, template, moved);
     const prunedChanged = JSON.stringify(pruned) !== JSON.stringify(existing);
     const found = findRetiredSettingsEntries(dstPath, existing, template, liveList);
+    const movedFile = (path.isAbsolute(dstPath) ? path.relative(projectRoot, dstPath) : dstPath)
+        .split(path.sep)
+        .join("/");
+    for (const m of moved) {
+        found.retired.push({
+            file: movedFile,
+            path: `hooks.${m.event}`,
+            value: m.command,
+            retired: m.command,
+            hook: true,
+            movedTo: m.targets,
+        });
+    }
     // A contained template needs no merge: the pruned document keeps the file's own order.
     // Otherwise deep-merge with the existing file as base and the template winning conflicts.
     const containsResult = deepContains(template, pruned);
@@ -847,16 +1018,26 @@ export const RETIRED_DRIVER_HASHES = {
         "ec25ae7605b88dcf63910914b42c1149cb36c9ba7deaaf0e0bec272fb331af19",
     ],
     // 6.2.0: 2-argument `bkitGuardrails(tool, args)` driver drops `sessionID` on every call.
+    // 6.3.0 and pre-fix dev: `read` ignores the v2 `path` key and the repo checks use the server's `process.cwd()`.
     ".opencode/plugin/bkit-guardrails.js": [
         "1ce76d35288a8827d609c7bdcdf3bf1b7dfdcad5cade7ea7fd9f7bfbf53c6601",
+        "92942053f5836e85f0232fd1bc6ed1a5c796362f3f7d897ed087532ca1b5299a",
+        "32893089c0b24793c0344e2d09b5a306e68044137476def8f80e7158cdc7efb3",
+    ],
+    // 6.3.0 and pre-fix dev: the new-file test and the outside-repo hold use the server's `process.cwd()`.
+    ".opencode/plugin/bkit-gateguard.js": [
+        "16e49cd01b7404e27a3308f664fbf8a24d17249cb505daccfbab4a2c05143613",
     ],
     // 6.1.0-6.2.0: `PreToolUse`-only driver; misses `SessionStart` (`source: "compact"`) advice.
     ".codex/hooks/bkit-rules.cjs": [
         "bb7910c523cdcf2c0684a96c1ed2faf5b0bc840c8e0b0016e999a4a1f0784c18",
     ],
     // 6.1.0-6.2.0: startup-only driver; subscribes to neither 1.x `session.compacted` nor 2.x `session.compaction.ended`.
+    // 6.3.0 and pre-fix dev: `subscribe("session.compaction.ended", cb)` is not the v2.6.5 `{ types }` stream, so `/compact` never re-arms.
     ".opencode/plugin/bkit-rules.js": [
         "8eaea2dc56ebe2f651f793e9e7e56e57f51bacf70e9ba8930b604f6a97567466",
+        "b52025ac130e9267b129244a71d8658b8aedb3f45b32abfc6dc02c3654759d2e",
+        "6b481eb5e296f6f713d60d7a58505f418f073518740a77a095893524e4f4c51d",
     ],
 };
 const ANTIGRAVITY_DRIVER_FIX = {

@@ -1336,32 +1336,32 @@ describe("runUninstall — .claude/settings.json leaves no grants behind", () =>
   });
 });
 
-describe.each(["claude", "cursor", "codex"] as const)(
-  "runUninstall — .%s/bkit-cloud.md cleanup",
-  (host) => {
-    const doc = `.${host}/bkit-cloud.md`;
+describe.each([
+  ["claude", ".claude/bkit-cloud.md"],
+  ["cursor", ".cursor/bkit-cloud.md"],
+  ["codex", ".codex/bkit-cloud.md"],
+  ["antigravity", ".agents/plugins/bkit/bkit-cloud.md"],
+] as const)("runUninstall — %s: generated cloud setup doc", (host, doc) => {
+  it(`deletes ${doc} when the ${host} host is uninstalled`, async () => {
+    writeFile(doc, "# generated cloud doc\nBKIT_GH_TOKEN=secret\n");
+    const result = await runUninstall([host], makeCtx());
+    expect(fileExists(doc)).toBe(false);
+    expect(result.deleted).toContain(path.normalize(doc));
+  });
 
-    it(`deletes ${doc} when the ${host} host is uninstalled`, async () => {
-      writeFile(doc, "# generated cloud doc\nBKIT_GH_TOKEN=secret\n");
-      const result = await runUninstall([host], makeCtx());
-      expect(fileExists(doc)).toBe(false);
-      expect(result.deleted).toContain(path.join(`.${host}`, "bkit-cloud.md"));
-    });
+  it("dry-run reports the deletion but leaves the file on disk", async () => {
+    writeFile(doc, "BKIT_GH_TOKEN=secret\n");
+    const result = await runUninstall([host], makeCtx({ dryRun: true }));
+    expect(fileExists(doc)).toBe(true);
+    expect(result.deleted).toContain(path.normalize(doc));
+  });
 
-    it("dry-run reports the deletion but leaves the file on disk", async () => {
-      writeFile(doc, "BKIT_GH_TOKEN=secret\n");
-      const result = await runUninstall([host], makeCtx({ dryRun: true }));
-      expect(fileExists(doc)).toBe(true);
-      expect(result.deleted).toContain(path.join(`.${host}`, "bkit-cloud.md"));
-    });
-
-    it(`leaves ${doc} untouched when ${host} is NOT in the uninstall set`, async () => {
-      writeFile(doc, "BKIT_GH_TOKEN=secret\n");
-      await runUninstall(["core"], makeCtx());
-      expect(fileExists(doc)).toBe(true);
-    });
-  },
-);
+  it(`leaves ${doc} untouched when ${host} is NOT in the uninstall set`, async () => {
+    writeFile(doc, "BKIT_GH_TOKEN=secret\n");
+    await runUninstall(["core"], makeCtx());
+    expect(fileExists(doc)).toBe(true);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // runUninstall — bkit's own repository keeps `.bkit/templates/` and the payload

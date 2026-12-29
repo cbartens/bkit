@@ -19,7 +19,7 @@
 | Entry point | Data crossing the boundary | Receiving runtime and control |
 | --- | --- | --- |
 | Agent host | Tracker text, diffs, retrieved logs, web results and installed skills. | Workflows and specialist agents treat external content as evidence. See § Untrusted Content & Prompt Injection. |
-| CLI and project hooks | Command arguments, status logs, repository paths, subprocess output and edit requests. | The CLI validates its inputs. Host hooks inspect shell input before execution and sort each command into one of four tiers: hard deny, production (the only ask, and only in a direct chat on a host that can prompt), refused once (the identical retry runs) and allowed. Each retry goes to an owner-only log under the git common directory, never to a tracked file. Install also writes the hard-deny rows that each host's rule syntax can state into that host's own deny list (Claude Code, OpenCode, Codex and Cursor), so the host refuses them even when the hook is missing or has crashed; the hook covers the rest, and Antigravity relies on the hook alone (`.bkit/providers.md` § Guardrails). See § Input validation. |
+| CLI and project hooks | Command arguments, status logs, repository paths, subprocess output and edit requests. | The CLI validates its inputs. Host hooks inspect shell input before execution and sort each command into one of four tiers: hard deny, production (an ask only in a direct chat on a host that can prompt), refused once (the identical retry runs) and allowed. Each retry goes to an owner-only log under the git common directory, never to a tracked file. Install also writes the hard-deny rows that each host's rule syntax can state into that host's own deny list (Claude Code, OpenCode, Codex and Cursor), so the host refuses them even when the hook is missing or has crashed; the hook covers the rest, and Antigravity relies on the hook alone (`.bkit/providers.md` § Guardrails). See § Input validation. |
 | Cloud continuation | A GitHub event and files from the triggering commit. | The Actions router checks the originating repository, obtains its routing code and configuration from the trusted checkout and rechecks the issue label. See § CI Auto-Route Trust (bkit-cloud). |
 | External services | GitHub, Linear and Jira authorize tracker calls. Model providers and npm authorize agent runs and package publication. | Credentials belong to the calling process or job. See § Authentication and § Authorization. |
 
@@ -62,6 +62,7 @@ GitHub tracker calls run through `gh` with `GH_TOKEN` set from `BKIT_GH_TOKEN` w
 | Input | Checked in | How |
 | --- | --- | --- |
 | CLI invocation and ledger rows | CLI flag parsing and `.bkit/core/engine/ledgers/telemetry.ts` | The command validates the flags and ledger row kind, writer and required fields before append. |
+| Task and verification plan, green and decision paths | `.bkit/core/engine/commands/workflow/tasks.ts` and `steps.ts` | Reject paths outside the checkout, including symbolic link escapes, with exit 2 before input reads or effects. Absolute paths inside the checkout are accepted. |
 | Paths and identities for a comment update | `.bkit/core/engine/commands/workflow/tracker.ts` | Resolve the owning session or run and check provider evidence against private progress state (§ Workflow comment ownership). |
 | Cloud event and feature identifier | `.github/workflows/bkit-cloud.yml` | Check event provenance, parse the identifier with the engine and validate it before constructing a path. |
 | Shell input and Actions expressions | Project commands and host guardrails | Pass variable arguments as argv. Route untrusted Actions values through the step environment. See § Shell Injection and § Shell-Edit Inspection (GateGuard hooks). |
@@ -143,6 +144,10 @@ Only explicit session or exact-run ownership authorizes editing an engine progre
 
 The outbox holds the progress source cache and the session folders, whose names end in a random suffix; it stays under Git-common `bkit-outbox`, outside committed content. The progress source cache and each session's `progress-id` file have private file permissions; each session folder and the `invocation-context/` folder are owner-only (`0700`) too. The run's committed `progress` link holds no path. Missing or invalid ownership evidence causes a new comment. MCP fallback is create-only and publishes the existing fallback file verbatim. Reporting diagnostics exclude report bodies, credentials and personal data; see `observability.md` § Tracker reporting diagnostics.
 
+## Word ceiling update
+
+The owner approves each raise of a word ceiling, with one exception: in an active managed run, the manager may approve a raise when all the added wording carries out an earlier owner decision, and `--reason` names that decision. The first `pnpm bkit:text:ceiling update` writes nothing and prints the old and new counts. The agent shows them to the approver, and runs the printed command, which carries the approved counts, only after the approval. The script refuses when the counts have changed since. It cannot check for the approval itself, so it is not a boundary.
+
 ## Secrets
 
 ### `.bkit/.env` scope
@@ -162,10 +167,10 @@ App / stack credentials do not belong here — runtime keys and `/bkit-debug` ob
 <!-- prettier-ignore -->
 | Secret name | Store | Who can read it | Rotation |
 | --- | --- | --- | --- |
-| `BKIT_GH_TOKEN` | Local tooling env, configured host or repository Actions secret | GitHub MCP, engine tracker adapter and self-hosted Renovate. | Renew the PAT at GitHub before its expiry (project maximum 30 days). Update the local, host and Actions copies. |
+| `BKIT_GH_TOKEN` | Local tooling env, configured host or repository Actions secret | GitHub MCP, engine tracker adapter and self-hosted Renovate. | Renew the PAT at GitHub before its expiry (project maximum 30 days). Update the local, host and Actions copies. On a Mac, copy the new token and run `scripts/secrets/bkit-rotate-gh-token.sh`: it updates every sibling checkout's `.bkit/.env`, the launchd env file and each Actions copy, and reports any checkout it left unsynced. Host copies stay manual. |
 | `BKIT_LINEAR_API_KEY` | Local tooling env or selected cloud host / Actions secret | Linear tracker adapter, MCP, importer and selected agent. | Replace at Linear and update enabled stores. |
 | `BKIT_JIRA_API_KEY` | Local tooling env or selected cloud host / Actions secret | Jira adapter, Rovo MCP and selected agent. | Replace the Atlassian MCP V2 scoped token and update enabled stores. |
-| `BKIT_ANTHROPIC_API_KEY` | Local tooling env or Actions secret | Cloud router credential checks and Claude job when using API-key authentication. | Replace at Anthropic and update enabled stores. |
+| `BKIT_ANTHROPIC_API_KEY` | Local tooling env and repository Actions secret under the same name | Cloud router credential checks and Claude job when using API-key authentication. | Replace at Anthropic and update enabled stores. |
 | `BKIT_OPENAI_API_KEY` | Local tooling env or Actions secret | Router credential checks and Codex job. Excluded from generated cloud dashboard blocks. | Replace at OpenAI and update enabled stores. |
 | `BKIT_CURSOR_API_KEY` | Local tooling env or configured host | Cursor cloud tooling and the optional Cursor sync adapter. | Replace at Cursor and update enabled stores. |
 | `BKIT_OPENCODE_API_KEY` | Local tooling env or Actions secret | OpenCode Zen / Go provider and router credential checks. | Replace at OpenCode and update enabled stores. |
@@ -175,7 +180,7 @@ App / stack credentials do not belong here — runtime keys and `/bkit-debug` ob
 | `GITHUB_TOKEN` | GitHub Actions runtime | Only the current job, with its declared permissions. Also exposed as `github.token`. | GitHub issues a token for each job. |
 | `GH_TOKEN` | Process environment | `gh` receives the selected tracker PAT locally or the GitHub job token in Actions. | Follows the source token. |
 | `GH_PROJECT_TOKEN` | Operator environment | Optional override for the maintainer's Linear importer. Otherwise the importer reads the stored `gh` login. | Replace the GitHub credential or renew its CLI login. |
-| `ANTHROPIC_API_KEY` | The GitHub store mapping in `scripts/secrets/bkit-secrets.config.mjs` | Sync derives it from the prefixed local key. The current router expects the prefixed Actions name. | Follows the source Anthropic key. Resolve the mapping in § Open questions. |
+| `ANTHROPIC_API_KEY` | Claude job environment | The Claude step receives the `BKIT_ANTHROPIC_API_KEY` Actions secret under this name. | Follows `BKIT_ANTHROPIC_API_KEY`. |
 | `CURSOR_API_KEY` | Operator environment or env file | Optional Cursor sync adapter. It also accepts the prefixed key. | Replace at Cursor. |
 | `VERCEL_TOKEN` | Operator environment, app env file or stored Vercel CLI login | Optional Vercel sync adapter when that store is enabled. | Replace at Vercel or renew the CLI login. |
 | `SUPABASE_ACCESS_TOKEN` | Operator environment or app env file | Optional Supabase sync adapter when that store is enabled. | Replace at Supabase. |
@@ -183,17 +188,19 @@ App / stack credentials do not belong here — runtime keys and `/bkit-debug` ob
 
 Token scopes for GitHub, including Projects and Renovate authorship, are listed in `.bkit/.env.example`. Choose a fine-grained PAT for one owner. The operator guide covers classic tokens for cross-owner use. For Claude federation the repository variables `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` identify the rule and organization. GitHub issues short-lived OIDC credentials for eligible jobs. npm publication also uses OIDC. The package's publishing access requires two-factor authentication and disallows tokens.
 
-### `.claude/bkit-cloud.md` + `.cursor/bkit-cloud.md` + `.codex/bkit-cloud.md` — generated, hold live secrets
+### Generated `bkit-cloud.md` files — hold live secrets
 
-`bkit install` / `upgrade` generate `.claude/bkit-cloud.md` (Claude on the web), `.cursor/bkit-cloud.md` (Cursor Cloud Agents) and `.codex/bkit-cloud.md` (Codex Cloud) with the dashboard env / secret block resolved to real secret values. All three share one resolver (`.bkit/core/engine/install/cloud-env.ts`) and render the same block for every tracker. Rules:
+`bkit install` / `upgrade` generate `.claude/bkit-cloud.md` (Claude on the web), `.cursor/bkit-cloud.md` (Cursor Cloud Agents), `.codex/bkit-cloud.md` (Codex Cloud) and `.agents/plugins/bkit/bkit-cloud.md` (Antigravity Remote Agents) with the dashboard env / secret block resolved to real secret values. All four share one resolver (`.bkit/core/engine/install/cloud-env.ts`) and render the same block for every tracker. Rules:
 
 - **Gitignored + `chmod 600`. NEVER commit.** Deliberately untracked — absent from WriteSet / manifest / `canonicalHashes` — so no `bkit check` drift or upgrade template walk (machine-local values expected to differ). `bkit uninstall` deletes them when the respective host is removed.
 - **Resolution follows consumer `.envrc`** — bkit reads sourced dotenv files, honours `unset` lines. No hardcoded stack-specific key list; knowledge stays in consumer `.envrc` (stack-agnostic shipped surface).
 - **Session-hijack keys always dropped** from the block: `ANTHROPIC_API_KEY`, `BKIT_ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, because exporting them redirects the agent's own model calls to API-key billing vs subscription.
 - **Router-only keys always dropped** from the block: `BKIT_OPENAI_API_KEY`. Only the `codex` router job reads it, as a repo Actions secret; no cloud agent session needs it, and every session reads untrusted issue / PR text.
+- **Values that would paste wrong are left out and named in the Notes, never printed:** a value whose quote never closes, on every host, and a value over several lines (a private key), except on Claude, whose docs allow one in quotes.
 - Empty-valued keys skipped; absent baseline tokens (`BKIT_GH_TOKEN`) → placeholder, never fabricated.
-- **Codex secret type:** the `.codex/bkit-cloud.md` doc directs every token to **Environment variables**; **Network secrets** (placeholder in-process, real value substituted by the proxy for allowed domains) are optional hardening for HTTP-only tokens and break any token a program reads directly (`gh auth login --with-token`).
-- **Cursor secret type:** the `.cursor/bkit-cloud.md` doc directs you to add each as a **Runtime Secret** (loaded as an env var but redacted from the agent's transcript) in the Cloud Agents dashboard → Secrets tab, so tools read the value while the agent transcript never sees it.
+- **Codex secret type:** the `.codex/bkit-cloud.md` doc directs every token to **Environment variables**; **HTTP secrets** (placeholder in-process, real value substituted by the proxy for allowed domains) are optional hardening for HTTP-only tokens and break any token a program reads directly (`gh auth login --with-token`).
+- **Cursor secret type:** the `.cursor/bkit-cloud.md` doc directs you to add each as a **Runtime Secret** (loaded as an env var but redacted from the agent's transcript) to the environment in the Cloud Agents dashboard, so tools read the value while the agent transcript never sees it.
+- **Claude and Antigravity secret type:** both docs direct every token to environment variables, because a **Network secret** never reaches a program that reads the token itself. Everyone who uses the environment can read its variables.
 
 ## Release & Distribution
 
@@ -242,9 +249,10 @@ Run `npm audit signatures` in a directory with the package installed (`node_modu
 
 Everything committed is public, including history. NEVER commit:
 
-- Secrets: `.bkit/.env`, `.claude/bkit-cloud.md`, `.cursor/bkit-cloud.md`, `.codex/bkit-cloud.md`, any token or key (§ Secrets).
+- Secrets: `.bkit/.env`, `.claude/bkit-cloud.md`, `.cursor/bkit-cloud.md`, `.codex/bkit-cloud.md`, `.agents/plugins/bkit/bkit-cloud.md`, any token or key (§ Secrets).
 - Consumer names or consumer data (`harvest/`).
-- Details of an exploitable, unfixed vulnerability in a published version: triage and fix inside a draft GitHub Security Advisory (private fork), not an issue, PR or commit.
+
+Everything else can be public.
 
 Secret already pushed → revoke it first (`docs/deployments.md` § Security incident runbook); rewriting history does not un-publish it.
 
@@ -269,7 +277,7 @@ The shell hooks read a command, an inline script, a patch or a directly named sc
 
 - **Never run what is inspected.** The detector parses syntax only. It does not execute, import or fetch source, follow imports, walk directories or wait on a FIFO or device.
 - **Bounded reads.** Source files are opened only when directly named and regular (type checked on the descriptor), and read at most 64 KiB plus one byte. A symlink, race, missing or special file reports uncertainty instead.
-- **Fixed bounds.** 256 KiB of command text, depth 3, 64 exact targets and a 200 ms cooperative deadline. At the first limit the hook keeps the targets already found and reports `analysis-limit`.
+- **Fixed bounds.** 256 KiB of command text, depth 3, 64 exact targets and a 200 ms cooperative deadline. At the first limit the hook keeps the targets already found and reports `analysis-limit`. The ledger and live-file checks still cover every command parsed before a limit cut the parse.
 - **No source in output or state.** Output carries safe reason codes, counts and display paths only: no command, inline source or environment value. GateGuard state in `os.tmpdir()/bkit-gateguard-<uid>` holds normalized edited paths.
 - **Advisory, fail-open.** An analysis failure never blocks the command and never downgrades a stronger deny, ask, secret or fetch decision.
 - **Hard denies on found targets.** A found write target, a numbered-descriptor redirect such as `2> file` included, that is a ledger (`ledger-write`) or a live hook or permission file such as `.claude/settings.json`, `.codex/hooks.json`, `.codex/rules/*` or `.agents/plugins/*/hooks.json` (`live-file-write`) is a hard deny on all five hosts, the same targets the Edit tool refuses. They are checked before the production, refused-once and secret-read tiers, so such a write chained after one of those commands (`git push origin feat && echo x >> docs/decisions.jsonl`) is a hard deny too.
@@ -282,7 +290,7 @@ The shell hooks read a command, an inline script, a patch or a directly named sc
 
 **Kill switch on every tracker:** the `bkit:auto` label is read through `bkit issues fetch` on GitHub, Linear and Jira alike. An unreadable label (missing key, service down, issue not found, bkit not installable, unparseable output) starts no agent and exits green, with the reason in the log and job summary. Tracker keys (`BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY`) are set at step scope, never job-wide.
 
-**Same-repo PR steering its own routing:** a same-repo PR's head `status.jsonl` and `.bkit/issues.jsonl` are DATA the routing run reads from a `pr-head` checkout. The routing config (`bkit.cloud.agent`, `bkit.tracker.default`) is read from the `dev` checkout (workspace root), so a branch cannot change which agent starts. The code that decides the kill switch never comes from that branch: bkit is installed from the `dev` checkout (workspace root) and run against `pr-head`, because an agent session writing the branch with `GITHUB_TOKEN` cannot edit `.github/workflows/*` but can edit `package.json` and the lockfile. The `pr-head` checkout keeps no credential in its git config. The author of the data is collaborator-trusted (write access).
+**Same-repo PR steering its own routing:** a same-repo PR's head `status.jsonl` and `.bkit/issues.jsonl` are DATA the routing run reads from a `pr-head` checkout. The routing config (`bkit.cloud.agent`, `bkit.tracker.default`) is read from the `dev` checkout (workspace root), so a branch cannot change which agent starts. The code that decides the kill switch never comes from that branch: bkit is installed from the `dev` checkout (workspace root) and run against `pr-head`, because an agent session writing the branch with `GITHUB_TOKEN` cannot edit `.github/workflows/*` but can edit `package.json` and the lockfile. The `pr-head` checkout keeps no credential in its git config. The author of the data is collaborator-trusted (write access). When the issue carries `bkit:question`, `bkit_gate` also reads the PR head's `status.jsonl` through `bkit workflows waiting --check-answered` and resumes a waiting build, debug or ship run only when a matching owner answer row (`decision-answer` or `owner-answer`) settles the open pause (never a manager answer or `why: rerun`); under the threat model (`Agents mean well`), a forged answer row in a collaborator-writable branch is `LOW`.
 
 **Same-repo trigger gate:** every CI-driven dispatch job additionally requires `workflow_run.head_repository.full_name == github.repository`, so a fork PR's CI completion never boots one. `workflow_run` runs in the base repo with the workflow's own `permissions:`, and the `dev` arm performs a privileged `git push origin dev` (the dispatch-counter row) before any agent boots — without the guard, a fork-triggered run reaches that write with `contents: write`. The guard gates the trigger only; outbound lookups made inside the job filter their own results (see the `dev` arm exception below).
 
@@ -310,6 +318,6 @@ Not applicable, because bkit has no database.
 
 ## Open questions
 
-- Which router secrets should this repository provision and protect during sync? The owner can reconcile the selected cloud jobs with `scripts/secrets/bkit-secrets.config.mjs`. Its only mapped GitHub names are `BKIT_GH_TOKEN` and `ANTHROPIC_API_KEY`. Sync can remove unlisted, unprotected secrets.
+- Which other router secrets should this repository provision or protect during sync? `scripts/secrets/bkit-secrets.config.mjs` maps only `BKIT_GH_TOKEN` and `BKIT_ANTHROPIC_API_KEY` to GitHub.
 - Which published release lines currently receive fixes? The maintainer's disclosure policy in `.github/SECURITY.md` names 5.x, while `package.json` names 6.2.0.
 - What rotation interval applies to each optional provider key, and what retention period applies to the private outbox and harvest? The provider account and checkout owners control these settings.

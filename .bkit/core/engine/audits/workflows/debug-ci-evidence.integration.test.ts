@@ -189,6 +189,8 @@ reject("unsupported fixture endpoint "+endpoint);
 `,
   );
   fs.chmodSync(gh, 0o755);
+  const psStub = write("bin/ps", "#!/bin/sh\nexit 1\n");
+  fs.chmodSync(psStub, 0o755);
   const vars: Record<string, string> = {
     BKIT: wrapper,
     STATUS: status,
@@ -205,7 +207,6 @@ reject("unsupported fixture endpoint "+endpoint);
     DEBUG_ATTEMPT: "1",
     ROUND: "1",
     SCRIPT: script,
-    STRATEGY: "STANDARD",
     CI_TEST_FLAGS: "",
     GATE_FLAGS: "",
     TEST_SOURCE: "ci",
@@ -217,7 +218,7 @@ reject("unsupported fixture endpoint "+endpoint);
     DEBUG_MODE: "NORMAL",
     PUSH_MODE: "LOCAL",
   };
-  const childEnv = {
+  const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     CI: "true",
@@ -226,6 +227,16 @@ reject("unsupported fixture endpoint "+endpoint);
     // suite runs the same however it is started, and the gate logs must keep pnpm's own lines.
     npm_config_reporter: "silent",
   };
+  for (const key of [
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "OPENCODE_SESSION_ID",
+    "CURSOR_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_APP_DATA_DIR",
+  ]) {
+    delete childEnv[key];
+  }
   const runLine = (line: string) => {
     let rendered = line.replaceAll('"$SCRIPT"', '"{SCRIPT}"').replaceAll("<attempt>", vars.ROUND!);
     for (const [name, value] of Object.entries(vars))
@@ -311,8 +322,14 @@ reject("unsupported fixture endpoint "+endpoint);
     const number = { diagnose: 6, remediate: 7, reproduce: 5 }[kind];
     const suffix = { diagnose: "", remediate: "-log", reproduce: "" }[kind];
     let header = "Verdict: PASS\n";
-    if (kind === "diagnose") header += "Mode: NORMAL\n";
-    if (kind === "remediate") header += "Strategy: STANDARD\n";
+    if (kind === "diagnose") {
+      const progress = execute(6, "counters progress");
+      if (progress.code !== 0) throw new Error(`Prepare diagnose tier: ${progress.err}`);
+      const rowTrend = typeof progress.json?.rowTrend === "string" ? progress.json.rowTrend : "";
+      vars.FIX_TIER = String(progress.json?.tier ?? "normal");
+      vars.TREND_FLAG = rowTrend ? `--trend=${rowTrend}` : "";
+      header += "Mode: NORMAL\n";
+    }
     if (kind === "reproduce") {
       let tests = "none";
       if (reproduced === "YES") {
@@ -455,13 +472,15 @@ describe("Debug CI evidence sequence", () => {
     const local = f.round();
     expect(local).toMatchObject({ code: 1, json: { source: "local", failures: null } });
     expect(f.finishRound().code).toBe(0);
-    f.vars.LOOP_FIX = "debug-failure-remediate";
-    const question = /^\s*"\{BKIT\}" counters progress .*$/m.exec(WORKFLOW)?.[0];
+    f.vars.LOOP_POINT = "fix";
+    f.vars.LOOP_ATTEMPT = "2";
+    f.vars.LOOP_MAX = "2";
+    const question = /^\s*"\{BKIT\}" decisions counts --loop=.*$/m.exec(WORKFLOW)?.[0];
     expect(question).toBeTruthy();
     const progress = f.runLine(String(question).trim());
     expect(progress.code).toBe(0);
-    expect(progress.json).toMatchObject({ counts: "2 → ?", trend: "unknown" });
-    expect(progress.json.recommend).not.toBe("stop");
+    expect(progress.json).toMatchObject({ askNow: false, trend: "unknown" });
+    expect(String(progress.json.show)).toContain("Failures per test round: 2 → ?");
   });
 
   it("finishes replacement CI evidence with the unchanged debug run number", () => {
@@ -682,5 +701,40 @@ describe("Debug PR conflict check switch", () => {
     );
     expect(pushLines.length).toBeGreaterThanOrEqual(4);
     for (const line of pushLines) expect(line).toContain("BKIT_PR_CONFLICT_CHECK=false");
+  });
+});
+
+describe("Debug workflow without Strategy flags or row fields", () => {
+  it("debug workflow completes diagnosis and remediation without Strategy flags or row fields", () => {
+    expect(command(6, "steps finish")).not.toContain("--strategy");
+    expect(command(7, "steps finish")).not.toContain("--strategy");
+    expect(stepText(6)).not.toMatch(/--require=strategy|--strategy|\{STRATEGY\}|`Strategy`/);
+    expect(stepText(7)).not.toMatch(/--require=strategy|--strategy|\{STRATEGY\}|`Strategy`/);
+
+    const f = consumer();
+    expect(f.select().state).toMatchObject({ ciRun: "123", ciGeneration: 1 });
+    expect(f.round()).toMatchObject({ code: 1, json: { source: "ci" } });
+    expect(f.finishRound().code).toBe(0);
+    expect(f.context().json.outcome).toBe("checked");
+    expect(f.agent("diagnose").code).toBe(0);
+    expect(f.agent("remediate").code).toBe(0);
+
+    const rows = fs
+      .readFileSync(path.join(f.cwd, `${LOG}/status.jsonl`), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const stepRows = rows.filter((r) => r.type === "step-done");
+    for (const step of ["debug-failure-diagnose", "debug-failure-remediate"]) {
+      const row = stepRows.find((r) => r.step === step);
+      expect(row, step).toBeDefined();
+      expect("strategy" in row!, `${step} omits strategy`).toBe(false);
+    }
+
+    const remediateArtifact = fs.readFileSync(
+      path.join(f.cwd, `${LOG}/debug-failure-remediate-1-log.md`),
+      "utf8",
+    );
+    expect(remediateArtifact).not.toMatch(/^Strategy:/m);
   });
 });

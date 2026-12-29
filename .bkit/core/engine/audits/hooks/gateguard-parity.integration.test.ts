@@ -1142,15 +1142,47 @@ describe("opencode gateguard — edit coverage and boundary", () => {
 // cold-start and response-size bounds, across every adapter that sees shell commands.
 // ---------------------------------------------------------------------------
 
-type ShellHost = "claude" | "cursor" | "codex" | "antigravity";
-const SHELL_HOSTS: ShellHost[] = ["claude", "cursor", "codex", "antigravity"];
+type ShellHost = "claude" | "cursor" | "codex" | "antigravity" | "opencode";
+const SHELL_HOSTS: ShellHost[] = ["claude", "cursor", "codex", "antigravity", "opencode"];
 
 const GUARDS: Record<ShellHost, string> = {
   claude: path.join(GENERATED, "claude-guardrails.cjs"),
   cursor: path.join(GENERATED, "cursor-guardrails.cjs"),
   codex: CODEX_GUARD,
   antigravity: path.join(GENERATED, "antigravity-guardrails.cjs"),
+  opencode: path.join(GENERATED, "opencode-runner.mjs"),
 };
+// The rendered OpenCode guardrails plugin (an ES module, so `.mjs`) and a small runner that
+// stands in for the host: it registers the 2.0 hook, replays one shell call read from stdin
+// and prints `{ decision, reason }`, where a throw from the plugin is a `deny` with its reason.
+const OPENCODE_GUARDRAILS = path.join(GENERATED, "opencode-guardrails.mjs");
+fs.writeFileSync(
+  OPENCODE_GUARDRAILS,
+  readTemplate(path.resolve(".bkit/core/.opencode/plugin/bkit-guardrails.js")),
+);
+fs.writeFileSync(
+  GUARDS.opencode,
+  `import fs from "node:fs";
+const input = JSON.parse(fs.readFileSync(0, "utf-8"));
+const plugin = (await import(${JSON.stringify(pathToFileURL(OPENCODE_GUARDRAILS).href)})).default;
+const registered = {};
+await plugin.setup({ tool: { hook: async (name, cb) => { registered[name] = cb; } } });
+let out;
+try {
+  await registered["execute.before"]({
+    tool: "shell",
+    sessionID: input.sessionID,
+    id: "call-1",
+    input: { command: input.command, workdir: input.workdir },
+  });
+  out = { decision: "allow" };
+} catch (err) {
+  out = { decision: "deny", reason: err instanceof Error ? err.message : String(err) };
+}
+process.stdout.write(JSON.stringify(out));
+process.exit(0);
+`,
+);
 fs.writeFileSync(
   GUARDS.claude,
   readTemplate(path.resolve(".bkit/core/.claude/hooks/bkit-guardrails.cjs")),
@@ -1195,6 +1227,7 @@ function shellPayload(host: ShellHost, command: string, session: string, ws: str
       hook_event_name: "beforeShellExecution",
     };
   }
+  if (host === "opencode") return { command, workdir: ws, sessionID: session };
   return {
     conversationId: session,
     toolCall: { name: "run_command", args: { CommandLine: command, Cwd: ws, toolAction: "Run" } },
@@ -1293,8 +1326,7 @@ describe("gateguard parity — rendered shell advice", () => {
     expect(sentences.size).toBe(1);
     expect([...sentences][0]).toContain("edits files through the shell");
 
-    // Explicit exception: OpenCode registers no shell hook, so a shell edit gets nothing,
-    // while its edit tool carries the same per-file checklist.
+    // OpenCode's edit tool carries the same per-file checklist as its shell hook.
     const oc = await run("opencode", { file: "src/parity-oc.ts", session: newSession() });
     expect(oc.advisory).toContain("First edit to");
   });
@@ -1355,6 +1387,8 @@ describe("gateguard parity — rendered shell advice", () => {
       cursor: { limit: 2000, unit: "bytes", measure: bytes },
       codex: { limit: 2000, unit: "bytes", measure: bytes },
       antigravity: { limit: 2000, unit: "bytes", measure: bytes },
+      // Rendered `opencode-guardrails.mjs`: the hold is the thrown error's message.
+      opencode: { limit: 8000, unit: "chars", measure: chars },
     };
     const blockedBy: { host: string; blocked: boolean }[] = [];
     const ws = fs.mkdtempSync(path.join(GENERATED, "ws-"));
@@ -1390,6 +1424,9 @@ describe("gateguard parity — rendered shell advice", () => {
           ),
         },
       ];
+      // The maximum input is a known edit, so every host answers with the shell notice
+      // (an empty response would satisfy the size bound without delivering anything).
+      expect(cases[0].result.text, `${host}/maximum`).toContain("edits files through the shell");
       for (const { label, result } of cases) {
         const budget = BUDGETS[host];
         const size = budget.measure(result.text);
@@ -1408,7 +1445,8 @@ describe("gateguard parity — rendered shell advice", () => {
       }
     }
 
-    // Only Antigravity delivers advice as a one-time deny; no other adapter ever blocks.
+    // Only Antigravity delivers advice as a one-time permission deny; OpenCode's one-time hold
+    // is a throw the runner reports as a `deny` decision, not a block. No other adapter blocks.
     expect(
       blockedBy
         .filter((e) => e.blocked)
@@ -1829,5 +1867,342 @@ it("shell advice › every gateguard bundle holds what shellTargetBlocks calls",
     }
   } finally {
     process.env.TMPDIR = saved;
+  }
+});
+
+it("each host exempts only its own plan file", async () => {
+  // Claude plan mode writes under `~/.claude/plans/`. No other host, and no other outside-repo
+  // path on Claude, is exempt: those are still refused once.
+  await inEditTierRepo(async () => {
+    const claudePlan = path.join(os.homedir(), ".claude", "plans", "bkit-parity-plan.md");
+    const notPlan = path.join(os.homedir(), ".claude", "plans-other", "bkit-parity-plan.md");
+
+    const own = await editCalls("claude", claudePlan, 2);
+    expect(own[0].blocked, "claude plan file").toBe(false);
+    expect(own[0].advisory, "claude plan file").not.toContain("lies outside the repository");
+
+    for (const host of HOSTS) {
+      const other = await editCalls(host, notPlan, 1);
+      expect(other[0].blocked, `${host}: another outside-repo path`).toBe(true);
+      expect(other[0].advisory, `${host}: another outside-repo path`).toContain(
+        "lies outside the repository",
+      );
+    }
+    for (const host of HOSTS.filter((h) => h !== "claude")) {
+      const foreign = await editCalls(host, claudePlan, 1);
+      expect(foreign[0].blocked, `${host}: Claude's plan path`).toBe(true);
+      expect(foreign[0].advisory, `${host}: Claude's plan path`).toContain(
+        "lies outside the repository",
+      );
+    }
+  });
+});
+
+it("Antigravity's swarm plan.json write is not held", async () => {
+  // The `/swarm` coordinator (App 2.41.3) writes
+  // `<app data dir>/brain/<conversation-id>/.system_generated/swarm/plan.json`, where the app data
+  // dir is `ANTIGRAVITY_APP_DATA_DIR`. Only that file is exempt; the rest of the app data dir
+  // and every other host stay refused once.
+  await inEditTierRepo(async () => {
+    const appData = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gg-parity-appdata-")));
+    const env = { ANTIGRAVITY_APP_DATA_DIR: appData };
+    const session = newSession();
+    const swarm = path.join(appData, "brain", session, ".system_generated", "swarm");
+    fs.mkdirSync(swarm, { recursive: true });
+    const plan = path.join(swarm, "plan.json");
+    fs.writeFileSync(plan, "{}\n");
+    const own = await run("antigravity", { file: plan, session, env });
+    expect(own.advisory, "antigravity swarm plan.json").not.toContain(
+      "lies outside the repository",
+    );
+
+    // Another file under the same folder, and one under brain/ elsewhere, is still held.
+    const sibling = path.join(swarm, "notes.json");
+    const elsewhere = path.join(appData, "brain", session, "other.json");
+    for (const file of [sibling, elsewhere]) {
+      fs.writeFileSync(file, "{}\n");
+      const held = await run("antigravity", { file, session, env });
+      expect(held.blocked, file).toBe(true);
+      expect(held.advisory, file).toContain("lies outside the repository");
+    }
+
+    // No other host exempts it.
+    for (const host of HOSTS.filter((h) => h !== "antigravity")) {
+      const foreign = await run(host, { file: plan, session: newSession(), env });
+      expect(foreign.blocked, `${host}: Antigravity's plan path`).toBe(true);
+      expect(foreign.advisory, `${host}: Antigravity's plan path`).toContain(
+        "lies outside the repository",
+      );
+    }
+  });
+});
+
+it("Antigravity swarm plan.json outside os.tmpdir is allowed with no checklist hold", async () => {
+  const scratchRoot = path.resolve("tmp");
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const appData = fs.realpathSync(fs.mkdtempSync(path.join(scratchRoot, "gg-parity-appdata-")));
+  try {
+    await inEditTierRepo(async () => {
+      const env = { ANTIGRAVITY_APP_DATA_DIR: appData };
+      const session = newSession();
+      const swarm = path.join(appData, "brain", session, ".system_generated", "swarm");
+      fs.mkdirSync(swarm, { recursive: true });
+      const plan = path.join(swarm, "plan.json");
+      fs.writeFileSync(plan, "{}\n");
+      const own = await run("antigravity", { file: plan, session, env });
+      expect(own.blocked).toBe(false);
+      expect(own.advisory).toBe("");
+    });
+  } finally {
+    fs.rmSync(appData, { recursive: true, force: true });
+  }
+});
+
+it("Antigravity swarm plan.json is exempt when brain is a symlink", async () => {
+  const scratchRoot = path.resolve("tmp");
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const appData = fs.realpathSync(fs.mkdtempSync(path.join(scratchRoot, "gg-parity-appdata-")));
+  const realBrain = fs.realpathSync(fs.mkdtempSync(path.join(scratchRoot, "gg-parity-brain-")));
+  try {
+    fs.symlinkSync(realBrain, path.join(appData, "brain"));
+    const session = newSession();
+    const swarm = path.join(realBrain, session, ".system_generated", "swarm");
+    fs.mkdirSync(swarm, { recursive: true });
+    fs.writeFileSync(path.join(swarm, "plan.json"), "{}\n");
+    const planViaSymlink = path.join(
+      appData,
+      "brain",
+      session,
+      ".system_generated",
+      "swarm",
+      "plan.json",
+    );
+    await inEditTierRepo(async () => {
+      const env = { ANTIGRAVITY_APP_DATA_DIR: appData };
+      const own = await run("antigravity", { file: planViaSymlink, session, env });
+      expect(own.advisory).not.toContain("lies outside the repository");
+      expect(own.blocked).toBe(false);
+      expect(own.advisory).toBe("");
+    });
+  } finally {
+    fs.rmSync(appData, { recursive: true, force: true });
+    fs.rmSync(realBrain, { recursive: true, force: true });
+  }
+});
+
+it("Antigravity holds another conversation's swarm plan.json and Windows cross-drive plan.json paths", async () => {
+  const scratchRoot = path.resolve("tmp");
+  const engineSource = fs.readFileSync(
+    path.resolve(".bkit/core/hooks/gateguard-engine.js"),
+    "utf-8",
+  );
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const appData = fs.realpathSync(fs.mkdtempSync(path.join(scratchRoot, "gg-parity-appdata-")));
+  try {
+    const callerSession = newSession();
+    const otherSession = newSession();
+    const ownSwarm = path.join(appData, "brain", callerSession, ".system_generated", "swarm");
+    const otherSwarm = path.join(appData, "brain", otherSession, ".system_generated", "swarm");
+    fs.mkdirSync(ownSwarm, { recursive: true });
+    fs.mkdirSync(otherSwarm, { recursive: true });
+    const ownPlan = path.join(ownSwarm, "plan.json");
+    const otherPlan = path.join(otherSwarm, "plan.json");
+    fs.writeFileSync(ownPlan, "{}\n");
+    fs.writeFileSync(otherPlan, "{}\n");
+
+    await inEditTierRepo(async () => {
+      const env = { ANTIGRAVITY_APP_DATA_DIR: appData };
+      const other = await run("antigravity", { file: otherPlan, session: callerSession, env });
+      expect(other.blocked, "other conversation's plan.json").toBe(true);
+      expect(other.advisory, "other conversation's plan.json").toContain(
+        "lies outside the repository",
+      );
+
+      const own = await run("antigravity", { file: ownPlan, session: callerSession, env });
+      expect(own.blocked, "own conversation's plan.json").toBe(false);
+      expect(own.advisory, "own conversation's plan.json").toBe("");
+    });
+  } finally {
+    fs.rmSync(appData, { recursive: true, force: true });
+  }
+
+  const winAppData = "C:\\Users\\alice\\.gemini\\antigravity";
+  const context = vm.createContext({
+    fs: { ...fs, realpathSync: (p: string) => p },
+    os,
+    path: path.win32,
+    process: { ...process, env: { ...process.env, ANTIGRAVITY_APP_DATA_DIR: winAppData } },
+    Buffer,
+  });
+  const { isAntigravityPlanFile } = vm.runInContext(
+    `(function () {\n${engineSource}\nreturn { isAntigravityPlanFile };\n})()`,
+    context,
+  ) as { isAntigravityPlanFile: (abs: string, sessionId?: string) => boolean };
+
+  expect(
+    isAntigravityPlanFile("D:\\.system_generated\\swarm\\plan.json", "conv-1"),
+    "cross-drive plan.json with ordinary session",
+  ).toBe(false);
+  expect(
+    isAntigravityPlanFile("D:\\.system_generated\\swarm\\plan.json", "D:"),
+    "cross-drive plan.json with drive-letter session",
+  ).toBe(false);
+  expect(
+    isAntigravityPlanFile(
+      `${winAppData}\\brain\\conv-1\\.system_generated\\swarm\\plan.json`,
+      "conv-1",
+    ),
+    "own conversation Windows plan.json",
+  ).toBe(true);
+  expect(
+    isAntigravityPlanFile(
+      `${winAppData}\\brain\\conv-2\\.system_generated\\swarm\\plan.json`,
+      "conv-1",
+    ),
+    "other conversation Windows plan.json",
+  ).toBe(false);
+  for (const bad of ["", ".", "..", "a/b", "a\\b", "C:"]) {
+    expect(
+      isAntigravityPlanFile(
+        `${winAppData}\\brain\\${bad}\\.system_generated\\swarm\\plan.json`,
+        bad,
+      ),
+      `invalid session id ${JSON.stringify(bad)}`,
+    ).toBe(false);
+  }
+});
+
+it("a Codex subagent gets its own first-edit checklist", async () => {
+  // Codex reports the parent's session_id inside a subagent, plus its own `agent_id`
+  // (openai/codex codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json).
+  await inEditTierRepo(async () => {
+    const file = "src/subagent-checklist.ts";
+    touchInRepo(file);
+    const session = newSession();
+    const spawnCodex = (agentId?: string) => {
+      const res = spawnSync("node", [CODEX_HOOK], {
+        input: JSON.stringify({
+          tool_name: "apply_patch",
+          tool_input: {
+            command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-before\n+after\n*** End Patch`,
+          },
+          session_id: session,
+          agent_id: agentId,
+          cwd: process.cwd(),
+        }),
+        encoding: "utf-8",
+        env: { ...process.env, BKIT_GATEGUARD: undefined },
+      });
+      return res.stdout;
+    };
+    expect(spawnCodex(), "parent first edit").toContain("First edit to");
+    expect(spawnCodex(), "parent second edit").not.toContain("First edit to");
+    expect(spawnCodex("sub-1"), "subagent first edit").toContain("First edit to");
+    expect(spawnCodex("sub-1"), "subagent second edit").not.toContain("First edit to");
+  });
+});
+
+it("GateGuard keeps in-repo checklists and outside-repo holds when os.homedir throws", async () => {
+  const engineSource = fs.readFileSync(
+    path.resolve(".bkit/core/hooks/gateguard-engine.js"),
+    "utf-8",
+  );
+  const throwingOs = {
+    ...os,
+    homedir: () => {
+      throw new Error("ENOENT: no home directory");
+    },
+  };
+  const context = vm.createContext({
+    fs,
+    os: throwingOs,
+    path,
+    process: {
+      ...process,
+      argv: ["node", "bkit-gateguard.cjs"],
+      env: { ...process.env, BKIT_GATEGUARD: undefined, ANTIGRAVITY_APP_DATA_DIR: undefined },
+    },
+    Buffer,
+  });
+  const { prepareAdvice, editTier } = vm.runInContext(
+    `(function () {\n${engineSource}\nreturn { prepareAdvice, editTier };\n})()`,
+    context,
+  ) as {
+    prepareAdvice: (
+      filePath: string,
+      sessionId: string,
+      isNewFile: boolean,
+      cwd: string,
+      host: string,
+    ) => { context: string } | null;
+    editTier: (
+      filePath: string,
+      cwd: string,
+      host: string,
+      sessionId: string,
+    ) => { tier: string; rel: string } | null;
+  };
+
+  await inEditTierRepo(async () => {
+    touchInRepo("tsconfig.json");
+    touchInRepo("src/a.ts");
+
+    const claudeAdvice = prepareAdvice(
+      path.join(process.cwd(), "tsconfig.json"),
+      newSession(),
+      false,
+      process.cwd(),
+      "claude",
+    );
+    expect(claudeAdvice?.context).toContain("[bkit GateGuard]");
+    expect(claudeAdvice?.context).toContain("quality-gate config");
+
+    const antigravityAdvice = prepareAdvice(
+      path.join(process.cwd(), "src/a.ts"),
+      newSession(),
+      false,
+      process.cwd(),
+      "antigravity",
+    );
+    expect(antigravityAdvice?.context).toContain("[bkit GateGuard]");
+    expect(antigravityAdvice?.context).toContain("First edit to `a.ts`");
+
+    const outsideClaude = editTier("/etc/hosts", process.cwd(), "claude", newSession());
+    expect(outsideClaude).toMatchObject({ tier: "refuse-once" });
+
+    const outsideAntigravity = editTier("/etc/hosts", process.cwd(), "antigravity", newSession());
+    expect(outsideAntigravity).toMatchObject({ tier: "refuse-once" });
+  });
+});
+
+it("Antigravity swarm plan.json is allowed when workspacePaths[0] has no git root", () => {
+  const scratchRoot = path.resolve("tmp");
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const appData = fs.realpathSync(fs.mkdtempSync(path.join(scratchRoot, "gg-parity-nogit-app-")));
+  const nonGitWorkspace = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "nogit-ws-")));
+  try {
+    const session = newSession();
+    const swarm = path.join(appData, "brain", session, ".system_generated", "swarm");
+    fs.mkdirSync(swarm, { recursive: true });
+    const plan = path.join(swarm, "plan.json");
+    fs.writeFileSync(plan, "{}\n");
+
+    const res = spawnSync("node", [ANTIGRAVITY_HOOK], {
+      input: JSON.stringify({
+        conversationId: session,
+        toolCall: {
+          name: "write_to_file",
+          args: { TargetFile: plan, toolAction: "Writing plan", toolSummary: "Write" },
+        },
+        workspacePaths: [nonGitWorkspace],
+      }),
+      encoding: "utf-8",
+      env: { ...process.env, BKIT_GATEGUARD: undefined, ANTIGRAVITY_APP_DATA_DIR: appData },
+    });
+    expect(res.status).toBe(0);
+    const out = JSON.parse(res.stdout.trim()) as { decision?: string; reason?: string };
+    expect(out).toEqual({ decision: "allow" });
+  } finally {
+    fs.rmSync(appData, { recursive: true, force: true });
   }
 });

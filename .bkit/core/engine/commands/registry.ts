@@ -20,9 +20,11 @@ import { guardCommand } from "./workflow/guard.js";
 import { issuesCommand } from "./workflow/issues.js";
 import { ledgersCommand } from "./workflow/ledgers.js";
 import { locksCommand } from "./workflow/locks.js";
+import { loopsCommand } from "./workflow/loops.js";
 import { plansCommand } from "./workflow/plans.js";
 import { prsCommand } from "./workflow/prs.js";
 import { repoCommand } from "./workflow/repo.js";
+import { reviewCommand } from "./workflow/review.js";
 import { roadmapCommand } from "./workflow/roadmap.js";
 import { runsCommand } from "./workflow/runs.js";
 import { runtimeCommand } from "./workflow/runtime.js";
@@ -37,6 +39,7 @@ import { worktreesCommand } from "./workflow/worktrees.js";
 export const COMMANDS: CommandSpec[] = [
   statusCommand,
   countersCommand,
+  loopsCommand,
   stepsCommand,
   tasksCommand,
   runtimeCommand,
@@ -44,6 +47,7 @@ export const COMMANDS: CommandSpec[] = [
   fidsCommand,
   testsCommand,
   challengeCommand,
+  reviewCommand,
   decisionsCommand,
   locksCommand,
   workflowsCommand,

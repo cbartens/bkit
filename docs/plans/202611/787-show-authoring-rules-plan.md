@@ -21,6 +21,8 @@ Extend the shared shell detector and GateGuard, the hook that presents investiga
 
 **Workstreams:** WS-1 through WS-5, the whole design. Their dependency order is WS-1 → WS-2 → WS-3 → WS-4 → WS-5. No prerequisite feature plan is required.
 
+**Run 2 (reopened 2026-12-18, five-host parity):** Groups 1-8 are built and stay as history. Group 9 adds the one remaining gap: the OpenCode guardrails plugin drops shell-edit verdicts (`v.tier === "edit"`), so OpenCode shell edits get no shell-edit advisory and no per-file GateGuard checklist. OpenCode can only block, so the advice is delivered as a refuse-once hold carrying the advice text, through the existing `adviseOnceDelivery` Antigravity already uses. Excluded: `PROMPTING_HOSTS` in `.bkit/core/hooks/guardrails-tiers.js` and managed `--by=owner` logic (#1234).
+
 **Related Issues:**
 
 - [#787 — Show authoring rules before every edit, including shell edits](https://github.com/cbartens/bkit/issues/787) (open).
@@ -31,6 +33,8 @@ Extend the shared shell detector and GateGuard, the hook that presents investiga
 - [#441 — Enforce shell-as-edit rule; settle the curl/wget divergence](https://github.com/cbartens/bkit/issues/441) (closed).
 - [#428 — Doc rule headers invisible to agents grepping doc files](https://github.com/cbartens/bkit/issues/428) (closed).
 - [#764 — Map each of the five harms to the hook or deny rule that blocks it](https://github.com/cbartens/bkit/issues/764) (open).
+- [#1283 — Feature: Close five-host parity gaps and gate them pre-release](https://github.com/cbartens/bkit/issues/1283) (open; the owner's 2026-12-18 decision, item 11, asks for the OpenCode shell-edit parity change in group 9).
+- [#1173 — Skip GateGuard checklists on scratch files in tmp/ and outside the repo](https://github.com/cbartens/bkit/issues/1173) (closed; its scratch-path exclusions apply to the OpenCode shell blocks through the shared engine).
 
 ## 👤 ⚠️ Acceptance Scenario
 
@@ -139,6 +143,17 @@ The quoted names are planned test cases, parameterized over the variants in each
 | claude: mirror matches its template | Integration | `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` | 29 |
 | codex: mirror matches its template | Integration | `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` | 29 |
 | agents: mirror matches its template | Integration | `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` | 29 |
+| `holds an OpenCode shell edit once with its authoring checklist`: 1.x and 2.0 hooks, `sed -i` on an agent-read file, identical retry runs | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 30 |
+| `acknowledges the checklist an OpenCode fetch-plus-edit hold showed`: first call carries it, a later edit of the file does not | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 30 |
+| keeps rendered classification advice and acknowledgement equivalent | Integration | `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` | 30 |
+| shell advice › a shell edit from a subfolder acknowledges the file the edit tools name | Integration | `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` | 30 |
+| scratch › a shell write to tmp/ in a git repository prints no advisory and no checklist on the four shell hosts | Integration | `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` | 30 |
+| bounds rendered cold-start time and complete response size | Integration | `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` | 30 |
+| keeps the OpenCode fetch hold when package.json does not parse | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 32 |
+| keeps the OpenCode fetch hold when package.json cannot be parsed | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 33 |
+| keeps the fetch hold when package.json cannot be parsed | Integration | `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` | 33 |
+| keeps the fetch hold when package.json is a FIFO | Integration | `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` | 34 |
+| keeps the fetch hold when package.json is a named pipe | Integration | `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` | 35 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -146,6 +161,10 @@ The quoted names are planned test cases, parameterized over the variants in each
 
 ## 👤 ⚠️ Breaking Changes & Naming Review
 
+**Sensitive-file changes:** Approved by the owner on 2026-12-18 at the plan review, relayed by the manager: "A) Accept the plan and approve the guard-file change." From the owner's 2026-12-18 decision in #1283 (item 11): `.bkit/core/.opencode/plugin/bkit-guardrails.js` (an agent guard) and its installed mirror `.opencode/plugin/bkit-guardrails.js`. The managed block gains the `gateguard-engine.js` part and a `GATEGUARD_PROCESS_PERSISTS` constant, and `bkitGuardrails` handles `v.tier === "edit"` by returning the advice once through `adviseOnceDelivery` (refuse-once hold, the identical retry runs), where it now returns null. No deny, ask, secret or refuse-once rule is loosened; the driver and its exports are unchanged. The mirror is written only by `pnpm tsx .bkit/core/engine/cli.ts upgrade`.
+Approved by the owner on 2026-12-18 for TASK 32 and TASK 33, relayed by the manager: "yes". `.bkit/core/hooks/gateguard-engine.js` (an agent guard): `isBkitRepo` returns false on an unreadable, unparseable or non-object `package.json`, and `composeAdvice` keeps the fetch note and the shell-edit notice when preparing the per-file block throws. No deny, ask or refuse-once rule is loosened. The approval also covers the installed hook mirrors that `pnpm tsx .bkit/core/engine/cli.ts upgrade` re-renders, and an edit to `.bkit/core/.opencode/plugin/bkit-guardrails.js` if the fix needs one. Any wider change to a sensitive file needs a new approval.
+Approved by the owner on 2026-12-19 for TASK 34 and TASK 35, relayed by the manager: "yes to all four" (record: https://github.com/cbartens/bkit/issues/787#issuecomment-7857269375). `.bkit/core/hooks/gateguard-engine.js` (an agent guard): `isBkitRepo` opens `package.json` with `O_RDONLY | O_NONBLOCK`, checks that the opened file is regular, reads at most about 64 KiB + 1, and returns false for a pipe, device, oversized or unreadable file, following `.bkit/core/hooks/session-rules-advisory.js:79-89`. The approval also covers the installed hook mirrors that `pnpm tsx .bkit/core/engine/cli.ts upgrade` re-renders. Any other change to a sensitive file needs a new approval.
+Approved by the owner on 2026-12-19 for the Step 14 fix of `build-failure-diagnose-1.md`, relayed by the manager: "ok". `.bkit/core/hooks/gateguard-engine.js`: the `package.json` open catch returns null only for a filesystem error (`err.code` is a string) and rethrows anything else; the JSON-parse catch in `isBkitRepo` returns false only for a `SyntaxError` and rethrows anything else, following `.bkit/core/hooks/session-rules-advisory.js:84-87`. The approval also covers the installed hook mirrors that `pnpm tsx .bkit/core/engine/cli.ts upgrade` re-renders. Any other change to a sensitive file needs a new approval.
 No public CLI, dependency or durable schema changes. The internal `shellEditTargets` result changes from descriptions to structured evidence (`targets`, `unknown`, `readOnly`), and its callers change together. Existing entry points and consumer-owned drivers retain their interfaces. Advice preparation, batching and acknowledgement replace record-before-return behavior inside the shared engine. No new file is proposed.
 
 ### 👤 ✅ Human Confirmation
@@ -194,7 +213,7 @@ Live model receipt, same-pending-edit opportunity and measured visibility thresh
 | Cursor ask-rate signal | `docs/deferrals.jsonl`, `381-cursor-hook-ask-rate-signal` | Shell hook diagnostics | Keep separate; this plan adds only the design's safe diagnostic signatures. |
 | Comment-aware workflow quote mask | `docs/failures.jsonl`, `block-locality-audit-quote-mask-pairs-comment-apostrophe-across-lines` | Lexical scanning concepts | Keep separate; the workflow-audit helper is outside the hook path. |
 | Hard-limit enforcement map | [#764 — Map each of the five harms to the hook or deny rule that blocks it](https://github.com/cbartens/bkit/issues/764) (open) | Shared guardrails and approval policy | Keep separate; this feature's advisory boundaries supply evidence but do not require a new enforcement policy. |
-| OpenCode shell guardrails and URL-host matching | `docs/deferrals.jsonl`, `opencode-has-no-script-hook-so-two-gates-are-inexpressible-there` | Shared detector and plugin | Keep separate; preserve the explicit shell/before-edit coverage exception. |
+| OpenCode URL-host matching | `docs/deferrals.jsonl`, `opencode-has-no-script-hook-so-two-gates-are-inexpressible-there` | Shared detector and plugin | Keep separate. The shell-edit advisory gap on OpenCode moved into scope on 2026-12-18 (group 9, #1283 item 11); the URL-host gate stays out. |
 | Codex read-tier gates | `docs/deferrals.jsonl`, `codex-read-tier-gates-not-wired-file-read-tool-name-unverified` | Host hook registration | Keep separate until its read-tool contract is verified; it is not an edit-tool requirement. |
 | OpenCode patch tests under parallel load | `docs/failures.jsonl`, `gateguard-opencode-patch-tests-flaky-under-full-audits-run` (TRIAGED) | The exact patch/deny unit suite extended here | Keep visible as a validation risk; reproduce and repair if encountered in this implementation, without accepting retry-only passes or adding an unrelated runner redesign. |
 
@@ -263,6 +282,7 @@ Searches used language-server lookup for `shellEditTargets`, scoped `rg -l --hid
 | Hook registration | `.bkit/shared/.claude/settings.json`, `.bkit/shared/.cursor/hooks.json`, `.bkit/shared/.codex/hooks.json`, `.bkit/shared/.agents/plugins/bkit/hooks.json` | `rg -l --hidden 'NotebookEdit\|MultiEdit\|multi_replace_file_content\|apply_patch\|Delete' .bkit/shared/.claude .bkit/shared/.cursor .bkit/shared/.codex .bkit/shared/.agents/plugins/bkit`; `cat .bkit/shared/.cursor/hooks.json .bkit/shared/.agents/plugins/bkit/hooks.json`; existing Claude/Codex registration reads | Existing deep-contained groups | EXTEND | Add missing documented edit tools while preserving current shell and patch registrations; tasks 6–9. |
 | Shipped authoring pointers | `.bkit/core/.agents/rules.md`, `.bkit/instructions.md`, `.bkit/core/docs/templates/*.md` | Existing rules/clause search and template opening-note read | Existing shared instruction sync and editor notes | EXTEND | Add wording at its current source; task 10. |
 | Coverage and recovery guidance | `.bkit/core/.bkit/providers.md`, `.bkit/core/.bkit/workflows.md`, `docs/testing.md` | Hook guidance search and phase documentation reads | Existing host/provider catalog and testing stack | EXTEND | Record limitations and diagnostics where operators find them; tasks 10–12. |
+| OpenCode shell-edit advice delivery | `.bkit/core/.opencode/plugin/bkit-guardrails.js` | `rg -n 'adviseOnceDelivery\|holdOrRetry\|acknowledgeSelected' .bkit/core/hooks .bkit/core/.opencode/plugin .bkit/core/.agents/plugins/bkit/hooks`; direct reads of the OpenCode `bkitGuardrails` (lines 100-145), Antigravity `bkitGuardrails` (lines 100-155), `adviseOnceDelivery` in `antigravity-hook.js` and the `BKIT_PART` lists of the OpenCode, Codex and Antigravity guard templates | `adviseOnceDelivery` and `acknowledgeSelected` (shared parts), Antigravity's edit-tier branch, the OpenCode `gateguard` plugin's `GATEGUARD_PROCESS_PERSISTS` | EXTEND | Splice the existing `gateguard-engine.js` part into the existing OpenCode guard and reuse the existing hold-once delivery for the `edit` tier; no new file, helper or delivery mechanism; task 30. |
 | Behavioral and install evidence | `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts`, `.bkit/core/engine/audits/hooks/guardrails-antigravity.integration.test.ts`, `.bkit/core/engine/audits/hooks/gateguard-opencode.test.ts`, `.bkit/core/engine/audits/hooks/gateguard-claude.integration.test.ts`, `.bkit/core/engine/audits/hooks/gateguard-cursor.integration.test.ts`, `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts`, `.bkit/core/engine/install/modules/index.integration.test.ts`, `.bkit/core/engine/install/modules/core.test.ts`, `.bkit/core/engine/install/modules/core.integration.test.ts` | `rg -l --hidden 'gateguard\|guardrails\|hook-driver' .bkit/core/engine/audits/hooks .bkit/core/engine/install/modules`; direct header/helper reads, including `sed -n '1,28p'` on parity, `sed -n '1,22p'` on Antigravity and `sed -n '1,20p'` on core integration; review traced cross-host assertions in index integration lines 900–923 | Real rendered-hook and scratch-consumer suites | EXTEND | Extend the exact matrix owners and their current fixtures; no new harness or baseline-only red; tasks 1–12. |
 
 ## Architecture & Component Changes
@@ -311,6 +331,10 @@ Extend the existing authoring pointers and canonical guidance through the curren
 
 Extend the exact Reuse Inventory test owners with the matrix cases. Isolated shared-module cases use bounded temporary fixtures; wired driver and install cases use Integration. Retain existing patch/shell-boundary regression assertions alongside the new discriminating cases.
 
+#### [MODIFY] `.bkit/core/.opencode/plugin/bkit-guardrails.js`
+
+Group 9. Add the `gateguard-engine.js` part and `GATEGUARD_PROCESS_PERSISTS` (the plugin process outlives a call). In `bkitGuardrails`, an `edit` verdict returns the composed advice once through `adviseOnceDelivery("guardrails", sessionID, signature, advice.text)` and acknowledges the selected blocks only when it was delivered; the refuse-once branch acknowledges the selected blocks after a first-call hold, as Antigravity does. Deny, ask, secret and fetch behaviour, the exports and the driver stay as they are. Installed copy: `.opencode/plugin/bkit-guardrails.js`, written by `upgrade`.
+
 ### Cron Jobs & Scheduled Tasks
 
 None.
@@ -335,6 +359,8 @@ No file is superseded, so there is no whole-file deletion. Consumer-owned driver
 | `.bkit/core/.bkit/providers.md` | Sourced host tool/delivery table, Cursor exact driver/envelope boundary, budgets, safe signatures and recovery. |
 | `.bkit/core/.bkit/workflows.md` | Align existing shell-advisory behavior description with composed advice and supported limits. |
 | `docs/testing.md` | Record the added detector, adapter, timing and install evidence within existing tiers. |
+| `.bkit/core/.bkit/providers.md`, `.bkit/core/.bkit/prompts.md` (group 9) | Shell-as-edit row: all five hosts, OpenCode as a refuse-once hold; `gateguard-engine.js` part row lists OpenCode `guardrails`; OpenCode edit-tool row no longer says its guardrails plugin carries no edit advice; the prompts Guardrails row drops "not on OpenCode". |
+| `docs/testing.md` (group 9) | The `guardrails-parity` and `gateguard-parity` rows and the "Guardrails OpenCode plugin" row name the OpenCode shell-edit hold. |
 
 Existing indexed docs retain their locations and scope; `.agents/docs.md` stays accurate without a new document row.
 
@@ -769,6 +795,94 @@ One PR for all groups is appropriate. Groups are implementation order, not merge
 
 <!-- bkit:task 27 end -->
 <!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: OpenCode shell-edit parity (run 2)
+
+<!-- bkit:task 30 start -->
+
+- [x] **TASK 30:** Deliver shell-edit advice and the per-file checklist on OpenCode as a refuse-once hold
+  - **READ:** `adviseOnceDelivery` in `.bkit/core/hooks/antigravity-hook.js`: the existing hold-once delivery (`{ decision, delivered, retried, storeError }`) the `edit` tier reuses.
+  - **READ:** `bkitGuardrails` in `.bkit/core/.agents/plugins/bkit/hooks/bkit-guardrails.cjs`: the Antigravity `edit`-tier branch to match (`adviseOnceDelivery`, then `acknowledgeSelected(advice.selected)` only when delivered) and the refuse-once branch that acknowledges after a first-call hold.
+  - **UPDATE:** `bkitGuardrails` in `.bkit/core/.opencode/plugin/bkit-guardrails.js`: in the managed block, add the `gateguard-engine.js` part after `guardrails-advice.js` and declare `GATEGUARD_PROCESS_PERSISTS = true`, as the OpenCode `bkit-gateguard.js` does. For `v.tier === "edit"`, return the composed advice text once through `adviseOnceDelivery("guardrails", sessionID, JSON.stringify([dir, c]), advice.text)` and acknowledge `advice.selected` only when `delivered`; an identical retry or an unusable retry store returns null and leaves the targets unacknowledged. In the `refuse-once` branch, call `acknowledgeSelected(advice.selected)` after a first-call hold. Keep the `deny` and `ask` results, the `read` and `webfetch` guards, the exports and the driver unchanged, and update the header comment to say edit advice is held once too. This is the sensitive-file change listed under Breaking Changes & Naming Review.
+  - **UPDATE:** `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts`: add the two OpenCode cases from the matrix beside `opencodeHooks`, on the real 1.x and 2.0 hooks with a fresh `TMPDIR` state folder and a scratch repository.
+  - **UPDATE:** `SHELL_HOSTS` in `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts`: add `"opencode"` to it, to `ShellHost`, to `GUARDS`, to `shellPayload` and to the `BUDGETS` table of the cold-start case (rendered `opencode-guardrails.mjs`, budget `{ limit: 8000, unit: "chars" }`). `runShellHost` runs OpenCode through a small child-process runner that imports the rendered plugin, registers the 2.0 hook and prints `{ decision: "allow" | "deny", reason }`, so the existing response parsing keeps working; the plugin's throw maps to `deny` with its reason and `blocked` stays false like Antigravity's deny-once. Replace the "OpenCode registers no shell hook" exception comment in `keeps rendered classification advice and acknowledgement equivalent` with the OpenCode edit-tool assertion it still needs.
+  - **DEPENDS ON:** None.
+  - **DONE WHEN:** On both OpenCode hooks a first `sed -i s/a/b/ docs/oc-edit.md` throws once with the shell-edit sentence, the per-file `First edit to` checklist and the retry line, the identical retry runs, and the edit tool is silent afterwards for that file. A fetch-plus-edit command's first hold shows its checklist and a later edit of that file does not repeat it. `python3 gen.py` and `cat` stay silent, an unresolved target keeps the "cannot be determined" notice, and a `tmp/` write gets nothing (#1173). The three shell-host cases of `gateguard-parity.integration.test.ts` pass with OpenCode in `SHELL_HOSTS`, and its cold-start case stays under the 1-second bound with the OpenCode response inside 8000 characters. Every existing OpenCode guardrails, deny, ask, secret and `webfetch` assertion passes unchanged. Suites that compare the installed `.opencode/plugin/bkit-guardrails.js` with its template (dogfood mirror drift) stay red until task 31 runs `upgrade`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `holds an OpenCode shell edit once with its authoring checklist` fails on both hooks returning without a throw for `sed -i s/a/b/ docs/oc-edit.md`, so no "edits files through the shell" reaches the model.
+    - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `acknowledges the checklist an OpenCode fetch-plus-edit hold showed` fails on a later `sed -i` of the same file still carrying "First edit to" after the first hold showed it.
+    - `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` `keeps rendered classification advice and acknowledgement equivalent` fails on the OpenCode exact-target call returning empty text instead of "edits files through the shell". This task changes what the test asserts, so it is named here.
+    - `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` `shell advice › a shell edit from a subfolder acknowledges the file the edit tools name` fails on the OpenCode shell call lacking "First edit to `notes.md`". This task changes what the test asserts, so it is named here.
+    - `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` `scratch › a shell write to tmp/ in a git repository prints no advisory and no checklist on the four shell hosts` fails on the OpenCode `src/notes.md` write lacking "edits files through the shell". This task changes what the test asserts, so it is named here.
+    - `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts` `bounds rendered cold-start time and complete response size` fails on the OpenCode shell call returning empty text instead of a complete hold response within its 8000-character budget. This task changes what the test asserts, so it is named here.
+
+<!-- bkit:task 30 end -->
+
+<!-- bkit:task 31 start -->
+
+- [x] **TASK 31:** Match the docs to the OpenCode behaviour and refresh the installed mirrors
+  - **UPDATE:** `.bkit/core/.bkit/providers.md`: the Shell-as-edit-channel row's Enforcement cell (line 319, "All hosts except OpenCode") becomes all five hosts, naming OpenCode and Antigravity as the refuse-once hold; the `gateguard-engine.js` part row (line 365) lists OpenCode `guardrails`; the OpenCode row of the edit-tool table (line 508) no longer says `bkit-guardrails.js` carries no edit advice, while still stating that the OpenCode edit tools get their advice after the edit.
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: the Guardrails row (line 469) drops "Shell edit (not on OpenCode)" so it matches the new behaviour.
+  - **UPDATE:** `docs/testing.md`: the `guardrails-parity` row (line 950), the `gateguard-parity` row (line 936) and the "Guardrails OpenCode plugin" row (line 1082) name the OpenCode shell-edit hold.
+  - **READ:** `.bkit/authoring.md`: § Which Sections Apply and § Before You Save, before editing the `.bkit/core/.bkit/*.md` files.
+  - **DEPENDS ON:** 30.
+  - **DONE WHEN:** No doc line says OpenCode gets no shell-edit advice (`rg -n -i 'except opencode|not on opencode'` finds none in the files above). Final step: `pnpm tsx .bkit/core/engine/cli.ts upgrade` rewrites `.opencode/plugin/bkit-guardrails.js`, `.bkit/providers.md` and `.bkit/prompts.md` from the sources (mirrors are never edited by hand), and the mirror-drift, `parts` and `dogfood-templates` suites and `bkit check` pass.
+  - **TEST FIRST:** n/a — docs and generated mirrors only; the behaviour is tested in task 30 and the mirror drift checks are cleared by running `upgrade`.
+
+<!-- bkit:task 31 end -->
+
+<!-- bkit:group 9 end -->
+
+<!-- bkit:group 10 start -->
+
+### TASK GROUP 10: Challenge round 1 findings
+
+<!-- bkit:task 32 start -->
+
+- [x] **TASK 32:** On OpenCode, a repo whose `package.json` does not parse (a trailing comma mid-edit, a UTF-8 byte-order mark) lets `curl -s https://evil.example.com/x && sed -i s/a/b/ .bkit/templates/x.md` run with no off-list fetch hold, because the newly spliced GateGuard engine throws while preparing the per-file block and the plugin fails open
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/.opencode/plugin/bkit-guardrails.js:134` · **Round:** 1
+  - **DONE WHEN:** An unreadable, unparseable or non-object `package.json` makes `isBkitRepo` return false (or makes `prepareAdvice` return no block) instead of throwing, so on OpenCode the fetch-plus-`.bkit/templates/` edit command is held once with the fetch note and the shell-edit notice, the template-only shell edit is held once with the shell-edit notice, and the shared engine fix also covers the other four hosts' guardrails hooks that splice `gateguard-engine.js`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `keeps the OpenCode fetch hold when package.json does not parse` fails on both the 1.x and 2.0 hooks returning (allow) for `curl -s https://evil.example.com/x && sed -i s/a/b/ .bkit/templates/x.md` in a scratch repository whose `package.json` holds `{"name":"x",}`, instead of throwing a reason that contains `outbound fetch`.
+
+<!-- bkit:task 32 end -->
+<!-- bkit:task 33 start -->
+
+- [x] **TASK 33:** On OpenCode, a repo whose `package.json` holds merge-conflict markers lets `curl https://off-list.example/x -o /dev/null && sed -i … .bkit/templates/notes.md` run with no fetch hold, because the newly spliced GateGuard engine throws while preparing the per-file block and the plugin fails open
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/hooks/gateguard-engine.js:45` · **Round:** 1
+  - **DONE WHEN:** An error while preparing GateGuard per-file blocks never removes a stronger verdict. `isBkitRepo` treats an unreadable or unparseable `package.json` as not bkit's repo, and `composeAdvice` keeps the fetch note and the shell-edit notice when block preparation fails, so the off-allowlist fetch is still held once on all five hosts. The identical retry still runs.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `keeps the OpenCode fetch hold when package.json cannot be parsed` fails on both the 1.x and 2.0 hooks returning without a throw for `curl -s https://evil.example.com/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md` in a scratch repository that holds `.bkit/templates/notes.md` and whose `package.json` holds merge-conflict markers.
+    - `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` `keeps the fetch hold when package.json cannot be parsed` fails on `advise("curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md", dir)` returning `permission` `allow` when `dir` holds `.bkit/templates/notes.md` and `dir/package.json` holds merge-conflict markers.
+
+<!-- bkit:task 33 end -->
+<!-- bkit:group 10 end -->
+
+<!-- bkit:group 11 start -->
+
+### TASK GROUP 11: Challenge round 2 findings
+
+<!-- bkit:task 34 start -->
+
+- [x] **TASK 34:** A checked-out repository whose `package.json` is a FIFO, or a symbolic link to `/dev/zero` or `/dev/stdin`, makes `isBkitRepo` block on any edit under `.bkit/templates/`, so the in-process OpenCode plugins freeze or run out of memory, and on the other hosts `curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md` runs with no fetch hold once the host's hook timeout ends the hook
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/hooks/gateguard-engine.js:47` · **Round:** 2
+  - **DONE WHEN:** `isBkitRepo` reads `package.json` only when it is a regular file of bounded size, with the type checked on the opened descriptor without blocking (for example a non-blocking open, `fstat` regular and a read cap such as 1 MiB). For a FIFO, a device, a directory, a symbolic link to one of these or an oversized file it returns false at once. The fetch-plus-`.bkit/templates/` edit command is then held once with the fetch note on all five hosts, and the OpenCode plugins return promptly.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` `keeps the fetch hold when package.json is a FIFO` fails on `advise("curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md", dir)`, where `dir` holds `.bkit/templates/notes.md` and `dir/package.json` was made with `mkfifo`: the hook blocks while opening `package.json`, the 20-second `spawnSync` timeout kills it, and `permission` is undefined instead of `deny` with "outbound fetch"
+
+<!-- bkit:task 34 end -->
+<!-- bkit:task 35 start -->
+
+- [x] **TASK 35:** A checkout whose `sub/package.json` is a named pipe, or a committed symlink to a device such as `/dev/zero` or `/dev/tty`, makes `curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ sub/.bkit/templates/notes.md` hang the guardrails hook inside `isBkitRepo`, so no off-list fetch hold arrives and the in-process OpenCode plugin never returns
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/hooks/gateguard-engine.js:47` · **Round:** 2
+  - **DONE WHEN:** `isBkitRepo` opens `package.json` without blocking (`O_RDONLY | O_NONBLOCK`), the way `.bkit/core/hooks/session-rules-advisory.js:79-89` already opens its state file. It checks on the descriptor that the file is a regular file and reads at most a fixed bound, such as the 64 KiB plus one byte that `docs/security.md:275` names. It returns false for a FIFO, a device, an oversized file or an unreadable file. On all five hosts, the fetch-plus-`.bkit/templates/` command is then held once with the fetch note and the shell-edit notice in normal hook time, and the OpenCode plugin returns. The change stays inside the owner's TASK 32 / TASK 33 approval (`isBkitRepo` returns false on an unreadable `package.json`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-cursor.integration.test.ts` `keeps the fetch hold when package.json is a named pipe` fails on `advise("curl https://off-list.example/x -o /dev/null && sed -i s/a/b/ .bkit/templates/notes.md", dir)` returning no `permission` after the helper's 20-second spawn timeout, instead of `deny` with "outbound fetch". In this test, `dir` holds `.bkit/templates/notes.md` and `dir/package.json` is a FIFO made with `mkfifo` (skipped on Windows).
+
+<!-- bkit:task 35 end -->
+<!-- bkit:group 11 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

@@ -30,12 +30,13 @@ const escapeLine = (s: string): string =>
   s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r");
 
 /**
- * A free-text value for one line of Markdown: each run of line breaks, tabs and other
- * control characters becomes one space, and the ends are trimmed. With `max`, a longer
+ * A free-text value for one line of Markdown: each run of line breaks, tabs, other
+ * control characters (C0, DEL, C1) and the Unicode line and paragraph separators becomes one space, and the ends are trimmed. With `max`, a longer
  * result is cut to `max` characters, the last one `…`.
  */
 export function oneLine(value: string, max?: number): string {
-  const isControl = (ch: string): boolean => ch < " " || ch === "\u007f";
+  const isControl = (ch: string): boolean =>
+    ch < " " || (ch >= "\u007f" && ch <= "\u009f") || ch === "\u2028" || ch === "\u2029";
   const folded = Array.from(value, (ch) => (isControl(ch) ? "\n" : ch))
     .join("")
     .replace(/\n+/g, " ")

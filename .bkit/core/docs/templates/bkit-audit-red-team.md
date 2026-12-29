@@ -24,7 +24,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Three kinds of failure do not show up in a source read. A row-security denial looks like an empty result. A middleware check is not visible in the route file. A prompt injection shows only when the model runs. The failure this audit targets is a control that holds in the source and fails on a request. Examples: a mixed tenant-id list is clamped to the caller's rows instead of refused, a revoked token is still accepted, or a message makes the model delete items it does not mention. The static suspicions come from `bkit-audit-security` and `bkit-audit-llm`, and this audit sends the request.
 

@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { requireTsx } from "../../../../../vitest.tsx-bin";
 
 /** A step's directory with the workspace prefix and slashes stripped; "." when unset. */
 function normStepDir(v: unknown): string {
@@ -544,6 +545,7 @@ interface CloudJob {
   needs?: string | string[];
   if?: string;
   env?: Record<string, unknown>;
+  outputs?: Record<string, unknown>;
   permissions?: Record<string, string>;
   steps: CloudStep[];
 }
@@ -571,6 +573,9 @@ const writesConfigToml = (st: CloudStep): boolean => /config\.toml/.test(st.run 
 const isAlwaysRun = (st: CloudStep): boolean => st.if?.trim() === "always()" && Boolean(st.run);
 const dummyEnv = (st: CloudStep): Record<string, string> =>
   Object.fromEntries(Object.keys(st.env ?? {}).map((k) => [k, `value-${k}`]));
+const jobOutputs = (job: CloudJob): Record<string, unknown> => job.outputs ?? {};
+const isWaitingStep = (st: CloudStep): boolean => (st.run ?? "").includes("workflows waiting");
+const stepCondition = (st: CloudStep): string => (st.if ?? "success()").trim();
 
 describe("bkit-cloud.yml template — dispatch jobs", () => {
   const scriptsDir = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname);
@@ -762,5 +767,193 @@ describe("bkit-cloud.yml template — dispatch jobs", () => {
     const before = job.steps.slice(0, install);
     expect(before.some((st) => st.uses?.startsWith("actions/setup-node@"))).toBe(true);
     expect(before.some((st) => st.uses?.startsWith("pnpm/action-setup@"))).toBe(true);
+  });
+
+  it("context job outputs issue and fid for runner jobs", () => {
+    for (const rel of [
+      ".bkit/templates/.github/workflows/bkit-cloud.yml",
+      ".github/workflows/bkit-cloud.yml",
+    ]) {
+      const text = fs.readFileSync(path.join(pkgRoot, rel), "utf-8");
+      const parsed = parseYaml(
+        text.replaceAll("{{CLOUD_RUNNER}}", "ubuntu-latest").replaceAll("{{NODE_VERSION}}", "22"),
+      ) as CloudDoc;
+      const outputs = jobOutputs(parsed.jobs.context!);
+      expect(outputs.issue, `${rel}: context.outputs.issue`).toBe("${{ steps.ctx.outputs.issue }}");
+      expect(outputs.fid, `${rel}: context.outputs.fid`).toBe("${{ steps.ctx.outputs.fid }}");
+      const ctxStep = parsed.jobs.context!.steps.find((st) => st.id === "ctx");
+      expect(ctxStep?.run, `${rel}: ctx step writes issue=`).toContain('echo "issue=');
+      expect(ctxStep?.run, `${rel}: ctx step writes fid=`).toContain('echo "fid=');
+    }
+  });
+
+  it("all three runners report a new feature worktree wait after success", () => {
+    const ISSUE = "1211";
+    const FID = "1211-worktree-wait";
+    const MONTH = "202612";
+    const REL = `docs/plans/${MONTH}/logs/${FID}`;
+    const DECISION_REL = `${REL}/build-decision-1-1.md`;
+    const HANDOVER_REL = `${REL}/build-handover.md`;
+    const WAIT_QUESTION = "Approve sensitive file edit before continuing?";
+
+    const runnerIds = ["run", "opencode", "codex"] as const;
+    const waitingStepOf = (jobId: (typeof runnerIds)[number]): CloudStep => {
+      const job = doc.jobs[jobId]!;
+      const dispatchIdx = job.steps.findIndex(isDispatchStep);
+      expect(dispatchIdx, `${jobId}: no dispatch step`).toBeGreaterThan(-1);
+      const after = job.steps.slice(dispatchIdx + 1);
+      const waitStep = after.find(isWaitingStep);
+      expect(waitStep, `${jobId}: no post-agent workflows waiting step`).toBeDefined();
+      return waitStep!;
+    };
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-runner-wait-"));
+    try {
+      const ws = path.join(dir, "ws");
+      const stubBin = path.join(dir, "bin");
+      fs.mkdirSync(ws, { recursive: true });
+      fs.mkdirSync(stubBin, { recursive: true });
+
+      const bkitShim = `#!/usr/bin/env bash\nexec "${requireTsx()}" "${path.join(pkgRoot, ".bkit/core/engine/cli.ts")}" "$@"\n`;
+      fs.writeFileSync(path.join(stubBin, "bkit"), bkitShim, { mode: 0o755 });
+      fs.mkdirSync(path.join(ws, "node_modules/.bin"), { recursive: true });
+      fs.writeFileSync(path.join(ws, "node_modules/.bin/bkit"), bkitShim, { mode: 0o755 });
+
+      for (const args of [
+        ["init", "-q", "-b", "dev"],
+        ["config", "user.email", "t@t.co"],
+        ["config", "user.name", "t"],
+      ]) {
+        spawnSync("git", args, { cwd: ws });
+      }
+      fs.writeFileSync(
+        path.join(ws, "package.json"),
+        JSON.stringify({ name: "c", bkit: { tracker: { default: "github" } } }),
+      );
+      fs.mkdirSync(path.join(ws, REL), { recursive: true });
+      fs.writeFileSync(
+        path.join(ws, `${REL}/status.jsonl`),
+        [
+          { type: "workflow-started", workflow: "build", at: "2026-07-01T00:00:00Z" },
+          { type: "workflow-done", workflow: "build", at: "2026-07-01T00:01:00Z", status: "DONE" },
+        ]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n",
+      );
+      spawnSync("git", ["add", "-A"], { cwd: ws });
+      spawnSync("git", ["commit", "-qm", "completed build on dev"], { cwd: ws });
+
+      const wt = path.join(ws, ".worktrees", FID);
+      spawnSync("git", ["worktree", "add", "-q", "-b", `feat/${FID}`, wt], { cwd: ws });
+      const headSha = spawnSync("git", ["rev-parse", "HEAD"], {
+        cwd: wt,
+        encoding: "utf8",
+      }).stdout.trim();
+      fs.mkdirSync(path.join(wt, REL), { recursive: true });
+      fs.writeFileSync(
+        path.join(wt, DECISION_REL),
+        [
+          "Question: VERIFY_GAPS",
+          "From: verify",
+          "Pause step: 7",
+          "Group: 1",
+          "Verify attempt: 2",
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(wt, HANDOVER_REL),
+        `# Handover\n\n**Q1 — Verify:** ${WAIT_QUESTION}\n`,
+      );
+      const wtStatusPath = path.join(wt, `${REL}/status.jsonl`);
+      const wtStatusContent =
+        [
+          {
+            type: "workflow-started",
+            workflow: "build",
+            at: "2026-07-02T00:00:00Z",
+            decisionLayout: "rows",
+          },
+          {
+            type: "step-done",
+            workflow: "build",
+            at: "2026-07-02T00:00:01Z",
+            step: "build-start-workflow",
+            status: "DONE",
+            artifacts: [],
+            parentSha: headSha,
+          },
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-07-02T00:00:02Z",
+            file: DECISION_REL,
+            gate: "FAIL",
+            sourceChanged: false,
+            loop: {
+              title: "Verify",
+              question: WAIT_QUESTION,
+              options: ["Try again", "Stop"],
+              recommended: "Stop",
+              reason: "the limit is used up",
+              step: 3,
+              attempt: "2",
+              max: "2",
+            },
+          },
+          {
+            type: "owner-pause",
+            workflow: "build",
+            at: "2026-07-02T00:00:03Z",
+            reason: "decision",
+          },
+        ]
+          .map((r) => JSON.stringify(r))
+          .join("\n") + "\n";
+      fs.writeFileSync(wtStatusPath, wtStatusContent);
+
+      for (const jobId of runnerIds) {
+        const step = waitingStepOf(jobId);
+        // Must run only on agent success (default or explicit success()), never always() or failure().
+        const cond = stepCondition(step);
+        expect(cond, `${jobId}: post-agent waiting step must not run on failure`).not.toMatch(
+          /always\(\)|failure\(\)/,
+        );
+        expect(step.env?.BKIT_PHASE, `${jobId}: BKIT_PHASE`).toBe(
+          "${{ needs.context.outputs.phase }}",
+        );
+        expect(step.env?.BKIT_ARG, `${jobId}: BKIT_ARG`).toBe("${{ needs.context.outputs.arg }}");
+        expect(step.env?.BKIT_ISSUE, `${jobId}: BKIT_ISSUE`).toBe(
+          "${{ needs.context.outputs.issue }}",
+        );
+        expect(step.env?.BKIT_FID, `${jobId}: BKIT_FID`).toBe("${{ needs.context.outputs.fid }}");
+
+        const summaryFile = path.join(dir, `summary-${jobId}.md`);
+        fs.writeFileSync(summaryFile, "");
+        const res = spawnSync("bash", ["-eo", "pipefail", "-c", step.run!], {
+          cwd: ws,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${stubBin}:${process.env.PATH}`,
+            GITHUB_STEP_SUMMARY: summaryFile,
+            GITHUB_WORKSPACE: ws,
+            BKIT_PHASE: "build",
+            BKIT_ARG: ISSUE,
+            BKIT_ISSUE: ISSUE,
+            BKIT_FID: FID,
+          },
+        });
+        expect(res.status, `${jobId}: expected exit 1, got ${res.status} (${res.stderr})`).toBe(1);
+        const summary = fs.readFileSync(summaryFile, "utf8");
+        expect(summary, `${jobId}: summary heading`).toContain("### Waiting on open question");
+        expect(summary, `${jobId}: summary question`).toContain(WAIT_QUESTION);
+        expect(fs.readFileSync(wtStatusPath, "utf8"), `${jobId}: status mutated`).toBe(
+          wtStatusContent,
+        );
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

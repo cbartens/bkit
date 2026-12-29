@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -21,7 +21,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Every dependency PR rewrites the lockfile. Left unbatched, the PRs go stale against each other, the bot stops rebasing some of them, and each separate merge costs a full CI run. Batching is cheap, but batching by hand breaks CI in three ways: an install rewrites a manifest the commit left out, a recursive update rewrites ranges the bot never proposed, and a partial refresh leaves two copies of one tool. A breaking major needs a person, so the batch must not carry one. The failure this audit targets is a batch that quietly carries a breaking major, or a lockfile that does not match its manifests.
 

@@ -17,7 +17,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Dead code is a control that looks live and is not. Examples: a limiter on an env var that is never set, an E2E assertion on a test id that no component renders, or a config key that calls an API the pinned dependency removed. The failure this audit targets is a control that reads as live in review and never executes.
 

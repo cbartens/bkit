@@ -56,9 +56,6 @@ const VOCABULARY = new Set([
   "HEALTHY",
   "BROKEN",
   "MERGED",
-  "STANDARD",
-  "PIVOT",
-  "FINAL",
 ]);
 
 interface Line {
@@ -291,5 +288,17 @@ describe("managed-version marker: sources carry none", () => {
   it("no .bkit/prompts/*.md source contains a bkit:managed marker", () => {
     const offenders = sources().filter(({ text }) => text.includes("bkit:managed"));
     expect(offenders.map((o) => o.file)).toEqual([]);
+  });
+});
+
+describe("prompt notation: retired fix-loop strategy tokens", () => {
+  it("prompt notation excludes retired STANDARD, PIVOT and FINAL tokens", () => {
+    for (const token of ["STANDARD", "PIVOT", "FINAL"]) {
+      expect(VOCABULARY.has(token), `${token} removed from VOCABULARY`).toBe(false);
+    }
+    const hits = promptLines()
+      .filter((line) => /\b(STANDARD|PIVOT|FINAL)\b/.test(line.text))
+      .map((line) => `${line.file}:${line.no}: ${line.text.trim()}`);
+    expect(hits).toEqual([]);
   });
 });

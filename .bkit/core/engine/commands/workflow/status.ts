@@ -7,23 +7,41 @@ import * as path from "node:path";
 import { BKIT_DEBUG_GATES } from "../../install/manifest.js";
 import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledgers/journal.js";
 import { resolveGitSha } from "../../ledgers/telemetry.js";
-import { readBkitConfig } from "../../shared/settings.js";
+import { getPromptsRoot } from "../../shared/package-roots.js";
+import {
+  isPlanAskPoint,
+  readBkitConfig,
+  type AskPoint,
+  type AskSetting,
+  type LoopAskPoint,
+  type PlanAskPoint,
+  type PlanAskSetting,
+} from "../../shared/settings.js";
+import {
+  activeCheckRows,
+  checkoutRoot,
+  deriveFindingStatuses,
+  evaluateStaleRejectedChecks,
+  reviewVerdict,
+  snapshotFindings,
+} from "./review-findings.js";
 import {
   activeDoneSteps,
   validateCiSelection,
   ciSelectionIdentity,
-  allRunsDoneSteps,
   appendLine,
+  DIRECTED_ROW_TYPES,
+  directedRowProblems,
   ENGINE_ROW_TYPES,
   type InvocationEvent,
   fold,
-  lastDoneStepAllRuns,
   lastRun,
   parseStatusLines,
-  repeatStrategy,
+  repeatTests,
   runNumber,
   runOrStepField,
   statusTimestamp,
+  tsCompare,
   type StatusEvent,
   type StatusRow,
   type WorkflowRun,
@@ -43,9 +61,26 @@ import {
   type FlagValue,
   type RunContext,
 } from "../lib.js";
-import { fixTestStep, gatedCheckStep } from "./loops.js";
-import { gateRerun, openDecision } from "./open-decision.js";
-import { WORKFLOW_STEPS, isResumable, resumePoint } from "./step-table.js";
+import { fixTestStep, gatedCheckStep } from "./loop-defs.js";
+import {
+  gateRerun,
+  gateRerunAtCounts,
+  groupHandoverClosed,
+  hasOpenTakeover,
+  isAutomaticStop,
+  type OpenDecision,
+  openDecision,
+  readRunPlan,
+  resolveGroupStartSha,
+  sourceChangedSinceVerify,
+} from "./open-decision.js";
+import {
+  WORKFLOW_STEPS,
+  isResumable,
+  recoveryTarget,
+  resumePoint,
+  type ResumePoint,
+} from "./step-table.js";
 
 // ---------------------------------------------------------------------------
 // Shared with counters / steps
@@ -139,6 +174,8 @@ export const readRunsAt = (file: string, ref: string): WorkflowRun[] =>
 /** `--file`, resolved against the command's working directory. */
 export const statusFile = (ctx: RunContext) => path.resolve(ctx.cwd, String(ctx.flags.file));
 
+const STRING_EXTRA_FIELDS = new Set(["episode", "commit"]);
+
 /** `--field key=value`: value parsed as JSON when it parses, else kept as a string. */
 export function extraField(spec: string): [string, unknown] {
   const eq = spec.indexOf("=");
@@ -147,6 +184,11 @@ export function extraField(spec: string): [string, unknown] {
   const raw = spec.slice(eq + 1);
   if (!/^[a-z][a-zA-Z0-9_]*$/.test(key))
     throw new CommandError(EXIT.USAGE, `--field key ${key} is not camelCase or snake_case`);
+  if (STRING_EXTRA_FIELDS.has(key)) {
+    const parsed = parseJson(raw);
+    if (parsed.ok && typeof parsed.value === "number") return [key, raw];
+    return [key, parsed.ok ? parsed.value : raw];
+  }
   return [key, parseJsonOrString(raw)];
 }
 
@@ -176,6 +218,84 @@ export function positiveInt(value: FlagValue, flag: string): number | undefined 
 
 export const str = (v: FlagValue) => (v === undefined ? undefined : String(v));
 
+/** The `workflow-started` row that opened `workflow`'s active run; undefined with no file or no run. */
+export function activeRunStart(
+  file: string,
+  workflow: string,
+): Record<string, unknown> | undefined {
+  if (!fs.existsSync(file)) return undefined;
+  return readStatusRows(file)
+    .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
+    .sort((a, b) => tsCompare(a.at, b.at))
+    .at(-1);
+}
+
+/** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: PlanAskPoint,
+): PlanAskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: LoopAskPoint,
+): AskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: AskPoint,
+): PlanAskSetting | AskSetting | undefined;
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: AskPoint,
+): PlanAskSetting | AskSetting | undefined {
+  const limits = activeRunStart(file, workflow)?.limits;
+  const frozen =
+    limits !== null && typeof limits === "object"
+      ? (limits as Record<string, unknown>)[point]
+      : undefined;
+  if (frozen === null || typeof frozen !== "object") return undefined;
+  const { ask, max } = frozen as Record<string, unknown>;
+  if (isPlanAskPoint(point)) return typeof ask === "boolean" ? { ask } : undefined;
+  return typeof ask === "boolean" && Number.isInteger(max) && (max as number) >= 0
+    ? { ask, max: max as number }
+    : undefined;
+}
+
+/** The row `counters grant` writes: the owner gave one loop one more full allowance. */
+export const ALLOWANCE_ROW = "allowance-granted";
+
+/**
+ * Allowances granted to `point` (and `group`, when given) in `workflow`'s active run, or
+ * across every run of the file with `allRuns`.
+ */
+export function grantCount(
+  file: string,
+  workflow: string,
+  point: AskPoint,
+  group: number | undefined,
+  allRuns: boolean,
+): number {
+  if (!fs.existsSync(file)) return 0;
+  const rows = readStatusRows(file);
+  let start = -1;
+  if (!allRuns)
+    rows.forEach((r, i) => {
+      if (r.type === "workflow-started" && r.workflow === workflow) start = i;
+    });
+  return rows
+    .slice(start + 1)
+    .filter(
+      (r) =>
+        r.type === ALLOWANCE_ROW &&
+        r.workflow === workflow &&
+        r.point === point &&
+        (group === undefined || r.group === group),
+    ).length;
+}
+
 // ---------------------------------------------------------------------------
 // route
 // ---------------------------------------------------------------------------
@@ -183,16 +303,8 @@ export const str = (v: FlagValue) => (v === undefined ? undefined : String(v));
 const VERDICTS = ["PASS", "CONCERNS", "FAIL"];
 const DEBUG_MODES = ["NORMAL", "SOAK"];
 const PUSH_MODES = ["PR", "LOCAL"];
-const STRATEGIES = ["STANDARD", "PIVOT", "FINAL"];
 
-const ROUTE_FIELDS = [
-  "verdict",
-  "failures",
-  "strategy",
-  "debugMode",
-  "pushMode",
-  "publish",
-] as const;
+const ROUTE_FIELDS = ["verdict", "failures", "debugMode", "pushMode", "publish"] as const;
 type RouteField = (typeof ROUTE_FIELDS)[number];
 
 /** Exit code: a `--require`d field is missing or holds a value outside its set. */
@@ -216,12 +328,12 @@ function route(
   workflow: string,
   step: string | undefined,
   group?: number,
+  file?: string,
+  cwd?: string,
 ) {
   const out: Record<string, unknown> = {
     verdict: null,
     failures: null,
-    strategy: null,
-    nextStrategy: null,
     repeatTests: [],
     debugMode: null,
     pushMode: null,
@@ -235,7 +347,26 @@ function route(
 
   if (step !== undefined) {
     const last = activeDoneSteps(runs, workflow, { step, group }).at(-1);
-    if (typeof last?.parentSha === "string") out.parentSha = last.parentSha;
+    if (typeof last?.parentSha === "string") {
+      if (step === "build-group-start" && file !== undefined) {
+        const raw = rows
+          .filter(
+            (r) =>
+              r.type === "step-done" &&
+              r.workflow === workflow &&
+              r.step === last.step &&
+              r.status === last.status &&
+              (r.group ?? r.subPlan) === (last.group ?? last.subPlan) &&
+              r.parentSha === last.parentSha &&
+              r.at === last.at,
+          )
+          .at(-1);
+        out.parentSha =
+          raw === undefined ? last.parentSha : resolveGroupStartSha(file, raw, last.parentSha);
+      } else {
+        out.parentSha = last.parentSha;
+      }
+    }
     if (typeof last?.source === "string") out.source = last.source;
     if (!last) {
       problems.verdict = `no DONE ${step} row in the active ${workflow} run`;
@@ -245,6 +376,52 @@ function route(
       problems.failures = problems.verdict;
     } else {
       out.verdict = last.verdict;
+      if (
+        (step === "plan-review" || step === "design-review") &&
+        last.reviewFindings !== undefined
+      ) {
+        const round =
+          typeof last.round === "number"
+            ? last.round
+            : typeof last.attempt === "number"
+              ? last.attempt
+              : 1;
+        const prefix = step === "plan-review" ? "P" : "D";
+        const snap = snapshotFindings(last.reviewFindings, { prefix, round });
+        if (snap === undefined) {
+          out.verdict = reviewVerdict({
+            headerVerdict: String(last.verdict),
+            derived: [],
+            missingReport: last.reviewFindings === null,
+            criticalFloor: "CONCERNS",
+          });
+        } else {
+          const effectiveCwd = cwd ?? process.cwd();
+          const maxChecksPerRound = readBkitConfig(checkoutRoot(effectiveCwd)).tasks.maxPerGroup;
+          const checks = activeCheckRows(rows, workflow, step).filter((c) => c.round <= round);
+          const stale = evaluateStaleRejectedChecks({
+            checks,
+            round,
+            snapshot: snap,
+            cwd: effectiveCwd,
+          });
+          const derived = deriveFindingStatuses({
+            findings: snap,
+            rows,
+            workflow,
+            step,
+            round,
+            maxChecksPerRound,
+            staleIds: stale.staleIds,
+            cwd: effectiveCwd,
+          });
+          out.verdict = reviewVerdict({
+            headerVerdict: String(last.verdict),
+            derived: derived.findings,
+            criticalFloor: "CONCERNS",
+          });
+        }
+      }
       // An absent count on FAIL is unknown, never 0: a FAIL always has failures.
       const failures = last.failures ?? (last.verdict === "FAIL" ? null : 0);
       if (failures === null) out.failures = null;
@@ -253,25 +430,13 @@ function route(
         problems.failures = `${step} failures "${String(failures)}" is not a non-negative integer`;
     }
 
-    const prior = lastDoneStepAllRuns(runs, workflow, { step, group })?.strategy;
-    if (prior === undefined || STRATEGIES.includes(prior)) {
-      out.strategy = prior ?? null;
-      // The next label comes from the tests failing now, not from the previous label.
-      const testStep = fixTestStep(step, group);
-      const check = gatedCheckStep(step);
-      const current =
-        check === undefined
-          ? undefined
-          : activeDoneSteps(runs, workflow, { step: check, group }).length;
-      const next =
-        testStep === undefined
-          ? { strategy: "STANDARD", repeatTests: [] }
-          : repeatStrategy(rows, workflow, testStep, current);
-      out.nextStrategy = next.strategy;
-      out.repeatTests = next.repeatTests;
-    } else {
-      problems.strategy = `${step} strategy "${String(prior)}" is not STANDARD|PIVOT|FINAL`;
-    }
+    const testStep = fixTestStep(step, group);
+    const check = gatedCheckStep(step);
+    const current =
+      check === undefined
+        ? undefined
+        : activeDoneSteps(runs, workflow, { step: check, group }).length;
+    out.repeatTests = testStep === undefined ? [] : repeatTests(rows, workflow, testStep, current);
   }
 
   for (const [field, allowed] of [
@@ -293,22 +458,72 @@ function route(
 }
 
 /**
- * The debug run's start decisions, from the session prompt and the feature's debug runs.
- * `fixMax` is `bkit.workflows.debug.fix.maxAttempts`: once that many fix rounds ran across
- * every debug run, the run starts in SOAK.
+ * An open debug run's active limit for `point`: its frozen `workflow-started.limits[point].max`
+ * (else `fallback`), multiplied by `1 + grants` where `grants` counts active-run `allowance-granted`
+ * rows after that run's `workflow-started` row. When no debug run is open, returns `fallback`.
  */
-export function debugStart(runs: WorkflowRun[], promptText: string, fixMax: number) {
+function openDebugLimit(
+  runs: WorkflowRun[],
+  rows: readonly StatusRow[],
+  point: "debug.fix" | "debug.soak",
+  fallback: number,
+): number {
+  const latest = runs.at(-1);
+  if (latest?.workflow !== "debug" || latest.status !== "IN_PROGRESS") return fallback;
+  let start = -1;
+  rows.forEach((r, i) => {
+    if (r.type === "workflow-started" && r.workflow === "debug") start = i;
+  });
+  const startRow = start >= 0 ? rows[start] : undefined;
+  const limits = startRow?.limits;
+  const frozen =
+    limits !== null && typeof limits === "object"
+      ? (limits as Record<string, unknown>)[point]
+      : undefined;
+  const ask =
+    frozen !== null && typeof frozen === "object"
+      ? (frozen as Record<string, unknown>).ask
+      : undefined;
+  const max =
+    frozen !== null && typeof frozen === "object"
+      ? (frozen as Record<string, unknown>).max
+      : undefined;
+  const base =
+    typeof ask === "boolean" && typeof max === "number" && Number.isInteger(max) && max >= 0
+      ? max
+      : fallback;
+  const grants = rows
+    .slice(start + 1)
+    .filter(
+      (r) => r.type === "allowance-granted" && r.workflow === "debug" && r.point === point,
+    ).length;
+  return base * (1 + grants);
+}
+
+/**
+ * The debug run's start decisions, from the session prompt and the active debug run.
+ * `fixMax` and `soakMax` are the active run's fix and soak limits: once an open run
+ * spends `fixMax` fix rounds, resuming it enters SOAK; finished prior runs do not count.
+ */
+export function debugStart(runs: WorkflowRun[], promptText: string, fixMax: number, soakMax = 2) {
   const attempt = runNumber(runs, "debug");
   const latest = runs.at(-1);
-  // A resume: the newest run is debug's and still open. A finished run's modes never
-  // carry into the next run; its fix rounds count against `fixMax`.
+  // A resume: the newest run is debug's and still open. Finished runs never carry modes or
+  // attempt counts into a later run.
   const open = latest?.workflow === "debug" && latest.status === "IN_PROGRESS" ? latest : null;
+  const openSteps = open?.steps ?? [];
   const soaking =
     open !== null &&
     (runOrStepField([open], "debug", "debugMode") === "SOAK" ||
-      open.steps.some((s) => s.step === "debug-failure-soak" && s.status === "DONE"));
-  const fixes = allRunsDoneSteps(runs, "debug", { step: "debug-failure-remediate" }).length;
+      openSteps.some((s) => s.step === "debug-failure-soak" && s.status === "DONE"));
+  const fixes = openSteps.filter(
+    (s) => s.step === "debug-failure-remediate" && s.status === "DONE",
+  ).length;
+  const soaks = openSteps.filter(
+    (s) => s.step === "debug-failure-soak" && s.status === "DONE",
+  ).length;
   const debugMode = promptText.includes("[soak]") || soaking || fixes >= fixMax ? "SOAK" : "NORMAL";
+  const budget = `${Math.max(0, fixMax - fixes)}/${fixMax} fix, ${Math.max(0, soakMax - soaks)}/${soakMax} soak`;
   const selection =
     !promptText.includes("[local]") && validateCiSelection(open?.ciSelection)
       ? open.ciSelection
@@ -331,6 +546,7 @@ export function debugStart(runs: WorkflowRun[], promptText: string, fixMax: numb
   return {
     debugAttempt: attempt,
     debugMode,
+    budget,
     repro: promptText.includes("[repro]"),
     gates: [...new Set([...covering, ...defaults])],
     ciRun: ci?.runId ?? null,
@@ -420,6 +636,59 @@ function oneOf(v: string, allowed: string[], flag: string): string {
 // Command
 // ---------------------------------------------------------------------------
 
+/** The decision rows' prior verification step names, by scope. */
+const HOLISTIC_STEPS = new Set([
+  "build-plan-verify-holistic",
+  "build-holistic-gate",
+  "build-plan-gaps-remediate-holistic",
+]);
+
+/**
+ * Whether the verification an open or just-recorded pause relied on has no commit to compare with:
+ * the full group or whole-build verification has to run again. Null when the verification commit
+ * resolves or no pause relies on one. `target` is the verify step that runs again.
+ */
+function verificationRecovery(
+  runs: WorkflowRun[],
+  point: ResumePoint,
+  open: OpenDecision | null,
+  file: string,
+  root: string,
+): { file: string | null; scope: "group" | "build"; group: number | null; target: string } | null {
+  let scope: "group" | "build" | null = null;
+  let group: number | null = null;
+  let pauseFile: string | null = null;
+  if (open !== null && (open.from === "verify" || open.from === "holistic")) {
+    scope = open.from === "verify" ? "group" : "build";
+    group = open.from === "verify" ? open.group : null;
+    pauseFile = open.file;
+  } else if (open === null && point.after === "build-decision") {
+    const steps = lastRun(runs, "build")?.steps ?? [];
+    const decision = steps.filter((s) => s.step === "build-decision" && s.status === "DONE").at(-1);
+    if ((decision as { route?: unknown } | undefined)?.route !== "continue") return null;
+    const known = new Set(WORKFLOW_STEPS.build.map((s) => s.step));
+    const prior = steps
+      .slice(0, steps.lastIndexOf(decision!))
+      .filter((s) => s.status === "DONE" && s.step !== "build-decision" && known.has(s.step))
+      .at(-1);
+    if (prior === undefined) return null;
+    scope = HOLISTIC_STEPS.has(prior.step) ? "build" : "group";
+    group = scope === "group" ? ((prior.group as number | undefined) ?? point.group) : null;
+  }
+  if (scope === null || (scope === "group" && group === null)) return null;
+  // Only a log inside a git checkout names commits that can be compared.
+  const inside = (p: string) => fs.realpathSync(p);
+  if (!inside(path.dirname(file)).startsWith(inside(root) + path.sep)) return null;
+  if (git(root, ["rev-parse", "--git-dir"]) === null) return null;
+  if (sourceChangedSinceVerify(file, root, group) !== null) return null;
+  return {
+    file: pauseFile,
+    scope,
+    group,
+    target: recoveryTarget(scope, false),
+  };
+}
+
 export const statusCommand: CommandSpec = {
   noun: "status",
   summary: "Read and annotate a workflow's status.jsonl.",
@@ -452,7 +721,7 @@ export const statusCommand: CommandSpec = {
     },
     route: {
       summary:
-        "Routing state: last verdict / failures / strategy of a step, debug and push mode; with --step, nextStrategy and repeatTests (the next fix round's label, from the tests failing again); with --prompt-file, debug's start decisions.",
+        "Routing state: last verdict / failures of a step, debug and push mode; with --step, repeatTests (the tests failing again across attempts); with --prompt-file, debug's start decisions.",
       use: "workflow",
       flags: [
         { ...FILE_FLAG, required: false, help: `${FILE_FLAG.help}; or --fid and --month` },
@@ -460,7 +729,7 @@ export const statusCommand: CommandSpec = {
         {
           ...STEP_FLAG,
           required: false,
-          help: "step whose last DONE row gives verdict, failures, strategy",
+          help: "step whose last DONE row gives verdict and failures",
         },
         GROUP_FLAG,
         {
@@ -493,13 +762,12 @@ export const statusCommand: CommandSpec = {
         ciReproduced: "whether the active generation has DONE reproduction with YES",
         failures:
           "its failures (absent on PASS|CONCERNS = 0, absent on FAIL = null: count unknown), or null",
-        strategy: "the step's last strategy across ALL runs, or null",
-        nextStrategy:
-          "the next fix round's label, from the tests failing now on the fix step's test step: STANDARD when none failed in an earlier attempt, PIVOT when one did in 1, FINAL in 2 or more (null without --step)",
         repeatTests:
           "the tests failing now that also failed in an earlier attempt, across every run (empty without --step)",
         debugMode:
-          "NORMAL|SOAK of the active run, or null; with --prompt-file, the mode this invocation runs in (SOAK on [soak] in the prompt, an open run already in SOAK, or bkit.workflows.debug.fix.maxAttempts fix rounds already run across every debug run; else NORMAL)",
+          "NORMAL|SOAK of the active run, or null; with --prompt-file, the mode this invocation runs in (SOAK on [soak] in the prompt, an open run already in SOAK, or an open run that already spent its fix limit; else NORMAL)",
+        budget:
+          "with --workflow=debug and --prompt-file: remaining/total active-run fix and soak attempts, e.g. `2/2 fix, 2/2 soak`",
         pushMode: "PR|LOCAL of the active run, or null",
         debugAttempt:
           "debugAttempt of the active run (0 when unset); with --prompt-file, this invocation's run number (a resume keeps its number)",
@@ -544,7 +812,7 @@ export const statusCommand: CommandSpec = {
               `--require ${r}: not one of ${ROUTE_FIELDS.join(", ")}`,
             );
           }
-          if (step === undefined && ["verdict", "failures", "strategy"].includes(r)) {
+          if (step === undefined && ["verdict", "failures"].includes(r)) {
             throw new CommandError(EXIT.USAGE, `--require ${r} needs --step`);
           }
         }
@@ -568,12 +836,26 @@ export const statusCommand: CommandSpec = {
           String(ctx.flags.workflow),
           step,
           positiveInt(ctx.flags.group, "group"),
+          file,
+          ctx.cwd,
         );
         if (promptFile !== undefined) {
           const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
           const config = readBkitConfig(root);
           if (ctx.flags.workflow === "debug") {
-            Object.assign(out, debugStart(runs, promptText, config.asks["debug.fix"].max));
+            const fixMax = openDebugLimit(
+              runs,
+              statusRows,
+              "debug.fix",
+              config.asks["debug.fix"].max,
+            );
+            const soakMax = openDebugLimit(
+              runs,
+              statusRows,
+              "debug.soak",
+              config.asks["debug.soak"].max,
+            );
+            Object.assign(out, debugStart(runs, promptText, fixMax, soakMax));
             delete problems.debugMode;
           } else {
             Object.assign(out, publishRoute(statusRows, promptText, config.buildPublish));
@@ -681,6 +963,11 @@ export const statusCommand: CommandSpec = {
             throw new CommandError(EXIT.USAGE, `--name "${name}" is not an audit or utility name`);
           if (group !== undefined || attempt !== undefined)
             throw new CommandError(EXIT.USAGE, "--standalone has no group or attempt");
+          if (agent === null && fs.existsSync(path.join(getPromptsRoot(), `${name}.md`)))
+            throw new CommandError(
+              EXIT.USAGE,
+              `--name ${name} is a shipped subagent: add --agent=${name} so its rows carry the agent's attribution`,
+            );
           inv = {
             scope: "outbox",
             workflow: null,
@@ -831,6 +1118,8 @@ export const statusCommand: CommandSpec = {
           "build: the round Step 11's challenge runs as (1 up to bkit.workflows.build.challenge.maxAttempts), from the build-challenge rows' round field; null for other workflows",
         challengeDone:
           "build: true once the last allowed challenge round has merged, so Step 11 goes on to Step 12; null for other workflows",
+        verificationRecovery:
+          "build: {file, scope: group|build, group} when the open pause, or the recorded continue the run resumes after, relied on a verification whose commit is missing or unresolvable (step and number then name the full verification, or Step 7 while a takeover task is unticked); null otherwise",
         gateRerun:
           "true when the active run's open decision file (as `workflows start` prints it in openDecision) has a Gate: FAIL header, Status: OPEN, From verify, holistic or tests, and the loop question as its only undecided question: re-run that gate instead of asking again; else false",
         rerunFrom:
@@ -838,7 +1127,7 @@ export const statusCommand: CommandSpec = {
         questions:
           "the number of questions in the active run's open decision file (the loop question included; 0 while its text or its missing decision-counts row fails decisions check), or null when no decision is open",
         counted:
-          "whether a decision-counts row names the active run's open decision file (false only for an old file with questions, or a CHALLENGE, CHANGED_TESTS or UNPROVEN pause), or null when no decision is open",
+          "whether a decision-counts row names the active run's open decision file (false only for an old file with questions, or a CHALLENGE, CHANGED_TESTS, UNPROVEN, UNSETTLED or CHECK_HARM pause), or null when no decision is open",
         testVerdict:
           "debug: the verdict of the active run's last DONE debug-run-tests row (PASS|CONCERNS|FAIL), or null; other workflows null",
         testSource: "debug: that row's source (local|ci), or null; other workflows null",
@@ -850,7 +1139,7 @@ export const statusCommand: CommandSpec = {
         [EXIT_ROUTE_MISSING]:
           "debug: the run continues after Step 3 and Step 3's test round has no DONE row or no PASS|CONCERNS|FAIL verdict",
       },
-      run: (ctx) => {
+      run: async (ctx) => {
         const workflow = String(ctx.flags.workflow);
         if (!isResumable(workflow))
           throw new CommandError(
@@ -859,10 +1148,19 @@ export const statusCommand: CommandSpec = {
           );
         const file = statusFile(ctx);
         const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
-        const challengeMax = readBkitConfig(root).asks["build.challenge"].max;
+        const baseChallengeMax =
+          (fs.existsSync(file)
+            ? frozenAskSetting(file, "build", "build.challenge")?.max
+            : undefined) ?? readBkitConfig(root).asks["build.challenge"].max;
+        const challengeGrants = fs.existsSync(file)
+          ? grantCount(file, "build", "build.challenge", undefined, false)
+          : 0;
+        const challengeMax = baseChallengeMax * (1 + challengeGrants);
         const runs = fs.existsSync(file) ? readRuns(file) : [];
-        const point = resumePoint(runs, workflow, challengeMax);
-        const current = point.active ? lastRun(runs, workflow) : undefined;
+        const plan = workflow === "build" ? readRunPlan(file) : null;
+        const openTakeover = plan !== null && hasOpenTakeover(plan.text, file);
+        const resumed = resumePoint(runs, workflow, challengeMax, openTakeover);
+        const current = resumed.active ? lastRun(runs, workflow) : undefined;
         const open =
           current === undefined
             ? null
@@ -875,19 +1173,102 @@ export const statusCommand: CommandSpec = {
                   .filter((s) => s.step === `${workflow}-decision`)
                   .flatMap((s) => s.artifacts),
               );
+        let rerun = gateRerun(
+          open,
+          open === null
+            ? ""
+            : (rel) => {
+                const abs = path.resolve(root, rel);
+                return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+              },
+          open?.file,
+        );
+        const buildStep = (step: string) => WORKFLOW_STEPS.build.find((s) => s.step === step)!;
+        const at = (step: string, extra: Partial<ResumePoint>): ResumePoint => {
+          const entry = buildStep(step);
+          return { ...resumed, step, number: entry.number, title: entry.title, ...extra };
+        };
+        const contextModule =
+          workflow === "build" && resumed.active ? await import("./context.js") : null;
+        const pendingFull =
+          contextModule !== null ? contextModule.pendingCandidateFullReviews(root, file) : [];
+        const pending = pendingFull[0];
+        if (pending !== undefined)
+          ctx.log(
+            `pending full review${pending.input === null ? " with uncertain provenance" : `: ${contextModule!.sanitizeCandidateDiagnostic(pending.input.reason, root)}`} — existing attempt and decision allowance retained`,
+          );
+        const recovery =
+          pending !== undefined && open === null
+            ? {
+                file: pending.artifact,
+                scope: pending.mode === "holistic" ? ("build" as const) : ("group" as const),
+                group: pending.group ?? resumed.group,
+                target:
+                  pending.mode === "holistic" ? "build-plan-verify-holistic" : "build-plan-verify",
+              }
+            : workflow === "build" && resumed.active
+              ? verificationRecovery(runs, resumed, open, file, root)
+              : null;
+        if (recovery !== null) rerun = { gateRerun: false, rerunFrom: null };
+        else if (workflow === "build" && resumed.active && open !== null && !rerun.gateRerun) {
+          const rows = readStatusRows(file);
+          const start = rows
+            .map((r) => r.type === "workflow-started" && r.workflow === "build")
+            .lastIndexOf(true);
+          const active = rows.slice(start + 1);
+          const openBase = path.basename(open.file);
+          const openPath = path.resolve(root, open.file);
+          const sameFile = (r: StatusRow) =>
+            typeof r.file === "string" &&
+            (path.resolve(root, r.file) === openPath || path.basename(r.file) === openBase);
+          const counts = active.filter((r) => r.type === "decision-counts" && sameFile(r)).at(-1);
+          if (counts !== undefined) {
+            const answers = active
+              .slice(active.indexOf(counts) + 1)
+              .filter((r) => r.type === "decision-answer" && sameFile(r) && !isAutomaticStop(r));
+            const [only] = answers;
+            const named = active.some(
+              (r) =>
+                r.type === "step-done" &&
+                r.step === "build-decision" &&
+                Array.isArray(r.artifacts) &&
+                r.artifacts.some((a) => typeof a === "string" && path.basename(a) === openBase),
+            );
+            if (
+              !named &&
+              answers.length === 1 &&
+              (only?.by === "rerun" || only?.why === "rerun") &&
+              only.q === 1
+            )
+              rerun = gateRerunAtCounts((rel) => {
+                const abs = path.resolve(root, rel);
+                return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
+              }, open.file);
+          }
+        }
+        let point = resumed;
+        if (recovery !== null)
+          point = at(openTakeover ? "build-plan-tasks" : recovery.target, {
+            group: recovery.group ?? resumed.group,
+          });
+        else if (rerun.gateRerun && rerun.rerunFrom === "holistic" && openTakeover)
+          point = at("build-plan-tasks", {});
+        else if (
+          resumed.after === "build-plan-tasks" &&
+          resumed.step === "build-plan-tasks" &&
+          resumed.group !== null &&
+          plan !== null &&
+          groupHandoverClosed(plan.text, resumed.group, file)
+        )
+          point = at("build-plan-verify", {});
         const round = debugTestRound(runs, workflow);
         ctx.emit({
           ...point,
-          ...gateRerun(
-            open,
-            open === null
-              ? ""
-              : (rel) => {
-                  const abs = path.resolve(root, rel);
-                  return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
-                },
-            open?.file,
-          ),
+          ...rerun,
+          verificationRecovery:
+            recovery === null
+              ? null
+              : { file: recovery.file, scope: recovery.scope, group: recovery.group },
           questions: open?.questions ?? null,
           counted: open?.counted ?? null,
           ...round,
@@ -981,7 +1362,7 @@ export const statusCommand: CommandSpec = {
     },
     row: {
       summary:
-        "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); an owner-pause row also logs a human-confirm friction row.",
+        "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); checks directed-* rows and refuses reserved prefixes (directed-, owner- except owner-pause / owner-answer, manager-, manage-); an owner-pause row also logs a human-confirm friction row.",
       use: "workflow",
       flags: [
         FILE_FLAG,
@@ -1014,17 +1395,38 @@ export const statusCommand: CommandSpec = {
             EXIT.USAGE,
             `--type ${type} is folded; write it with its own verb`,
           );
-        if (ENGINE_ROW_TYPES.has(type))
+        if (ENGINE_ROW_TYPES.has(type)) {
+          const owners: Readonly<Record<string, string>> = {
+            "allowance-granted": "`counters grant` or `decisions route`",
+            "decision-counts": "`decisions counts`",
+            "decision-ledger-append": "`ledgers append --ledger=decisions`",
+            "decision-answer": "`decisions apply` or `decisions record`",
+            "compaction-advice": "`steps finish`",
+            "finding-check": "`review check`",
+            "test-replay-receipt": "`tests replay`",
+            "test-proof": "`tests replay`",
+            "test-proof-apply": "`tests replay`",
+          };
           throw new CommandError(
             EXIT.USAGE,
-            `--type ${type} is written by the engine; use ${type === "decision-counts" ? "`decisions counts`" : "`decisions apply` or `decisions record`"}`,
+            `--type ${type} is written by the engine; use ${owners[type] ?? "its owning verb"}`,
           );
+        }
         const fields = Object.fromEntries(
           ((ctx.flags.field as string[] | undefined) ?? []).map(extraField),
         );
         const clash = ["type", "workflow", "at"].filter((k) => k in fields);
         if (clash.length > 0)
           throw new CommandError(EXIT.USAGE, `--field cannot set ${clash.join(", ")}`);
+        const problems = directedRowProblems(type, fields);
+        if (problems.length > 0) {
+          const allowed = Object.keys(DIRECTED_ROW_TYPES.types).join(", ");
+          const detail = problems.join("; ");
+          throw new CommandError(
+            EXIT.USAGE,
+            detail.includes(allowed) ? detail : `${detail}; allowed directed types: ${allowed}`,
+          );
+        }
         const file = statusFile(ctx);
         if (!fs.existsSync(file)) throw new CommandError(EXIT_NO_STATUS, `${file} does not exist`);
         const row = {

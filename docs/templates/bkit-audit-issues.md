@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -18,7 +18,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A board with no stated rule is ordered by filing order. Example: a search feature and an authorisation bypass share a band, and the next pass reshuffles both. The failure this audit targets is a ranking that cannot be re-derived. Rule 1 picks the band, and Rule 2 moves it. The rules live in this template beside the ranking, so a later run on the same board gets the same answer.
 
@@ -133,7 +133,7 @@ Only Tasks and Bugs, the leaf roles, take a size. Leave Area, Feature, Audit and
 
 ### Readiness and Phase
 
-When `Project Rules` links the local guide `How to organise work in the tracker`, it governs roles and readiness. That guide exempts standing `area`, `audit` and `manage` records and the guide record itself from `next:*` readiness labels. Every other issue without a workflow label keeps one `next:*` label, and `next:build` is the default for a change with `Tasks` or settled single-PR work that meets no `/bkit-plan` trigger.
+When `Project Rules` links the local guide `How to organise work in the tracker`, it governs roles and readiness. That guide exempts standing `area`, `audit` and `manage` records and the guide record itself from `next:*` readiness labels. A parent whose remaining work is all in sub-issues takes none either; each open sub-issue carries its own. Every other issue without a workflow label keeps one `next:*` label, and `next:build` is the default for a change with `Tasks` or settled single-PR work that meets no `/bkit-plan` trigger.
 
 Judge a Feature's phase on feature-wide evidence: its open and closed children, plan and milestone. Child-only evidence, such as one child's artifact, never changes the whole Feature.
 
@@ -161,7 +161,7 @@ Judge a Feature's phase on feature-wide evidence: its open and closed children, 
 
 - [ ] **Step 1 — Previous Run:** **Done when:** `Previous Run` holds the closure rate, or the run is marked baseline.
 - [ ] **Step 2 — Board:** Read every item. Check that the read was not truncated: the count is below the limit. **If** the count is at the limit → raise the limit and read again. Record the lane names, and the size and priority field ids and option ids, from the live field list. An unused numeric estimate field stays unused, and the size field is the estimate. For membership, diff the open-issue list against the board. An open issue not on the board is off-board. A closed issue outside the done lane is a stale card. List each one by number. Off-board issues stay in scope: Steps 3-10 treat each one as an item with no lane, size or priority. **Done when:** the item count, lanes, field ids, off-board issues and stale cards are in `Board`, or `N/A` is recorded → **STOP**.
-- [ ] **Step 3 — Triage:** Read every open issue, not only its title. A short prefix of the body is enough when the summary comes first. Read umbrella and milestone issues in full. While reading, mark these. Stale: no activity for 90 days, and the body is no longer true of the code or plan. A standing issue is never stale for age. Duplicate: the same change filed twice, or one change wholly inside another. Won't-do candidate: `Low` on 3 or more passes and still true, standing issues excluded. Not ready: a ready-lane item missing acceptance criteria, a defect reproduction or a test to write. A not-ready item still gets a size and a priority. Note each Rule 1 override, with its label correction, for Step 6. List each stale or duplicate issue with its merge target or stale reason. Closing is the owner's decision, and this run does not close. **If** this is a monthly clock pass → check stale issues only. **Done when:** `Triage` lists the stale, duplicate, won't-do and not-ready issues, and the overrides to rank.
+- [ ] **Step 3 — Triage:** Read every open issue, not only its title. A short prefix of the body is enough when the summary comes first. Read umbrella and milestone issues in full. While reading, mark these. Stale: no activity for 90 days, and the body is no longer true of the code or plan. A standing issue is never stale for age. Duplicate: the same change filed twice, or one change wholly inside another. Won't-do candidate: `Low` on 3 or more passes and still true, standing issues excluded. Not ready: a ready-lane item missing acceptance criteria, a defect reproduction or a test to write. Also list, as a readiness note only, each open issue with no `Smallest fix` line or no line saying whether it was seen on a real run or found by reading code; this changes no ranking and writes nothing to the tracker. A not-ready item still gets a size and a priority. Note each Rule 1 override, with its label correction, for Step 6. List each stale or duplicate issue with its merge target or stale reason. Closing is the owner's decision, and this run does not close. **If** this is a monthly clock pass → check stale issues only. **Done when:** `Triage` lists the stale, duplicate, won't-do and not-ready issues, and the overrides to rank.
 - [ ] **Step 4 — Links:** For each open issue, record its parent, milestone and blocked-by links.
   - For blocked-by, read all three sources: structured links (`Link API`), the body block the build gates on (e.g., GitHub `###### bkit:blocked-by start` / `end`), and body prose ("blocked by #N", "after #N").
   - Flag these:

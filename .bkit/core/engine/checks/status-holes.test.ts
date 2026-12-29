@@ -176,7 +176,7 @@ describe("source derivation", () => {
       "```bash",
       '"{BKIT}" steps finish --workflow=build --step=build-start-workflow --file="{STATUS}" --number=1 | tee x',
       '"{BKIT}" status route --step=a \\',
-      "  --require=strategy",
+      "  --require=verdict",
       "```",
       "### 🔒 Gate 1",
       '"{BKIT}" prs probe',
@@ -1548,25 +1548,26 @@ describe("check — hole classes", () => {
 
   it("reports an untaken route arm as unexercised", () => {
     const build = deriveContract(flowMd("build"), "build");
-    const step12 = build.steps.find((s) => s.number === 12)!;
-    const routes = step12.calls.filter((c) => `${c.noun} ${c.verb}` === "counters route");
+    // Step 8's gate run is an arm: it runs only after a PASS verify with more groups to go.
+    const step8 = build.steps.find((s) => s.number === 8)!;
+    const routes = step8.calls.filter((c) => `${c.noun} ${c.verb}` === "tests run");
     expect(routes.map((c) => c.branch)).toEqual([true]);
     const step5 = build.steps.find((s) => s.number === 5)!;
     const finishes = step5.calls.filter((c) => `${c.noun} ${c.verb}` === "steps finish");
     expect(finishes.map((c) => c.branch).sort()).toEqual([false, true]);
     const verdict = check(replay("build", false), build);
     expect(verdict.holey).toBe(false);
-    const unit12 = contractUnits(build).find((u) => u.number === 12)!;
+    const unit8 = contractUnits(build).find((u) => u.number === 8)!;
     expect(verdict.unexercised).toContainEqual({
-      step: unit12.keys[0],
-      call: { noun: "counters", verb: "route" },
+      step: unit8.keys[0],
+      call: { noun: "tests", verb: "run" },
     });
     // Taking the arm as well leaves nothing unexercised for it.
     const taken = check(replay("build", true), build);
     expect(taken.holey).toBe(false);
     expect(taken.unexercised).not.toContainEqual({
-      step: unit12.keys[0],
-      call: { noun: "counters", verb: "route" },
+      step: unit8.keys[0],
+      call: { noun: "tests", verb: "run" },
     });
     // With every arm taken, nothing is unexercised: not Step 16's arms, not `branches push`.
     expect(taken.unexercised).toEqual([]);
@@ -1618,14 +1619,55 @@ describe("check — hole classes", () => {
     expect(repeated.unattributable).toEqual([]);
   });
 
+  it("credits a post route-arm call before a next step's required call only when a second call follows for the next step", () => {
+    const md = [
+      "## 🧠 Step 1 — Challenge",
+      ...fence(FINISH("build-challenge", 1)),
+      "- **If** validating:",
+      "  ```bash",
+      '  "{BKIT}" counters derive --step=build-challenge --position=current',
+      "  ```",
+      "## 🧠 Step 2 — Run Tests",
+      ...fence(
+        "counters derive --step=build-run-tests --position=next",
+        FINISH("build-run-tests", 2),
+      ),
+    ].join("\n");
+    const contract = deriveContract(md, "build");
+    const rows = (derives: number) =>
+      [
+        callRow("build", "steps", "finish"),
+        stepRow("build", "build-challenge"),
+        ...Array.from({ length: derives }, () => callRow("build", "counters", "derive")),
+        callRow("build", "steps", "finish"),
+        stepRow("build", "build-run-tests"),
+      ] as StatusRow[];
+    // One derive belongs to Step 2's required pre-call; Step 1's optional arm stays unexercised.
+    const one = check(rows(1), contract);
+    expect(one.evidenceHoles).toEqual([]);
+    expect(one.verdict).toBe("CLEAN");
+    expect(one.unexercised).toEqual([
+      { step: "build-challenge", call: { noun: "counters", verb: "derive" } },
+    ]);
+    // Two derives satisfy Step 1's post route arm first and Step 2's required pre-call second.
+    const two = check(rows(2), contract);
+    expect(two.evidenceHoles).toEqual([]);
+    expect(two.unexercised).toEqual([]);
+    expect(two.unexpected).toEqual([]);
+    expect(two.verdict).toBe("CLEAN");
+  });
+
   it("never reports the rows build writes outside its numbered steps as unexpected", () => {
     const md = flowMd("build");
     const build = deriveContract(md, "build");
-    const after: Array<[string, StatusRow[]]> = [
+    // `postCalls`: how many of the step's own post calls come before the rows, as a Decision
+    // Pause follows the routing call that sends the run to it.
+    const after: Array<[string, StatusRow[], number]> = [
       // Step 7's `tests red` writes its own row between the group's start and finish rows.
       [
         "build-group-start",
         [callRow("build", "tests", "red"), stepRow("build", RED_STEP)] as StatusRow[],
+        0,
       ],
       // A Decision Pause after Run Tests writes `build-decision` with no step number.
       [
@@ -1634,11 +1676,17 @@ describe("check — hole classes", () => {
           callRow("build", "steps", "finish"),
           stepRow("build", "build-decision", { route: "tests" }),
         ] as StatusRow[],
+        1,
       ],
     ];
-    const rows = replay("build", false).flatMap((r): StatusRow[] => [
+    const replayed = replay("build", false);
+    const insertAfter = after.map(
+      ([key, extra, postCalls]) =>
+        [replayed.findIndex((r) => r.step === key) + postCalls, extra] as const,
+    );
+    const rows = replayed.flatMap((r, i): StatusRow[] => [
       r,
-      ...after.filter(([key]) => r.step === key).flatMap(([, x]) => x),
+      ...insertAfter.filter(([at]) => at === i).flatMap(([, extra]) => extra),
     ]);
     const verdict = check(rows, build);
     expect(verdict.unexpected).toEqual([]);
@@ -1651,6 +1699,48 @@ describe("check — hole classes", () => {
     // A step key the contract does not name is still unexpected.
     const invented = check([...rows, stepRow("build", "build-invented") as StatusRow], build);
     expect(invented.unexpected).toEqual([{ step: "build-invented" }]);
+  });
+
+  it("holistic Step 9 replay accounts for both remediation branches", () => {
+    const build = deriveContract(flowMd("build"), "build");
+    const unit9 = contractUnits(build).find((u) => u.number === 9)!;
+    expect(unit9, "Step 9 contract unit").toBeDefined();
+    const verifyKey = "build-plan-gaps-remediate";
+    const holisticKey = "build-plan-gaps-remediate-holistic";
+    expect(unit9.keys).toEqual(expect.arrayContaining([verifyKey, holisticKey]));
+    const finishes = unit9.calls.filter((c) => `${c.noun} ${c.verb}` === "steps finish");
+    expect(finishes.length, "one finish call per remediation branch").toBeGreaterThanOrEqual(2);
+    const loops = unit9.calls.filter((c) => `${c.noun} ${c.verb}` === "loops next");
+    expect(loops.length, "the resume read and the route call").toBeGreaterThanOrEqual(2);
+
+    const full = replay("build", true);
+    const without = (key: string) => full.filter((r) => r.step !== key);
+    // Each branch on its own: the other branch's row never ran, and nothing is missing or invented.
+    for (const [branch, other] of [
+      [verifyKey, holisticKey],
+      [holisticKey, verifyKey],
+    ] as const) {
+      const verdict = check(without(other), build);
+      const label = `${branch} branch`;
+      expect(verdict.unexpected, label).toEqual([]);
+      expect(verdict.unattributable, label).toEqual([]);
+      expect(verdict.evidenceHoles, label).toEqual([]);
+      expect(
+        verdict.unexercised.filter((u) => u.step === branch),
+        label,
+      ).toEqual([]);
+    }
+    // Both branches replayed leave no Step 9 call unexercised.
+    const both = check(full, build);
+    expect(both.unexpected).toEqual([]);
+    expect(both.evidenceHoles).toEqual([]);
+    expect(both.unexercised.filter((u) => unit9.keys.includes(u.step))).toEqual([]);
+    // A remediation key outside the contract is still unexpected.
+    const invented = check(
+      [...full, stepRow("build", "build-plan-gaps-remediate-other") as StatusRow],
+      build,
+    );
+    expect(invented.unexpected).toEqual([{ step: "build-plan-gaps-remediate-other" }]);
   });
 
   it("gives each group-loop repeat its own gaps", () => {
@@ -2120,5 +2210,106 @@ describe("check — verdict metadata", () => {
     );
     expect(verdict.evidenceHoles.map((h) => h.step)).toEqual(["build-a"]);
     expect(verdict.holey).toBe(true);
+  });
+
+  it("recognizes conditional build-test-proof step including post-replay Decision Pause before build-summary", () => {
+    const buildContract = deriveContract(flowMd("build"), "build");
+    expect(buildContract.universe).toContain("build-test-proof");
+
+    const step15Md = [
+      "## 🧠 Step 15 — Summary",
+      "1. Audit planned tests:",
+      "```bash",
+      '"{BKIT}" tests green --file="{STATUS}" --workflow=build --plan="p.md" --log="g.md"',
+      "```",
+      "- **If** `UNPROVEN_TESTS` is not empty:",
+      "  ```bash",
+      '  "{BKIT}" tests replay --file="{STATUS}" --plan="p.md" --out="e.md"',
+      '  "{BKIT}" status invocation --workflow=build --step=build-test-proof --file="{STATUS}" --agent=bkit-build-test-proof',
+      '  "{BKIT}" tests replay --apply --file="{STATUS}" --plan="p.md" --proof="p.md"',
+      '  "{BKIT}" steps finish --workflow=build --step=build-test-proof --file="{STATUS}" --attempt=next --number=15 --title="Test Proof"',
+      '  "{BKIT}" tests green --file="{STATUS}" --workflow=build --plan="p.md" --log="g.md"',
+      "  ```",
+      "2. Write summary:",
+      "```bash",
+      '"{BKIT}" workflows summary --workflow=build --file="{STATUS}" --publish=true',
+      "```",
+      "3. Finish:",
+      "```bash",
+      '"{BKIT}" steps finish --workflow=build --step=build-summary --file="{STATUS}" --attempt=1 --number=15 --title=Summary',
+      "```",
+      "```bash",
+      '"{BKIT}" prs probe --base=dev',
+      "```",
+    ].join("\n");
+
+    const syntheticContract = deriveContract(step15Md, "build");
+    const call = (noun: string, verb: string): StatusRow => ({
+      type: "engine-call",
+      workflow: "build",
+      at: AT,
+      noun,
+      verb,
+    });
+
+    // Replay ran build-test-proof, re-ran tests green, then paused at build-decision before build-summary.
+    const pausedVerdict = check(
+      [
+        call("tests", "green"),
+        call("tests", "replay"),
+        call("status", "invocation"),
+        call("tests", "replay"),
+        call("steps", "finish"),
+        stepRow("build-test-proof"),
+        call("tests", "green"),
+        stepRow("build-decision"),
+      ],
+      syntheticContract,
+    );
+    expect(pausedVerdict.holey).toBe(false);
+    expect(pausedVerdict.evidenceHoles).toEqual([]);
+    expect(pausedVerdict.unattributable).toEqual([]);
+
+    // Clean build skipped build-test-proof and completed build-summary + prs probe.
+    const cleanVerdict = check(
+      [
+        call("tests", "green"),
+        call("workflows", "summary"),
+        call("steps", "finish"),
+        stepRow("build-summary"),
+        call("prs", "probe"),
+      ],
+      syntheticContract,
+    );
+    expect(cleanVerdict.holey).toBe(false);
+    expect(cleanVerdict.evidenceHoles).toEqual([]);
+    expect(cleanVerdict.unattributable).toEqual([]);
+  });
+
+  it("handles nested If blocks in real bkit-build.md Step 15 without false holes on build-decision pause", () => {
+    const buildContract = deriveContract(flowMd("build"), "build");
+    const call = (noun: string, verb: string): StatusRow => ({
+      type: "engine-call",
+      workflow: "build",
+      at: AT,
+      noun,
+      verb,
+    });
+    const verdict = check(
+      [
+        call("tests", "green"),
+        call("tests", "replay"),
+        call("status", "invocation"),
+        call("tests", "replay"),
+        call("steps", "finish"),
+        stepRow("build-test-proof"),
+        call("tests", "green"),
+        stepRow("build-decision"),
+      ],
+      buildContract,
+    );
+    expect(verdict.holey).toBe(false);
+    expect(verdict.evidenceHoles).toEqual([]);
+    expect(verdict.unattributable).toEqual([]);
   });
 });

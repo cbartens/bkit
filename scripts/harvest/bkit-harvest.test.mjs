@@ -12,12 +12,20 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { test as nodeTest } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { zstdCompressSync } from "node:zlib";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+
+// Isolate fixture scans from a live Antigravity session's real data directory.
+delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+delete process.env.ANTIGRAVITY_CONVERSATION_ID;
+
+import * as harvestModule from "./bkit-harvest.mjs";
+import { fixtureReport, FIXTURE_PLATFORMS, reportsByPlatform } from "./fixture-report.mjs";
 import {
   activeSpans,
   activityIndex,
@@ -3217,14 +3225,11 @@ await test("run row records owner waits and stops", () => {
   assert.deepEqual(w, [], "no roots, no windows");
 });
 
-await test("MARK_ROWS is the engine's", () => {
-  const facts = fs.readFileSync(
-    new URL("../../.bkit/core/engine/commands/workflow/run-facts.ts", import.meta.url),
-    "utf8",
-  );
-  const list = facts.match(/export const MARK_ROWS[^=]*= new Set\((\[[^\]]*\])\)/)?.[1];
-  assert.deepEqual([...MARK_ROWS], JSON.parse(list.replace(/,\s*\]$/, "]")));
-  for (const t of ["engine-call", "completeness"]) assert.ok(MARK_ROWS.has(t), `${t} is a mark row`);
+await test("MARK_ROWS is the engine's", async () => {
+  const timeSplit = await import("../../.bkit/core/engine/commands/workflow/time-split.ts");
+  assert.equal(MARK_ROWS, timeSplit.MARK_ROWS);
+  for (const t of ["engine-call", "completeness", "test-span"])
+    assert.ok(MARK_ROWS.has(t), `${t} is a mark row`);
 });
 
 await test("report shows per-run tokens and owner waits", () => {
@@ -3489,5 +3494,952 @@ await test("ignores non-read shell commands mentioning .agents/rules.md after co
   assert.equal(finalCounts.compactionRulesRereads, 1);
 });
 
+// The harvest reads every host through shared/chats.ts (loaded as TypeScript source) ---------------
+
+const loadChats = async () => {
+  const { tsImport } = await import("tsx/esm/api");
+  return tsImport("../../.bkit/core/engine/shared/chats.ts", import.meta.url);
+};
+
+await test("tallyOf fed shared/chats.ts records of a Claude Code, Codex and OpenCode fixture gives the counts the old scanners gave", async () => {
+  const harvest = await import("./bkit-harvest.mjs");
+  const chats = await loadChats();
+  const h = fs.mkdtempSync(path.join(tmp, "tally-home-"));
+  makeClaude(h, repoDir, sid);
+  makeCodex(h, repoDir);
+  makeOpencode(h, repoDir);
+  const tally = async (platform) => {
+    const [entry] = await chats.listChats(h, { platforms: [platform] });
+    const { main, subs } = await chats.readChat(entry);
+    const recs = (x) => (Array.isArray(x) ? x : x.records);
+    return { main: harvest.tallyOf(recs(main)).done(), subs: subs.map((s) => harvest.tallyOf(recs(s.records)).done()) };
+  };
+
+  const claude = await tally("claude-code");
+  assert.equal(claude.main.turns, 2, "the <synthetic> message is not a turn");
+  assert.equal(claude.main.tokens.read, 4000);
+  assert.equal(claude.main.tokens.contextPeak, 3000);
+  assert.equal(claude.main.compactions, 1);
+  assert.deepEqual(claude.main.tools.Bash, { calls: 1, errors: 0 });
+  assert.deepEqual(claude.main.tools.mcp__github, { calls: 1, errors: 1 });
+  assert.equal(claude.subs.length, 1);
+  assert.equal(claude.subs[0].turns, 1);
+  assert.equal(claude.subs[0].tokens.read, 2000);
+
+  const codex = await tally("codex");
+  assert.equal(codex.main.turns, 2, "the repeated token_count is one turn");
+  assert.equal(codex.main.tokens.read, 22500);
+  assert.equal(codex.main.tokens.cacheRead, 19000);
+  assert.equal(codex.main.compactions, 1);
+  assert.equal(codex.main.tools.exec_command.errors, 1);
+  assert.equal(codex.subs[0].tokens.read, 2000);
+
+  const opencode = await tally("opencode");
+  assert.equal(opencode.main.turns, 1);
+  assert.equal(opencode.main.tokens.read, 10000);
+  assert.equal(opencode.main.tools.shell.errors, 1);
+  assert.equal(opencode.subs[0].tokens.read, 500);
+}, { needsSqlite: true });
+
+await test("the harvest lists an Antigravity subagent and a Cursor CLI subagent under the chat that started them", async () => {
+  const h = fs.mkdtempSync(path.join(tmp, "subs-home-"));
+  // Antigravity: a spawner chat and a child whose step 1 (type 101) names the spawner at 114.4.3.
+  const agy = path.join(h, ".gemini", "antigravity", "conversations");
+  fs.mkdirSync(agy, { recursive: true });
+  const agyChat = (id, steps) => {
+    const db = new sqlite.DatabaseSync(path.join(agy, `${id}.db`));
+    db.exec(`create table steps (idx integer primary key, step_type integer, status integer, has_subtrajectory numeric, metadata blob,
+      error_details blob, permissions blob, task_details blob, render_info blob, step_payload blob, step_format integer);
+      create table gen_metadata (idx integer primary key, data blob, size integer);
+      create table trajectory_metadata_blob (id text primary key, data blob)`);
+    db.prepare("insert into trajectory_metadata_blob values ('main', ?)").run(
+      pb([2, pbTime(ms(0))], [6, id]),
+    );
+    const ins = db.prepare("insert into steps (idx, step_type, status, metadata, step_payload) values (?, ?, 3, ?, ?)");
+    for (const [idx, type, pay] of steps) ins.run(idx, type, pb([1, pbTime(ms(idx))]), pay);
+    db.prepare("insert into gen_metadata values (0, ?, 0)").run(
+      pb([1, pb([19, "gemini-3.5-flash"], [4, pb([2, 10], [3, 1], [5, 1])])]),
+    );
+    db.close();
+  };
+  agyChat("ag-spawner", [[0, 14, pb([19, pb([2, "/bkit-debug 657"])])]]);
+  agyChat("ag-child", [
+    [0, 14, pb([19, pb([2, "go"])])],
+    [1, 101, pb([114, pb([4, pb([3, "ag-spawner"], [4, "read .agents/plugins/bkit/agents/bkit-debug-x.md"])])])],
+  ]);
+  // Cursor CLI: a chat and a subagent chat naming it in the store.db meta.
+  const cliChat = (id, info) => {
+    const dir = path.join(h, ".cursor", "chats", "h1", id);
+    fs.mkdirSync(dir, { recursive: true });
+    const db = new sqlite.DatabaseSync(path.join(dir, "store.db"));
+    db.exec("create table meta (key text primary key, value text); create table blobs (id text primary key, data blob)");
+    const msg = Buffer.from(JSON.stringify({ role: "assistant", content: [{ type: "text", text: "work" }] }));
+    const hash = (buf) => createHash("sha256").update(buf).digest("hex");
+    const mid = hash(msg);
+    const root = pb([1, Buffer.from(mid, "hex")], [21, pb([1, repoDir], [2, "dev"])], [22, "cli"]);
+    const rid = hash(root);
+    const put = db.prepare("insert into blobs values (?, ?)");
+    put.run(mid, msg);
+    put.run(rid, root);
+    db.prepare("insert into meta values ('0', ?)").run(
+      Buffer.from(JSON.stringify({ latestRootBlobId: rid, ...(info ? { subagentInfo: info } : {}) })).toString("hex"),
+    );
+    db.close();
+  };
+  cliChat("cli-root");
+  cliChat("cli-sub", { parentAgentId: "cli-root", typeName: "explore" });
+
+  const res = await scan({ hosts: hostsFor(h, ["antigravity", "cursor"]), statsFile: path.join(tmp, "subs.jsonl"), settleHours: 24 });
+  assert.equal(res.byPlatform.antigravity.found, 1, "the child is not a main chat");
+  assert.equal(res.byPlatform.cursor.found, 1, "the CLI subagent is not a main chat");
+  const rows = readLedger(path.join(tmp, "subs.jsonl"));
+  assert.ok(rows.some((r) => r.key === "antigravity:ag-spawner" && r.agents.total.n === 1));
+  assert.ok(rows.some((r) => r.key === "cursor:cli-root" && r.agents.byAgent.explore?.n === 1));
+}, { needsSqlite: true });
+
+// The five-host fixture home and its pre-move report -------------------------------------------
+
+const FIXTURE_HOME = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "five-hosts");
+const FIXTURE_SNAPSHOT = path.join(path.dirname(FIXTURE_HOME), "five-hosts-stats.md");
+
+/** Every file under `dir`, recursively. */
+const filesUnder = (dir) =>
+  fs.existsSync(dir)
+    ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))).filter((f) => fs.statSync(f).isFile())
+    : [];
+
+/** The lines of `a` not in `b`, as a multiset difference. */
+function linesOnlyIn(a, b) {
+  const left = new Map();
+  for (const l of b.split("\n")) left.set(l, (left.get(l) ?? 0) + 1);
+  const out = [];
+  for (const l of a.split("\n")) {
+    const n = left.get(l) ?? 0;
+    if (n > 0) left.set(l, n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+
+/** The `N` of a report's `Generated ... from N chats` line. */
+const chatsIn = (report) => Number(/ from (\d+) chats /.exec(report)?.[1] ?? NaN);
+
+await test("harvest/stats.md from a five-host fixture home matches the pre-move snapshot apart from the listed fixes", async () => {
+  assert.ok(fs.existsSync(FIXTURE_HOME), `the fixture home ${path.relative(process.cwd(), FIXTURE_HOME)} exists`);
+  assert.ok(fs.existsSync(FIXTURE_SNAPSHOT), `the snapshot ${path.relative(process.cwd(), FIXTURE_SNAPSHOT)} exists`);
+  const snapshotText = fs.readFileSync(FIXTURE_SNAPSHOT, "utf8");
+  assert.ok(!snapshotText.includes(os.homedir()), "the snapshot holds no real home path");
+  const before = reportsByPlatform(snapshotText);
+  const now = reportsByPlatform(await fixtureReport(harvestModule, FIXTURE_HOME));
+  assert.deepEqual([...before.keys()], FIXTURE_PLATFORMS, "the snapshot holds one report per host");
+  assert.deepEqual([...now.keys()], FIXTURE_PLATFORMS);
+  for (const p of FIXTURE_PLATFORMS) assert.ok(chatsIn(before.get(p)) >= 1, `the fixture home holds a ${p} chat`);
+
+  const diff = (p) =>
+    `${p} report differs from the snapshot:\n- ${linesOnlyIn(before.get(p), now.get(p)).join("\n- ")}\n+ ${linesOnlyIn(now.get(p), before.get(p)).join("\n+ ")}`;
+
+  // Claude Code: no listed fix touches it.
+  assert.equal(now.get("claude-code"), before.get("claude-code"), diff("claude-code"));
+
+  // Codex: the only listed fix drops the parent history a subagent's file copies; with no such
+  // copy in the fixture the report is unchanged, so a chat or call counted twice shows here.
+  const codexHeads = filesUnder(path.join(FIXTURE_HOME, ".codex"))
+    .filter((f) => /rollout-.*\.jsonl(\.zst)?$/.test(f))
+    .map((f) => {
+      const buf = fs.readFileSync(f);
+      const text = (f.endsWith(".zst") ? zstdDecompressSync(buf) : buf).toString("utf8");
+      return JSON.parse(text.split("\n")[0]);
+    });
+  assert.ok(codexHeads.length >= 3, "the fixture holds a sessions/ rollout, its .jsonl.zst copy and an archived_sessions/ rollout");
+  const copiesParentHistory = codexHeads.some((h) => (h.payload?.subagent_history_start_ordinal ?? 0) > 0);
+  if (!copiesParentHistory) assert.equal(now.get("codex"), before.get("codex"), diff("codex"));
+  else assert.ok(chatsIn(now.get("codex")) === chatsIn(before.get("codex")), `${diff("codex")}\nthe Codex chat count changed`);
+
+  // OpenCode: the only listed fix reads rows still in the database's -wal file.
+  const opencodeWal = filesUnder(path.join(FIXTURE_HOME, ".local", "share", "opencode")).some((f) => f.endsWith("-wal"));
+  if (!opencodeWal) assert.equal(now.get("opencode"), before.get("opencode"), diff("opencode"));
+
+  // Cursor CLI and Antigravity subagents move under the chat that started them: fewer main chats,
+  // never more. The fixture's Antigravity subagent was a main chat before the move.
+  assert.ok(chatsIn(now.get("cursor")) <= chatsIn(before.get("cursor")), diff("cursor"));
+  assert.ok(chatsIn(now.get("antigravity")) < chatsIn(before.get("antigravity")), diff("antigravity"));
+}, { needsSqlite: true });
+
+/**
+ * `report` with each `[from, to]` edit applied: the block of lines `from` must occur exactly once
+ * and is replaced by the lines `to`.
+ */
+function withEdits(report, edits) {
+  let lines = report.split("\n");
+  for (const [from, to] of edits) {
+    const at = [];
+    for (let i = 0; i + from.length <= lines.length; i++) {
+      if (from.every((l, k) => lines[i + k] === l)) at.push(i);
+    }
+    assert.equal(at.length, 1, `the snapshot holds this block exactly once:\n${from.join("\n")}`);
+    lines = [...lines.slice(0, at[0]), ...to, ...lines.slice(at[0] + from.length)];
+  }
+  return lines.join("\n");
+}
+
+/** `report`'s `Generated ... from N chats` line, with N set to `chats`. */
+function generatedLine(report, chats) {
+  const line = report.split("\n").find((l) => l.startsWith("Generated "));
+  return [line, line.replace(/ from \d+ chats /, ` from ${chats} chats `)];
+}
+
+await test("the five-host fixture's Cursor and Antigravity reports change from the snapshot only by the subagent fold", async () => {
+  const before = reportsByPlatform(fs.readFileSync(FIXTURE_SNAPSHOT, "utf8"));
+  // A fresh module instance: the shared one's repo cache holds the repos earlier tests resolved,
+  // which would name the fixture's repo where the snapshot shows only its fingerprint.
+  const freshHarvest = await import(`./bkit-harvest.mjs?five-host-fold`);
+  const now = reportsByPlatform(await fixtureReport(freshHarvest, FIXTURE_HOME));
+  const edit = (from, to) => [[from], to];
+
+  // The Cursor CLI subagent was a main chat of its own; it now folds into the chat that started it.
+  const [cursorGen, cursorGenNow] = generatedLine(before.get("cursor"), 3);
+  const cursorExpected = withEdits(before.get("cursor"), [
+    edit(cursorGen, [cursorGenNow]),
+    edit("| 2026-W43 (2026-10-19) | - | 4 | 0 | 1 | 0 | 3 | 0.0 | - | - | 0 |", ["| 2026-W43 (2026-10-19) | - | 3 | 0 | 1 | 0 | 2 | 0.0 | - | - | 0 |"]),
+    edit("| cursor | 4 | 0 | 3 | 0.0 | - | - | 4 |", ["| cursor | 3 | 0 | 2 | 0.0 | - | - | 3 |"]),
+    edit("| (not recorded) | - | cursor | 3 | 0 | 3 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | - | 0 |", [
+      "| (not recorded) | - | cursor | 2 | 0 | 3 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | - | 0 |",
+    ]),
+    [
+      ["| 2026-10-23 | (no repo) | - | other | 0.0 | 1 | 0 | 0 | 0 | 0 | 0 |", "| 2026-10-23 | (no repo) | - | other | 0.0 | 1 | 0 | 0 | 0 | 0 | 0 |"],
+      ["| 2026-10-23 | (no repo) | - | other | 0.0 | 2 | 1 | 0 | 0 | 0 | 0 |"],
+    ],
+  ]);
+  assert.equal(now.get("cursor"), cursorExpected);
+
+  // The Antigravity subagent was a main chat of its own; it now folds into the debug chat that
+  // started it, so that chat gains its turn, its agent row and its minute.
+  const [agGen, agGenNow] = generatedLine(before.get("antigravity"), 2);
+  const agExpected = withEdits(before.get("antigravity"), [
+    edit(agGen, [agGenNow]),
+    edit("| 2026-W43 (2026-10-19) | - | 3 | 2 | 0 | 0 | 1 | 0.0 | 0.0 | - | 0 |", ["| 2026-W43 (2026-10-19) | - | 2 | 2 | 0 | 0 | 0 | 0.0 | 0.0 | - | 0 |"]),
+    edit("| none | debug | 2 | 0.0 | 0.0 | 0.0 | 88% | 2 | 0 | 100% | 0.0 | 0 |", ["| none | debug | 2 | 0.0 | 0.0 | 0.0 | 88% | 2 | 1 | 100% | 0.0 | 0 |"]),
+    edit("| antigravity | 3 | 2 | 1 | 0.0 | 0.0 | - | 0 |", ["| antigravity | 2 | 2 | 0 | 0.0 | 0.0 | - | 0 |"]),
+    edit("| gemini-3-5-flash | gemini-3.5-flash | antigravity | 2 | 1 | 2 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | 9% | 0 |", [
+      "| gemini-3-5-flash | gemini-3.5-flash | antigravity | 1 | 1 | 2 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | 9% | 0 |",
+    ]),
+    edit("| main session | 100% | 2 | 3 |", ["| main session | 100% | 2 | 3 |", "| bkit-debug-x | 0% | 1 | 1 |"]),
+    edit("| main session (workflow runs) | 2 | 0.01 | 88% | 2 | 5 | 0 | 0 | - | 0 / 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.5 | 0.0 |", [
+      "| main session (workflow runs) | 2 | 0.01 | 88% | 2 | 5 | 0 | 0 | - | 0 / 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.5 | 0.0 |",
+      "| bkit-debug-x | 1 | 0.00 | 9% | 1 | 0 | 0 | 0 | - | 0 / 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |",
+    ]),
+    edit("| (no repo)#657 | - | - | 1 | 0.0 | 9% | 0 | - | - | - | - | - | - | - | 0 | - |", ["| (no repo)#657 | - | - | 1 | 0.0 | 9% | 1 | - | - | - | - | - | - | - | 0 | - |"]),
+    [
+      ["| 2026-10-19 | (no repo) | (no repo)#657 | workflow | 0.0 | 1 | 0 | 0 | 0 | 0 | 1 |", "| 2026-10-19 | (no repo) | - | other | 0.0 | 1 | 0 | 0 | 0 | 0 | 1 |"],
+      ["| 2026-10-19 | (no repo) | (no repo)#657 | workflow | 0.0 | 2 | 1 | 0 | 0 | 0 | 1 |"],
+    ],
+  ]);
+  assert.equal(now.get("antigravity"), agExpected);
+}, { needsSqlite: true });
+
+await test("the harvest counts each Codex chat and model call once across sessions, its .zst copy and archived_sessions, with subagents under their parent", async () => {
+  const h = fs.mkdtempSync(path.join(tmp, "codex-copies-home-"));
+  const sessions = path.join(h, ".codex", "sessions", "2026", "10", "19");
+  const archived = path.join(h, ".codex", "archived_sessions");
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.mkdirSync(archived, { recursive: true });
+  const ev = (min, type, payload) => line({ timestamp: at(min), type, payload });
+  const call = (min, total, input) =>
+    ev(min, "event_msg", {
+      type: "token_count",
+      info: {
+        total_token_usage: { total_tokens: total },
+        last_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 10, total_tokens: input + 10 },
+      },
+    });
+  const main = [
+    ev(0, "session_meta", { id: "codex-main", cwd: repoDir, cli_version: "0.146.0", source: "cli" }),
+    ev(0, "turn_context", { turn_id: "t1", cwd: repoDir, model: "gpt-5.5-codex", effort: "high" }),
+    ev(1, "event_msg", { type: "user_message", message: "$bkit-build 652" }),
+    call(2, 1000, 1000),
+    call(3, 2500, 1500),
+  ].join("");
+  const sub = [
+    ev(2, "session_meta", {
+      id: "codex-sub",
+      cwd: repoDir,
+      cli_version: "0.146.0",
+      source: { subagent: { thread_spawn: { parent_thread_id: "codex-main", depth: 1, agent_role: "explorer" } } },
+    }),
+    ev(2, "turn_context", { turn_id: "t1", cwd: repoDir, model: "gpt-5.5-codex-mini", effort: "low" }),
+    call(3, 400, 400),
+  ].join("");
+  const archivedOnly = [
+    ev(30, "session_meta", { id: "codex-archived", cwd: repoDir, cli_version: "0.146.0", source: "cli" }),
+    ev(30, "turn_context", { turn_id: "t1", cwd: repoDir, model: "gpt-5.5-codex", effort: "medium" }),
+    call(31, 700, 700),
+  ].join("");
+  // Each chat in sessions/, as a .jsonl.zst copy beside it and again in archived_sessions/.
+  for (const [name, text] of [
+    ["rollout-2026-10-19T01-00-00-codex-main.jsonl", main],
+    ["rollout-2026-10-19T01-02-00-codex-sub.jsonl", sub],
+  ]) {
+    fs.writeFileSync(path.join(sessions, name), text);
+    fs.writeFileSync(path.join(sessions, `${name}.zst`), zstdCompressSync(Buffer.from(text)));
+    fs.writeFileSync(path.join(archived, name), text);
+    fs.writeFileSync(path.join(archived, `${name}.zst`), zstdCompressSync(Buffer.from(text)));
+  }
+  fs.writeFileSync(
+    path.join(archived, "rollout-2026-10-19T01-30-00-codex-archived.jsonl.zst"),
+    zstdCompressSync(Buffer.from(archivedOnly)),
+  );
+  age(path.join(h, ".codex"));
+
+  const file = path.join(tmp, "codex-copies.jsonl");
+  const res = await scan({ hosts: hostsFor(h, ["codex"]), statsFile: file, settleHours: 24 });
+  assert.equal(res.byPlatform.codex.error, null);
+  assert.equal(res.byPlatform.codex.found, 2, "two chats: the subagent and every copy fold into them");
+  const rows = readLedger(file).filter((r) => r.kind === "chat");
+  assert.deepEqual(rows.map((r) => r.key).sort(), ["codex:codex-archived", "codex:codex-main"]);
+  const mainRow = rows.find((r) => r.key === "codex:codex-main");
+  assert.equal(mainRow.usage.main.turns, 2, "each main-chat call once");
+  assert.equal(mainRow.usage.total.turns, 3, "the subagent's one call once");
+  assert.equal(mainRow.usage.total.tokens.read, 2900);
+  assert.equal(mainRow.agents.total.n, 1, "one subagent, not one per copy");
+  assert.equal(mainRow.agents.byAgent.explorer.n, 1);
+  assert.equal(mainRow.session.prompts, 1);
+  assert.deepEqual(validateTotals(mainRow), { ok: true });
+  const archivedRow = rows.find((r) => r.key === "codex:codex-archived");
+  assert.equal(archivedRow.usage.total.turns, 1);
+  assert.equal(archivedRow.agents.total.n, 0);
+  assert.deepEqual(validateTotals(archivedRow), { ok: true });
+});
+
+await test("shares IDLE_GAP_MS, MARK_ROWS, ownerStops and splitTimeWindow with the engine time-split module", async () => {
+  const timeSplit = await import("../../.bkit/core/engine/commands/workflow/time-split.ts");
+  assert.equal(harvestModule.IDLE_GAP_MS, timeSplit.IDLE_GAP_MS);
+  assert.equal(harvestModule.MARK_ROWS, timeSplit.MARK_ROWS);
+  assert.equal(harvestModule.activeSpans, timeSplit.activeSpans);
+  assert.equal(harvestModule.mergeSpans, timeSplit.mergeSpans);
+  assert.equal(harvestModule.overlapMs, timeSplit.overlapMs);
+  assert.ok(MARK_ROWS.has("test-span"), "MARK_ROWS includes test-span");
+
+  const dir = path.join(tmp, "shared-split", "docs", "plans", "202612", "logs", "952-split");
+  fs.mkdirSync(dir, { recursive: true });
+  // 20-minute build with 7-min lockWait [1..8], 8-min tests [8..16], and 2-min ownerWait [16..18].
+  const rows = [
+    status(0, "workflow-started", { workflow: "build" }),
+    status(16, "test-span", {
+      workflow: "build",
+      step: "build-plan-tasks",
+      startedAt: at(1),
+      endedAt: at(16),
+      lockWaitMs: 7 * 60_000,
+      testMs: 8 * 60_000,
+      outcome: "ran",
+      slots: 2,
+    }),
+    status(16, "owner-pause", { workflow: "build", reason: "decision" }),
+    status(18, "owner-answer", { workflow: "build" }),
+    step(20, "build", "build-plan-tasks"),
+    status(20, "workflow-done", { workflow: "build" }),
+  ];
+  fs.writeFileSync(path.join(dir, "status.jsonl"), rows.join(""));
+
+  // Chat spans exist only at [0..1] and [18..20]; >5-min lockWait + tests spans must NOT be idle,
+  // while ownerWait [16..18] IS excluded from activeMinutes.
+  const chatSpans = [
+    [ms(0), ms(1)],
+    [ms(18), ms(20)],
+  ];
+  const [run] = runRows(
+    dir,
+    { slug: "acme/widget", root: null },
+    [],
+    () => ({ spans: chatSpans, from: "chat" }),
+  );
+  assert.equal(run.time.activeMinutes, 18);
+  assert.equal(run.steps.byStep["build-plan-tasks"].activeMinutes, 18);
+  assert.equal(run.owner.total.minutes, 2);
+});
+
+await test("latestOutcomes, outcomeBySha and runCheck join failed outcome rows by time.start without overwriting closed runs", () => {
+  const sha = "a".repeat(40);
+  const fp = repoFp("acme/widget");
+  const fid = fingerprint("acme/widget:952-join");
+  const issue = issueFp("acme/widget", 952);
+
+  const doneOutcome = {
+    schema: SCHEMA,
+    ts: ms(30),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Closed build run.",
+    run: { parentSha: sha },
+    time: { start: ms(0), end: ms(25), totalMinutes: 25 },
+    ending: "done",
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const failOutcome1 = {
+    schema: SCHEMA,
+    ts: ms(12),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "First failed build attempt.",
+    run: { parentSha: sha },
+    time: { start: ms(5), end: ms(12), totalMinutes: 7 },
+    ending: "failed",
+    cause: "step-error",
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const failOutcome2 = {
+    schema: SCHEMA,
+    ts: ms(50),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "Second failed build attempt after close.",
+    run: { parentSha: sha },
+    time: { start: ms(40), end: ms(50), totalMinutes: 10 },
+    ending: "failed",
+    cause: "max-attempts",
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+
+  const makeRun = (startMin, endMin, ending, parentSha, n) => ({
+    schema: SCHEMA,
+    ts: ms(endMin),
+    kind: "run",
+    key: `${fid}:build:${ms(startMin)}`,
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    summary: `Run #${n}.`,
+    run: { fid, issue, n, parentSha, parentShas: parentSha ? [parentSha] : [] },
+    time: {
+      start: ms(startMin),
+      end: ms(endMin),
+      totalMinutes: endMin - startMin,
+      activeMinutes: null,
+      activeFrom: null,
+      lastActivity: ms(endMin),
+    },
+    ending,
+    ci: [],
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    owner: { waitBeforeMinutes: null, total: { stops: 0, minutes: 0 }, stops: [] },
+    usage: null,
+    scan: { rows: 2, afterEnd: 0, settled: true },
+  });
+
+  const rows = [
+    doneOutcome,
+    failOutcome1,
+    failOutcome2,
+    makeRun(0, 25, "done", sha, 1),
+    makeRun(5, 12, "failed", sha, 2),
+    makeRun(40, 50, "failed", sha, 3),
+    // Pre-#952 failed run with parentSha: null must be skipped without flooding runOnly or crashing renderRunCheck.
+    makeRun(60, 65, "failed", null, 4),
+  ];
+
+  const latest = latestOutcomes(rows).workflow;
+  assert.equal(latest.length, 3, "closed run and both failed runs at same parentSha stay distinct");
+  assert.equal(latest.filter((o) => o.ending === "done").length, 1);
+  assert.equal(latest.filter((o) => o.ending === "failed").length, 2);
+
+  const checked = runCheck(rows);
+  const entry = checked.get(fp);
+  assert.equal(entry.both, 3);
+  assert.deepEqual(entry.outcomeOnly, []);
+  assert.deepEqual(entry.runOnly, []);
+  const rendered = renderRunCheck(checked, new Map([[fp, "acme/widget"]]));
+  assert.match(rendered, /acme\/widget \| 3 \| 0 \| 0/);
+});
+
+await test("renderReport outcomeBySha keys failed outcomes by normalized repo, workflow and time.start", () => {
+  const fpAlpha = repoFp("acme/alpha");
+  const fpBeta = repoFp("acme/beta");
+  const fidAlpha = fingerprint("acme/alpha:101-alpha");
+  const fidBeta = fingerprint("acme/beta:202-beta");
+  const issueAlpha = issueFp("acme/alpha", 101);
+  const issueBeta = issueFp("acme/beta", 202);
+  const shaAlpha = "b".repeat(40);
+  const shaBeta = "c".repeat(40);
+  const sharedStart = ms(10);
+
+  const makeFailedOutcome = (repo, sha, tasks, tsMin) => ({
+    schema: SCHEMA,
+    ts: ms(tsMin),
+    kind: "outcome",
+    repo,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "Failed build attempt.",
+    run: { parentSha: sha },
+    time: { start: sharedStart, end: ms(tsMin), totalMinutes: tsMin - 10 },
+    ending: "failed",
+    cause: "step-error",
+    plan: { total: { tasks } },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  });
+
+  const makeFailedRun = (repo, fid, issue, sha, endMin) => ({
+    schema: SCHEMA,
+    ts: ms(endMin),
+    kind: "run",
+    key: `${fid}:build:${sharedStart}`,
+    repo,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    summary: "Failed build run.",
+    run: { fid, issue, n: 1, parentSha: sha, parentShas: [sha] },
+    time: {
+      start: sharedStart,
+      end: ms(endMin),
+      totalMinutes: endMin - 10,
+      activeMinutes: null,
+      activeFrom: null,
+      lastActivity: ms(endMin),
+    },
+    ending: "failed",
+    ci: [],
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    owner: { waitBeforeMinutes: null, total: { stops: 0, minutes: 0 }, stops: [] },
+    usage: null,
+    scan: { rows: 2, afterEnd: 0, settled: true },
+  });
+
+  const names = new Map([
+    [fpAlpha, "alpha"],
+    [fpBeta, "beta"],
+    [issueAlpha, "alpha#101"],
+    [issueBeta, "beta#202"],
+    [fidAlpha, "101-alpha"],
+    [fidBeta, "202-beta"],
+  ]);
+
+  const md = renderReport(
+    [
+      ...readLedger(statsFile),
+      // Raw slug repo on outcome vs fingerprinted repo on run must still match, and must not collide with beta at same time.start.
+      makeFailedOutcome("acme/alpha", shaAlpha, 4, 20),
+      makeFailedOutcome(fpBeta, shaBeta, 9, 25),
+      makeFailedRun(fpAlpha, fidAlpha, issueAlpha, shaAlpha, 20),
+      makeFailedRun(fpBeta, fidBeta, issueBeta, shaBeta, 25),
+    ],
+    names,
+    T0 + DAY,
+  );
+
+  assert.match(md, /\| alpha#101 \| 101-alpha \| build \| 0 \| - \| - \| - \| 10 \| - \| 4 \|/);
+  assert.match(md, /\| beta#202 \| 202-beta \| build \| 0 \| - \| - \| - \| 15 \| - \| 9 \|/);
+});
+
+await test("runRows isolates Object.prototype from __proto__ and constructor step names", () => {
+  const dir = path.join(tmp, "docs/plans/202612/logs/952-proto-pollution");
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = [
+    status(0, "workflow-started", { workflow: "build" }),
+    step(2, "build", "__proto__"),
+    step(5, "build", "constructor"),
+    step(8, "build", "build-normal"),
+    status(8, "workflow-done", { workflow: "build" }),
+  ];
+  fs.writeFileSync(path.join(dir, "status.jsonl"), rows.join(""));
+
+  try {
+    const [run] = runRows(
+      dir,
+      { slug: "acme/widget", root: null },
+      [],
+      () => ({ spans: [[ms(0), ms(8)]], from: "chat" }),
+    );
+
+    for (const prop of ["n", "ms", "active"]) {
+      assert.equal(Object.hasOwn(Object.prototype, prop), false);
+      assert.equal(Object.hasOwn(Object, prop), false);
+    }
+
+    assert.equal(run.steps.total.n, 3);
+    assert.equal(run.steps.total.totalMinutes, 8);
+    assert.equal(run.steps.total.activeMinutes, 8);
+    assert.equal(Object.hasOwn(run.steps.byStep, "__proto__"), true);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(run.steps.byStep, "__proto__")?.value, {
+      n: 1,
+      totalMinutes: 2,
+      activeMinutes: 2,
+    });
+    assert.equal(Object.hasOwn(run.steps.byStep, "constructor"), true);
+    assert.deepEqual(run.steps.byStep.constructor, {
+      n: 1,
+      totalMinutes: 3,
+      activeMinutes: 3,
+    });
+    assert.deepEqual(run.steps.byStep["build-normal"], {
+      n: 1,
+      totalMinutes: 3,
+      activeMinutes: 3,
+    });
+  } finally {
+    for (const prop of ["n", "ms", "active"]) {
+      Reflect.deleteProperty(Object.prototype, prop);
+      Reflect.deleteProperty(Object, prop);
+    }
+  }
+});
+
+await test("runCheck and renderReport keep failed outcome rows with time null separate from done runs sharing parentSha", () => {
+  const fp = repoFp("acme/null-time");
+  const fid = fingerprint("acme/null-time:952-null-time");
+  const issue = issueFp("acme/null-time", 952);
+  const sha = "d".repeat(40);
+
+  const doneOutcome = {
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Closed build run.",
+    run: { parentSha: sha },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    plan: { total: { tasks: 7 } },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const failedNullTimeOutcome = {
+    schema: SCHEMA,
+    ts: ms(35),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-fail" },
+    summary: "Pre-start failed build attempt.",
+    run: { parentSha: sha },
+    time: null,
+    ending: "failed",
+    cause: "step-error",
+    plan: { total: { tasks: 1 } },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const doneRun = {
+    schema: SCHEMA,
+    ts: ms(20),
+    kind: "run",
+    key: `${fid}:build:${ms(0)}`,
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    summary: "Closed build run.",
+    run: { fid, issue, n: 1, parentSha: sha, parentShas: [sha] },
+    time: {
+      start: ms(0),
+      end: ms(20),
+      totalMinutes: 20,
+      activeMinutes: null,
+      activeFrom: null,
+      lastActivity: ms(20),
+    },
+    ending: "done",
+    ci: [],
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    owner: { waitBeforeMinutes: null, total: { stops: 0, minutes: 0 }, stops: [] },
+    usage: null,
+    scan: { rows: 2, afterEnd: 0, settled: true },
+  };
+
+  const checked = runCheck([doneOutcome, failedNullTimeOutcome, doneRun]).get(fp);
+  assert.equal(checked.both, 1);
+  assert.equal(checked.outcomeOnly.length, 1);
+  assert.equal(checked.outcomeOnly[0].ending, "failed");
+  assert.equal(checked.outcomeOnly[0].time, null);
+  assert.deepEqual(checked.runOnly, []);
+
+  const names = new Map([
+    [fp, "null-time"],
+    [issue, "null-time#952"],
+    [fid, "952-null-time"],
+  ]);
+  const md = renderReport(
+    [...readLedger(statsFile), doneOutcome, failedNullTimeOutcome, doneRun],
+    names,
+    T0 + DAY,
+  );
+  assert.match(md, /\| null-time#952 \| 952-null-time \| build \| 0 \| - \| - \| - \| 20 \| - \| 7 \|/);
+});
+
+await test("validates outcome.build.testProof telemetry rows and rejects unknown replaySkippedByReason keys in harvest", () => {
+  const fp = repoFp("acme/test-proof-val");
+  const validTestProof = {
+    unprovenInput: 3,
+    replayAttempted: 2,
+    replayRed: 1,
+    replayRejectedFloor: 1,
+    replaySkippedByReason: { "shared-stack": 1 },
+    verdictReplayProven: 1,
+    verdictHistoryEquivalent: 1,
+    verdictOwnerRequired: 0,
+    reviewerErrors: 0,
+    hashDriftRefusals: 0,
+    managerVerifiedClosures: 0,
+    ownerWaivers: 0,
+  };
+  const makeOutcome = (testProof) => ({
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Closed build run with testProof.",
+    run: { parentSha: "e".repeat(40) },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    build: { testProof },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  });
+
+  assert.equal(validateTotals(makeOutcome(validTestProof)).ok, true);
+  assert.equal(
+    validateTotals(
+      makeOutcome({
+        ...validTestProof,
+        replaySkippedByReason: { "not-a-valid-skip-reason": 1 },
+      }),
+    ).ok,
+    false,
+  );
+  assert.equal(
+    validateTotals(
+      makeOutcome({
+        ...validTestProof,
+        replayRed: -1,
+      }),
+    ).ok,
+    false,
+  );
+});
+
+await test("surfaces outcome.build.testProof counters in harvest stats report", () => {
+  const fp = repoFp("acme/widget-alpha");
+  const outcome1 = {
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Build run 1 with testProof.",
+    run: { parentSha: "f".repeat(40) },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    build: {
+      testProof: {
+        unprovenInput: 2,
+        replayAttempted: 2,
+        replayRed: 1,
+        replayRejectedFloor: 1,
+        replaySkippedByReason: {},
+        verdictReplayProven: 1,
+        verdictHistoryEquivalent: 1,
+        verdictOwnerRequired: 0,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 0,
+      },
+    },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const outcome2 = {
+    schema: SCHEMA,
+    ts: ms(55),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Build run 2 with testProof.",
+    run: { parentSha: "a".repeat(40) },
+    time: { start: ms(30), end: ms(50), totalMinutes: 20 },
+    ending: "done",
+    build: {
+      testProof: {
+        unprovenInput: 1,
+        replayAttempted: 0,
+        replayRed: 0,
+        replayRejectedFloor: 0,
+        replaySkippedByReason: { "shared-stack": 1 },
+        verdictReplayProven: 0,
+        verdictHistoryEquivalent: 0,
+        verdictOwnerRequired: 1,
+        reviewerErrors: 0,
+        hashDriftRefusals: 0,
+        managerVerifiedClosures: 0,
+        ownerWaivers: 1,
+      },
+    },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+
+  const chat = {
+    schema: SCHEMA,
+    ts: ms(20),
+    kind: "chat",
+    key: "claude-code:test-proof-chat",
+    repo: fp,
+    session: { platform: "claude-code", version: "1.0.0", id: "test-proof-chat" },
+    bkit: { version: "6.3.0", via: ["command"], workflows: ["build"], cli: { total: 0, byVerb: {} } },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20, activeMinutes: 20, spans: [[ms(0), ms(20)]] },
+    usage: {
+      total: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      main: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      byModel: {},
+    },
+    agents: { total: { n: 0, errors: 0 }, byAgent: {} },
+    tools: { total: { calls: 0, errors: 0 }, byTool: {} },
+    issue: { id: null, all: [], mentioned: [] },
+    summary: "Build chat.",
+  };
+
+  const names = new Map([[fp, "widget-alpha"]]);
+  const md = renderReport([chat, outcome1, outcome2], names, T0 + DAY);
+  assert.match(md, /test[- ]?proof/i);
+  assert.match(md, /shared-stack/);
+});
+
+await test("folds duplicate CI-dispatched outcome rows without double-counting testProof totals in harvest stats report", () => {
+  const fp = repoFp("acme/widget-fold");
+  const parentSha = "e".repeat(40);
+  const testProof = {
+    unprovenInput: 2,
+    replayAttempted: 2,
+    replayRed: 1,
+    replayRejectedFloor: 1,
+    replaySkippedByReason: { "shared-stack": 1 },
+    verdictReplayProven: 1,
+    verdictHistoryEquivalent: 0,
+    verdictOwnerRequired: 1,
+    reviewerErrors: 0,
+    hashDriftRefusals: 0,
+    managerVerifiedClosures: 0,
+    ownerWaivers: 1,
+  };
+  const closeOutcome = {
+    schema: SCHEMA,
+    ts: ms(25),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Build close outcome.",
+    run: { parentSha },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20 },
+    ending: "done",
+    build: { testProof },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const ciReappendOutcome = {
+    ...closeOutcome,
+    ts: ms(40),
+    summary: "CI-dispatched outcome re-append.",
+  };
+  const utilityOutcome = {
+    schema: SCHEMA,
+    ts: ms(50),
+    kind: "outcome",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "utility", step: "utility" },
+    summary: "Utility outcome should not mix into workflow testProof totals.",
+    run: { parentSha: "d".repeat(40) },
+    time: { start: ms(45), end: ms(49), totalMinutes: 4 },
+    ending: "done",
+    build: {
+      testProof: {
+        ...testProof,
+        unprovenInput: 5,
+        replaySkippedByReason: { "file-missing": 5 },
+      },
+    },
+    ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+  };
+  const runRow = {
+    schema: SCHEMA,
+    ts: ms(60),
+    kind: "run",
+    key: "k:run-testproof-1",
+    repo: fp,
+    bkit: { version: "6.3.0" },
+    by: { workflow: "build", step: "scan" },
+    run: { fid: null, issue: null, n: 1, parentSha: "c".repeat(40) },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20, activeMinutes: null, activeFrom: null },
+    ending: "done",
+    steps: { total: { n: 0, totalMinutes: 0, activeMinutes: null }, byStep: {} },
+    closeCi: [],
+    settled: true,
+    build: {
+      testProof: {
+        ...testProof,
+        unprovenInput: 7,
+        replaySkippedByReason: { "lock-refused": 7 },
+      },
+    },
+  };
+  const chat = {
+    schema: SCHEMA,
+    ts: ms(20),
+    kind: "chat",
+    key: "claude-code:test-proof-fold-chat",
+    repo: fp,
+    session: { platform: "claude-code", version: "1.0.0", id: "test-proof-fold-chat" },
+    bkit: { version: "6.3.0", via: ["command"], workflows: ["build"], cli: { total: 0, byVerb: {} } },
+    time: { start: ms(0), end: ms(20), totalMinutes: 20, activeMinutes: 20, spans: [[ms(0), ms(20)]] },
+    usage: {
+      total: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      main: {
+        turns: 1,
+        tokens: { input: 10, output: 10, reasoning: 0, cacheWrite: 0, cacheRead: 0, read: 10 },
+        context: { peak: 10 },
+        compactions: 0,
+      },
+      byModel: {},
+    },
+    agents: { total: { n: 0, errors: 0 }, byAgent: {} },
+    tools: { total: { calls: 0, errors: 0 }, byTool: {} },
+    issue: { id: null, all: [], mentioned: [] },
+    summary: "Build chat.",
+  };
+
+  const names = new Map([[fp, "widget-fold"]]);
+  const md = renderReport(
+    [chat, closeOutcome, ciReappendOutcome, utilityOutcome, runRow],
+    names,
+    T0 + DAY,
+  );
+  const section = md.split("### Test proof\n")[1]?.split("\n### ")[0] ?? "";
+  const dataLines = section
+    .split("\n")
+    .filter((line) => line.startsWith("| ") && !line.startsWith("| Runs |") && !line.startsWith("| ---"));
+  assert.deepEqual(dataLines, ["| 1 | 2 | 2 | 1 | 1 | 1 | 0 | 1 | 0 | 0 | 0 | 1 | shared-stack=1 |"]);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
+await new Promise((resolve) => setTimeout(resolve, 100));
 endRoot();

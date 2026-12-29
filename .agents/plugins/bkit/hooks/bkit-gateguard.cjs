@@ -34,7 +34,7 @@
 
 // bkit:start
 
-// bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh
+// bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -195,10 +195,51 @@ const GATE_CONFIG_PATTERNS = [
 // that folder is the template source and stays guarded.
 const TEMPLATE_COPIES_DIR = ".bkit/templates/";
 
+const PACKAGE_JSON_MAX_BYTES = 64 * 1024;
+
+// Opens without blocking and reads only a regular file of at most 64 KiB, so a FIFO,
+// a device or an oversized package.json never stalls the hook. Null means unreadable.
+function readPackageJson(file) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
+  let fd;
+  try {
+    fd = fs.openSync(file, flags);
+  } catch (err) {
+    // every filesystem error (missing, no permission, symlink loop) means unreadable
+    if (err && typeof err.code === "string") return null;
+    throw err;
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) return null;
+    const cap = PACKAGE_JSON_MAX_BYTES + 1;
+    const buf = Buffer.allocUnsafe(cap);
+    let total = 0;
+    while (total < cap) {
+      const bytes = fs.readSync(fd, buf, total, cap - total, total);
+      if (bytes === 0) break;
+      total += bytes;
+    }
+    if (total > PACKAGE_JSON_MAX_BYTES) return null;
+    return buf.toString("utf-8", 0, total);
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function isBkitRepo(root) {
-  const pkg = path.join(root, "package.json");
-  if (!fs.existsSync(pkg)) return false;
-  return JSON.parse(fs.readFileSync(pkg, "utf-8")).name === "@cbartens/bkit";
+  const text = readPackageJson(path.join(root, "package.json"));
+  if (text === null) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    // an unparseable package.json (mid-edit, BOM, conflict markers) names no package
+    if (err instanceof SyntaxError) return false;
+    throw err;
+  }
+  return parsed !== null && typeof parsed === "object" && parsed.name === "@cbartens/bkit";
 }
 
 function isTemplateCopy(filePath) {
@@ -394,12 +435,18 @@ function processPersists() {
 // GateGuard is off, the path is unusable, or the session was already warned about it.
 // Writes nothing; `acknowledgeAdvice` records the touch once the advice is delivered.
 // `isNewFile` picks the reuse checklist over the read-this-file checklist.
-function prepareAdvice(filePath, sessionId, isNewFile, cwd) {
+function prepareAdvice(filePath, sessionId, isNewFile, cwd, host, planSessionId) {
   const mode = process.env.BKIT_GATEGUARD;
   if (mode === "off") return null;
   if (!filePath || typeof filePath !== "string") return null;
 
   if (isScratchPath(filePath, cwd)) return null;
+  if (host) {
+    const planSession = arguments.length >= 6 ? planSessionId : sessionId;
+    if (isHostPlanFile(editRealPath(normalizeIdentity(filePath, cwd)), host, planSession)) {
+      return null;
+    }
+  }
 
   const sid = typeof sessionId === "string" ? sessionId : "no-session";
   const key = normalizeIdentity(filePath, cwd);
@@ -444,8 +491,8 @@ function acknowledgeAdvice(prepared) {
 
 // The advisory for the first touch of `filePath` this session, or null. Prepares and
 // acknowledges in one step, for callers that deliver the advice themselves.
-function firstTouchAdvice(filePath, sessionId, isNewFile, cwd) {
-  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd);
+function firstTouchAdvice(filePath, sessionId, isNewFile, cwd, host) {
+  const prepared = prepareAdvice(filePath, sessionId, isNewFile, cwd, host);
   if (!prepared) return null;
   const durable = acknowledgeAdvice(prepared);
   const mode = durable || processPersists() ? prepared.mode : "advisory";
@@ -517,14 +564,21 @@ function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
 // Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
 // relative to `root`, the evidence root the shell analysis used; they normalize to the same
 // absolute identity the edit tools record, so both channels share one warning. A shell
-// edit is advisory only and never a new-file reuse check: the file may not exist yet.
+// edit is advisory only and never a new-file reuse check: the file may not exist yet. A target
+// whose block cannot be prepared gets none, so the caller's fetch note and notice still apply.
 function shellTargetBlocks(targets, root, sessionId, agentId) {
   const base = root || process.cwd();
   const sid = dedupKey(sessionId, agentId);
   const blocks = [];
   const seen = new Set();
   for (const t of targets || []) {
-    const prepared = prepareAdvice(t, sid, false, base);
+    let prepared;
+    try {
+      prepared = prepareAdvice(t, sid, false, base);
+    } catch {
+      // the per-file block is advisory: an unpreparable target is skipped, not fatal
+      continue;
+    }
     if (!prepared || seen.has(prepared.key)) continue;
     seen.add(prepared.key);
     // The record carries only the normalized path: the relative spelling is shell-local.
@@ -601,16 +655,73 @@ function isScratchPath(filePath, cwd) {
   });
 }
 
+// Returns the user's home directory, or null if it cannot be resolved so host plan-file
+// exemptions fail closed instead of breaking GateGuard.
+function hostHomedir() {
+  let home = null;
+  try {
+    home = os.homedir();
+  } catch {
+    // Unresolvable home directory: fail closed so no plan-file exemption applies.
+    home = null;
+  }
+  return home;
+}
+
+// True when `abs` (a real path) is the Antigravity `/swarm` coordinator's plan file for this
+// conversation: `<app data dir>/brain/<sessionId>/.system_generated/swarm/plan.json`, where
+// the app data dir is `ANTIGRAVITY_APP_DATA_DIR` or `~/.gemini/antigravity`. `sessionId` must
+// be a non-empty single path segment (no path separators, drive separator, `.` or `..`).
+function isAntigravityPlanFile(abs, sessionId) {
+  if (
+    typeof sessionId !== "string" ||
+    sessionId.length === 0 ||
+    sessionId === "." ||
+    sessionId === ".." ||
+    /[\\/:]/.test(sessionId)
+  ) {
+    return false;
+  }
+  let dir = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  if (!dir) {
+    const home = hostHomedir();
+    if (!home) return false;
+    dir = path.join(home, ".gemini", "antigravity");
+  }
+  const rel = path.relative(editRealPath(path.join(dir, "brain")), abs).replace(/\\/g, "/");
+  return !editRelOutside(rel) && rel === `${sessionId}/.system_generated/swarm/plan.json`;
+}
+
+// True when `abs` (a real path) is the host's own plan file: a path under `~/.claude/plans/` on
+// Claude, or the swarm `plan.json` for `sessionId` on Antigravity. No other host has a verified
+// plan path. The Claude and Cursor hooks share one edit driver that labels both "claude" unless
+// the hook's folder is `.cursor`, so a hook installed under `.cursor/` or named `cursor.*` is
+// never treated as Claude.
+function isHostPlanFile(abs, host, sessionId) {
+  if (host === "antigravity") return isAntigravityPlanFile(abs, sessionId);
+  if (
+    host !== "claude" ||
+    /(?:[\\/]\.cursor[\\/]|[\\/]cursor\.[^\\/]*$)/.test(process.argv[1] || "")
+  )
+    return false;
+  const home = hostHomedir();
+  if (!home) return false;
+  const rel = path.relative(editRealPath(path.join(home, ".claude", "plans")), abs);
+  return rel !== "" && !editRelOutside(rel.replace(/\\/g, "/"));
+}
+
 // The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
 // permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
 // outside the repository, else null. `rel` is the repo-relative path, or the absolute path
-// outside the repository. No repository above `cwd` means no tier.
-function editTier(filePath, cwd) {
+// outside the repository. No repository above `cwd` means no tier, and neither does the
+// host's own plan file (`isHostPlanFile`).
+function editTier(filePath, cwd, host, sessionId) {
   const found = editRepoRelative(filePath, cwd);
   if (!found) return null;
   const { abs, rel } = found;
   if (rel === "") return null;
   if (editRelOutside(rel)) {
+    if (isHostPlanFile(abs, host, sessionId)) return null;
     return { tier: "refuse-once", rel: abs };
   }
   if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
@@ -637,7 +748,7 @@ function editTierAdvice(tier, rel) {
 // the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
 // and `guardContext` from the guard parts in scope.
 function editTierGate(filePath, sessionId, agentId, cwd, host) {
-  const found = editTier(filePath, cwd);
+  const found = editTier(filePath, cwd, host, sessionId);
   if (!found) return null;
   const text = editTierAdvice(found.tier, found.rel);
   if (found.tier === "hard") return { reason: text };
@@ -1394,7 +1505,7 @@ function bkitGateguard(payload) {
     // reuse checklist; the replace / edit tools always edit an existing file in place.
     const isNew =
       (p.tool_name === "write_to_file" || p.tool_name === "write_file") && !fs.existsSync(t.file);
-    const prepared = prepareAdvice(t.file, sessionId, isNew, cwd);
+    const prepared = prepareAdvice(t.file, sessionId, isNew, cwd, "antigravity", p.session_id);
     if (!prepared || seen.has(prepared.key)) continue;
     seen.add(prepared.key);
     blocks.push(prepared);

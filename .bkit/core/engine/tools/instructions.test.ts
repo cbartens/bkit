@@ -51,6 +51,7 @@ import {
 import { parseRuleEntries, universalWorkflowSentences } from "./instructions-sources";
 import { applyOpencodeCommand, applyT1, applyT2 } from "../render/hosts";
 import { substituteWorkflow } from "../render/trackers";
+import { DECISION_STEP, LAST_DECISION_STEP } from "../shared/decision-order";
 
 /**
  * The whole-corpus cases' time limit: a 60s base for a CPU-bound scan of every agent-read
@@ -58,10 +59,227 @@ import { substituteWorkflow } from "../render/trackers";
  */
 const CORPUS_CASE = { timeout: localLimit(60_000) };
 
+it("tracker-workflow-labels and workflow-labels include bkit:question cleared at start and failure", () => {
+  const rules = parseRuleEntries(STORE, "Rules");
+  const transition = rules.find((entry) => entry.name === "tracker-workflow-labels");
+  const failure = rules.find((entry) => entry.name === "tracker-failure-label");
+  const labels = parseClauses(STORE).find((entry) => entry.name === "workflow-labels");
+  expect(transition).toBeDefined();
+  expect(failure).toBeDefined();
+  expect(labels).toBeDefined();
+  expect(transition!.text).toMatch(/start[^.]*clear[^.]*`bkit:question`/i);
+  expect(failure!.text).toMatch(/(?:clear|drop|remove)[^.]*`bkit:question`/i);
+  const source = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf8");
+  expect(source).toContain(transition!.text);
+  expect(source).toContain(failure!.text);
+  const wording = labels!.texts.join("\n");
+  expect(wording).toMatch(/start[^.]*clear[^.]*`bkit:question`/i);
+  expect(wording).toMatch(/failure[^.]*bkit:question/i);
+  expect(wording).toMatch(/failure[^.]*(?:clear|drop|remove)[^.]*`bkit:question`/i);
+  for (const phase of ["auto", "design", "plan", "build", "debug", "ship"]) {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${phase}.md`),
+      "utf8",
+    );
+    expect(text, phase).toContain(wording);
+  }
+  expect(checkRuleCopies(STORE, CORPUS)).toEqual([]);
+});
+
+it("update-tracker preserves bkit:question in review state without next labels", () => {
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  const labelsStart = utility.indexOf("   - **Labels:**");
+  const statusStart = utility.indexOf("   - **Status:**");
+  expect(labelsStart).toBeGreaterThan(-1);
+  expect(statusStart).toBeGreaterThan(labelsStart);
+  const labels = utility.slice(labelsStart, statusStart);
+  const waiting = labels
+    .split("\n")
+    .find((line) => /\*\*(?:Else if|If)\*\*.*`bkit:question`/.test(line));
+  expect(waiting).toBeDefined();
+  expect(waiting).toMatch(/(?:preserve|retain|keep)/i);
+  expect(waiting).toMatch(/(?:remove|clear|drop)[^\n]*`next:\*`/i);
+  expect(labels.indexOf(waiting!)).toBeLessThan(labels.indexOf("no workflow label"));
+  const status = utility.slice(statusStart, statusStart + 2600);
+  for (const tracker of ["github", "linear", "jira"] as const) {
+    const rendered = substituteWorkflow(status, tracker).output;
+    expect(rendered, tracker).toMatch(/bkit:question[^\n]*REVIEW_STATE/);
+  }
+});
+
+it("tracker-next-labels and workflow Labels clauses stay synced across rules, workflows, and update-tracker", () => {
+  const rules = parseRuleEntries(STORE, "Rules");
+  const next = rules.find((entry) => entry.name === "tracker-next-labels");
+  const labels = parseClauses(STORE).find((entry) => entry.name === "workflow-labels");
+  expect(next).toBeDefined();
+  expect(labels).toBeDefined();
+  expect(next!.text).not.toMatch(/Do not put a `next:\*` label alongside a workflow label/);
+  expect(next!.text).toMatch(/(?:alongside|coexist|independent|orthogonal)/i);
+  const source = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf8");
+  expect(source).toContain(next!.text);
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  expect(utility).toContain(next!.text);
+  const wording = labels!.texts.join("\n");
+  for (const token of ["next:plan", "next:build", "next:ship", "next:debug"])
+    expect(wording).toContain(token);
+  for (const phase of ["auto", "design", "plan", "build", "debug", "ship"]) {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${phase}.md`),
+      "utf8",
+    );
+    expect(text, phase).toContain(wording);
+  }
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  expect(auto).toContain('runs context --phase="{PHASE}" --arg="{ARG}"');
+  expect(auto).not.toMatch(/runs context[^\n]*--next=/);
+  expect(checkRuleCopies(STORE, CORPUS)).toEqual([]);
+});
+
+it("update-tracker preserves reviewed workflow queues and excludes active merged and standing issues", () => {
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  const labels = utility.slice(
+    utility.indexOf("   - **Labels:**"),
+    utility.indexOf("   - **Status:**"),
+  );
+  const status = utility.slice(
+    utility.indexOf("   - **Status:**"),
+    utility.indexOf("   - **Status:**") + 2600,
+  );
+  expect(labels).not.toMatch(/workflow label[^\n]*is present[^\n]*remove every `next:\*`/);
+  expect(labels).toMatch(
+    /(?:review|completed)[^\n]*(?:preserve|retain|keep)|(?:preserve|retain|keep)[^\n]*(?:review|completed)/i,
+  );
+  expect(labels).toMatch(
+    /(?:active|in.progress)[^\n]*(?:nonfailed|non-failed|not.failed|without[^\n]*bkit:failed)/i,
+  );
+  for (const token of ["bkit:merged", "area", "audit", "manage"]) expect(labels).toContain(token);
+  expect(labels).toMatch(/(?:preserve|retain|keep)[^\n]*bkit:/i);
+  for (const tracker of ["github", "linear", "jira"] as const) {
+    const rendered = substituteWorkflow(status, tracker).output;
+    expect(rendered, tracker).toMatch(
+      /(?:review[^\n]*(?:retain|preserve|keep)|(?:retain|preserve|keep)[^\n]*review)/i,
+    );
+    expect(rendered, tracker).not.toMatch(
+      /\*\*If\*\* a workflow label is present → (?:the option named )?`\{PROGRESS_STATE\}`/,
+    );
+  }
+});
+
+it("update-tracker keeps the waiting next label on a failed issue", () => {
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  const failed = utility
+    .split("\n")
+    .find((line) => line.includes("**Else if** `bkit:failed` is present"));
+  expect(failed).toBeDefined();
+  expect(failed).not.toMatch(/Remove other `next:\*`/);
+  expect(failed).toMatch(/(?:preserve|keep|retain)[^\n]*`next:\*`/i);
+  expect(failed).toContain("next:debug");
+});
+
+it("workflow-labels-transition fallback applies the delta to one MCP read, else the Step 1 snapshot", () => {
+  const clause = parseClauses(STORE).find((entry) => entry.name === "workflow-labels-transition");
+  expect(clause).toBeDefined();
+  const text = clause!.texts.join("\n");
+  expect(text).not.toMatch(/omit label writes/i);
+  expect(text).toContain("labels: null");
+  expect(text).toMatch(/\badd\b[\s\S]*\bremove\b/);
+  expect(text).toMatch(/one read[^\n]*MCP|MCP[^\n]*one read/i);
+  expect(text).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
+  expect(text).toMatch(
+    /Step 1[^\n]*`--label`[^\n]*snapshot[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i,
+  );
+  expect(text).toMatch(/no (?:further|second) read|no retry/i);
+});
+
+it("auto failure label fallback reads labels before applying the delta", () => {
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  const start = auto.indexOf("Add `bkit:failed`");
+  expect(start).toBeGreaterThan(-1);
+  const end = auto.indexOf("**STOP**, no further downstream steps", start);
+  expect(end).toBeGreaterThan(start);
+  const step = auto.slice(start, end);
+  expect(step).toMatch(/one read[^\n]*MCP|MCP[^\n]*one read/i);
+  expect(step).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
+  expect(step).not.toContain("labels: [{LABELS}]");
+  expect(step).not.toMatch(/null `labels`: apply `add`\/`remove`/);
+});
+
+it("Tracker Integration label fallback matches the workflow-labels-transition clause", () => {
+  const doc = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf8");
+  const start = doc.indexOf("## Tracker Integration");
+  expect(start).toBeGreaterThan(-1);
+  const section = doc.slice(start).split("\n## ")[0];
+  expect(section).not.toContain("Omit fallback label writes");
+  expect(section).not.toContain("has no supplied `--label` snapshot");
+  expect(section).toContain("labels: null");
+  expect(section).toMatch(/one (?:MCP )?read|MCP[^\n]*one read/i);
+  expect(section).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
+  expect(section).toMatch(
+    /Step 1[^\n]*`--label`[^\n]*snapshot[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i,
+  );
+});
+
+it("workflow-labels-transition fallback writes only the rule additions from an empty snapshot", () => {
+  const entry = parseClauses(STORE).find((item) => item.name === "workflow-labels-transition");
+  expect(entry).toBeDefined();
+  const text = entry!.texts.join("\n");
+  expect(text).toMatch(/`--label` snapshot plus `add` minus `remove`, else `add` alone/i);
+  expect(text).toMatch(/(?:only|alone)[^\n]*`add`|`add`[^\n]*(?:only|alone)/i);
+  expect(text).toContain("bkit:failed");
+});
+
+it("phase-start label write keeps the snapshot when labels is null", () => {
+  for (const name of ["design", "plan", "build", "debug", "ship"]) {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${name}.md`),
+      "utf8",
+    );
+    const from = text.indexOf(`issues labels --write --phase=${name} --board=progress`);
+    expect(from, name).toBeGreaterThan(-1);
+    const hold = text
+      .slice(from)
+      .split("\n")
+      .find((l) => l.includes("Hold `labels` as `LABELS`"));
+    expect(hold, name).toBeDefined();
+    expect(hold, name).toMatch(/Null[^\n]*hold[^\n]*`--label`[^\n]*snapshot[^\n]*as `LABELS`/i);
+    expect(hold, name).not.toContain("keep `--label`");
+  }
+});
+
+it("auto failure fallback is exempt from the Linear and Jira non-empty STATE and LABELS assertion", () => {
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  for (const tracker of ["linear", "jira"]) {
+    const block = auto.slice(
+      auto.indexOf(`<!-- bkit:tracker ${tracker} start -->`),
+      auto.indexOf(`<!-- bkit:tracker ${tracker} end -->`),
+    );
+    const header = block.split("\n").find((l) => l.includes("non-empty before tool calls"));
+    expect(header, tracker).toBeDefined();
+    expect(header, tracker).toMatch(
+      /(?:except|exempt|skip|unless|not (?:apply|required))[^\n]*(?:failure fallback|failed fallback|`bkit:failed`)|(?:failure fallback|failed fallback|`bkit:failed`)[^\n]*(?:exempt|not required|no assertion|skips? (?:this|the) (?:check|assert))/i,
+    );
+  }
+});
+
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const STORE = fs.readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8");
 const CLAUSES = parseInstructions(STORE).clauses;
 const CORPUS = loadCorpus(REPO_ROOT);
+let findingsOnce: ReturnType<typeof checkClauses> | undefined;
+/** Every clause checked against every shipped file, worked out on first use and then shared. */
+const repoFindings = () => (findingsOnce ??= checkClauses(CLAUSES, CORPUS));
 const PROMPT_MIN = SHARED_MIN.prompt!;
 const WORKFLOW_MIN = SHARED_MIN.workflow!;
 const AUDIT_MIN = SHARED_MIN.audit!;
@@ -178,14 +396,14 @@ describe("the corpus matches the instructions store", () => {
     },
   );
 
-  it("utility agents, the plan template and AGENTS.md load as their own surfaces", () => {
+  it("the plan template and AGENTS.md load as their own surfaces", () => {
     const ids = (s: string) => CORPUS.filter((f) => f.surface === s).map((f) => f.id);
-    expect(ids("repo-agent")).toEqual([
-      ".claude/agents/utility-new-release.md",
-      ".claude/agents/utility-pre-release-check.md",
-    ]);
     expect(ids("plan-template")).toEqual([".bkit/core/docs/templates/bkit-plan.md"]);
     expect(ids("entry")).toEqual([".bkit/core/AGENTS.md"]);
+  });
+
+  it("the corpus holds no file from .claude/agents", () => {
+    expect(CORPUS.filter((f) => f.id.startsWith(".claude/agents/"))).toEqual([]);
   });
 
   it("loads every shipped doc master with a bkit block as a doc, never an installed copy", () => {
@@ -214,15 +432,15 @@ describe("the corpus matches the instructions store", () => {
   });
 
   it("has no findings", CORPUS_CASE, () => {
-    const findings = checkClauses(CLAUSES, CORPUS).map(formatFinding);
+    const findings = repoFindings().map(formatFinding);
     expect(
       findings,
       `${findings.length} finding(s); run pnpm instructions:sync, then fix the rest by hand`,
     ).toEqual([]);
   });
 
-  it("every prompt, workflow and utility agent has the three header blocks", () => {
-    const headed = CORPUS.filter((f) => ["prompt", "workflow", "repo-agent"].includes(f.surface));
+  it("every prompt and workflow has the three header blocks", () => {
+    const headed = CORPUS.filter((f) => ["prompt", "workflow"].includes(f.surface));
     expect(headed.length).toBeGreaterThan(0);
     expect(checkBlocks(CORPUS).map(formatFinding)).toEqual([]);
     expect(checkRuleCopies(STORE, CORPUS)).toEqual([]);
@@ -257,6 +475,14 @@ describe("the rule groups the Rules clauses name exist", () => {
     );
   });
 
+  it("Manager Rules appears once under bkit Rules after Orchestrator Rules, with no Managed-Run Rules", () => {
+    expect(countOf("### Manager Rules")).toBe(1);
+    expect(managed.indexOf("### Orchestrator Rules")).toBeLessThan(
+      managed.indexOf("### Manager Rules"),
+    );
+    expect(countOf("### Managed-Run Rules")).toBe(0);
+  });
+
   it("rules-leaf reads only below bkit:end, breaks ties by Project Goals and skips Orchestrator Rules", () => {
     // The bkit rules a leaf acts on are copied into its prompt (`- carry:`); the
     // SKIP half keeps the project's git / CI / merge rules away from a leaf.
@@ -274,13 +500,13 @@ describe("the rule groups the Rules clauses name exist", () => {
     // Every reviewing agent opens with this line, so a goal must not be a
     // reason to rate a finding lower or to pass something borderline.
     expect(clause("rules-leaf").texts[0]).toContain(
-      "break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.",
+      "weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.",
     );
   });
 
-  it("the utility-* agents read all of rules.md", () => {
-    expect(clause("rules-orchestrator").modes["repo-agent"]).toBe("required");
-    expect(clause("rules-leaf").modes["repo-agent"]).toBe("forbidden");
+  it("workflows read all of rules.md", () => {
+    expect(clause("rules-orchestrator").modes.workflow).toBe("required");
+    expect(clause("rules-leaf").modes.workflow).toBe("forbidden");
   });
 
   it("every Orchestrator subsection name is shared with Universal", () => {
@@ -288,6 +514,145 @@ describe("the rule groups the Rules clauses name exist", () => {
     const orchStart = managed.indexOf("### Orchestrator Rules");
     const universal = new Set(h4(managed.slice(0, orchStart)));
     expect(h4(managed.slice(orchStart)).filter((n) => !universal.has(n))).toEqual([]);
+  });
+});
+
+describe("the Decision order rule", () => {
+  const readPair = (rel: string) =>
+    [rel, fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8")] as const;
+  const masterRules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
+  const bullet = (label: string) =>
+    masterRules.split("\n").find((line) => line.startsWith(`- **${label}:**`));
+  const decisionOrder = bullet("Decision order");
+  const store = parseRuleEntries(STORE, "Rules");
+  const carryNames = (name: string) =>
+    [...(store.find((e) => e.name === name)?.carry ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+
+  it("every decision-order carrier holds the rule and no prompt holds decide-or-ask", () => {
+    expect(decisionOrder, "Decision order bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    const text = decisionOrder!.replace(/^- /, "");
+    const carriers = carryNames("decision-order");
+    expect(carriers.length).toBeGreaterThan(0);
+    for (const name of carriers) {
+      const prompt = fs.readFileSync(
+        path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
+        "utf-8",
+      );
+      expect(prompt, `${name} carries Decision order word for word`).toContain(text);
+    }
+    const decideOrAsk = bullet("Decide or ask");
+    expect(decideOrAsk, "Decide or ask bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    expect(store.find((e) => e.name === "decide-or-ask")?.carry).toBeUndefined();
+    for (const f of CORPUS.filter((c) => c.surface === "prompt")) {
+      expect(f.content, `${f.id} must not hold Decide or ask`).not.toContain("**Decide or ask:**");
+    }
+    expect(clause("rules-leaf").texts[0]).toContain("Decision order");
+  });
+
+  /** The rule's numbered steps, in order: `[1, "Drop any option …"]`. */
+  const orderSteps = (): Array<[number, string]> =>
+    [...decisionOrder!.matchAll(/ (\d+)\) (.*?)(?= \d+\) |$)/g)].map((m) => [Number(m[1]), m[2]!]);
+
+  it("Decision order lists the options, drops, ranks, then picks or asks the human", () => {
+    expect(decisionOrder, "Decision order bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    expect(decisionOrder).toContain("List the options before you favour one");
+    const steps = orderSteps();
+    expect(steps.map(([n]) => n)).toEqual(steps.map((_, i) => i + 1));
+    const kinds = steps.map(([, text]) => /^(Drop|Raise|Pick|Otherwise)\b/.exec(text)?.[1]);
+    expect(kinds).toEqual([
+      ...["Drop", "Drop", "Drop"],
+      ...["Raise", "Raise", "Raise", "Raise"],
+      ...["Pick", "Otherwise"],
+    ]);
+    expect(
+      steps.at(-2)![1],
+      "major changes, scope changes and departures from decisions are not picked",
+    ).toMatch(/major change.*scope change.*recorded decision.*owner's answer/);
+    expect(steps.at(-1)![1]).toMatch(/human decides/);
+  });
+
+  it("the engine's step numbers match the rule", () => {
+    const stepOf = (re: RegExp): number[] =>
+      orderSteps()
+        .filter(([, text]) => re.test(text))
+        .map(([n]) => n);
+    expect(stepOf(/name the goal/)).toEqual([DECISION_STEP.goals]);
+    expect(stepOf(/checked fact/)).toEqual([DECISION_STEP.facts]);
+    expect(stepOf(/worse on none/)).toEqual([DECISION_STEP.quality]);
+    expect(stepOf(/keep earlier decisions/)).toEqual([DECISION_STEP.earlier]);
+    expect(stepOf(/^(?:Drop|Raise)\b/).at(-1)).toBe(LAST_DECISION_STEP);
+  });
+
+  it("no other text names a Decision order step by its number", () => {
+    // A number in a pointer goes stale when the rule changes, so pointers name the rule only.
+    const numbered =
+      /`Decision order`,? \(?step \d|step \d+ \(goal|goal\b[^.|;]{0,30}\bat step \d|step \d+ (?:leaves|reserves)|settles? on steps? \d|`Step` is `\d|\bsteps? \d (?:to|through) \d/i;
+    const files = [
+      ...CORPUS.map((f) => [f.id, f.content] as const),
+      ...["rules.md", "docs.md"].map((n) => `.bkit/core/.agents/${n}`).map(readPair),
+      ...["authoring.md", "jsonl.md", "prompts.md", "workflows.md"]
+        .map((n) => `.bkit/core/.bkit/${n}`)
+        .map(readPair),
+      ...[
+        ".claude/commands/manage.md",
+        ".cursor/commands/manage.md",
+        ".opencode/commands/manage.md",
+        ".agents/plugins/bkit/skills/manage/SKILL.md",
+        ".agents/skills/manage/SKILL.md",
+        "docs/data-schema.md",
+      ].map(readPair),
+    ];
+    const hits = files.flatMap(([id, content]) =>
+      content
+        .split("\n")
+        .filter((l) => !l.includes("**Decision order:**"))
+        .filter((l) => numbered.test(l))
+        .map((l) => `${id}: ${numbered.exec(l)![0]}`),
+    );
+    expect(hits).toEqual([]);
+  });
+});
+
+describe("the Sensitive files rule", () => {
+  const CARRIERS = [
+    "bkit-build-plan-convert",
+    "bkit-build-plan-gaps-remediate",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-tests",
+    "bkit-debug-failure-diagnose",
+    "bkit-debug-failure-remediate",
+    "bkit-debug-failure-reproduce",
+    "bkit-debug-failure-soak",
+    "bkit-plan-generate",
+    "bkit-plan-update",
+  ];
+
+  it("the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording", () => {
+    const masterRules = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"),
+      "utf-8",
+    );
+    const bullet = masterRules
+      .split("\n")
+      .find((line) => line.startsWith("- **Sensitive files:**"));
+    expect(bullet, "Sensitive files bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    expect(masterRules).not.toContain("**CI edits:**");
+    const text = bullet!.replace(/^- /, "");
+    const entry = parseRuleEntries(STORE, "Rules").find((e) => e.name === "sensitive-files");
+    expect(entry, "sensitive-files entry in .bkit/instructions.md").toBeDefined();
+    expect(parseRuleEntries(STORE, "Rules").some((e) => e.name === "ci-edits")).toBe(false);
+    const carriers = [...String(entry?.carry).matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort();
+    expect(carriers).toEqual(CARRIERS);
+    for (const name of CARRIERS) {
+      const prompt = fs.readFileSync(
+        path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
+        "utf-8",
+      );
+      expect(prompt, `${name} carries Sensitive files word for word`).toContain(text);
+    }
+    for (const f of CORPUS.filter((c) => c.surface === "prompt")) {
+      expect(f.content, `${f.id} must not hold CI edits`).not.toContain("**CI edits:**");
+    }
   });
 });
 
@@ -314,7 +679,7 @@ describe("the external-skills clause limits skill authority", () => {
   ])("%s", (boundary) => expect(text).toContain(boundary));
 
   it("requires the boundary on every agent surface", () => {
-    for (const surface of ["prompt", "workflow", "repo-agent", "rules"] as const) {
+    for (const surface of ["prompt", "workflow", "rules"] as const) {
       expect(clause("external-skills").modes[surface]).toBe("required");
     }
   });
@@ -354,7 +719,7 @@ describe("the plan-runbook-tasks clause", () => {
     expect(carriersLine(entry, CORPUS)).toBe(
       "prompt `bkit-plan-*`, `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`",
     );
-    expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+    expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
   });
 });
 
@@ -383,7 +748,7 @@ describe("the plan-out-of-scope clause", () => {
         );
         expect(body, name).toContain(text);
       }
-      expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+      expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
     },
   );
 });
@@ -416,6 +781,30 @@ describe("the plan-out-of-scope clause, record of needed items", () => {
       expect(pulledIn).toMatch(/names? (the|what)/);
       expect(text).toMatch(/`pulled in` row is not `Exempt`/);
       expect(text).toMatch(/no `docs\/deferrals\.jsonl` row/);
+    },
+  );
+});
+
+describe("the plan-supersession-inventory clause", () => {
+  it(
+    "plan-supersession-inventory covers superseded whole test files via DELETE and in-file cases via UPDATE",
+    CORPUS_CASE,
+    () => {
+      const entry = clause("plan-supersession-inventory");
+      const text = entry.texts[0]!;
+      expect(text).toMatch(/affected test files/i);
+      expect(text).toMatch(/obsolete|redundant/i);
+      expect(text).toMatch(/DELETE[^\n]*path\/to\/old\.test\.ts/);
+      expect(text).toContain("`Supersession Inventory` row");
+      expect(text).toMatch(/UPDATE[^\n]*path\/to\/file\.test\.ts/);
+      for (const name of ["bkit-plan-generate", "bkit-plan-scope-check", "bkit-plan-update"]) {
+        const body = fs.readFileSync(
+          path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
+          "utf-8",
+        );
+        expect(body, name).toContain(text);
+      }
+      expect(repoFindings().filter((f) => f.clause === entry.name)).toEqual([]);
     },
   );
 });
@@ -1053,7 +1442,7 @@ describe("header blocks", () => {
     ]);
   });
 
-  it("files outside prompts, workflows and repo agents need no blocks", () => {
+  it("files outside prompts and workflows need no blocks", () => {
     const rules: CorpusFile = { surface: "rules", id: "r.md", name: "rules", content: "Body.\n" };
     expect(checkBlocks([rules])).toEqual([]);
   });
@@ -1149,12 +1538,20 @@ describe("fully retired clauses", () => {
       "challenge-incomplete",
       "plan-pre-flight",
       "plan-review-other-gap-critical",
+      "strategy-from-context",
+      "strategy-header-set",
       "strategy-header-missing",
       "docs-follow-rules-headers",
       "ledger-doc-rules-header",
+      "fix-pivot",
+      "fix-final-rediagnose",
+      "fix-repeat-tests-scope",
       "workflow-record-not-pushed",
       "workflow-record-reply",
       "workflow-handover-exit",
+      "workflow-strategy-read",
+      "workflow-strategy-held",
+      "workflow-strategy-row-held",
       "audit-fallback-not-checked",
       "audit-empty-result-inconclusive",
       "audit-empty-query-no-absence",
@@ -1550,7 +1947,7 @@ describe("ledgers query readers", () => {
 
       const summaryNames = new Set(summaryClauses.map((c) => c.name));
       expect(
-        checkClauses(CLAUSES, CORPUS)
+        repoFindings()
           .filter((f) => summaryNames.has(f.clause))
           .map(formatFinding),
       ).toEqual([]);
@@ -1580,7 +1977,7 @@ describe("ledgers query readers", () => {
       "prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`",
     );
     expect(
-      checkClauses(CLAUSES, CORPUS)
+      repoFindings()
         .filter((f) => f.clause === entry.name)
         .map(formatFinding),
     ).toEqual([]);
@@ -1669,7 +2066,7 @@ describe("ledgers query readers", () => {
       expect(shipStep6Scan).toMatch(/\b(whole|full)\b/i);
       expect(shipStep6Scan).toMatch(/`reason`|`references`|`description`/);
 
-      expect(checkClauses(CLAUSES, CORPUS).map(formatFinding)).toEqual([]);
+      expect(repoFindings().map(formatFinding)).toEqual([]);
       expect(syncStore(STORE, CORPUS)).toBe(STORE);
     },
   );
@@ -2109,3 +2506,61 @@ describe("forbidden-step routes in the code-writing prompts", () => {
     expect(tasks[0]).toContain("build-decision-");
   });
 });
+
+it("auto Linear failure fallback writes labels and state in separate calls", () => {
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  const start = auto.indexOf("Add `bkit:failed`");
+  expect(start).toBeGreaterThan(-1);
+  const end = auto.indexOf("**STOP**, no further downstream steps", start);
+  expect(end).toBeGreaterThan(start);
+  const step = auto.slice(start, end);
+  const linear = step.slice(
+    step.indexOf("<!-- bkit:tracker linear start -->"),
+    step.indexOf("<!-- bkit:tracker linear end -->"),
+  );
+  expect(linear).toContain("mcp__linear__save_issue_label");
+  const calls = [...linear.matchAll(/mcp__linear__save_issue\(\{.*?\}\)/g)].map((m) => m[0]);
+  expect(calls).toHaveLength(2);
+  const labelsCall = calls.findIndex((c) => c.includes("labels: [{LABELS_OUT}]"));
+  const stateCall = calls.findIndex((c) => c.includes('state: "{TRACKER_STATE}"'));
+  expect(labelsCall).toBeGreaterThan(-1);
+  expect(stateCall).toBeGreaterThan(labelsCall);
+  expect(calls[labelsCall]).not.toContain("state:");
+  expect(calls[stateCall]).not.toContain("labels:");
+});
+
+it(
+  "retired strategy clauses stay recorded and synced carriers match instructions.md",
+  CORPUS_CASE,
+  () => {
+    const retiredNames = new Set(CLAUSES.filter((c) => c.fullyRetired).map((c) => c.name));
+    for (const name of [
+      "strategy-from-context",
+      "strategy-header-set",
+      "strategy-header-missing",
+      "workflow-strategy-read",
+      "workflow-strategy-held",
+      "workflow-strategy-row-held",
+    ]) {
+      expect(retiredNames.has(name), `${name} recorded as fullyRetired`).toBe(true);
+    }
+
+    for (const name of [
+      "workflow-status",
+      "workflow-gate-source-modified",
+      "decision-record-owner-words",
+      "remediate-verdict-fail",
+      "steps-finish-derives",
+    ]) {
+      const entry = CLAUSES.find((c) => c.name === name);
+      expect(entry, name).toBeDefined();
+      expect(entry!.retired.length, `${name} retains retired wording`).toBeGreaterThan(0);
+      expect(entry!.texts.join("\n"), `${name} drops Strategy wording`).not.toMatch(
+        /Strategy|strategy|STANDARD|PIVOT|FINAL/,
+      );
+    }
+
+    expect(repoFindings()).toEqual([]);
+    expect(syncClauses(CLAUSES, CORPUS).size).toBe(0);
+  },
+);

@@ -3,6 +3,7 @@
 // of the shared `.agents/` files.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -31,8 +32,9 @@ import {
 import { dispatchModules, listStampedFiles, type ModuleContext } from "./index";
 import { readInstallingVersion } from "../../shared/package-json";
 import { getBkitDocsRoot, getPkgRoot, getTemplatesRoot } from "../../shared/package-roots";
-import { BKIT_GATE_CHANGED_SCRIPT, BKIT_GATE_SCRIPTS } from "../manifest";
+import { BKIT_GATE_CHANGED_SCRIPT, BKIT_GATE_SCRIPTS, CURSOR_HOOK_EVENTS } from "../manifest";
 import { readBkitConfig } from "../../shared/settings";
+import { runUninstall } from "../../commands/install/uninstall";
 import { hashFile, readBkitVersion, readManagedVersion, writeBkitVersion } from "../version-file";
 import { applyTokens } from "../placeholders";
 import {
@@ -393,6 +395,76 @@ describe("machine-lock copy migration", () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("by hand"));
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  const taggedReleases = [
+    {
+      version: "v6.2.0",
+      fixture: path.join(getPkgRoot(), "tests/fixtures/machine-lock/machine-lock-6.2.0.sh"),
+      sha256: "4d6ace207f39f8dffb474871bee190b5e61257742bb49204edc0597f38132c72",
+    },
+    {
+      version: "v6.3.0",
+      fixture: path.join(getPkgRoot(), "tests/fixtures/machine-lock/machine-lock-6.3.0.sh"),
+      sha256: "13154206ad284cc7cee063bd4182a8e14eb5dc9aff3238f8a06953b06e10558c",
+    },
+  ] as const;
+
+  const sha256Of = (buf: Buffer): string => createHash("sha256").update(buf).digest("hex");
+
+  it("replaces unedited v6.2.0 and v6.3.0 bkit-machine-lock.sh copies idempotently with dry-run parity", () => {
+    for (const release of taggedReleases) {
+      const baseline = fs.readFileSync(release.fixture);
+      expect(sha256Of(baseline), release.version).toBe(release.sha256);
+
+      seed(baseline);
+      const dry = migrate(true);
+      expect(fs.readFileSync(lock), `${release.version} dry-run preserved bytes`).toEqual(baseline);
+      expect(dry.writes, `${release.version} dry-run writes`).toEqual([
+        { path: lock, action: "update", unhashed: true },
+      ]);
+
+      const first = migrate();
+      expect(first, `${release.version} real upgrade parity`).toEqual(dry);
+      expect(fs.readFileSync(lock), `${release.version} updated to current template`).toEqual(
+        currentLock,
+      );
+      expect(fs.readFileSync(lock, "utf8"), `${release.version} timing template`).toContain(
+        "wait_ms=",
+      );
+
+      expect(migrate().writes, `${release.version} second upgrade idempotent`).toEqual([]);
+    }
+  });
+
+  it("keeps consumer-edited v6.2.0 and v6.3.0 bkit-machine-lock.sh copies lacking wait_ms= and prints the merge warning", () => {
+    for (const release of taggedReleases) {
+      const baseline = fs.readFileSync(release.fixture);
+      expect(sha256Of(baseline), release.version).toBe(release.sha256);
+
+      const custom = Buffer.concat([baseline, Buffer.from("\n# consumer customization\n")]);
+      expect(custom.toString("utf8"), release.version).not.toContain("wait_ms=");
+      seed(custom);
+
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        expect(migrate().writes, `${release.version} edited writes`).toEqual([]);
+        expect(fs.readFileSync(lock), `${release.version} edited preserved bytes`).toEqual(custom);
+        const lines = warn.mock.calls.map((c) => String(c[0]));
+        const timingWarnings = lines.filter((l) => l.includes("wait_ms="));
+        expect(timingWarnings, `${release.version} merge warning`).toHaveLength(1);
+        expect(timingWarnings[0]).toContain(lock);
+        expect(timingWarnings[0]).toContain(template);
+        expect(timingWarnings[0]).toContain("by hand");
+        expect(timingWarnings[0]).toContain("0");
+        const wholeWarnings = lines.filter((l) => l.includes("LOCAL_STACK_LOCK_WHOLE"));
+        expect(wholeWarnings, `${release.version} fast push warning`).toHaveLength(1);
+        expect(wholeWarnings[0]).toContain("by hand");
+        expect(wholeWarnings[0]).toContain("BKIT_PUSH_FAST=1");
+      } finally {
+        warn.mockRestore();
+      }
     }
   });
 });
@@ -1195,7 +1267,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         jira: { site: "", project: "", progress: "In Progress", review: "In Review" },
       },
       cloud: { agent: "" },
-      providers: { opencode: { default: "", installed: [] } },
+      providers: { autoCompactWindow: 400000, opencode: { default: "", installed: [] } },
       testing: {
         ciWorkflow: "bkit-ci.yml",
         ciCapstone: "bkit-tests-check",
@@ -1205,27 +1277,147 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         ciGenerated: [],
       },
       workflows: {
-        minFreeGb: 40,
-        worktree: { copy: [".env", ".env.local"], install: true },
-        tasks: {
-          maxPerGroup: 5,
-          maxTestsPerGroup: 25,
-          maxTestsPerTask: 10,
-          maxTestFilesPerTask: 3,
+        worktrees: { minFreeGb: 40, copy: [".env", ".env.local"], install: true },
+        plan: {
+          tasks: {
+            maxPerGroup: 5,
+            maxTestsPerGroup: 25,
+            maxTestsPerTask: 10,
+            maxTestFilesPerTask: 3,
+          },
         },
         design: { grill: { ask: true, maxTurns: 6 } },
         build: {
-          verify: { ask: true, maxAttempts: 2 },
-          challenge: { ask: true, maxAttempts: 2 },
-          tests: { ask: true, maxAttempts: 2 },
+          plan: { ask: true },
+          verify: { ask: false, maxAttempts: 2 },
+          challenge: { ask: false, maxAttempts: 2 },
+          tests: { ask: false, maxAttempts: 2 },
         },
-        debug: { fix: { ask: true, maxAttempts: 2 }, soak: { ask: true, maxAttempts: 2 } },
-        ship: { merge: { ask: true, maxAttempts: 2 } },
+        debug: { fix: { ask: false, maxAttempts: 2 }, soak: { ask: false, maxAttempts: 2 } },
+        ship: { merge: { ask: false, maxAttempts: 2 } },
       },
       prompts: { roadmapNext: 25 },
       dependencies: { updater: "" },
       advisories: { ignore: [] },
     });
+  });
+
+  it("seedBkitDefaults (via seedCorePackageJsonScripts) writes defaults where a key has one and an empty value only for a choice not made", () => {
+    expect(SEEDED_BKIT_DEFAULTS).toMatchObject({
+      testing: { maxLoadPerCore: 1 },
+      workflows: { worktrees: { minFreeGb: 40 } },
+    });
+    seed({});
+    run();
+    expect(JSON.parse(read()).bkit.testing.maxLoadPerCore).toBe(1);
+    seed({ bkit: { testing: { maxLoadPerCore: 3 } } });
+    run();
+    expect(JSON.parse(read()).bkit.testing.maxLoadPerCore).toBe(3);
+  });
+
+  /** Every group of the seeded settings that carries a comment, with its dotted path. */
+  const groups = (
+    block: Record<string, unknown> = SEEDED_BKIT_DEFAULTS,
+    at = "",
+  ): { path: string; block: Record<string, unknown> }[] =>
+    Object.entries(block).flatMap(([k, v]) => {
+      if (v === null || typeof v !== "object" || Array.isArray(v)) return [];
+      const child = v as Record<string, unknown>;
+      return "comments" in child
+        ? [{ path: `${at}${k}`, block: child }, ...groups(child, `${at}${k}.`)]
+        : [];
+    });
+
+  /** Settings of one group, without its nested groups' own. */
+  const settings = (block: Record<string, unknown>): string[] =>
+    Object.entries(block).flatMap(([k, v]) => {
+      if (k === "comments") return [];
+      if (v === null || typeof v !== "object" || Array.isArray(v)) return [k];
+      return "comments" in v ? [] : [k, ...settings(v as Record<string, unknown>)];
+    });
+
+  it("seeds one text comment per group that names every setting in it", () => {
+    expect(groups().map((g) => g.path)).toEqual([
+      "tracker",
+      "providers",
+      "workflows",
+      "workflows.worktrees",
+      "workflows.design",
+      "workflows.plan",
+      "workflows.build",
+      "workflows.debug",
+      "workflows.ship",
+      "testing",
+      "cloud",
+      "dependencies",
+      "advisories",
+      "prompts",
+    ]);
+    for (const { path: at, block } of groups()) {
+      expect(typeof block.comments, at).toBe("string");
+      for (const key of settings(block))
+        expect(block.comments, `${at}: ${key}`).toMatch(new RegExp(`\\b${key}\\b`));
+    }
+  });
+
+  /** Doc references in the seeded comments, each with whether its heading exists. */
+  const docRefs = (): { at: string; ref: string; found: boolean }[] => {
+    const docs = path.resolve(import.meta.dirname, "..", "..", "..", ".bkit");
+    return groups().flatMap(({ path: at, block }) => {
+      const read = /Read (.+)\.$/.exec(String(block.comments))?.[1];
+      // `bkit install` and `bkit check` generate the advisories file, so it has no source to read.
+      if (read === undefined || read === ".bkit/advisories.md") return [];
+      let doc = "";
+      return read.split(", ").map((ref) => {
+        const [, file, heading] = /^(?:\.bkit\/(\S+\.md))?(?: ?§ (.+))?$/.exec(ref) ?? [];
+        if (file !== undefined) doc = fs.readFileSync(path.join(docs, file), "utf-8");
+        const line = heading === undefined ? /./ : new RegExp(`^#+ ${heading}(?: [—(].*)?$`, "m");
+        return { at, ref, found: line.test(doc) };
+      });
+    });
+  };
+
+  it("points each comment only at doc headings that exist", () => {
+    const refs = docRefs();
+    expect(refs.length).toBeGreaterThan(8);
+    expect(refs.filter((r) => !r.found)).toEqual([]);
+  });
+
+  it("upgrade refreshes a stale comment, orders the known keys and keeps values and own keys", () => {
+    seed({
+      bkit: {
+        mine: { b: 1, a: 2 },
+        prompts: { roadmapNext: 7 },
+        workflows: {
+          ship: { merge: { maxAttempts: 4, ask: true } },
+          own: true,
+          design: { comments: "old text" },
+        },
+        tracker: { default: "github" },
+      },
+    });
+    expect(touched(run())).toBe(true);
+    const bkit = JSON.parse(read()).bkit;
+    const seeded = SEEDED_BKIT_DEFAULTS as Record<string, Record<string, unknown>>;
+    expect(Object.keys(bkit)).toEqual([...Object.keys(seeded), "mine"]);
+    expect(Object.keys(bkit.workflows)).toEqual([...Object.keys(seeded.workflows!), "own"]);
+    expect(bkit.workflows.design.comments).toBe(
+      (seeded.workflows!.design as Record<string, unknown>).comments,
+    );
+    expect(JSON.stringify(bkit.workflows.ship.merge)).toBe('{"ask":true,"maxAttempts":4}');
+    expect(bkit.prompts.roadmapNext).toBe(7);
+    expect(JSON.stringify(bkit.mine)).toBe('{"b":1,"a":2}');
+    expect(touched(run())).toBe(false);
+  });
+
+  it("under dry-run records an order-only change and leaves the file", () => {
+    const { tracker, ...rest } = SEEDED_BKIT_DEFAULTS;
+    seed({ bkit: { ...rest, tracker } });
+    const before = read();
+    expect(touched(run(true))).toBe(true);
+    expect(read()).toBe(before);
+    expect(touched(run())).toBe(true);
+    expect(JSON.stringify(JSON.parse(read()).bkit)).toBe(JSON.stringify(SEEDED_BKIT_DEFAULTS));
   });
 
   it("reads back as the same config as an empty bkit block", () => {
@@ -1240,7 +1432,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       bkit: {
         tracker: { default: "github", github: { project: false } },
         testing: { minPushPaths: ["notes/**"] },
-        workflows: { worktree: { copy: [] }, build: { verify: { ask: "yes" } } },
+        workflows: { worktrees: { copy: [] }, build: { verify: { ask: "yes" } } },
       },
     });
     run();
@@ -1252,7 +1444,12 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       review: "In review",
     });
     expect(bkit.testing.minPushPaths).toEqual(["notes/**"]);
-    expect(bkit.workflows.worktree).toEqual({ copy: [], install: true });
+    expect(bkit.workflows.worktrees).toEqual({
+      comments: expect.any(String),
+      minFreeGb: 40,
+      copy: [],
+      install: true,
+    });
     expect(bkit.workflows.build.verify).toEqual({ ask: "yes", maxAttempts: 2 });
     const before = read();
     expect(touched(run())).toBe(false);
@@ -1262,15 +1459,15 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
   it("install writes tasks when missing and keeps a set value", () => {
     seed({ bkit: { cloud: { agent: "" } } });
     run();
-    expect(JSON.parse(read()).bkit.workflows.tasks).toEqual({
+    expect(JSON.parse(read()).bkit.workflows.plan.tasks).toEqual({
       maxPerGroup: 5,
       maxTestsPerGroup: 25,
       maxTestsPerTask: 10,
       maxTestFilesPerTask: 3,
     });
-    seed({ bkit: { workflows: { tasks: { maxPerGroup: 5, maxTestsPerTask: 0 } } } });
+    seed({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 5, maxTestsPerTask: 0 } } } } });
     run();
-    expect(JSON.parse(read()).bkit.workflows.tasks).toEqual({
+    expect(JSON.parse(read()).bkit.workflows.plan.tasks).toEqual({
       maxPerGroup: 5,
       maxTestsPerTask: 0,
       maxTestsPerGroup: 25,
@@ -1294,35 +1491,136 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({});
     run();
     expect(JSON.parse(read()).bkit.workflows.build).toEqual({
-      verify: { ask: true, maxAttempts: 2 },
-      challenge: { ask: true, maxAttempts: 2 },
-      tests: { ask: true, maxAttempts: 2 },
-      holistic: { ask: true, maxAttempts: 2 },
+      comments: expect.any(String),
+      plan: { ask: true },
+      verify: { ask: false, maxAttempts: 2 },
+      challenge: { ask: false, maxAttempts: 2 },
+      tests: { ask: false, maxAttempts: 2 },
+      holistic: { ask: false, maxAttempts: 2 },
+      escalate: { ask: true, maxEscalate: 2 },
       publish: { remote: true, local: true },
     });
+  });
+
+  it("fresh install seeds plan ask without maxAttempts", () => {
+    seed({});
+    run();
+    const plan = JSON.parse(read()).bkit.workflows.build.plan;
+    expect(plan).toEqual({ ask: true });
+    expect(plan).not.toHaveProperty("maxAttempts");
+    expect(read()).not.toMatch(/"plan":\s*\{[^}]*maxAttempts/);
+
+    // An older consumer keeps its own ask and its old key is left alone, not re-seeded.
+    seed({ bkit: { workflows: { build: { plan: { ask: false, maxAttempts: 3 } } } } });
+    run();
+    expect(JSON.parse(read()).bkit.workflows.build.plan).toEqual({ ask: false, maxAttempts: 3 });
+  });
+
+  it("seeds ask false on the seven non-grill points and keeps design.grill ask true", () => {
+    seed({});
+    run();
+    const workflows = JSON.parse(read()).bkit.workflows;
+    const esc = { ask: true, maxEscalate: 2 };
+    const comments = expect.any(String);
+    expect(workflows.design).toEqual({
+      comments,
+      grill: { ask: true, maxTurns: 6 },
+      escalate: esc,
+    });
+    expect(workflows.plan).toEqual({ comments, tasks: expect.any(Object), escalate: esc });
+    const off = { ask: false, maxAttempts: 2 };
+    expect(workflows.build).toMatchObject({
+      verify: off,
+      holistic: off,
+      challenge: off,
+      tests: off,
+      escalate: esc,
+    });
+    expect(workflows.debug).toEqual({ comments, fix: off, soak: off, escalate: esc });
+    expect(workflows.ship).toEqual({ comments, merge: off, escalate: esc });
+  });
+
+  it("upgrade keeps an existing consumer ask true on non-grill points", () => {
+    seed({
+      bkit: {
+        workflows: {
+          build: { verify: { ask: true, maxAttempts: 3 } },
+          ship: { merge: { ask: true } },
+        },
+      },
+    });
+    run();
+    const workflows = JSON.parse(read()).bkit.workflows;
+    const off = { ask: false, maxAttempts: 2 };
+    const esc = { ask: true, maxEscalate: 2 };
+    expect(workflows.build).toMatchObject({
+      verify: { ask: true, maxAttempts: 3 },
+      holistic: off,
+      challenge: off,
+      tests: off,
+      escalate: esc,
+    });
+    expect(workflows.debug).toMatchObject({ fix: off, soak: off, escalate: esc });
+    expect(workflows.ship).toMatchObject({ merge: { ask: true, maxAttempts: 2 }, escalate: esc });
+    expect(workflows.design).toMatchObject({ grill: { ask: true, maxTurns: 6 }, escalate: esc });
   });
 
   it("install seeds a build.holistic block and keeps an existing one", () => {
     seed({});
     run();
     expect(JSON.parse(read()).bkit.workflows.build.holistic).toEqual({
-      ask: true,
+      ask: false,
       maxAttempts: 2,
     });
-    seed({ bkit: { workflows: { build: { holistic: { ask: false, maxAttempts: 1 } } } } });
+    seed({ bkit: { workflows: { build: { holistic: { ask: true, maxAttempts: 1 } } } } });
     run();
     expect(JSON.parse(read()).bkit.workflows.build.holistic).toEqual({
-      ask: false,
+      ask: true,
       maxAttempts: 1,
     });
   });
 
   it("seeds publish when the bkit block has no build", () => {
-    seed({ bkit: { workflows: { minFreeGb: 10 } } });
+    seed({ bkit: { workflows: { worktrees: { minFreeGb: 10 } } } });
     run();
     const build = JSON.parse(read()).bkit.workflows.build;
     expect(build.publish).toEqual({ remote: true, local: true });
-    expect(build.verify).toEqual({ ask: true, maxAttempts: 2 });
+    expect(build.verify).toEqual({ ask: false, maxAttempts: 2 });
+  });
+
+  it("seeds bkit.workflows.<workflow>.escalate for all five workflows while preserving existing values", async () => {
+    seed({});
+    run();
+    const seeded = JSON.parse(read()).bkit.workflows;
+    for (const wf of ["design", "plan", "build", "debug", "ship"] as const) {
+      expect(seeded[wf]?.escalate).toEqual({ ask: true, maxEscalate: 2 });
+    }
+
+    seed({
+      bkit: {
+        workflows: {
+          plan: { escalate: { ask: false, maxEscalate: 0 } },
+          build: { escalate: { maxEscalate: 4 } },
+        },
+      },
+    });
+    run();
+    const preserved = JSON.parse(read()).bkit.workflows;
+    expect(preserved.plan.escalate).toEqual({ ask: false, maxEscalate: 0 });
+    expect(preserved.build.escalate).toEqual({ ask: true, maxEscalate: 4 });
+    expect(preserved.design.escalate).toEqual({ ask: true, maxEscalate: 2 });
+    expect(preserved.debug.escalate).toEqual({ ask: true, maxEscalate: 2 });
+    expect(preserved.ship.escalate).toEqual({ ask: true, maxEscalate: 2 });
+
+    await runUninstall(["core"], {
+      cwd: process.cwd(),
+      dryRun: false,
+      force: false,
+      nuke: false,
+      yes: true,
+      logPrefix: "[bkit-test]",
+    });
+    expect(JSON.parse(read()).bkit).toBeUndefined();
   });
 
   it("leaves a non-object nested block alone", () => {
@@ -1521,7 +1819,10 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
         ciWorkflow: "ci.yml",
         ciRequired: ["e2e"],
       },
-      workflows: { minFreeGb: 20, worktree: { install: false }, tasks: { maxPerGroup: 4 } },
+      workflows: {
+        worktrees: { minFreeGb: 20, install: false },
+        plan: { tasks: { maxPerGroup: 4 } },
+      },
       prompts: { roadmapNext: 10 },
       dependencies: { updater: "none" },
       advisories: { ignore: ["x"] },
@@ -1536,6 +1837,30 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     seed({ testing: { shipGate: ["e2e"], ciRequired: [] } });
     expect(touched(run())).toBe(true);
     expect(bkitKey().testing).toEqual({ ciRequired: [] });
+  });
+
+  it("moves the 6.3.x keys to their new groups and keeps every value", () => {
+    seed({
+      autoCompactWindow: 250000,
+      providers: { opencode: { default: "openrouter" } },
+      workflows: {
+        minFreeGb: 20,
+        maxLoadPerCore: 3,
+        worktree: { copy: ["apps/web/.env.local"], install: false },
+        tasks: { maxPerGroup: 4 },
+        plan: { escalate: { ask: false, maxEscalate: 0 } },
+      },
+    });
+    expect(touched(run())).toBe(true);
+    expect(bkitKey()).toEqual({
+      providers: { autoCompactWindow: 250000, opencode: { default: "openrouter" } },
+      workflows: {
+        worktrees: { minFreeGb: 20, copy: ["apps/web/.env.local"], install: false },
+        plan: { tasks: { maxPerGroup: 4 }, escalate: { ask: false, maxEscalate: 0 } },
+      },
+      testing: { maxLoadPerCore: 3 },
+    });
+    expect(touched(run())).toBe(false);
   });
 
   it("a value already at the new path wins; two blocks merge key by key", () => {
@@ -1562,6 +1887,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     const workflows = bkitKey().workflows as Record<string, Record<string, unknown>>;
     expect(bkitKey()).not.toHaveProperty("loopPause");
     expect(workflows.build).toEqual({
+      plan: { ask: false },
       verify: { ask: true, maxAttempts: 3 },
       holistic: { ask: false },
       challenge: { ask: false },
@@ -1582,7 +1908,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
   });
 
   it("leaves a config already in the new layout alone", () => {
-    seed({ tracker: { default: "github" }, workflows: { minFreeGb: 40 } });
+    seed({ tracker: { default: "github" }, workflows: { worktrees: { minFreeGb: 40 } } });
     const before = read();
     expect(touched(run())).toBe(false);
     expect(read()).toBe(before);
@@ -1600,8 +1926,12 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     dispatchModules(new Set(["core"]), makeCtx({}));
     const bkit = bkitKey() as Record<string, Record<string, unknown>>;
     expect(bkit.tracker!.default).toBe("github");
-    expect(bkit.workflows!.minFreeGb).toBe(12);
-    expect(bkit.workflows!.ship).toEqual({ merge: { ask: false, maxAttempts: 2 } });
+    expect(bkit.workflows!.worktrees).toMatchObject({ minFreeGb: 12 });
+    expect(bkit.workflows!.ship).toEqual({
+      comments: expect.any(String),
+      merge: { ask: false, maxAttempts: 2 },
+      escalate: { ask: true, maxEscalate: 2 },
+    });
     expect(bkit.testing!.ciSkipPaths).toEqual([]);
     expect(bkit).not.toHaveProperty("disk");
     expect(touched(run())).toBe(false);
@@ -1882,8 +2212,8 @@ describe("migrateJiraKeyName (via runBkitDocs)", () => {
 
 describe("migrateModelOverrideAgentNames (via runBkitDocs)", () => {
   const PROMPTS = path.join(".bkit", "prompts.md");
-  const OLD_ROW = "| `bkit-build-plan-execute` | openrouter | openai/gpt-6.1-sol |";
-  const NEW_ROW = "| `bkit-build-plan-tasks` | openrouter | openai/gpt-6.1-sol |";
+  const OLD_ROW = "| `bkit-build-plan-execute` | openrouter | openai/gpt-6.2-sol |";
+  const NEW_ROW = "| `bkit-build-plan-tasks` | openrouter | openai/gpt-6.2-sol |";
   const run = (dryRun = false): { ctx: ModuleContext; logs: string[] } => {
     const logs: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => {
@@ -1931,10 +2261,10 @@ describe("migrateModelOverrideAgentNames (via runBkitDocs)", () => {
   });
 
   it("leaves the old row alone when a row already names the new agent", () => {
-    seed(NEW_ROW.replace("openai/gpt-6.1-sol", "x/new"), OLD_ROW);
+    seed(NEW_ROW.replace("openai/gpt-6.2-sol", "x/new"), OLD_ROW);
     run();
     expect(consumerRegion()).toContain(OLD_ROW);
-    expect(consumerRegion()).toContain(NEW_ROW.replace("openai/gpt-6.1-sol", "x/new"));
+    expect(consumerRegion()).toContain(NEW_ROW.replace("openai/gpt-6.2-sol", "x/new"));
   });
 
   it("never touches a row inside the managed block, and does nothing without a Model Overrides section", () => {
@@ -2062,6 +2392,79 @@ describe("migrateLedgerSchema (via runBkitDocs)", () => {
     const once = fs.readFileSync(LEDGER, "utf-8");
     expect(paths(run())).not.toContain(LEDGER);
     expect(fs.readFileSync(LEDGER, "utf-8")).toBe(once);
+  });
+});
+
+describe("migrateDecisionAnswerBy (via runBkitDocs)", () => {
+  const LOG = path.join("docs", "plans", "202612", "logs", "1300-x", "status.jsonl");
+  const OLD_HEADLESS =
+    '{"workflow":"build","at":"2026-12-01T13:42:29Z","file":"docs/plans/202612/logs/1300-x/build-decision-1-2.md","type":"decision-answer","q":1,"answer":"Try again","by":"headless","assumed":false,"runtime":"LOCAL"}\n';
+  const OLD_RERUN =
+    '{"workflow":"build","at":"2026-12-01T13:50:00Z","file":"docs/plans/202612/logs/1300-x/build-decision-1-3.md","type":"decision-answer","q":1,"answer":"Try again","by":"rerun"}\n';
+  const run = (dryRun = false): ModuleContext => {
+    const ctx = makeCtx({ dryRun });
+    runBkitDocs(ctx.dryRun, ctx.tokens, ctx.ws, ctx.logPrefix);
+    return ctx;
+  };
+  const paths = (ctx: ModuleContext): string[] => ctx.ws.writes.map((w) => path.normalize(w.path));
+  const seed = (root: string): string => {
+    const file = path.join(root, LOG);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, OLD_HEADLESS + OLD_RERUN, "utf-8");
+    return file;
+  };
+
+  it("migrateDecisionAnswerBy (via runBkitDocs) rewrites old status rows once and a dry run records the same writes", () => {
+    const file = seed(tmpDir);
+    const dry = run(true);
+    expect(fs.readFileSync(file, "utf-8")).toBe(OLD_HEADLESS + OLD_RERUN);
+    expect(paths(dry)).toContain(LOG);
+    const ctx = run();
+    const rows = fs
+      .readFileSync(file, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows[0]).toMatchObject({ by: "worker" });
+    expect(rows[1]).toMatchObject({ by: "owner", why: "rerun" });
+    expect(paths(ctx)).toContain(LOG);
+    const once = fs.readFileSync(file, "utf-8");
+    expect(paths(run())).not.toContain(LOG);
+    expect(fs.readFileSync(file, "utf-8")).toBe(once);
+  });
+
+  it("migrateDecisionAnswerBy leaves a linked worktree's status log byte for byte unchanged", () => {
+    const git = (args: string[], cwd = tmpDir): void => {
+      const res = spawnSync("git", args, { cwd, encoding: "utf-8" });
+      expect(res.status, res.stderr).toBe(0);
+    };
+    git(["init", "-q", "-b", "main"]);
+    git([
+      "-c",
+      "user.email=t@t",
+      "-c",
+      "user.name=t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    ]);
+    const linked = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-linked-"));
+    fs.rmSync(linked, { recursive: true, force: true });
+    try {
+      git(["worktree", "add", "-q", "-b", "other", linked]);
+      const linkedFile = seed(linked);
+      const mainFile = seed(tmpDir);
+      const before = fs.readFileSync(linkedFile, "utf-8");
+      const ctx = run();
+      expect(fs.readFileSync(linkedFile, "utf-8")).toBe(before);
+      expect(fs.readFileSync(linkedFile, "utf-8")).toBe(OLD_HEADLESS + OLD_RERUN);
+      expect(paths(ctx).some((p) => p.startsWith(linked))).toBe(false);
+      expect(fs.readFileSync(mainFile, "utf-8")).toContain('"by":"worker"');
+    } finally {
+      fs.rmSync(linked, { recursive: true, force: true });
+    }
   });
 });
 
@@ -3350,5 +3753,54 @@ describe("shared hook behaviour footprint (fresh install and upgrade)", () => {
     expect(upgraded[0].matcher).toContain("NotebookEdit");
     expect(upgraded[0].hooks).toContainEqual(consumerHook);
     expect(JSON.stringify(groups).split("scripts/my-check.js")).toHaveLength(2);
+  });
+
+  describe("Cursor hooks file from the da97be38 shipped text", () => {
+    const upgradeCursor = (): { cursorPath: string; read: () => string } => {
+      const shipped = fs.readFileSync(
+        path.join(getPkgRoot(), "tests/fixtures/shipped-text/da97be38/.cursor/hooks.json"),
+        "utf-8",
+      );
+      const cursorPath = path.join(tmpDir, ".cursor", "hooks.json");
+      fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
+      fs.writeFileSync(cursorPath, shipped, "utf-8");
+      const modules = new Set<import("../../cli").ModuleFlag>(["core", "cursor"] as never);
+      const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+      const ctx = (): ModuleContext =>
+        makeCtx({
+          modelLookup: parseModelLookup(promptsMd),
+          codexModelLookup: buildOpencodeModelLookup(promptsMd, "openai"),
+          antigravityModelLookup: buildAntigravityModelLookup(promptsMd),
+          effortMap: parseEffortMap(promptsMd),
+        });
+      dispatchModules(modules, ctx());
+      return {
+        cursorPath,
+        read: () => {
+          dispatchModules(modules, ctx());
+          return fs.readFileSync(cursorPath, "utf-8");
+        },
+      };
+    };
+
+    it("upgrade from the da97be38 Cursor hooks file leaves only documented events", () => {
+      const { cursorPath } = upgradeCursor();
+      const doc = JSON.parse(fs.readFileSync(cursorPath, "utf-8")) as {
+        hooks: Record<string, unknown>;
+      };
+      expect(Object.keys(doc.hooks)).not.toContain("sessionStop");
+      const unknown = Object.keys(doc.hooks).filter(
+        (k) => !(CURSOR_HOOK_EVENTS as readonly string[]).includes(k),
+      );
+      expect(unknown).toEqual([]);
+      expect(Object.keys(doc.hooks)).toContain("sessionEnd");
+    });
+
+    it("second upgrade of the migrated Cursor hooks file is a no-op", () => {
+      const { cursorPath, read } = upgradeCursor();
+      const first = fs.readFileSync(cursorPath, "utf-8");
+      expect(JSON.parse(first).hooks.sessionStop).toBeUndefined();
+      expect(read()).toBe(first);
+    });
   });
 });

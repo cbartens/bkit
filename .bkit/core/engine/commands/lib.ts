@@ -170,14 +170,20 @@ export const wholeNumber = (v: FlagValue, flag: string, fallback: number, min = 
 /** The env var naming the file the machine-lock `run` wrapper writes its give-up or refusal to. */
 export const LOCK_STATUS_FILE_ENV = "LOCAL_STACK_LOCK_STATUS_FILE";
 
-/** What the machine-lock `run` wrapper wrote to its status file on exit 75, 73 or 124. */
+/** What the machine-lock `run` wrapper wrote to its status file on owned release or exit 75, 73 or 124. */
 export interface LockStatus {
   /** The lock the wrapper was asked for (`tests` for the tests lock). */
   lock: string;
-  /** `gave-up` (exit 75), `refused` (exit 73) or `held-too-long` (exit 124, stopped at the hold limit). */
+  /** `acquired`, `gave-up` (exit 75), `load-high` (exit 75, written by the engine only), `refused` (exit 73) or `held-too-long` (exit 124, stopped at the hold limit). */
   outcome: string;
-  /** Each holder's `who — checkout (pid N, since HH:MM:SS)` note, joined by `; `. */
+  /** Each holder's `who — checkout (pid N, since HH:MM:SS)` note, joined by `; ` (empty on `acquired`). */
   holder: string;
+  /** Milliseconds spent waiting for the lock, when written by the wrapper. */
+  waitMs?: number;
+  /** Milliseconds the command held the lock, when written by the wrapper. */
+  heldMs?: number;
+  /** Concurrency slots configured for the lock, when written by the wrapper. */
+  slots?: number;
 }
 
 /** A fresh status file path for one gate run, in the OS temp folder; the file is not created. */
@@ -210,7 +216,31 @@ export function readLockStatus(file: string): LockStatus | null {
   const lock = fields.get("lock");
   const outcome = fields.get("outcome");
   if (lock === undefined || outcome === undefined) return null;
-  return { lock, outcome, holder: fields.get("holder") ?? "" };
+  const parseNonNegInt = (raw: string | undefined): number | undefined => {
+    if (raw === undefined || !/^\d+$/.test(raw)) return undefined;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+  };
+  const status: LockStatus = { lock, outcome, holder: fields.get("holder") ?? "" };
+  const waitMs = parseNonNegInt(fields.get("wait_ms"));
+  const heldMs = parseNonNegInt(fields.get("held_ms"));
+  const slots = parseNonNegInt(fields.get("slots"));
+  if (waitMs !== undefined) status.waitMs = waitMs;
+  if (heldMs !== undefined) status.heldMs = heldMs;
+  if (slots !== undefined && slots >= 1) status.slots = slots;
+  return status;
+}
+
+/** Write a tests-lock status file atomically (temp file beside it plus rename, three LF-ended lines). */
+export function writeLockStatus(file: string, status: LockStatus): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
+  const lines = [`lock=${status.lock}`, `outcome=${status.outcome}`, `holder=${status.holder}`];
+  if (status.waitMs !== undefined) lines.push(`wait_ms=${Math.max(0, Math.round(status.waitMs))}`);
+  if (status.heldMs !== undefined) lines.push(`held_ms=${Math.max(0, Math.round(status.heldMs))}`);
+  if (status.slots !== undefined) lines.push(`slots=${Math.max(1, Math.round(status.slots))}`);
+  fs.writeFileSync(tmp, `${lines.join("\n")}\n`, "utf-8");
+  fs.renameSync(tmp, file);
 }
 
 /** `gate` the gate's own result, `lock-wait` the wait gave up, `could-not-run` the lock refused or stopped the run. */
@@ -228,7 +258,8 @@ export function classifyLockOutcome(
 ): LockOutcome {
   if (status === null || status.lock !== "tests") return "gate";
   const matches = (code: number) => exitCode === null || exitCode === code;
-  if (status.outcome === "gave-up" && matches(75)) return "lock-wait";
+  if ((status.outcome === "gave-up" || status.outcome === "load-high") && matches(75))
+    return "lock-wait";
   if (status.outcome === "refused" && matches(73)) return "could-not-run";
   if (status.outcome === "held-too-long" && matches(124)) return "could-not-run";
   return "gate";
@@ -965,7 +996,10 @@ export async function runCommand(
       typeof invocationId === "string" &&
       spec.flags.some((f) => f.name === INVOCATION_FLAG.name && f.unresolved !== true)
     ) {
-      ctx.invocation = resolveInvocation(ctx.cwd, invocationId, ctx.flags);
+      // `ledgers append --step` names a Decision order step, not the invocation's workflow step.
+      const asserted =
+        cmd.noun === "ledgers" && verb === "append" ? { ...ctx.flags, step: undefined } : ctx.flags;
+      ctx.invocation = resolveInvocation(ctx.cwd, invocationId, asserted);
     }
     input = { noun: cmd.noun, verb, argv: rest, flags: ctx.flags, cwd: ctx.cwd };
     const entered = input;
@@ -1190,6 +1224,64 @@ export function outboxRoot(cwd: string): string | null {
   return common ? path.join(common, "bkit-outbox") : null;
 }
 
+/** Whether any manage run left an `active` marker under `<outboxRoot>/manage/*\/active`. */
+export function isManagedRun(cwd: string): boolean {
+  const outbox = outboxRoot(cwd);
+  if (outbox === null) return false;
+  const dir = path.join(outbox, "manage");
+  let parents: string[];
+  try {
+    parents = fs.readdirSync(dir);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    return true;
+  }
+  for (const parent of parents) {
+    try {
+      if (fs.lstatSync(path.join(dir, parent, "active"), { throwIfNoEntry: false })) {
+        return true;
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The run folder `<outboxRoot>/manage/{N}` whose `active` marker has a line equal to `fid`
+ * or to its leading issue number, else null. An unreadable marker matches nothing.
+ */
+export function managedRunFor(cwd: string, fid: string): string | null {
+  const outbox = outboxRoot(cwd);
+  if (outbox === null) return null;
+  const dir = path.join(outbox, "manage");
+  const number = /^\d+/.exec(fid)?.[0];
+  let parents: string[];
+  try {
+    parents = fs.readdirSync(dir).sort();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw err;
+  }
+  for (const parent of parents) {
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(dir, parent, "active"), "utf-8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/).map((l) => l.trim());
+    if (lines.includes(fid) || (number !== undefined && lines.includes(number)))
+      return path.join(dir, parent);
+  }
+  return null;
+}
+
 /** An outbox path as a committed record names it: relative to the main checkout, never a home path. */
 export function outboxRel(cwd: string, file: string): string {
   const root = outboxRoot(cwd);
@@ -1214,12 +1306,147 @@ export interface StatusLocation {
   path: string;
 }
 
+const realPath = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p));
+
+interface WorktreeStanza {
+  worktree: string;
+  branch: string | null;
+  detached: boolean;
+  prunable: boolean;
+}
+
+function parseWorktreeStanzas(list: string): WorktreeStanza[] {
+  const stanzas: WorktreeStanza[] = [];
+  let current: WorktreeStanza | null = null;
+  for (const rawLine of list.split("\n")) {
+    const line = rawLine.replace(/\r$/, "");
+    if (line === "") {
+      if (current !== null) {
+        stanzas.push(current);
+        current = null;
+      }
+      continue;
+    }
+    if (line.startsWith("worktree ")) {
+      if (current !== null) stanzas.push(current);
+      current = {
+        worktree: line.slice("worktree ".length),
+        branch: null,
+        detached: false,
+        prunable: false,
+      };
+    } else if (current !== null) {
+      if (line.startsWith("branch ")) current.branch = line.slice("branch ".length);
+      else if (line === "detached") current.detached = true;
+      else if (line === "prunable" || line.startsWith("prunable ")) current.prunable = true;
+    }
+  }
+  if (current !== null) stanzas.push(current);
+  return stanzas;
+}
+
+function linkedWorktreeGitDir(wt: string, rootCommon: string): string | null {
+  if (!fs.existsSync(wt) || fs.lstatSync(wt).isSymbolicLink()) return null;
+  const dotGit = path.join(wt, ".git");
+  if (!fs.existsSync(dotGit) || !fs.lstatSync(dotGit).isFile()) return null;
+  const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf-8"));
+  if (!match?.[1]) return null;
+  const pointed = path.resolve(wt, match[1].trim());
+  if (!fs.existsSync(pointed)) return null;
+  const commonReal = realPath(rootCommon);
+  const pointedReal = realPath(pointed);
+  if (pointedReal !== commonReal && !pointedReal.startsWith(`${commonReal}${path.sep}`)) {
+    return null;
+  }
+  return pointedReal;
+}
+
+function isRegisteredLinkedWorktree(wt: string, rootCommon: string): boolean {
+  if (linkedWorktreeGitDir(wt, rootCommon) === null) return false;
+  const top = git(wt, ["rev-parse", "--show-toplevel"]);
+  const gitDir = git(wt, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+  const common = git(wt, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!top || !gitDir || !common) return false;
+  return (
+    realPath(top) === realPath(wt) &&
+    realPath(gitDir) !== realPath(common) &&
+    realPath(common) === realPath(rootCommon)
+  );
+}
+
+function isMainCheckout(wt: string, rootCommon: string): boolean {
+  if (!fs.existsSync(wt) || fs.lstatSync(wt).isSymbolicLink()) return false;
+  const dotGit = path.join(wt, ".git");
+  if (!fs.existsSync(dotGit) || fs.lstatSync(dotGit).isSymbolicLink()) return false;
+  return fs.lstatSync(dotGit).isDirectory() && realPath(dotGit) === realPath(rootCommon);
+}
+
+function isOwnedWorktree(wt: string, rootCommon: string, includeMain: boolean): boolean {
+  if (includeMain && isMainCheckout(wt, rootCommon)) return true;
+  return isRegisteredLinkedWorktree(wt, rootCommon);
+}
+
+/** Parse `git worktree list --porcelain` output and return the live worktree holding `branch` (attached or mid-rebase), else null. */
+export function parseWorktreeHolding(
+  list: string,
+  branch: string,
+  rootCommon?: string,
+  opts?: { includeMain?: boolean },
+): string | null {
+  const ref = `refs/heads/${branch}`;
+  const includeMain = opts?.includeMain === true;
+  for (const stanza of parseWorktreeStanzas(list)) {
+    if (stanza.prunable) continue;
+    if (stanza.branch === ref) {
+      if (rootCommon !== undefined && !isOwnedWorktree(stanza.worktree, rootCommon, includeMain)) {
+        continue;
+      }
+      return stanza.worktree;
+    }
+    if (stanza.detached) {
+      if (!fs.existsSync(stanza.worktree) || fs.lstatSync(stanza.worktree).isSymbolicLink()) {
+        continue;
+      }
+      if (rootCommon !== undefined && !isOwnedWorktree(stanza.worktree, rootCommon, includeMain)) {
+        continue;
+      }
+      const gitDir = git(stanza.worktree, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+      if (gitDir !== null) {
+        for (const dir of ["rebase-merge", "rebase-apply"]) {
+          const headName = path.join(gitDir, dir, "head-name");
+          if (fs.existsSync(headName) && fs.readFileSync(headName, "utf-8").trim() === ref) {
+            return stanza.worktree;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The registered linked worktree holding `branch` (excluding the main checkout
+ * `root`), or the default `<root>/.worktrees/<fid>` path when none holds it.
+ */
+export function resolveFeatureWorktree(root: string, fid: string, branch = `feat/${fid}`): string {
+  const rootCommon = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (rootCommon !== null) {
+    const result = runGit(root, ["worktree", "list", "--porcelain"]);
+    if (result.ok) {
+      const holder = parseWorktreeHolding(result.stdout, branch, rootCommon);
+      if (holder !== null && realPath(holder) !== realPath(root)) return holder;
+    }
+  }
+  return path.join(root, ".worktrees", fid);
+}
+
 /**
  * Where a workflow's `status.jsonl` lives. One rule per workflow kind:
  *
- * - design / plan / build / debug: the feature worktree's copy when it exists
- *   (`.worktrees/{fid}`), else the session's own linked worktree when it holds the
- *   run's log directory, else the main checkout's.
+ * - design / plan / build / debug: the registered linked worktree holding `feat/{fid}`
+ *   when its copy exists, else `.worktrees/{fid}` when its copy exists, else the
+ *   session's own linked worktree when it holds the run's log directory, else the main
+ *   checkout's.
  * - ship: the current worktree's top — the tree ship works in (the feature
  *   worktree, or the adopted checkout), so asked from inside it.
  */
@@ -1235,9 +1462,13 @@ export function statusLocation(opts: {
     const bookRoot = sessionCheckout(opts.cwd);
     return { bookRoot, path: path.join(bookRoot, rel) };
   }
-  const worktree = path.join(root, ".worktrees", opts.fid);
+  const worktree = resolveFeatureWorktree(root, opts.fid);
   if (fs.existsSync(path.join(worktree, rel))) {
     return { bookRoot: worktree, path: path.join(worktree, rel) };
+  }
+  const defaultWorktree = path.join(root, ".worktrees", opts.fid);
+  if (defaultWorktree !== worktree && fs.existsSync(path.join(defaultWorktree, rel))) {
+    return { bookRoot: defaultWorktree, path: path.join(defaultWorktree, rel) };
   }
   if (inLinkedWorktree(opts.cwd)) {
     const own = sessionCheckout(opts.cwd);
@@ -1266,4 +1497,33 @@ export function bodySkipToken(cwd: string, sha: string): string | null | undefin
   const msg = sha === "" ? null : commitMessage(cwd, sha);
   if (msg === null) return undefined;
   return SKIP_CI_TOKEN.exec(msg.split("\n").slice(1).join("\n"))?.[0] ?? null;
+}
+
+/**
+ * The names of this process's ancestors, nearest first, and their start times, from one `ps` call
+ * (no arguments, so no command line is read). Stops at 16 ancestors or 250 ms; empty on failure.
+ */
+export function readAncestry(): Array<{ name: string; start: string }> {
+  const res = spawnSync("ps", ["-A", "-o", "pid=,ppid=,lstart=,comm="], {
+    encoding: "utf-8",
+    timeout: 250,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (res.error || res.status !== 0 || typeof res.stdout !== "string") return [];
+  const byPid = new Map<number, { ppid: number; start: string; name: string }>();
+  for (const line of res.stdout.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]{8}\s+\d{4})\s+(.+)$/.exec(line);
+    if (m !== null)
+      byPid.set(Number(m[1]), { ppid: Number(m[2]), start: m[3]!, name: m[4]!.trim() });
+  }
+  const out: Array<{ name: string; start: string }> = [];
+  let pid = process.ppid;
+  for (let i = 0; i < 16; i++) {
+    const p = byPid.get(pid);
+    if (p === undefined) break;
+    out.push({ name: p.name, start: p.start });
+    if (p.ppid <= 1 || p.ppid === pid) break;
+    pid = p.ppid;
+  }
+  return out;
 }

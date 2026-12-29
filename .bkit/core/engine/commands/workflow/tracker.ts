@@ -157,6 +157,8 @@ export interface TrackerTarget {
   linearTeam: string | null;
   jiraSite: string | null;
   config: BkitConfig;
+  /** Runs one `gh` call; tests pass an in-process fake for setup calls. Defaults to `runGh`. */
+  runGh?: typeof runGh;
 }
 
 /**
@@ -220,7 +222,8 @@ export function gh(
   input?: string,
   budget?: DeliveryBudget,
 ): string {
-  const res = runGh(t.cwd, args, input, ghEnv(), budget ? { timeoutMs: timeLeft(budget) } : {});
+  const run = t.runGh ?? runGh;
+  const res = run(t.cwd, args, input, ghEnv(), budget ? { timeoutMs: timeLeft(budget) } : {});
   if (!res.ok) throw new TrackerError(ghReason(res), `gh ${args[0] ?? ""}: ${res.stderr}`);
   return res.stdout;
 }

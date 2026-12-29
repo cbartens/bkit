@@ -46,6 +46,30 @@ function filledTemplate(): string {
 
 const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
 
+it("the unit starter applies both worker limits only when budgeted", () => {
+  const block = fs.readFileSync(TEMPLATE, "utf8").split("# Unit budget example\n")[1];
+  expect(block).toBeDefined();
+  const script = block.split("# End unit budget example")[0].replace(/^ *# /gm, "");
+  const root = tmp();
+  fs.mkdirSync(path.join(root, "scripts/ci"), { recursive: true });
+  const helper = "scripts/ci/bkit-unit-budget.mjs";
+  fs.copyFileSync(path.join(REPO_ROOT, ".bkit/templates", helper), path.join(root, helper));
+  const cases: readonly [string, number, string][] = [
+    ["", 7, "turbo run test -- --coverage"],
+    ["8", 7, "turbo run test --concurrency=2 -- --coverage --maxWorkers=4"],
+    ["0", 1, ""],
+  ];
+  for (const [budget, expectedStatus, expectedStdout] of cases) {
+    const result = spawnSync("bash", ["-ec", 'pnpm() { echo "$@"; return 7; }\n' + script], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, BKIT_TEST_WORKERS: budget },
+    });
+    expect(result.status).toBe(expectedStatus);
+    expect(result.stdout.trim()).toBe(expectedStdout);
+  }
+});
+
 /** Parse a YAML file to plain data. */
 function parseYaml(file: string): Record<string, unknown> {
   return parseYamlText(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;

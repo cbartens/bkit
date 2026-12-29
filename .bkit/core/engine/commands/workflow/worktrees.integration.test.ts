@@ -132,12 +132,17 @@ beforeAll(() => {
   const t = layout(template);
   git(template, "init", "-q", "--bare", "-b", "dev", t.origin);
   git(template, "clone", "-q", t.origin, t.seed);
+  // No detached auto-maintenance to hold objects/maintenance.lock during a copy
+  // (docs/testing.md § Fixture git repositories).
+  git(t.origin, "config", "maintenance.auto", "false");
+  git(t.seed, "config", "maintenance.auto", "false");
   fs.writeFileSync(path.join(t.seed, "a.txt"), "base\n");
   fs.writeFileSync(path.join(t.seed, "package.json"), '{"private":true}\n');
   git(t.seed, "add", "a.txt", "package.json");
   git(t.seed, "commit", "-q", "-m", "init");
   git(t.seed, "push", "-q", "origin", "HEAD:dev");
   git(template, "clone", "-q", t.origin, t.repo);
+  git(t.repo, "config", "maintenance.auto", "false");
   git(t.repo, "config", "user.email", "t@t");
   git(t.repo, "config", "user.name", "t");
   fs.writeFileSync(path.join(t.repo, ".env"), "SECRET=1\n");
@@ -264,7 +269,7 @@ describe("ship feature reconciliation wiring", () => {
     const status = path.join(log, "status.jsonl");
     fs.writeFileSync(
       status,
-      JSON.stringify({ type: "workflow-started", workflow: "ship", at: "2020-01-01T00:00:00Z" }) +
+      JSON.stringify({ type: "workflow-started", workflow: "ship", at: new Date().toISOString() }) +
         "\n",
     );
     const bin = path.join(f.repo, "race-bin");
@@ -483,12 +488,12 @@ describe("bkit worktrees setup — mint (create)", () => {
     expect(fs.existsSync(path.join(wtOf(f), ".vale/styles/write-good"))).toBe(false);
   });
 
-  it("reads package.json bkit.workflows.worktree: copy list (files and folders) and install off", async () => {
+  it("reads package.json bkit.workflows.worktrees: copy list (files and folders) and install off", async () => {
     const f = fixture();
     fs.writeFileSync(
       path.join(f.repo, "package.json"),
       JSON.stringify({
-        bkit: { workflows: { worktree: { copy: ["config/local", ".env"], install: false } } },
+        bkit: { workflows: { worktrees: { copy: ["config/local", ".env"], install: false } } },
       }),
     );
     fs.mkdirSync(path.join(f.repo, "config/local"), { recursive: true });
@@ -2001,7 +2006,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     const f = await minted();
     fs.writeFileSync(
       path.join(f.repo, "package.json"),
-      JSON.stringify({ bkit: { workflows: { worktree: { copy: ["../shared/.env", ".env"] } } } }),
+      JSON.stringify({ bkit: { workflows: { worktrees: { copy: ["../shared/.env", ".env"] } } } }),
     );
     writeRecordPlan(wtOf(f), "left behind\n");
     advanceDev(f, "b.txt", "new\n");
@@ -2045,7 +2050,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
       fs.writeFileSync(
         path.join(f.repo, "package.json"),
         JSON.stringify({
-          bkit: { workflows: { worktree: { copy: [entry], install: false } } },
+          bkit: { workflows: { worktrees: { copy: [entry], install: false } } },
         }),
       );
       fs.mkdirSync(path.join(f.repo, ".bkit"), { recursive: true });
@@ -2070,7 +2075,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
       fs.writeFileSync(
         path.join(f.repo, "package.json"),
         JSON.stringify({
-          bkit: { workflows: { worktree: { copy: [entry, "app.env"], install: false } } },
+          bkit: { workflows: { worktrees: { copy: [entry, "app.env"], install: false } } },
         }),
       );
       fs.mkdirSync(path.join(f.repo, ".bkit"), { recursive: true });

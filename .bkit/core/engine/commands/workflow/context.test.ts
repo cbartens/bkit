@@ -1774,7 +1774,7 @@ describe("bkit context brief", () => {
   const PLAN = [
     "# Widget Status Implementation Plan",
     "",
-    "## Context & Goals",
+    "## Context",
     "",
     "Widgets need a status the API can set.",
     "",
@@ -1826,6 +1826,233 @@ describe("bkit context brief", () => {
     return { dir, plan, logs };
   }
 
+  it("parses Skills by Group from build-install-skills.md into code and tests briefs and emits skills", async () => {
+    const { dir, plan, logs } = setupWithTests("skill-handoff");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(skill)), { recursive: true });
+    fs.writeFileSync(path.join(dir, skill), "# Vitest\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: \`${skill}\`\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const args = ["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra];
+      const withSkills = await run(args, dir);
+      expect(withSkills.code).toBe(0);
+      expect(withSkills.json.skills).toEqual([skill]);
+      const body = read(withSkills.json.artifact);
+      expect(body).toContain("### Skills to read");
+      expect(body.slice(0, body.indexOf("## The work"))).toContain(skill);
+      fs.renameSync(path.join(logs, "build-install-skills.md"), path.join(logs, "saved-skills.md"));
+      const withoutSkills = await run(args, dir);
+      expect(withoutSkills.code).toBe(0);
+      expect(withSkills.json.workBytes).toBe(withoutSkills.json.workBytes);
+      expect(read(withoutSkills.json.artifact)).not.toContain("### Skills to read");
+      fs.renameSync(path.join(logs, "saved-skills.md"), path.join(logs, "build-install-skills.md"));
+    }
+  });
+
+  it("drops missing files, traversal paths, non-skill paths and bkit-* skills from Skills by Group", async () => {
+    const { dir, plan, logs } = setupWithTests("invalid-skills");
+    const good = ".agents/skills/vitest/SKILL.md";
+    for (const rel of [good, ".agents/skills/bkit-build/SKILL.md", "docs/SKILL.md"]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    const paths = [
+      good,
+      good,
+      ".agents/skills/missing/SKILL.md",
+      ".agents/skills/../skills/vitest/SKILL.md",
+      "docs/SKILL.md",
+      ".agents/skills/bkit-build/SKILL.md",
+    ];
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${paths.map((p) => `\`${p}\``).join(", ")}\n`,
+    );
+    const r = await testsOnly(plan, logs, dir);
+    expect(r.code).toBe(0);
+    expect(r.json.skills).toEqual([good]);
+    const section = read(r.json.artifact).split("### Skills to read")[1]!.split("\n## ")[0]!;
+    expect(section).toContain(good);
+    for (const invalid of paths.slice(2)) expect(section).not.toContain(invalid);
+  });
+
+  it("accepts mixed bare and quoted dotted group paths while rejecting traversal", async () => {
+    const { dir, plan, logs } = setupWithTests("mixed-skill-paths");
+    const expected = [
+      ".agents/skills/bare.name/SKILL.md",
+      ".agents/skills/quoted.name/SKILL.md",
+      ".agents/skills/plain-skill/SKILL.md",
+    ];
+    const excluded = [
+      ".agents/skills/../skills/bare.name/SKILL.md",
+      ".agents/skills/../../outside/SKILL.md",
+      ".agents/skills/missing.name/SKILL.md",
+      ".agents/skills/bkit-build/SKILL.md",
+      "docs/SKILL.md",
+    ];
+    for (const rel of [...expected, excluded[3]!, excluded[4]!]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    const mapping = `${expected[0]} \`${expected[1]}\`, ${[expected[2], expected[0], ...excluded].join(" ")}`;
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${mapping}\n- Group 1: None.\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const result = await run(
+        ["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra],
+        dir,
+      );
+      expect(result.code).toBe(0);
+      expect(result.json.skills).toEqual(expected);
+      const section = read(result.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      expect(section.match(/^- `[^`]+`$/gm)).toEqual(expected.map((p) => `- \`${p}\``));
+      for (const invalid of excluded) expect(section).not.toContain(invalid);
+    }
+  });
+
+  it("keeps skill paths from a titled group line and warns when Skills by Group has no parseable line", async () => {
+    const { dir, plan, logs } = setupWithTests("titled-skill-group");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(skill)), { recursive: true });
+    fs.writeFileSync(path.join(dir, skill), "# Vitest\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2 (Engine): \`${skill}\`\n`,
+    );
+    const titled = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(titled.code).toBe(0);
+    expect(titled.json.skills).toEqual([skill]);
+    expect(titled.err).not.toContain("build-install-skills.md");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      "## Skills by Group\n\n- Engine stuff without a group number\n",
+    );
+    const unparsed = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(unparsed.code).toBe(0);
+    expect(unparsed.json.skills).toEqual([]);
+    expect(unparsed.err).toContain("build-install-skills.md");
+    fs.writeFileSync(path.join(logs, "build-install-skills.md"), "## Newly Installed\n\nNone.\n");
+    const missing = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(missing.err).toContain("build-install-skills.md");
+  });
+
+  it("warns when a group line maps entries that are not valid skill paths", async () => {
+    const { dir, plan, logs } = setupWithTests("invalid-skill-entries");
+    const good = ".agents/skills/vitest/SKILL.md";
+    fs.mkdirSync(path.join(dir, path.dirname(good)), { recursive: true });
+    fs.writeFileSync(path.join(dir, good), "# Vitest\n");
+    const cases = [
+      "- Group 2: `vitest`\n- Group 1: None.",
+      "- Group 2: `.agents/skills/vitest/`\n- Group 1: None.",
+      "- Group 2:\n- Group 1: None.",
+      "- Group 2:\n  - `vitest`\n- Group 1: None.",
+      `- **Group 2:** \`${good}\`\n- Group 1: None.`,
+    ];
+    for (const mapping of cases) {
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+      expect(r.code, mapping).toBe(0);
+      expect(r.json.skills, mapping).toEqual([]);
+      expect(r.err, mapping).toContain("build-install-skills.md");
+      expect(r.err, mapping).toMatch(/group 2/i);
+    }
+    // A valid path and an explicit None. stay quiet.
+    for (const mapping of [`- Group 2: \`${good}\``, "- Group 2: None."]) {
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const quiet = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+      expect(quiet.code, mapping).toBe(0);
+      expect(quiet.err, mapping).not.toContain("build-install-skills.md");
+    }
+  });
+
+  it("brief lists the linked skill files each skill path allows", async () => {
+    const { dir, plan, logs } = setupWithTests("linked-skill-files");
+    const skill = ".agents/skills/vitest/SKILL.md";
+    const inside = ".agents/skills/vitest/reference/mocking.md";
+    const outside = "docs/elsewhere-topic.md";
+    for (const rel of [skill, inside, outside]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(dir, skill),
+      "# Vitest\n\n- [Mocking](reference/mocking.md)\n- [Elsewhere](../../../docs/elsewhere-topic.md)\n",
+    );
+    fs.writeFileSync(path.join(dir, inside), "# Mocking\n");
+    fs.writeFileSync(path.join(dir, outside), "# Elsewhere\n");
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: \`${skill}\`\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra], dir);
+      expect(r.code).toBe(0);
+      const section = read(r.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      expect(section).toContain(skill);
+      expect(section).toContain(inside);
+      expect(section).not.toContain("elsewhere-topic.md");
+    }
+  });
+
+  it("drops planning and orchestration skills from Skills by Group", async () => {
+    const { dir, plan, logs } = setupWithTests("orchestration-skills");
+    const good = ".agents/skills/vitest/SKILL.md";
+    const dropped = [
+      ".agents/skills/find-skills/SKILL.md",
+      ".agents/skills/finishing-a-development-branch/SKILL.md",
+    ];
+    for (const rel of [good, ...dropped]) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), "# Skill\n");
+    }
+    fs.writeFileSync(
+      path.join(logs, "build-install-skills.md"),
+      `## Skills by Group\n\n- Group 2: ${[good, ...dropped].map((p) => `\`${p}\``).join(", ")}\n`,
+    );
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`, ...extra], dir);
+      expect(r.code).toBe(0);
+      expect(r.json.skills).toEqual([good]);
+      const section = read(r.json.artifact)
+        .split("### Skills to read")[1]!
+        .split("## The work")[0]!;
+      for (const rel of dropped) expect(section).not.toContain(rel);
+    }
+  });
+
+  it("writes None. under Skills to read when a group maps to None or is unmapped, and omits the section without build-install-skills.md", async () => {
+    for (const mapping of ["- Group 2: None.", "- Group 1: None."]) {
+      const { dir, plan, logs } = setupWithTests(`empty-skills-${mapping.includes("2")}`);
+      fs.writeFileSync(
+        path.join(logs, "build-install-skills.md"),
+        `## Skills by Group\n\n${mapping}\n`,
+      );
+      const r = await testsOnly(plan, logs, dir);
+      expect(r.code).toBe(0);
+      expect(r.json.skills).toEqual([]);
+      expect(read(r.json.artifact)).toMatch(/### Skills to read\s+None\./);
+      fs.unlinkSync(path.join(logs, "build-install-skills.md"));
+      const absent = await testsOnly(plan, logs, dir);
+      expect(absent.code).toBe(0);
+      expect(absent.json.skills).toEqual([]);
+      expect(read(absent.json.artifact)).not.toContain("### Skills to read");
+    }
+  });
+
   it("brief --next picks the first group with an open task", async () => {
     const { dir, plan, logs } = setup("next");
     const r = await run(["brief", `--plan=${plan}`, "--next", `--dir=${logs}`], dir);
@@ -1844,6 +2071,15 @@ describe("bkit context brief", () => {
     // A second brief for the same group takes the next number.
     const again = await run(["brief", `--plan=${plan}`, "--next", `--dir=${logs}`], dir);
     expect(again.json.artifact).toBe(path.join(logs, "build-brief-2-2.md"));
+  });
+
+  it("brief carries the plan's Context section", async () => {
+    const { dir, plan, logs } = setup("context");
+    const r = await run(["brief", `--plan=${plan}`, "--next", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    expect(read(r.json.artifact)).toContain(
+      "### Context\n\nWidgets need a status the API can set.",
+    );
   });
 
   it("brief --next reads a build-plan-execute-*-log.md written before the step rename", async () => {
@@ -1870,6 +2106,7 @@ describe("bkit context brief", () => {
       artifact: null,
       bytes: 0,
       group: null,
+      skills: [],
       tasks: [],
       tests: 0,
       workBytes: 0,
@@ -1920,6 +2157,7 @@ describe("bkit context brief", () => {
       "artifact",
       "bytes",
       "group",
+      "skills",
       "tasks",
       "tests",
       "workBytes",
@@ -2008,6 +2246,148 @@ describe("bkit context brief", () => {
     );
     expect(r.json.workBytes).toBeLessThanOrEqual(8192);
     expect(r.err).toBe("");
+  });
+
+  /** The setup plan with a Documentation Updates table of `rows` before the runbook. */
+  function setupWithDocs(name: string, rows: string[]) {
+    const s = setup(name);
+    const section = [
+      "## Documentation Updates",
+      "",
+      "<!-- prettier-ignore -->",
+      "| Doc | Change required |",
+      "| --- | --- |",
+      ...rows,
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(s.plan, PLAN.replace("## Agent Execution Runbook", section));
+    return s;
+  }
+
+  it("briefText includes matching Documentation Updates rows for the group's open tasks", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-match", [
+      "| `docs/api.md` | Task 3: describe the status setter. |",
+      "| `docs/log.md` | Task 5: describe the change log. |",
+      "| `src/t5.ts` | Keep the log wording aligned. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("| Doc | Change required |");
+    expect(docs).toContain("| `docs/api.md` | Task 3: describe the status setter. |");
+    expect(docs).toContain("| `docs/log.md` | Task 5: describe the change log. |");
+    // A row whose Doc is a file an open task names is a referenced doc.
+    expect(docs).toContain("| `src/t5.ts` | Keep the log wording aligned. |");
+    expect(r.err).toBe("");
+  });
+
+  it("briefText omits missing or unmatched Documentation Updates", async () => {
+    const none = setup("docs-none");
+    const a = await run(
+      ["brief", `--plan=${none.plan}`, "--group=2", `--dir=${none.logs}`],
+      none.dir,
+    );
+    expect(a.code).toBe(0);
+    expect(read(a.json.artifact)).not.toContain("Documentation Updates");
+
+    const unmatched = setupWithDocs("docs-unmatched", [
+      "| `docs/other.md` | Task 9: nothing in this plan. |",
+    ]);
+    const b = await run(
+      ["brief", `--plan=${unmatched.plan}`, "--group=2", `--dir=${unmatched.logs}`],
+      unmatched.dir,
+    );
+    expect(b.code).toBe(0);
+    const body = read(b.json.artifact);
+    expect(body).not.toContain("### Documentation Updates");
+    expect(body).not.toContain("docs/other.md");
+  });
+
+  it("briefText excludes documentation belonging only to closed tasks or other groups", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-scope", [
+      "| `docs/api.md` | Task 3: describe the status setter. |",
+      "| `docs/closed.md` | Task 4: validation already done. |",
+      "| `docs/schema.md` | Task 1: the column. |",
+      "| `docs/ui.md` | Task 6: the badge. |",
+      "| `src/t6.ts` | Show the badge. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/api.md");
+    expect(docs).not.toContain("docs/closed.md");
+    expect(docs).not.toContain("docs/schema.md");
+    expect(docs).not.toContain("docs/ui.md");
+    expect(docs).not.toContain("src/t6.ts");
+  });
+
+  it("briefText reads task ranges and keeps task-numbered rows off the file match", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-range", [
+      "| `docs/range.md` | Tasks 1–6: a range covering open tasks. |",
+      "| `docs/dash.md` | Tasks 3-4: an ASCII range. |",
+      "| `docs/later.md` | Tasks 7–8: a range past every open task. |",
+      "| `src/t5.ts` | Task 4: a closed-task row whose Doc an open task lists. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/range.md");
+    expect(docs).toContain("docs/dash.md");
+    expect(docs).not.toContain("docs/later.md");
+    expect(docs).not.toContain("src/t5.ts");
+  });
+
+  it("briefText budgets Documentation Updates within BRIEF_WORK_WARN_BYTES without starving Reuse Inventory", async () => {
+    const { dir, plan, logs } = setupWithSections("docs-budget", smallArch);
+    const oversizedRows = Array.from(
+      { length: 20 },
+      (_, i) => `| \`docs/doc-${i}.md\` | Task 3: ${"d".repeat(500)} |`,
+    );
+    const docsSection = [
+      "## Documentation Updates",
+      "",
+      "<!-- prettier-ignore -->",
+      "| Doc | Change required |",
+      "| --- | --- |",
+      ...oversizedRows,
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      plan,
+      fs.readFileSync(plan, "utf-8").replace("## Agent Execution Runbook", docsSection),
+    );
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    expect(r.json.workBytes).toBeLessThanOrEqual(8192);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    expect(work).toContain("| set status | `src/t3.ts` |");
+    expect(work).toContain("| log change | `./src/t5.ts` |");
+    expect(work).not.toContain("docs/doc-19.md");
+    expect(work).toContain("§ Documentation Updates");
+    expect(work).toContain(plan);
+    expect(r.err).toBe("");
+  });
+
+  it("briefText matches trailing tasks in Oxford-comma Documentation Updates lists", async () => {
+    const { dir, plan, logs } = setupWithDocs("docs-oxford", [
+      "| `docs/oxford-and.md` | Tasks 1, 2, and 3: trailing open task after Oxford comma. |",
+      "| `docs/oxford-amp.md` | Tasks 1, 2, & 3: trailing open task after comma ampersand. |",
+      "| `docs/oxford-range.md` | Tasks 1–2, and 5: trailing open task after range and Oxford comma. |",
+      "| `docs/oxford-closed.md` | Tasks 1, 2, and 4: only closed or earlier-group tasks. |",
+    ]);
+    const r = await run(["brief", `--plan=${plan}`, "--group=2", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    const work = read(r.json.artifact).split("## The work")[1]!;
+    const docs = work.split("### Documentation Updates")[1]!.split("\n###")[0]!;
+    expect(docs).toContain("docs/oxford-and.md");
+    expect(docs).toContain("docs/oxford-amp.md");
+    expect(docs).toContain("docs/oxford-range.md");
+    expect(docs).not.toContain("docs/oxford-closed.md");
   });
 
   /** The sections plan with TEST FIRST tests on tasks 3 and 5 and a Derived Test Matrix. */
@@ -2239,6 +2619,107 @@ describe("bkit context brief", () => {
     expect(done.json).toMatchObject({ artifact: null, tasks: [], tests: 0 });
   });
 
+  it("--tests-only labels an open task with no planned tests as skipped rather than done, including as a dependency", async () => {
+    const { dir, plan, logs } = setupWithTests("tests-only-skip-na");
+    fs.writeFileSync(
+      plan,
+      read(plan)
+        .replace(
+          "  - **TEST FIRST:**\n    - `src/t3.test.ts` `sets it` fails on the stub\n    - `src/t3.test.ts` `rejects bad` fails on the stub",
+          "  - **TEST FIRST:** n/a — docs only",
+        )
+        .replace(
+          "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code",
+          "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code\n  - **DEPENDS ON:** 1, 3, 4",
+        ),
+    );
+    const r = await testsOnly(plan, logs, dir);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ group: 2, tasks: [5], tests: 1 });
+    const body = read(r.json.artifact);
+    const where = body.split("## Where it fits")[1]!.split("## The work")[0]!;
+    expect(where).toContain(
+      "  - TASK 3: Set the status — no tests to write (code step still open)",
+    );
+    expect(where).not.toContain("TASK 3: Set the status — done");
+    expect(where).toContain("  - TASK 4: Validate the status — done");
+    expect(where).toContain("  - TASK 5: Log the change — open");
+    const work = body.split("## The work")[1]!;
+    expect(work).toContain("- [ ] **TASK 5:** Log the change");
+    expect(work).not.toContain("**TASK 3:**");
+    expect(work).not.toContain("**TASK 4:**");
+    const deps = work.split("### Earlier tasks this group depends on")[1]!;
+    expect(deps).toContain("- TASK 1 (group 1, done): Add the status column — `src/t1.ts`");
+    expect(deps).toContain(
+      "- TASK 3 (group 2, no tests to write (code step still open)): Set the status — `src/t3.ts`",
+    );
+    expect(deps).not.toContain("TASK 3 (group 2, done)");
+    expect(deps).toContain("- TASK 4 (group 2, done): Validate the status — `src/t4.ts`");
+  });
+
+  it("--tests-only --file labels an open task whose tests are already red as skipped rather than done", async () => {
+    const { dir, plan, logs } = setupWithTests("tests-only-skip-red");
+    fs.writeFileSync(
+      plan,
+      read(plan).replace(
+        "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code",
+        "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code\n  - **DEPENDS ON:** 3",
+      ),
+    );
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        status: "DONE",
+        at: "2026-11-01T05:00:00Z",
+        group: 2,
+        attempt: 1,
+        enforced: true,
+        tests: [
+          {
+            task: 3,
+            test: "src/t3.test.ts",
+            testName: "sets it",
+            state: "red",
+            blob: "0".repeat(40),
+          },
+          {
+            task: 3,
+            test: "src/t3.test.ts",
+            testName: "rejects bad",
+            state: "red-not-loaded",
+            blob: "0".repeat(40),
+          },
+          {
+            task: 5,
+            test: "src/t5.test.ts",
+            testName: "logs it",
+            state: "vacuous",
+            blob: "0".repeat(40),
+          },
+        ],
+      })}\n`,
+    );
+    const r = await testsOnly(plan, logs, dir, [`--file=${status}`]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ group: 2, tasks: [5], tests: 1 });
+    const body = read(r.json.artifact);
+    const where = body.split("## Where it fits")[1]!.split("## The work")[0]!;
+    expect(where).toContain(
+      "  - TASK 3: Set the status — no tests to write (code step still open)",
+    );
+    expect(where).not.toContain("TASK 3: Set the status — done");
+    expect(where).toContain("  - TASK 4: Validate the status — done");
+    expect(where).toContain("  - TASK 5: Log the change — open");
+    const deps = body.split("### Earlier tasks this group depends on")[1]!;
+    expect(deps).toContain(
+      "- TASK 3 (group 2, no tests to write (code step still open)): Set the status — `src/t3.ts`",
+    );
+  });
+
   it("--tests-only prints tests: 0 for a group with no planned test, and writes nothing", async () => {
     const { dir, plan, logs } = setup("no-tests");
     const r = await testsOnly(plan, logs, dir);
@@ -2247,12 +2728,269 @@ describe("bkit context brief", () => {
       artifact: null,
       bytes: 0,
       group: 2,
+      skills: [],
       tasks: [],
       tests: 0,
       workBytes: 0,
       workCap: 8192,
     });
     expect(fs.readdirSync(logs).some((f) => f.startsWith("build-brief-"))).toBe(false);
+  });
+
+  it("brief carries the plan's Sensitive-file changes list from Breaking Changes", async () => {
+    const withBreaking = (name: string, sensitiveBlock: string) => {
+      const s = setup(name);
+      const section = [
+        "## 👤 ⚠️ Breaking Changes & Naming Review",
+        "",
+        "None.",
+        "",
+        sensitiveBlock,
+        "",
+        "### 👤 ✅ Human Confirmation",
+        "",
+        "- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+        "",
+        "## Agent Execution Runbook",
+      ].join("\n");
+      fs.writeFileSync(s.plan, read(s.plan).replace("## Agent Execution Runbook", section));
+      return s;
+    };
+
+    // Multi-line bullet list under **Sensitive-file changes:**
+    const multi = withBreaking(
+      "sensitive-multi",
+      [
+        "**Sensitive-file changes:**",
+        "- `.github/workflows/ci.yml`: add cache step",
+        "- `.husky/pre-push`: run extra check",
+      ].join("\n"),
+    );
+    const rMulti = await run(
+      ["brief", `--plan=${multi.plan}`, "--group=2", `--dir=${multi.logs}`],
+      multi.dir,
+    );
+    expect(rMulti.code).toBe(0);
+    const multiBeforeWork = read(rMulti.json.artifact).split("## The work")[0]!;
+    expect(multiBeforeWork).toContain("Sensitive-file changes");
+    expect(multiBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(multiBeforeWork).toContain("`.husky/pre-push`: run extra check");
+    expect(multiBeforeWork).not.toContain("Breaking Changes confirmed");
+
+    // Single-line **Sensitive-file changes:** entry
+    const single = withBreaking(
+      "sensitive-single",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+    );
+    const rSingle = await run(
+      ["brief", `--plan=${single.plan}`, "--group=2", `--dir=${single.logs}`],
+      single.dir,
+    );
+    expect(rSingle.code).toBe(0);
+    const singleBeforeWork = read(rSingle.json.artifact).split("## The work")[0]!;
+    expect(singleBeforeWork).toContain("Sensitive-file changes");
+    expect(singleBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+  });
+
+  it("brief carries bulleted Sensitive-file changes from Breaking Changes", async () => {
+    const withBreaking = (name: string, sensitiveBlock: string) => {
+      const s = setup(name);
+      const section = [
+        "## 👤 ⚠️ Breaking Changes & Naming Review",
+        "",
+        "- **Schema / API / behaviour:** None.",
+        sensitiveBlock,
+        "",
+        "### 👤 ✅ Human Confirmation",
+        "",
+        "- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+        "",
+        "## Agent Execution Runbook",
+      ].join("\n");
+      fs.writeFileSync(s.plan, read(s.plan).replace("## Agent Execution Runbook", section));
+      return s;
+    };
+
+    // Dash-bulleted single-line entry
+    const dashSingle = withBreaking(
+      "sensitive-dash-single",
+      "- **Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+    );
+    const rDashSingle = await run(
+      ["brief", `--plan=${dashSingle.plan}`, "--group=2", `--dir=${dashSingle.logs}`],
+      dashSingle.dir,
+    );
+    expect(rDashSingle.code).toBe(0);
+    const dashSingleBeforeWork = read(rDashSingle.json.artifact).split("## The work")[0]!;
+    expect(dashSingleBeforeWork).toContain("### Sensitive-file changes");
+    expect(dashSingleBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(dashSingleBeforeWork).not.toContain("Breaking Changes confirmed");
+
+    // Dash-bulleted nested list
+    const dashNested = withBreaking(
+      "sensitive-dash-nested",
+      [
+        "- **Sensitive-file changes:**",
+        "  - `.github/workflows/ci.yml`: add cache step",
+        "  - `.husky/pre-push`: run extra check",
+      ].join("\n"),
+    );
+    const rDashNested = await run(
+      ["brief", `--plan=${dashNested.plan}`, "--group=2", `--dir=${dashNested.logs}`],
+      dashNested.dir,
+    );
+    expect(rDashNested.code).toBe(0);
+    const dashNestedBeforeWork = read(rDashNested.json.artifact).split("## The work")[0]!;
+    expect(dashNestedBeforeWork).toContain("### Sensitive-file changes");
+    expect(dashNestedBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(dashNestedBeforeWork).toContain("`.husky/pre-push`: run extra check");
+    expect(dashNestedBeforeWork).not.toContain("Breaking Changes confirmed");
+
+    // Asterisk-bulleted single-line entry
+    const starSingle = withBreaking(
+      "sensitive-star-single",
+      "* **Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+    );
+    const rStarSingle = await run(
+      ["brief", `--plan=${starSingle.plan}`, "--group=2", `--dir=${starSingle.logs}`],
+      starSingle.dir,
+    );
+    expect(rStarSingle.code).toBe(0);
+    const starSingleBeforeWork = read(rStarSingle.json.artifact).split("## The work")[0]!;
+    expect(starSingleBeforeWork).toContain("### Sensitive-file changes");
+    expect(starSingleBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+
+    // Stops before a subsequent top-level bullet with no blank line
+    const adjacent = withBreaking(
+      "sensitive-adjacent-bullet",
+      [
+        "- **Sensitive-file changes:**",
+        "  - `.github/workflows/ci.yml`: add cache step",
+        "- **Naming review:** rename old helper",
+        "* **Follow-up:** unrelated bullet",
+      ].join("\n"),
+    );
+    const rAdjacent = await run(
+      ["brief", `--plan=${adjacent.plan}`, "--group=2", `--dir=${adjacent.logs}`],
+      adjacent.dir,
+    );
+    expect(rAdjacent.code).toBe(0);
+    const adjacentBeforeWork = read(rAdjacent.json.artifact).split("## The work")[0]!;
+    expect(adjacentBeforeWork).toContain("### Sensitive-file changes");
+    expect(adjacentBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(adjacentBeforeWork).not.toContain("Naming review");
+    expect(adjacentBeforeWork).not.toContain("unrelated bullet");
+
+    // Single-line unbulleted entry also stops before a top-level bullet with no blank line
+    const inlineAdjacent = withBreaking(
+      "sensitive-inline-adjacent",
+      ["**Sensitive-file changes:** None", "- [ ] **Breaking Changes confirmed:** Yes"].join("\n"),
+    );
+    const rInlineAdjacent = await run(
+      ["brief", `--plan=${inlineAdjacent.plan}`, "--group=2", `--dir=${inlineAdjacent.logs}`],
+      inlineAdjacent.dir,
+    );
+    expect(rInlineAdjacent.code).toBe(0);
+    const inlineAdjacentBeforeWork = read(rInlineAdjacent.json.artifact).split("## The work")[0]!;
+    expect(inlineAdjacentBeforeWork).toContain("**Sensitive-file changes:** None");
+    expect(inlineAdjacentBeforeWork).not.toContain("Breaking Changes confirmed");
+  });
+
+  it("brief omits Sensitive-file changes when Breaking Changes confirmed is unticked", async () => {
+    const unticked = setupWithTests("sensitive-unticked");
+    const untickedSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml`: add cache step",
+      "",
+      "### 👤 ✅ Human Confirmation",
+      "",
+      "- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      unticked.plan,
+      read(unticked.plan).replace("## Agent Execution Runbook", untickedSection),
+    );
+
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(
+        ["brief", `--plan=${unticked.plan}`, "--group=2", `--dir=${unticked.logs}`, ...extra],
+        unticked.dir,
+      );
+      expect(r.code).toBe(0);
+      const beforeWork = read(r.json.artifact).split("## The work")[0]!;
+      expect(beforeWork).not.toContain("### Sensitive-file changes");
+      expect(beforeWork).not.toContain(".github/workflows/ci.yml");
+    }
+
+    const noCheckbox = setupWithTests("sensitive-no-checkbox");
+    const noCheckboxSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      noCheckbox.plan,
+      read(noCheckbox.plan).replace("## Agent Execution Runbook", noCheckboxSection),
+    );
+    const rNoBox = await run(
+      ["brief", `--plan=${noCheckbox.plan}`, "--group=2", `--dir=${noCheckbox.logs}`],
+      noCheckbox.dir,
+    );
+    expect(rNoBox.code).toBe(0);
+    const noBoxBeforeWork = read(rNoBox.json.artifact).split("## The work")[0]!;
+    expect(noBoxBeforeWork).not.toContain("### Sensitive-file changes");
+    expect(noBoxBeforeWork).not.toContain(".github/workflows/ci.yml");
+  });
+
+  it("briefText withholds unconfirmed non-None Sensitive-file changes when Breaking Changes confirmed is unticked", async () => {
+    const unticked = setup("sensitive-unconfirmed-withheld");
+    const untickedSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add deploy job",
+      "",
+      "### 👤 ✅ Human Confirmation",
+      "",
+      "- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      unticked.plan,
+      read(unticked.plan).replace("## Agent Execution Runbook", untickedSection),
+    );
+    const rUnticked = await run(
+      ["brief", `--plan=${unticked.plan}`, "--group=2", `--dir=${unticked.logs}`],
+      unticked.dir,
+    );
+    expect(rUnticked.code).toBe(0);
+    const untickedBeforeWork = read(rUnticked.json.artifact).split("## The work")[0]!;
+    expect(untickedBeforeWork).not.toContain("### Sensitive-file changes");
+    expect(untickedBeforeWork).not.toContain(".github/workflows/ci.yml");
+
+    const ticked = setup("sensitive-confirmed-included");
+    const tickedSection = untickedSection.replace(
+      "- [ ] **Breaking Changes confirmed:**",
+      "- [x] **Breaking Changes confirmed:**",
+    );
+    fs.writeFileSync(
+      ticked.plan,
+      read(ticked.plan).replace("## Agent Execution Runbook", tickedSection),
+    );
+    const rTicked = await run(
+      ["brief", `--plan=${ticked.plan}`, "--group=2", `--dir=${ticked.logs}`],
+      ticked.dir,
+    );
+    expect(rTicked.code).toBe(0);
+    const tickedBeforeWork = read(rTicked.json.artifact).split("## The work")[0]!;
+    expect(tickedBeforeWork).toContain("### Sensitive-file changes");
+    expect(tickedBeforeWork).toContain(".github/workflows/ci.yml");
   });
 
   it("brief refuses a group the plan does not have", async () => {

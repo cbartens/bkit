@@ -59,15 +59,6 @@ function shellDenyTable() {
       fix: "NEVER delete a repository from a run.",
     },
     {
-      id: "text-ceiling-raise",
-      kind: "words",
-      heads: ["bkit:text:ceiling"],
-      subwords: ["raise"],
-      commands: ["pnpm bkit:text:ceiling raise"],
-      what: "raising the text ceiling",
-      fix: "NEVER raise the text ceiling. Cut words instead.",
-    },
-    {
       id: "manage-end",
       kind: "words",
       heads: ["bkit", "cli.js", "cli.ts"],

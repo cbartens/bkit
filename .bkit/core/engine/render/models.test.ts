@@ -3,9 +3,15 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
-import { parseFrontmatter } from "./hosts";
+import { describe, expect, it, vi } from "vitest";
 import {
+  ANTIGRAVITY_AGENTS_DIR,
+  applyCodexAgent,
+  applyOpencodeAgent,
+  parseFrontmatter,
+} from "./hosts";
+import {
+  configuredModel,
   parseEffortMap,
   lookupEffort,
   effortColumnForProgram,
@@ -17,6 +23,9 @@ import {
   unknownModelOverrides,
   parseModelLookupForColumn,
   opencodeProviderId,
+  parseRaisedSubagents,
+  readRaisedSubagents,
+  extendLookupsWithRaised,
 } from "./models";
 import { OPENCODE_PROVIDERS } from "../shared/egress";
 import { getBkitDocsRoot, getPromptsRoot } from "../shared/package-roots";
@@ -60,17 +69,321 @@ const HAIKU_PROMPTS = (() => {
   const real = fs.readFileSync(path.join(getBkitDocsRoot(), "prompts.md"), "utf-8");
   const header = real.indexOf("| Prompt | Anthropic |");
   const afterSeparator = real.indexOf("\n", real.indexOf("\n", header) + 1) + 1;
-  const row = `| \`${HAIKU_FIXTURE}\` | \`claude-haiku-5-5\` | \`gpt-6-luna\` | \`gemini-3.8-flash\` | \`composer-2.5\` | \`z-ai/glm-5.3-flash\` | \`deepseek-v4.1-flash:1017\` | \`glm-5.3-flash\` | \`deepseek-v4.1-flash\` | \`high\` | 50 | test fixture |\n`;
+  const row = `| \`${HAIKU_FIXTURE}\` | \`claude-haiku-5-5\` | \`gpt-6-luna\` | \`gemini-3.8-flash\` | \`composer-2.5\` | \`z-ai/glm-5.3-flash\` | \`deepseek-v4.1-flash:1214\` | \`glm-5.3-flash\` | \`deepseek-v4.1-flash\` | \`high\` | 50 | test fixture |\n`;
   const file = path.join(os.tmpdir(), `haiku-prompts-${process.pid}.md`);
   fs.writeFileSync(file, real.slice(0, afterSeparator) + row + real.slice(afterSeparator));
   return file;
 })();
 
 // ---------------------------------------------------------------------------
-// parseModelLookup — 42 rows, no missing names
+// parseModelLookup — one row per shipped agent
 // ---------------------------------------------------------------------------
 
+it("parseRaisedSubagents resolves gaps-remediate and diagnose raised pins from prompts.md and steps up effort when normal and raised pins would otherwise match", () => {
+  const prompts = path.join(getBkitDocsRoot(), "prompts.md");
+  const gaps = "bkit-build-plan-gaps-remediate";
+  const diagnose = "bkit-debug-failure-diagnose";
+  // Contract: specs identify the base, twin and independent model/effort sources.
+  expect(parseRaisedSubagents(prompts)).toEqual([
+    {
+      base: gaps,
+      raised: `${gaps}-raised`,
+      modelFrom: "bkit-build-plan-verify",
+      effortFrom: "bkit-plan-scope-check",
+    },
+    {
+      base: diagnose,
+      raised: `${diagnose}-raised`,
+      modelFrom: diagnose,
+      effortFrom: "bkit-debug-failure-soak",
+    },
+  ]);
+
+  const sourceEfforts = parseModelLookupForColumn(prompts, "Effort");
+  expect(sourceEfforts.get("bkit-plan-scope-check")).toBe("medium");
+  expect(sourceEfforts.get("bkit-debug-failure-diagnose")).toBe("high");
+  expect(sourceEfforts.get("bkit-debug-failure-soak")).toBe("xhigh");
+  const unchangedModel = (model: string | undefined) => model;
+  const cases = [
+    {
+      program: "claude",
+      provider: "anthropic",
+      column: "Anthropic",
+      gapsEffort: "medium",
+      diagnoseEffort: "xhigh",
+    },
+    {
+      program: "codex",
+      provider: "openai",
+      column: "OpenAI",
+      gapsEffort: "medium",
+      diagnoseEffort: "xhigh",
+    },
+    {
+      program: "cursor",
+      provider: "cursor",
+      column: "Cursor",
+      gapsEffort: "medium",
+      diagnoseEffort: "xhigh",
+      gapsPin: (model: string | undefined) =>
+        model?.replace(/-(low|medium|high|xhigh)$/, "-medium"),
+      diagnosePin: (model: string | undefined) =>
+        model?.replace(/-(low|medium|high|xhigh)$/, "-xhigh"),
+    },
+    {
+      program: "antigravity",
+      provider: "google",
+      column: "Google",
+      gapsEffort: "high",
+      diagnoseEffort: "xhigh",
+    },
+    {
+      program: "opencode",
+      provider: "openrouter",
+      column: "OpenRouter",
+      gapsEffort: "medium",
+      diagnoseEffort: "xhigh",
+    },
+    {
+      program: "opencode",
+      provider: "opencode-zen",
+      column: "OpenCode Zen",
+      gapsEffort: "medium",
+      diagnoseEffort: "xhigh",
+    },
+    {
+      program: "opencode",
+      provider: "opencode-go",
+      column: "OpenCode Go",
+      gapsEffort: "high",
+      diagnoseEffort: "high",
+    },
+  ].map((host) => ({ gapsPin: unchangedModel, diagnosePin: unchangedModel, ...host }));
+  for (const host of cases) {
+    const sourceModels = parseModelLookupForColumn(prompts, host.column);
+    // Contract: extendLookupsWithRaised(path, options) returns extended modelLookup
+    // and effortLookup maps. Efforts are resolved host settings, models are bare pins.
+    const resolved = extendLookupsWithRaised(prompts, {
+      program: host.program,
+      provider: host.provider,
+      modelLookup: new Map(sourceModels),
+      effortLookup: new Map(sourceEfforts),
+    });
+    const gapsModel = sourceModels.get("bkit-build-plan-verify");
+    const diagnoseModel = sourceModels.get(diagnose);
+    expect(gapsModel).toBeTruthy();
+    expect(diagnoseModel).toBeTruthy();
+    expect(resolved.modelLookup.get(`${gaps}-raised`)).toBe(host.gapsPin(gapsModel));
+    expect(resolved.modelLookup.get(`${diagnose}-raised`)).toBe(host.diagnosePin(diagnoseModel));
+    expect(resolved.effortLookup.get(`${gaps}-raised`)).toBe(host.gapsEffort);
+    expect(resolved.effortLookup.get(`${diagnose}-raised`)).toBe(host.diagnoseEffort);
+    expect(resolved.modelLookup.get(gaps)).toBe(sourceModels.get(gaps));
+    expect(resolved.modelLookup.get(diagnose)).toBe(sourceModels.get(diagnose));
+    expect(resolved.effortLookup.get(gaps)).toBe("medium");
+    expect(resolved.effortLookup.get(diagnose)).toBe("high");
+  }
+});
+
+it("parseRaisedSubagents fails loudly when raised section or source agent pin is missing", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "raised-pins-invalid-"));
+  const source = fs.readFileSync(path.join(getBkitDocsRoot(), "prompts.md"), "utf-8");
+  const withoutRaised = source.replace(
+    /^### Raised subagent pins\b[\s\S]*?(?=^#{1,3} |$(?![\s\S]))/m,
+    "",
+  );
+  const header =
+    "### Raised subagent pins\n\n| Base agent | Raised agent | Model pins from | Effort from |\n| --- | --- | --- | --- |\n";
+  const gapsRow =
+    "| `bkit-build-plan-gaps-remediate` | `bkit-build-plan-gaps-remediate-raised` | `bkit-build-plan-verify` | `bkit-plan-scope-check` |\n";
+  const diagnoseRow =
+    "| `bkit-debug-failure-diagnose` | `bkit-debug-failure-diagnose-raised` | `bkit-debug-failure-diagnose` | `bkit-debug-failure-soak` |\n";
+  const valid = withoutRaised + "\n" + header + gapsRow + diagnoseRow;
+  const write = (name: string, content: string) => {
+    const file = path.join(dir, `${name}.md`);
+    fs.writeFileSync(file, content);
+    return file;
+  };
+  expect(parseRaisedSubagents(write("valid", valid))).toHaveLength(2);
+  const invalid = [
+    withoutRaised,
+    withoutRaised + "\n" + header,
+    withoutRaised + "\n" + header + "| missing cells |\n",
+    valid + gapsRow,
+    valid.replace(
+      "| `bkit-build-plan-verify` | `bkit-plan-scope-check` |",
+      "| `bkit-missing-model-source` | `bkit-plan-scope-check` |",
+    ),
+    valid.replace("| `bkit-plan-scope-check` |\n", "| `bkit-missing-effort-source` |\n"),
+    valid.replace(/^\| `bkit-build-plan-verify` \|.*\n/m, ""),
+    valid.replace(/^\| `bkit-debug-failure-soak` \|.*\n/m, ""),
+  ];
+  for (const [index, content] of invalid.entries()) {
+    expect(() => parseRaisedSubagents(write(`invalid-${index}`, content))).toThrow();
+  }
+});
+
+it("parseRaisedSubagents rejects path-traversing, non-bkit, or base-colliding raised agent names", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "raised-pins-names-"));
+  try {
+    const source = fs.readFileSync(path.join(getBkitDocsRoot(), "prompts.md"), "utf-8");
+    const withoutRaised = source.replace(
+      /^### Raised subagent pins\b[\s\S]*?(?=^#{1,3} |$(?![\s\S]))/m,
+      "",
+    );
+    const header =
+      "### Raised subagent pins\n\n| Base agent | Raised agent | Model pins from | Effort from |\n| --- | --- | --- | --- |\n";
+    const writeWithRaised = (tag: string, raisedName: string) => {
+      const row = `| \`bkit-build-plan-gaps-remediate\` | \`${raisedName}\` | \`bkit-build-plan-verify\` | \`bkit-plan-scope-check\` |\n`;
+      const file = path.join(dir, `${tag}.md`);
+      fs.writeFileSync(file, `${withoutRaised}\n${header}${row}`, "utf-8");
+      return file;
+    };
+
+    expect(
+      parseRaisedSubagents(writeWithRaised("valid", "bkit-build-plan-gaps-remediate-raised")),
+    ).toHaveLength(1);
+
+    const invalidRaisedNames = [
+      "../escape",
+      "bkit-../escape",
+      "bkit-dir/nested",
+      "bkit-dir\\nested",
+      "gaps-remediate-raised",
+      "Bkit-Upper-Raised",
+      "bkit-bad_underscore",
+      "bkit-has space",
+      "bkit-build-plan-verify",
+      "bkit-build-plan-gaps-remediate",
+    ];
+    for (const [index, raisedName] of invalidRaisedNames.entries()) {
+      expect(
+        () => parseRaisedSubagents(writeWithRaised(`bad-${index}`, raisedName)),
+        `expected rejection for raised agent name "${raisedName}"`,
+      ).toThrow();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("extendLookupsWithRaised writes no variant for ollama raised twins", () => {
+  const prompts = path.join(getBkitDocsRoot(), "prompts.md");
+  const models = buildOpencodeModelLookup(prompts, "ollama");
+  const resolved = extendLookupsWithRaised(prompts, {
+    program: "opencode",
+    provider: "ollama",
+    modelLookup: new Map(models),
+    effortLookup: parseModelLookupForColumn(prompts, "Effort"),
+  });
+  for (const base of ["bkit-build-plan-gaps-remediate", "bkit-debug-failure-diagnose"]) {
+    const raised = `${base}-raised`;
+    expect(resolved.modelLookup.get(raised)).toBe(models.get(base));
+    expect(resolved.effortLookup.get(raised)).toBeNull();
+    const prompt = fs.readFileSync(path.join(getPromptsRoot(), `${base}.md`), "utf-8");
+    const content = prompt.replace(`name: ${base}\n`, `name: ${raised}\n`);
+    const rendered = applyOpencodeAgent(
+      content,
+      resolved.modelLookup,
+      parseEffortMap(prompts),
+      "ollama",
+    );
+    expect(rendered).toContain(`name: ${raised}\n`);
+    expect(rendered).toContain(`model: ollama/${models.get(base)}\n`);
+    expect(rendered).not.toMatch(/^variant:/m);
+    expect(rendered).not.toMatch(/^effort:/m);
+    expect(rendered.split("---\n").slice(2).join("---\n")).toBe(
+      prompt.split("---\n").slice(2).join("---\n"),
+    );
+  }
+});
+
+it("extendLookupsWithRaised resolves effort and clamping against direct raised Model Overrides", () => {
+  const prompts = path.join(getBkitDocsRoot(), "prompts.md");
+  const sourceEfforts = parseModelLookupForColumn(prompts, "Effort");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "raised-overrides-"));
+  try {
+    const overridesPath = path.join(dir, "prompts.md");
+    fs.writeFileSync(
+      overridesPath,
+      [
+        "<!-- bkit:start -->",
+        "<!-- bkit:end -->",
+        "",
+        "## Model Overrides",
+        "",
+        "| Prompt | Provider | Model |",
+        "| --- | --- | --- |",
+        "| `bkit-debug-failure-diagnose-raised` | Google | `gemini-4-neon` |",
+        "| `bkit-build-plan-gaps-remediate-raised` | OpenRouter | `openai/gpt-6.2-sol` |",
+        "| `bkit-debug-failure-diagnose-raised` | OpenRouter | `openai/gpt-6.2-sol` |",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    // 1. Google/Antigravity: normal diagnose overridden to high-cap gemini-4-carbon,
+    // raised twin overridden to xhigh-cap gemini-4-neon -> must resolve xhigh, not high.
+    const googleModels = parseModelLookupForColumn(prompts, "Google");
+    googleModels.set("bkit-debug-failure-diagnose", "gemini-4-carbon");
+    const googleResolved = extendLookupsWithRaised(prompts, {
+      program: "antigravity",
+      provider: "google",
+      modelLookup: googleModels,
+      effortLookup: new Map(sourceEfforts),
+      overridesPath,
+    });
+    expect(googleResolved.modelLookup.get("bkit-debug-failure-diagnose-raised")).toBe(
+      "gemini-4-neon",
+    );
+    expect(googleResolved.effortLookup.get("bkit-debug-failure-diagnose-raised")).toBe("xhigh");
+
+    // 2. OpenRouter: verify overridden to off-bar deepseek (max ladder) and diagnose to
+    // variant-less mimo-v2.6-pro (null), while both raised twins override to at-bar gpt-6.2-sol.
+    const openrouterModels = parseModelLookupForColumn(prompts, "OpenRouter");
+    openrouterModels.set("bkit-build-plan-gaps-remediate", "deepseek/deepseek-v4.1-flash-1214");
+    openrouterModels.set("bkit-build-plan-verify", "deepseek/deepseek-v4.1-flash-1214");
+    openrouterModels.set("bkit-debug-failure-diagnose", "xiaomi/mimo-v2.6-pro");
+    const openrouterResolved = extendLookupsWithRaised(prompts, {
+      program: "opencode",
+      provider: "openrouter",
+      modelLookup: openrouterModels,
+      effortLookup: new Map(sourceEfforts),
+      overridesPath,
+    });
+    expect(openrouterResolved.modelLookup.get("bkit-build-plan-gaps-remediate-raised")).toBe(
+      "openai/gpt-6.2-sol",
+    );
+    expect(openrouterResolved.effortLookup.get("bkit-build-plan-gaps-remediate-raised")).toBe(
+      "medium",
+    );
+    expect(openrouterResolved.modelLookup.get("bkit-debug-failure-diagnose-raised")).toBe(
+      "openai/gpt-6.2-sol",
+    );
+    expect(openrouterResolved.effortLookup.get("bkit-debug-failure-diagnose-raised")).toBe("xhigh");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 describe("parseModelLookup", () => {
+  it("pairs all 28 Opus roles with Astra and all 13 Sonnet roles with Sol", () => {
+    const file = path.join(getBkitDocsRoot(), "prompts.md");
+    const claude = parseModelLookupForColumn(file, "Anthropic");
+    const codex = parseModelLookupForColumn(file, "OpenAI");
+    const tiers = new Map([
+      ["claude-opus-5-6", "gpt-6.3-astra"],
+      ["claude-sonnet-5-6", "gpt-6.2-sol"],
+    ]);
+    expect(codex.size).toBe(claude.size);
+    for (const [name, model] of claude) {
+      expect(tiers.has(model), name).toBe(true);
+      expect(codex.get(name), name).toBe(tiers.get(model));
+    }
+    const pins = [...codex.values()];
+    expect(pins.filter((pin) => pin === "gpt-6.3-astra")).toHaveLength(28);
+    expect(pins.filter((pin) => pin === "gpt-6.2-sol")).toHaveLength(13);
+  });
+
   it("parses one row per agent file in .bkit/prompts/", () => {
     const lookup = parseModelLookup(path.join(getBkitDocsRoot(), "prompts.md"));
     const agentFiles = fs.readdirSync(getPromptsRoot()).filter((f) => f.endsWith(".md"));
@@ -230,28 +543,28 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
   // Tier anchors: ideate-1 = opus, ideate-2 = sonnet, HAIKU_FIXTURE = haiku,
   // build-challenge-2 / debug-failure-diagnose = key gates (the strongest model the cap carries).
   // OpenRouter opus+sonnet collapse onto V4.1 Flash; haiku stays on the cheapest sufficient pin.
-  it("openrouter: v4.1-flash-1017 opus+sonnet, glm-5.3-flash haiku, gpt-6.1-sol key gates", () => {
+  it("openrouter: v4.1-flash-1214 opus+sonnet, glm-5.3-flash haiku, gpt-6.2-sol key gates", () => {
     const lookup = buildOpencodeModelLookup(HAIKU_PROMPTS, "openrouter");
-    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek/deepseek-v4.1-flash-1017");
-    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek/deepseek-v4.1-flash-1017");
+    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek/deepseek-v4.1-flash-1214");
+    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek/deepseek-v4.1-flash-1214");
     expect(lookup.get(HAIKU_FIXTURE)).toBe("z-ai/glm-5.3-flash");
-    expect(lookup.get("bkit-build-challenge-2")).toBe("openai/gpt-6.1-sol");
-    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("openai/gpt-6.1-sol");
+    expect(lookup.get("bkit-build-challenge-2")).toBe("openai/gpt-6.2-sol");
+    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("openai/gpt-6.2-sol");
     // The gateway prefix belongs to the renderer, not the table.
     expect(formatModelPin("opencode", "openrouter", lookup.get(HAIKU_FIXTURE)!)).toBe(
       "openrouter/z-ai/glm-5.3-flash",
     );
   });
 
-  // Key gates run gpt-6.1-sol; kimi-k3 and the frozen slugs stay off the column.
-  it("openrouter: key gates are gpt-6.1-sol; kimi-k3 and frozen v4-pro slugs stay off the column", () => {
+  // Key gates run gpt-6.2-sol; kimi-k3 and the frozen slugs stay off the column.
+  it("openrouter: key gates are gpt-6.2-sol; kimi-k3 and frozen v4-pro slugs stay off the column", () => {
     const lookup = buildOpencodeModelLookup(HAIKU_PROMPTS, "openrouter");
     const pins = [...lookup.values()];
     expect(pins).not.toContain("deepseek/deepseek-v4-pro");
     expect(pins).not.toContain("deepseek/deepseek-v4-pro-0813");
     expect(pins).not.toContain("moonshotai/kimi-k3");
-    expect(pins.filter((m) => m === "openai/gpt-6.1-sol")).toHaveLength(4);
-    expect(pins.some((m) => m === "deepseek/deepseek-v4.1-flash-1017")).toBe(true);
+    expect(pins.filter((m) => m === "openai/gpt-6.2-sol")).toHaveLength(4);
+    expect(pins.some((m) => m === "deepseek/deepseek-v4.1-flash-1214")).toBe(true);
     expect(pins.some((m) => m === "z-ai/glm-5.3-flash")).toBe(true);
   });
 
@@ -266,15 +579,15 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     }
   });
 
-  it("ollama (cloud): deepseek-v4.1-flash:1017 on every tier and the key gates", () => {
+  it("ollama (cloud): deepseek-v4.1-flash:1214 on every tier and the key gates", () => {
     const lookup = buildOpencodeModelLookup(HAIKU_PROMPTS, "ollama");
-    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get(HAIKU_FIXTURE)).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get("bkit-build-challenge-2")).toBe("deepseek-v4.1-flash:1017");
-    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("deepseek-v4.1-flash:1017");
+    expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get(HAIKU_FIXTURE)).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get("bkit-build-challenge-2")).toBe("deepseek-v4.1-flash:1214");
+    expect(lookup.get("bkit-debug-failure-diagnose")).toBe("deepseek-v4.1-flash:1214");
     expect(formatModelPin("opencode", "ollama", lookup.get(HAIKU_FIXTURE)!)).toBe(
-      "ollama/deepseek-v4.1-flash:1017",
+      "ollama/deepseek-v4.1-flash:1214",
     );
   });
 
@@ -312,7 +625,7 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash"); // opus
     expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash"); // sonnet
     expect(lookup.get(HAIKU_FIXTURE)).toBe("glm-5.3-flash"); // haiku
-    expect(lookup.get("bkit-build-challenge-2")).toBe("gpt-6.1-sol"); // key gates
+    expect(lookup.get("bkit-build-challenge-2")).toBe("gpt-6.2-sol"); // key gates
   });
 
   it("opencode-go: curated OpenCode Go column (deepseek-v4.1-flash / gemini-4-argon)", () => {
@@ -327,7 +640,7 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     expect(lookup.get("bkit-design-brainstorm-ideate-1")).toBe("deepseek-v4.1-flash"); // opus
     expect(lookup.get("bkit-design-brainstorm-ideate-2")).toBe("deepseek-v4.1-flash"); // sonnet
     expect(lookup.get(HAIKU_FIXTURE)).toBe("deepseek-v4.1-flash"); // haiku
-    expect(lookup.get("bkit-build-challenge-2")).toBe("gemini-4-argon"); // key gates — Go serves no gpt-6.1-sol
+    expect(lookup.get("bkit-build-challenge-2")).toBe("gemini-4-argon"); // key gates — Go serves no gpt-6.2-sol
   });
 });
 
@@ -376,6 +689,90 @@ describe("model overrides (consumer-owned, below bkit:end)", () => {
     );
     expect(parseModelOverrides(tmp)).toEqual([]);
     fs.rmSync(tmp);
+  });
+
+  it("parseModelOverrides rejects control characters in model overrides and stops at the next heading", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ov-sec-"));
+    try {
+      // 1. Bare CR, whitespace, or control chars in Model cell must be rejected, while valid rows parse.
+      const crPath = path.join(dir, "cr.md");
+      fs.writeFileSync(
+        crPath,
+        [
+          "<!-- bkit:start -->",
+          "<!-- bkit:end -->",
+          "",
+          "## Model Overrides",
+          "",
+          "| Prompt | Provider | Model |",
+          "| --- | --- | --- |",
+          "| `bkit-debug-failure-diagnose-raised` | Google | `gemini-4-neon\reval: evil` |",
+          "| `bkit-build-plan-verify` | Google | `gemini-4-neon bad-space` |",
+          "| `bkit-build-plan-tasks` | Google | `gemini-4-carbon` |",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      expect(parseModelOverrides(crPath)).toEqual([
+        { prompt: "bkit-build-plan-tasks", provider: "Google", model: "gemini-4-carbon" },
+      ]);
+
+      const prompts = path.join(getBkitDocsRoot(), "prompts.md");
+      const googleModels = parseModelLookupForColumn(prompts, "Google");
+      const sourceEfforts = parseModelLookupForColumn(prompts, "Effort");
+      const resolved = extendLookupsWithRaised(prompts, {
+        program: "antigravity",
+        provider: "google",
+        modelLookup: googleModels,
+        effortLookup: new Map(sourceEfforts),
+        overridesPath: crPath,
+      });
+      const raisedModel = resolved.modelLookup.get("bkit-debug-failure-diagnose-raised");
+      expect(raisedModel).toBeDefined();
+      expect(raisedModel).not.toContain("\r");
+      expect(raisedModel).not.toContain("eval:");
+
+      // 2. Empty ## Model Overrides section followed by another heading with a table must not bleed.
+      const bleedPath = path.join(dir, "bleed.md");
+      fs.writeFileSync(
+        bleedPath,
+        [
+          "<!-- bkit:start -->",
+          "<!-- bkit:end -->",
+          "",
+          "## Model Overrides",
+          "",
+          "No overrides configured yet.",
+          "",
+          "## Local Notes",
+          "",
+          "| Prompt | Provider | Model |",
+          "| --- | --- | --- |",
+          "| `bkit-debug-failure-diagnose-raised` | Google | `gemini-4-carbon` |",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      expect(parseModelOverrides(bleedPath)).toEqual([]);
+
+      // 3. tomlString escapes bare CR alongside LF in Codex TOML agent output.
+      const promptMd = [
+        "---",
+        "name: bkit-test-cr",
+        "description: desc\rwith-cr",
+        "effort: medium",
+        "---",
+        "",
+        "Body.",
+      ].join("\n");
+      const codexOut = applyCodexAgent(promptMd, new Map([["bkit-test-cr", "gpt-6.2-sol"]]));
+      const descLine = codexOut.split("\n").find((l) => l.startsWith("description = "));
+      expect(descLine).toBeDefined();
+      expect(descLine).not.toContain("\r");
+      expect(descLine).toContain("\\r");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("returns [] when file/section absent", () => {
@@ -478,5 +875,192 @@ describe("opencodeProviderId — bkit key → opencode-side provider id", () => 
 
   it("passes through an unknown key unchanged (defensive)", () => {
     expect(opencodeProviderId("acme")).toBe("acme");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// configuredModel — the model and effort in the agent file bkit installed for a host
+// ---------------------------------------------------------------------------
+describe("configuredModel — the installed agent file's model and effort", () => {
+  /** A checkout holding `files` (path relative to the root → content); returns the root. */
+  function checkout(files: Record<string, string>): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-configured-model-"));
+    for (const [rel, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), body);
+    }
+    return root;
+  }
+  const AGENT = "bkit-build-plan-tests";
+  const md = (fields: string) =>
+    `---\nname: ${AGENT}\ndescription: Writes planned tests.\n${fields}tools:\n  - Read\n---\n\nBody.\n`;
+  /** Fails the test instead of ending the worker when the code under test calls process.exit. */
+  function noExit<T>(fn: () => T): T {
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`process.exit(${String(code)}) called`);
+    });
+    try {
+      return fn();
+    } finally {
+      expect(exit).not.toHaveBeenCalled();
+      exit.mockRestore();
+    }
+  }
+
+  it("configuredModel reads each host's installed agent model and effort, and returns null for a missing or unreadable file without exiting, logging only the unreadable one", () => {
+    const root = checkout({
+      [`.claude/agents/${AGENT}.md`]: md("effort: medium\nmodel: claude-sonnet-5-5\n"),
+      [`.cursor/agents/${AGENT}.md`]: md("model: composer-2.5\neffort: high\n"),
+      [`${ANTIGRAVITY_AGENTS_DIR}/${AGENT}.md`]: md("model: gemini-4-carbon\neffort: low\n"),
+      // No effort line: the model is read and the effort stays empty.
+      [".claude/agents/bkit-build-plan-verify.md"]: md("model: claude-opus-5-5\n"),
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      noExit(() => {
+        expect(configuredModel(root, "claude-code", AGENT)).toEqual({
+          model: "claude-sonnet-5-5",
+          effort: "medium",
+        });
+        expect(configuredModel(root, "cursor", AGENT)).toEqual({
+          model: "composer-2.5",
+          effort: "high",
+        });
+        expect(configuredModel(root, "antigravity", AGENT)).toEqual({
+          model: "gemini-4-carbon",
+          effort: "low",
+        });
+        expect(configuredModel(root, "claude-code", "bkit-build-plan-verify")).toEqual({
+          model: "claude-opus-5-5",
+          effort: null,
+        });
+        // A host with no file for the agent, an agent with no file, and an unknown host.
+        expect(configuredModel(root, "codex", AGENT)).toBeNull();
+        expect(configuredModel(root, "opencode", AGENT)).toBeNull();
+        expect(configuredModel(root, "claude-code", "bkit-not-installed")).toBeNull();
+        expect(configuredModel(root, "unknown", AGENT)).toBeNull();
+        // A checkout that does not exist at all.
+        expect(configuredModel(path.join(root, "missing"), "claude-code", AGENT)).toBeNull();
+      });
+      // A missing file is no agent file: nothing is logged.
+      expect(warn).not.toHaveBeenCalled();
+      // Unreadable: the agent path is a folder, not a file.
+      fs.rmSync(path.join(root, ".cursor", "agents", `${AGENT}.md`));
+      fs.mkdirSync(path.join(root, ".cursor", "agents", `${AGENT}.md`));
+      noExit(() => expect(configuredModel(root, "cursor", AGENT)).toBeNull());
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+        expect.stringMatching(
+          /^\[bkit-telemetry\] agent file \.cursor\/agents\/bkit-build-plan-tests\.md not read: .*EISDIR/,
+        ),
+      ]);
+    } finally {
+      warn.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("configuredModel reads OpenCode variant and Codex model_reasoning_effort as the effort", () => {
+    const root = checkout({
+      [`.opencode/agents/${AGENT}.md`]: `---\nmode: subagent\nname: ${AGENT}\ndescription: Writes planned tests.\nmodel: openrouter/deepseek/deepseek-v4.1-flash-1214\nvariant: max\ntools:\n  read: true\n---\n\nBody.\n`,
+      [`.codex/agents/${AGENT}.toml`]: [
+        "# <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->",
+        `name = "${AGENT}"`,
+        'description = "Writes planned tests."',
+        'model = "gpt-6.2-sol"',
+        'model_reasoning_effort = "medium"',
+        'developer_instructions = """',
+        'model = "not-this-one"',
+        "effort: not-this-either",
+        '"""',
+        "",
+      ].join("\n"),
+      // An `effort` key is not OpenCode's effort field, and `effort` is not Codex's.
+      [".opencode/agents/bkit-build-plan-verify.md"]: `---\nmode: subagent\nname: bkit-build-plan-verify\nmodel: opencode/kimi-k3\neffort: high\n---\n`,
+      [".codex/agents/bkit-build-plan-verify.toml"]:
+        'name = "bkit-build-plan-verify"\nmodel = "gpt-6.2-sol"\neffort = "high"\n',
+    });
+    try {
+      noExit(() => {
+        expect(configuredModel(root, "opencode", AGENT)).toEqual({
+          model: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+          effort: "max",
+        });
+        expect(configuredModel(root, "codex", AGENT)).toEqual({
+          model: "gpt-6.2-sol",
+          effort: "medium",
+        });
+        expect(configuredModel(root, "opencode", "bkit-build-plan-verify")).toEqual({
+          model: "opencode/kimi-k3",
+          effort: null,
+        });
+        expect(configuredModel(root, "codex", "bkit-build-plan-verify")).toEqual({
+          model: "gpt-6.2-sol",
+          effort: null,
+        });
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+function unwrapRaisedError(result: ReturnType<typeof readRaisedSubagents>): string {
+  if (result.ok) {
+    throw new Error(`Expected readRaisedSubagents error, got ${result.specs.length} specs`);
+  }
+  return result.error;
+}
+
+describe("readRaisedSubagents", () => {
+  it("returns ok with specs on valid prompts.md and ok: false with matching error on missing, unreadable, or invalid files", () => {
+    const prompts = path.join(getBkitDocsRoot(), "prompts.md");
+    expect(readRaisedSubagents(prompts)).toEqual({
+      ok: true,
+      specs: parseRaisedSubagents(prompts),
+    });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "read-raised-pins-"));
+    try {
+      const missingPath = path.join(dir, "missing.md");
+      const missingError = unwrapRaisedError(readRaisedSubagents(missingPath));
+      expect(missingError).toContain(`file not found: ${missingPath}`);
+      expect(() => parseRaisedSubagents(missingPath)).toThrow(missingError);
+
+      const dirError = unwrapRaisedError(readRaisedSubagents(dir));
+      expect(dirError).toContain(`could not read ${dir}`);
+      expect(() => parseRaisedSubagents(dir)).toThrow(dirError);
+
+      const source = fs.readFileSync(prompts, "utf-8");
+      const withoutRaised = source.replace(
+        /^### Raised subagent pins\b[\s\S]*?(?=^#{1,3} |$(?![\s\S]))/m,
+        "",
+      );
+      const header =
+        "### Raised subagent pins\n\n| Base agent | Raised agent | Model pins from | Effort from |\n| --- | --- | --- | --- |\n";
+      const write = (name: string, content: string) => {
+        const file = path.join(dir, `${name}.md`);
+        fs.writeFileSync(file, content, "utf-8");
+        return file;
+      };
+
+      const invalidFiles = [
+        write("no-section", withoutRaised),
+        write(
+          "bad-header",
+          `${withoutRaised}\n### Raised subagent pins\n\n| Wrong | Columns |\n| --- | --- |\n`,
+        ),
+        write("malformed-row", `${withoutRaised}\n${header}| only-one-cell |\n`),
+        write(
+          "unknown-ref",
+          `${withoutRaised}\n${header}| \`bkit-build-plan-gaps-remediate\` | \`bkit-build-plan-gaps-remediate-raised\` | \`bkit-unknown-agent\` | \`bkit-plan-scope-check\` |\n`,
+        ),
+      ];
+      for (const file of invalidFiles) {
+        const err = unwrapRaisedError(readRaisedSubagents(file));
+        expect(() => parseRaisedSubagents(file)).toThrow(err);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

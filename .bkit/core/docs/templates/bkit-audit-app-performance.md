@@ -17,7 +17,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A performance number only matters beside the previous number, taken the same way. **If** the method is not fixed → the delta is worthless. The failure this audit targets is a baseline that measures the instrument or the harness instead of the app. Examples: field data that comes only from CI or previews (cold functions, no warm cache, no CDN, a robot browser), where the waterfall shape transfers but the absolute times do not; a preview overlay that adds seconds to each page load; or a vital that was never collected and so reads as fine. Fix the measurement before measuring. Findings about the instrument outrank findings about the app.
 

@@ -32,6 +32,7 @@ import {
   trackerTarget,
   writeLabels,
 } from "./tracker";
+import type { TrackerTarget } from "./tracker";
 
 const dirs: string[] = [];
 const ORIGINAL_PATH = process.env.PATH;
@@ -79,6 +80,16 @@ const gh = {
       : [],
   stdin: (n: number) => fs.readFileSync(path.join(fake, `stdin-${n}`), "utf-8"),
   tokens: () => fs.readFileSync(path.join(fake, "tokens"), "utf-8").trim().split("\n"),
+};
+
+// The answers of FAKE_GH, served in-process: a setup call outside the behaviour under test
+// then spends no part of a short delivery budget on starting a child process.
+const inProcessGh: NonNullable<TrackerTarget["runGh"]> = (_cwd, args) => {
+  fs.appendFileSync(path.join(fake, "in-process-calls"), `${args.join(" ")}\n`);
+  const ep = args.find((a) => a.startsWith("repos/") || a === "graphql") ?? "";
+  const f = path.join(fake, `resp-${ep.replace(/[/?=&]/g, "_")}`);
+  const stdout = fs.existsSync(f) ? fs.readFileSync(f, "utf-8").trim() : "";
+  return { ok: true, stdout, stderr: "", missing: false, status: 0 };
 };
 
 // The publication lock's real `ps` check is covered by locks.test.ts. Here the own start is
@@ -772,8 +783,12 @@ describe("bounded nonfatal publication", () => {
     expect(calls.every((r) => r.signal !== undefined)).toBe(true);
     const toolScript = path.join(fake, "gh-body.sh");
     const g = progressFixture();
+    // Only the slow-child post below runs the real `gh` child under the 200 ms budget.
     const firstOptions = { ...g.options, purpose: "routine", budgetMs: 200 };
-    expect(requireOutcomeUrl(await postCommentOnce(g.target, g.body, firstOptions))).toBe(g.url);
+    const primed = { ...g.target, runGh: inProcessGh };
+    expect(requireOutcomeUrl(await postCommentOnce(primed, g.body, firstOptions))).toBe(g.url);
+    expect(fs.readFileSync(path.join(fake, "in-process-calls"), "utf8")).toContain("--method POST");
+    expect(fs.existsSync(path.join(fake, "calls"))).toBe(false);
     fs.writeFileSync(
       toolScript,
       `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE_GH_DIR/slow-calls"\nexec "${process.execPath}" -e 'setTimeout(()=>{},10000)'\n`,
@@ -2209,6 +2224,64 @@ describe("postCommentOnce", () => {
 // ---------------------------------------------------------------------------
 
 describe("label writes", () => {
+  it("writeLabels creates missing next:* label on linear before updating issue labels and state", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const calls = stubFetch(
+      json({
+        data: {
+          issue: {
+            id: "issue-4",
+            team: { id: "team-1", states: { nodes: [{ id: "review", name: "In Review" }] } },
+          },
+          issueLabels: { nodes: [{ id: "stale", name: "next:plan", team: null }] },
+        },
+      }),
+      json({ data: { issueLabelCreate: { success: true, issueLabel: { id: "queue" } } } }),
+      json({ data: { issueUpdate: { success: true } } }),
+      json({ data: { issueUpdate: { success: true } } }),
+    );
+    await writeLabels(trackerTarget(linear(), { issue: "ENG-4" }), {
+      add: ["next:build"],
+      remove: ["next:plan"],
+      labels: ["customer", "bkit:plan", "bkit:auto", "next:build"],
+      state: "In Review",
+    });
+    expect(calls).toHaveLength(4);
+    expect(bodyOf(calls[1]!.init).query).toContain("issueLabelCreate");
+    expect(bodyOf(calls[1]!.init).variables.input).toEqual({
+      name: "next:build",
+      teamId: "team-1",
+    });
+    expect(bodyOf(calls[2]!.init).variables).toEqual({
+      id: "issue-4",
+      input: { addedLabelIds: ["queue"], removedLabelIds: ["stale"] },
+    });
+    expect(bodyOf(calls[3]!.init).variables.input).toEqual({ stateId: "review" });
+    const githubTarget = trackerTarget(github(), { issue: "12" });
+    await writeLabels(githubTarget, {
+      add: ["next:build"],
+      remove: ["next:plan"],
+      labels: ["customer", "bkit:plan", "bkit:auto", "next:build"],
+      state: null,
+    });
+    expect(gh.calls().filter((call) => call.includes("--method DELETE"))).toEqual([
+      "api repos/o/r/issues/12/labels/next%3Aplan --method DELETE",
+    ]);
+    process.env.BKIT_JIRA_API_KEY = "k";
+    const jiraCalls = jiraMcp({});
+    await writeLabels(trackerTarget(jira(), { issue: "PROJ-9" }), {
+      add: ["next:build"],
+      remove: [],
+      labels: ["customer", "bkit:plan", "bkit:auto", "next:build"],
+      state: null,
+    });
+    expect(bodyOf(jiraCalls[2]!.init).params.arguments.fields.labels).toEqual([
+      "customer",
+      "bkit:plan",
+      "bkit:auto",
+      "next:build",
+    ]);
+  });
   it("github: reads names; POSTs the added labels as JSON, DELETEs each removed one", async () => {
     gh.resp("repos/o/r/issues/12", JSON.stringify(["bkit:plan", "next:build"]));
     const t = trackerTarget(github(), { fid: "12-x" });

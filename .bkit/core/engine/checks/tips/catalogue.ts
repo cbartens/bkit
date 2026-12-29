@@ -26,7 +26,6 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { stripVTControlCharacters } from "node:util";
 
 import { machineStepsPath, REPO_STEPS } from "../../commands/workflow/disk.js";
 import { detectContextFetchMissing } from "../before/context-fetch.js";
@@ -41,12 +40,13 @@ import { detectGhMcpToken, hasGithubMcpServer } from "../after/auth.js";
 import { buildTrackerSetupAdvisory } from "../after/github.js";
 import { buildDepUpdaterSetupAdvisory, detectProjectDocs } from "../after/tools.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
-import { readBkitConfig } from "../../shared/settings.js";
+import { CONFIG_DEFAULTS, readBkitConfig } from "../../shared/settings.js";
 import type { ComplyPhase, ModuleFlag, TipsContext } from "../../cli.js";
 import {
   anyWorkflowMentions,
   claudeSettingsHas,
-  codexTopLevelHas,
+  claudeSettingsValue,
+  codexTopLevelValue,
   codexUnapprovedMcpServers,
   exists,
   hasJsTestRunner,
@@ -56,8 +56,11 @@ import {
   hasNewerBkit,
   hasTestLinter,
   hasUnsharedFriction,
+  listMcpServers,
   missingMcpHosts,
   readsBkitText,
+  stripUnsafeTipChars,
+  stripUnsafeTipPath,
   unlockedMcpServers,
 } from "./detect.js";
 
@@ -78,8 +81,8 @@ export interface SetupTip {
   ask: string;
   /** Where the agent finds the exact steps. */
   steps: string;
-  /** Per-repo `ask` / `steps`; `collectTips` applies it before returning the tip. */
-  resolve?: (cwd: string) => { ask: string; steps: string };
+  /** Per-repo `ask` / `steps` / `caution`; `collectTips` applies it before returning the tip. */
+  resolve?: (cwd: string) => { ask: string; steps: string; caution?: string };
   /** False when no `bkit.advisories.ignore` entry may silence the tip. */
   silenceable?: false;
   /** Advisory ids this tip reuses the check of; a trailing `*` matches an id prefix. */
@@ -117,17 +120,33 @@ function serenaHostTarget(host: ModuleFlag): string | null {
     case "opencode":
       return "merge `mcp.serena` from scripts/serena/bkit-serena.opencode.json into .opencode/opencode.json";
     case "cursor":
-      return "add `mcpServers.serena` from scripts/serena/bkit-serena.antigravity.json (`--context ide`) to .cursor/mcp.json";
+      return "add `mcpServers.serena` from scripts/serena/bkit-serena.cursor.json to .cursor/mcp.json";
     case "antigravity":
-      return "register `serena` via `agy mcp add` or merge scripts/serena/bkit-serena.antigravity.json into ~/.gemini/config/mcp_config.json or .agents/plugins/<name>/mcp_config.json";
+      return "copy .bkit/templates/.agents/plugins/bkit-serena/ to .agents/plugins/bkit-serena/ and enable the workspace plugin";
     default:
       return null;
   }
 }
 
+/** True when an enabled Antigravity workspace plugin registers Serena under a workspace alias. */
+function hasAntigravitySerenaPlugin(cwd: string): boolean {
+  return listMcpServers(cwd).some(
+    (s) => s.file.startsWith(".agents/plugins/") && /(?:^|[-_])serena(?:$|[-_])/i.test(s.name),
+  );
+}
+
+/** Installed hosts still missing Serena, treating an Antigravity workspace-alias plugin as wired. */
+function missingSerenaHosts(cwd: string): ModuleFlag[] {
+  const missing = missingMcpHosts(cwd, "serena");
+  if (missing.includes("antigravity") && hasAntigravitySerenaPlugin(cwd)) {
+    return missing.filter((host) => host !== "antigravity");
+  }
+  return missing;
+}
+
 /** The `serena` tip's `ask` / `steps` for the hosts still missing `serena` (or `.serena/project.yml`). */
 function serenaTipText(cwd: string): { ask: string; steps: string } {
-  const targets = missingMcpHosts(cwd, "serena")
+  const targets = missingSerenaHosts(cwd)
     .map(serenaHostTarget)
     .filter((t): t is string => t !== null);
   if (targets.length === 0) {
@@ -140,30 +159,9 @@ function serenaTipText(cwd: string): { ask: string; steps: string } {
     ? "Ensure `serena-agent` is installed (`brew install uv` and `uv tool install -p 3.13 serena-agent`) and .bkit/templates/scripts/serena/ is copied to scripts/serena/"
     : "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/";
   return {
-    ask: `${setup}, then ${joinAnd(targets)} (details: .bkit/templates.md § Serena).`,
+    ask: `Check that Node and npm are on the server PATH. ${setup}, then ${joinAnd(targets)} (details: .bkit/templates.md § Serena).`,
     steps: SERENA_STEPS,
   };
-}
-
-function isUnsafeTipCodePoint(code: number): boolean {
-  return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
-}
-
-function stripUnsafeTipChars(raw: string): string {
-  const noAnsi = stripVTControlCharacters(raw);
-  let out = "";
-  for (const ch of noAnsi) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (isUnsafeTipCodePoint(code) || ch === "`" || ch === '"' || ch === "'") {
-      continue;
-    }
-    out += ch;
-  }
-  return out.trim();
-}
-
-function stripUnsafeTipPath(raw: string): string {
-  return stripUnsafeTipChars(raw).replace(/[\s[\]()*<>]+/g, "");
 }
 
 function formatCodexMcpTableRef(name: string): string | null {
@@ -171,6 +169,132 @@ function formatCodexMcpTableRef(name: string): string | null {
   if (!clean) return null;
   const key = /^[A-Za-z0-9_-]+$/.test(clean) ? clean : `'${clean}'`;
   return `\`[mcp_servers.${key}]\``;
+}
+
+const formatWindowTokens = (window: number): string => `${window.toLocaleString("en-US")} tokens`;
+
+type HostCompactionStatus =
+  { state: "missing" } | { state: "match" } | { state: "mismatch"; current: string };
+
+function formatUntrustedCompactionValue(value: unknown): string {
+  if (typeof value === "number") return String(value);
+  const raw = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+  return stripUnsafeTipChars(raw) || "invalid value";
+}
+
+function claudeCompactionStatus(cwd: string, window: number): HostCompactionStatus {
+  const { found, value } = claudeSettingsValue(cwd, "autoCompactWindow");
+  if (!found) return { state: "missing" };
+  if (typeof value === "number" && value === window) return { state: "match" };
+  return { state: "mismatch", current: formatUntrustedCompactionValue(value) };
+}
+
+function codexCompactionStatus(cwd: string, window: number): HostCompactionStatus {
+  const { found, raw, numberValue } = codexTopLevelValue(cwd, "model_auto_compact_token_limit");
+  if (!found) return { state: "missing" };
+  if (numberValue === window) return { state: "match" };
+  return {
+    state: "mismatch",
+    current:
+      numberValue !== null ? String(numberValue) : stripUnsafeTipChars(raw) || "invalid value",
+  };
+}
+
+/** Antigravity CLI reads its compaction point from the environment of the process running bkit. */
+function antigravityCompactionStatus(window: number): HostCompactionStatus {
+  const raw = process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE?.trim();
+  if (!raw) return { state: "missing" };
+  const numberValue = /^\d+$/.test(raw) ? Number(raw) : null;
+  if (numberValue === window) return { state: "match" };
+  return {
+    state: "mismatch",
+    current:
+      numberValue !== null ? String(numberValue) : stripUnsafeTipChars(raw) || "invalid value",
+  };
+}
+
+function defaultCompactionWindowText(window: number): {
+  ask: string;
+  steps: string;
+  caution: string;
+} {
+  return {
+    ask: `Add \`"autoCompactWindow": ${window}\` to .claude/settings.json. For Codex, add \`model_auto_compact_token_limit = ${window}\` at the top of .codex/config.toml, above the first \`[section]\`. For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`,
+    steps: `\`.bkit/providers.md\` § Context compaction. Claude Code: \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\`. Codex: \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header. Antigravity CLI: \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`,
+    caution: `Summaries lose some detail. A summarise point set too low can stop agents mid-run. ${formatWindowTokens(window)} is a starting value, not yet checked on a real build.`,
+  };
+}
+
+function compactionWindowTipText(cwd: string): {
+  ask: string;
+  steps: string;
+  caution: string;
+} {
+  const window = readBkitConfig(cwd).autoCompactWindow;
+  const h = hosts(cwd);
+  const askParts: string[] = [];
+  const stepParts: string[] = ["`.bkit/providers.md` § Context compaction."];
+
+  if (h.has("claude")) {
+    const st = claudeCompactionStatus(cwd, window);
+    if (st.state === "mismatch") {
+      askParts.push(
+        `Update \`"autoCompactWindow"\` in .claude/settings.json (or .claude/settings.local.json) from ${st.current} to ${window} to match \`bkit.providers.autoCompactWindow\`.`,
+      );
+      stepParts.push(
+        `Claude Code: set \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\` (currently ${st.current}; differs from \`bkit.providers.autoCompactWindow\`: ${window}).`,
+      );
+    } else if (st.state === "missing") {
+      askParts.push(`Add \`"autoCompactWindow": ${window}\` to .claude/settings.json.`);
+      stepParts.push(
+        `Claude Code: \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\`.`,
+      );
+    }
+  }
+
+  if (h.has("codex")) {
+    const st = codexCompactionStatus(cwd, window);
+    if (st.state === "mismatch") {
+      askParts.push(
+        `Update \`model_auto_compact_token_limit\` at the top of .codex/config.toml (above the first \`[section]\`) from ${st.current} to ${window} to match \`bkit.providers.autoCompactWindow\`.`,
+      );
+      stepParts.push(
+        `Codex: set \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header (currently ${st.current}; differs from \`bkit.providers.autoCompactWindow\`: ${window}).`,
+      );
+    } else if (st.state === "missing") {
+      askParts.push(
+        `For Codex, add \`model_auto_compact_token_limit = ${window}\` at the top of .codex/config.toml, above the first \`[section]\`.`,
+      );
+      stepParts.push(
+        `Codex: \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header.`,
+      );
+    }
+  }
+
+  if (h.has("antigravity")) {
+    const st = antigravityCompactionStatus(window);
+    if (st.state === "mismatch") {
+      askParts.push(
+        `Change \`AGY_CLI_AUTO_COMPACT_OVERRIDE\` in your shell profile from ${st.current} to ${window} to match \`bkit.providers.autoCompactWindow\`.`,
+      );
+      stepParts.push(
+        `Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` (currently ${st.current}; differs from \`bkit.providers.autoCompactWindow\`: ${window}).`,
+      );
+    } else if (st.state === "missing") {
+      askParts.push(
+        `For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` in your shell profile.`,
+      );
+      stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`);
+    }
+  }
+
+  const fallback = defaultCompactionWindowText(window);
+  if (askParts.length === 0) return fallback;
+  return {
+    ask: askParts.join(" "),
+    steps: stepParts.join(" "),
+    caution: fallback.caution,
+  };
 }
 
 /** The `codex-mcp-approval` tip's `ask` / `steps` naming unapproved listed Codex MCP servers. */
@@ -271,9 +395,9 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     title: "Give bkit its GitHub token",
     line: "You chose GitHub as your tracker, but bkit has no GitHub token, so every attempt to read an issue or open a pull request will fail. Add the token.",
     why: "Choosing GitHub only tells bkit where your issues live. The token is what lets it actually sign in. Without it the setting looks right but nothing works, which is confusing to track down.",
-    ask: "Add my GitHub token as `BKIT_GH_TOKEN` in .bkit/.env, check .mcp.json has the `github` server, then run `direnv allow` and tell me to restart the editor.",
+    ask: "Add my GitHub token as `BKIT_GH_TOKEN` in .bkit/.env, check your host's MCP config has the `github` server (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json` or `.codex/config.toml`, or for Antigravity add it with `agy mcp add`), then run `direnv allow` and tell me to restart the editor.",
     steps:
-      "`.bkit/install.md` § Local env setup. The `github` server entry belongs in `.mcp.json` / `.cursor/mcp.json` (`.bkit/cloud.md` § MCP issue-tracker integration).",
+      "`.bkit/install.md` § Local env setup. The `github` server entry belongs in `.mcp.json` (Claude), `.cursor/mcp.json` (Cursor), `.opencode/opencode.json` (OpenCode) or `.codex/config.toml` (Codex); for Antigravity, `agy mcp add` writes it to `~/.gemini/config/mcp_config.json` (`.bkit/cloud.md` § MCP issue-tracker integration).",
     advisories: ["gh-mcp-token-unset-shell", "gh-mcp-token-empty-shell"],
     fires: (cwd) =>
       readBkitConfig(cwd).issueTracker === "github" &&
@@ -328,8 +452,7 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     ask: "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/, then add the `serena` server from scripts/serena/bkit-serena.mcp.json to .mcp.json (details: .bkit/templates.md § Serena).",
     steps: SERENA_STEPS,
     resolve: serenaTipText,
-    fires: (cwd) =>
-      !exists(cwd, ".serena/project.yml") || missingMcpHosts(cwd, "serena").length > 0,
+    fires: (cwd) => !exists(cwd, ".serena/project.yml") || missingSerenaHosts(cwd).length > 0,
   },
   {
     id: "ci-workflow",
@@ -461,17 +584,18 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     workflows: ["design", "plan", "build"],
     title: "Summarise long sessions earlier",
     line: "Long sessions only summarise themselves when they're nearly full, so every step re-reads a huge history, and that re-reading is most of what a run costs. Set an earlier summarise point.",
-    why: "Each request re-reads the whole session so far. Left at the default, a session grows close to the model's full size before it summarises, and most subagents never summarise at all. An earlier summarise point keeps every request smaller.",
-    caution:
-      "Summaries lose some detail. A summarise point set too low can stop agents mid-run. 300,000 tokens is a starting value, not yet checked on a real build.",
-    ask: 'Add `"autoCompactWindow": 300000` to .claude/settings.json. For Codex, add `model_auto_compact_token_limit = 300000` at the top of .codex/config.toml, above the first `[section]`.',
-    steps:
-      '`.bkit/providers.md` § Context compaction. Claude Code: `"autoCompactWindow": 300000` in `.claude/settings.json`. Codex: `model_auto_compact_token_limit = 300000` in `.codex/config.toml`, above the first `[section]` header.',
+    why: "Each request re-reads the whole session so far. Left at the default, most hosts let a session grow close to the model's full size before it summarises, and most subagents never summarise at all. An earlier summarise point keeps every request smaller.",
+    caution: `Summaries lose some detail. A summarise point set too low can stop agents mid-run. ${CONFIG_DEFAULTS.autoCompactWindow} tokens is a starting value, not yet checked on a real build.`,
+    ask: `Add \`"autoCompactWindow": ${CONFIG_DEFAULTS.autoCompactWindow}\` to .claude/settings.json. For Codex, add \`model_auto_compact_token_limit = ${CONFIG_DEFAULTS.autoCompactWindow}\` at the top of .codex/config.toml, above the first \`[section]\`. For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${CONFIG_DEFAULTS.autoCompactWindow}\`.`,
+    steps: `\`.bkit/providers.md\` § Context compaction. Claude Code: \`"autoCompactWindow": ${CONFIG_DEFAULTS.autoCompactWindow}\` in \`.claude/settings.json\`. Codex: \`model_auto_compact_token_limit = ${CONFIG_DEFAULTS.autoCompactWindow}\` in \`.codex/config.toml\`, above the first \`[section]\` header. Antigravity CLI: \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${CONFIG_DEFAULTS.autoCompactWindow}\`.`,
+    resolve: compactionWindowTipText,
     fires: (cwd) => {
       const h = hosts(cwd);
+      const window = readBkitConfig(cwd).autoCompactWindow;
       return (
-        (h.has("claude") && !claudeSettingsHas(cwd, "autoCompactWindow")) ||
-        (h.has("codex") && !codexTopLevelHas(cwd, "model_auto_compact_token_limit"))
+        (h.has("claude") && claudeCompactionStatus(cwd, window).state !== "match") ||
+        (h.has("codex") && codexCompactionStatus(cwd, window).state !== "match") ||
+        (h.has("antigravity") && antigravityCompactionStatus(window).state !== "match")
       );
     },
   },
@@ -658,14 +782,34 @@ export const SETUP_TIPS: readonly SetupTip[] = [
     id: "disk-prune",
     workflows: ALL_WORKFLOWS,
     title: "Keep enough disk free for new worktrees",
-    line: "Build caches, Docker images and simulators fill the disk until a workflow cannot make its worktree. Add your own clean-up steps, run after commits and pushes.",
-    why: "bkit deletes nothing on its own: you choose the steps, starting from examples that only delete what comes back by itself. Commits run the cheap steps, pushes run the rest, and a workflow runs them before making a worktree on a nearly full disk.",
-    ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/ and/or .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
+    line: "Build caches, Docker images and simulators fill the disk until a workflow cannot make its worktree. Add your own clean-up steps, run after commits, merges and pushes.",
+    why: "bkit deletes nothing on its own: you choose the steps, starting from examples that only delete what comes back by itself. Commits and merges run the cheap steps, pushes run the rest, and a workflow runs them before making a worktree on a nearly full disk.",
+    ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/ and .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
     steps: "`.bkit/templates.md` § Disk prune.",
+    resolve: (cwd) => {
+      const hasRepo = exists(cwd, REPO_STEPS);
+      const hasMachine = isCloudOrCi() || fs.existsSync(machineStepsPath());
+      const steps = "`.bkit/templates.md` § Disk prune.";
+      if (hasRepo && !hasMachine) {
+        return {
+          ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs and edit the steps for the tools installed on this machine.",
+          steps,
+        };
+      }
+      if (!hasRepo && hasMachine) {
+        return {
+          ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
+          steps,
+        };
+      }
+      return {
+        ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/ and .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
+        steps,
+      };
+    },
     fires: (cwd) =>
       exists(cwd, ".husky/pre-push") &&
-      !exists(cwd, REPO_STEPS) &&
-      !fs.existsSync(machineStepsPath()),
+      (!exists(cwd, REPO_STEPS) || (!isCloudOrCi() && !fs.existsSync(machineStepsPath()))),
   },
   {
     id: "share-friction",

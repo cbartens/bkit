@@ -726,8 +726,8 @@ function pipeline(t) {
       cmd: "/bkit-build",
       title: "Build",
       g: [
-        [2, "check plan, add skills"],
-        [3, "write + verify vs plan"],
+        [3, "check plan, add skills"],
+        [5, "test, write + verify"],
         [2, "hunt bugs + security"],
       ],
       out: "→ tested pull request",
@@ -831,7 +831,7 @@ function pipeline(t) {
     W,
     footH(672),
     b + footer(t, W, 672, 48, 40),
-    "The bkit pipeline: design, plan, build and ship, with debug fixing failed tests. Each dot is one of 30 AI agents: 9 in design, 5 in plan, 8 in build, 5 in debug and 3 in ship. It waits for your sign-off after design, after plan and before merge, merges into dev, and leaves production to you. Runs on Claude, Codex, Antigravity, Cursor and OpenCode.",
+    "The bkit pipeline: design, plan, build and ship, with debug fixing failed tests. Each dot is one of 32 AI agents: 9 in design, 5 in plan, 10 in build, 5 in debug and 3 in ship. It waits for your sign-off after design, after plan and before merge, merges into dev, and leaves production to you. Runs on Claude, Codex, Antigravity, Cursor and OpenCode.",
   );
 }
 
@@ -2453,6 +2453,7 @@ function modelMatrix() {
     slice("\n## Models", "\n### Live model-ID verification"),
     "bkit-",
   )) {
+    if (!pin.startsWith("claude-")) continue; // the raised fix agents table names a role here
     pins[family(pin)] = pin;
     cell(pin, effort).agents.push(
       name.match(/^bkit-(design|plan|build|debug|ship)-/)?.[1] ?? "other",
@@ -2626,7 +2627,7 @@ function models(t) {
     [
       "Leave the effort alone",
       [
-        ["Medium is the default on the 5.5 models.", SANS, t.text],
+        ["Medium is the default on both 5.6 models.", SANS, t.text],
         ["Every agent sets its own effort, whatever", SANS, t.text],
         ["your session runs. Never set", SANS, t.text],
         ["CLAUDE_CODE_EFFORT_LEVEL", MONO, t.debug],
@@ -2676,7 +2677,7 @@ function models(t) {
       .map(([pin, cmds]) => `${pin} for ${cmds.join(", ")}`)
       .join(
         "; ",
-      )}. Leave the effort alone: medium is the default on the 5.5 models, every agent sets its own, and never set CLAUDE_CODE_EFFORT_LEVEL. Past High, move up a model: Extra costs more than the next model up at High. Max is for one hard problem, never routine; ultracode is a setting, not a level.`,
+      )}. Leave the effort alone: medium is the default on both 5.6 models, every agent sets its own, and never set CLAUDE_CODE_EFFORT_LEVEL. Past High, move up a model: Extra costs more than the next model up at High. Max is for one hard problem, never routine; ultracode is a setting, not a level.`,
   );
 }
 

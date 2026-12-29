@@ -730,7 +730,7 @@ Uninstall flags:
                   Bare --opencode (no value) tears down the entire opencode host.
   --force         Delete owned whole-file files even if consumer modified them.
   --nuke          Delete ALL bkit-managed files regardless of tier/hash (requires confirm).
-  --yes           Skip interactive confirm for --nuke.
+  --yes           Skip interactive confirm for --nuke. Needed when no one can answer it.
 
 Examples:
   bkit install --claude                       .claude/** + CLAUDE.md + core.

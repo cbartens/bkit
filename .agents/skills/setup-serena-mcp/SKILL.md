@@ -37,6 +37,8 @@ If no access, proceed with setup.
 
 ## 3. Load Serena documentation
 
+In a bkit repo, wire Serena per host from `.bkit/templates.md` § Serena first; the steps below are generic.
+
 Read the following documentation to understand Serena's capabilities and setup process:
 
 - Load <https://raw.githubusercontent.com/oraios/serena/refs/heads/main/README.md> to understand what Serena is and its capabilities

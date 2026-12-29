@@ -30,6 +30,7 @@ interface RemoteComment {
   updated_at: string;
 }
 interface RemoteState {
+  labels?: string[];
   comments: RemoteComment[];
   calls: Array<{ method: string; endpoint: string; body?: string }>;
   fault?: string;
@@ -49,6 +50,13 @@ const method = methodAt < 0 ? "GET" : args[methodAt + 1];
 const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : {};
 state.calls.push({ method, endpoint, body: input.body });
 const save = () => fs.writeFileSync(file, JSON.stringify(state));
+if (state.labels && endpoint.startsWith("repos/o/r/issues/12")) {
+  if (endpoint.endsWith("/labels") && method === "POST") state.labels = [...new Set([...state.labels, ...input.labels])];
+  if (method === "DELETE") state.labels = state.labels.filter(label => label !== decodeURIComponent(endpoint.split("/").at(-1)));
+  save();
+  console.log(JSON.stringify(state.labels));
+  process.exit(0);
+}
 const fail = () => { save(); console.error("HTTP 503: disposable transport fault"); process.exit(1); };
 if (endpoint === "graphql") {
   if (["read", "all", "reconciliation"].includes(state.fault)) fail();
@@ -251,6 +259,44 @@ function lastBody(): string {
 function mixedAutoPhase(bodies: string[]): boolean {
   return bodies.some((body) => body.includes("Auto dispatch") && body.includes("Build start"));
 }
+
+it("CLI close persists next label alongside phase and unrelated labels", () => {
+  const state = remote();
+  state.labels = ["customer", "bkit:plan", "bkit:auto", "next:plan"];
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  const result = cli(cwd, [
+    "issues",
+    "labels",
+    "--write",
+    "--next=build",
+    "--issue=12",
+    "--owner-repo=o/r",
+  ]);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.out.tracker).toMatchObject({ done: true });
+  expect(remote().labels).toEqual(["customer", "bkit:plan", "bkit:auto", "next:build"]);
+  expect(remote().calls).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ method: "POST", endpoint: "repos/o/r/issues/12/labels" }),
+      expect.objectContaining({
+        method: "DELETE",
+        endpoint: "repos/o/r/issues/12/labels/next%3Aplan",
+      }),
+    ]),
+  );
+  // A separate process observes the durable result, rather than the first command's JSON.
+  const readback = cli(cwd, [
+    "issues",
+    "labels",
+    "--write",
+    "--next=build",
+    "--issue=12",
+    "--owner-repo=o/r",
+  ]);
+  expect(readback.code, readback.stderr).toBe(0);
+  expect(readback.out.labels).toEqual(remote().labels);
+  expect(remote().calls.filter((call) => call.method === "POST")).toHaveLength(1);
+});
 
 function faultForBoundary(boundary: string): void {
   fault(

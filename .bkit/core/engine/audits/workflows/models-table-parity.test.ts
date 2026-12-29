@@ -13,7 +13,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseModelLookupForColumn } from "../../render/models";
+import { parseModelLookupForColumn, parseRaisedSubagents } from "../../render/models";
 import { getBkitDocsRoot, getPromptsRoot } from "../../shared/package-roots";
 
 const PROMPTS_DIR = getPromptsRoot();
@@ -53,6 +53,33 @@ function columnDrift(
 }
 
 describe("§ Models table parity with prompt frontmatter", () => {
+  it("raised subagent pins table references existing models and effort rows", () => {
+    const specs = parseRaisedSubagents(PROMPTS_MD);
+    const models = parseModelLookupForColumn(PROMPTS_MD, "Anthropic");
+    const efforts = parseModelLookupForColumn(PROMPTS_MD, "Effort");
+    const promptEfforts = frontmatterField("effort");
+    const source = fs.readFileSync(PROMPTS_MD, "utf-8");
+    const tiers = source.slice(
+      source.indexOf("### Effort tiers"),
+      source.indexOf("### Tool set patterns"),
+    );
+    expect(specs).toHaveLength(2);
+    expect(new Set(specs.map((spec) => spec.base)).size).toBe(specs.length);
+    expect(new Set(specs.map((spec) => spec.raised)).size).toBe(specs.length);
+    for (const spec of specs) {
+      expect(spec.raised).toBe(`${spec.base}-raised`);
+      for (const name of [spec.base, spec.modelFrom, spec.effortFrom]) {
+        expect(models.has(name)).toBe(true);
+        expect(efforts.has(name)).toBe(true);
+        expect(promptEfforts.has(name)).toBe(true);
+      }
+      const effort = efforts.get(spec.effortFrom);
+      expect(effort).toBe(promptEfforts.get(spec.effortFrom));
+      expect(tiers).toContain(`| \`${effort}\` |`);
+      expect(tiers).toContain(`\`${spec.effortFrom}\``);
+    }
+  });
+
   const cases: Array<[column: string, field: string]> = [
     ["Anthropic", "model"],
     ["Effort", "effort"],
@@ -77,5 +104,22 @@ describe("§ Models table parity with prompt frontmatter", () => {
       .sort();
     const rows = [...parseModelLookupForColumn(PROMPTS_MD, "Anthropic").keys()].sort();
     expect(rows).toEqual(files);
+  });
+
+  it("registers bkit-build-test-proof in § Models with xhigh effort and 100 maxTurns", () => {
+    const promptPath = path.join(PROMPTS_DIR, "bkit-build-test-proof.md");
+    expect(fs.existsSync(promptPath)).toBe(true);
+    expect(frontmatterField("model").get("bkit-build-test-proof")).toBe("claude-opus-5-6");
+    expect(frontmatterField("effort").get("bkit-build-test-proof")).toBe("xhigh");
+    expect(frontmatterField("maxTurns").get("bkit-build-test-proof")).toBe("100");
+    expect(parseModelLookupForColumn(PROMPTS_MD, "Anthropic").get("bkit-build-test-proof")).toBe(
+      "claude-opus-5-6",
+    );
+    expect(parseModelLookupForColumn(PROMPTS_MD, "Effort").get("bkit-build-test-proof")).toBe(
+      "xhigh",
+    );
+    expect(parseModelLookupForColumn(PROMPTS_MD, "Max Turns").get("bkit-build-test-proof")).toBe(
+      "100",
+    );
   });
 });

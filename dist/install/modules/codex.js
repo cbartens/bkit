@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { managedVersionMarker, stampManagedVersion } from "../version-file.js";
-import { applyCodexAgent, applyCodexToolRewrites, parseFrontmatter } from "../../render/hosts.js";
+import { applyCodexAgent, applyCodexToolRewrites, parseFrontmatter, rewritePromptFrontmatter, } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
@@ -102,6 +102,29 @@ export function renderCodexAgentsSkills(ctx) {
                 const rel = path.join(dest, `${stem}.toml`);
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
+            }
+        }
+        if (ctx.raisedSubagents?.length) {
+            const raisedEfforts = ctx.raisedEffortByHost?.codex ?? ctx.raisedEffortLookup;
+            for (const spec of ctx.raisedSubagents) {
+                const baseFile = `${spec.base}.md`;
+                const raisedToml = `${spec.raised}.toml`;
+                sourceNames.add(raisedToml);
+                const raisedEffort = raisedEfforts?.get(spec.raised);
+                const transform = (c) => {
+                    const resolved = substituteWorkflow(c, issueTracker).output;
+                    const rewritten = rewritePromptFrontmatter(resolved, {
+                        name: spec.raised,
+                        ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+                    });
+                    return (`${managedVersionMarker(version, "hash")}\n` +
+                        applyCodexAgent(rewritten, codexModelLookup, effortMap));
+                };
+                if (installFile(path.join(src, baseFile), path.join(dest, raisedToml), transform, dryRun)) {
+                    const rel = path.join(dest, raisedToml);
+                    console.log(`${logPrefix} ${tag}write: ${rel}`);
+                    trackMirrorWrite(ctx, rel, written);
+                }
             }
         }
         for (const f of removeOrphans(dest, sourceNames, dryRun, BKIT_PREFIX, { extension: ".toml" })) {

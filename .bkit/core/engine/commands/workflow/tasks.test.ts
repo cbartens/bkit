@@ -14,16 +14,181 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
 import { CONFIG_DEFAULTS } from "../../shared/settings";
 import { runCommand } from "../lib";
 import { parsePlanBlocks } from "./plan-blocks";
-import { addTakeoverTasks, gappedTasks, tasksCommand } from "./tasks";
+import { addTakeoverTasks, containedPlanInput, gappedTasks, tasksCommand } from "./tasks";
 import { checkPlanText, planTakeovers } from "./tests";
 
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const readFileSync = vi.fn(actual.readFileSync);
+  return { ...actual, readFileSync, default: { ...actual, readFileSync } };
+});
+
 const dirs: string[] = [];
+async function taskContainmentMatrix() {
+  const body = planText(group(1, task(1)));
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  const decision = "Status: DECIDED\nQuestion: VERIFY_GAPS\nFrom: verify\nGroup: 1\n";
+  cwd = repo({ "plan.md": body, "green.md": green, "decision.md": decision, "execute.md": "" });
+  const outside = tmp();
+  for (const [name, text] of Object.entries({
+    "plan.md": body,
+    "green.md": green,
+    "decision.md": decision,
+  }))
+    fs.writeFileSync(path.join(outside, name), text);
+  fs.symlinkSync(outside, path.join(cwd, "parent"));
+  for (const name of ["plan", "green", "decision"])
+    fs.symlinkSync(path.join(outside, `${name}.md`), path.join(cwd, `link-${name}.md`));
+  const readSpy = vi.mocked(fs.readFileSync);
+  try {
+    for (const flag of ["plan", "green", "decision"]) {
+      const target = path.join(outside, `${flag}.md`);
+      for (const escaped of [
+        path.relative(cwd, target),
+        target,
+        `link-${flag}.md`,
+        `parent/${flag}.md`,
+      ]) {
+        const commands =
+          flag === "plan"
+            ? [
+                ["tick", "--tasks=1"],
+                ["open", "--log=execute.md"],
+                ["takeover", "--pending", "--file=status.jsonl"],
+                ["currency", "--base=HEAD", "--against=HEAD"],
+              ]
+            : [["tick", "--tasks=1"]];
+        for (const command of commands) {
+          const before = git(cwd, "status", "--porcelain");
+          const head = git(cwd, "rev-parse", "HEAD");
+          readSpy.mockClear();
+          const result = await run([
+            ...command,
+            "--group=1",
+            `--plan=${flag === "plan" ? escaped : "plan.md"}`,
+            ...(flag === "plan" ? [] : [`--${flag}=${escaped}`]),
+          ]);
+          const reads = readSpy.mock.calls.map((call) => String(call[0]));
+          expect(result.code, `${command[0]} ${flag} ${escaped}: ${result.err}`).toBe(2);
+          expect(
+            reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target),
+          ).toEqual([]);
+          expect(read(target)).toBe(flag === "plan" ? body : flag === "green" ? green : decision);
+          expect(read(path.join(cwd, "plan.md"))).toBe(body);
+          expect(git(cwd, "status", "--porcelain")).toBe(before);
+          expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+        }
+      }
+    }
+    const positive = await run([
+      "tick",
+      `--plan=${path.join(cwd, "plan.md")}`,
+      `--green=${path.join(cwd, "green.md")}`,
+      `--decision=${path.join(cwd, "decision.md")}`,
+      "--group=1",
+      "--tasks=1",
+    ]);
+    expect(positive.code, positive.err).toBe(0);
+    expect(read(path.join(cwd, "plan.md"))).toContain("- [x] **TASK 1:**");
+  } finally {
+    readSpy.mockClear();
+  }
+}
+it("tasks rejects escaped plan green and decision inputs before reading or ticking", async () => {
+  await expect(taskContainmentMatrix()).resolves.toBeUndefined();
+});
+
+const readsMatchingTarget = (reads: string[], target: string) =>
+  reads.filter((file) => fs.existsSync(file) && fs.realpathSync(file) === target);
+
+it("containedPlanInput and tasks tick refuse nested linked worktree and .git paths from main checkout", async () => {
+  const body = planText(group(1, task(1)));
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  cwd = repo({ "plan.md": body, "green.md": green });
+  const nested = path.join(cwd, ".worktrees/child");
+  git(cwd, "worktree", "add", "-q", "-b", "feat/child", nested);
+  const nestedPlan = path.join(nested, "plan.md");
+  const nestedGreen = path.join(nested, "green.md");
+  const gitHead = path.join(cwd, ".git/HEAD");
+  const readSpy = vi.mocked(fs.readFileSync);
+
+  expect(containedPlanInput(cwd, "plan.md")).toBe(path.join(cwd, "plan.md"));
+  expect(containedPlanInput(nested, "plan.md")).toBe(nestedPlan);
+  for (const blocked of [
+    ".worktrees/child/plan.md",
+    nestedPlan,
+    ".worktrees/child/green.md",
+    ".git/HEAD",
+    gitHead,
+  ]) {
+    expect(() => containedPlanInput(cwd, blocked), blocked).toThrowError(
+      expect.objectContaining({ code: 2 }),
+    );
+  }
+
+  try {
+    for (const [args, target] of [
+      [["tick", "--group=1", "--tasks=1", "--plan=.worktrees/child/plan.md"], nestedPlan],
+      [["tick", "--group=1", "--tasks=1", `--plan=${nestedPlan}`], nestedPlan],
+      [
+        ["tick", "--group=1", "--tasks=1", "--plan=plan.md", "--green=.worktrees/child/green.md"],
+        nestedGreen,
+      ],
+      [["tick", "--group=1", "--tasks=1", "--plan=.git/HEAD"], gitHead],
+    ] as const) {
+      readSpy.mockClear();
+      const result = await run([...args]);
+      const reads = readSpy.mock.calls.map((call) => String(call[0]));
+      expect(result.code, `${args.join(" ")}: ${result.err}`).toBe(2);
+      expect(readsMatchingTarget(reads, target)).toEqual([]);
+      expect(read(nestedPlan)).toBe(body);
+      expect(read(path.join(cwd, "plan.md"))).toBe(body);
+    }
+  } finally {
+    readSpy.mockClear();
+  }
+});
+
+it("tasks accepts absolute plan green and decision paths through a symlinked checkout root", async () => {
+  const body = planText(group(1, task(1)));
+  const green = "Gaps: 0\nUnproven: 0\n\n<!-- verdict:end -->\n\n## Gaps\n\nNone\n";
+  const decision = "Status: DECIDED\nQuestion: VERIFY_GAPS\nFrom: verify\nGroup: 1\n";
+  const realRoot = repo({ "plan.md": body, "green.md": green, "decision.md": decision });
+  const linkParent = tmp();
+  const symlinkRoot = path.join(linkParent, "checkout-link");
+  fs.symlinkSync(realRoot, symlinkRoot);
+
+  cwd = realRoot;
+  const fromReal = await run([
+    "tick",
+    `--plan=${path.join(symlinkRoot, "plan.md")}`,
+    `--green=${path.join(symlinkRoot, "green.md")}`,
+    `--decision=${path.join(symlinkRoot, "decision.md")}`,
+    "--group=1",
+    "--tasks=1",
+  ]);
+  expect(fromReal.code, fromReal.err).toBe(0);
+  expect(read(path.join(realRoot, "plan.md"))).toContain("- [x] **TASK 1:**");
+
+  fs.writeFileSync(path.join(realRoot, "plan.md"), body);
+  cwd = symlinkRoot;
+  const fromSymlink = await run([
+    "tick",
+    `--plan=${path.join(realRoot, "plan.md")}`,
+    `--green=${path.join(realRoot, "green.md")}`,
+    `--decision=${path.join(realRoot, "decision.md")}`,
+    "--group=1",
+    "--tasks=1",
+  ]);
+  expect(fromSymlink.code, fromSymlink.err).toBe(0);
+  expect(read(path.join(realRoot, "plan.md"))).toContain("- [x] **TASK 1:**");
+});
 const tmp = () => {
   const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tasks-")));
   dirs.push(d);
@@ -226,6 +391,7 @@ describe("bkit tasks tick", () => {
         "Question: VERIFY_GAPS",
         "From: verify",
         "Group: 1",
+        "Verify attempt: 1",
         "",
         ...question(1),
         ...question(2),
@@ -248,7 +414,7 @@ describe("bkit tasks tick", () => {
         { type: "decision-counts", workflow: "build", at: "2026-11-01T00:00:00Z", file: decision },
         answer(1, "Accept — minor"),
         answer(2, "Fix now — add a test", { fixTask: 2 }),
-        answer(3, "Accept (assumed) — headless", { assumed: true, by: "headless" }),
+        answer(3, "Accept (assumed) — headless", { assumed: true, by: "worker" }),
       ]
         .map((row) => JSON.stringify(row))
         .join("\n") + "\n",
@@ -963,7 +1129,7 @@ describe("bkit tasks takeover", () => {
     writeIn(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { tasks: { maxTestsPerGroup: 2 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxTestsPerGroup: 2 } } } } }),
     );
     takeover("old case");
     const text = plan()
@@ -1040,7 +1206,7 @@ describe("bkit tasks takeover", () => {
     writeIn(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 1 } } } } }),
     );
     fs.writeFileSync(path.join(cwd, "plan.md"), PLAN);
     fs.writeFileSync(path.join(cwd, STATUS), "");
@@ -1075,11 +1241,13 @@ describe("bkit tasks takeover", () => {
       JSON.stringify({
         bkit: {
           workflows: {
-            tasks: {
-              maxPerGroup: 3,
-              maxTestsPerGroup: 6,
-              maxTestsPerTask: 2,
-              maxTestFilesPerTask: 1,
+            plan: {
+              tasks: {
+                maxPerGroup: 3,
+                maxTestsPerGroup: 6,
+                maxTestsPerTask: 2,
+                maxTestFilesPerTask: 1,
+              },
             },
           },
         },
@@ -1115,11 +1283,13 @@ describe("bkit tasks takeover", () => {
       JSON.stringify({
         bkit: {
           workflows: {
-            tasks: {
-              maxPerGroup: 2,
-              maxTestsPerGroup: 6,
-              maxTestsPerTask: 3,
-              maxTestFilesPerTask: 2,
+            plan: {
+              tasks: {
+                maxPerGroup: 2,
+                maxTestsPerGroup: 6,
+                maxTestsPerTask: 3,
+                maxTestFilesPerTask: 2,
+              },
             },
           },
         },
@@ -1156,7 +1326,7 @@ describe("bkit tasks takeover", () => {
       cwd,
       "package.json",
       JSON.stringify({
-        bkit: { workflows: { tasks: { maxTestsPerGroup: 2 } } },
+        bkit: { workflows: { plan: { tasks: { maxTestsPerGroup: 2 } } } },
       }),
     );
     fs.writeFileSync(path.join(cwd, STATUS), "");
@@ -1605,11 +1775,13 @@ describe("bkit tasks takeover", () => {
       JSON.stringify({
         bkit: {
           workflows: {
-            tasks: {
-              maxPerGroup: 5,
-              maxTestsPerGroup: 30,
-              maxTestsPerTask: 6,
-              maxTestFilesPerTask: 3,
+            plan: {
+              tasks: {
+                maxPerGroup: 5,
+                maxTestsPerGroup: 30,
+                maxTestsPerTask: 6,
+                maxTestFilesPerTask: 3,
+              },
             },
           },
         },
@@ -1764,7 +1936,7 @@ describe("bkit tasks takeover", () => {
     writeIn(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+      JSON.stringify({ bkit: { workflows: { plan: { tasks: { maxPerGroup: 1 } } } } }),
     );
     expect(takeover("adds a row")).toEqual([3]);
     expect(takeover("counts rows")).toEqual([4]);

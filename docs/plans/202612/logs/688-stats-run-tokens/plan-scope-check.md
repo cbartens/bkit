@@ -1,0 +1,31 @@
+Verdict: CONCERNS
+Failures: 5
+Redesign: false
+
+<!-- verdict:end -->
+
+# Plan Scope Check
+
+Lens: Scope audit — scope, criteria, verification.
+
+## CRITICAL
+
+- (plan edit) Plan-check finding, `docs/plans/202612/logs/688-stats-run-tokens/plan-v1-draft.md:509` TASK 3: `.bkit/core/engine/commands/workflow/run-facts.test.ts` already holds a test named "drops a Claude Code chat id inherited by a Codex chat" — name the update to it in TEST FIRST, or give the new test a new name. The `Supersession Inventory` already lists it as an `UPDATE:`, but the TASK 3 `TEST FIRST` sub-bullet does not say it is an update of an existing test.
+- (plan edit) Plan-check finding, `docs/plans/202612/logs/688-stats-run-tokens/plan-v1-draft.md:509` TASK 3: `.bkit/core/engine/ledgers/telemetry.test.ts` already holds a test named "validate accepts outcome context with opencode host and compaction advice counts, keeps legacy rows valid, and rejects unknown host" — name the update to it in TEST FIRST, or give the new test a new name. Same gap: the `Supersession Inventory` `UPDATE:` line is not reflected in the TASK 3 `TEST FIRST` sub-bullet.
+- (plan edit) Scope item with a build task and no verification: the Edge Cases row "A run whose `session` rows name only Claude Code → No Codex, Antigravity or OpenCode chat store is opened" and TASK 3 `DONE WHEN` "A Claude Code-only run opens no Codex store" have no `Derived Test Matrix` row and no `TEST FIRST` test. TASK 3 adds `codex` to every fallback list and to the final host loop, so a wrong `named(host)` gate would open the developer's Codex store on every Claude Code close (the privacy concern already recorded in deferral `1208-record-each-workflow-challenge-out-of-goal-...-run-facts-ts-682-df0d208b`). Add a matrix row (Unit, `.bkit/core/engine/commands/workflow/run-facts.test.ts`, Task 3) and a TASK 3 `TEST FIRST` test that fails on a Codex fixture under `CODEX_HOME` being read for a Claude Code-only run.
+- (plan edit) Scope item with a build task and no explicit verification: Q2 option A and the Breaking Changes entry "Renamed key: a Claude Code subagent whose agent type fails `MODEL_ENTRY_AGENT` is now recorded as `unknown`" change the Claude Code branch of `hostContextBlock` (TASK 2 `UPDATE` "in both branches a key failing `MODEL_ENTRY_AGENT` becomes `unknown`"). The matching matrix row ("A subagent with no agent name or a name outside `MODEL_ENTRY_AGENT` is filed under `unknown`") and the TEST FIRST test `agentContextBlock files a subagent with no agent name or an unsafe one under unknown` do not say which host they exercise, so the Claude Code branch can stay unchecked while the test passes on OpenCode. Make the row and the test name the Claude Code branch as well as a non-Claude host (or add a second test).
+- (plan edit) Stated downstream effect with no verification task: Q1 says TASK 1 "also gives `pnpm harvest` and `outcome.models` Antigravity call times", and `scripts/harvest/bkit-harvest.mjs:163-167` imports `readChatSync` from `.bkit/core/engine/shared/chats.ts`, so TASK 1 changes harvest output for Antigravity `.db` chats (run `usage` from `null` to a measured split). Neither TASK 1 `DONE WHEN` nor the `Verification Plan` runs `pnpm test:harvest`, and `bkit:gate:static-unit-integration` (`package.json:61`, via `bkit:gate:static-unit` at `:60`) does not include it. Add `pnpm test:harvest` passing to TASK 1 `DONE WHEN` and to `Verification Plan` § Automated Tests.
+
+## OPTIONAL
+
+- Narrative: the copied text opens "Two things record what a workflow run cost" and then names only the close, because the second sentence (the harvest) was cut. It reads as a system description, not the user's action and result. Keeping it word for word is required, so either copy through the harvest sentence or keep the cut and accept the dangling "Two things".
+- Success Criteria bullets 2-4 are copied word for word from the 2026-12-18 comment and read as gap statements ("Codex is completely missing ...", "Add Codex ...") rather than measurable outcomes. The Process Sketch and Derived Test Matrix carry the measurable form, so this is only a readability risk at owner review.
+- Open question Q2 breaks **Open questions** ordering: its title "Which agent names may become `byAgent` keys?" names an identifier before the plain-English question. Reword the title (for example "Which agent names may be written into the stats file?") and introduce `byAgent` after.
+- TASK 2 `DONE WHEN` requires that "one from a second chat named on a `session` row counts, on OpenCode and Antigravity", but neither TASK 2 test description covers a second named chat. Widen the OpenCode or Antigravity test description (and its matrix row) to include a second chat named on a `session` row.
+- TASK 2 `DONE WHEN` requires the `recommend-once` counts to equal the orchestrator-only counts; only the OpenCode matrix row asserts "compaction counts unchanged". Add the same assertion to the Antigravity test, since `hostContextBlock` keeps compaction state for both hosts.
+- Plan-added Edge Cases rows with no matrix row: Codex copied parent history before `subagent_history_start_ordinal`, a duplicate Codex report counted once, the Codex context formula, the Cursor run with no `context` block, and an Antigravity transcript-only conversation not rolled up. If existing tests cover them (`.bkit/core/engine/shared/chats.test.ts` has 2 hits for `subagent_history_start_ordinal` / `codex-guardian`), name those tests in the `Derived Test Matrix` note; otherwise add rows.
+- `Breaking Changes & Naming Review` does not list the TASK 1 side effect: Antigravity `.db` calls gain times, so `outcome.models` and harvest run `usage` for Antigravity change from untimed / `null` to measured values. The issue Edge Cases row "a matched chat records ... no turn times (Antigravity) → Run `usage` is `null`" stays true only for chats that still lack times; say so in the plan.
+
+## OUT OF SCOPE
+
+- Harvest re-split of Antigravity chats: the October build's known gap says a chat's split across runs is recomputed only when the harvest reads that chat again, so Antigravity chats harvested before TASK 1 keep `usage: null` until they change. A one-time forced re-read of Antigravity chats would be a follow-up under #754, not this plan.

@@ -1,0 +1,62 @@
+# Example. Copy to `scripts/serena/bkit-serena.context.yml` and own it.
+# bkit install does not write this file and does not overwrite a copy.
+# Switch-capable lookup context for independently verified desktop parent chats.
+# excluded_tools lists the
+# `.serena/project.yml` list (which applies only when a project is open) plus the
+# file tools the host already has, minus `activate_project`, so a chat can switch
+# to a workflow worktree. Keep both lists in step.
+description: bkit lookups only (symbol search, references and overview; no edits, no shell, no file reads)
+prompt: |
+  Serena is for code lookups here: symbol search, references and file overviews.
+  Edits, file reads and shell commands go through the host's own tools, which the
+  edit guards check. Only a verified isolated Claude Code or Codex desktop
+  parent chat may call activate_project after the target project guard passes.
+  A launcher flag or loaded configuration does not prove this execution mode.
+  CLI, cloud, workers, subagents and unknown modes must keep this server on
+  its opened checkout and search other worktrees by explicit absolute path
+  before any relative lookup. Use rg, git grep, or host directory-scoped search
+  if those commands are unavailable. After a permitted switch, switch back to
+  the main checkout before ending the workflow.
+  Pass only a verified existing absolute path to activate_project.
+  On switch or restoration failure, never quote Serena's `Existing project names`
+  list or other checkouts' paths.
+
+excluded_tools:
+  - create_text_file
+  - delete_lines
+  - delete_memory
+  - edit_memory
+  - execute_shell_command
+  - get_current_config
+  - read_memory
+  - list_memories
+  - find_file
+  - insert_after_symbol
+  - insert_at_line
+  - insert_before_symbol
+  - jet_brains_debug
+  - jet_brains_inline_symbol
+  - jet_brains_move
+  - jet_brains_rename
+  - jet_brains_safe_delete
+  - list_dir
+  - onboarding
+  - open_dashboard
+  - read_file
+  - remove_project
+  - rename_memory
+  - rename_symbol
+  - replace_content
+  - replace_in_files
+  - replace_lines
+  - replace_symbol_body
+  - safe_delete_symbol
+  - search_for_pattern
+  - write_memory
+
+tool_description_overrides: {}
+
+# false: the chat may switch projects with activate_project.
+single_project: false
+
+structured_tool_output: false

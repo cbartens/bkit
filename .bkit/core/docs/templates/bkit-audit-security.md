@@ -18,7 +18,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Fixes land on the call sites a sweep already knew about, and the doc records the rule. A later file can still gate the same control on the wrong names: the guard stays null, the null check skips it, and nothing throws. The failure this audit targets is a documented control that does not run. Examples: a limiter constructed only when an env pair is present, while the pair is wrong; a webhook that accepts unsigned requests when the signing key is unset; a revoke that does not reach the role the request actually uses. Re-grep every class with a literal signature before any new pass.
 

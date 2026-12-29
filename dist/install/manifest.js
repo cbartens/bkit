@@ -304,6 +304,31 @@ export const BKIT_OPTIONAL_GATES = [
         declaredBy: ["test:live", "test:integration:live", "test:e2e:live"],
     },
 ];
+// Every hook event Cursor documents at https://cursor.com/docs/agent/hooks.
+// Cursor refuses a whole hooks.json that names any other event.
+export const CURSOR_HOOK_EVENTS = [
+    "sessionStart",
+    "sessionEnd",
+    "workspaceOpen",
+    "preToolUse",
+    "postToolUse",
+    "postToolUseFailure",
+    "subagentStart",
+    "subagentStop",
+    "beforeShellExecution",
+    "afterShellExecution",
+    "beforeMCPExecution",
+    "afterMCPExecution",
+    "beforeReadFile",
+    "afterFileEdit",
+    "beforeTabFileRead",
+    "afterTabFileEdit",
+    "beforeSubmitPrompt",
+    "preCompact",
+    "stop",
+    "afterAgentResponse",
+    "afterAgentThought",
+];
 const CURSOR_MANIFEST = [
     { path: ".cursor/hooks.json", format: "json", module: "cursor" },
     { path: ".cursor/hooks/bkit-preflight.sh", format: "markered-text", module: "cursor" },

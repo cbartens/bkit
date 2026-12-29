@@ -19,7 +19,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Tracking decays quietly: an event renamed on one side only, funnel steps that stop firing after a refactor, tags that load before consent, and personal values in properties. Nothing errors, and the product still decides on the numbers. The code is the tracking plan as implemented. The failure this audit targets is a number the product trusts that the code no longer sends, or a payload that carries a person. What counts as personal, what consent requires and how far deletion must reach are `bkit-audit-privacy`'s rules. This audit applies them to payloads and consent mode.
 

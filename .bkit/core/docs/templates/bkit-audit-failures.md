@@ -20,7 +20,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 `docs/failures.jsonl` logs discovered bugs (`.bkit/jsonl.md` § Ledgers & Writers). Rows are appended at discovery and never re-validated. They drift in four ways:
 

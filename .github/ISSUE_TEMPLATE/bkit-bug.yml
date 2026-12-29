@@ -75,6 +75,16 @@ body:
       label: Evidence
       description: Logs, error-tracker IDs or links, and screenshots.
   - type: textarea
+    id: smallest-fix
+    attributes:
+      label: Smallest fix
+      description: The smallest change that gives the outcome, what it leaves out, and what it gives up. Say if the issue as written is larger and why.
+  - type: textarea
+    id: discovery
+    attributes:
+      label: How it was found
+      description: Say whether this was seen on a real run (name the run, log or session) or found only by reading code, and which.
+  - type: textarea
     id: references
     attributes:
       label: References

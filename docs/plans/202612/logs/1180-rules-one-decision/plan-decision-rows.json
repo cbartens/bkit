@@ -1,0 +1,32 @@
+[
+  {
+    "kind": "decision",
+    "key": "1180-shared-decision-order",
+    "summary": "All agents rank options by one seven-step Decision order; orchestrators apply Decide or ask and subagents recommend.",
+    "description": "Use the approved target rule text and instruction-store carriers across design, plan, build, debug and ship. Project Goals veto contrary options at steps 4 and 5 and decide ordered trade-offs at step 6, without lowering severity or softening verdicts.",
+    "rationale": "Owner-approved scope in the plan input. Step 1 preserves rules, correctness, security and owner reservations; step 3 follows the approved specification. One canonical instruction store preserves the existing shared-wording contract.",
+    "alternatives": "Keep per-phase rankings or a separate manager ranking; rejected because equivalent choices would retain different decision rules.",
+    "references": ["https://github.com/cbartens/bkit/issues/1180", "docs/plans/202612/logs/1180-rules-one-decision/plan-input-1.md", "docs/plans/202612/logs/1180-rules-one-decision/plan-v1-draft.md § Architecture & Component Changes"],
+    "status": "ACTIVE"
+  },
+  {
+    "kind": "decision",
+    "key": "1180-decision-provenance",
+    "summary": "Decision ledger rows gain optional engine-derived attribution while unattended workflow answers stay in run status rows.",
+    "description": "The optional decided block carries by, step and goal; the engine derives owner or agent attribution from the authorized writer and refuses caller-supplied decided.by. Existing rows without the block remain valid. The current run summary lists its agent-written ledger recommendations. Related decisions are handed to design writers and plan review as canonical query output.",
+    "rationale": "The owner approved the optional attribution shape and shared handoffs. Step 3 follows the issue contract and existing JSONL boundaries. This extends the existing ledger and summary owners without a migration or a second record store.",
+    "alternatives": "Infer ownership from prose, require a history rewrite, or put run answers in the decision ledger; rejected because they lose reliable attribution, break compatibility or duplicate run state.",
+    "references": ["https://github.com/cbartens/bkit/issues/1180", "docs/plans/202612/logs/1180-rules-one-decision/plan-input-1.md", "659-decisions-written-when-made", "902-auto-decision-status-row"],
+    "status": "ACTIVE"
+  },
+  {
+    "kind": "decision",
+    "key": "1180-headless-recommended-stop",
+    "summary": "Unattended loops and exhausted limits take the option the question recommends, including a resumable Stop handover.",
+    "description": "Build, debug and ship record the deciding step and take the same recommended answer used when the owner is present. Routine continues remain routine. Owner-only confirmations and test exceptions stay open. An unresolved hard blocker retains its explicit failure route when nobody can answer.",
+    "rationale": "The owner explicitly approved Stop on 7 December and reaffirmed the complete scope on 9 December. This supersedes the unattended Failure Path part of 801-used-up-limit-asks-and-grants-allowance and the fixed Try again part of 902-debug-ask-off-reads-progress; the approved input is the evidence for those departures.",
+    "alternatives": "Continue debug to the limit or use Failure Path for exhausted unattended limits; rejected by the owner's recorded answer.",
+    "references": ["https://github.com/cbartens/bkit/issues/1180", "docs/plans/202612/logs/1180-rules-one-decision/plan-input-1.md", "801-used-up-limit-asks-and-grants-allowance", "902-debug-ask-off-reads-progress"],
+    "status": "ACTIVE"
+  }
+]

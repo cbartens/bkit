@@ -17,7 +17,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Maintenance sweeps find breakage, and none of them prevents the next one. Sibling audits keep saying "make it a gate", but an unscheduled sweep is not a control, even when the sweep is the stated prevention. Converting a check into a gate has costs. A gate that is red on day one from unencoded noise gets disabled. A gate at the wrong altitude, such as one rule where the class needs a guard per case, gets reverted. This pass ranks candidates and does not build gates. Staying an audit is a valid verdict.
 

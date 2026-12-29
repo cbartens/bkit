@@ -1,0 +1,27 @@
+run1 start row: {"type":"workflow-started","workflow":"build","at":"2026-12-13T08:59:28Z","parentSha":"eb326910558d3de84fd03f2eca0d70c6aff1bb47","decisionLayout":"rows","limits":{"build.verify":{"ask":true,"max":2},"build.holistic":{"ask":true,"max":2},"build.challenge":{"ask":true,"max":2},"build.tests":{"ask":true,"max":2}}}
+run1 steps finish exit: 0
+run1 check row: 0
+run1 derive active-run: [{"id":"C1-1","title":"Run 1 finding: token logged","checks":1,"status":"rejected"}]
+run1 workflows fail exit: 0
+run1 workflows fail out: {"row":{"type":"workflow-failed","workflow":"build","at":"2026-12-13T08:59:28Z"},"rebaseAborted":false,"lock":{"path":"/private/var/folders/td/lj74ml2d0jz3thjqszy13trh0000gn/T/bkit-spike-883-p2-sRuW5Y/docs/plans/202612/logs/9-x/.lock","existed":true,"released":true,"heldBy":null},"sentinels":[],"handoverNeeded":false,"add":["bkit:failed"],"remove":[],"labels":["bkit:failed"],"trackerState":null,"p
+run1 workflows fail err: 
+run2 start: {"resumed":false,"run":2,"at":"2026-12-13T08:59:30Z"}
+run2 steps finish exit: 0
+run2 derive whole-file (unscoped): [{"id":"C1-1","title":"Run 2 finding: path not validated","checks":1,"status":"rejected"},{"id":"C1-2","title":"Run 2 finding: missing auth check","checks":0,"status":"needs-validation"}]
+run2 derive active-run: [{"id":"C1-1","title":"Run 2 finding: path not validated","checks":0,"status":"needs-validation"},{"id":"C1-2","title":"Run 2 finding: missing auth check","checks":0,"status":"needs-validation"}]
+run2 resume start refused: {"code":8,"err":"[bkit-workflows] workflow already running for 9-x (workflow=build, idle 0s)"}
+run2 resume with --lock-held exit: 0
+run2 resume: {"resumed":true,"row":null}
+run2 ids identical after resume: true
+run2 check C1-1: 0
+run2 derive after check: [{"id":"C1-1","title":"Run 2 finding: path not validated","checks":1,"status":"rejected"},{"id":"C1-2","title":"Run 2 finding: missing auth check","checks":0,"status":"needs-validation"}]
+run2 re-run steps finish exit: 0
+run2 derive after report re-run (same findings, other order): [{"id":"C1-1","title":"Run 2 finding: missing auth check","checks":1,"status":"rejected"},{"id":"C1-2","title":"Run 2 finding: path not validated","checks":0,"status":"needs-validation"}]
+check sha: eb326910558d
+changed before any edit: []
+changed with an uncommitted edit to src/b.ts: []
+changed after committing src/b.ts: ["src/b.ts"]
+stale (evidence.files as written): true
+stale (evidence.files written ./src/b.ts): false
+stale (evidence.files written src/b.ts:7): false
+scratch repo: /var/folders/td/lj74ml2d0jz3thjqszy13trh0000gn/T/bkit-spike-883-p2-sRuW5Y

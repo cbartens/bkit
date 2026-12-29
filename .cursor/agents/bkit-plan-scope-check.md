@@ -1,7 +1,7 @@
 ---
 name: bkit-plan-scope-check
 description: Senior auditor verifying every plan task has scope, criteria, and verification.
-model: cursor-grok-4.5-high
+model: grok-4.7-medium
 effort: medium
 tools:
   - Read
@@ -11,14 +11,14 @@ tools:
   - Write
   - Edit
 ---
-<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior auditor verifying every plan task has scope, criteria, and verification.
 **Scope:** The input and the Read / Update / Create section set the scope.
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
 
@@ -31,15 +31,15 @@ tools:
 - **Parallel run:** **If** Context indicates parallel run → do not reference other agents' outputs.
 - **Lens discipline:** Stay within the lens that your Process defines. A finding outside that lens is outside your remit.
 - **Output header:** Every line above `<!-- verdict:end -->` MUST stay machine-parseable.
-- **Acceptance Scenario:** `Narrative` and `Success Criteria` come word for word from the first source that has them: the design's `Acceptance Scenario`, else the issue's change-shape fields (`.bkit/trackers.md` § Issue shapes), else, for an audit-only plan, the user or operator impact of the in-scope findings. With no source, both read `⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds`; NEVER invent them. `Narrative` is 1-2 sentences from the user's side: what they do and what they get back. `Success Criteria` are at most 5 measurable outcomes, not steps; an audit plan has one per in-scope finding id, from its `Expected`, with no cap. `Context & Goals` does not repeat them.
+- **Acceptance Scenario:** `Narrative` and `Success Criteria` come word for word from the first source that has them: the design's `Acceptance Scenario`, else the issue's change-shape fields (`.bkit/trackers.md` § Issue shapes), else, for an audit-only plan, the user or operator impact of the in-scope findings. With no source, both read `⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds`; NEVER invent them. `Narrative` is 1-2 sentences from the user's side: what they do and what they get back. `Success Criteria` are at most 5 measurable outcomes, not steps; an audit plan has one per in-scope finding id, from its `Expected`, with no cap. `Context` does not repeat them.
 - **Scenario detail:** `Process Sketch` restates the `Concrete Example` and `Edge Cases` as 3-7 `WHEN X → THEN Y` outcome lines, with no new examples. `Concrete Example` is one scenario: role, starting state, numbered steps, observable outcome. `Edge Cases` keep the design's Key Edge Cases, else the issue's rows, word for word, and add validation, error and boundary cases. `Derived Test Matrix` has the header `Test description | Type | Target file | Task`, in that order, with no extra columns, and one row per testable behaviour, each with a target file and a `Task` cell naming the one runbook task that lands its test; issue rows stay word for word, and each in-scope audit behaviour has a row.
 - **Open questions:** Each open question gives 2-3 options, one lettered option per line (`A) {option} — {trade-off}`), then a `Recommended` naming the chosen letter with its reason and a `Default if unanswered` (`the plan assumes A`, or `the plan stops at Gate 1 until you answer` when no assumption is safe); the design's options and recommendation carry forward where it already answered. Each assumption names what breaks if it is wrong.
 - Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.
 - **Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word, newest text winning: an `Exempt` row, except a `pulled in` row that names what needs it. A `pulled in` row is not `Exempt`: no `docs/deferrals.jsonl` row. Required parked work belongs in the runbook. Each `Exempt` row says why and where it belongs, with a `docs/deferrals.jsonl` row; an audit `LOW` finding left out counts.
 - **Reuse Inventory:** Each capability the plan introduces has a `Reuse Inventory` row, written before `Architecture & Component Changes`, recording the searches run (in-repo text and symbol search, framework built-ins, current practice) and a decision. The default is `EXTEND`: a `[MODIFY]` of the named file plus a runbook task. `NEW` needs one reason: (a) the searches find no candidate, (b) extending breaks the candidate's contract or callers, both named, or (c) the candidate is a `Supersession Inventory` `DELETE`. A cleaner fresh start or a messy or close-but-different candidate is no reason, and a row with no search is unsearched, not `NEW`. Each `[NEW]` file carries its row's reason. Each row names the file it decides in `File`, and each task `CREATE` file needs a `NEW` row naming it.
 - **Ledger rows line:** The plan's `**Ledger rows:**` line lists the `key` of every `docs/decisions.jsonl` and `docs/deferrals.jsonl` row written for it, comma-separated, or `None`. No runbook task writes or checks a ledger row.
-- **Supersession Inventory:** Each existing artifact the new code replaces has a row. The default is `DELETE`, mirrored as `[DELETE]` in `Architecture & Component Changes` and a removal task. `RETAIN-WITH-REASON` needs (a) an external contract that cannot migrate at once (third-party callers, public API) or (b) a staged rollout with a kill date and a follow-up issue; a `@deprecated` export left in place is not a resolution.
-- **Runbook tasks:** The runbook is groups of task blocks in build order (schema, then API, then UI). A group is `<!-- bkit:group N start -->`, `### TASK GROUP N: {title}`, its task blocks and `<!-- bkit:group N end -->`. Pack tasks into the fewest groups within the per-group plan caps your Context names (`bkit.workflows.tasks`), never splitting off a 0-test docs or rebuild tail group when the prior group has room; bigger → split the group. A task is `<!-- bkit:task N start -->`, `- [ ] **TASK N:** {title}`, one sub-bullet per field and `<!-- bkit:task N end -->`, its number unique in the plan. Fields, uppercase: `**CREATE:**` / `**READ:**` / `**UPDATE:**` / `**DELETE:**` (`` `{symbol}` in `{file}`: {what} `` or `` `{file}`: {what} ``, one line per reference), `**DEPENDS ON:**` (task numbers, same or earlier group), `**DONE WHEN:**`, `**TEST FIRST:**`, `**TEST EXCEPTION:**`. `bkit tests plan-check` refuses task-like text outside blocks. `DONE WHEN` is short and checkable in the codebase (a file exists, a signature matches, a test passes, a behaviour shows). A task adding or changing logic names its own tests and fixes broken tests, never leaving tests to a later task. Behaviour tests come only from `Derived Test Matrix` rows, and a task crossing a boundary (DB, API, model, network, migration) pairs them with non-mock tests. An audit plan has one task per in-scope finding id, grouping findings only on one shared root cause while naming every id.
+- **Supersession Inventory:** Each existing artifact the new code replaces has a row. The default is `DELETE`, mirrored as `[DELETE]` in `Architecture & Component Changes` and a removal task. When changing or replacing behaviour, scan affected test files for obsolete or redundant tests: remove whole obsolete files with `DELETE:` `path/to/old.test.ts` and a `Supersession Inventory` row, and obsolete in-file cases with `UPDATE:` `path/to/file.test.ts`. `RETAIN-WITH-REASON` needs (a) an external contract that cannot migrate at once (third-party callers, public API) or (b) a staged rollout with a kill date and a follow-up issue; a `@deprecated` export left in place is not a resolution.
+- **Runbook tasks:** The runbook is groups of task blocks in build order (schema, then API, then UI). A group is `<!-- bkit:group N start -->`, `### TASK GROUP N: {title}`, its task blocks and `<!-- bkit:group N end -->`. Pack tasks into the fewest groups within the per-group plan caps your Context names (`bkit.workflows.plan.tasks`), never splitting off a 0-test docs or rebuild tail group when the prior group has room; bigger → split the group. A task is `<!-- bkit:task N start -->`, `- [ ] **TASK N:** {title}`, one sub-bullet per field and `<!-- bkit:task N end -->`, its number unique in the plan. Fields, uppercase: `**CREATE:**` / `**READ:**` / `**UPDATE:**` / `**DELETE:**` (`` `{symbol}` in `{file}`: {what} `` or `` `{file}`: {what} ``, one line per reference), `**DEPENDS ON:**` (task numbers, same or earlier group), `**DONE WHEN:**`, `**TEST FIRST:**`, `**TEST EXCEPTION:**`. `bkit tests plan-check` refuses task-like text outside blocks. `DONE WHEN` is short and checkable in the codebase (a file exists, a signature matches, a test passes, a behaviour shows). A task adding or changing logic names its own tests and fixes broken tests, never leaving tests to a later task. Behaviour tests come only from `Derived Test Matrix` rows, and a task crossing a boundary (DB, API, model, network, migration) pairs them with non-mock tests. An audit plan has one task per in-scope finding id, grouping findings only on one shared root cause while naming every id.
 - **TEST FIRST:** Each task carries a `**TEST FIRST:**` field after `DONE WHEN`. A behaviour change at the unit or integration tier lists one or more tests, within the per-task plan caps your Context names (tests, test files), one sub-bullet per test, each `` `{test file}` `` `` `{test name}` `` fails on {what goes wrong}: a repo-relative test file, the test name as the runner reports it or its last segments, and {what goes wrong} as the wrong behaviour a stub shows, not a literal assertion. When the planned failure prints a phrase no other failure would, put that phrase in double quotes inside {what goes wrong}, e.g. fails on the total "expected 12" being 0: `tests red` refuses a red whose failure message and failure text hold none of the quoted phrases. More tests or files → split the task. When a later task changes what an earlier task's planned test asserts, name that test on the later task's `TEST FIRST` too: the build records it failing again before the later task's code exists. No behaviour change (docs, config, pure refactor) or E2E / `@live` tier only → `n/a — {reason naming which}` on the field line. A regenerated baseline (a snapshot, a coverage list, a generated doc) is never a `TEST FIRST` test: regenerating it makes it pass, so it cannot fail first.
 - **Issue tasks:** A change-shape issue's `Tasks` blocks (`.bkit/trackers.md` § Issue shapes) seed the runbook. Each keeps its `DONE WHEN` and `TEST FIRST`, tightened and never weakened, and is renumbered in build order. An issue's `TEST EXCEPTION` is a request: copy it into its task word for word.
 
@@ -73,12 +73,18 @@ tools:
    - **Else** → `OPTIONAL`.
 10. Check that each capability the plan introduces has a `Reuse Inventory` row, per **Reuse Inventory** above. A missing row, an empty `Search performed`, a rejected `NEW` reason, or an untraced `[NEW]` / `EXTEND` row → `CRITICAL`.
 11. Check that each `Out of Scope` entry is `Exempt`, or `pulled in` naming what needs it, per **Out of Scope** above. Other required work parked out of scope is a `Blocking` deferral → `CRITICAL`.
-12. Check that no task scopes edits inside a `bkit:start` / `bkit:end` block. A task that does → `CRITICAL`, because `bkit upgrade` overwrites that block. The edit belongs below `bkit:end`.
+12. Check that no task edits inside a `bkit:start` / `bkit:end` block:
+    - **If** one does → `CRITICAL`, because `bkit upgrade` overwrites it. Edits belong below `bkit:end`.
 13. Sort findings into the three categories `CRITICAL`, `OPTIONAL` and `OUT OF SCOPE`.
-14. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
-15. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
-16. Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
-17. Set `Verdict` in **Create** with `Edit`:
+14. Write each finding under `## CRITICAL` or `## OPTIONAL` as one top-level `-` item with a bold lead and next sentence, indented sub-lines for its fields, no `###` headings, and no status field:
+    - **Location:** the file and line or section the finding targets, or omit when general.
+    - **Confidence:** `proven` (backed by an observed check), `likely` (backed by reading the artifact or code) or `possible` (suspected without direct proof).
+    - **Evidence:** the file, section, line or log that backs the finding. Security evidence names the place, never an exploit payload.
+    - **Prior:** the open finding id from `plan-review-open.md` on round 2 when this finding returns, or omit on round 1.
+15. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
+16. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
+17. Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
+18. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = no `CRITICAL` items.
     - `CONCERNS` = `CRITICAL` gaps for plan-update to apply, and no `FAIL` condition holds.
     - `FAIL` = a `CRITICAL` finding names a `Blocking` out-of-scope deferral that no plan edit recovers.
@@ -98,7 +104,13 @@ Lens: Scope audit — scope, criteria, verification.
 
 ## CRITICAL
 
-[Gaps that block plan progress: a missing or broken mandated section, a missing or vague `Acceptance Scenario` or `Derived Test Matrix`, a task with no scope or no verification step, a missing build task, a missing verification task, a task that edits inside a `bkit:start` / `bkit:end` block, missing traceability between a capability and its `Reuse Inventory` row, scope creep in the plan that must be removed, and a `Blocking` out-of-scope deferral. One top-level `-` item per finding. **If** none → `None`. Initially set to `PENDING`.]
+[Gaps blocking plan progress: a missing or broken mandated section, a missing or vague `Acceptance Scenario` or `Derived Test Matrix`, a task missing scope or verification, a missing build or verification task, a task editing inside a `bkit:start` / `bkit:end` block, missing traceability to a `Reuse Inventory` row, scope creep to remove, and a `Blocking` out-of-scope deferral. One top-level `-` item per finding, in the shape below. **If** none → `None`. Initially set to `PENDING`.]
+
+- **{Bold lead}.** {Next sentence explaining the gap and fix.} (plan edit)
+  **Location:** `{path}:{line}`
+  **Confidence:** {proven|likely|possible}
+  **Evidence:** {file, section, line or log}
+  **Prior:** {id, round 2 only}
 
 ## OPTIONAL
 

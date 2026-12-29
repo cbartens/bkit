@@ -1,0 +1,10 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+DONE — TASK 6: Check the load before `tests red`, `tests green` and `tests base` files — added waitForRoom/load-high to runTestFile, wired ctx.log and exit 81 in tests red/green and not-run unknown reason in tests base; tests.test.ts and tests-base.test.ts pass (298/298) (.bkit/core/engine/commands/workflow/junit.ts, .bkit/core/engine/commands/workflow/tests.ts, .bkit/core/engine/commands/workflow/tests-base.ts)
+DONE — TASK 7: Route exit 81 from `tests red` and `tests green` in the build workflow — added exit-81 re-run routes to all 4 sites in bkit-build.md, updated workflows.md Rationale and bkit-build.none.txt snapshot; render (307/307), local-gate-audit (50 passed, 3 skipped), instructions-coverage (37/37) pass; text ceiling workflows +38 words as planned for Q8 A (.bkit/core/workflows/bkit-build.md, .bkit/core/.bkit/workflows.md, .bkit/core/engine/render/__snapshots__/bkit-build.none.txt)
+DONE — TASK 8: Document the machine-load rule and regenerate — updated workflows.md, docs/testing.md, templates.md, cli.md, instructions.md (tests-changed-lock-wait + retired + remediate local entry), bkit-build-plan-gaps-remediate.md, and vitest.setup.ts (strip inherited LOCAL_STACK_LOCK_WAIT_S); ran instructions:sync, build, upgrade, bkit:generate, bkit-graphify build+register, bkit:graph:check, bkit check (0 write(s)), typecheck, lint, format, prose; instructions.test.ts (145/145), instructions-coverage.test.ts (37/37), local-gate-audit.test.ts (50 passed, 3 skipped), conventions.test.ts (16/16), tests-base.test.ts (15/15 under LOCAL_STACK_LOCK_WAIT_S=60), tests.test.ts (283/283) pass; package.json has maxLoadPerCore: 1; text ceiling check fails only on planned Q8 A overrun (prompts +50, workflows +38) (.bkit/core/.bkit/workflows.md, docs/testing.md, .bkit/core/.bkit/templates.md, .bkit/core/.bkit/cli.md, .bkit/instructions.md, .bkit/core/prompts/bkit-build-plan-gaps-remediate.md, vitest.setup.ts, docs/capabilities.md, DETAILS.md, dist/)

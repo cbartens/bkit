@@ -9,9 +9,11 @@
       }
     },
     "serena": {
-      "type": "stdio",
-      "command": "${HOME}/.local/bin/serena",
-      "args": ["start-mcp-server", "--context", "ide", "--project-from-cwd"]
+      "command": "/bin/bash",
+      "args": [
+        "-c",
+        "root=$(git rev-parse --show-toplevel) && exec \"$root/scripts/serena/bkit-serena-mcp.sh\""
+      ]
     }
   }
 }

@@ -124,6 +124,8 @@ export interface RequiredCall extends WorkflowCall {
   position: "pre" | "post";
   /** R1: under a `- **If**` / `- **Else**` bullet or `N. **If**` sub-step, in a sub-step a route line names as its target, or in a `**Name:**` block an `**If**` line picks. */
   branch: boolean;
+  /** True for calls after a branch-only `steps finish` in a section that also has a plain `steps finish`. */
+  afterBranchFinish?: true;
 }
 
 export interface WorkflowCall {
@@ -139,6 +141,8 @@ export interface ContractStep {
   keys: string[];
   /** The subset of `keys` the section writes: `steps finish|done --step=` and `step:"` literals. */
   writes: string[];
+  /** Subset of `writes` whose `steps finish|done` calls all sit inside conditional branches. */
+  branchOnlyKeys?: string[];
   /** Every `"{BKIT}"` call in the section, in order. */
   calls: RequiredCall[];
   /** True under a column-0 `**Run only if**` / `**Skip if**` line, or a `(Path X only)` heading. */
@@ -250,16 +254,20 @@ function branchLines(lines: string[]): boolean[] {
   const branch = lines.map(() => false);
   const targets = new Set<number>();
   const blocks = new Set<string>();
-  let ifIndent: number | null = null;
+  const ifStack: number[] = [];
   lines.forEach((l, i) => {
     if (l.trim() === "") {
-      branch[i] = ifIndent !== null;
+      branch[i] = ifStack.length > 0;
       return;
     }
     const indent = l.length - l.trimStart().length;
-    if (ifIndent !== null && indent <= ifIndent) ifIndent = null;
-    if (/^\s*(?:- |\d+\. )\*\*(If|Else)\*\*/.test(l)) ifIndent = indent;
-    branch[i] = ifIndent !== null;
+    while (ifStack.length > 0 && indent <= ifStack[ifStack.length - 1]!) {
+      ifStack.pop();
+    }
+    if (/^\s*(?:- |\d+\. )\*\*(If|Else)\*\*/.test(l)) {
+      ifStack.push(indent);
+    }
+    branch[i] = ifStack.length > 0;
     if (/\*\*(If|Else)\*\*/.test(l)) {
       for (const m of l.matchAll(/sub-step (\d+)/g)) targets.add(Number(m[1]));
       for (const m of l.matchAll(/→ \*\*([^*]+)\*\*/g)) blocks.add(m[1]!);
@@ -317,16 +325,50 @@ function sectionCalls(body: string): Array<RequiredCall & { line: number }> {
   // An optional finish below the step's own (a route arm's row) does not move the line.
   const finishes = perLine.flatMap((calls, i) => (calls.some(isFinish) ? [i] : []));
   const plain = finishes.filter((i) => !logical[i]!.branch);
+  const branchFinishes = finishes.filter((i) => logical[i]!.branch);
+  const firstBranchFinish = branchFinishes[0] ?? -1;
   const lastFinish = (plain.length > 0 ? plain : finishes).at(-1) ?? -1;
   return perLine.flatMap((calls, i) => {
     const inline = inlineArms(logical[i]!.text);
+    const afterBranchFinish = firstBranchFinish !== -1 && plain.length > 0 && i > firstBranchFinish;
+    const isBranchPost =
+      logical[i]!.branch &&
+      branchFinishes.some((f) => f < i) &&
+      (lastFinish === -1 || i < lastFinish);
     return calls.map((c, j) => ({
       ...c,
-      position: i > lastFinish && lastFinish !== -1 ? ("post" as const) : ("pre" as const),
+      position:
+        (i > lastFinish && lastFinish !== -1) || isBranchPost
+          ? ("post" as const)
+          : ("pre" as const),
       branch: logical[i]!.branch || inline[j]!,
+      ...(afterBranchFinish ? { afterBranchFinish: true as const } : {}),
       line: i,
     }));
   });
+}
+
+/** Row keys written only inside branch `steps finish` / `steps done` lines of a section. */
+function branchOnlyStepWrites(body: string): string[] {
+  const lines = body.split("\n");
+  const branch = branchLines(lines);
+  const plainWrites = new Set<string>();
+  const branchWrites = new Set<string>();
+  for (let i = 0; i < lines.length; i++) {
+    let text = lines[i]!;
+    const start = i;
+    while (text.endsWith("\\") && i + 1 < lines.length) {
+      i += 1;
+      text = `${text.slice(0, -1)} ${lines[i]!.trimStart()}`;
+    }
+    const keys = stepWrites(text);
+    if (keys.length === 0) continue;
+    for (const k of keys) {
+      if (branch[start]) branchWrites.add(k);
+      else plainWrites.add(k);
+    }
+  }
+  return [...branchWrites].filter((k) => !plainWrites.has(k));
 }
 
 /** Row keys a section writes (not merely names in a `steps gate --step=` read). */
@@ -385,6 +427,7 @@ export function deriveContract(
   const windowStart = starts.length > 0 ? Math.min(...starts) : -1;
   const windowEnd = closes.length > 0 ? Math.max(...closes) : Number.POSITIVE_INFINITY;
   const outsideWindow: WorkflowCall[] = [];
+  const pause = (DECISION_ROUTES as Record<string, { step: string } | undefined>)[workflow]?.step;
   const steps: ContractStep[] = sections.map((s) => {
     const inside: RequiredCall[] = [];
     for (const { line, ...c } of sectionCalls(s.body)) {
@@ -394,11 +437,15 @@ export function deriveContract(
       if (isStart || at < windowStart || at > windowEnd) outsideWindow.push(c);
       else inside.push(c);
     }
+    const writes = stepWrites(s.body);
     return {
       number: s.number,
       title: s.title,
-      keys: stepKeys(s.body).filter((k) => !VERB_ROW_KEYS.has(k)),
-      writes: stepWrites(s.body),
+      keys: stepKeys(s.body).filter(
+        (k) => !VERB_ROW_KEYS.has(k) && (k !== pause || writes.includes(k)),
+      ),
+      writes,
+      branchOnlyKeys: branchOnlyStepWrites(s.body),
       calls: inside,
       conditional: isConditionalSection(s.body),
     };
@@ -420,7 +467,6 @@ export function deriveContract(
   const outsideKeys = stepKeys(outside).filter(
     (k) => k.startsWith(`${workflow}-`) && !universe.includes(k),
   );
-  const pause = (DECISION_ROUTES as Record<string, { step: string } | undefined>)[workflow]?.step;
   const pauseRows = pause !== undefined && outsideKeys.includes(pause) ? [pause] : [];
   const named = new Set(sections.flatMap((s) => sectionCalls(s.body)).map(callKey));
   const contractBlock =
@@ -505,6 +551,8 @@ export interface Unit {
   keys: string[];
   /** Row keys this unit also writes that another unit owns (build Step 9 rewrites `build-plan-tests`). */
   shared: string[];
+  /** Row keys in `keys` written only inside conditional branches of this section. */
+  branchOnlyKeys: string[];
   calls: RequiredCall[];
   conditional: boolean;
 }
@@ -531,7 +579,8 @@ export function contractUnits(contract: Contract): Unit[] {
         .flatMap((f) => f.calls.map((c) => ({ ...c, position: "post" as const }))),
     ];
     const shared = s.writes.filter((k) => owner.has(k) && owner.get(k) !== s);
-    return { number: s.number, keys, shared, calls, conditional: s.conditional };
+    const branchOnlyKeys = (s.branchOnlyKeys ?? []).filter((k) => keys.includes(k));
+    return { number: s.number, keys, shared, branchOnlyKeys, calls, conditional: s.conditional };
   });
 }
 
@@ -665,6 +714,9 @@ export function check(
       prevVisit === undefined ? undefined : (postSlots.get(prevVisit) ?? freshSlots(prevVisit));
     const nextNames = (armsToo: boolean): boolean =>
       nextVisit?.unit.calls.some((c) => callKey(c) === key && (armsToo || !c.branch)) === true;
+    const hasLaterInGap =
+      nextIdx !== -1 &&
+      items.slice(i + 1, nextIdx).some((it) => it.kind === "call" && callKey(it.call) === key);
     const claimsPost =
       prevVisit !== undefined &&
       prevVisit.rows.at(-1) === prevIdx &&
@@ -673,7 +725,7 @@ export function check(
         (prevVisit.unit.calls.some(
           (c) => c.position === "post" && c.branch && callKey(c) === key,
         ) &&
-          !nextNames(false) &&
+          (!nextNames(false) || hasLaterInGap) &&
           (take(slots.arm, key) || !nextNames(true))));
     const insideVisit = prevVisit !== undefined && prevVisit === nextVisit ? prevVisit : undefined;
     // A post call journaled between its visit's own rows (above an arm's row) uses its slot.
@@ -800,8 +852,15 @@ export function check(
     const rowsOf = v.rows.map((i) => items[i]).flatMap((x) => (x?.kind === "step" ? [x.row] : []));
     const done = rowsOf.some((r) => r.status === undefined || r.status === "DONE");
     if (preJournal || !done) continue;
+    const branchOnly = new Set(v.unit.branchOnlyKeys);
+    const branchOnlyVisit =
+      branchOnly.size > 0 &&
+      v.unit.keys.some((k) => !branchOnly.has(k)) &&
+      rowsOf.length > 0 &&
+      rowsOf.every((r) => typeof r.step === "string" && branchOnly.has(r.step));
     const missing = new Map<string, WorkflowCall>();
     for (const c of v.unit.calls) {
+      if (branchOnlyVisit && c.afterBranchFinish) continue;
       if (!c.branch && !got.has(callKey(c)) && !missing.has(callKey(c))) {
         missing.set(callKey(c), { noun: c.noun, verb: c.verb, flags: c.flags });
       }

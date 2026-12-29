@@ -20,7 +20,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 bkit ships three folders. A file's path inside its folder is the path it lands at in the repo.
 

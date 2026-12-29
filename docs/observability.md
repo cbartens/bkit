@@ -39,7 +39,9 @@ flowchart LR
 | Signal | Producer | Where to read it |
 | --- | --- | --- |
 | Command result and exit code | CLI dispatcher | Standard output carries the result. Standard error carries diagnostics. |
-| Workflow steps, engine calls, corrections and CI handoff | Workflow commands | The feature's `status.jsonl` and close summary. |
+| Workflow steps, engine calls, corrections and CI handoff | Workflow commands | The feature's `status.jsonl` and close summary. Ship and local landing report every unconfirmed assumed accept there and in a `needs-decision` deferral (local landing runs `decisions pending --defer --root=<worktree> --fid=<FID> --month=<YYYYMM>` before it lands; a non-zero exit stops the landing); neither waits for an answer. |
+| Compaction recommendation (`compaction-advice`) | `bkit steps finish` | The feature's `status.jsonl`, step progress line and tracker comment; unreadable and fail-open diagnostics on stderr (`[bkit-steps]`). |
+| Compaction close counts & mid-step flag | `bkit workflows close` and `bkit stats` | `outcome.context` (`windowCrossedAdvised`, `windowCrossedUnadvised`, `sizeUnreadable`) in `.bkit/stats.jsonl`, `### Compaction recommendations` and the `> 1/5` mid-step hook decision flag in `bkit stats`, and undelivered-advice warnings on stderr (`[bkit-workflows]`). |
 | Compliance, counters, outcomes and completeness | Grader and workflow close | `.bkit/stats.jsonl` and the project stats report. |
 | Tool failures and tracker reporting failures | Command journal and tracker adapter | `.bkit/friction.jsonl` and the bounded diagnostics described below. |
 | Guard retries | `bkit guard retries` over the guard hooks' retry log | `.bkit/friction.jsonl` rows keyed `guard-retry-{rule}`, `recurrenceCount` = retries counted. The commands stay in the private outbox. |
@@ -100,13 +102,39 @@ Write friction in the active worktree's ledger. A failed friction write emits on
 
 A `bkit` command that fails before any write prints a structured error with `effects: none`, `correctable` and, for ledger appends, a `scope`; an uncertain write prints `effects: uncertain`. An append success prints a `receipt` (`operation`, `replayed`, per-row `key` and `ts`); a corrected retry adds `correction` (`scope`, `used`, `limit`, `verified`). Status rows `correction-rejected`, `correction-candidate`, `correction-succeeded` and `ci-handoff` record the recovery path in the run's status log; a runless (standalone) invocation keeps its correction events in `<outbox>/invocation-context/<id>.corrections.jsonl` next to the receipt (the `invocation-context/` folder is `0700`, the `<id>.corrections.jsonl` file `0600` whether created or found), and its two-retry budget is per invocation. None of them stores a secret, a row body or a token. A ledger operation's intent (the prepared row bytes) and receipt live in `<git common dir>/bkit-outbox/ledger-operations/<root hash>.jsonl` (0600 file, 0700 directories), never in a committed or unioned path, so no row body reaches committed content through the operation store.
 
+**Decision rows in the run summary.** Each decision revision a run appends is linked by a `decision-ledger-append` row in that run's `status.jsonl`, carrying the invocation, step, key and exact `ts`. `bkit workflows summary` matches the links to canonical winning rows, so the summary lists only its own run's agent-written rows, each with its key, step and deciding goal, under `## Decisions Taken Without You`. Each choice line there built from a `decision-answer` row carries `({by}, {why}, {runtime})` after its reason, so it names who decided (`worker` or `manager`) before how. If the ledger write succeeds and the link write fails, the call exits with the stage error `decision rows reached {ledger}, but linking them to the run's status.jsonl failed (...); repeat the identical call (operation {id}) to finish the link`. An in-run decision append with no `--operation` gets one the engine issues from the invocation and the rows, so repeating the identical call writes the missing link and no second ledger row. Agent-written rows since the run began that have no link (legacy rows, or another run's) are not attributed: the summary prints one line saying linkage is unavailable and how many rows it skipped. A build summary whose decision answer has `by: manager` reads CONCERNS, never PASS, and lists each such item with its question number and decision file.
+
+**Manager unsticks in the run summary and managed Failure Path hand-off.** When active-run `directed-fix` (`by: manager`) rows exist in `status.jsonl`, `bkit workflows summary` emits `## Manager Unsticks` with distinct episode count, commit row count, step, effort and model before and after, commits, files and why, omitting the section when zero episodes exist and excluding `by: owner` rows. In a managed run, `bkit workflows fail` exits 8 (`handoff: "manager"` or `"owner"`) before writing or releasing the lock while episodes remain or owner confirmation is needed, and exits 17 when `bkit.workflows.<workflow>.escalate` is missing or invalid.
+
 ## Log Format
 
 `.bkit/core/engine/shared/log-prefix.ts` supplies the install-side prefix. The noun/verb dispatcher in `.bkit/core/engine/commands/lib.ts` uses `logTag(noun)` and separate stdout and stderr writers. A diagnostic identifies the subsystem and the event. Keep credentials, personal identifiers and raw provider payloads out of diagnostics. Private harvest inputs and tracker attribution have separate handling in `docs/security.md` § PII.
 
 `[{Context}]` brackets are load-bearing, because consumer CI log-drain / grep alerting depends on this pattern. NEVER drop the brackets.
 
-One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
+One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, `[bkit-review]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
+
+### `[bkit-decisions]` prefix
+
+Decision pause engine (`commands/workflow/decisions.ts`). Canonical stderr grep patterns:
+
+- `[bkit-decisions] Q{n} Accept refused ({cause}): owner only (workflow:build.test-exception) — next: {re-run bkit tests replay | escalate to --by=owner}` — emitted on exit `7` (`EXIT_OWNER_ONLY`) when `bkit decisions apply --by=manager` refuses an `UNPROVEN` `Accept`; closed cause enum: `missing-proof`, `verdict-not-equivalent`, `blob-drift`, `block-drift`, `file-hash-drift`, `title-unparseable`. Logs only question number, cause enum, authority point and fixed next-action hint (no file contents or secrets).
+
+### `[bkit-review]` prefix
+
+Shared findings engine (`commands/workflow/review.ts`, `commands/workflow/review-findings.ts`). Canonical stderr grep patterns:
+
+- `[bkit-review] warning: {source}: all {N} finding(s) omit **Confidence:**; treating as likely` — every finding in a review report omitted `**Confidence:**`; `steps finish` also appends a best-effort `.bkit/friction.jsonl` row.
+- `[bkit-review] ignored finding-check for {id}: key mismatch (row={rowKey}, finding={findingKey})` — a `finding-check` row matched an active finding id whose key differed from the snapshot.
+- `[bkit-review] ignored finding-check for {id}: unknown id and key` — a `finding-check` row did not match any finding id or key in the active run's snapshot.
+- `[bkit-review] stale-evidence git diff failed for {sha}: treating all checked findings as stale` — `git diff --name-only` failed for a recorded check commit, so every checked finding is treated as stale.
+- `[bkit-review] round-{round} base commit "{sha|missing}" unresolved; falling back to whole-run diff` — `bkit review open` could not resolve the prior round's base commit and wrote the full run diff instead.
+
+### `[bkit-check]` prefix
+
+Drift-check stderr (`bkit check`). Canonical grep patterns:
+
+- `[bkit-check] bkit.providers.autoCompactWindow changed to {value}: run bkit upgrade` — emitted when every non-version drifting file is an existing `.claude/agents/bkit-*.md` mirror differing solely on its `autoCompactWindow:` frontmatter line, with no independent `.bkit/version`, marker-staleness or missing-hook drift.
 
 ### `[bkit-comply]` prefix
 
@@ -118,17 +146,54 @@ Compliance grader stderr. Canonical grep patterns:
 
 ### `[bkit-telemetry]` prefix
 
-`bkit workflows close` writes the `counter` + `outcome` rows via `bkit ledgers append --ledger=stats`; a failed append is logged (`telemetryWritten` false), the close continues. `bkit runs dispatch` re-appends the outcome with its CI dispatch, fail-open too. Grep patterns:
+`bkit workflows close` writes the `counter` + `outcome` rows via `bkit ledgers append --ledger=stats`; a failed append is logged (`telemetryWritten` false), the close continues. `bkit workflows fail` also appends a best-effort `ending: "failed"` `outcome` row (with `cause`, `failedStep`, five-way time `split`, and `testsLock`) when the run holds its lock token and status log. `bkit runs dispatch` re-appends the outcome with its CI dispatch, fail-open too. When `outcome.unsticks` is present, the close markdown table from `workflowTelemetry` includes an `unsticks.episodes` row alongside the run's other metrics. Grep patterns:
 
 - `[bkit-telemetry] stats rows not written: {reason}` — close append failed (row refused or file write failed).
 - `[bkit-telemetry] stats.jsonl not found — no telemetry rows yet` — in the close `report` when the ledger is absent.
 - `[bkit-telemetry] outcome not restated: {reason}` / `no {workflow} workflow-done row with parentSha — outcome not restated` / `no {workflow} outcome row for {sha} — outcome not restated` — dispatch re-append skipped.
 - `[bkit-telemetry] {kind} row {key} not written: {reason}` — harvest scan row failing its totals check, on stderr; not appended.
 - `[bkit-telemetry] {kind} row not written: {reason}` — a `completeness` row the close could not append (`{kind}` is `completeness`); the close continues.
+- `[bkit-telemetry] {host} chats not listed: {message}` — the close could not list one host's chats linked to the run; `outcome.models` gets no chat entries from that host, the `outcome.context` block skips that host, and the close continues. Other hosts' chats are still listed.
+- `[bkit-telemetry] {host} chat not read: {message}` — the close could not read one linked chat; its `main` entry has an empty model and effort, the `outcome.context` block skips that chat, and the close continues.
+- `[bkit-telemetry] {host} subagent chat has no timed model calls; left out of outcome.context` — a subagent chat on Antigravity, OpenCode or Codex has model calls but none with a time, so the close cannot place them in the run; logged once per host per close.
+- `[bkit-telemetry] run has a Cursor chat: idle left unmeasured` — the run's hosts include Cursor, or its closing chat is on Cursor; Cursor's local files hold a chat's start and end times only, never per-call times, so the close records the outcome's `time.split.idle` as `null` instead of counting the Cursor stretch as idle.
+- `[bkit-telemetry] {host} chat not read` — one chat file of the run's chats on that host could not be read (no permission, not valid zstd), so the close drops every time of that host from the idle measurement. A single-host run records `time.split.idle` as `null`; on a multi-host run the other hosts still count.
+- `[bkit-telemetry] chats yielded fewer than 2 timestamps in run window` — the chats the run counts (Claude Code, Codex, OpenCode, Antigravity) gave fewer than 2 timed records between the run's start and close; the close records the outcome's `time.split.idle` as `null`.
+- `[bkit-telemetry] chat file {name} not read: {message}` — the chat reader (`shared/chats.ts`, used by the close and `pnpm harvest`) could not open, read or unpack one chat file (not valid zstd, no permission); that file gives no records, and the other files are still read. A file that no longer exists gives no records and no line. `{name}` is the file name, with no folder path.
+- `[bkit-telemetry] antigravity workspace URL has no local path: {message}` — an Antigravity conversation names a workspace `file:` URL with a host other than `localhost` or an encoded `/`; listing skips that conversation, and reading it gives no workspace.
+- `[bkit-telemetry] antigravity chat {id} metadata not read: {message}` — an Antigravity conversation database holds a metadata table this reader does not know; its model calls are still read, with no workspace, slug or start time.
+- `[bkit-telemetry] agent file {file} not read: {message}` — the close could not read the agent file bkit installed for a subagent (a folder, no permission); that agent's `configured` entry gets no model or effort. A missing agent file gives no line. `{file}` is relative to the checkout.
+- `[bkit-telemetry] {host} {field} dropped from outcome.models: {rule}` — the close found an `agent`, `model` or `effort` (`{field}`) outside the `ModelEntry` bounds (`.bkit/jsonl.md` § Per-Kind Fields, `outcome`); that field is empty in the entry. The line never holds the value.
+- `[bkit-telemetry] host records not read: the state dir is not private to this user` — `bkit workflows start` or the close found the session-start hooks' state dir failing the hooks' own check (a symbolic link, another user's, or writable by others); no hook record names the host, so the parent-process walk decides it.
+- `[bkit-telemetry] host record {name} not read: {message}` — the hooks' reader refused one record file in that dir (a file swapped mid-read, no permission); that record is skipped and the others are still read.
 - `[bkit-telemetry] journal looks dead at close: no engine-call rows for this run; the completeness verdict cannot be trusted` — `bkit workflows close` found no `engine-call` row for the run; one line per close on stderr, stdout and the exit code unchanged.
 - `[bkit-telemetry] journal write failed: {message}` — the engine-call / friction journal at command dispatch could not write a row; logged once per command run, the command's exit code is unchanged. An invocation-bound call (`--invocation`) writes its `engine-call` row to the issuing run's own `status.jsonl`, never another worktree's, so `bkit completeness check` counts it; `bkit status invocation` records itself as the run's `invocation` event instead, and a runless audit or utility invocation writes no row.
 
 The journal seam writes `engine-call` and `friction` rows to the active run's `status.jsonl` / `.bkit/friction.jsonl`. `BKIT_ENGINE_JOURNAL=off` is its kill switch: any other value (or unset) leaves it on. A command git launched (a hook, seen by `GIT_EXEC_PATH` in its environment) writes no `engine-call` row; its friction row is still written. A command run while the run's repo has a rebase paused (its git dir holds `rebase-merge` or `rebase-apply`) writes no `engine-call` row either, so `git rebase --continue` finds no unstaged change in the tracked `status.jsonl`. Rows are evidence for `bkit completeness check`; the seam never changes an exit code.
+
+### `[bkit-steps]` prefix
+
+Step-command stderr from `bkit steps finish`. Compaction advice is fail-open and never changes the step's exit code or commit. Setting `BKIT_COMPACTION_ADVICE=off` disables the once-per-chat compaction recommendation. Any other value or an unset variable leaves it on. Canonical grep patterns:
+
+- `[bkit-steps] compaction advice: size unreadable for {platform} chat {fingerprint} ({reason})` — the live context-size reader returned `missing`, `unparseable`, `no-tokens` or `oversize-record`. The command logs this line once per chat per run alongside one `compaction-advice` row with `result: "unreadable"`.
+- `[bkit-steps] compaction advice error (fail-open): {message}` — an unexpected error occurred during compaction advice preparation, finalization or rollback. The step exit code, comment and commit stay intact.
+- `[bkit-steps] {artifact}: observational candidate coverage cannot tick tasks or complete production verification` / `[bkit-steps] {artifact}: invalid candidate review coverage cannot complete production verification` / `[bkit-steps] pending full review ...` — `bkit steps finish` refused observational or invalid candidate output, or a mismatched/incomplete report while a pending full review obligation remained open (`bkit tasks tick` uses the same `candidateCompletionProblem` messages on `--green {greenArg}`).
+
+### `[bkit-context]` and `[bkit-status]` disabled candidate diagnostics
+
+Disabled candidate selection, pending expansion persistence and resume recovery emit bounded stderr lines using their owning command prefixes (`commands/workflow/context.ts`, `commands/workflow/status.ts`) with run, attempt, invocation and reason fields and no secret or raw diff content:
+
+- `[bkit-context] full review required: {reasons}` — candidate selection fell back to full review (for example, first review, missing/stale/non-ancestor/merged/partial evidence, intermediate earlier obligation change, unbacked plan tick or missing mechanical-gate-first routing proof).
+- `[bkit-context] pending full review: run {run} attempt {attempt} {invocation}: {reason}` — persisted in the existing context/report artifact before full expansion starts.
+- `[bkit-status] pending full review: {reason} — existing attempt and decision allowance retained` / `[bkit-status] pending full review with uncertain provenance — existing attempt and decision allowance retained` — `bkit status resume` resumed a pending full review (or restarted full on uncertain handover) without resetting attempt or decision allowances.
+
+Fix-loop `step-done` rows record additive `trend` (`closing|stuck|worse|unknown`), `tier` (`normal|raised`), `model`, and `effort` so pass rate and cost of raised rounds can be compared against normal rounds. When interpreting real-run telemetry across hosts, note that Google `gemini-4-neon` raises `bkit-build-plan-gaps-remediate` via same-model effort step-up (`medium` → `high`) rather than a model swap, and `opencode-go` clamps `xhigh` to the gateway's supported variant ceiling. Missing or invalid raised-subagent settings in `.bkit/core/.bkit/prompts.md` or missing installed agent files on a known host fail loudly (exit 1 / `EXIT.NO`) rather than falling back to a hidden default, while invalid CLI flag values (such as `--tier` or `--trend`) fail with exit 2 (`EXIT.USAGE`).
+
+### `[bkit-workflows]` prefix
+
+Workflow lifecycle stderr (`bkit workflows close`). Canonical grep patterns:
+
+- `[bkit-workflows] compaction advice: undelivered recommendation from step {step} for chat {fingerprint}` — emitted once per unclosed `compaction-advice` `advised` (`posted: false`) row that had no later `delivered` row before close.
 
 ### `[bkit-status-holes]` prefix
 
@@ -165,7 +230,7 @@ Run-completeness check (`checks/status-holes.ts`, `bkit completeness check`). Ad
 
 ### `[bkit-stats]` prefix
 
-`bkit stats` stderr; the report itself goes to stdout and `.bkit/stats.md`. Always exits 0.
+`bkit stats` stderr; the report itself goes to stdout and `.bkit/stats.md`. Always exits 0. When a source's outcomes record manager unsticks, the report emits `### Manager unsticks` with episode, run and commit row totals plus a before/after effort and model transition table, and omits the section when zero episodes are recorded.
 
 - `[bkit-stats] wrote .bkit/stats.md` — report written.
 - `[bkit-stats] stats error (fail-open): {message}` — unhandled error; nothing written.
@@ -319,7 +384,7 @@ Every phase workflow header (`bkit-{design,plan,build,debug,ship}.md`) carries a
 
 1. **Ledgers** (`ledgers.ts`): copies `.bkit/stats.jsonl` and `.bkit/friction.jsonl` of bkit and of every repo in `harvest/consumers.md` (one absolute path per line) into `harvest/` (a row without `repo` gets the repo's `owner/repo`); then prunes every friction row and every `chat` / `run` row from the repos (§ `[bkit-harvest]` prefix; `.bkit/jsonl.md` § Friction Is a Drained Queue). `docs/deferrals.jsonl` / `docs/failures.jsonl` counted only.
 2. **Scan** (`bkit-harvest.mjs`): every chat on this machine (any repo, any host) and the run logs of every repo they ran in → `chat` and `run` rows appended to `harvest/stats.jsonl`.
-3. **Run check:** each repo's workflow `outcome` rows against `run` rows, joined on `run.parentSha`; mismatches listed. `utility` (direct-chat) `outcome` rows have no run log and are left out.
+3. **Run check:** each repo's workflow `outcome` rows against `run` rows, joined on `run.parentSha` (or `(repo, workflow, time.start)` for `ending: "failed"` rows); mismatches listed. `utility` (direct-chat) `outcome` rows have no run log and are left out.
 4. **Report:** `harvest/stats.md` = chat / run report + run check + the `bkit stats` sections over every repo's ledger rows, workflow rows and `utility` rows in separate sections (`.bkit/jsonl.md` § Ledgers & Writers).
 
 `harvest/` is gitignored and not backed up by bkit: after a prune it is the sole copy of those rows. Run by hand at least every few weeks: hosts delete old chats. Each repo's own report is `bkit stats` → `.bkit/stats.md` (committed).
@@ -361,20 +426,36 @@ pnpm harvest --rescan    # after a change to how the scan counts: re-read every 
 - Workflow named only in the host's summary → `issue.source: "summary"`: issue kept, not a workflow run.
 - Codex's guardian (the reviewer that checks the agent's actions) runs as subagents named `codex-guardian`: their tokens count, but the workflow-or-workbench split leaves them out.
 - Tokens by type, never dollars: `input` (fresh), `cacheWrite`, `cacheRead`; `read` = sum. `usage` per model, main chat and total; per agent type under `agents.byAgent`. Claude logs subagent `output` ~12x low → `outputEst` (chars / 4). Per agent: peak context and context at the 10th call per instance, compactions and post-compaction `.agents/rules.md` re-reads (`compactionRulesRereads`, at most one read per compaction before the next compaction, summed into `usage.total.compactionRulesRereads`), tool mix (`read`, `edit`, `grep`, `shellRead`, `shellList`, `tests`, `serena`), plan-file reads (whole file vs a line range). `bkit stats` also aggregates `compactions` and `compactionRulesRereads` when recorded on `outcome` rows. Fields say `context`; `schema: 2` rows' `ctx` / `ctxPeak` are renamed on read.
-- Per run: a chat's tokens split by run (`usage.byRun`, main chat vs subagents). A chat belongs to a run when the run's `session` status rows name it, or same repo, issue and overlapping time; each model call goes to the run whose first-to-last status row window holds it. The run row sums them (`usage`); `null` when a chat lacks call times (Antigravity, Cursor).
+- Per run: a chat's tokens split by run (`usage.byRun`, main chat vs subagents). A chat belongs to a run when the run's `session` status rows name it, or same repo, issue and overlapping time; each model call goes to the run whose first-to-last status row window holds it. The run row sums them (`usage`); `null` when a chat's calls carry no time (Cursor, or an Antigravity chat whose calls name no step with a time).
 - Row shape: `.bkit/jsonl.md` § Generic Fields, § Shared Blocks, § Per-Kind Fields — every total computed from its parts at write and checked; a row that fails is not written (`[bkit-telemetry] … not written: <reason>` on stderr).
 - `run` rows: one per run in `docs/plans/<YYYYMM>/logs/<FID>/status.jsonl`, main checkout and `.worktrees/*` (largest copy wins); new row when the log grows, its counted chats change or it settles. Fields → `.bkit/jsonl.md` § Per-Kind Fields.
   - `ending`: last end row (a close after it writes its own). `close-failed` = work done, close failed (CI never started, or a failed row), until a later close starts CI → `done`. No end row → `decision-pause` (`build-decision-*.md` `Status: OPEN`), else `stopped`. `held` = the last `workflow-done` row says `ending: held`, which marks a local build that published nothing. That row and the `outcome` row also carry `publish: false`. `ci` = each close's CI dispatch.
-  - Active minutes: chat spans (main + subagents) split at gaps over 5 min; a run's = overlap with the spans of counted chats naming its issue (command or summary); per step too. A tool call over 5 min counts as idle.
-  - Steps: count, total minutes (since the previous status row; `session` / `owner-pause` / `owner-answer` rows skipped), active minutes; `steps.total` beside `steps.byStep`.
+  - Active minutes: chat spans (main + subagents) split at gaps over 5 min; a run's = overlap with the spans of counted chats naming its issue (command or summary), excluding recorded `ownerWait` pauses and keeping recorded `tests` and `lockWait` intervals immune to 5-minute idle gaps; per step too.
+  - Steps: count, total minutes (since the previous status row; `session` / `owner-pause` / `owner-answer` / `test-span` rows skipped), active minutes; `steps.total` beside `steps.byStep`.
   - Owner waits (`owner`): each stop from an `owner-pause` row to the next `owner-answer`, with its reason; open stops marked; minutes since the same log's previous run.
   - Lines (build, debug): git first → last `run.parentShas`, first-parent, cut at merges (dev syncs out); `lines.total` beside code / tests / docs; `docs/plans/**` and jsonl ledgers out.
   - Build: verify rounds (verdict, failures, test-order gaps in the `` `kind` `` and older `` `kind` xN `` formats), gaps-remediate strategy, holistic verdict, challenge findings by severity (the tasks `bkit challenge merge` appended, plus its LOW deferral rows), the challenge size gate (small skips challenge-1; `bkit stats` counts runs by size), task reds. An earlier build's report counts only if written before the next build started, else `null`.
   - Plan: `plan.total` (tasks, kb) beside `plan.groups`, each with per-task tests and test files (from `TEST FIRST`; `null` without it), read between the plan's `bkit:group` / `bkit:task` markers. Old-format runs: `plan.subPlans` (`null` before `Test first`), complexity check verdict and tasks checked. Report: groups, tasks without tests, median / p90 / max, tasks per count, an old-format check's `Session Fit Estimate` quoted from the local file (never stored).
 - Report: by week (versions, runs, tokens by type), bkit version x workflow, platform, model (host spellings merged), agents (tokens, cache share, context peaks, turn-10 context, tool mix, plan reads), by feature (chats, run and active minutes, tokens, tasks, code / test lines, per-task and per-100-line ratios, `-` under 100 lines, verify FAILs, debug after ship), runs by ending (closes where CI never started, by reason), tokens and owner waits per run (last 30), verify loop (gaps per round), plan shape, minutes per step, recent bkit chats with links, biggest chats.
-- Host databases: opened `immutable` or via the host's WAL; WAL without `-shm` → temp copy; nothing written beside them. Node 22.5+ (`node:sqlite`), else those hosts read empty.
+- Host databases: always copied, with their `-wal` when there is one, into a private `bkit-chats-db-*` folder that `mkdtemp` makes under the OS temp dir, and opened read-only there; the folders are removed on process exit, and nothing is written beside the host's files. Node 22.5+ (`node:sqlite`), else those hosts read empty.
 - Growth: ~2 KB a `chat` row; ~450 chats + ~30 runs a month, plus a row per scan for each changing open row and one on settling → `MAX_ROWS_BEFORE_ROLLUP` (5000) in 6 to 9 months.
 - Tests: `pnpm test:harvest` (script), vitest `scripts/harvest/*.test.ts` (ledger step).
+
+## Step 15 test-proof replay observability
+
+- **Canonical `[bkit-tests]` stderr log signatures:**
+  - `[bkit-tests] replay skipped <test> (<testName>): <skipReason>` — emitted when `bkit tests replay` safe-skips a test under a closed `ReplaySkipReason`.
+  - `[bkit-tests] replay copy filtered <entry>: build-output entry skipped` — emitted once per entry when `tests-base.ts` filters compiled build-output directories (`dist`, `build`, `.next`, `out`) from `worktreeCopy`.
+  - `[bkit-tests] replay floor rejected <test> (<testName>): state=<redState>` — emitted when pre-fix replay fails the mechanical floor (`judgeRed !== "red"`).
+  - `[bkit-tests] replay legacy red-log unreadable (<path>): <reason>` — emitted when a legacy `build-tests-red` row lacks structured failure fields and its fallback log is missing or unreadable.
+  - `[bkit-tests] replay reviewer output invalid (<artifact>): <reason>` — emitted when `bkit tests replay --apply` rejects malformed or unfinished reviewer output.
+  - `[bkit-tests] replay apply rejected <test> (<testName>): <reason> (expected=<expected>, actual=<actual>)` — emitted when `--apply` rejects a verdict fail-closed on hash mismatch, failed floor, or live hash drift.
+  - `[bkit-tests] replay candidate-check <test> (<testName>): <reason>` — emitted when the current test does not pass, or its path is unsafe or missing.
+  - `[bkit-tests] replay worktree/install failed at <sha>: <reason>` — emitted when the pre-fix checkout or its install fails.
+  - `[bkit-tests] replay cleanup failed for <path>: <reason>` / `[bkit-tests] replay cleanup could not read <path>: <reason>` — emitted when a temporary checkout could not be removed or listed.
+- **Friction hooks:** malformed or incomplete `@bkit-build-test-proof` output appends a best-effort `tool-failure` row to `.bkit/friction.jsonl` (`step: "build-test-proof"`) without aborting Step 15.
+- **`tests-replay` `test-span` rows:** isolated pre-fix replay and live candidate checks record `test-span` rows with `step: "tests-replay"`, including `outcome: "load-high"` with `waitMs` populated from `room.waitedS * 1000`. `testsLockBlock()` counts `load-high` spans in both `waitMinutes` and `giveUps`.
+- **`outcome.build.testProof` counters:** computed from active-run `test-replay-receipt`, `test-proof`, `test-proof-apply`, and `decision-answer` rows at close and aggregated by `bkit stats` and `harvest/stats.md`: `unprovenInput`, `replayAttempted`, `replayRed`, `replayRejectedFloor`, `replaySkippedByReason`, `verdictReplayProven`, `verdictHistoryEquivalent`, `verdictOwnerRequired`, `reviewerErrors`, `hashDriftRefusals`, `managerVerifiedClosures`, and `ownerWaivers`.
 
 ## Open questions
 
