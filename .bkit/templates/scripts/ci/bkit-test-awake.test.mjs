@@ -2256,6 +2256,71 @@ test(
   },
 );
 
+test(
+  "waits for a worker whose parent exits before ps answers",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.ok(realPs, "the fixture needs a ps to slow down");
+    // The runner starts the worker and exits as soon as Ctrl-C reaches it, so the worker has lost
+    // its parent before a slow ps can list it.
+    const fixture = cancellationFixture(
+      t,
+      (worker, dir) => [
+        "--shell",
+        `${quote(process.execPath)} ${quote(join(dir, "runner.cjs"))} ${quote(worker)}; echo later > ${quote(join(dir, "later"))}`,
+      ],
+      (dir, env) => {
+        writeFileSync(
+          join(dir, "runner.cjs"),
+          `
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { spawn } = require("node:child_process");
+          process.on("SIGINT", () => process.exit(130));
+          spawn(process.execPath, [process.argv[2]], { stdio: "inherit" });
+          fs.writeFileSync(path.join(__dirname, "runner"), String(process.pid));
+          setInterval(() => {}, 100);
+        `,
+        );
+        // Only the wrapper under test gets this PATH; the test's own ps calls stay fast.
+        const bin = join(dir, "bin");
+        mkdirSync(bin);
+        writeFileSync(join(bin, "ps"), `#!/bin/sh\nsleep 0.35\nexec ${quote(realPs)} "$@"\n`, {
+          mode: 0o755,
+        });
+        env.PATH = `${bin}:${env.PATH}`;
+      },
+    );
+    await until(
+      () => existsSync(fixture.file("ready")) && existsSync(fixture.file("runner")),
+      "worker readiness",
+    );
+    const { pid } = JSON.parse(readFileSync(fixture.file("ready"), "utf8"));
+    const runnerPid = Number(readFileSync(fixture.file("runner"), "utf8"));
+    // Time for the wrapper to have seen the worker while its parent was still there.
+    await delay(2000);
+    // As a terminal's Ctrl-C does, signal the whole process group at once.
+    fixture.killGroup("SIGINT");
+    await until(() => existsSync(fixture.file("cancelled")), "worker cancellation");
+    await until(() => !isRunning(runnerPid), "runner exit");
+    await delay(1500);
+    assert.equal(
+      isRunning(fixture.child.pid),
+      true,
+      "the wrapper returned before its worker finished",
+    );
+    writeFileSync(fixture.file("release"), "finish cleanup");
+    const [code] = await fixture.closed;
+    assert.equal(code, 130);
+    assert.equal(existsSync(fixture.file("finished")), true);
+    assert.equal(existsSync(fixture.file("later")), false);
+    assert.equal(isRunning(pid), false);
+  },
+);
+
 test("--hold-s and --grace-s need whole numbers", () => {
   for (const args of [
     ["--hold-s", "abc", "--", "true"],
