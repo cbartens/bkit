@@ -39,7 +39,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 **Protocol:** Work through this file exactly as written.
 
 - **Rules file:** Read `.agents/rules.md` → follow all rules, § Orchestrator Rules and every § Manager Rules (also under `Project Rules`) included.
-- **Order:** Run § Set up the run and § Opening round once, then loop until done.
+- **Order:** Run § Set up the run and § Opening round once, then loop until done. Once the opening round is done, a restart repeats only its steps 1-2 and the re-sweep in its step 7.
 - **Host tools:** Take every host action from § Host tools. An action marked `(probe)` is untested: try it on a throwaway worker before you rely on it.
 - **Plain English:** Lead with the answer, name each term once, and keep paths, commands, keys and numbers exact.
 - **Do it yourself first:** Run every check that `direnv`, a local CLI or an MCP server can reach, with repo credentials for read-only checks. Leave the owner only what needs their sign-in, portal or approval.
@@ -111,23 +111,29 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 3. Keep feature worktrees at `.worktrees/{FID}` in the main checkout. **If** the host blocks that path:
    - Name both paths and each queued workflow that needs a new worktree, ask the owner once and keep that layout for the run. bkit adopts the host's checkout.
    - Let workers in existing `.worktrees/{FID}` continue after you verify their branch.
-4. Read the parent issue, its newest comments and the issue behind a linked comment. The latest handover wins.
+4. Read the parent issue, its newest comments and the issue behind a linked comment.
    - Keep all run files in `{RUN_DIR}` = `<git-common>/bkit-outbox/manage/{PARENT}`, never in a session scratchpad. `git rev-parse --path-format=absolute --git-common-dir` prints `<git-common>`.
    - Save large tracker pages there and parse them in Bash.
    - Put only files the run can lose at any time, such as test temp folders and Git backups, in the repo-root `tmp/`.
-   - **If** the handover names another run folder → copy the run files it names into `{RUN_DIR}`.
+   - **If** `{RUN_DIR}/active` exists → another manager may have this run. Ask the owner, and change nothing until they answer.
+   - **If** `{RUN_DIR}/notes.md` exists → this is a restart:
+     - Recover as in § Watch and recover context, step 5.
+     - Take the scope, the next question number, changed prompt lines and every setting the owner has not given in this chat from the run summary.
+   - **If** the status comment names a branch or commit that this checkout lacks → ask the owner to push it from the other computer, hold that issue and carry on with the rest.
 5. Create `<git-common>/bkit-outbox/manage/{PARENT}/active` listing the bound child FIDs, which activates Group 2 authority and the managed Failure Path hand-off. Update it on scope changes.
    - Write your host (`claude`, `codex`, `cursor`, `opencode` or `antigravity`) as one line into `host` beside `active`, so a pause prints that host's owner command.
 6. Run `bkit status`. **If** the host is not installed → point briefs to `.bkit/core/workflows/bkit-{WORKFLOW}.md`, and ask in § Opening round to install it on `dev`.
 7. Check that the `Landing` route works in this repo. **If** it does not → say why. NEVER switch from `local` to `pr` without the owner's yes.
 8. **If** the repo vendors a local bkit archive → rebase any worktree missing its latest commit on `dev` (`git merge-base --is-ancestor {COMMIT} {BRANCH}`) at the next step boundary (for builds, after a passing group gate), refresh dependencies and verify that `bkit check` exits 0.
 9. Read `.bkit/workflows.md` § Concurrency lock and `Publish resolution` (under `/bkit-build`), and run `bkit ledgers query --ledger=decisions`. Rows with `decided.by: owner` stand, and `Decision order` weighs the rest.
-10. Initialise the manager notes, `{RUN_DIR}/notes.md`, with scope, order, decisions, open questions, held work, landing chores, unpushed landings, alerts sent, actual test slots (`BKIT_TEST_SLOTS` or the lock default) and the next free question number (`Q1` for a new run).
-    - Keep worker IDs and routing here, never in `docs/decisions.jsonl`.
-    - Append a timed entry after every event.
+10. Keep the manager notes in `{RUN_DIR}/notes.md`, opening with the run summary (§ Watch and recover context, step 4):
+    - **If** the file does not exist → create it, and number the next question one above the highest already posted, else `Q1`.
+    - **If** the run started on another computer → fill the summary from the status comment, the tracker and the pushed branches.
+    - Keep worker IDs and routing in the notes, never in `docs/decisions.jsonl`.
+    - Append a timed entry to the log below the run summary after every event.
 11. Run the repo's static, lint and build checks (plus any in `.agents/rules.md` § Project Rules) on local `dev` before branching, and resolve or escalate each failure.
 12. Read quota (§ Quota) and record the first sample.
-13. Save this prompt with `cp .agents/skills/manage/SKILL.md "{RUN_DIR}/prompt.md"`, never by retyping it. It replaces any prompt an earlier handover names.
+13. Save this prompt with `cp .agents/skills/manage/SKILL.md "{RUN_DIR}/prompt.md"`, never by retyping it.
     - **If** `grep -c '^## Reports and finish' "{RUN_DIR}/prompt.md"` does not print `1` → ask the owner to save the prompt there.
     - Set its header lines, and any other line the owner changed, to this run's values, and add `**Parent:** {PARENT}` above them.
 
@@ -188,6 +194,12 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - **If** `ask: false` → apply the file's recommendation with `bkit decisions apply --by=worker --point={POINT} --file={FILE}` (`bkit decisions route --rerun --file={FILE}` for load-only red gates), and record step and goal as assumed in the manager notes. List any differing pick under `Open for you`.
    - **If** `ask: true` → answer by `Decision order` where the authority table allows with `bkit decisions apply --by=manager --file={FILE} --answer=Q{n}={letter} --step={N} --reason="{why}"` (add `--goal={G}` when a goal decided), else ask the owner. Never pass `--by=worker` on an owner-required pause.
 5. Ask in rounds. At kickoff and at every later pause, show all pending independent questions together, each once. Never hold back an urgent one to fill a round, and go one at a time when the owner asks.
+   - **If** the owner says they are leaving → look ahead, and ask everything in one round before they go:
+     - Have one read-only helper per running or queued build list each point in its remaining tasks that will likely need the owner before they return.
+     - Include plans ready for review, exact protected edits, landings that could break running builds, foreign commits that would block a push, and commands only the owner can run.
+     - Word each predicted question as a condition with a limit. Anything beyond the limit is a new question.
+     - Never ask for a word-limit raise in advance, or for acceptance of a finding, gap or failed check that nobody has seen yet.
+     - Close with one line per build: `should run to landing` or `will probably stop at {point}`. Run the builds with no open question first.
    - Post one new comment per issue concerned, never in the status comment. Questions on several issues or the whole run go on the parent.
      - Do the same for a one-off request made during the run and for a later approval of a protected edit. **If** no child issue owns the question → say so in the comment.
      - Post the comment before you ask in chat. Open each question in chat with `Q7 — {issue link and full title} → {question comment link}`, ahead of its options or diff.
@@ -270,7 +282,8 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 8. Start each worker in the main checkout, where the workflow creates `.worktrees/{FID}`. For repairs, reuse the existing checkout.
    - Give each worker and reviewer its branch and absolute checkout path once they exist, and verify both on start, resume and handoff.
    - Follow the workflow's lookup rules there. **If** the language server's target or isolation is uncertain → search the worktree by explicit path. Never switch a shared server to inspect another worker's code.
-   - Once the worktree exists, have the worker run `git merge dev --no-edit` before its next step (on a conflict, abort and report).
+   - Once the worktree exists, have the worker run `git merge dev --no-edit` before its next step. **If** it conflicts → abort and report.
+   - In each build brief, ask for the same merge right before the Build Challenge step, so that the last reviews and the full test run cover the code that lands.
 9. List pre-existing edits from `git status --short` (ledgers included), set the issue to `In progress` and read it back.
 10. Send a brief naming:
     - Issue link and title, workflow with `#{N} publish={false|true}` per `Landing`, model and return address.
@@ -291,12 +304,12 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 1. Sample weekly and rolling meters at setup, before every new build, at reports and on low-quota signals. During long builds, sample inside watchdog checks.
    - Record source, time, percent used (`100 * (1 - remaining_fraction)` for remaining fractions) and reset time. Treat stale or missing values as unknown.
-2. Budget by priority, remaining gates, landing and handover reserve, and the earliest binding reset. Reduce helpers or use one reviewer when tight. Ask the owner before switching providers, and record an approved switch in the manager notes.
-3. Hold new builds at the weekly cutoff, or earlier when a weekly or rolling window cannot cover the next build plus active work, landings and handover. Design and plan may continue while the reserve covers them.
+2. Budget by priority, remaining gates, landing and stand-down reserve, and the earliest binding reset. Reduce helpers or use one reviewer when tight. Ask the owner before switching providers, and record an approved switch in the manager notes.
+3. Hold new builds at the weekly cutoff, or earlier when a weekly or rolling window cannot cover the next build plus active work, landings and the stand-down. Design and plan may continue while the reserve covers them.
 4. **If** you cannot read the meter → try the fallback in § Host tools, then ask the owner once per run for a reading or standing policy. Until they answer, hold new builds and continue active work.
 5. On entering drain:
    - Hold new builds, finish and land active work within reserve, update the status comment, and send one owner alert with affected limit, usage and reset.
-   - Before exhaustion, post a full handover on the parent: run folder, run state (§ Watch and recover context, step 4), gates and blockers.
+   - Before exhaustion, run § Stand down.
 6. Read a fresh meter at reset before refilling slots.
 
 ## Watch and recover context
@@ -305,13 +318,29 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Persist each worker's last step, SHA, pause, failure and landing. Wake only on a new actionable transition (step completed, pause, failure, landing or newly overdue worker), and send nothing on quiet polls.
    - Handle each event once: recover a missed wake-up from recorded state, and ignore a late duplicate.
    - Set the watchdog to 25 minutes.
-   - **If** the whole run has waited on the owner for 6 hours → post a handover (§ Quota, step 5) and stand down, so that a fresh chat restarts from it.
+   - **If** the whole run has waited on the owner for 6 hours → run § Stand down.
 2. When the watchdog fires, inspect authoritative state before paging:
    - Read the last commit, `status.jsonl` tail, recent `docs/plans/**/logs/` mtimes, worktrees missing or quiet for over 25 minutes, open decision files, `PENDING` artifacts older than 20 minutes and `tests.lock` / `tests.queue` holders, and apply any watch notes in § Host tools.
    - Tell a stalled worker from one that is making progress or waiting for a test slot.
 3. Reconcile board status (`In progress`, `Ready`, `Backlog`, `In review`) at every start, pause, handoff and landing, and recheck milestone membership at handoff.
-4. After each build lands, or on bkit's once-per-chat compaction advice, checkpoint the manager notes, status comment and logs, verify them against live workers and compact. Save the **run state**: landed and unpushed SHAs, worker IDs, cursors, branches, decisions, open questions with comment links, next question number, alerts sent, quota with reset time, queue and next action.
-5. After compaction or a restart, recover before you act on any message: re-read `.agents/rules.md` first, then `{RUN_DIR}/prompt.md`, then the tail of the manager notes, tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and any recovery notes in § Host tools. Never dispatch a task that is already running. Replace lost workers from saved state.
+4. Keep `## Run summary` at the top of the manager notes current, because a fresh manager restarts from it:
+   - Rewrite it in place with every status comment update, whenever a question is posted or answered, and before compacting.
+   - Open it with `Updated: {UTC time}`, then give:
+     - Run settings, scope and prompt lines with every change by the owner, and the actual test slots (`BKIT_TEST_SLOTS` or the lock default).
+     - Landed and unpushed SHAs, this run's apart from foreign ones, and foreign uncommitted edits on `dev`.
+     - Each worker's ID, cursor, issue, workflow, worktree, branch, SHA, uncommitted files, resume step, open item and unstick episodes used.
+     - Open questions with comment links, and the next free question number.
+     - Decisions, marking each owner decision not yet carried out.
+     - The queue in order, and each blocked or held issue with its reason and restart condition.
+     - Landing chores and wave-end work still to do.
+     - Alerts sent, the last quota reading with its reset time, and the next action.
+   - After each build lands, or on bkit's once-per-chat compaction advice, checkpoint the run summary, status comment and logs, verify them against live workers and compact.
+5. After compaction or a restart, recover before you act on any message:
+   - Re-read `.agents/rules.md` first. After compaction, re-read `{RUN_DIR}/prompt.md` next.
+   - Read the run summary and every log entry after its `Updated:` time, then the tracker, live workers, `git worktree list`, `git log origin/dev..dev`, `.bkit/issues.jsonl`, `docs/decisions.jsonl` and any recovery notes in § Host tools.
+   - Git, the worktrees and the tracker's current state win over the notes, and the notes win over older comments.
+   - Never dispatch a task that is already running.
+   - Replace lost workers from saved state, on a restart only after § Set up the run is finished.
 6. Count cross-repo lock holders through lock and queue files or `ps -p {PID} -o pid,comm`, and hold each slot until its gate exits. Require >= 40 GB free disk space before a new worktree.
 7. **If** tests or a push stall on the load limit on macOS, or 1-minute load exceeds 15 there → measure load, swap, `fseventsd` CPU and resident memory, and heavy non-bkit watchers (`ps -o pid,pcpu,rss,comm`).
    - **If** `fseventsd` exceeds 100% CPU across three checks 1 minute apart, or exceeds 1 GB resident memory while load is above the test limit or swap is heavily used:
@@ -320,6 +349,17 @@ description: "Manage — Run one parent issue or milestone to completion, only w
      - Never run `sudo` or quit user apps yourself.
    - Refer other hung services to the owner.
 8. Answer status requests or stop an owner-named issue, then continue other eligible work.
+
+## Stand down
+
+1. Start no new worker, landing, push or question round. Let a landing or push that is already running finish.
+2. Tell each worker to let its running command or helper finish, commit, start nothing new, and report its branch SHA, resume step and open item. Say which earlier instruction this replaces.
+3. Check each report against Git, save any question that exists only in chat to `{RUN_DIR}`, then close the worker.
+   - **If** a worker does not report within 30 minutes → check its live state, record its uncommitted files and running commands, and close it.
+   - **If** you stopped a worker's check or test run yourself → log that, so that nobody reads it as a real failure.
+4. Rewrite the run summary, then the status comment with the reason for the stop.
+5. Remove the `active` file and stop the timers.
+6. Send the owner one message with the status comment link, the restart condition and the restart line (`/manage #{PARENT}` in this host's form). **If** the parent is a milestone, which has no comments → say that the summary is only in `{RUN_DIR}/notes.md`.
 
 ## Findings, convergence and unsticking
 
@@ -332,7 +372,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 Run when `bkit counters progress` prints `stuck` or `worse`, and at every stop before allowing another attempt at a required check:
 
-1. Compare the stop with every attempt and idea recorded for this issue in the manager notes and each `manager-diagnose-*.md` (failing cases, changes, whether it started, evidence, refuted ideas, remaining episodes). Keep that history across handovers, effort raises and worker replacements. Refuse a directed fix that repeats an earlier one without new evidence.
+1. Compare the stop with every attempt and idea recorded for this issue in the manager notes and each `manager-diagnose-*.md` (failing cases, changes, whether it started, evidence, refuted ideas, remaining episodes). Keep that history across restarts, effort raises and worker replacements. Refuse a directed fix that repeats an earlier one without new evidence.
 2. Count checks that never started (queue or load wait) as `NOT RUN` at zero episode cost, and keep a required check open while only a subset passes.
 3. Route — first match wins:
    - **If** failures shrank or new evidence narrows the cause → continue within the cap, and state what the next attempt must prove.
@@ -372,7 +412,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 1. **Before custom verification tooling:** a launcher, sandbox, wrapper or multi-round proof harness, or a condition that turns verification into its own project.
 2. **At repeated fix or review rounds:** an issue enters a second fix round, grows markedly in files or complexity, or loops on non-product issues.
 3. **Before dispatching a monitoring bug:** compare last-seen date and event count with planned effort.
-4. **Before handing off or landing each design, plan and build**, after its last revision: reread the owner's goal and success criteria, walk one ordinary case that should succeed and one that must be protected, and name the simplest way to get both and what dropping the extra machinery would lose. Record the result as one line in the existing review or handover.
+4. **Before handing off or landing each design, plan and build**, after its last revision: reread the owner's goal and success criteria, walk one ordinary case that should succeed and one that must be protected, and name the simplest way to get both and what dropping the extra machinery would lose. Record the result as one line in the existing review or brief.
    - Design → challenge assumptions that add tracking, storage, services or permanent blockers, check whether existing records and jobs suffice, and check that a genuinely eligible case reaches the outcome.
    - Plan → trace each task, dependency and verification step to a required outcome or safeguard, and flag work that serves only a discarded assumption.
    - Build → compare the actual changes and test effort with the goal, check that fix or review rounds added no unneeded scope and weakened no safeguard, and compare a changed screen whole with its existing equivalent.
@@ -509,6 +549,6 @@ Each item routes around a current engine gap:
 6. **Forecast:** Updated three dated delivery forecasts.
 7. **Cleanup:** Closed and replaced workers, and any refused worktree removals.
 
-In the final message, also link the parent report or handover and, on a stand-down, give the restart condition.
+In a finished run's final message, also link the parent report.
 
-> ⛔ **STOP** in `ship` mode when every delivery issue is closed with `bkit:merged` and `Done`, `origin/dev` contains all deliveries, CI is green, no owner question is open and the final report is on the parent. In `plan` mode, stop when every unblocked issue has a current plan or settled `change`-shape spec with `next:build` and `Ready`, and the parent has the report. Stand down early on the owner's stop, a 6-hour whole-run owner wait, a quota handover, or when every remaining issue waits on outside input no active worker can supply, recording what restarts each issue. Remove the `active` file at every stop or stand-down. NEVER start a release.
+> ⛔ **STOP** in `ship` mode when every delivery issue is closed with `bkit:merged` and `Done`, `origin/dev` contains all deliveries, CI is green, no owner question is open and the final report is on the parent. In `plan` mode, stop when every unblocked issue has a current plan or settled `change`-shape spec with `next:build` and `Ready`, and the parent has the report. Remove the `active` file at either stop. Stand down early (§ Stand down) on the owner's stop, a 6-hour whole-run owner wait, low quota (§ Quota, step 5), or when every remaining issue waits on outside input no active worker can supply. NEVER start a release.
