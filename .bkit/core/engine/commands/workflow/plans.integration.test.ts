@@ -858,3 +858,109 @@ describe("bkit plans prune after a stopped run", () => {
     expect(uncommittedDeletions(c.root)).toEqual([]);
   });
 });
+
+describe("bkit plans prune that hits a second failure", () => {
+  it("prune deletes nothing when the temporary folder cannot be made", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    const temp = path.join(c.base, "temp");
+    // The source CLI's loader keeps its own folder here; with it in place only new ones fail.
+    fs.mkdirSync(path.join(temp, `tsx-${process.getuid!()}`), { recursive: true });
+    fs.chmodSync(temp, 0o555);
+    const wrapper = enforcingModes(temp);
+
+    let result: ReturnType<typeof cli>;
+    try {
+      result = cli(c, ["plans", "prune", "--fid=11-done"], { TMPDIR: temp }, wrapper);
+    } finally {
+      fs.chmodSync(temp, 0o755);
+    }
+
+    expect(result.code, result.text).not.toBe(0);
+    expect(result.text).toContain("mkdtemp");
+    expect(uncommittedDeletions(c.root), result.text).toEqual([]);
+    expectRunFiles(c.root, "11-done");
+    expect(git(c.root, "rev-parse", "HEAD")).toBe(before);
+  });
+
+  it("prune --all names the files of both failures when the commit fails after a later deletion", () => {
+    const c = consumer();
+    feature(c.root, "11-closed");
+    feature(c.root, "12-closed");
+    commitAll(c.root);
+    fakeGit(c, "commit|read-tree|checkout-index", 'echo "refused by the fake" >&2; exit 1');
+    const locked = path.join(c.root, logRel("12-closed", "build-run-1"));
+    fs.chmodSync(locked, 0o555);
+    const wrapper = enforcingModes(locked);
+
+    let result: ReturnType<typeof cli>;
+    try {
+      result = cli(c, ["plans", "prune", "--all"], { FAKE_GH_CLOSED: "11,12" }, wrapper);
+    } finally {
+      fs.chmodSync(locked, 0o755);
+    }
+
+    expect(result.code, result.text).not.toBe(0);
+    runPrinted(c.root, restoreCommands(result));
+    expectRunFiles(c.root, "11-closed");
+    expectRunFiles(c.root, "12-closed");
+  });
+
+  it("prune names a path that is filled while the files are restored", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const taken = logRel("11-done", "build-diff.patch");
+    fakeGit(
+      c,
+      "commit|checkout-index",
+      `if [ "$sub" = commit ]; then exit 1; fi; echo 'written by another run' > '${c.root}/${taken}'`,
+    );
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.code, result.text).not.toBe(0);
+    expect(fs.readFileSync(path.join(c.root, taken), "utf8")).toBe("written by another run\n");
+    expect(result.text).toContain(taken);
+    expect(uncommittedDeletions(c.root), result.text).toEqual([]);
+  });
+
+  it("prune names a path left alone after a failed deletion", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const taken = logRel("11-done", "build-diff.patch");
+    fakeGit(c, "read-tree", `echo 'written by another run' > '${c.root}/${taken}'`);
+    const locked = path.join(c.root, logRel("11-done", "build-run-1"));
+    fs.chmodSync(locked, 0o555);
+    const wrapper = enforcingModes(locked);
+
+    let result: ReturnType<typeof cli>;
+    try {
+      result = cli(c, ["plans", "prune", "--fid=11-done"], {}, wrapper);
+    } finally {
+      fs.chmodSync(locked, 0o755);
+    }
+
+    expect(result.code, result.text).not.toBe(0);
+    expect(fs.readFileSync(path.join(c.root, taken), "utf8")).toBe("written by another run\n");
+    expect(result.text).toContain(taken);
+    expect(uncommittedDeletions(c.root), result.text).toEqual([]);
+  });
+
+  it("the printed command leaves the index alone when no deletion is staged", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    fs.unlinkSync(path.join(c.root, logRel("11-done", "build-diff.patch")));
+    write(c.root, "src/staged.txt", "staged by someone else\n");
+    git(c.root, "add", "src/staged.txt");
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done", "--dry-run"]);
+    runPrinted(c.root, restoreCommands(result));
+
+    expect(git(c.root, "status", "--porcelain"), result.text).toBe("A  src/staged.txt");
+  });
+});

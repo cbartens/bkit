@@ -704,25 +704,35 @@ export interface PrunedFiles {
   bytes: number;
 }
 
-/** Runs git on `paths`, passed through a pathspec file and taken literally. */
-function gitOnPaths(checkout: string, args: string[], paths: string[]) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-prune-"));
+/**
+ * A temporary folder for `restore`. Make it before the first deletion, so that a run which
+ * cannot have one deletes nothing.
+ */
+const makeScratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "bkit-prune-"));
+
+/** Removes `scratch`. A folder that stays is logged, so it hides no error. */
+function dropScratch(scratch: string, log: (message: string) => void): void {
   try {
-    const list = path.join(tmp, "paths");
-    fs.writeFileSync(list, paths.map((p) => `${p}\0`).join(""));
-    return gitRaw(checkout, [
-      "--literal-pathspecs",
-      ...args,
-      `--pathspec-from-file=${list}`,
-      "--pathspec-file-nul",
-    ]);
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  } catch (err) {
+    log(`kept the temporary folder ${scratch}: ${errorText(err)}`);
   }
 }
 
-/** Whether nothing is at `file` and no file or symbolic link stands where its folders go. */
-function isFree(checkout: string, file: string): boolean {
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** One error with all that `parts` say, so that none hides the files another names. */
+const allOf = (...parts: unknown[]) =>
+  new CommandError(
+    EXIT.NO,
+    parts
+      .filter((p) => p !== undefined && p !== "")
+      .map(errorText)
+      .join("\n"),
+  );
+
+/** What is at `file`: nothing, a plain file reached through real folders, or something else. */
+function standsAt(checkout: string, file: string): "nothing" | "file" | "other" {
   let at = checkout;
   const parts = file.split("/");
   for (const [i, part] of parts.entries()) {
@@ -731,13 +741,17 @@ function isFree(checkout: string, file: string): boolean {
     try {
       stat = fs.lstatSync(at, { throwIfNoEntry: false });
     } catch {
-      return false; // A path that cannot be inspected is not written to.
+      return "other"; // A path that cannot be inspected is not written to.
     }
-    if (stat === undefined) return true;
-    if (i === parts.length - 1 || !stat.isDirectory()) return false;
+    if (stat === undefined) return "nothing";
+    if (i === parts.length - 1) return stat.isFile() ? "file" : "other";
+    if (!stat.isDirectory()) return "other";
   }
-  return false;
+  return "other";
 }
+
+/** Whether nothing is at `file` and no file or symbolic link stands where its folders go. */
+const isFree = (checkout: string, file: string) => standsAt(checkout, file) === "nothing";
 
 /** The log folders, `docs/plans/{YYYYMM}/logs/{FID}`, that hold `files`. */
 const logFoldersOf = (files: string[]) => [
@@ -753,8 +767,11 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 function recoveryCommand(checkout: string, folders: string[]): string {
   const run = `git -C ${shellQuote(checkout)}`;
   const on = folders.map(shellQuote).join(" ");
+  // `git reset` given no path resets the whole index, so the list always holds one that
+  // matches nothing.
+  const none = shellQuote(`${folders[0]}/.no-such-file`);
   return [
-    `${run} diff --cached -z --name-only --no-renames --diff-filter=D -- ${on} | xargs -0 -r ${run} reset -q HEAD --`,
+    `${run} diff --cached -z --name-only --no-renames --diff-filter=D -- ${on} | { cat; printf '%s\\0' ${none}; } | ${run} --literal-pathspecs reset -q HEAD --pathspec-from-file=- --pathspec-file-nul`,
     `${run} ls-files -z --deleted -- ${on} | ${run} checkout-index -z --stdin`,
   ].join("; ");
 }
@@ -762,30 +779,53 @@ function recoveryCommand(checkout: string, folders: string[]): string {
 const RESTORE_ATTEMPTS = 5;
 const RESTORE_WAIT_MS = 200;
 
-/**
- * Writes the deleted `files` back as commit `base` has them, through an index of its own, so
- * a held index lock does not stop it. It never writes over what now stands at a path. Returns
- * a sentence on what happened; throws with the recovery command when files stay missing.
- */
-function restore(checkout: string, base: string, files: string[]): string {
-  if (files.length === 0) return "";
-  const taken = files.filter((f) => !isFree(checkout, f));
-  let missing = files.filter((f) => isFree(checkout, f));
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-prune-"));
-  try {
-    for (let attempt = 0; attempt < RESTORE_ATTEMPTS && missing.length > 0; attempt++) {
-      if (attempt > 0)
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RESTORE_WAIT_MS);
-      const env = { GIT_INDEX_FILE: path.join(tmp, `index-${attempt}`) };
-      if (gitRaw(checkout, ["read-tree", base], env).status === 0) {
-        const list = missing.map((f) => `${f}\0`).join("");
-        gitRaw(checkout, ["checkout-index", "-z", "--stdin"], env, list);
-      }
-      missing = missing.filter((f) => isFree(checkout, f));
-    }
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+const HASH_BATCH = 500;
+
+/** The `files` whose path does not hold, as a plain file, what commit `base` has there. */
+function notAsIn(checkout: string, base: string, files: string[]): string[] {
+  if (files.length === 0) return [];
+  const listing = ["--literal-pathspecs", "ls-tree", "-r", "-z", base, "--"];
+  const held = new Map(
+    nulList(gitRaw(checkout, [...listing, ...logFoldersOf(files)]).stdout).map((entry) => {
+      const [meta, file] = entry.split("\t");
+      return [file!, meta!.split(" ")[2]!];
+    }),
+  );
+  const plain = files.filter((f) => standsAt(checkout, f) === "file");
+  const same = new Set<string>();
+  for (let at = 0; at < plain.length; at += HASH_BATCH) {
+    const batch = plain.slice(at, at + HASH_BATCH);
+    const res = gitRaw(checkout, ["hash-object", "--", ...batch]);
+    const hashes = res.status === 0 ? res.stdout.split("\n") : [];
+    for (const [i, file] of batch.entries()) if (hashes[i] === held.get(file)) same.add(file);
   }
+  return files.filter((f) => !same.has(f));
+}
+
+/**
+ * Writes the deleted `files` back as commit `base` has them, through an index of its own in
+ * `scratch`, so a held index lock does not stop it. It never writes over what now stands at a
+ * path. Returns a sentence on what happened; throws with the recovery command when files stay
+ * missing.
+ */
+function restore(scratch: string, checkout: string, base: string, files: string[]): string {
+  if (files.length === 0) return "";
+  let missing = files.filter((f) => isFree(checkout, f));
+  for (let attempt = 0; attempt < RESTORE_ATTEMPTS && missing.length > 0; attempt++) {
+    if (attempt > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RESTORE_WAIT_MS);
+    const env = { GIT_INDEX_FILE: path.join(scratch, `index-${attempt}`) };
+    if (gitRaw(checkout, ["read-tree", base], env).status === 0) {
+      const list = missing.map((f) => `${f}\0`).join("");
+      gitRaw(checkout, ["checkout-index", "-z", "--stdin"], env, list);
+    }
+    missing = missing.filter((f) => isFree(checkout, f));
+  }
+  // Read after the last attempt, so a path that another run filled meanwhile is named too.
+  const taken = notAsIn(
+    checkout,
+    base,
+    files.filter((f) => !missing.includes(f)),
+  );
   const left =
     taken.length === 0
       ? ""
@@ -797,7 +837,7 @@ function restore(checkout: string, base: string, files: string[]): string {
       `could not restore ${missing.length} deleted files. Bring them back with:\n${command}${left}`,
     );
   }
-  return `The deleted files are restored.${left}`;
+  return `The ${taken.length === 0 ? "" : "other "}deleted files are restored.${left}`;
 }
 
 /** Removes `dir` when it is empty. Returns whether it did, or why it could not. */
@@ -874,6 +914,8 @@ export function pruneFeature(
     found.bytes += Number(size);
   }
   if (opts.dryRun === true) return found;
+  const log = opts.log ?? (() => {});
+  const scratch = makeScratch();
   const removed: string[] = [];
   try {
     for (const file of found.files) {
@@ -881,10 +923,16 @@ export function pruneFeature(
       removed.push(file);
     }
   } catch (err) {
-    restore(checkout, base, removed);
-    throw err;
+    let outcome: unknown;
+    try {
+      outcome = restore(scratch, checkout, base, removed);
+    } catch (failed) {
+      outcome = failed;
+    }
+    throw allOf(err, outcome);
+  } finally {
+    dropScratch(scratch, log);
   }
-  const log = opts.log ?? (() => {});
   for (const file of removed) removeEmptied(root, file, folder, log);
   return found;
 }
@@ -894,6 +942,7 @@ export function pruneFeature(
  * a file stands again is left out. A commit that did not land puts the files back.
  */
 function commitDeletions(
+  scratch: string,
   checkout: string,
   base: string,
   files: string[],
@@ -905,11 +954,17 @@ function commitDeletions(
   if (taken.length > 0)
     log(`left out of the commit, because something else is there now: ${taken.join(", ")}`);
   if (gone.length === 0) return null;
-  const res = gitOnPaths(checkout, ["commit", "-m", `${subject} bkit [skip ci]`], gone);
+  const commit = ["--literal-pathspecs", "commit", "-m", `${subject} bkit [skip ci]`];
+  const res = gitRaw(
+    checkout,
+    [...commit, "--pathspec-from-file=-", "--pathspec-file-nul"],
+    {},
+    gone.map((p) => `${p}\0`).join(""),
+  );
   if (res.status === 0) return git(checkout, ["rev-parse", "HEAD"]);
   const landed = landedCommit(checkout, base, gone);
   if (landed !== null) return landed;
-  const outcome = restore(checkout, base, files);
+  const outcome = restore(scratch, checkout, base, files);
   throw new CommandError(
     EXIT.NO,
     `git commit failed, nothing was pruned: ${res.stderr || "git ended without a message"}\n${outcome}`,
@@ -1275,15 +1330,33 @@ export const plansCommand: CommandSpec = {
         } else {
           // SIGINT and SIGTERM wait for this. What is already deleted is committed or
           // restored, even when a later feature fails.
-          await withCleanup(remove, () => {
-            if (deleted.length > 0) {
-              const pruned = features.filter((f) => f.files > 0);
-              const what = pruned.length === 1 ? pruned[0]!.fid : `${pruned.length} features`;
-              const subject = `docs(plans): prune run files of ${what}`;
-              commit = commitDeletions(checkout, base, deleted, subject, ctx.log);
-            }
-            report();
-          });
+          const scratch = makeScratch();
+          let failure: unknown;
+          await withCleanup(
+            () => {
+              try {
+                remove();
+              } catch (err) {
+                failure = err;
+              }
+            },
+            () => {
+              try {
+                if (deleted.length > 0) {
+                  const pruned = features.filter((f) => f.files > 0);
+                  const what = pruned.length === 1 ? pruned[0]!.fid : `${pruned.length} features`;
+                  const subject = `docs(plans): prune run files of ${what}`;
+                  commit = commitDeletions(scratch, checkout, base, deleted, subject, ctx.log);
+                }
+              } catch (err) {
+                throw allOf(failure, err);
+              } finally {
+                dropScratch(scratch, ctx.log);
+              }
+              report();
+              if (failure !== undefined) throw failure;
+            },
+          );
         }
         return unread ? EXIT.USE_MCP : EXIT.OK;
       },
