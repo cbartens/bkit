@@ -195,7 +195,7 @@ Found while planning:
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Take the machine's speed out of the guard test (issue TASK 1)
+- [x] **TASK 1:** Take the machine's speed out of the guard test (issue TASK 1)
   - **UPDATE:** `.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts`: the test `advanceGlob stays linear on brace-separated unclosed brackets and preserves live-file-write hard deny` makes its `classifyShell` call through `classifyPastDeadline(() => false)`, the controlled CPU and wall clock that the deadline tests use
   - **READ:** `classifyPastDeadline` in `.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts`: it loads `FETCH_PARTS` and creates `.git`
   - **DONE WHEN:** the test passes when the real `process.cpuUsage` is made to jump past 200 ms on every read; its expected verdict (`deny`, `hard`, `live-file-write`) and its two `secretFileKind` time assertions are unchanged, so it still fails when the guard answers anything but the firm refusal
@@ -205,7 +205,7 @@ Found while planning:
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Make the wrapper find every worker after Ctrl-C (issue TASK 2)
+- [x] **TASK 2:** Make the wrapper find every worker after Ctrl-C (issue TASK 2)
   - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: know the process tree before the signal arrives. Add the recorded processes that still run (same pid and start time) to its own list; a record already being taken when the signal arrives counts. When its own list cannot be had, behave as today
   - **UPDATE:** `runAwake` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: record a `--shell` chain's tree from the start of the command, often enough to hold a worker signalled in the first second, and stop recording when the command closes
   - **UPDATE:** `holdLimit` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: share its tracking instead of copying it. Do not send the record's `ps` calls through `spawnSync` (see `lookupFailurePreload` in the test file)
@@ -230,7 +230,7 @@ Found while planning:
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Let the hook tests without `direnv` keep the machine's own `PATH` folders (issue TASK 6)
+- [x] **TASK 3:** Let the hook tests without `direnv` keep the machine's own `PATH` folders (issue TASK 6)
   - **UPDATE:** `pathWithoutDirenv` in `.bkit/core/engine/audits/templates/husky-pre-push.integration.test.ts`: keep each `PATH` folder as it is, in order, and only for a folder that holds `direnv` use a folder of links to its other tools
   - **DONE WHEN:**
     - `direnv not on PATH → gates run, no warning` and `no .bkit/.env, BKIT_GH_TOKEN exported by the pushing shell → the gate does not see it` pass with Claude Code's stand-in for `rm` first on `PATH`, their assertions unchanged
@@ -241,7 +241,7 @@ Found while planning:
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Count a finished process as stopped before the machine clears it (issue TASK 7)
+- [x] **TASK 4:** Count a finished process as stopped before the machine clears it (issue TASK 7)
   - **UPDATE:** `pidAlive` in `.bkit/core/engine/audits/templates/machine-lock.integration.test.ts`: read the process state with `ps` and count `Z` as stopped, as `isRunning` does in `junit.test.ts`
   - **READ:** `isRunning` in `.bkit/core/engine/commands/workflow/junit.test.ts`: the state check
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs`: the two `assert.throws(() => process.kill(pid, 0), …)` lines, in `forwards POSIX cancellation to the command and releases the assertion` and `holds a real macOS assertion only while the command runs`, become `assert.equal(isRunning(pid), false)`, one line for one line. `isRunning` itself already counts `Z` as stopped on Linux
@@ -256,7 +256,7 @@ Found while planning:
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Run bkit's own tests without `root`'s file-permission powers (issue TASK 8)
+- [x] **TASK 5:** Run bkit's own tests without `root`'s file-permission powers (issue TASK 8)
   - **CREATE:** `scripts/ci/bkit-test-powers.mjs`: for bkit's own checkout only, with the same "never shipped" header as `bkit-test-limits.mjs`. It exports `startCommand(cmd, args, system)`, which returns `{ cmd, args }`: on Linux, as `root`, with `setpriv` on `PATH`, the `setpriv` start from `Breaking Changes & Naming Review`; else both unchanged. `system` holds the platform, user id and whether `setpriv` is there, so tests can set them. Run as a program (`node scripts/ci/bkit-test-powers.mjs <command> [args...]`), it starts that through `runAwake`, imported only on this path
   - **READ:** `runAwake` in `scripts/ci/bkit-test-awake.mjs`: start, signals and exit status
   - **UPDATE:** `package.json`: the five script keys `test`, `test:integration`, `test:coverage:unit`, `bkit:gate:min` and `bkit:generate`, exactly as listed under `Sensitive-file changes`
