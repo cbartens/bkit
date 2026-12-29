@@ -652,6 +652,18 @@ export const RETIRED_SETTINGS_ENTRIES: readonly RetiredSettingsEntry[] = [
     path: "permissions.deny",
     value: `Bash(${cmd})`,
   })),
+  // v6.3.0, dropped in v6.4.0: `bkit:text:ceiling` has no `raise` command.
+  {
+    file: OPENCODE_FILE,
+    path: "permission.bash",
+    key: "pnpm bkit:text:ceiling raise*",
+    value: "deny",
+  },
+  {
+    file: ".claude/settings.json",
+    path: "permissions.deny",
+    value: "Bash(pnpm bkit:text:ceiling raise:*)",
+  },
   // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push is a hard deny, and Claude evaluates deny before allow.
   {
     file: ".claude/settings.json",

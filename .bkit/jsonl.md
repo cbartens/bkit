@@ -479,7 +479,7 @@ These are hand-written rows in a run's `status.jsonl` recording work the owner o
   - any `directed-*` other than `directed-fix`, `directed-signoff` and `directed-change`;
   - any `owner-*` other than `owner-pause` and `owner-answer`;
   - any `manager-*`;
-  - any `manage-*`, which only `bkit manage` writes.
+  - any `manage-*`, which is reserved.
   - Refused old names: `owner-directed-fix`, `owner-directed-fix-detail`, `owner-authorized-continuation`, `owner-signoff-verbal`, `owner-direction-change` and `manager-directed-fix`.
 - Every other kebab-case type outside the folded, engine-only and reserved sets stays free (for example `ship-merge-ci`).
 

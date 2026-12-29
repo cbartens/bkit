@@ -267,8 +267,9 @@ Repo skills (`.agents/skills/bkit-*`, `$bkit-design`) load in cloud tasks. bkit'
 
 Setup steps: `.agents/plugins/bkit/bkit-cloud.md`.
 
-- Remote Agents load `AGENTS.md`, `GEMINI.md` and `.agents/skills` from the repo. It is unproven that they load the repo's plugins, which hold bkit's hooks and Antigravity workflow skills, so review cloud diffs as unguarded until command 9 of the final check gives the good result.
-- Google documents neither where the clone is placed nor whether the Setup script runs as root. The script looks for the clone itself, uses root only when it has it, and prints a `WARNING` line for whatever it had to leave out.
+- Remote Agents load `AGENTS.md`, `GEMINI.md` and `.agents/skills`, which holds the `bkit-*` workflow skills. They do not load the repo's plugins, which hold bkit's agent hooks, so review every cloud diff as unguarded.
+- With the **Request Review** preset, an agent's commands cannot reach the network. A `/bkit-*` workflow needs **Turbo**.
+- The Setup script runs as the user `antigravity`, whose `sudo` asks for no password. A single repo is cloned to `~/{owner}/{repo}`. The script prints a `WARNING` line for whatever it had to leave out, and its output is in `~/env-setup.log`.
 
 # Cursor Cloud Agents
 
@@ -281,10 +282,20 @@ The build files and hooks live in the repo under `.cursor/`. The saved environme
 <!-- prettier-ignore -->
 | File | Role | bkit ownership |
 | --- | --- | --- |
-| `.cursor/Dockerfile` | Cloud image — vale + gh + Node 24 (template default) + pnpm (corepack-pinned); Node, gh and vale are version-pinned and sha256-checked; browsers etc. added by the consumer | Template: copy from `.bkit/templates/.cursor/Dockerfile`; yours after |
-| `.cursor/environment.json` | Build pointer + `install` command, run in each Build (`pnpm install --frozen-lockfile` + `vale sync` if `.vale.ini` + `pnpm exec bkit context provision`) | Template: copy from `.bkit/templates/.cursor/environment.json`; yours after |
+| `.cursor/Dockerfile` | Cloud image — vale + gh + Node 24 (template default) + pnpm (corepack-pinned); Node, gh and vale are version-pinned and sha256-checked; links in `~/.local/bin` make agent shells use the pinned Node; browsers etc. added by the consumer | Template: copy from `.bkit/templates/.cursor/Dockerfile`; yours after |
+| `.cursor/environment.json` | Build pointer + `install` command, run in each Build (writes the `.bkit/.runtime-cursor` marker + `pnpm install --frozen-lockfile` + `vale sync` if `.vale.ini` + `pnpm exec bkit context provision`) | Template: copy from `.bkit/templates/.cursor/environment.json`; yours after |
 | `.cursor/hooks.json` | Wires `sessionStart` → `bkit-preflight.sh` (`failClosed: true`) | Tier 2 contained JSON |
 | `.cursor/hooks/bkit-preflight.sh` | Tracker opt-in guard — `bkit:auto` label + non-terminal status — plus the rules-read advisory (`.bkit/providers.md` § Rules-read advisory). IDE session → the advisory alone, exit 0 | Tier 2 contained (bkit:start / end markers) |
+
+## What Cursor changes on the machine
+
+Cursor adds its own tools in `/exec-daemon` when the machine starts, and sets `PATH` itself, so an `ENV PATH` line in the Dockerfile has no effect on the agent.
+
+- **Node in agent shells:** `~/.local/bin` comes first, then `/exec-daemon` with Cursor's own Node, then `/usr/local/bin`. The Dockerfile links the pinned `node`, `npm` and `npx` into `~/.local/bin`, so plain `node` is the pinned one.
+- **Node in hooks:** `/exec-daemon` comes first, so the commands in `.cursor/hooks.json` run on Cursor's own Node. bkit's hooks work on Node 22 and later.
+- **`gh`:** Cursor replaces `/usr/local/bin/gh` with a link to its own copy, so the version differs from the Dockerfile's pin.
+- **MCP servers:** Cloud Agents do not load the repo's `.cursor/mcp.json`. They use the servers set up in the dashboard, so Serena is missing even when a provision recipe installs it. Use text search there.
+- **Cloud marker:** The `install` command writes `.bkit/.runtime-cursor` into the checkout, and the Build keeps it. `bkit runtime detect` reads it as `CLOUD_CURSOR`. Local Cursor does not run `install`, so a local session stays `LOCAL`.
 
 ## How GitHub dispatch works
 
@@ -321,7 +332,7 @@ BKIT_GH_TOKEN=<PAT — fine-grained for one owner, classic across owners; same p
 ## Session guard per tracker
 
 > [!WARNING]
-> Cursor Cloud Agents do not run `sessionStart` hooks (<https://docs.grok.com/build/agents-window/hooks>). On Cursor cloud this guard and the rules-read advisory do not run, no session is blocked, and bkit takes the session for a local one because the hook never writes `.bkit/.runtime-cursor`. The hooks that check each command and edit do run.
+> Cursor Cloud Agents do not run `sessionStart` hooks (<https://docs.grok.com/build/agents-window/hooks>). On Cursor cloud this guard and the rules-read advisory do not run, and no session is blocked. The hooks that check each command and edit do run.
 
 `.cursor/hooks/bkit-preflight.sh` (Cursor background sessions) and `.claude/hooks/bkit-preflight.sh` (Claude sessions that carry `GITHUB_ISSUE_ID`) share one tracker part, `preflight-tracker.sh`. It checks once, at session start, whether the issue lost `bkit:auto` or is finished, judged by the tracker's state category (the `terminal` fact of `bkit issues fetch`), not by a state name. On Cursor a failed check blocks the session (`failClosed` in `.cursor/hooks.json`). On Claude a SessionStart hook cannot block, so the hook prints a HARD STOP instruction into the agent's context and the agent decides whether to obey:
 
@@ -508,6 +519,8 @@ The slash command body is already in the checked-out repo (mirrored to `.claude/
 - With no matching owner answer (CI has no managed-run `active` marker, so manager answers and `why: rerun` rows do not settle a wait in CI), `bkit_gate` logs `waiting`, writes the summary row, skips dispatch (`skip=true`) and exits green.
 - When a matching owner answer permits continuation of a waiting build on `feat/**`, either CI conclusion (`success` selecting ship or `failure` selecting debug) resumes `build` with the issue as `arg` and the full `{FID}`, leaving the saved run and step intact.
 - When the answered wait on `feat/**` belongs to `debug` or `ship`, either CI conclusion resumes that workflow, with the PR number as `arg`.
+- **Open PR:** `workflows handover` never pushes to a branch with an open PR, so the wait of a `ship` run, or of a `debug` run on a PR, reaches the issue comment but not the branch. The gate then logs `waiting` until someone runs the workflow in a live session, which asks the question again.
+- **Protected files in debug:** an approval counts only in the session that got it. A later headless run stops at the same question, because its new diagnosis may propose another change.
 - On `dev`, an answered wait lets the gate pass and never changes the phase, so a failed CI run still starts `/bkit-debug {FID}`.
 - After agent success in all three runner jobs (`run`, `opencode` and `codex`), `bkit workflows waiting --summary-file="$GITHUB_STEP_SUMMARY"` checks the feature worktree for a new open question. An unresolved wait appends `### Waiting on open question` to the job summary and exits 1 (job ends red) while `status.jsonl` stays `IN_PROGRESS` with no `workflow-failed` row. Actual agent failures skip that check and stay red on their own error.
 - **Host limits:** Cursor runs through its native Automations rather than `bkit-cloud.yml`, and Antigravity has no cloud runner job in `bkit-cloud.yml`.
@@ -558,7 +571,7 @@ Skip conditions emit a single GitHub-comment no-op line and exit 0. Only real fa
 - **GitHub App vs `/web-setup` (Claude).** Auto-fix PRs require the GitHub App. `/web-setup` (syncs the `gh` token to the Claude account) is enough for clone + push, but not for auto-fix.
 - **IP allowlists** on org GitHub / Anthropic accounts block cloud sessions. Contact support to exempt managed infra.
 - **No agent hooks (Codex Cloud).** GateGuard and the guardrails do not run there (§ Hooks in cloud tasks).
-- **Agent hooks unproven (Antigravity Remote Agents).** GateGuard and the guardrails may not run there (§ Antigravity Remote Agents).
+- **No agent hooks (Antigravity Remote Agents).** GateGuard and the guardrails do not run there (§ Antigravity Remote Agents).
 
 # Sources
 

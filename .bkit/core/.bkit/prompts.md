@@ -41,7 +41,7 @@ autoCompactWindow: <int> # rendered for Claude from package.json bkit.providers.
 | --- | --- | --- |
 | `low` | `claude-haiku-5-5` | Default Haiku rung. No agent pins Haiku; the tier stays available, with its per-provider pins in § Models (`low` → `high` buys +11.4 CursorBench points for $0.24/task). |
 | `medium` | `claude-sonnet-5-6` | Source modifiers with test loops, single-shot writers, scope audits, light utilities (Anthropic: `medium` for well-specified agentic tasks, `high` for harder or longer ones — a plan task or a diagnosis is well specified). Multi-doc writers pin `claude-sonnet-5-6` at `high`. |
-| `high` | `claude-opus-5-6` | Synthesizers, adversarial review, diagnosis. Highest rung any agent runs at. 1M context. |
+| `high` | `claude-opus-5-6` | Synthesizers, adversarial review, diagnosis. 1M context. |
 | `xhigh` | `claude-opus-5-6` | Reviewers and the debug escalation step (`bkit-debug-failure-soak`): `bkit-design-review-1`, `bkit-design-review-2` (pins `claude-sonnet-5-6`), `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-build-plan-current`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-build-test-proof`, `bkit-ship-deferred-sweep`, `bkit-debug-failure-soak`. Same model ID as `high`, and differs by the `effort: xhigh` thinking-budget allocation. |
 | `max` | `claude-opus-5-6` | Same model as `xhigh`, and differs by the `effort: max` thinking-budget allocation. Reserved tier: escalate from `xhigh` only after observed truncation. |
 

@@ -126,7 +126,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
   1. soak loop          (one accumulating context per iteration:
                         instrument OR smallest evidence-backed fix;
                         strips all scaffolding before declaring a fix;
-                        configured soak limit applies across feature runs)
+                        configured soak limit applies per run)
   CI-only failure: exact pushed-head CI proof required before close
   Escape hatch:
   abort-handover       (unrecoverable failure → human handover doc + stop)
@@ -228,7 +228,7 @@ Output: a remediated commit on the adopted branch, which may be `dev`. The phase
 - Normal mode diagnoses a failure that can be localised, then remediates it.
 - Soak mode runs one accumulating-context instrument-or-fix loop for failures that cannot be localised or that appear only at runtime.
 
-Normal mode escalates to soak when diagnose cannot localise the failure, or when the configured fix-attempt limit is used. Fix and soak limits are counted across the feature's debug runs. Soak mode adds observation logging (`[DEBUG-OBSERVE]`), and strips it before the fix ships.
+Normal mode escalates to soak when diagnose cannot localise the failure, or when the configured fix-attempt limit is used. Fix and soak limits are counted within the active run. Soak mode adds observation logging (`[DEBUG-OBSERVE]`), and strips it before the fix ships.
 
 **Context fetch.** On each failed attempt, `/bkit-debug` runs each `context-fetch` bash block below `<!-- bkit:end -->` in `.agents/context.md`. The contexts are failing CI logs, the diff since the last green run, end-to-end reports, runtime errors (Sentry, Vercel, Supabase, Stripe and more) and web search (Tavily). It writes one artifact per context, and narrates `CHECKED` / `SELF-SKIPPED` / `NOT CONFIGURED` before fetching. The fetch is fail-soft and driven by the blocks: bkit hardcodes no CI host, workflow filename or test framework, and a context with no block is never read as a clean result.
 

@@ -60,7 +60,7 @@ Everything a senior team would otherwise write down over years, in files you can
 | [Writing rules](.bkit/authoring.md) | 50+ | How every prompt, workflow, rule and doc is worded, [matched practice by practice](.bkit/authoring.md#who-says-what) against Anthropic's, OpenAI's and Google's prompting guides, so one text works on every model. |
 | [Guardrails](.bkit/providers.md#guardrails) | 10+ hook files | Block dangerous commands and secret reads, and make agents investigate before they edit, on all five AI tools. |
 | [Audits](.bkit/pipeline.md#audits) | 35 | Security, privacy, accessibility, performance, reliability, database, LLM usage, cost and more. Findings feed straight into a plan. |
-| [Project docs](.bkit/shared/docs/) | 10 + [index](.agents/docs.md) | Architecture, data schema, deployments, testing, security, monitoring, design system, tech stack, setup, and an index telling each agent what to read at each step. |
+| [Project docs](.bkit/templates/docs/) | 10 + [index](.agents/docs.md) | Architecture, data schema, deployments, testing, security, monitoring, design system, tech stack, setup, and an index telling each agent what to read at each step. |
 | [Templates](.bkit/templates.md) | 60+ | A full CI pipeline, cloud agents, git hooks, linters, dependency updates, secrets sync, code search, a map of your code that marks likely problems, and 10+ ready-made connectors for your platforms. |
 
 **These are the files your agents read, so they're written for agents,** to the writing rules above: short, dense, tables over prose. For day-to-day use, start with [`.bkit/README.md`](.bkit/README.md); for every agent in the order it runs, see the [pipeline reference](.bkit/pipeline.md).
@@ -72,7 +72,7 @@ Everything a senior team would otherwise write down over years, in files you can
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/bkit-pipeline-dark.svg">
-    <img alt="The bkit pipeline: design, plan, build and ship, with debug fixing failed tests. 30 agents across the five phases, and your sign-off after design, after plan and before merge." src=".github/assets/bkit-pipeline-light.svg" width="100%">
+    <img alt="The bkit pipeline: design, plan, build and ship, with debug fixing failed tests. 32 agents across the five phases, and your sign-off after design, after plan and before merge." src=".github/assets/bkit-pipeline-light.svg" width="100%">
   </picture>
 </p>
 
@@ -110,7 +110,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/bkit-models-dark.svg">
-    <img alt="Opus 5.6 runs all five Claude workflows and 27 agents. Sonnet 5.6 runs 13 agents. Use Fable 5.2 manually to refine an idea or investigate a stuck bug." src=".github/assets/bkit-models-light.svg" width="100%">
+    <img alt="Opus 5.6 runs all five Claude workflows and 28 agents. Sonnet 5.6 runs 13 agents. Use Fable 5.2 manually to refine an idea or investigate a stuck bug." src=".github/assets/bkit-models-light.svg" width="100%">
   </picture>
 </p>
 
@@ -136,7 +136,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 - **On Cursor, bkit pins Cursor's own models**, the ones its plan includes: `grok-4.7` and `composer-2.5`. `grok-4.7` scores 45.3 on LiveBench 2.0; `composer-2.5` is not measured. Claude and GPT models in Cursor spend paid API credits, so they're opt-in through [Model Overrides](.bkit/prompts.md#model-overrides).
 - **"Not measured" means LiveBench 2.0 hasn't scored that model.** Those Cursor picks follow each vendor's own description of the model. Check them before you rely on them.
 - **Ollama needs a paid plan for every column.** The free models are not scored.
-- **Want a different model for one agent?** On Antigravity, Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).
+- **Want a different model for one agent?** On Codex, Antigravity, Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).
 
 **On Codex**, start each of the five workflows on `gpt-6.3-astra` at `medium` effort and the manager on the same model at `high`. The table above lists the models the agents use independently of the session.
 
@@ -155,7 +155,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 
 New to how AI models produce answers? [This 21-slide primer](.github/assets/bkit-how-ai-llms-produce-answers.pdf) shows why an answer is only as good as the model's input, and why bkit gives every agent rich input and checks what it produces.
 
-**Most AI development frameworks are prompts:** they describe good work and trust the agent to deliver it. But an agent can be talked into calling something done, and a prompt can't stop it. **bkit builds fences instead.** Reviewer agents that didn't write the work fence in the design and the plan. They never see each other's verdicts, and several review groups mix models on purpose, so one model's blind spot is less likely to get past all of them. From the first line of code, automated checks join them, and those can't be argued with. **The fences are code, not instructions:** `bkit` won't let a step finish without its verdict and files, won't pass a task whose test it didn't see fail first, and stops a fix that didn't work after one round.
+**Most AI development frameworks are prompts:** they describe good work and trust the agent to deliver it. But an agent can be talked into calling something done, and a prompt can't stop it. **bkit builds fences instead.** Reviewer agents that didn't write the work fence in the design and the plan. They never see each other's verdicts, and several review groups mix models on purpose, so one model's blind spot is less likely to get past all of them. From the first line of code, automated checks join them, and those can't be argued with. **The fences are code, not instructions:** `bkit` won't let a step finish without its verdict and files, won't pass a task whose test it didn't see fail first, and stops a fix loop at its limit (2 rounds by default).
 
 <a id="agents-and-ci"></a>
 
@@ -253,7 +253,7 @@ How the lanes join into the one final check, and what happens on green or red: [
 | Known bugs | `docs/failures.jsonl` | `/bkit-debug`; a utility agent closes fixed ones | Plan reviewers |
 | A feature's running record | Tracker issue comments (GitHub, Linear or Jira) | Every step appends one new comment and never edits older ones | Every step reads the whole issue; design, plan and debug also search other issues, closed ones included |
 | Audit findings | `docs/audits/{YYYYMM}/` | `@bkit-audit-generate` | `/bkit-plan` when fixing |
-| Run state and stats | `.bkit/status.jsonl`, `.bkit/stats.jsonl` | The engine, after every step | `bkit` on resume (any tool); `bkit stats` for your own numbers |
+| Run state and stats | `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `.bkit/stats.jsonl` | The engine, after every step | `bkit` on resume (any tool); `bkit stats` for your own numbers |
 
 **Here's one run working through it** — a feature building _"Add password reset"_ (issue #123), with the exact file each phase draws from and the exact row it leaves behind:
 
@@ -457,7 +457,7 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 
 - **Decide in plain English, not code.** Before any code is written you approve two short documents: a design ("three ways to build this; we recommend this one, because…") and a plan ("these twelve steps, and how we'll know each is done").
 - **Three sign-offs, and production stays yours.** The workflows stop after the design, after the plan and before merging. bkit merges into your `dev` branch and never touches `main`: promoting to production is always your call. Cloud mode ships on green without you only for issues you've labelled `bkit:auto`; removing the label stops it.
-- **A fix that doesn't work comes back to you.** After one automatic fix round, build decides whether to try again from a report: problems per round, code changed, and whether it's closing in, stuck or getting worse. A fix that is stuck or getting worse stops the run and hands it back to you. Each place a run can ask has its own setting under `bkit.workflows` in `package.json`: whether to ask you first (by default only the design interview and the question about a plan nobody reviewed do), and, for every loop, a hard limit (2 attempts by default). A loop goes past its limit only after a recorded answer says to go on.
+- **A fix that doesn't work comes back to you.** After one automatic fix round, build decides whether to try again from a report: problems per round, code changed, and whether it's closing in, stuck or getting worse. When a round does not help, the next one runs on a stronger model or at higher effort. At the limit, or when a problem can't be fixed, the run stops and hands it back to you. Each place a run can ask has its own setting under `bkit.workflows` in `package.json`: whether to ask you first (by default only the design interview and the question about a plan nobody reviewed do), and, for every loop, a hard limit (2 attempts by default). A loop goes past its limit only after a recorded answer says to go on.
 - **Questions don't stall the build.** When build needs your decision, it keeps working on the tasks the question doesn't touch. With nobody at the keyboard, it goes ahead on its own recommendation and marks it as assumed; ship lists each assumed item and records it as a decision still waiting for you, then carries on. A question it has no recommendation for stops the run, which waits on the issue with the label `bkit:question` until you answer.
 - **Guardrails on the AI itself.** Dangerous commands like force-pushing or rewriting history are blocked, private keys can't be read, and each agent only gets the tools its job needs. [What each guard does](.bkit/providers.md#guardrails) and [what it tells agents](.bkit/prompts.md#hook-injected-text).
 
@@ -504,7 +504,7 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 
 - **Fresh agents with short briefs.** `bkit context brief` cuts each group's part out of the plan, a few KB, and a new agent builds from that. No build agent sees the whole plan or runs past about 160k tokens: it hands over to a fresh one.
 - **Code does the bookkeeping.** Anything with one right answer comes from a `bkit` command, not a model turn: ledger rows, whether a test failed before its code was written, run summaries, where a stopped run resumes, how many fix rounds a step has had. That saves the turns, and code gives the same answer every time, on every tool and every model.
-- **Fewer rounds.** One plan review round, with two reviewers and a scope check side by side. One automatic fix round, then you decide. On a small change, build runs only the security reviewer.
+- **Fewer rounds.** One plan review round, with two reviewers and a scope check side by side. At most two automatic fix rounds by default, then you decide. On a small change, build runs only the security reviewer.
 - **Each agent carries only its own rules.** bkit's rules sit in the prompts of the agents that act on them, and plans hold tasks, not pages of instructions.
 - **Find the definition first, then read only those lines.** Reading files through the shell (`sed`, `grep`, `cat`) was about 60% of what shell output cost in our transcripts. A whole file can be thousands of lines when the change needs ten.
 - **List matching files first, then search inside them.** A broad search can return hundreds of lines the agent never needed, and they stay in the conversation.

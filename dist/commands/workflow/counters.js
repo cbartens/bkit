@@ -915,7 +915,7 @@ export function grantLoopAllowance(o) {
         allRuns: o.allRuns === true,
     });
     const grants = Number(limit.out.grants);
-    const owned = !headlessRun(o.cwd) && continuedByOwner(o.file, o.workflow, o.point, o.pauseFile);
+    const owned = continuedByOwner(o.file, o.workflow, o.point, o.pauseFile);
     if (!limit.ask && !owned)
         return { granted: false, reason: "ask-off", max: limit.max, grants };
     if (o.value < limit.max)

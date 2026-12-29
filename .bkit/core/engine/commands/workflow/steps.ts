@@ -3172,7 +3172,7 @@ const COMMIT_FLAGS: FlagSpec[] = [
   {
     name: "commit",
     type: "string",
-    help: "auto (default: git add -A, never the worktree.copy entries, + commit) or none",
+    help: "auto (default: git add -A, never the worktrees.copy entries, + commit) or none",
   },
   { name: "message", type: "string", help: "commit message (required unless --commit=none)" },
 ];

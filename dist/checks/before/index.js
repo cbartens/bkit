@@ -5,6 +5,7 @@
 // Allow-list for cross-module imports (BAR-167 Phase 1+2):
 //   readBkitVersion       — from install/version-file.ts (version pin reader)
 //   deepContains          — from install/write.ts (JSON containment primitive)
+//   detectMarkerStyle     — from install/managed-block.ts (whether a file holds a managed block)
 //   extractManagedBlock   — from install/managed-block.ts (marker block extraction)
 //   renderClaudeSettingsJson — from install/shell-permissions.ts (settings with generated Bash rows)
 //   findTemplateSource    — from shared/package-roots.ts (dest → payload source, the dotfile remap)
@@ -33,6 +34,14 @@ export function dedupeById(findings) {
         return true;
     });
 }
+/** The repo preconditions every write needs: a readable package.json and a git repo. */
+export function detectRepoBlockers(modules, cwd) {
+    return [
+        detectNoPackageJson(cwd),
+        detectMalformedPackageJson(cwd),
+        detectNotGitRepo(cwd, modules),
+    ].filter((f) => f !== null);
+}
 // ---------------------------------------------------------------------------
 // runPreflight — main Phase 1 entry point
 // ---------------------------------------------------------------------------
@@ -56,18 +65,8 @@ export function runPreflight(modules, cwd = process.cwd(), installingVersion, is
     // GitHub tracker gate: when issueTracker === "github", Linear preflight is a no-op
     // (the GitHub gate is enforced by workflow Step 1 via MCP — hook is no-op).
     const resolvedTracker = issueTracker ?? readBkitConfig(cwd).issueTracker;
-    const blockers = [];
+    const blockers = detectRepoBlockers(modules, cwd);
     const advisories = [];
-    // --- Blocker detectors ---
-    const noPackageJson = detectNoPackageJson(cwd);
-    if (noPackageJson)
-        blockers.push(noPackageJson);
-    const malformedPackageJson = detectMalformedPackageJson(cwd);
-    if (malformedPackageJson)
-        blockers.push(malformedPackageJson);
-    const notGitRepo = detectNotGitRepo(cwd, modules);
-    if (notGitRepo)
-        blockers.push(notGitRepo);
     // --- Advisory detectors ---
     // Phase 1: JSON containment drift advisory
     for (const relPath of JSON_DRIFT_PATHS) {

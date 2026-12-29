@@ -1278,7 +1278,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:544`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:546`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:229`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -6533,7 +6533,7 @@ Reply with a letter per question, or "yes" to take every recommendation.
 ### workflow-stop-writes-handover
 
 - workflow: repeatable
-- carriers: workflow all except `bkit-auto`, `bkit-build`
+- carriers: workflow `bkit-debug`, `bkit-ship`
 
 ```text
 "stop" ends here with a handover; the next run resumes here.
@@ -7190,6 +7190,33 @@ For each {{items}} item, up to the round check budget, writing no files:
 
 ```text
 **If** the answer is `Run check` → run the check below.
+```
+
+### workflow-review-check-harm-stop-line
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+"stop" ends here; the next run resumes here.
+```
+
+### workflow-review-check-harm-stop
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** the owner says stop → release the lock → **STOP**:
+```
+
+### workflow-review-check-harm-else
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**Else** → answer, ask again and record the wait.
 ```
 
 ### workflow-review-check-repro
@@ -11294,10 +11321,10 @@ Offer only the file's options; NEVER add one.
 `decisions counts` or `decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
 Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix per `problem`, retry once. Failure → **Failure Path**.
 **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → step 4 if unanswered or `flag` items remain, else step 5.
-**If** `PAUSE_ASK` = false **and** a live session resumes at Q1's automatic `Stop` → step 4 asks it again; a headless resume stops again → step 7 (skip `@bkit-debug-abort-handover`, add `--no-comment`).
+**If** `PAUSE_ASK` = false **and** a live session resumes at Q1's automatic `Stop` → step 4 asks it again; a headless resume stops again → step 7.
 **Else** → take each recommendation:
 Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`) and no `by`. Name `{FID}`, step `{PAUSE_STEP}` and the gap or finding in `summary`, with `rationale` = `accepted by owner: {human's reason}`.
-**If** exit 4 **and** `RUNTIME_HEADLESS` = true → step 7 naming each printed `hardBlockers` question (on headless resume at the same question, skip `@bkit-debug-abort-handover`, add `--no-comment`).
+**If** exit 4 **and** `RUNTIME_HEADLESS` = true → step 7 naming each printed `hardBlockers` question.
 **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
 Discuss the follow-ups with the owner; ask what a directionless `Fix now` should do.
 Route — first match wins:
@@ -11324,7 +11351,7 @@ The field replaces the task's existing `TEST EXCEPTION` field; NEVER add a secon
 **Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship reports and defers it later.
 **If** the item is a challenge task → tick it `[x]` and end its title with ` — accepted (assumed)`.
 **Fix now**:
-Write no test or fix code at this pause: Step 7 writes the new task's `TEST FIRST` tests with `@bkit-build-plan-tests`, records them failing with `tests red`, then writes the fix with `@bkit-build-plan-tasks`. NEVER undo code to force a red.
+Write no test or fix code at this pause: Step 7 writes the `TEST FIRST` tests, then the fix. NEVER undo code to force a red.
 **If** the item is a challenge task → rewrite that task in place to the owner's direction:
 Rewrite its `**DONE WHEN:**` and its `**TEST FIRST:**`, with one sub-bullet per test: `` `{test file}` `{test name}` fails on {what goes wrong} ``.
 Rewrite its rows in the `Derived Test Matrix` to match the new `TEST FIRST`.
@@ -11459,7 +11486,7 @@ Clear `CHALLENGE_REFORMAT`.
 **If** `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` → **Failure Path**.
 **If** `CHALLENGE_ATTEMPT` is not held → derive it and hold `value` as `CHALLENGE_ATTEMPT`:
 For each `CHALLENGE_VALIDATE` item, writing no files:
-**If** `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
+**If** its `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
 **Else** → run `bkit:test:file` or a timed read-only command.
 **If** the check is locked, times out or is refused → record `unsettled` with `--basis=read`.
 Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
@@ -11559,6 +11586,7 @@ Run the CI-Dispatch Gate and hold `invocation` as `INVOCATION`:
 Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:
 Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT`, `holisticAttempt` as `HOLISTIC_ATTEMPT` and `testAttempt` as `TEST_ATTEMPT`.
 **If** `pauseLoop` = null **or** `LOOP_NEXT` = continue → clear `PAUSE_LOOP`.
+**If** `record` = `stop` → step 7.
 **If** `gateRerun` = true **and** `rerunFrom` = `verify` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then Step 8 sub-step 7.
 **If** `gateRerun` = true **and** `rerunFrom` = `holistic` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then Step 10 sub-step 4.
 **Else** → sub-step 9.
@@ -11587,7 +11615,7 @@ For verify, hold `attempt` as `VERIFY_ATTEMPT`.
 For holistic, hold `attempt` as `HOLISTIC_ATTEMPT`.
 Hold the remediation fields per § Loop output without routing this resume-only read.
 Holistic remediation routed to shared Step 9
-**If** the check risks harm → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
+**If** the check risks harm **and** was not answered `Run check` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
 **If** `MERGE_ROUTE` = `pause` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship reports and defers them.
 **If** `UNSETTLED_HIGH` is not empty **and** no open `Question: UNSETTLED` pause or one after the latest `build-challenge` row exists → clear `PAUSE_LOOP` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
@@ -11648,7 +11676,7 @@ Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Origi
 **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or on an open run that spent its fix limit. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
 **If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
-**If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A headless resume stops again at step 5's `--no-comment` handover block.
+**If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A headless resume stops again at step 5.
 **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5, and record it → step 5:
 The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
 Record the wait → end turn → wait for the answer:
@@ -11759,17 +11787,17 @@ PR created or adopted
 Compose the loop question (writes nothing):
 **If** exit non-zero **and** `LOOP_ASK` = false → `LOOP_TREND` = `LOOP_TREND_LINE` = `progress could not be read` → step 2.
 **If** `LOOP_ASK_NOW` = false → `LOOP_ROUTINE` = true → step 2.
-**If** `LOOP_ASK` = false **and** `LOOP_POINT` = `fix` **and** `LOOP_LIMIT` != true **and** `LOOP_RECOMMENDED` = `Try again` → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taking raised round without asking ({LOOP_TREND})` → return to the calling step.
+**If** `LOOP_ASK` = false **and** `LOOP_POINT` = `fix` **and** `LOOP_LIMIT` != true **and** `LOOP_RECOMMENDED` = `Try again` → `LOOP_CHOSE` = `B) Try again`, `LOOP_STEP` = 7 → record it below → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, raised round ({LOOP_TREND})` → return to the calling step.
 `LOOP_SHOW` word for word (attempt line, failure counts, Q1, options, recommendation and default).
 `LOOP_ARTIFACT` in one line.
 Asked only with `ask` = true and not headless, when `askNow` is true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up
-**Else** → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
+**If** exit 1 → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
 Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit, set the handover ending to `resumes at Step 6 sub-step 5.` unless Step 8 overrides it. Route — first match wins:
 **If** `RUNTIME_HEADLESS` = true → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
 **Else**:
 Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide and what each option does in plain English before naming files or identifiers:
 **If** the answer is `Approve` from the owner → record `--type=owner-answer` and hold each approved file and change as `SENSITIVE_APPROVED`.
-**If** the answer is `Approve` (from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files) → validate and record it with the engine first, holding each approved file and change as `SENSITIVE_APPROVED` only on exit 0 (if refused, ask the owner or stop):
+**If** the answer is `Approve` (from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files) → validate and record it with the engine first, holding each approved file and change as `SENSITIVE_APPROVED` only on exit 0 (if refused, ask the owner or stop; `'`→`'\''`):
 **If** the answer is `Stop` → record `--type=owner-answer` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
 **Else** → record `--type=owner-answer`, answer in plain text, ask again and record the wait.
 **If** the soak log has an unresolved `Sensitive files: {file} not approved` block (no later `DONE`) → run Step 6 sub-step 5's headless check, `**Q1 — Sensitive file:**` prompt, and engine-enforced approval recording for that file and change with handover ending `resumes at Step 8.`, never the **Failure Path**:

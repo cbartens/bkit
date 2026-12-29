@@ -92,10 +92,13 @@ RUN corepack enable && corepack prepare "pnpm@${PNPM_VERSION}" --activate
 # --- Non-root runtime user (keep last) -------------------------------------
 # Run the cloud agent as a non-root user (Trivy DS-0002). Keep root-only installs above.
 # Ubuntu 24.04+ ships the `ubuntu` user (UID 1000); create it when the base image omits it.
+# Cursor puts its own Node ahead of /usr/local/bin. Agent shells search ~/.local/bin first,
+# so the links there make plain `node` the pinned one.
 RUN (id -u ubuntu >/dev/null 2>&1 || useradd -m -s /bin/bash ubuntu) \
     && chown -R ubuntu:ubuntu "$COREPACK_HOME" \
     && mkdir -p /home/ubuntu/.local/bin /home/ubuntu/.local/share/pnpm \
-    && chown -R ubuntu:ubuntu /home/ubuntu/.local
+    && chown -R ubuntu:ubuntu /home/ubuntu/.local \
+    && ln -s /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /home/ubuntu/.local/bin/
 ENV PNPM_HOME=/home/ubuntu/.local/share/pnpm
 ENV PATH="${PNPM_HOME}:/home/ubuntu/.local/bin:${PATH}"
 USER ubuntu

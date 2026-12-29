@@ -311,10 +311,14 @@ export async function runDoctor(modules, opencodeProvider) {
     const bkitEnvPath = path.join(process.cwd(), ".bkit", ".env");
     if (fs.existsSync(bkitEnvPath)) {
         const fileVars = new Map(parseDotenv(fs.readFileSync(bkitEnvPath, "utf-8")));
+        const unclosed = [...fileVars].filter(([, value]) => value === null).map(([key]) => key);
+        if (unclosed.length > 0) {
+            console.log(`${LOG_PREFIX} .bkit/.env: a quote never closes in the value of ${unclosed.join(", ")}, so bkit cannot read it. Close the quote.`);
+        }
         const guiMissing = [];
         for (const [key, value] of fileVars) {
             if (!value || value.trim() === "")
-                continue; // skip blank placeholders
+                continue; // skip blank placeholders and unclosed quotes
             const inProcess = process.env[key] && process.env[key].trim().length > 0;
             if (!inProcess)
                 guiMissing.push(key);
@@ -330,7 +334,7 @@ export async function runDoctor(modules, opencodeProvider) {
                 `${LOG_PREFIX} verbs exec the binary directly with .bkit/.env merged in.`);
         }
         else {
-            const nonBlankCount = [...fileVars.values()].filter((v) => v.trim() !== "").length;
+            const nonBlankCount = [...fileVars.values()].filter((v) => v !== null && v.trim() !== "").length;
             if (nonBlankCount > 0) {
                 console.log(`${LOG_PREFIX} GUI-isolation: all .bkit/.env keys are present in this process env (OK)`);
             }

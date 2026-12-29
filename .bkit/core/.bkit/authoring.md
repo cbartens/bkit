@@ -48,7 +48,7 @@ One prompt text runs on every model bkit pins. `bkit install` renders the same s
 | 1 | Claude | Anthropic Claude Opus 5.6 and Claude Sonnet 5.6 |
 | 1 | Codex | OpenAI GPT-6.3 Astra and GPT-6.2 Sol |
 | 1 | Antigravity | Google Gemini 4 Neon and Gemini 4 Carbon |
-| 2 | Cursor | Cursor Composer 2.5 and xAI Grok 4.5 |
+| 2 | Cursor | Cursor Composer 2.5 and xAI Grok 4.7 |
 | 2 | OpenCode, Ollama | DeepSeek V4.1 Flash, with a tier-1 model on the key gates |
 
 Tier 1 is where bkit runs day to day, on each maker's latest models. Tier 2 takes over when a subscription runs out. Which agent runs on which model, and at what effort, is in `.bkit/prompts.md` § Models.

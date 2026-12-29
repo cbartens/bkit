@@ -11,6 +11,7 @@ import { listStampedFiles } from "../../install/modules/index";
 import { buildClaudeShellPermissions } from "../../install/shell-permissions";
 import { readInstallingVersion } from "../../shared/package-json";
 import { getSharedRoot, getTemplatesRoot } from "../../shared/package-roots";
+import { runUpgradeAdvisories } from "./install";
 import { RETIRED_SETTINGS_ENTRIES } from "../../install/write";
 import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import {
@@ -263,6 +264,10 @@ describe("issue #129 §5 — upgrade does not force-create opt-in module files",
     path.dirname(new URL(import.meta.url).pathname),
     "../../cli.ts",
   );
+  beforeEach(() => {
+    fs.mkdirSync(path.join(tmpDir, ".git"));
+  });
+
   function runBkitUpgrade() {
     return spawnSync(requireTsx(), [bkitInstallPath, "upgrade", "--auto-apply"], {
       cwd: tmpDir,
@@ -304,7 +309,6 @@ describe("issue #129 §5 — upgrade does not force-create opt-in module files",
       JSON.stringify({ name: "consumer" }),
       "utf-8",
     );
-    fs.mkdirSync(path.join(tmpDir, ".git"));
     const result = spawnSync(requireTsx(), [bkitInstallPath, "install", "--claude"], {
       cwd: tmpDir,
       encoding: "utf-8",
@@ -2352,6 +2356,7 @@ describe("Scenario: bkit upgrade --to self-bump dry-run (#1)", () => {
       JSON.stringify({ name: "x", devDependencies: {} }),
     );
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    writeVersionFile();
 
     const dir = path.dirname(new URL(import.meta.url).pathname);
     const bkitInstallPath = path.resolve(dir, "../../cli.ts");
@@ -2394,6 +2399,7 @@ describe("Scenario: bkit upgrade --to self-bump dry-run (#1)", () => {
       }),
     );
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    writeVersionFile();
 
     const result = spawnSync(
       requireTsx(),
@@ -2423,6 +2429,7 @@ describe("Scenario: bkit upgrade --to self-bump dry-run (#1)", () => {
     );
     fs.writeFileSync(path.join(tmpDir, "pnpm-workspace.yaml"), "packages:\n  - 'apps/*'\n");
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    writeVersionFile();
 
     const dir = path.dirname(new URL(import.meta.url).pathname);
     const bkitInstallPath = path.resolve(dir, "../../cli.ts");
@@ -2450,6 +2457,7 @@ describe("Scenario: bkit upgrade --to self-bump dry-run (#1)", () => {
       JSON.stringify({ name: "x", devDependencies: {} }),
     );
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    writeVersionFile();
     const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-upgrade-runner-"));
     const stubLog = path.join(stubDir, "calls.log");
     const stub = path.join(stubDir, PACKAGE_RUNNER);
@@ -2498,6 +2506,110 @@ describe("Scenario: bkit upgrade --to self-bump dry-run (#1)", () => {
     const combined = combinedOutput(result);
     expect(combined, combined).toContain("mutually exclusive");
     expect(result.status).toBe(1);
+  });
+});
+
+describe("bkit upgrade where it cannot run", () => {
+  const cli = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  const INSTALL_FILES = ["package.json", ".git/HEAD", ".bkit/version"] as const;
+
+  /** Run `bkit upgrade` in a folder that holds only `present`; a stub records package bumps. */
+  function runIn(present: readonly string[], args: string[]) {
+    for (const rel of present) {
+      if (rel === ".bkit/version") writeVersionFile();
+      else {
+        fs.mkdirSync(path.dirname(path.join(tmpDir, rel)), { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, rel), rel === "package.json" ? '{"name":"x"}\n' : "");
+      }
+    }
+    const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-upgrade-stub-"));
+    const stubLog = path.join(stubDir, "calls.log");
+    fs.writeFileSync(
+      path.join(stubDir, PACKAGE_RUNNER),
+      `#!/bin/sh\necho "$*" >> "${stubLog}"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    const before = listFilesRecursive(tmpDir);
+    try {
+      const r = spawnSync(requireTsx(), [cli, "upgrade", ...args], {
+        cwd: tmpDir,
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          NODE_NO_WARNINGS: "1",
+          PATH: [stubDir, process.env.PATH].join(path.delimiter),
+        },
+        timeout: 90_000,
+      });
+      expect(listFilesRecursive(tmpDir)).toEqual(before);
+      expect(fs.existsSync(stubLog)).toBe(false);
+      return r;
+    } finally {
+      fs.rmSync(stubDir, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ["package.json", /package\.json not found/, /npm init -y/],
+    [".git/HEAD", /not a git repository/, /git init/],
+    [".bkit/version", /bkit is not installed/, /bkit install --claude/],
+  ] as const)("without %s it writes nothing, says what to run and exits 1", (gone, why, fix) => {
+    const r = runIn(
+      INSTALL_FILES.filter((rel) => rel !== gone),
+      ["--auto-apply"],
+    );
+    expect(r.status, combinedOutput(r)).toBe(1);
+    expect(r.stderr).toMatch(why);
+    expect(r.stderr).toMatch(fix);
+    expect(r.stderr).toContain("Nothing was written");
+  });
+
+  it("refuses before a self-bump", () => {
+    const r = runIn(["package.json", ".git/HEAD"], ["--to=99.0.0"]);
+    expect(r.status, combinedOutput(r)).toBe(1);
+    expect(r.stderr).toMatch(/bkit is not installed/);
+  });
+
+  it("refuses a dry run too", () => {
+    const r = runIn(["package.json", ".git/HEAD"], ["--dry-run"]);
+    expect(r.status, combinedOutput(r)).toBe(1);
+  });
+
+  // Installs older than 3.0.0 kept their version record elsewhere, and a record can get lost.
+  it("upgrades an install whose version record is missing", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"));
+    fs.writeFileSync(path.join(tmpDir, "package.json"), '{"name":"x"}\n');
+    fs.mkdirSync(path.join(tmpDir, ".agents"));
+    fs.writeFileSync(
+      path.join(tmpDir, ".agents", "rules.md"),
+      "<!-- bkit:start -->\nold rules\n<!-- bkit:end -->\n\n## Project Rules\n\nmine\n",
+    );
+    const r = spawnSync(requireTsx(), [cli, "upgrade", "--auto-apply"], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+    expect(r.status, combinedOutput(r)).toBe(0);
+    const rules = fs.readFileSync(path.join(tmpDir, ".agents", "rules.md"), "utf-8");
+    expect(rules).toContain("### Universal Rules");
+    expect(rules).not.toContain("old rules");
+    expect(rules).toContain("mine");
+  });
+
+  it("the closing report on a blocker says the files are written, never that it aborts", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    process.chdir(tmpDir);
+    try {
+      await runUpgradeAdvisories();
+      const out = log.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(out).toContain("no-package-json");
+      expect(out).toContain("files are already written");
+      expect(out).not.toContain("aborting");
+    } finally {
+      process.chdir(originalCwd);
+      log.mockRestore();
+    }
   });
 });
 

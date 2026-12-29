@@ -65,9 +65,13 @@ export function loadBkitEnv(repoRoot, baseEnv) {
     for (const [key, value] of fileVars) {
         // process.env wins — only inject if key absent or empty in current env
         const existing = baseEnv[key];
-        if (!existing || existing.trim() === "") {
-            merged[key] = value;
+        if (existing && existing.trim() !== "")
+            continue;
+        if (value === null) {
+            console.warn(`[bkit] .bkit/.env: the quote never closes in the value of ${key}: ignoring it.`);
+            continue;
         }
+        merged[key] = value;
     }
     return merged;
 }

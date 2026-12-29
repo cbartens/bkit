@@ -7552,6 +7552,69 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
     }
   });
 
+  it("decisions route follows the owner's recorded answer in a headless run", async () => {
+    const answered = async (
+      question: "UNSETTLED" | "CHECK_HARM",
+      from: "summary" | "challenge",
+      items: Array<{ title: string; body: string; options: string[] }>,
+      answer: string,
+    ) => {
+      const pause = setupChallengePause({
+        question,
+        from,
+        items,
+        answers: [],
+      });
+      await countAndAnswer(
+        pause.root,
+        pause.status,
+        pause.file,
+        items.map((_, i) => ({ q: i + 1, by: "owner" as const, answer })),
+      );
+      process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+      const res = await run(["decisions", "route", `--file=${pause.file}`], pause.root);
+      expect(res.code, res.err).toBe(0);
+      return { json: res.json, status: pause.status };
+    };
+
+    const tryAgain = await answered(
+      "UNSETTLED",
+      "summary",
+      unsettledItems,
+      "Try again — grant more challenge rounds",
+    );
+    expect(tryAgain.json).toMatchObject({
+      route: "challenge",
+      step: "build-challenge",
+      granted: true,
+      challengeRound: 3,
+      challengeDone: false,
+    });
+    expect(readAllowances(tryAgain.status)).toHaveLength(1);
+
+    const harm = {
+      title: "C1-1 [src/a.ts:10]",
+      body: "Reproducing check may modify external state. Run it?",
+      options: [
+        "A) Run check — run the command",
+        "B) Skip check — leave unsettled",
+        "C) Stop — end the build here",
+      ],
+    };
+    for (const answer of ["Run check — run the command", "Skip check — leave unsettled"])
+      expect((await answered("CHECK_HARM", "challenge", [harm], answer)).json).toMatchObject({
+        route: "challenge",
+        step: "build-challenge",
+        subStep: 5,
+      });
+    expect(
+      (await answered("CHECK_HARM", "challenge", [harm], "Stop — end the build here")).json,
+    ).toMatchObject({
+      route: "stop",
+      step: null,
+    });
+  });
+
   it("decisions route stops CHECK_HARM without owner approval and decisions check refuses Recommended option or Accept on CHECK_HARM and UNSETTLED", async () => {
     const harmItems = [
       {

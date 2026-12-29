@@ -285,7 +285,11 @@ export async function runInstall(
     issueTracker,
   );
   if (blockers.length > 0) {
-    console.log(`${LOG_PREFIX} Preflight blockers detected — aborting.`);
+    console.log(
+      upgradeReport
+        ? `${LOG_PREFIX} Preflight blockers found after the upgrade — files are already written; fix the blocker and re-run.`
+        : `${LOG_PREFIX} Preflight blockers detected — aborting.`,
+    );
     const blockerBanner = formatChecklist(blockers);
     if (blockerBanner) console.log(blockerBanner);
     if (upgradeReport) {

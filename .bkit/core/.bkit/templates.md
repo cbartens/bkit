@@ -528,8 +528,8 @@ launchctl getenv BKIT_OPENROUTER_API_KEY    # bootstrap proof
 
 These are the editor defaults (`settings.json`: prettier format-on-save, extension recommendations) and the Cursor Cloud Agent image (`environment.json` → `Dockerfile` + per-Build `install`). Cloud agents run bkit workflows. `bkit install --auto=cursor` (needs `--tracker=linear`) points at the two cloud files. Reference: https://docs.grok.com/build/agents-window/cloud-agent/setup.
 
-- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
-- `environment.json` `install`: `pnpm install --frozen-lockfile`, then `vale sync` when `.vale.ini` exists.
+- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user and links the pinned Node into `~/.local/bin`, ahead of Cursor's own Node. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
+- `environment.json` `install`: writes `.bkit/.runtime-cursor`, which marks the machine as a Cursor cloud session for `bkit runtime detect`, then runs `pnpm install --frozen-lockfile`, `vale sync` when `.vale.ini` exists, and `bkit context provision`.
 - Dashboard steps and secrets: `.cursor/bkit-cloud.md`.
 - Traps:
   - The corepack pnpm pin must match `packageManager`.

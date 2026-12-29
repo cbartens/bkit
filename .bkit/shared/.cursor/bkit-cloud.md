@@ -19,8 +19,8 @@ user-level pnpm token or your GitHub Actions secrets.
 Cursor builds the machine from two files in the repo, so there is no script to paste:
 
 - `.cursor/Dockerfile` installs the pinned tools: Node, vale, gh, jq, python3 and pnpm.
-- `.cursor/environment.json` names that Dockerfile and the `install` command, which installs the
-  repo's dependencies.
+- `.cursor/environment.json` names that Dockerfile and the `install` command, which marks the
+  machine as a Cursor cloud session and installs the repo's dependencies.
 
 Both must be on the repo's default branch, because Cursor reads them there. If one is missing,
 copy it from `.bkit/templates/.cursor/`, then commit and push it. In the Dockerfile, keep the
@@ -86,7 +86,11 @@ Start a Cloud Agent on this repo's default branch.
 
 @@CLOUD_FINAL_CHECK@@
 
-The machine also has Python: `python3 --version` prints a version.
+Two more checks apply to Cursor:
+
+- `python3 --version` prints a version.
+- `pnpm exec bkit runtime detect --fid=check` prints `runtime: CLOUD_CURSOR`. If it prints `LOCAL`,
+  compare your `.cursor/environment.json` with `.bkit/templates/.cursor/environment.json`.
 
 The `/bkit-*` commands and bkit's subagents load from the committed `.cursor/` folder and
 need no setup.

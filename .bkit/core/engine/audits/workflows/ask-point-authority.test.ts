@@ -153,7 +153,7 @@ const PERMITTED_CARRIED_OUT_DECISION_PHRASES = [
   "(or by `manager` with `words` and `evidence` carrying out an earlier owner decision)",
   "(from the owner, or in an active managed run from the manager naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows or environment files)",
   "(from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files)",
-  '"\{BKIT\}" decisions record --file="\{STATUS\}" --workflow=debug --by=manager --question="Q1 — Sensitive file: \{file\}" --chose="A) Approve" --step=2 --reason="\{reason\}" --words="\{words\}" --evidence="\{evidence\}"',
+  "\"\{BKIT\}\" decisions record --file=\"\{STATUS\}\" --workflow=debug --by=manager --question='Q1 — Sensitive file: \{file\}' --chose=\"A) Approve\" --step=2 --reason='\{reason\}' --words='\{words\}' --evidence='\{evidence\}'",
   "(from the owner, or in an active managed run from the manager naming the owner's words and decision link for an edit that carries out an earlier owner decision, recorded via Step 6 sub-step 5's `decisions record --by=manager` command; never CI workflows, environment or secrets files)",
 ];
 

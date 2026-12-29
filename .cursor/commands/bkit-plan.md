@@ -396,13 +396,13 @@ Before generating, ask the engine for this step's invocation id and keep the pri
        - **If** `RUNTIME_HEADLESS` = true → record `unsettled` with `--basis=read` and the harm risk as `--why`.
        - **Else** → ask the owner in this session using the host question tool when permitted, else plain text:
          ```markdown
-         **Q1 — Check {FINDING_ID}:** Running the check for finding {FINDING_ID} risks harm ({HARM_RISK}). Run this check?
-         A) Run check — run the check and record its result
-         B) Skip check — leave the finding unsettled for owner review
-         Recommended: B) Skip check — step 1: skipping avoids harm without owner confirmation
+         **Q1 — Check {FINDING_ID}:** This check risks harm ({HARM_RISK}). Run it?
+         A) Run check — record its result
+         B) Skip check — leave it unsettled
+         Recommended: B) Skip check — step 1: it avoids harm
          Default if unanswered: the run waits for you
          ```
-         End with `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
+         End with `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here; the next run resumes here.`
          - Record the wait → end turn → wait for the answer:
            ```bash
            "{BKIT}" status row --file="{STATUS}" --workflow=plan --type=owner-pause --field=reason=decision >/dev/null || exit 1
@@ -414,7 +414,11 @@ Before generating, ask the engine for this step's invocation id and keep the pri
          - A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
          - **If** the answer is `Skip check` → record `unsettled` with `--basis=read` and `skipped harmful check` as `--why`.
          - **If** the answer is `Run check` → run the check below.
-         - **Else** → **Failure Path**.
+         - **If** the owner says stop → release the lock → **STOP**:
+           ```bash
+           "{BKIT}" locks release --kind=workflow --workflow=plan --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
+           ```
+         - **Else** → answer, ask again and record the wait.
      - **Else** → reproduce the finding via `bkit:test:file` when declared, else a timed read-only command.
      - When `bkit:test:file` is not declared, use a read-only command and leave test-only claims `unsettled`.
      - **If** the check hits a held test lock (exit 81), times out or is refused → record `unsettled` with `--basis=read` and the cause as `--why`, and do not retry.

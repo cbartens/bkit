@@ -277,6 +277,7 @@
       "comments": "agent: cloud agent that takes the next phase after CI: claude, opencode, codex, cursor or none. Read .bkit/cloud.md § Routing decision.",
       "agent": "claude",
       "environments": {
+        "claude": "env_01GGxyw22GBSUa4VHcb18geK",
         "codex": "dd85f2f5-fb7f-4dba-b394-f842bc0cff75~asenvcfg_d3a2463803ec819182b4d8abcf2754d0",
         "cursor": "2bc0a515-0120-11f2-88af-d6c969ff3bb3"
       }

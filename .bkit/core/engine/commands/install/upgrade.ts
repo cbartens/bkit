@@ -47,6 +47,8 @@ import {
   detectOpencodeProviders,
   runUpgradeAdvisories,
 } from "./install.js";
+import { detectRepoBlockers } from "../../checks/before/index.js";
+import { detectNotInstalled } from "../../checks/before/repo.js";
 import { setLogPrefix } from "../../shared/log-prefix.js";
 import { BKIT_PACKAGE, lookupLatestPublished } from "../../shared/bkit-latest.js";
 import { PACKAGE_RUNNER } from "../../shared/package-manager.js";
@@ -648,8 +650,24 @@ export async function runSelfBump(flags: UpgradeFlags, cwd: string): Promise<boo
   process.exit(re.status ?? 1);
 }
 
+/** Before the first write and before a self-bump: exit 1, naming the fix, when upgrade cannot run. */
+function refuseWhereUpgradeCannotRun(cwd: string): void {
+  const notInstalled = detectNotInstalled(cwd);
+  const blockers = [
+    ...detectRepoBlockers(new Set(["core"]), cwd),
+    ...(notInstalled ? [notInstalled] : []),
+  ];
+  if (blockers.length === 0) return;
+  console.error(`${LOG_PREFIX} Cannot upgrade here. Nothing was written.`);
+  for (const { detect, action } of blockers) {
+    console.error(`${LOG_PREFIX} - ${detect}\n${LOG_PREFIX}   ${action}`);
+  }
+  process.exit(1);
+}
+
 export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<void> {
   setLogPrefix("[bkit-upgrade]");
+  refuseWhereUpgradeCannotRun(process.cwd());
 
   // --to=<version> / --latest: atomic self-bump. Install the target package,
   // then re-exec the freshly-installed binary to render + re-pin (this process

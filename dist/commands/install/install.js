@@ -223,7 +223,9 @@ export async function runInstall(args, upgradeReport = false) {
     // Must run BEFORE resolveTokens to short-circuit cleanly on blockers.
     const { blockers, advisories: preflightAdvisories } = runPreflight(effectiveModules, process.cwd(), undefined, issueTracker);
     if (blockers.length > 0) {
-        console.log(`${LOG_PREFIX} Preflight blockers detected — aborting.`);
+        console.log(upgradeReport
+            ? `${LOG_PREFIX} Preflight blockers found after the upgrade — files are already written; fix the blocker and re-run.`
+            : `${LOG_PREFIX} Preflight blockers detected — aborting.`);
         const blockerBanner = formatChecklist(blockers);
         if (blockerBanner)
             console.log(blockerBanner);

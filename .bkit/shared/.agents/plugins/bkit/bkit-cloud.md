@@ -26,10 +26,13 @@ there. Gemini Enterprise has no Remote Agents.
 1. Open [antigravity.google.com](https://antigravity.google.com) and sign in. In the Antigravity
    App, the same steps start from its left sidebar.
 2. Select the new-project button next to **Projects**. In the app, then select **Remote**.
-3. Select **+ Add Resource**, choose **GitHub**, authorize it if you are prompted, and select
-   this repo. All private repos in one project must belong to one GitHub user or organization.
-4. Name the project **{{PROJECT_NAME}}** and create it. Create one project per repo, because the
+3. Select **+ Add Resource** and choose **GitHub**. If you are prompted to connect it, choose
+   **Only select repositories** and this repo on GitHub's install page, because the page starts on
+   all repositories.
+4. Select this repo and add it, which creates the project. Create one project per repo, because the
    keys belong to one repo.
+5. The project starts with the repo's name. In its **Project Settings**, select the pencil and
+   rename it to **{{PROJECT_NAME}}**.
 
 ## 3 · Setup script
 
@@ -44,9 +47,9 @@ Every new conversation starts on a fresh machine and runs the whole script again
 set -euo pipefail
 warn() { echo "[cloud-setup] WARNING: $*" >&2; }
 
-# Find this repo's clone. Google's docs do not say which folder this script starts in, or where
-# the clone is. So this looks a few folders deep in a short list of places for a clone that holds
-# bkit's plugin file. Of several, it takes the one named like this repo, and never guesses.
+# Find this repo's clone. This script starts in it only when the project has a single repo. So this
+# looks a few folders deep in a short list of places for a clone that holds bkit's plugin file. Of
+# several, it takes the one named like this repo, and never guesses.
 REPO_SLUG="{{REPO_SLUG}}"
 SEARCH_PLACES=("$PWD" "$HOME" /home /workspace /workspaces /mnt)
 CLONES=()
@@ -75,8 +78,15 @@ else
   warn "no clone of ${REPO_SLUG:-this repo} found, so its dependencies are not installed. Looked in: ${SEARCH_PLACES[*]}. Clones with bkit's plugin file: ${CLONES[*]:-none}"
 fi
 
-# Google's docs do not say which user runs this script. As root, or with a sudo that asks for no
-# password, the tools go into /usr/local, else into ~/.local.
+# As root, or with a sudo that asks for no password, the tools go into /usr/local, else into
+# ~/.local. A conversation's PATH lists ~/.local/bin first, and the image's own Node and pnpm
+# before /usr/local/bin. Through sudo, `~` is root's home, so this links the tools for this user.
+link_tools() {
+  mkdir -p "$HOME/.local/bin"
+  for tool in node npm npx corepack pnpm; do
+    ln -sfn "/usr/local/bin/$tool" "$HOME/.local/bin/$tool"
+  done
+}
 TOOLS_SCRIPT="$(mktemp)"
 cat > "$TOOLS_SCRIPT" <<'BKIT_TOOLS'
 set -euo pipefail
@@ -86,8 +96,10 @@ set -euo pipefail
 BKIT_TOOLS
 if [ "$(id -u)" -eq 0 ]; then
   bash "$TOOLS_SCRIPT"
+  link_tools
 elif sudo -n true 2>/dev/null; then
   sudo -n bash "$TOOLS_SCRIPT"
+  link_tools
 else
   warn "no root access (user $(id -un)), so the pinned tools go into $HOME/.local. A later session finds them only when $HOME/.local/bin is on its PATH"
   bash "$TOOLS_SCRIPT" || warn "the pinned tools could not be installed. This machine's own tools are used instead"
@@ -145,16 +157,18 @@ the block. It takes `.env` text.
 ## 5 · Network access
 
 Google's docs name no list of allowed domains for Remote Agents, so there is nothing to paste
-here. Assume that a conversation can reach any host.
+here. The permission preset (§ 6) decides whether an agent's commands can reach the network. The
+Setup script can reach it with either preset.
 
 ## 6 · Permissions
 
 Open **Settings** > **Permissions** and set the **Permission preset** for remote conversations.
 
-- **Request Review** runs commands in the cloud sandbox and asks you before sensitive
-  operations. Use it until command 9 in § 7 gives the good result.
+- **Request Review** runs commands in a sandbox without network access, and asks you before
+  sensitive operations. Use it for work that needs no network.
 - **Always proceed (Turbo)** runs every command without asking, and is the preset you start
-  with. A `/bkit-*` workflow needs it to finish without you.
+  with. Assume that its commands can reach any host. A `/bkit-*` workflow needs it, because it
+  uses the network and has to finish without you. bkit's guards do not check what it runs (§ 8).
 
 You can also choose the preset for one conversation in its message box.
 
@@ -164,18 +178,18 @@ Start a new conversation in the project.
 
 @@CLOUD_FINAL_CHECK@@
 
-If a tool is missing, ask the agent to run `bash /home/antigravity/env-setup.sh` and show you the
-output. That is the Setup script's place on the machine. Read every `WARNING` line.
+If a tool is missing or has the wrong version, ask the agent to show you `~/env-setup.log`, the
+Setup script's output. Read every `WARNING` line.
 
 ## 8 · Hooks, guardrails and workflows
 
-- **Proved:** Remote Agents load `AGENTS.md`, `GEMINI.md` and the skills under `.agents/skills`
-  from the repo, by Google's docs.
-- **Not proved:** whether they load a repo's plugins under `.agents/plugins/`. bkit's hooks and
-  its Antigravity workflow skills are in `.agents/plugins/bkit/`, so both may be missing.
+- **Loaded:** `AGENTS.md`, `GEMINI.md` and the skills under `.agents/skills`, bkit's workflows
+  (`bkit-design` to `bkit-ship`) among them.
+- **Not loaded:** a repo's plugins under `.agents/plugins/`, with either permission preset. bkit's
+  agent hooks are in `.agents/plugins/bkit/`, so GateGuard, ReadGuard and the guardrails hook never
+  check a cloud change.
 
-Until command 9 in § 7 gives the good result, review every cloud change as unguarded: GateGuard,
-ReadGuard and the guardrails hook may not have run.
+Review every cloud change as unguarded. The git pre-push hook is installed.
 
 ## 9 · Start a conversation from a script
 

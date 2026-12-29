@@ -84,8 +84,8 @@ export function classify(env, root, log) {
         log(`BKIT_RUNTIME='${override}' is not a valid runtime (${RUNTIMES.join(" | ")}) — defaulting runtime=UNKNOWN, least-capable`);
         return "UNKNOWN";
     }
-    // Cursor exposes "background agent" only on its sessionStart hook's stdin, so
-    // its preflight hook drops this gitignored marker; a Cursor VM is a fresh clone.
+    // Cursor sets no variable that names a cloud session, so the `install` command in
+    // .cursor/environment.json, which only its cloud Builds run, writes this gitignored marker.
     if (fs.existsSync(path.join(root, ".bkit", ".runtime-cursor")))
         return "CLOUD_CURSOR";
     const cloud = normFlag(env.CLAUDE_CODE_REMOTE);

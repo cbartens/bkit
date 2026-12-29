@@ -1010,3 +1010,39 @@ describe("uninstall strips Claude grants by the claudeAllowDerived record", () =
     }
   });
 });
+
+describe("bkit uninstall --nuke — the answer on stdin", () => {
+  const nuke = (input: string) => {
+    fs.writeFileSync(path.join(tmpDir, "package.json"), '{"name":"consumer"}\n', "utf-8");
+    const cli = path.resolve(__dirname, "../../cli.ts");
+    return spawnSync(requireTsx(), [cli, "uninstall", "--nuke"], {
+      cwd: tmpDir,
+      input,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 120_000,
+    });
+  };
+  const versionFile = () => path.join(tmpDir, ".bkit", "version");
+
+  it("exits 1, names --yes and deletes nothing when stdin holds no answer", () => {
+    const r = nuke("");
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(1);
+    expect(r.stderr).toContain("--yes");
+    expect(r.stdout).not.toContain("Done.");
+    expect(fs.existsSync(versionFile())).toBe(true);
+  });
+
+  it("exits 0 and deletes nothing on the answer no", () => {
+    const r = nuke("no\n");
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    expect(r.stdout).toContain("--nuke cancelled.");
+    expect(fs.existsSync(versionFile())).toBe(true);
+  });
+
+  it("deletes on the answer yes", () => {
+    const r = nuke("yes\n");
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    expect(fs.existsSync(versionFile())).toBe(false);
+  });
+});

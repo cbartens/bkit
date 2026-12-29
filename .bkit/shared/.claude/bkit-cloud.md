@@ -62,6 +62,14 @@ if [ "$("$TOOLS_PREFIX/bin/node" --version 2>/dev/null || true)" != "v${NODE_VER
   tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C "$TOOLS_PREFIX" --strip-components=1
   rm -f "node-v${NODE_VERSION}-linux-x64.tar.xz"
 fi
+# Agent shells do not inherit this script's PATH. On Claude theirs lists the image's older Node
+# before /usr/local/bin, and ~/.local/bin before both, so the pinned Node is linked there too.
+if [ "$TOOLS_PREFIX" != "$HOME/.local" ]; then
+  mkdir -p "$HOME/.local/bin"
+  for tool in node npm npx corepack; do
+    ln -sfn "$TOOLS_PREFIX/bin/$tool" "$HOME/.local/bin/$tool"
+  done
+fi
 export PATH="$TOOLS_PREFIX/bin:$PATH"
 hash -r
 
@@ -128,8 +136,9 @@ echo "cloud setup done: node $(node --version), $(vale --version), $(gh --versio
 
 ## 4 · Environment variables
 
-Select the **Environment variables** row and paste the block, one `KEY=value` per line. Put
-quotes around a value that contains a `#`, because Claude drops the rest of an unquoted line.
+Select the **Environment variables** row and paste the block as it is. When you type a value
+yourself, put quotes around one that contains a `#` or a line break, because Claude drops the rest
+of an unquoted line.
 
 @@CLOUD_ENV_VARS@@
 

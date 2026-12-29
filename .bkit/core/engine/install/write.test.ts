@@ -1700,10 +1700,29 @@ it("retired settings entries — find and prune › upgrade prunes the over-broa
   expect(fs.readFileSync(dst, "utf-8")).toBe(firstRun);
 });
 
-it("retired settings list holds the 12 earlier entries plus every v6.2.0 shipped ask and over-broad root row", () => {
+it("retired settings entries — find and prune › upgrade removes the v6.3.0 text-ceiling deny and keeps the person's rows", () => {
+  const claude = {
+    permissions: {
+      deny: ["Bash(pnpm bkit:text:ceiling raise:*)", "Bash(pnpm bkit:text:ceiling lower:*)"],
+    },
+  };
+  expect(pruneRetiredSettingsEntries(".claude/settings.json", claude as JsonValue)).toEqual({
+    permissions: { deny: ["Bash(pnpm bkit:text:ceiling lower:*)"] },
+  });
+  const opencode = {
+    permission: {
+      bash: { "pnpm bkit:text:ceiling raise*": "deny", "pnpm bkit:text:ceiling lower*": "deny" },
+    },
+  };
+  expect(pruneRetiredSettingsEntries(".opencode/opencode.json", opencode as JsonValue)).toEqual({
+    permission: { bash: { "pnpm bkit:text:ceiling lower*": "deny" } },
+  });
+});
+
+it("retired settings list holds the 12 earlier entries plus every v6.2.0 shipped ask and over-broad root row and the v6.3.0 text-ceiling deny", () => {
   const claudeRows = RETIRED_SETTINGS_ENTRIES.filter((e) => e.file === ".claude/settings.json");
   expect(claudeRows).toHaveLength(
-    12 + V620_CLAUDE_ASKS.length + OVER_BROAD_CLAUDE_ROOT_ROWS.length,
+    12 + V620_CLAUDE_ASKS.length + OVER_BROAD_CLAUDE_ROOT_ROWS.length + 1,
   );
   const keys = claudeRows.map((e) => `${e.file}|${e.path}|${e.value}`);
   expect(keys).toEqual(
@@ -2640,12 +2659,12 @@ describe("reportRetiredSettingsEntries — hook-command rows", () => {
 });
 
 describe("retired settings list — shipped settings", () => {
-  it("retired settings list holds the 55 OpenCode bash keys, 2 read keys and the webfetch wildcard", () => {
+  it("retired settings list holds the 56 OpenCode bash keys, 2 read keys and the webfetch wildcard", () => {
     const oc = RETIRED_SETTINGS_ENTRIES.filter((e) => e.file === ".opencode/opencode.json");
     const bash = oc.filter((e) => e.path === "permission.bash");
     expect(bash.filter((e) => e.value === "ask")).toHaveLength(46);
-    expect(bash.filter((e) => e.value === "deny")).toHaveLength(9);
-    expect(bash).toHaveLength(55);
+    expect(bash.filter((e) => e.value === "deny")).toHaveLength(10);
+    expect(bash).toHaveLength(56);
     expect(bash.map((e) => e.key)).toContain("curl *");
     expect(oc.filter((e) => e.path === "permission.read").map((e) => [e.key, e.value])).toEqual([
       ["*.env", "ask"],

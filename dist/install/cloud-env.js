@@ -65,20 +65,63 @@ function stripQuotes(v) {
     }
     return t;
 }
+// A quoted value ends at a quote followed only by space or a ` # comment`, on any later line.
+const DOUBLE_QUOTED = /[ \t]*"((?:\\"|[^"])*)"(?:[ \t]+#.*|[ \t]*)$/my;
+const SINGLE_QUOTED = /[ \t]*'([^']*)'(?:[ \t]+#.*|[ \t]*)$/my;
+/** One line that starts and ends with the same quote, whatever quotes it holds between. */
+const QUOTED_LINE = /[ \t]*(["'])(.*)\1[ \t]*(?:#.*)?$/my;
+const REST_OF_LINE = /.*$/my;
+function matchAt(re, text, at) {
+    re.lastIndex = at;
+    return re.exec(text);
+}
+/**
+ * Read the value that starts at `start`, just after the `=`. A quoted value may run over
+ * several lines and loses its quotes; an unquoted one loses a trailing ` # comment`.
+ * `value` is null when a quote opens and never closes. `end` is the end of the value's last
+ * line, or of its first line when `value` is null.
+ */
+function readEnvValue(text, start) {
+    const quoted = matchAt(DOUBLE_QUOTED, text, start)?.slice(0, 2) ??
+        matchAt(SINGLE_QUOTED, text, start)?.slice(0, 2);
+    if (quoted)
+        return { value: quoted[1], end: start + quoted[0].length };
+    const line = matchAt(REST_OF_LINE, text, start)[0];
+    const end = start + line.length;
+    if (/^[ \t]*["']/.test(line)) {
+        return { value: matchAt(QUOTED_LINE, text, start)?.[2] ?? null, end };
+    }
+    return { value: line.replace(/[ \t]#.*$/, "").trim(), end };
+}
+function normaliseEnvText(content) {
+    return content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+}
+const ENVRC_EXPORT = /[ \t]*export[ \t]+([A-Za-z_][A-Za-z0-9_]*)=/my;
+const DOTENV_KEY = /[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/my;
 /**
  * Parse an `.envrc` for the direnv directives bkit follows: `dotenv` /
  * `dotenv_if_exists <file>` targets (in order), `unset <VAR...>` lines, and direct
- * `export KEY=value` assignments. Arbitrary bash (conditionals, PATH_add, etc.) is
- * ignored — bkit never executes the `.envrc`, it reads these declarative lines.
+ * `export KEY=value` assignments (null for an unclosed quote). Arbitrary bash
+ * (conditionals, PATH_add, etc.) is ignored — bkit never executes the `.envrc`, it reads
+ * these declarative lines.
  */
 export function parseEnvrc(content) {
+    const text = normaliseEnvText(content);
     const dotenvFiles = [];
     const unsets = [];
     const exports = [];
-    for (const raw of content.split("\n")) {
-        const line = raw.trim();
-        if (line === "" || line.startsWith("#"))
+    let at = 0;
+    while (at < text.length) {
+        const assignment = matchAt(ENVRC_EXPORT, text, at);
+        if (assignment) {
+            const { value, end } = readEnvValue(text, at + assignment[0].length);
+            exports.push([assignment[1], value]);
+            at = end + 1;
             continue;
+        }
+        const raw = matchAt(REST_OF_LINE, text, at)[0];
+        at += raw.length + 1;
+        const line = raw.trim();
         let m;
         if ((m = line.match(/^dotenv(?:_if_exists)?\s+(.+)$/))) {
             dotenvFiles.push(stripQuotes(m[1].trim()));
@@ -88,24 +131,32 @@ export function parseEnvrc(content) {
                 if (v)
                     unsets.push(v);
         }
-        else if ((m = line.match(/^export\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$/))) {
-            exports.push([m[1], stripQuotes(m[2])]);
-        }
     }
     return { dotenvFiles, unsets, exports };
 }
-/** Parse a dotenv file into ordered KEY/value pairs (values quote-stripped). */
+/**
+ * Parse a dotenv file into ordered KEY/value pairs: quotes stripped, a quoted value read
+ * across lines, a trailing ` # comment` dropped. The value is null when its quote never
+ * closes.
+ */
 export function parseDotenv(content) {
+    const text = normaliseEnvText(content);
     const out = [];
-    for (const raw of content.split("\n")) {
-        const line = raw.trim();
-        if (line === "" || line.startsWith("#"))
+    let at = 0;
+    let inUnclosed = false;
+    while (at < text.length) {
+        const key = matchAt(DOTENV_KEY, text, at);
+        const rest = matchAt(REST_OF_LINE, text, key ? at + key[0].length : at)[0];
+        // Lines after an unclosed quote may belong to its value, and the last line of a base64
+        // value (`abc==`) reads as a key. Its name is part of a secret, so it is never returned.
+        if (!key || (inUnclosed && /^[ \t]*=*[ \t]*$/.test(rest))) {
+            at += (key?.[0].length ?? 0) + rest.length + 1;
             continue;
-        // `(.*)$` keeps `=` characters inside the value intact.
-        const m = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
-        if (!m)
-            continue;
-        out.push([m[1], stripQuotes(m[2])]);
+        }
+        const { value, end } = readEnvValue(text, at + key[0].length);
+        out.push([key[1], value]);
+        inUnclosed = value === null || (inUnclosed && value === "");
+        at = end + 1;
     }
     return out;
 }
@@ -122,6 +173,7 @@ export function resolveCloudEnvVars(cwd) {
         hijackDropped: [],
         routerOnlyDropped: [],
         emptySkipped: [],
+        unclosedSkipped: [],
         placeholders: [],
         trackerTokens: tokenKeys(readBkitConfig(cwd).issueTracker),
         sources: [],
@@ -169,9 +221,11 @@ export function resolveCloudEnvVars(cwd) {
             map.delete(k);
         }
     }
-    // Partition non-empty (included) vs empty (skipped).
+    // Partition non-empty (included) vs unclosed and empty (skipped).
     for (const [k, v] of map) {
-        if (v === "")
+        if (v === null)
+            res.unclosedSkipped.push(k);
+        else if (v === "")
             res.emptySkipped.push(k);
         else
             res.included.push([k, v]);
@@ -186,6 +240,25 @@ export function resolveCloudEnvVars(cwd) {
 }
 /** Holds the fingerprint of the pasted network list, for each host's setup to compare. */
 const FINGERPRINT_KEY = "BKIT_CLOUD_ALLOWLIST_FINGERPRINT";
+/**
+ * `value` as the host's `.env` field takes it: quoted when a reader would cut it at `#`,
+ * strip its spaces or outer quotes, or end it at a line break. Null when the field cannot
+ * carry it. Only Claude's docs say that a quoted value may span lines; Cursor makes one
+ * secret of each line, and Codex's and Google's docs name no such form.
+ */
+function encodeEnvValue(host, value) {
+    if (value.includes("\n") && host !== "claude")
+        return null;
+    if (!/[\n#]|^[\s"'`]|\s$/.test(value))
+        return value;
+    if (!/["\\$`]/.test(value))
+        return `"${value}"`;
+    return value.includes("'") ? null : `'${value}'`;
+}
+/** The resolved keys whose value `host` cannot carry ({@link encodeEnvValue}). */
+function uncarriedKeys(host, res) {
+    return res.included.filter(([, v]) => encodeEnvValue(host, v) === null).map(([k]) => k);
+}
 /**
  * Split the resolved keys by what a cloud session needs. Needed: the configured tracker's
  * tokens and every key without the `BKIT_` prefix (the repo's own app keys). Optional: every
@@ -209,8 +282,10 @@ function splitCloudEnvKeys(res) {
         optional: rest.filter(([key]) => key.startsWith("BKIT_")),
     };
 }
-function dotenvFence(pairs) {
-    return "```dotenv\n" + pairs.map(([k, v]) => `${k}=${v}`).join("\n") + "\n```";
+/** `pairs` as a fenced `.env` block; every value is one that `host` can carry. */
+function dotenvFence(host, pairs) {
+    const lines = pairs.map(([k, v]) => `${k}=${encodeEnvValue(host, v)}`);
+    return "```dotenv\n" + lines.join("\n") + "\n```";
 }
 /** Who can read a pasted key, as each host's docs put it. */
 const CLOUD_KEY_READERS = {
@@ -231,7 +306,10 @@ const CLOUD_KEY_READERS = {
  * the document prints none.
  */
 export function renderCloudEnvBlock(host, res, fingerprint) {
-    const { needed, optional } = splitCloudEnvKeys(res);
+    const split = splitCloudEnvKeys(res);
+    const uncarried = uncarriedKeys(host, res);
+    const needed = split.needed.filter(([key]) => !uncarried.includes(key));
+    const optional = split.optional.filter(([key]) => !uncarried.includes(key));
     const stamp = fingerprint === null ? [] : [[FINGERPRINT_KEY, fingerprint]];
     if (host === "codex")
         stamp.push(["NODE_USE_ENV_PROXY", "1"]);
@@ -246,18 +324,18 @@ export function renderCloudEnvBlock(host, res, fingerprint) {
             ? "`NODE_USE_ENV_PROXY` is not a key. Without it, a Node program that downloads something\n" +
                 "itself skips Codex's proxy and fails.\n\n"
             : "") +
-        dotenvFence([...stamp, ...needed]) +
+        dotenvFence(host, [...stamp, ...needed]) +
         (optional.length === 0
             ? ""
             : "\n\n### Optional\n\n" +
                 "bkit runs without these. Paste only the ones your cloud sessions use.\n\n" +
-                dotenvFence(optional)));
+                dotenvFence(host, optional)));
 }
 function fmtList(items) {
     return items.map((x) => `\`${x}\``).join(", ");
 }
 /** Render the markdown notes under the env-var block (transparency for what was dropped). */
-export function renderCloudEnvNotes(res) {
+export function renderCloudEnvNotes(host, res) {
     const found = new Set([...res.included.map(([key]) => key), ...res.placeholders]);
     const missing = res.trackerTokens.filter((key) => !found.has(key));
     const missingNote = missing.length === 0
@@ -285,7 +363,15 @@ export function renderCloudEnvNotes(res) {
     if (res.emptySkipped.length) {
         bullets.push(`- **Empty in source (skipped):** ${fmtList(res.emptySkipped)}`);
     }
-    const header = `_${res.included.length} var${res.included.length === 1 ? "" : "s"} resolved${res.sources.length ? ` from ${fmtList(res.sources)}` : ""}._`;
+    if (res.unclosedSkipped.length) {
+        bullets.push(`- **Left out — a quote never closes:** ${fmtList(res.unclosedSkipped)} — close it in your env files, then run \`bkit upgrade\`.`);
+    }
+    const uncarried = uncarriedKeys(host, res);
+    if (uncarried.length) {
+        bullets.push(`- **Left out — this block cannot carry the value:** ${fmtList(uncarried)} — it spans several lines, or mixes both kinds of quote. Store it on one line in your env files, for example as base64 that your app decodes, then run \`bkit upgrade\`.`);
+    }
+    const carried = res.included.length - uncarried.length;
+    const header = `_${carried} var${carried === 1 ? "" : "s"} resolved${res.sources.length ? ` from ${fmtList(res.sources)}` : ""}._`;
     return bullets.length ? `${header}\n\n${bullets.join("\n")}` : header;
 }
 /** Parse the pnpm `X.Y.Z` from `package.json` `packageManager` ("" if absent/non-pnpm). */
@@ -934,7 +1020,7 @@ export function writeClaudeCloudDoc(cwd, tokens) {
         .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
         .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
         .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("claude", res, egressFingerprint(resolveNetworkAllowlist(cwd))))
-        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("claude", res))
         .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("claude", cwd));
     const dst = path.join(cwd, CLAUDE_CLOUD_RELPATH);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -1054,7 +1140,7 @@ export function writeCursorCloudDoc(cwd, tokens) {
     // replacement would interpret ($&, $1, …).
     const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
         .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("cursor", res, egressFingerprint(resolveWidenedNetworkAllowlist(cwd))))
-        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("cursor", res))
         .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("cursor", cwd))
         .replace(/@@CURSOR_NETWORK@@/g, () => renderCursorNetworkAllowlist(cwd))
         .replace(/@@CURSOR_CONTEXT_FETCH@@/g, () => renderCursorContextFetchProvision(cwd));
@@ -1105,7 +1191,7 @@ export function writeCodexCloudDoc(cwd, tokens) {
         .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
         .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
         .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("codex", res, egressFingerprint(resolveWidenedNetworkAllowlist(cwd))))
-        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("codex", res))
         .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("codex", cwd));
     const dst = path.join(cwd, CODEX_CLOUD_RELPATH);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -1137,7 +1223,7 @@ export function writeAntigravityCloudDoc(cwd, tokens) {
         .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
         .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
         .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("antigravity", res, null))
-        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("antigravity", res))
         .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("antigravity", cwd));
     const dst = path.join(cwd, ANTIGRAVITY_CLOUD_RELPATH);
     fs.mkdirSync(path.dirname(dst), { recursive: true });

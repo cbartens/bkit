@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ModuleFlag } from "../../cli.js";
+import { detectMarkerStyle } from "../../install/managed-block.js";
 import { parsePlanBlocks } from "../../commands/workflow/plan-blocks.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
 import {
@@ -64,6 +65,26 @@ export function detectNotGitRepo(cwd: string, modules: Set<ModuleFlag>): Preflig
     detect: "core install requested but .git/ directory not found — this is not a git repository.",
     action:
       "Run `git init` to initialise a git repo, then re-run. bkit installs into a git repository — its managed .gitignore/.gitattributes blocks require one (core is implicit; there is no --core flag to omit).",
+  };
+}
+
+/**
+ * Blocker for `bkit upgrade` only: no bkit install here. An install is recorded in
+ * `.bkit/version`; one without that record still has bkit's managed block in
+ * `.agents/rules.md`.
+ */
+export function detectNotInstalled(cwd: string): PreflightFinding | null {
+  if (fs.existsSync(path.join(cwd, ".bkit", "version"))) return null;
+  const rules = path.join(cwd, ".agents", "rules.md");
+  if (fs.existsSync(rules) && detectMarkerStyle(fs.readFileSync(rules, "utf-8")) !== null) {
+    return null;
+  }
+  return {
+    id: "bkit-not-installed",
+    severity: "blocker",
+    detect: "bkit is not installed in the current directory: it has no .bkit/version.",
+    action:
+      "Run `pnpm bkit install --claude` (or another host: `--codex`, `--cursor`, `--antigravity`, `--opencode=<provider>`) to install it here. If bkit is installed in another directory, such as the repo root, run `pnpm bkit upgrade` there.",
   };
 }
 

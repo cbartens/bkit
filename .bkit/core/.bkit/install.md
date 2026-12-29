@@ -325,6 +325,8 @@ Updater configs are not bkit files, so `bkit check` does not report them. Phase 
 
 **`bkit upgrade`** (not `--dry-run`) ends with the same read-only pass as `bkit check`: it prints the checklist and rewrites `.bkit/advisories.md` (`Mode: upgrade`). It only reports the drift and blockers it finds, and upgrade's exit code is unchanged.
 
+`bkit upgrade` needs a `package.json`, a git repo and an existing bkit install. Without one of them it writes nothing, names the fix and exits 1, also with `--dry-run`, `--to` and `--latest`.
+
 **`PreflightFinding` shape** — a stable contract for downstream tooling:
 
 ```typescript
@@ -516,7 +518,7 @@ bkit uninstall --force
 
 # Delete ALL bkit files regardless of consumer modifications (confirm prompt)
 bkit uninstall --nuke
-# Skip interactive confirm:
+# Skip the confirm prompt (without an answer on stdin, `--nuke` deletes nothing and exits 1):
 bkit uninstall --nuke --yes
 ```
 

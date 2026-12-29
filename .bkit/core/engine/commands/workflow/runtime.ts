@@ -115,8 +115,8 @@ export function classify(env: NodeJS.ProcessEnv, root: string, log: (m: string) 
     );
     return "UNKNOWN";
   }
-  // Cursor exposes "background agent" only on its sessionStart hook's stdin, so
-  // its preflight hook drops this gitignored marker; a Cursor VM is a fresh clone.
+  // Cursor sets no variable that names a cloud session, so the `install` command in
+  // .cursor/environment.json, which only its cloud Builds run, writes this gitignored marker.
   if (fs.existsSync(path.join(root, ".bkit", ".runtime-cursor"))) return "CLOUD_CURSOR";
   const cloud = normFlag(env.CLAUDE_CODE_REMOTE);
   const gha = normFlag(env.GITHUB_ACTIONS);

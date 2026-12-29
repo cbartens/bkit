@@ -265,7 +265,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    ```
    Hold `ask` as `PAUSE_ASK` (false when headless), `runtimeHeadless` as `RUNTIME_HEADLESS`, `runtime` as `RUNTIME`. **If** `PAUSE_ASK` = true → step 4, asking every item.
    - **If** `PAUSE_QUESTION` = `UNPROVEN` **and** `RUNTIME_HEADLESS` = false → step 4 if unanswered or `flag` items remain, else step 5.
-   - **If** `PAUSE_ASK` = false **and** a live session resumes at Q1's automatic `Stop` → step 4 asks it again; a headless resume stops again → step 7 (skip `@bkit-debug-abort-handover`, add `--no-comment`).
+   - **If** `PAUSE_ASK` = false **and** a live session resumes at Q1's automatic `Stop` → step 4 asks it again; a headless resume stops again → step 7.
    - **Else** → take each recommendation:
    ```bash
    "{BKIT}" decisions apply --by=worker --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md" --point={PAUSE_POINT}
@@ -273,7 +273,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    Route:
    - **If** exit 0 **and** `loop` = `Stop` (`TESTS_LOOP` included) → step 7.
    - **If** exit 0 → narrate `Decision pause {DECISION}: recommendations taken without asking ({RUNTIME})` → step 5.
-   - **If** exit 4 **and** `RUNTIME_HEADLESS` = true → step 7 naming each printed `hardBlockers` question (on headless resume at the same question, skip `@bkit-debug-abort-handover`, add `--no-comment`).
+   - **If** exit 4 **and** `RUNTIME_HEADLESS` = true → step 7 naming each printed `hardBlockers` question.
    - **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
    - **Else** → **Failure Path**.
 4. Ask the owner in this session; NEVER hand questions or acceptances to subagents:
@@ -314,7 +314,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    - **Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship reports and defers it later.
      - **If** the item is a challenge task → tick it `[x]` and end its title with ` — accepted (assumed)`.
    - **Fix now**:
-     - Write no test or fix code at this pause: Step 7 writes the new task's `TEST FIRST` tests with `@bkit-build-plan-tests`, records them failing with `tests red`, then writes the fix with `@bkit-build-plan-tasks`. NEVER undo code to force a red.
+     - Write no test or fix code at this pause: Step 7 writes the `TEST FIRST` tests, then the fix. NEVER undo code to force a red.
      - **If** `decisions answers` already lists the item with a `fixTask` → reuse that task and write no second block.
      - Before `tests plan-check`, record the fix task `{N}`:
        - **If** `decisions answers` already lists `Fix now` → `{ANSWER_FLAGS}` = empty.
@@ -358,7 +358,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    "{BKIT}" ledgers commit --root="{WORKTREE_PATH}" --month={YYYYMM} --fid={FID} --mode=commit --path="docs/plans/{YYYYMM}/{FID}-plan.md" --message="docs({FID}): test exception accepted by owner bkit [skip ci]" >/dev/null || exit 1
    ```
 
-   Route the answers through the engine once: it picks the route, grants a used-up loop one more allowance, ticks accepted or carried tasks once, and settles the challenge round:
+   Route the answers through the engine once; it also grants the allowance and ticks tasks:
 
    ```bash
    "{BKIT}" decisions route --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md"
@@ -367,7 +367,9 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    - Exit 6 → fix `problem`, retry once. Other failures or a failed retry → **Failure Path**.
    - Hold `record` as `DECISION_ROUTE`, `number` as `ROUTE_NUMBER`, `subStep` as `ROUTE_SUB_STEP`, `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DONE`.
 
-   Record the decision and its route. The loop counts are not reset:
+   **If** `record` = `stop` → step 7.
+
+   Record the decision and route:
 
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-decision --file="{STATUS}" --attempt-of=build-decision:next --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-<attempt>.md" --field=route={DECISION_ROUTE} --number={PAUSE_STEP} --post --title="Decision Pause" --comment-body --message="chore({FID}): decision <attempt>"
@@ -378,7 +380,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    - **If** `gateRerun` = true **and** `rerunFrom` = `holistic` **and** `step` != `build-plan-tasks` → run § Pending takeovers, then Step 10 sub-step 4.
    - **Else** → the printed step and sub-step; a printed Step 7 runs a takeover group's code first.
 
-7. Record the wait (step 4 `owner-pause` block). On a headless resume stopping again at the same open question, skip the diff and `@bkit-debug-abort-handover` and run the `--no-comment` handover below. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
+7. Record the wait (step 4 `owner-pause` block). On a headless resume at the same question, skip the diff and `@bkit-debug-abort-handover` and run the `--no-comment` handover. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover >/dev/null
    ```
@@ -1105,8 +1107,8 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
        "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-challenge --position=current
        ```
      - For each `CHALLENGE_VALIDATE` item, writing no files:
-       - **If** the check risks harm → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
-       - **If** `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
+       - **If** its `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
+       - **If** the check risks harm **and** was not answered `Run check` → clear `PAUSE_LOOP` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
        - **Else** → run `bkit:test:file` or a timed read-only command.
        - **If** the check is locked, times out or is refused → record `unsettled` with `--basis=read`.
        - Record the check (`'`→`'\''`) with `--evidence-file` per file, omitting `--run` when `--basis=read`:

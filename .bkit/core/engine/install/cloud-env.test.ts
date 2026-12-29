@@ -116,6 +116,25 @@ describe("parseEnvrc", () => {
     expect(unsets).toEqual(["UPSTASH_REDIS_REST_URL", "FOO", "BAR"]);
     expect(exports).toEqual([["DIRECT", "hello world"]]);
   });
+
+  it("reads an export over several lines, drops a trailing comment and gives null for an open quote", () => {
+    const { exports, unsets } = parseEnvrc(
+      [
+        'export PEM="a',
+        "unset INSIDE",
+        'b"',
+        "export N=1 # one",
+        'export OPEN="x',
+        "unset FOO",
+      ].join("\n"),
+    );
+    expect(exports).toEqual([
+      ["PEM", "a\nunset INSIDE\nb"],
+      ["N", "1"],
+      ["OPEN", null],
+    ]);
+    expect(unsets).toEqual(["FOO"]);
+  });
 });
 
 describe("parseDotenv", () => {
@@ -138,6 +157,42 @@ describe("parseDotenv", () => {
       ["SINGLE", "single"],
       ["EXPORTED", "exp"],
       ["URL", "postgres://u:p@host/db?a=b"],
+    ]);
+  });
+
+  it.each([
+    [
+      "a quoted value over several lines",
+      'PEM="-----BEGIN\nabc==\n-----END"\nB=2',
+      "-----BEGIN\nabc==\n-----END",
+    ],
+    ["single quotes over several lines", "PEM='{\n  \"a\": 1\n}' # json\nB=2", '{\n  "a": 1\n}'],
+    ["Windows line endings", 'PEM="x\r\ny"\r\nB=2\r\n', "x\ny"],
+    [
+      "an escaped quote at the end of an inner line",
+      'PEM="say \\"hi\\"\nmore"\nB=2',
+      'say \\"hi\\"\nmore',
+    ],
+    ["a value that ends with a backslash", 'PEM="C:\\dir\\"\nB=2', "C:\\dir\\"],
+    ["quotes inside the quotes", 'PEM="{"a":"b"}"\nB=2', '{"a":"b"}'],
+    ["a comment after an unquoted value", "PEM=value # comment\nB=2", "value"],
+    ["a comment in place of a value", "PEM= # fill in\nB=2", ""],
+    ["a # with no space before it", "PEM=https://x/#frag\nB=2", "https://x/#frag"],
+    ["a # inside quotes, then a comment", 'PEM="a # b" # say "hi"\nB=2', "a # b"],
+  ])("reads %s", (_name, content, value) => {
+    expect(parseDotenv(content)).toEqual([
+      ["PEM", value],
+      ["B", "2"],
+    ]);
+  });
+
+  it("gives null for a quote that never closes, and reads the keys after it", () => {
+    // `abc==` looks like a key, but it is the end of the unread value.
+    expect(parseDotenv('PEM="-----BEGIN\nabc==\nB="x"\nC=\'it\nD=4')).toEqual([
+      ["PEM", null],
+      ["B", "x"],
+      ["C", null],
+      ["D", "4"],
     ]);
   });
 });
@@ -321,6 +376,88 @@ describe("renderCloudEnvBlock", () => {
   });
 });
 
+describe("cloud env values that need care", () => {
+  const PEM = "-----BEGIN KEY-----\nabc==\n-----END KEY-----";
+  const HOSTS = ["claude", "cursor", "codex", "antigravity"] as const;
+
+  function rendered(host: (typeof HOSTS)[number], env: string): { block: string; notes: string } {
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", `BKIT_GH_TOKEN=real\n${env}`);
+    const res = resolveCloudEnvVars(tmpDir);
+    return { block: renderCloudEnvBlock(host, res, null), notes: renderCloudEnvNotes(host, res) };
+  }
+
+  it("claude: carries a value over several lines in quotes", () => {
+    const { block, notes } = rendered("claude", `APP_PEM='${PEM}'\nAFTER=1`);
+    expect(block).toContain(`\nAPP_PEM="${PEM}"\nAFTER=1\n`);
+    expect(notes).toContain("_3 vars resolved");
+    expect(notes).not.toContain("APP_PEM");
+  });
+
+  it.each(["cursor", "codex", "antigravity"] as const)(
+    "%s: leaves a value over several lines out and names the key",
+    (host) => {
+      const { block, notes } = rendered(host, `APP_PEM="${PEM}"\nAFTER=1`);
+      expect(block).not.toContain("APP_PEM");
+      expect(block).not.toContain("BEGIN KEY");
+      expect(block).toContain("\nAFTER=1\n");
+      expect(notes).toContain("_2 vars resolved");
+      expect(notes).toMatch(/^- \*\*Left out[^\n]*`APP_PEM`/m);
+      expect(notes).not.toContain("BEGIN KEY");
+    },
+  );
+
+  it.each(HOSTS)("%s: leaves an unclosed quote out and names the key, never its value", (host) => {
+    const { block, notes } = rendered(host, 'APP_PEM="-----BEGIN\nc2VjcmV0==\nAFTER=1');
+    expect(block).not.toContain("APP_PEM");
+    expect(block).toContain("\nAFTER=1\n");
+    expect(notes).toContain("_2 vars resolved");
+    expect(notes).toMatch(/^- \*\*Left out[^\n]*quote[^\n]*`APP_PEM`/m);
+    expect(block + notes).not.toContain("c2VjcmV0");
+    expect(block + notes).not.toContain("-----BEGIN");
+  });
+
+  it.each(HOSTS)("%s: quotes a value that a reader would cut or strip, and no other", (host) => {
+    const { block } = rendered(
+      host,
+      [
+        'HASH="a # b"',
+        "FRAGMENT=https://x/#top",
+        "PADDED=' x '",
+        `INNER='"x"'`,
+        `BOTH='say "hi" #1'`,
+        'JSON=\'{"a":"b c"}\'',
+        "PLAIN=x y",
+      ].join("\n"),
+    );
+    expect(envSection(block, "Needed")!.filter((l) => !/^(BKIT_|NODE_)/.test(l))).toEqual([
+      'HASH="a # b"',
+      'FRAGMENT="https://x/#top"',
+      'PADDED=" x "',
+      `INNER='"x"'`,
+      `BOTH='say "hi" #1'`,
+      'JSON={"a":"b c"}',
+      "PLAIN=x y",
+    ]);
+  });
+
+  it("leaves out a value that no quotes can carry, and names the key", () => {
+    const { block, notes } = rendered("claude", `ODD="it's \"x\" # y"`);
+    expect(block).not.toContain("ODD");
+    expect(notes).toMatch(/^- \*\*Left out[^\n]*`ODD`/m);
+  });
+
+  it("uses a later source over an unclosed quote, and an unclosed quote over an earlier source", () => {
+    write(".envrc", "dotenv .env.a\ndotenv .env.b\nunset GONE");
+    write(".env.a", 'A="open\nB=old\nGONE="open');
+    write(".env.b", 'A=new\nB="open');
+    const res = resolveCloudEnvVars(tmpDir);
+    expect(res.included).toEqual([["A", "new"]]);
+    expect(res.unclosedSkipped).toEqual(["B"]);
+    expect(res.unset).toEqual(["GONE"]);
+  });
+});
+
 describe("renderCloudEnvNotes", () => {
   it("summarises dropped/unset/empty/placeholder categories", () => {
     write(".envrc", ["dotenv_if_exists .bkit/.env", "unset SECRET_DROP"].join("\n"));
@@ -328,7 +465,7 @@ describe("renderCloudEnvNotes", () => {
       ".bkit/.env",
       ["BKIT_GH_TOKEN=x", "BKIT_ANTHROPIC_API_KEY=y", "SECRET_DROP=z", "EMPTY="].join("\n"),
     );
-    const notes = renderCloudEnvNotes(resolveCloudEnvVars(tmpDir));
+    const notes = renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir));
     expect(notes).toContain("resolved");
     expect(notes).toContain("SECRET_DROP");
     expect(notes).toContain("BKIT_ANTHROPIC_API_KEY");
@@ -338,17 +475,17 @@ describe("renderCloudEnvNotes", () => {
   it("names the configured tracker's key when no env file sets it", () => {
     write("package.json", JSON.stringify({ name: "x", bkit: { tracker: { default: "jira" } } }));
     const missing = /\*\*Needed but not found:\*\* `BKIT_JIRA_API_KEY`/;
-    expect(renderCloudEnvNotes(resolveCloudEnvVars(tmpDir))).toMatch(missing);
+    expect(renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir))).toMatch(missing);
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", "BKIT_GH_TOKEN=x");
-    expect(renderCloudEnvNotes(resolveCloudEnvVars(tmpDir))).toMatch(missing);
+    expect(renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir))).toMatch(missing);
     write(".bkit/.env", "BKIT_GH_TOKEN=x\nBKIT_JIRA_API_KEY=y");
-    expect(renderCloudEnvNotes(resolveCloudEnvVars(tmpDir))).not.toMatch(missing);
+    expect(renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir))).not.toMatch(missing);
   });
 
   it("emits a no-.envrc message when none exists", () => {
     write("package.json", JSON.stringify({ name: "x" }));
-    const notes = renderCloudEnvNotes(resolveCloudEnvVars(tmpDir));
+    const notes = renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir));
     expect(notes).toContain("No `.envrc` found");
     expect(notes).toContain("Copy `.bkit/templates/.envrc` to the repo root");
     expect(notes).not.toContain("seeds one");
@@ -1508,6 +1645,27 @@ describe("toolchain install folder", () => {
     expect(run.targets.join("\n")).not.toContain("no-access");
     expect(run.stdout).toContain(`PATH=${run.home}/.local/bin:`);
   });
+
+  it("gives agent shells the pinned Node when the image puts its own before the system folder", () => {
+    const system = path.join(tmpDir, "system");
+    const image = path.join(tmpDir, "image");
+    const pinned = /^NODE_VERSION="([^"]+)"$/m.exec(extractCloudToolchainScript())![1]!;
+    for (const [file, version] of [
+      ["system/bin/node", pinned],
+      ["image/node", "22.24.0"],
+    ] as const) {
+      write(file, `#!/bin/bash\necho v${version}\n`);
+      fs.chmodSync(path.join(tmpDir, file), 0o755);
+    }
+    const run = runToolchain(system);
+    expect(run.status, run.stderr).toBe(0);
+    const node = spawnSync("bash", ["-c", "node --version"], {
+      encoding: "utf-8",
+      env: { PATH: `${run.home}/.local/bin:${image}:${system}/bin:/usr/bin:/bin` },
+      timeout: 30_000,
+    });
+    expect(node.stdout.trim()).toBe(`v${pinned}`);
+  });
 });
 
 describe("antigravity template", () => {
@@ -1538,8 +1696,9 @@ describe("antigravity template", () => {
     expect(template).not.toContain("@@CURSOR_NETWORK@@");
   });
 
-  it("calls the agent hooks unproved and says why the tokens are not network secrets", () => {
-    expect(prose).toMatch(/\*\*Not proved:\*\*[^*]*`\.agents\/plugins\/`/);
+  it("says that the agent hooks do not run and why the tokens are not network secrets", () => {
+    expect(prose).toMatch(/\*\*Not loaded:\*\*[^*]*`\.agents\/plugins\/`/);
+    expect(prose).toContain("Review every cloud change as unguarded.");
     expect(prose).toMatch(/\*\*Network secrets\*\*/);
   });
 
@@ -1667,6 +1826,18 @@ describe("antigravity setup script", () => {
     expect(run.calls[0]).toMatch(/^user toolchain/);
     expect(run.stderr).not.toContain("WARNING");
   });
+
+  it.each(["sudo", "root"] as const)(
+    "links the pinned Node and pnpm into the session user's own folder (%s)",
+    (user) => {
+      clone("home/test-repo");
+      expect(runSetup(user).status).toBe(0);
+      const own = path.join(tmpDir, "machine/home/.local/bin");
+      for (const tool of ["node", "npm", "npx", "corepack", "pnpm"]) {
+        expect(fs.readlinkSync(path.join(own, tool)), tool).toBe(path.join(tmpDir, "bin", tool));
+      }
+    },
+  );
 
   it("installs the tools as the normal user, with a warning, when it cannot become root", () => {
     const repo = clone("home/test-repo");

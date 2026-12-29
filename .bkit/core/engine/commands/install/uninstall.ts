@@ -16,7 +16,8 @@
 // Flags:
 //   --dry-run       print decision table (FILE / DECISION / REASON) without writes
 //   --force         override the byte-equal-text hash guard (delete even if consumer modified)
-//   --nuke          confirm prompt then wipe ALL bkit-managed files regardless of format
+//   --nuke          confirm prompt then wipe ALL bkit-managed files regardless of format;
+//                   exit 1 when stdin ends without an answer
 //   --yes           skip interactive confirm for --nuke
 //
 // Observability: console.error("[bkit-uninstall] …") for all error paths.
@@ -618,14 +619,16 @@ export function formatDecisionTable(table: FileSummary[]): string {
 // Prompt helper (--nuke confirmation)
 // ---------------------------------------------------------------------------
 
-async function confirmNuke(): Promise<boolean> {
+/** The answer to the --nuke question, or null when stdin ends without one. */
+async function confirmNuke(): Promise<boolean | null> {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.once("close", () => resolve(null));
     rl.question(
       "[bkit-uninstall] --nuke will delete ALL bkit-managed files. Type 'yes' to confirm: ",
       (answer) => {
-        rl.close();
         resolve(answer.trim().toLowerCase() === "yes");
+        rl.close();
       },
     );
   });
@@ -663,6 +666,12 @@ export async function runUninstall(
   // Nuke confirmation
   if (ctx.nuke && !ctx.yes && !ctx.dryRun) {
     const confirmed = await confirmNuke();
+    if (confirmed === null) {
+      console.error(
+        `\n${ctx.logPrefix} --nuke got no answer, so nothing was deleted. To delete without the question, run \`bkit uninstall --nuke --yes\`.`,
+      );
+      process.exit(1);
+    }
     if (!confirmed) {
       console.log(`${ctx.logPrefix} --nuke cancelled.`);
       return result;

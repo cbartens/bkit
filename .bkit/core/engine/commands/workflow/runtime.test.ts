@@ -140,6 +140,18 @@ describe("bkit runtime detect — the table", () => {
     });
   });
 
+  it("the Cursor template's install command turns LOCAL into CLOUD_CURSOR", async () => {
+    const { install } = JSON.parse(
+      fs.readFileSync(path.resolve(".bkit/templates/.cursor/environment.json"), "utf-8"),
+    ) as { install: string };
+    fs.mkdirSync(path.join(cwd, ".bkit"));
+    fs.writeFileSync(path.join(bin, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    expect((await detect()).json.runtime).toBe("LOCAL");
+    const ran = spawnSync("bash", ["-c", install], { cwd, encoding: "utf-8" });
+    expect(ran.status, ran.stderr).toBe(0);
+    expect((await detect()).json.runtime).toBe("CLOUD_CURSOR");
+  });
+
   it("the marker is read from the main checkout even when run inside a linked worktree", async () => {
     spawnSync(
       "git",

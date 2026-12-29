@@ -173,8 +173,8 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 
 2. Route — first match wins:
    - **If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
-   - **If** `LOOP_ASK` = false **and** `LOOP_POINT` = `fix` **and** `LOOP_LIMIT` != true **and** `LOOP_RECOMMENDED` = `Try again` → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taking raised round without asking ({LOOP_TREND})` → return to the calling step.
-   - **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A headless resume stops again at step 5's `--no-comment` handover block.
+   - **If** `LOOP_ASK` = false **and** `LOOP_POINT` = `fix` **and** `LOOP_LIMIT` != true **and** `LOOP_RECOMMENDED` = `Try again` → `LOOP_CHOSE` = `B) Try again`, `LOOP_STEP` = 7 → record it below → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, raised round ({LOOP_TREND})` → return to the calling step.
+   - **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A headless resume stops again at step 5.
    - **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5, and record it → step 5:
    ```bash
    set -- --point=debug.soak --question="Q1 — Soak"
@@ -529,7 +529,8 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    Hold `value` as `LOOP_ATTEMPT`, `max` as `LOOP_MAX` and `ask` as `LOOP_ASK`.
    Route — first match wins:
    - **If** exit 0 → `LOOP_POINT` = `soak` → **Loop Question** → Step 4.
-   - **Else** → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
+   - **If** exit 1 → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
+   - **Else** → **Failure Path**.
 6. **Else** → **Failure Path**.
 
 ### 🔒 Gate 3 — Run Tests
@@ -690,9 +691,9 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
        ```
      - A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
      - **If** the answer is `Approve` from the owner → record `--type=owner-answer` and hold each approved file and change as `SENSITIVE_APPROVED`.
-     - **If** the answer is `Approve` (from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files) → validate and record it with the engine first, holding each approved file and change as `SENSITIVE_APPROVED` only on exit 0 (if refused, ask the owner or stop):
+     - **If** the answer is `Approve` (from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files) → validate and record it with the engine first, holding each approved file and change as `SENSITIVE_APPROVED` only on exit 0 (if refused, ask the owner or stop; `'`→`'\''`):
        ```bash
-       "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --by=manager --question="Q1 — Sensitive file: {file}" --chose="A) Approve" --step=2 --reason="{reason}" --words="{words}" --evidence="{evidence}"
+       "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --by=manager --question='Q1 — Sensitive file: {file}' --chose="A) Approve" --step=2 --reason='{reason}' --words='{words}' --evidence='{evidence}'
        ```
      - **If** the answer is `Stop` → record `--type=owner-answer` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
      - **Else** → record `--type=owner-answer`, answer in plain text, ask again and record the wait.

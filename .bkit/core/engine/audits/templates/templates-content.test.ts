@@ -630,6 +630,17 @@ describe("cursor cloud agent Dockerfile template (.bkit/templates/.cursor/Docker
     expect(content).toMatch(/^WORKDIR \/home\/ubuntu$/m);
     expect(content).not.toMatch(/NOPASSWD:ALL/);
   });
+
+  it("links the pinned Node into ~/.local/bin, which agent shells search before Cursor's own Node", () => {
+    const link = content.match(/ln -s ([^\\\n]+) \/home\/ubuntu\/\.local\/bin\//);
+    expect(link?.[1].split(/\s+/)).toEqual([
+      "/usr/local/bin/node",
+      "/usr/local/bin/npm",
+      "/usr/local/bin/npx",
+    ]);
+    // After the chown, so that it cannot follow the links into /usr/local.
+    expect(link!.index!).toBeGreaterThan(content.indexOf("chown -R ubuntu:ubuntu /home/ubuntu"));
+  });
 });
 
 /** A step's `run:` body, empty for a `uses:` step. */

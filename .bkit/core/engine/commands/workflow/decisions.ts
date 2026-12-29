@@ -2737,7 +2737,6 @@ export const decisionsCommand: CommandSpec = {
         if (question === "UNSETTLED") {
           const ownerContinued =
             items.length > 0 &&
-            !headlessRun(top) &&
             items.every((i) => i.by === "owner" && /^Try again\b/.test(i.decision ?? ""));
           if (ownerContinued) {
             const challengeValue = Math.max(
@@ -2802,7 +2801,6 @@ export const decisionsCommand: CommandSpec = {
         if (question === "CHECK_HARM") {
           const continueCheck =
             items.length > 0 &&
-            !headlessRun(top) &&
             items.every(
               (i) => i.by === "owner" && /^(?:Run check|Skip check)\b/.test(i.decision ?? ""),
             );

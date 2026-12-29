@@ -333,6 +333,53 @@ describe("readOpencodeModelPins / formatOpencodeModelPins", () => {
   });
 });
 
+describe("runDoctor — .bkit/.env keys", () => {
+  let originalCwd: string;
+  let cwd: string;
+  let logSpy: MockInstance<typeof console.log>;
+
+  beforeEach(() => {
+    originalCwd = process.cwd();
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-doctor-env-"));
+    process.chdir(cwd);
+    fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "test-pkg" }), "utf-8");
+    fs.mkdirSync(path.join(cwd, ".bkit"));
+    logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    execFileSync.mockImplementation(() => {
+      throw new Error("gh unavailable");
+    });
+    spawnSync.mockReturnValue({ status: 1, stdout: "", stderr: "" });
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+    process.chdir(originalCwd);
+    fs.rmSync(cwd, { recursive: true, force: true });
+    execSync.mockReset();
+    execFileSync.mockReset();
+    spawnSync.mockReset();
+  });
+
+  const doctorOutput = async (env: string): Promise<string> => {
+    fs.writeFileSync(path.join(cwd, ".bkit", ".env"), env, "utf-8");
+    await runDoctor(new Set(), null);
+    return logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+  };
+
+  it("names a key whose quote never closes, never its value", async () => {
+    const out = await doctorOutput('BKIT_TEST_OPEN="s3cret\n');
+    expect(out).toMatch(/quote[^\n]*BKIT_TEST_OPEN/);
+    expect(out).not.toContain("s3cret");
+    expect(out).not.toContain("GUI-isolation");
+  });
+
+  it("does not count a comment in place of a value as a set key", async () => {
+    const out = await doctorOutput("BKIT_TEST_BLANK= # fill in\nBKIT_TEST_SET=x # note\n");
+    expect(out).toContain("BKIT_TEST_SET");
+    expect(out).not.toContain("BKIT_TEST_BLANK");
+  });
+});
+
 describe("runDoctor — antigravity host diagnostics", () => {
   let originalCwd: string;
   let cwd: string;
