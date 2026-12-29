@@ -252,7 +252,7 @@ Owner-run, after the command has landed. Not part of this build.
 <!-- bkit:task 4 end -->
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Ctrl-C or a shell time limit stops `plans prune --all` between two issue reads, or any prune during the commit hook, and the files stay deleted with nothing printed
+- [x] **TASK 5:** Ctrl-C or a shell time limit stops `plans prune --all` between two issue reads, or any prune during the commit hook, and the files stay deleted with nothing printed
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1092` · **Round:** 1
   - **DONE WHEN:** every issue state is read before the first file is deleted, and the list of files to delete is taken again after the last read. The deletion and commit then run in one short stretch. The short stretch alone does not close the gap, because it includes the project's own pre-commit hook. SIGINT or SIGTERM in that stretch therefore also ends with the files committed or restored, and the output says which. `withCleanup` in `.bkit/core/engine/commands/ci/ci.ts:252` already does this for another command. SIGKILL or a power loss cannot be caught. TASK 6 covers what they leave. The lock and worktree check runs again for each feature right before its files are deleted, and a feature now in use is listed under `skipped` with its reason (manager-directed).
   - **TEST FIRST:**
@@ -263,7 +263,7 @@ Owner-run, after the command has landed. Not part of this build.
 <!-- bkit:task 5 end -->
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** After a stopped prune the next run answers `files: 0` with exit 0, or leaves the feature out, so nobody learns that its files are deleted and uncommitted
+- [x] **TASK 6:** After a stopped prune the next run answers `files: 0` with exit 0, or leaves the feature out, so nobody learns that its files are deleted and uncommitted
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:1078` · **Round:** 1
   - **DONE WHEN:** a run with `--fid`, `--all` or `--dry-run` that finds uncommitted deletions of `HEAD` files in a feature's log folder, staged or not, names each path in its output, with the command that brings them back. It never reports them as a plain `files: 0`. It neither commits nor restores them, because they may be someone else's. The new output field is described in the verb's `output` map.
   - **TEST FIRST:**
