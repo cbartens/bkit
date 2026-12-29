@@ -190,7 +190,7 @@ None open.
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Move `.nvmrc` to 24.24.0 and keep the supported minimum at 24.22.0
+- [x] **TASK 4:** Move `.nvmrc` to 24.24.0 and keep the supported minimum at 24.22.0
   - **UPDATE:** `.nvmrc`: `24.24.0`
   - **UPDATE:** `.bkit/core/engine/audits/repo/package-json.test.ts`: the floor test accepts any full `.nvmrc` version at or above the `engines.node` minimum and fails for one below it
   - **UPDATE:** `docs/failures.jsonl`: in the row `vitest-worker-sigsegv-guardrails-tiers-test-passes-on-rerun`, the closing text no longer names `.nvmrc` as part of the 24.22.0 floor, with `bkit ledgers append`
