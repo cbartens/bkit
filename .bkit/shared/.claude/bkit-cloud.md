@@ -53,7 +53,7 @@ mkdir -p "$TOOLS_PREFIX/bin"
 # Every download is pinned to a version and checked against its published sha256
 # before it is unpacked or made executable. The image targets linux/amd64.
 # Node — nodejs.org tarball checked against SHASUMS256.txt (linux-x64), same pin as
-# `.bkit/templates/.cursor/Dockerfile`. bkit needs Node >=24 and the base image ships
+# `.bkit/templates/.cursor/Dockerfile`. bkit needs Node >=24.22.0 and the base image ships
 # older majors, so this one leads PATH for every step below.
 # renovate: datasource=node-version depName=node
 NODE_VERSION="24.22.2"

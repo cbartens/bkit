@@ -643,6 +643,52 @@ describe("cursor cloud agent Dockerfile template (.bkit/templates/.cursor/Docker
   });
 });
 
+describe("cursor cloud agent environment (.bkit/templates/.cursor/environment.json)", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-cursor-env-"));
+  afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+  it("the Cursor install command runs pnpm on the pinned Node when another Node comes first on PATH", () => {
+    const template = fs.readFileSync(".bkit/templates/.cursor/environment.json", "utf-8");
+    expect(fs.readFileSync(".cursor/environment.json", "utf-8")).toBe(template);
+    const { install } = JSON.parse(template) as { install: string };
+    // Without this text the command cannot be pointed at the stand-in folder below.
+    expect(install, "the install command puts no /usr/local/bin on PATH").toContain(
+      "/usr/local/bin",
+    );
+
+    const pinned = path.join(scratch, "pinned");
+    const cursorOwn = path.join(scratch, "cursor-own");
+    const started = path.join(scratch, "started.log");
+    for (const [dir, label] of [
+      [pinned, "pinned"],
+      [cursorOwn, "cursor-own"],
+    ] as const) {
+      fs.mkdirSync(dir);
+      // $1 is the pnpm script this Node was started on; the rest are pnpm's arguments.
+      fs.writeFileSync(
+        path.join(dir, "node"),
+        `#!/bin/sh\nshift\necho "${label} $*" >> "${started}"\n`,
+        { mode: 0o755 },
+      );
+    }
+    // Like the real pnpm, the stand-in runs on whichever `node` comes first on PATH.
+    fs.writeFileSync(path.join(pinned, "pnpm"), "#!/usr/bin/env node\n", { mode: 0o755 });
+    fs.mkdirSync(path.join(scratch, ".bkit"));
+
+    const run = spawnSync("bash", ["-c", install.replaceAll("/usr/local/bin", pinned)], {
+      cwd: scratch,
+      env: { HOME: scratch, PATH: `${cursorOwn}:${pinned}:/usr/bin:/bin` },
+      encoding: "utf-8",
+    });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(fs.readFileSync(started, "utf-8").trim().split("\n")).toEqual([
+      "pinned install --frozen-lockfile",
+      "pinned exec bkit context provision",
+    ]);
+  });
+});
+
 /** A step's `run:` body, empty for a `uses:` step. */
 const stepRun = (step: { run?: string }): string => step.run ?? "";
 

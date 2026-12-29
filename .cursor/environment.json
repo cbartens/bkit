@@ -2,5 +2,5 @@
   "build": {
     "dockerfile": "Dockerfile"
   },
-  "install": "printf 'CLOUD_CURSOR\\n' > .bkit/.runtime-cursor && pnpm install --frozen-lockfile && ([ ! -f .vale.ini ] || vale sync) && pnpm exec bkit context provision"
+  "install": "export PATH=\"/usr/local/bin:$PATH\" && printf 'CLOUD_CURSOR\\n' > .bkit/.runtime-cursor && pnpm install --frozen-lockfile && ([ ! -f .vale.ini ] || vale sync) && pnpm exec bkit context provision"
 }
