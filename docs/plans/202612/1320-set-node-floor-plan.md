@@ -12,10 +12,11 @@ This issue raises the floor to 24.22.0 and makes pnpm refuse to run this repo's 
 
 ## Success Criteria
 
-- `package.json` `engines.node` is `>=24.22.0` and `.nvmrc` is `24.22.0`.
+- `package.json` `engines.node` is `>=24.22.0`, and `.nvmrc` is `24.24.0`, a version at or above that floor.
 - In this repo, `pnpm bkit:gate:format` on a Node version below the floor exits non-zero before the gate starts, and the error names the required version.
 - The Node versions pinned for the cloud machines satisfy the full floor, not only its major version.
 - Every doc that states the Node floor says 24.22.0.
+- Cursor's `install` command runs pnpm on the pinned Node, whatever `PATH` Cursor sets.
 
 Dropped (issue comment, 27 December 2026): "The guard fails if the crash comes back on a supported version". The crash is random, so the tests check that the affected versions are excluded.
 
@@ -26,7 +27,7 @@ Dropped (issue comment, 27 December 2026): "The guard fails if the crash comes b
 | --- | --- |
 | bkit is installed in another repo on Node 24.0 to 24.21 | The package manager applies its own `engines` setting: a warning by default, a refusal where strict engines are on |
 | A dependency's own `engines.node` excludes Node 24.22 | `pnpm install --frozen-lockfile` would now fail. The build checks that it passes |
-| CI reads `.nvmrc` | CI runs on exactly 24.22.0, the lowest supported version |
+| CI reads `.nvmrc` | CI runs on exactly 24.24.0, which has the later security fixes, and not on the lowest supported version |
 | `.github/workflows/release.yml` pins `node-version: 24` | Unchanged: it resolves to the newest 24.x |
 
 ## Derived Test Matrix
@@ -34,9 +35,10 @@ Dropped (issue comment, 27 December 2026): "The guard fails if the crash comes b
 <!-- prettier-ignore -->
 | Test description | Type | Target file | Task |
 | --- | --- | --- | --- |
-| `engines.node`, `.nvmrc` and `engineStrict` agree on the 24.22.0 floor | unit | `.bkit/core/engine/audits/repo/package-json.test.ts` | 1 |
+| `engines.node` is the 24.22.0 floor, `.nvmrc` satisfies it and `engineStrict` is on | unit | `.bkit/core/engine/audits/repo/package-json.test.ts` | 1 |
 | The pinned cloud Node version satisfies the full `engines.node` floor | unit | `.bkit/core/engine/install/cloud-env.test.ts` | 1 |
 | the Cursor install command runs pnpm on the pinned Node when another Node comes first on PATH | Unit | `.bkit/core/engine/audits/templates/templates-content.test.ts` | 3 |
+| the Node floor excludes the worker crash and pnpm enforces it | Unit | `.bkit/core/engine/audits/repo/package-json.test.ts` | 4 |
 
 ## Out of Scope
 
@@ -51,11 +53,13 @@ Dropped (issue comment, 27 December 2026): "The guard fails if the crash comes b
 **Sensitive-file changes:**
 
 - `package.json`: `engines.node` becomes `>=24.22.0`
-- `.nvmrc`: becomes `24.22.0`
+- `.nvmrc`: becomes `24.24.0` (first approved as `24.22.0` in `Q8 A`, changed by `Q14 A`)
 - `pnpm-workspace.yaml`: add `engineStrict: true`
 - `.bkit/shared/.claude/bkit-cloud.md`: the floor number in the comment on line 52 becomes 24.22.0; nothing else changes
 - `.bkit/templates/.cursor/Dockerfile`: the floor number in the comment on line 19 becomes 24.22.0; nothing else changes
 - `.cursor/Dockerfile`: the floor number in the comment on line 19 becomes 24.22.0; nothing else changes
+- `.cursor/environment.json`: `install` starts with `export PATH="/usr/local/bin:$PATH" && `; the rest of the command stays the same (`Q13 A`)
+- `.bkit/templates/.cursor/environment.json`: the same change, so the two files stay identical (`Q13 A`)
 
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
@@ -66,6 +70,7 @@ None open.
 - **Decided (owner, 2026-12-27): raise the floor and refuse.** Set `engines.node` and `.nvmrc`, and add `engineStrict: true` to this repo's `pnpm-workspace.yaml`.
 - **Why the extra setting:** tested with pnpm 10.34.9 on 2026-12-27. With a raised `engines.node` alone, `pnpm run` and `pnpm install` print `Unsupported engine` as a warning and carry on. With `engineStrict: true`, both stop.
 - **Decided (owner, 2026-12-29, `Q8 A`, [comment](https://github.com/cbartens/bkit/issues/1320#issuecomment-8187181569)):** the plan is accepted as the issue describes it, with three corrections. The `.bkit/core/.bkit/cloud.md` edit is dropped, because the two lines it names no longer exist. `CONTRIBUTING.md` is added. The floor number in the comment in `.bkit/shared/.claude/bkit-cloud.md`, `.bkit/templates/.cursor/Dockerfile` and `.cursor/Dockerfile` becomes 24.22.0, and nothing else in those three files changes.
+- **Decided (owner, 2026-12-29, `Q13 A` and `Q14 A`, [comment](https://github.com/cbartens/bkit/issues/1320#issuecomment-8190102340)):** Cursor's `install` command puts `/usr/local/bin` first on `PATH` (task 3). `.nvmrc` becomes 24.24.0, and the supported minimum stays `>=24.22.0` (task 4). `Q14 A` replaces the `.nvmrc` value of `Q8 A`.
 - **Assumption:** no dependency's own `engines.node` excludes Node 24.22 → `pnpm install --frozen-lockfile` fails once `engineStrict` is on. [check this first]
 - **Assumption:** each machine that runs this repo's pnpm scripts has, or switches to, Node 24.22.0 or newer → pnpm refuses its gates and pushes after this lands (the owner's computer also has 24.16.0 installed). [check this first]
 
@@ -167,9 +172,32 @@ None open.
 
 - [ ] **TASK 3:** A new Cursor Cloud Build may stop at `pnpm install`, because Cursor's own Node 22.24.0 can come first on the search path and pnpm now refuses it
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.cursor/environment.json:5` · **Round:** 1
-  - **DONE WHEN:** the `install` command in `.bkit/templates/.cursor/environment.json` and its identical copy `.cursor/environment.json` runs pnpm on the image's pinned Node whatever `PATH` Cursor sets (for example by putting `/usr/local/bin` first). Both are environment files, so the owner approves the exact change first. A Cursor Build of a commit that holds `engineStrict: true` and passes its `install` command closes this finding with no change.
+  - **UPDATE:** `.bkit/templates/.cursor/environment.json`: `install` starts with `export PATH="/usr/local/bin:$PATH" && ` (the quotes escaped for JSON); the rest of the command stays the same
+  - **UPDATE:** `.cursor/environment.json`: the same edit, so it stays identical to the template
+  - **UPDATE:** `.bkit/core/engine/audits/templates/templates-content.test.ts`: add the test under `TEST FIRST`
+  - **DONE WHEN:** the `install` command in both files starts with `export PATH="/usr/local/bin:$PATH" && `, the rest of the command is unchanged, the two files are identical, and pnpm starts on the pinned Node when another Node comes first on `PATH`
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/templates/templates-content.test.ts` `the Cursor install command runs pnpm on the pinned Node when another Node comes first on PATH` fails on the command setting no `PATH`, so a stub Node placed first is the one pnpm starts on
 
 <!-- bkit:task 3 end -->
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Pin the development Node to a security release
+
+<!-- bkit:task 4 start -->
+
+- [ ] **TASK 4:** Move `.nvmrc` to 24.24.0 and keep the supported minimum at 24.22.0
+  - **UPDATE:** `.nvmrc`: `24.24.0`
+  - **UPDATE:** `.bkit/core/engine/audits/repo/package-json.test.ts`: the floor test accepts any full `.nvmrc` version at or above the `engines.node` minimum and fails for one below it
+  - **UPDATE:** `docs/failures.jsonl`: in the row `vitest-worker-sigsegv-guardrails-tiers-test-passes-on-rerun`, the closing text no longer names `.nvmrc` as part of the 24.22.0 floor, with `bkit ledgers append`
+  - **UPDATE:** `docs/deferrals.jsonl`: close `1320-set-node-floor-challenge-out-of-goal-nvmrc-1-a154007e` (the version moved) and `1320-set-node-floor-challenge-low-nvmrc-1-77b2ed91` (a newer `.nvmrc` no longer fails the test), with `bkit ledgers append`
+  - **READ:** `compareSemver` in `.bkit/core/engine/shared/bkit-latest.ts`: the full-version comparison to reuse
+  - **READ:** `.bkit/jsonl.md`: § Write Idiom
+  - **DONE WHEN:** `.nvmrc` is `24.24.0`, `engines.node` is still `>=24.22.0`, the floor test passes for 24.22.0 and 24.24.0 and fails for 24.21.0 in `.nvmrc`, and no doc or comment names 24.22.0 as the `.nvmrc` version
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/package-json.test.ts` `the Node floor excludes the worker crash and pnpm enforces it` fails on `.nvmrc` naming a version below the `engines.node` minimum — TASK 1's test, taken over because this task changes what it asserts
+
+<!-- bkit:task 4 end -->
+<!-- bkit:group 3 end -->
