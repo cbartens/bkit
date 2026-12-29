@@ -60,6 +60,88 @@ function holeyFile(workflow = "build") {
   return file;
 }
 
+const buildCall = (name: string) => {
+  const [noun, verb] = name.split(" ");
+  return { type: "engine-call", workflow: "build", noun, verb, at: AT };
+};
+
+const buildStep = (step: string) => ({
+  type: "step-done",
+  workflow: "build",
+  step,
+  status: "DONE",
+  at: AT,
+  parentSha: SHA,
+  artifacts: [],
+  ...(step === "build-plan-verify" || step === "build-group-gate" ? { group: 1 } : {}),
+});
+
+/** One unit's journal: Steps 8 and 10 as the workflow runs them, else its unconditional calls. */
+function unitRows(u: Unit, skippedInRerun?: string): object[] {
+  if (u.keys.includes("build-plan-verify")) {
+    const verify = [
+      "counters derive",
+      "tests green",
+      "status route",
+      "context diff",
+      "steps finish",
+    ];
+    return [
+      ...verify.map(buildCall),
+      buildStep("build-plan-verify"),
+      ...["tests plan-check", "tests run", "steps finish"].map(buildCall),
+      buildStep("build-group-gate"),
+      buildCall("loops next"),
+      // A Decision Pause, then the gate rerun on its own.
+      ...["decisions route", "steps finish"].map(buildCall),
+      buildStep("build-decision"),
+      ...["status route", "tests run", "steps finish"]
+        .filter((name) => name !== skippedInRerun)
+        .map(buildCall),
+      buildStep("build-group-gate"),
+      buildCall("loops next"),
+    ];
+  }
+  if (u.keys.includes("build-plan-verify-holistic")) {
+    return [
+      ...["counters derive", "context diff", "steps finish"].map(buildCall),
+      buildStep("build-plan-verify-holistic"),
+      ...["tests run", "steps finish"].map(buildCall),
+      buildStep("build-holistic-gate"),
+      buildCall("loops next"),
+    ];
+  }
+  const take = (position: "pre" | "post") =>
+    u.calls
+      .filter((c) => c.position === position && !c.branch)
+      .filter((c) => `${c.noun} ${c.verb}` !== "workflows start")
+      .map((c) => buildCall(`${c.noun} ${c.verb}`));
+  return [...take("pre"), ...u.keys.map(buildStep), ...take("post")];
+}
+
+/** A closed build run that journals every unconditional step of the real workflow. */
+function completeBuildRun(skippedInRerun?: string): object[] {
+  const md = fs.readFileSync(path.join(getWorkflowsRoot(), "bkit-build.md"), "utf-8");
+  return [
+    { type: "workflow-started", workflow: "build", at: AT },
+    ...contractUnits(deriveContract(md, "build", "github"))
+      .filter((u) => !u.conditional)
+      .flatMap((u) => unitRows(u, skippedInRerun)),
+  ];
+}
+
+/** `bkit completeness check` over `rows`, in a repo of its own on tracker github. */
+function checkBuildRun(rows: object[]) {
+  const dir = tmp();
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ bkit: { tracker: { default: "github" } } }),
+  );
+  const file = path.join(dir, "status.jsonl");
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  return run(["completeness", "check", `--file=${file}`, "--workflow=build"]);
+}
+
 describe("bkit completeness check", () => {
   it("always exits 0 on a holey run", async () => {
     const r = await run(["completeness", "check", `--file=${holeyFile()}`, "--workflow=build"]);
@@ -174,6 +256,20 @@ describe("bkit completeness check", () => {
     expect(r.json.verdicts).toHaveLength(1);
     expect(r.json.verdicts[0].evidenceHoles).toEqual([]);
     expect(r.json.verdicts[0].verdict).toBe("CLEAN");
+  });
+
+  it("emits CLEAN on a complete build run with a standalone build-group-gate rerun and exits 0 when holey", async () => {
+    const clean = await checkBuildRun(completeBuildRun());
+    expect(clean.code).toBe(0);
+    expect(clean.json.verdicts[0].evidenceHoles).toEqual([]);
+    expect(clean.json.verdicts[0]).toMatchObject({ verdict: "CLEAN", holey: false });
+
+    const holey = await checkBuildRun(completeBuildRun("tests run"));
+    expect(holey.code).toBe(0);
+    expect(holey.json.verdicts[0]).toMatchObject({ verdict: "HOLEY", holey: true });
+    expect(holey.json.verdicts[0].evidenceHoles).toMatchObject([
+      { step: "build-group-gate", missing: [{ noun: "tests", verb: "run" }] },
+    ]);
   });
 
   it("the verdicts output is described as one verdict per checked run", () => {
