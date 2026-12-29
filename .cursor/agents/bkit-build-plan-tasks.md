@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-tasks
 description: Senior engineer implementing plan tasks step-by-step against checklists and gates.
-model: composer-2.5
+model: claude-sonnet-5-6
 effort: medium
 tools:
   - Read

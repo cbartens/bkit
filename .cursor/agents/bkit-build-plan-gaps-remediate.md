@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-gaps-remediate
 description: Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
-model: composer-2.5
+model: claude-sonnet-5-6
 effort: medium
 tools:
   - Read

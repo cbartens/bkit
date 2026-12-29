@@ -1,7 +1,7 @@
 ---
 name: bkit-debug-abort-handover
 description: Senior incident commander writing failure and stop handovers.
-model: composer-2.5
+model: claude-sonnet-5-6
 effort: medium
 tools:
   - Read

@@ -1,7 +1,7 @@
 ---
 name: bkit-ship-update-docs
 description: Senior tech writer syncing project docs with state shipped this cycle.
-model: composer-2.5
+model: claude-sonnet-5-6
 effort: high
 tools:
   - Read
