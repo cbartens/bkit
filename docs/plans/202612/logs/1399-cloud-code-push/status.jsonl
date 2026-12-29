@@ -74,3 +74,9 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:26:59Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:26:59Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-29T23:26:59Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:28:11Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2026-12-29T23:28:11Z","by":"manager","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:28:58Z","noun":"tests","verb":"green","flags":["file","workflow","group","plan","log"]}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2026-12-29T23:29:18Z","startedAt":"2026-12-29T23:28:58.945Z","endedAt":"2026-12-29T23:29:18.671Z","testMs":19726,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2026-12-29T23:29:31Z","startedAt":"2026-12-29T23:29:18.681Z","endedAt":"2026-12-29T23:29:31.068Z","testMs":12387,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"test-span","workflow":"build","step":"tests-green","at":"2026-12-29T23:29:31Z","startedAt":"2026-12-29T23:29:31.081Z","endedAt":"2026-12-29T23:29:31.835Z","testMs":754,"lockWaitMs":0,"outcome":"acquired","slots":null}

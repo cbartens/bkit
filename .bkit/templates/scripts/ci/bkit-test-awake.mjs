@@ -161,7 +161,8 @@ function inTerminalForeground() {
 
 /**
  * Send `signal` through a shell chain and wait for its descendants, those `recorded` holds too; a
- * null signal only waits.
+ * null signal only waits. A process that the chain left in the background counts as well, even after
+ * its parent has exited: a cancel stops it and waits for it.
  */
 async function cancelShell(child, signal, recorded) {
   const failures = [];

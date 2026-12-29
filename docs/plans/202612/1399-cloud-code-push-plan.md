@@ -57,7 +57,7 @@ No task edits these:
 
 No database, route or API contract changes.
 
-**New names:** `scripts/ci/bkit-test-powers.mjs` with its export `startCommand`, `scripts/ci/bkit-test-powers.test.mjs` and the fixture `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`.
+**New names:** `scripts/ci/bkit-test-powers.mjs` with its export `startCommand`, `scripts/ci/bkit-test-powers.test.mjs` and the fixture `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`.
 
 **Behaviour that reaches projects (TASK 2):**
 
@@ -88,7 +88,7 @@ The owner accepted these edits on 29 December 2026: ["Q19 A, Q20 A"](https://git
   - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-awake.test.mjs`: one new test (TASK 2), and two `process.kill(pid, 0)` assertions become `isRunning` assertions, which count a finished process as stopped (TASK 4 = issue TASK 7).
   - `.bkit/core/engine/audits/templates/husky-pre-push.integration.test.ts` (TASK 3 = issue TASK 6): the helper `pathWithoutDirenv`.
   - `.bkit/core/engine/audits/templates/machine-lock.integration.test.ts` (TASK 4 = issue TASK 7): the helper `pidAlive` counts state `Z` as stopped.
-  - `.bkit/core/engine/install/modules/core.integration.test.ts` and `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs` (TASK 2): one new test and its fixture.
+  - `.bkit/core/engine/install/modules/core.integration.test.ts` and `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt` (TASK 2): one new test and its fixture.
   - `scripts/ci/bkit-test-powers.test.mjs` (TASK 5, new).
   - `scripts/gate/bkit-gate-changed.test.mjs` (TASK 5): the fixture's file list gains the new script.
   - `.bkit/core/engine/audits/repo/package-json.test.ts` (TASK 5): the `bkit:generate` fixture gains `node` and the two scripts. No assertion changes.
@@ -138,7 +138,7 @@ Found while planning:
 - **Assumption:** `root` on Linux with `setpriv` may change its capability set. In a container that forbids that, `setpriv` fails and the tests do not start.
 - **Files outside the session's first allowed list:** the owner allowed these three on 29 December 2026 (["Q19 A, Q20 A"](https://github.com/cbartens/bkit/issues/1399#issuecomment-8201310371)).
   - `.bkit/core/engine/audits/repo/package-json.test.ts`: without the fixture change, three `bkit:generate` tests fail on the new start.
-  - `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: a byte copy of today's template, to prove the new hash.
+  - `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`: a byte copy of today's template, to prove the new hash.
   - `docs/migrations.md`: the migration's release range becomes `6.1.0-6.4.x`.
 - **Correction:** the issue names three `process.kill(pid, 0)` checks in the wrapper's test. The one near line 2000 is inside `isRunning`, which already reads `/proc/{pid}/stat` on Linux and counts `Z` as stopped. Two change, near lines 2337 and 2357. They then accept a finished process that is not cleared yet, which is what the task asks.
 - **Limit:** the upgrade reaches the wrapper only where `scripts/ci/bkit-machine-lock.sh` exists.
@@ -180,7 +180,7 @@ Found while planning:
 | A guard test independent of machine speed | `.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts` | `grep -n "cpuUsage\|deadline\|performance" …guardrails-tiers.test.ts`; `git grep -n "cpuUsage\|Date\.now" -- .bkit/core/hooks` | `classifyPastDeadline` — controls both clocks the guard reads | EXTEND | The test calls it with a deadline that never passes |
 | Know a chain's process tree before a signal | `.bkit/templates/scripts/ci/bkit-test-awake.mjs` | `grep -n` for `holdLimit`, `cancelShell`, `processTable`; `git grep -ln "stat="` | `holdLimit` — records the tree with start times, only under a hold limit | EXTEND | Share its tracking with `--shell` chains |
 | Update an unedited shipped wrapper | `.bkit/core/engine/install/modules/core.ts` | `grep -n "SHIPPED_AWAKE_HASHES"`; `sha256sum` of every git version of the template; `docs/migrations.md` | `migrateHoldSupervisor` and `SHIPPED_AWAKE_HASHES` | EXTEND | One hash |
-| The old wrapper text for the upgrade test | `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs` | `git ls-files tests/fixtures`, filtered for `awake`; `grep -n "shippedAwake" …core.integration.test.ts` | `bkit-test-awake-6.1.1.mjs` holds another release's text | NEW | (a): no fixture holds the replaced text |
+| The old wrapper text for the upgrade test | `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt` | `git ls-files tests/fixtures`, filtered for `awake`; `grep -n "shippedAwake" …core.integration.test.ts` | `bkit-test-awake-6.1.1.mjs` holds another release's text | NEW | (a): no fixture holds the replaced text |
 | A `PATH` without `direnv` | `.bkit/core/engine/audits/templates/husky-pre-push.integration.test.ts` | `git grep -ln "pathWithoutDirenv\|nodirenv"` | `pathWithoutDirenv` — links every tool into one folder | EXTEND | Link only a folder that holds `direnv` |
 | Count a finished process as stopped | `.bkit/core/engine/audits/templates/machine-lock.integration.test.ts` | `git grep -ln "stat="`; `grep -n "isRunning\|pidAlive"` | `isRunning` in `junit.test.ts` (not exported) and in the wrapper's test | EXTEND | `pidAlive` reads the state the same way. The wrapper's test uses its own `isRunning` |
 | Start bkit's tests without the two powers | `scripts/ci/bkit-test-powers.mjs` | `git grep -ln -e setpriv -e dac_override -e capsh -- ':!docs/plans'` (no hit); `grep -i -e setpriv -e awake -e test-limits docs/capabilities.md` (no owner); Node has no call that drops a Linux capability (from memory) | `runAwake` — starts a command, forwards signals and status. Adding `setpriv` to it breaks projects whose `root` containers hold another user's files | NEW | (b): extending the wrapper breaks its consumers. The script reuses `runAwake` to start the command |
@@ -213,7 +213,7 @@ Found while planning:
   - **UPDATE:** `scripts/ci/bkit-test-awake.test.mjs`: the same bytes as the template's test
   - **UPDATE:** `SHIPPED_AWAKE_HASHES` in `.bkit/core/engine/install/modules/core.ts`: add `4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202` (the wrapper of release 6.2.0) and `4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8` (the text this task replaces), so that an unedited copy in a project is still updated
   - **UPDATE:** `dist/install/modules/core.js`: rebuilt by `pnpm build`
-  - **CREATE:** `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: a byte copy of the template as it is before this task
+  - **CREATE:** `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`: a byte copy of the template as it is before this task
   - **UPDATE:** `docs/testing.md`: § Local test sleep prevention says that a `--shell` chain's process tree is recorded from the start
   - **UPDATE:** `docs/migrations.md`: the row "Machine-lock copies without the hold limit" covers releases `6.1.0-6.4.x`
   - **DONE WHEN:**

@@ -352,7 +352,7 @@ describe("machine-lock copy migration", () => {
 
   it("replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once", () => {
     const previousAwake = fs.readFileSync(
-      path.join(getPkgRoot(), "tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs"),
+      path.join(getPkgRoot(), "tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt"),
     );
     seed();
     fs.writeFileSync(awake, previousAwake);
