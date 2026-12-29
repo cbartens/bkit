@@ -130,6 +130,11 @@ When an operator or orchestrator finishes a workflow run and inspects its `compl
 
 None — no new files, CLI flags, routes, database tables or public contract changes. `resolveActiveRun` in `.bkit/core/engine/commands/lib.ts` and `sectionCalls`, `contractUnits` and `check` in `.bkit/core/engine/checks/status-holes.ts` preserve their existing exported signatures and JSON output shapes.
 
+**Sensitive-file changes:**
+
+- `.bkit/core/engine/checks/status-holes.ts`: counts the Step 8 calls under the right step, and ends the false alarm at Step 10. The built copy in `dist/` follows.
+- `.bkit/core/engine/commands/lib.ts`: finds the active run by its branch and lock first. The built copy in `dist/` follows.
+
 ### 👤 ✅ Human Confirmation
 
 - [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-27)_
