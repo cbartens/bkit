@@ -171,7 +171,7 @@ None open.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** A new Cursor Cloud Build may stop at `pnpm install`, because Cursor's own Node 22.24.0 can come first on the search path and pnpm now refuses it
+- [x] **TASK 3:** A new Cursor Cloud Build may stop at `pnpm install`, because Cursor's own Node 22.24.0 can come first on the search path and pnpm now refuses it
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.cursor/environment.json:5` · **Round:** 1
   - **UPDATE:** `.bkit/templates/.cursor/environment.json`: `install` starts with `export PATH="/usr/local/bin:$PATH" && ` (the quotes escaped for JSON); the rest of the command stays the same
   - **UPDATE:** `.cursor/environment.json`: the same edit, so it stays identical to the template
