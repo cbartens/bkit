@@ -16,3 +16,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:44:15Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1376#issuecomment-8203727041","at":"2026-12-29T23:44:17Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2026-12-29T23:44:17Z","parentSha":"e812b05d2e373db37cfa819c257c95f41c0c4124","artifacts":["docs/plans/202612/1376-manager-answers-plan.md","docs/plans/202612/logs/1376-manager-answers/build-plan-check.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:44:39Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:44:44Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"45e67d385e84e4088af35adc77d2a63890b35a856a6354c9dcaf55c7298cd284","ref":"https://github.com/cbartens/bkit/issues/1376#issuecomment-8203737986","at":"2026-12-29T23:44:45Z"}
+{"workflow":"build","at":"2026-12-29T23:45:01Z","file":"docs/plans/202612/logs/1376-manager-answers/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:45:01Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:45:01Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:45:10Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2026-12-29T23:45:10Z","reason":"decision"}
