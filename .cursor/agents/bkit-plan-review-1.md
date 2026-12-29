@@ -1,7 +1,7 @@
 ---
 name: bkit-plan-review-1
 description: Senior reviewer prioritising plan tightness, task dependency order, and design-coverage.
-model: grok-4.7-xhigh
+model: claude-opus-5-6
 effort: xhigh
 tools:
   - Read

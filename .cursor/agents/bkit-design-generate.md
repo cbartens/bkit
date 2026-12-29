@@ -1,7 +1,7 @@
 ---
 name: bkit-design-generate
 description: Senior architect generating a unified design doc from parallel exploration brainstorms.
-model: grok-4.7-high
+model: claude-opus-5-6
 effort: high
 tools:
   - Read

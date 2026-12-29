@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-tracker
 description: Senior PM bringing open tracker issues in line with tracker rules.
-model: grok-4.7-medium
+model: claude-opus-5-6
 effort: medium
 tools:
   - Read

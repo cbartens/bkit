@@ -1,7 +1,7 @@
 ---
 name: bkit-build-challenge-1
 description: Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
-model: grok-4.7-xhigh
+model: claude-opus-5-6
 effort: xhigh
 tools:
   - Read

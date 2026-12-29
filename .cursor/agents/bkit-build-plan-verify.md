@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-verify
 description: Senior verifier checking that plan deliverables actually exist in the codebase.
-model: grok-4.7-high
+model: claude-opus-5-6
 effort: high
 tools:
   - Read

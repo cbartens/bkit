@@ -1,7 +1,7 @@
 ---
 name: bkit-plan-scope-check
 description: Senior auditor verifying every plan task has scope, criteria, and verification.
-model: grok-4.7-medium
+model: claude-opus-5-6
 effort: medium
 tools:
   - Read

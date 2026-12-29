@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-current
 description: Senior reviewer judging whether changes landed since the plan was written leave it executable.
-model: grok-4.7-xhigh
+model: claude-opus-5-6
 effort: xhigh
 tools:
   - Read
