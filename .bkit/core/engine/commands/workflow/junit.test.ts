@@ -29,6 +29,15 @@ const tmp = () => {
   return dir;
 };
 
+/**
+ * Whether `pid` still runs. A killed process stays listed as a zombie (state `Z`) until its parent
+ * reaps it, and in a container whose first process never does, that is for good.
+ */
+const isRunning = (pid: number): boolean =>
+  /^[^Z]/.test(
+    spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf-8" }).stdout.trim(),
+  );
+
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -1078,7 +1087,9 @@ describe("runTestFile", () => {
     expect(timed.exitCode).toBe(124);
     const childPid = Number(fs.readFileSync(childPidFile, "utf-8").trim());
     expect(Number.isFinite(childPid)).toBe(true);
-    expect(() => process.kill(childPid, 0)).toThrow();
+    // This test's own process is the known hit that shows `ps` works here.
+    expect(isRunning(process.pid)).toBe(true);
+    expect(isRunning(childPid)).toBe(false);
 
     // High-load wait populates waitMs on lockStatus and lockWaitMs on the return value.
     const loadDir = tmp();
