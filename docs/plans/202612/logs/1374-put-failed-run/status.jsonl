@@ -16,3 +16,14 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T15:20:48Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1374#issuecomment-8190106544","at":"2026-12-29T15:20:50Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2026-12-29T15:20:50Z","parentSha":"62c6176372a5dfd318f8d49b314b54cbe4fb526d","artifacts":["docs/plans/202612/1374-put-failed-run-plan.md","docs/plans/202612/logs/1374-put-failed-run/build-plan-check.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T15:20:52Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T15:20:55Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"fd5a2a38bce866b603e9f6f9e04c1b7a74df12555f4633e5bd01ae1c27f500dc","ref":"https://github.com/cbartens/bkit/issues/1374#issuecomment-8190270201","at":"2026-12-29T15:20:56Z"}
+{"workflow":"build","at":"2026-12-29T15:21:11Z","file":"docs/plans/202612/logs/1374-put-failed-run/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T15:21:11Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T15:21:11Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"workflow":"build","at":"2026-12-29T15:21:15Z","file":"docs/plans/202612/logs/1374-put-failed-run/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T15:21:18Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2026-12-29T15:21:18Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-29T21:18:50Z","file":"docs/plans/202612/logs/1374-put-failed-run/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-29)","by":"owner","questionHash":"deedf54adcd61f68ef89098774b114a323c490f0e558a1de3117ce4967ad4111"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T22:59:31Z","noun":"status","verb":"resume","flags":["workflow","file"]}
