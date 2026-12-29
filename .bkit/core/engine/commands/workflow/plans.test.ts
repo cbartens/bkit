@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { actionHash } from "../../ledgers/status";
 import { EXIT, runCommand } from "../lib";
@@ -15,7 +15,7 @@ import {
   pendingPlanReviews,
   plansCommand,
 } from "./plans";
-import { stampMarker } from "./tracker";
+import { issueClosed, stampMarker, trackerTarget } from "./tracker";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -1985,5 +1985,124 @@ describe("plan review answers and the question they were given to", () => {
       questionHash,
     });
     expect(pendingPlanReviews(repo).map((p) => p.fid)).toEqual(["1155-waiting"]);
+  });
+});
+
+describe("bkit plans prune keep list", () => {
+  it("the keep list holds the plan, design, step log, decision files and installed skills only", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-plans-keep-")));
+    dirs.push(root);
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    const month = "docs/plans/202612";
+    const logs = `${month}/logs/11-done`;
+    const kept = [
+      `${month}/11-done-plan.md`,
+      `${month}/11-done-design.md`,
+      `${logs}/status.jsonl`,
+      `${logs}/build-decision-1-1.md`,
+      `${logs}/ship-decision-2-3.md`,
+      `${logs}/build-install-skills.md`,
+      `${logs}/build-run-1/status.jsonl`,
+      `${logs}/build-run-1/plan-decision-1-1.md`,
+      `${logs}/build-run-1/build-install-skills.md`,
+    ];
+    const deleted = [
+      `${logs}/build-plan-tests-1-log.md`,
+      `${logs}/build-diff.patch`,
+      `${logs}/build-brief-1-1.md`,
+      `${logs}/build-decision-notes.md`,
+      `${logs}/build-install-skills-log.md`,
+      `${logs}/status.jsonl.bak`,
+      `${logs}/old-status.jsonl`,
+      `${logs}/build-run-1/test.log`,
+    ];
+    git("init", "-q", "-b", "dev");
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@example.com");
+    git("config", "commit.gpgsign", "false");
+    for (const rel of [...kept, ...deleted]) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), `${rel}\n`);
+    }
+    git("add", "-A");
+    git("commit", "-q", "-m", "fixture");
+    const out: string[] = [];
+    const err: string[] = [];
+
+    const code = await runCommand(["plans", "prune", "--fid=11-done", "--json"], [plansCommand], {
+      classicVerbs: new Set(),
+      cwd: root,
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+
+    expect(code, err.join("")).toBe(0);
+    const left = [...kept, ...deleted].filter((rel) => fs.existsSync(path.join(root, rel)));
+    expect(left).toEqual(kept);
+  });
+});
+
+/** Linear answers every query with the one issue in `state`. */
+const linearIssue = (state: { name: string; type: string }) =>
+  vi.fn(async () => Response.json({ data: { issue: { identifier: "ENG-12", state } } }));
+
+/** The Jira MCP handshake, then every tool call answers with an issue holding `fields`. */
+const jiraIssue = (fields: object) =>
+  vi.fn(async (_url: string | URL, init: RequestInit = {}) => {
+    const request = JSON.parse(String(init.body)) as { id?: number; method: string };
+    if (request.id === undefined) return new Response(null, { status: 202 });
+    const result =
+      request.method === "initialize"
+        ? {}
+        : { content: [{ type: "text", text: JSON.stringify({ fields }) }] };
+    return Response.json(
+      { jsonrpc: "2.0", id: request.id, result },
+      { headers: { "mcp-session-id": "sess-1" } },
+    );
+  });
+
+describe("issueClosed", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  function target(tracker: object, issue: string) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-plans-closed-"));
+    dirs.push(cwd);
+    fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ bkit: { tracker } }));
+    return trackerTarget(cwd, { issue });
+  }
+
+  it("issueClosed tells an open issue from a closed one on Linear and Jira", async () => {
+    vi.stubEnv("BKIT_LINEAR_API_KEY", "linear-test-key");
+    vi.stubEnv("BKIT_JIRA_API_KEY", "jira-test-key");
+    const linear = target({ default: "linear", linear: { team: "ENG" } }, "ENG-12");
+    const jira = target(
+      { default: "jira", jira: { site: "https://acme.atlassian.net", project: "PROJ" } },
+      "PROJ-12",
+    );
+
+    // The state's name never decides: each name here says the opposite of its category.
+    for (const [name, type, closed] of [
+      ["Done", "unstarted", false],
+      ["Done", "started", false],
+      ["Open", "completed", true],
+      ["Open", "canceled", true],
+    ] as const) {
+      vi.stubGlobal("fetch", linearIssue({ name, type }));
+      expect(await issueClosed(linear), `linear ${type}`).toBe(closed);
+    }
+
+    for (const [name, key, closed] of [
+      ["Done", "new", false],
+      ["Done", "indeterminate", false],
+      ["Open", "done", true],
+    ] as const) {
+      vi.stubGlobal("fetch", jiraIssue({ status: { name, statusCategory: { key } } }));
+      expect(await issueClosed(jira), `jira ${key}`).toBe(closed);
+    }
   });
 });

@@ -1,0 +1,407 @@
+// `bkit plans prune` through the source CLI, against real temporary Git checkouts.
+// The command deletes files, so every checkout here is a throwaway one under the temp folder.
+
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { requireTsx } from "../../../../../vitest.tsx-bin";
+
+const CLI = path.resolve(".bkit/core/engine/cli.ts");
+const MONTH = "202612";
+const PLANS = `docs/plans/${MONTH}`;
+
+/** Run files a prune deletes, relative to a feature's log folder. */
+const RUN_FILES = [
+  "build-plan-tests-1-log.md",
+  "build-diff.patch",
+  "build-brief-1-1.md",
+  "build-run-1/test.log",
+];
+/** Files a prune keeps, relative to a feature's log folder. */
+const KEPT_FILES = [
+  "status.jsonl",
+  "build-decision-1-1.md",
+  "build-run-1/build-decision-1-1.md",
+  "build-install-skills.md",
+];
+
+// Answers the one question a prune asks GitHub (is this issue closed?) and records every call.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(args) + "\\n");
+if (args[0] === "auth") process.exit(0);
+if (args[0] === "repo") { console.log("o/r"); process.exit(0); }
+const line = args.join(" ");
+const n = /issues\\/(\\d+)/.exec(line)?.[1]
+  ?? /(?:^| )(?:number|n|issue)=(\\d+)/.exec(line)?.[1]
+  ?? (args[0] === "issue" && args[1] === "view" ? /(\\d+)$/.exec(args[2])?.[1] : undefined);
+if (!n) { console.error("unexpected gh call: " + line); process.exit(1); }
+const listed = (key) => (process.env[key] ?? "").split(",").includes(n);
+if (listed("FAKE_GH_BROKEN")) { console.error("HTTP 502: Bad Gateway"); process.exit(1); }
+const state = listed("FAKE_GH_CLOSED") ? "closed" : "open";
+const jqAt = args.findIndex((a) => a === "--jq" || a === "-q");
+const shown = args[0] === "issue" || args[1] === "graphql" ? state.toUpperCase() : state;
+if (jqAt >= 0 && args[jqAt + 1].endsWith(".state")) console.log(shown);
+else if (args[1] === "graphql") console.log(JSON.stringify({ data: { repository: { issue: { state: shown } } } }));
+else console.log(JSON.stringify({ number: Number(n), state: shown, labels: [] }));
+`;
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+function write(root: string, rel: string, body: string): void {
+  const file = path.join(root, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+}
+
+const exists = (root: string, rel: string) => fs.existsSync(path.join(root, rel));
+const logRel = (fid: string, file: string) => `${PLANS}/logs/${fid}/${file}`;
+
+function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.trim();
+}
+
+function consumer() {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-prune-")));
+  roots.push(base);
+  const root = path.join(base, "repo");
+  fs.mkdirSync(root);
+  git(root, "init", "-q", "-b", "dev");
+  git(root, "config", "user.name", "t");
+  git(root, "config", "user.email", "t@example.com");
+  git(root, "config", "commit.gpgsign", "false");
+  git(root, "remote", "add", "origin", "https://github.com/o/r.git");
+  write(root, "package.json", JSON.stringify({ bkit: { tracker: { default: "github" } } }));
+  write(root, ".gitignore", ".lock\n");
+  write(base, "bin/gh", FAKE_GH);
+  fs.chmodSync(path.join(base, "bin/gh"), 0o755);
+  return { base, root, ghLog: path.join(base, "gh.log") };
+}
+
+type Consumer = ReturnType<typeof consumer>;
+
+function commitAll(root: string): void {
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "fixture");
+}
+
+/** A feature's plan, design, run files and kept files. */
+function feature(root: string, fid: string): void {
+  write(root, `${PLANS}/${fid}-plan.md`, `# ${fid} plan\n`);
+  write(root, `${PLANS}/${fid}-design.md`, `# ${fid} design\n`);
+  for (const file of [...RUN_FILES, ...KEPT_FILES]) write(root, logRel(fid, file), `${file}\n`);
+}
+
+function cli(c: Consumer, args: string[], env: Record<string, string> = {}) {
+  const result = spawnSync(requireTsx(), [CLI, ...args, "--json"], {
+    cwd: c.root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${path.join(c.base, "bin")}${path.delimiter}${process.env.PATH ?? ""}`,
+      FAKE_GH_LOG: c.ghLog,
+      ...env,
+    },
+  });
+  return { code: result.status, stdout: result.stdout, text: `${result.stdout}${result.stderr}` };
+}
+
+/** The run files of `fid` still on disk. */
+const runFilesLeft = (root: string, fid: string) =>
+  RUN_FILES.filter((file) => exists(root, logRel(fid, file)));
+
+function expectKept(root: string, fid: string): void {
+  for (const file of KEPT_FILES) expect(exists(root, logRel(fid, file)), file).toBe(true);
+  expect(exists(root, `${PLANS}/${fid}-plan.md`)).toBe(true);
+  expect(exists(root, `${PLANS}/${fid}-design.md`)).toBe(true);
+}
+
+/** Every value of the JSON report that names `fid`: the objects, keys and strings about it. */
+function reportAbout(stdout: string, fid: string): unknown[] {
+  const found: unknown[] = [];
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") {
+      if (value.includes(fid)) found.push(value);
+      return;
+    }
+    if (value === null || typeof value !== "object") return;
+    for (const [key, child] of Object.entries(value)) {
+      if (key === fid) found.push(child);
+      if (child === fid) found.push(value);
+      walk(child);
+    }
+  };
+  walk(JSON.parse(stdout));
+  return found;
+}
+
+/** Every number in `value`, list lengths included: a file count may be either. */
+function numbersIn(value: unknown): number[] {
+  if (typeof value === "number") return [value];
+  if (value === null || typeof value !== "object") return [];
+  const own = Array.isArray(value) ? [value.length] : [];
+  return [...own, ...Object.values(value).flatMap(numbersIn)];
+}
+
+describe("bkit plans prune --fid", () => {
+  it("prune --fid deletes the run files of one feature in one commit", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    feature(c.root, "12-other");
+    commitAll(c.root);
+    write(c.root, "src/staged.txt", "staged by someone else\n");
+    git(c.root, "add", "src/staged.txt");
+    const before = git(c.root, "rev-parse", "HEAD");
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.code, result.text).toBe(0);
+    expect(runFilesLeft(c.root, "11-done")).toEqual([]);
+    expectKept(c.root, "11-done");
+    expect(runFilesLeft(c.root, "12-other")).toEqual(RUN_FILES);
+    expect(git(c.root, "rev-list", "--count", `${before}..HEAD`)).toBe("1");
+    expect(git(c.root, "show", "--name-status", "--format=", "HEAD").split("\n").sort()).toEqual(
+      RUN_FILES.map((file) => `D\t${logRel("11-done", file)}`).sort(),
+    );
+    expect(git(c.root, "log", "-1", "--format=%s")).toMatch(/^docs\(plans\): /);
+    expect(git(c.root, "log", "-1", "--format=%B")).toContain("[skip ci]");
+    expect(git(c.root, "status", "--porcelain")).toBe("A  src/staged.txt");
+
+    const again = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(again.code, again.text).toBe(0);
+    expect(git(c.root, "rev-list", "--count", `${before}..HEAD`)).toBe("1");
+  });
+
+  it("prune --dry-run lists files and sizes and changes nothing", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    const sizes = [1111, 2222, 3333, 5555];
+    for (const [i, file] of RUN_FILES.entries())
+      write(c.root, logRel("11-done", file), "x".repeat(Number(sizes[i])));
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done", "--dry-run"]);
+
+    expect(result.code, result.text).toBe(0);
+    const numbers = numbersIn(reportAbout(result.stdout, "11-done"));
+    expect(numbers, result.stdout).toContain(RUN_FILES.length);
+    expect(numbers, result.stdout).toContain(12221);
+    expect(runFilesLeft(c.root, "11-done")).toEqual(RUN_FILES);
+    expectKept(c.root, "11-done");
+    expect(git(c.root, "rev-parse", "HEAD")).toBe(before);
+    expect(git(c.root, "status", "--porcelain")).toBe("");
+  });
+
+  it("prune never deletes an untracked or changed file", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    write(c.root, logRel("11-done", "edited.log"), "committed\n");
+    write(c.root, logRel("11-done", "staged-edit.log"), "committed\n");
+    commitAll(c.root);
+    write(c.root, logRel("11-done", "edited.log"), "edited\n");
+    write(c.root, logRel("11-done", "staged-edit.log"), "staged edit\n");
+    write(c.root, logRel("11-done", "staged-new.log"), "staged new\n");
+    git(c.root, "add", logRel("11-done", "staged-edit.log"), logRel("11-done", "staged-new.log"));
+    write(c.root, logRel("11-done", "untracked.log"), "untracked\n");
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.code, result.text).toBe(0);
+    expect(runFilesLeft(c.root, "11-done")).toEqual([]);
+    const read = (file: string) =>
+      fs.readFileSync(path.join(c.root, logRel("11-done", file)), "utf8");
+    expect(read("edited.log")).toBe("edited\n");
+    expect(read("staged-edit.log")).toBe("staged edit\n");
+    expect(read("staged-new.log")).toBe("staged new\n");
+    expect(read("untracked.log")).toBe("untracked\n");
+  });
+
+  it("prune never follows a symbolic link out of the log folder", () => {
+    const c = consumer();
+    const outside = path.join(c.base, "outside");
+    write(outside, "inner.log", "same bytes\n");
+    write(c.root, "src/keep.txt", "source\n");
+    write(c.root, "docs/notes/note.log", "note\n");
+    feature(c.root, "11-done");
+    write(c.root, logRel("11-done", "sub/inner.log"), "same bytes\n");
+    const folder = path.join(c.root, PLANS, "logs", "11-done");
+    fs.symlinkSync("../../../../../src", path.join(folder, "linked-dir"));
+    fs.symlinkSync("../../../../../src/keep.txt", path.join(folder, "linked-file.log"));
+    fs.symlinkSync(outside, path.join(folder, "outside-dir"));
+    // A log folder that is itself a link to a committed folder elsewhere.
+    fs.symlinkSync("../../../notes", path.join(c.root, PLANS, "logs", "12-linked"));
+    commitAll(c.root);
+    // A committed subfolder swapped for a link out of the repository.
+    fs.rmSync(path.join(folder, "sub"), { recursive: true });
+    fs.symlinkSync(outside, path.join(folder, "sub"));
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+    cli(c, ["plans", "prune", "--fid=12-linked"]);
+
+    expect(result.code, result.text).toBe(0);
+    expect(runFilesLeft(c.root, "11-done")).toEqual([]);
+    expect(exists(outside, "inner.log")).toBe(true);
+    expect(exists(c.root, "src/keep.txt")).toBe(true);
+    expect(exists(c.root, "docs/notes/note.log")).toBe(true);
+  });
+
+  it("prune skips a feature with an open worktree or a held lock", () => {
+    const c = consumer();
+    feature(c.root, "11-alpha");
+    feature(c.root, "12-beta");
+    feature(c.root, "13-gamma");
+    commitAll(c.root);
+    write(
+      c.root,
+      logRel("11-alpha", ".lock"),
+      `${new Date().toISOString()} build 11-alpha deadbeef\n`,
+    );
+    git(c.root, "worktree", "add", "-q", "-b", "feat/12-beta", path.join(c.base, "wt"));
+
+    const locked = cli(c, ["plans", "prune", "--fid=11-alpha"]);
+    const open = cli(c, ["plans", "prune", "--fid=12-beta"]);
+    const free = cli(c, ["plans", "prune", "--fid=13-gamma"]);
+
+    expect(free.code, free.text).toBe(0);
+    expect(runFilesLeft(c.root, "13-gamma")).toEqual([]);
+    expect(runFilesLeft(c.root, "11-alpha")).toEqual(RUN_FILES);
+    expect(runFilesLeft(c.root, "12-beta")).toEqual(RUN_FILES);
+    expect(JSON.stringify(reportAbout(locked.stdout, "11-alpha")), locked.text).toMatch(/lock/i);
+    expect(JSON.stringify(reportAbout(open.stdout, "12-beta")), open.text).toMatch(/worktree/i);
+  });
+
+  it("fids find, skills recommend and plans unreviewed answer the same after a prune", () => {
+    const c = consumer();
+    const fid = "11-done";
+    const decision = logRel(fid, "build-decision-1-1.md");
+    feature(c.root, fid);
+    write(
+      c.root,
+      decision,
+      [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        "",
+        "**Q1 — Plan review:** Review the plan summary before proceeding?",
+        "A) Accept — I have reviewed the plan",
+        "B) Stop — pause and adjust the plan",
+        "Recommended: A) Accept — step 2: owner decisions allow build to proceed",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+    write(
+      c.root,
+      logRel(fid, "status.jsonl"),
+      [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-15T00:00:00Z",
+          decisionLayout: "rows",
+        },
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-12-15T00:01:00Z",
+          file: decision,
+          provenance: 1,
+        },
+      ]
+        .map((row) => `${JSON.stringify(row)}\n`)
+        .join(""),
+    );
+    write(
+      c.root,
+      logRel(fid, "build-install-skills.md"),
+      "## Newly Installed\n- `.agents/skills/extra/` — `owner/repo@extra`\n",
+    );
+    write(c.root, ".agents/skills.md", "# Skills\n");
+    write(c.root, ".agents/skills/extra/SKILL.md", "# extra\n");
+    commitAll(c.root);
+    const answers = () =>
+      [
+        ["fids", "find", "--issue=11"],
+        ["skills", "recommend", "--fid=12-next", `--month=${MONTH}`],
+        ["plans", "unreviewed"],
+      ].map((args) => {
+        const result = cli(c, args);
+        expect(result.code, result.text).toBe(0);
+        return JSON.parse(result.stdout) as unknown;
+      });
+    const before = answers();
+    expect(before).toMatchObject([
+      { fid },
+      { recommendations: [{ skill: "extra", priorBuilds: [fid] }] },
+      { count: 1 },
+    ]);
+
+    const pruned = cli(c, ["plans", "prune", `--fid=${fid}`]);
+
+    expect(pruned.code, pruned.text).toBe(0);
+    expect(runFilesLeft(c.root, fid)).toEqual([]);
+    expect(answers()).toEqual(before);
+  });
+});
+
+describe("bkit plans prune --all", () => {
+  const row = (workflow: string) =>
+    `${JSON.stringify({ type: "workflow-done", workflow, at: "2026-12-15T00:00:00Z" })}\n`;
+
+  it("prune --all prunes closed issues only, and an issue-less feature only after a finished ship run", () => {
+    const c = consumer();
+    for (const fid of ["11-closed", "12-open", "14-named", "tidy-notes", "draft-notes"])
+      feature(c.root, fid);
+    write(c.root, logRel("tidy-notes", "status.jsonl"), row("ship"));
+    write(c.root, logRel("draft-notes", "status.jsonl"), row("build"));
+    for (const file of KEPT_FILES) write(c.root, logRel("13-bare", file), `${file}\n`);
+    commitAll(c.root);
+
+    const result = cli(c, ["plans", "prune", "--all", "--fid=14-named"], {
+      FAKE_GH_CLOSED: "11,13",
+    });
+
+    expect(result.code, result.text).toBe(0);
+    for (const fid of ["11-closed", "14-named", "tidy-notes"]) {
+      expect(runFilesLeft(c.root, fid), fid).toEqual([]);
+      expectKept(c.root, fid);
+    }
+    for (const fid of ["12-open", "draft-notes"]) {
+      expect(runFilesLeft(c.root, fid), fid).toEqual(RUN_FILES);
+      expect(reportAbout(result.stdout, fid), result.stdout).not.toEqual([]);
+    }
+    expect(git(c.root, "status", "--porcelain")).toBe("");
+    const calls = fs.readFileSync(c.ghLog, "utf8");
+    expect(calls).toMatch(/issues\/11\b|"11"|=11\b/);
+    expect(calls).not.toMatch(/issues\/13\b|"13"|=13\b/);
+  });
+
+  it("prune --all skips what it could not check and exits 80", () => {
+    const c = consumer();
+    feature(c.root, "11-closed");
+    feature(c.root, "15-unreadable");
+    commitAll(c.root);
+
+    const result = cli(c, ["plans", "prune", "--all"], {
+      FAKE_GH_CLOSED: "11,15",
+      FAKE_GH_BROKEN: "15",
+    });
+
+    expect(result.code, result.text).toBe(80);
+    expect(runFilesLeft(c.root, "11-closed")).toEqual([]);
+    expect(runFilesLeft(c.root, "15-unreadable")).toEqual(RUN_FILES);
+    expect(reportAbout(result.stdout, "15-unreadable"), result.text).not.toEqual([]);
+  });
+});
