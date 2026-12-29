@@ -336,7 +336,7 @@ _No tracker connected, skip step._
 
    Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
-3. Write the input file — session prompt, issue text, plan (when present):
+3. Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
    ```bash
    "{BKIT}" workflows input --workflow=debug --fid={FID} --run={DEBUG_ATTEMPT} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --plan="docs/plans/{YYYYMM}/{FID}-plan.md" || exit 1
    ```

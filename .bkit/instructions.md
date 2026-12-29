@@ -6869,7 +6869,7 @@ Resolve `FID` — first match wins; NEVER borrow another feature's `FID` from a 
 - carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
 
 ```text
-Write the input file — session prompt, issue text, plan (when present):
+Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
 ```
 
 ### workflow-exit-0
@@ -11812,7 +11812,7 @@ Sensitive-file block asked about
 
 ```text
 [scope-discipline] **Scope:** Write the design to `docs/plans/{YYYYMM}/`, which is the canonical month bucket set at the start. Write no plans or code, and do not carry out the design.
-Write the input file — session prompt, then the issue text:
+Write the input file — session prompt, then the issue text, any failed run's handover:
 **If** session prompt contains `grill=false` → create `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` = `## Grill decisions — the owner's answers in this run, the newest text` heading plus `Skipped (grill=false).` → step 6.
 **If** session prompt contains `grill=true` **and** `RUNTIME_HEADLESS` = false → step 2, whatever `GRILL_ASK` says.
 [auto-apply] **If** `GRILL_ASK` = false → nobody is asked:
@@ -11901,7 +11901,7 @@ Hold `invocation` of `cd "{REPO_ROOT}" && "{BKIT}" status invocation --workflow=
 **No commit:** **Else** → tell the user what the command printed; commit nothing from this round.
 Parent FID extraction attempted
 Audit report paths extracted
-Write the input file — session prompt, issue text, parent design, audit reports:
+Write the input file — session prompt, issue text, parent design, audit reports, any failed run's handover:
 **If** `PARENT_FID` empty → drop `--design`.
 **If** `AUDIT_PATHS` empty → drop `--audit`. **Else** → pass one `--audit` per path, in order.
 Parent design and audit reports appended

@@ -588,7 +588,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    Hold `publish` as `PUBLISH`, `publishSource` as `PUBLISH_SOURCE`.
    **If** `PUBLISH_SOURCE` = coerced → emit: Warning: publish=false needs a local run, so this run publishes.
 
-4. Write the input file — session prompt, issue text, plan (when present):
+4. Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
    <!-- bkit:tracker true start -->
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    <!-- bkit:tracker true end -->

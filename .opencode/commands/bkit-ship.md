@@ -259,7 +259,7 @@ Route:
   - Explain `reason` or unverified isolation.
   - Use text search within `searchRoot`.
 
-1. Write the input file — session prompt, issue text, plan (when present):
+1. Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
    "{BKIT}" workflows input --workflow=ship --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md" --comments-file="{SESSION_DIR}/issue-comments.json" --plan="docs/plans/{YYYYMM}/{FID}-plan.md" || exit 1

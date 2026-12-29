@@ -234,7 +234,7 @@ Plan Feature — Autonomous plan generation
    Hold `file` as `STATUS`, `run` as `RUN`.
    Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
-4. Write the input file — session prompt, issue text, parent design, audit reports:
+4. Write the input file — session prompt, issue text, parent design, audit reports, any failed run's handover:
    - **If** `PARENT_FID` empty → drop `--design`.
    - **If** `AUDIT_PATHS` empty → drop `--audit`. **Else** → pass one `--audit` per path, in order.
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.

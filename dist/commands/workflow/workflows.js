@@ -1347,10 +1347,12 @@ async function handoverVerb(ctx) {
     return code;
 }
 function readStatusRowsLenient(file) {
-    if (!fs.existsSync(file))
-        return [];
+    return fs.existsSync(file) ? parseStatusRowsLenient(fs.readFileSync(file, "utf-8")) : [];
+}
+/** The typed rows of a status log's text; lines that do not parse are skipped. */
+function parseStatusRowsLenient(text) {
     const rows = [];
-    for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
+    for (const line of text.split("\n")) {
         const trimmed = line.trim();
         if (trimmed === "")
             continue;
@@ -3027,14 +3029,15 @@ function utc(at) {
     return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 }
 /**
- * When a design or plan file last changed: the author date of its last commit (a
- * rebase keeps it, unlike the committer date), or undefined (newer than any commit) when the file
- * has uncommitted changes or no commit.
+ * When a file last changed: the author date of its last commit (a rebase keeps it,
+ * unlike the committer date), on `ref` when given. Without `ref`, undefined (newer
+ * than any commit) when the file has uncommitted changes or no commit.
  */
-function committedAt(cwd, rel) {
-    if ((git(cwd, ["status", "--porcelain", "--", rel]) ?? "") !== "")
+function committedAt(cwd, rel, ref) {
+    if (ref === undefined && (git(cwd, ["status", "--porcelain", "--", rel]) ?? "") !== "")
         return undefined;
-    return utc(git(cwd, ["log", "-1", "--format=%aI", "--", rel]) || undefined);
+    const from = ref === undefined ? [] : [ref];
+    return utc(git(cwd, ["log", "-1", "--format=%aI", ...from, "--", rel]) || undefined);
 }
 const fileDate = (cwd, rel) => {
     const at = committedAt(cwd, rel);
@@ -3059,6 +3062,69 @@ function newerThanPlan(cwd, plan, parts) {
         const at = utc(p.createdAt);
         return p.kind === "comment" && at !== undefined && at > since;
     }).length;
+}
+/** A file's text on `ref`, relative to `cwd`; undefined when `ref` does not hold it. */
+function textAt(cwd, ref, name) {
+    const shown = gitRaw(cwd, ["show", `${ref}:./${name}`]);
+    return shown.status === 0 ? shown.stdout : undefined;
+}
+/**
+ * The input section holding the handover of the feature's newest finished run, when
+ * that run failed and the file in `dir` is still its own; null otherwise. Runs are
+ * read from `status` and from its copy on origin/dev.
+ */
+function failedRunHandover(ctx, status) {
+    const dir = path.dirname(status);
+    const ref = `origin/${DEV}`;
+    const local = readStatusRowsLenient(status);
+    const readable = git(dir, ["rev-parse", "--verify", "--quiet", ref]) !== null;
+    if (!readable)
+        ctx.log(`cannot read ${ref} — a finished run or a handover that is only there is left out`);
+    const shared = readable
+        ? parseStatusRowsLenient(textAt(dir, ref, path.basename(status)) ?? "")
+        : [];
+    const rows = [...local, ...shared];
+    const time = (row) => Date.parse(String(row.at));
+    const newest = (found) => found
+        .filter((r) => !Number.isNaN(time(r)))
+        .sort((a, b) => time(a) - time(b))
+        .at(-1);
+    const last = newest(rows.filter((r) => r.type === "workflow-done" || r.type === "workflow-failed"));
+    if (last?.type !== "workflow-failed")
+        return null;
+    const workflow = String(last.workflow);
+    if (!/^[a-z-]+$/.test(workflow))
+        return null;
+    const starts = rows.filter((r) => r.type === "workflow-started" && r.workflow === workflow);
+    const started = newest(starts.filter((r) => time(r) <= time(last)));
+    if (started === undefined)
+        return null;
+    const name = `${workflow}-handover.md`;
+    const onlyShared = !local.some((r) => r.type === last.type && r.workflow === last.workflow && r.at === last.at);
+    const abs = path.join(dir, name);
+    let text;
+    let changed;
+    let date;
+    if (onlyShared) {
+        text = textAt(dir, ref, name)?.replace(/\s+$/, "");
+        changed = committedAt(dir, name, ref);
+        date = `last committed ${changed}`;
+    }
+    else {
+        if (!fs.existsSync(abs))
+            return null;
+        text = inputText(dir, name, "handover");
+        changed = committedAt(dir, name) ?? fs.statSync(abs).mtime.toISOString();
+        date = fileDate(dir, name);
+    }
+    if (!text || changed === undefined)
+        return null;
+    const at = Date.parse(changed);
+    // A stop in a later, still open run of the same workflow rewrites the file.
+    if (at < time(started) || starts.some((r) => time(r) > time(last) && time(r) <= at))
+        return null;
+    const prefix = git(dir, ["rev-parse", "--show-prefix"]) ?? "";
+    return [`Handover — ${prefix}${name} — ${date}`, text];
 }
 function inputVerb(ctx) {
     const workflow = workflowName(String(ctx.flags.workflow));
@@ -3098,12 +3164,15 @@ function inputVerb(ctx) {
         sections.push([`Audit Report — ${audit} — ${fileDate(ctx.cwd, audit)}`, text]);
     }
     const abs = path.join(path.dirname(status), `${workflow}-input-${run}.md`);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    const handover = failedRunHandover(ctx, status);
+    if (handover !== null)
+        sections.push(handover);
     const grill = path.join(path.dirname(status), `${workflow}-grill-${run}.md`);
     const sectionText = sections.map(([h, text]) => `## ${h}\n\n${text}\n`).join("\n");
     const body = fs.existsSync(grill)
         ? `${sectionText}\n${fs.readFileSync(grill, "utf-8")}`
         : sectionText;
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, body);
     ctx.emit({
         path: path.relative(ctx.cwd, abs),
@@ -3689,7 +3758,7 @@ export const workflowsCommand = {
             },
         },
         input: {
-            summary: "Write logs/{FID}/{workflow}-input-{run}.md: the session prompt, the issue description and each human comment, then the plan, design and audit reports, each section dated. An existing {workflow}-grill-{run}.md in the same folder is appended at the end.",
+            summary: "Write logs/{FID}/{workflow}-input-{run}.md: the session prompt, the issue description and each human comment, then the plan, design, audit reports and any failed run's handover, each section dated. An existing {workflow}-grill-{run}.md in the same folder is appended at the end.",
             use: "workflow",
             flags: [
                 WORKFLOW_FLAG,

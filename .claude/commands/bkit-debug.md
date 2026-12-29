@@ -370,7 +370,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 
    Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
-3. Write the input file — session prompt, issue text, plan (when present):
+3. Write the input file — session prompt, issue text, plan (when present), any failed run's handover:
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
    "{BKIT}" workflows input --workflow=debug --fid={FID} --run={DEBUG_ATTEMPT} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md" --comments-file="{SESSION_DIR}/issue-comments.json" --plan="docs/plans/{YYYYMM}/{FID}-plan.md" || exit 1

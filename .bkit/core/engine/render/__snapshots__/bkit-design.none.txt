@@ -189,7 +189,7 @@ _No tracker connected, skip step._
    Hold `file` as `STATUS`, `run` as `RUN`.
    Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
-4. Write the input file — session prompt, then the issue text:
+4. Write the input file — session prompt, then the issue text, any failed run's handover:
    ```bash
    "{BKIT}" workflows input --workflow=design --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" || exit 1
    ```

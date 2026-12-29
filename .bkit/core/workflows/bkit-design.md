@@ -264,7 +264,7 @@ description: "Design Feature — Autonomous design phase"
    Hold `file` as `STATUS`, `run` as `RUN`.
    Hold `runtimeHeadless` as `RUNTIME_HEADLESS`.
 
-4. Write the input file — session prompt, then the issue text:
+4. Write the input file — session prompt, then the issue text, any failed run's handover:
    <!-- bkit:tracker true start -->
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    <!-- bkit:tracker true end -->
