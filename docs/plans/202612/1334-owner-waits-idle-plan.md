@@ -73,7 +73,8 @@ None. No row type or field is added or renamed.
   - Owner choice (suggestion, verbatim): "Answered: A) Accept both tasks, by owner, 2026-12-29 23:05 UTC"
   - The option chosen (suggestion, verbatim): "A) Accept both tasks, with the one added instruction in the five `manage` files. If the plan that the build writes goes beyond this, I ask you again."
 - **A new `bkit` command that writes the pause row (rejected):** it would add a part without removing the instruction. Deciding step: `Decision order` 5.
-- **Separate proposal, not in this plan:** the header comment (`:96-97`), the `ownerBlock` comment (`:1457-1461`) and the report's `Owner stops` note (`:3613`) in `scripts/harvest/bkit-harvest.mjs` name only `owner-answer` as the end of a stop. The issue's tasks do not include that file (`Scope discipline`); goal `Quality code out`.
+- **Added after the plan review:** the manager decided on 2026-12-29 that this build also corrects the wording of two comments and one report note in `scripts/harvest/bkit-harvest.mjs`, which name only `owner-answer` as the end of a stop. TASK 1 holds that change.
+- **Separate proposal, not in this plan:** `docs/observability.md` (`:435`) also names only `owner-answer` as the end of a stop. It is outside the run's allowed files.
 
 ## Documentation Consultation
 
@@ -113,6 +114,8 @@ None. No row type or field is added or renamed.
   - **UPDATE:** `ownerStops` in `.bkit/core/engine/commands/workflow/time-split.ts`: an open pause also ends at a `decision-answer` with `by` `owner` or `manager` and `why` other than `rerun`; its doc comment names both ways a stop ends
   - **UPDATE:** `.bkit/core/engine/commands/workflow/time-split.test.ts`: the two planned unit tests
   - **UPDATE:** `scripts/harvest/bkit-harvest.test.mjs`: cover a run whose pause ends in a `decision-answer`
+  - **UPDATE:** `scripts/harvest/bkit-harvest.mjs`: only the wording of the `owner` lines in the header comment (`:96-97`), the `ownerBlock` comment (`:1457-1461`) and the report's `Owner stops` note (`:3613`), so that they name both ways a wait ends
+  - **UPDATE:** `scripts/harvest/fixtures/five-hosts-stats.md`: the expected report follows the new `Owner stops` note, and nothing else in it changes
   - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: the line on `owner-pause` and `owner-answer` (`:440`) names the second way a wait ends
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the `owner-pause` and `owner-answer` rows say the same
   - **UPDATE:** `.bkit/jsonl.md`: installed copy, re-rendered by `pnpm tsx .bkit/core/engine/cli.ts upgrade`
