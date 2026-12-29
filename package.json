@@ -221,7 +221,7 @@
           "maxAttempts": 3
         },
         "publish": {
-          "remote": false,
+          "remote": true,
           "local": true
         },
         "escalate": {
