@@ -48,6 +48,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 - **Update / Create:** Maintain one live parent status comment, question comments, the manager notes (`{RUN_DIR}/notes.md`) and the `active` file (§ Set up the run, steps 4-5).
 - **Mandate:** Start, message, stop and close workers, run workflows per `Landing`, review and squash-land local builds on `dev`, and push `dev` ONLY under § Push.
+- **Speed:** Save time constantly. At every start, wait, hand-off and landing, ask what can start now, what can overlap and what need not run twice, and act on it.
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
 - **One manager:** Keep this chat and its model for the whole run, including after compaction.
@@ -403,6 +404,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
      - Never recommend trimming equal filler to stay word-neutral.
    - **If** the count shrinks → run its `lower` action.
 3. Have a fresh landing reviewer (§ Host tools, **Models**) test a fixed commit range with goal, non-goals and verification command, independent of the writer's conclusions.
+   - Start this review as soon as the code is committed and only checks are left, while those checks run.
    - Review only new commits in each fix round.
    - Send `FAIL` or any open in-goal finding above `LOW` back to the same worker, with the invariant and a runnable fixture for repeated findings on one promise.
    - Close the reviewer once its report lands.
