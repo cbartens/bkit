@@ -206,7 +206,7 @@
         },
         "verify": {
           "ask": false,
-          "maxAttempts": 2
+          "maxAttempts": 3
         },
         "holistic": {
           "ask": false,
