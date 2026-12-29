@@ -1676,13 +1676,11 @@ it("a protected write after more than 64 edit targets is a hard deny", () => {
 
 it("edit targets still stop at the 64-target limit", () => {
   const many = Array.from({ length: 70 }, (_, i) => `echo a > src/f${i}.ts`).join("; ");
-  const verdict = classifyPastDeadline(() => false)(many) as unknown as {
-    tier: string;
-    edits: { targets: string[]; limit: string };
-  };
-  expect(verdict.tier).toBe("edit");
-  expect(verdict.edits.limit).toBe("target-count");
-  expect(verdict.edits.targets).toHaveLength(64);
+  const targets = Array.from({ length: 64 }, (_, i) => `src/f${i}.ts`);
+  expect(classifyPastDeadline(() => false)(many)).toMatchObject({
+    tier: "edit",
+    edits: { limit: "target-count", targets },
+  });
 });
 
 it("mayNameKeyFile matches uppercase and mixed-case .ssh directories case-insensitively", () => {
