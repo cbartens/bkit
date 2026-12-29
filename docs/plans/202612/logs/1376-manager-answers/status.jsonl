@@ -24,3 +24,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:45:01Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:45:10Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-29T23:45:10Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-29T23:58:06Z","file":"docs/plans/202612/logs/1376-manager-answers/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-29)","by":"owner","questionHash":"19b0de09983dc1f887bc2f3f2e21a3907b0839ca43938afb6e1d12ae4d9bd5f0"}
