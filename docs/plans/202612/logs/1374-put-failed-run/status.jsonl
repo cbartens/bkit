@@ -27,3 +27,6 @@
 {"type":"owner-pause","workflow":"build","at":"2026-12-29T15:21:18Z","reason":"decision"}
 {"workflow":"build","at":"2026-12-29T21:18:50Z","file":"docs/plans/202612/logs/1374-put-failed-run/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-29)","by":"owner","questionHash":"deedf54adcd61f68ef89098774b114a323c490f0e558a1de3117ce4967ad4111"}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T22:59:31Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:06:35Z","noun":"locks","verb":"acquire","flags":["kind","workflow","fid"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:06:42Z","noun":"steps","verb":"gate","flags":["workflow","step","progress-number","fid","month","token","issue","placeholder"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:06:48Z","noun":"ledgers","verb":"commit","flags":["root","only-if-dirty-tracked","scope","mode","month","fid","message"]}
