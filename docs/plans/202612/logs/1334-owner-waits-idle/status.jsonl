@@ -25,3 +25,8 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:10:50Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-29T23:10:50Z","reason":"decision"}
 {"workflow":"build","at":"2026-12-29T23:14:07Z","file":"docs/plans/202612/logs/1334-owner-waits-idle/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-29)","by":"owner","questionHash":"83ba59c1ccb0a8026101b77c58fce1de34448a9b51fdc2b21a14868c35065c7a"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:19:26Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2026-12-29T23:19:26Z","by":"owner","via":"manager"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:19:36Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"da657313cb3f3d7125ff70abe69f6a0820a1c0eddd1aac314fe562e551704f86","ref":"https://github.com/cbartens/bkit/issues/1334#issuecomment-8203155416","at":"2026-12-29T23:19:36Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-29T23:19:36Z","parentSha":"c259ebdb09c80c0300d065383a87c8730c1ca641","artifacts":["docs/plans/202612/logs/1334-owner-waits-idle/build-decision-1-1.md"],"attempt":1,"route":"plan"}
