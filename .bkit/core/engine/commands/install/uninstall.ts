@@ -65,6 +65,8 @@ import {
 import {
   applyModelOverrides,
   buildOpencodeModelLookup,
+  extendLookupsWithRaised,
+  parseAgentEffortLookup,
   parseEffortMap,
 } from "../../render/models.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -1291,14 +1293,25 @@ export async function runSurgicalOpencodeUninstall(
 function rerenderOpencodeMirrors(provider: string, logPrefix: string): string[] {
   const cwd = process.cwd();
   const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
-  const opencodeModelLookup = buildOpencodeModelLookup(promptsMd, provider);
-  applyModelOverrides(opencodeModelLookup, provider, path.join(cwd, ".bkit", "prompts.md"));
+  const consumerPromptsMd = path.join(cwd, ".bkit", "prompts.md");
+  const baseOpencodeLookup = buildOpencodeModelLookup(promptsMd, provider);
+  applyModelOverrides(baseOpencodeLookup, provider, consumerPromptsMd);
+  const opencodeRaised = extendLookupsWithRaised(promptsMd, {
+    program: "opencode",
+    provider,
+    modelLookup: baseOpencodeLookup,
+    effortLookup: parseAgentEffortLookup(promptsMd),
+    overridesPath: consumerPromptsMd,
+  });
   const written = renderOpencodeAgentsCommands({
     dryRun: false,
     tokens: { DEFAULT_BRANCH: "", PROJECT_NAME: "", REPO_SLUG: "" },
     modelLookup: new Map(),
-    opencodeModelLookup,
+    opencodeModelLookup: opencodeRaised.modelLookup,
     effortMap: parseEffortMap(promptsMd),
+    raisedSubagents: opencodeRaised.specs,
+    raisedEffortLookup: opencodeRaised.effortLookup,
+    raisedEffortByHost: { opencode: opencodeRaised.effortLookup },
     opencodeProvider: provider,
     advisories: [],
     ws: { writes: [] },

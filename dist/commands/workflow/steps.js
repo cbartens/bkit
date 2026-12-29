@@ -17,7 +17,8 @@ import { clampLogPath, readRecords } from "../../ledgers/clamp-log.js";
 import { appendFrictionRow, frictionRow, journalEnabled } from "../../ledgers/journal.js";
 import { resolveRepoSlug } from "../../ledgers/telemetry.js";
 import { scriptCommand } from "../../shared/package-manager.js";
-import { getPromptsRoot, isBkitOwnRepo } from "../../shared/package-roots.js";
+import { getBkitDocsRoot, getPromptsRoot, isBkitOwnRepo } from "../../shared/package-roots.js";
+import { configuredModel, readRaisedSubagents } from "../../render/models.js";
 import { readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, isSharedBranch, parseJson, repoRoot, runGit, } from "../lib.js";
 import { activeRunStart, nextDecisionNumber, savedPointLimit } from "./counters.js";
@@ -34,7 +35,7 @@ import { EXIT_FOREIGN_PATH, activeRecord, ownPathCommit, ownSet, } from "./ledge
 import { readHolder, resolveMonth, workflowLockPath } from "./locks.js";
 import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, extraField, nonNegativeInt, positiveInt, readRuns, readStatusEvents, readStatusRows, readRunsAt, statusFile, str, } from "./status.js";
 import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, commentFileOf, postForVerb, } from "./tracker.js";
-import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
+import { challengeGroupRound, codeSpan, parsePlanBlocks } from "./plan-blocks.js";
 import { keepPinnedInstalls } from "./skills.js";
 import { PLAN_TASKS_STEP, isGitObjectSha, managedActiveWorkflowRows, planCaps, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
 import { addTakeoverTasks, containedPlanInput, PlanTickTasksError, preparePlanTick, } from "./tasks.js";
@@ -602,6 +603,20 @@ const CORE_ROW_KEYS = new Set([
     "attempt",
     "group",
     "failures",
+    "trend",
+    "tier",
+    "model",
+    "effort",
+]);
+const VALID_STEP_TIERS = new Set(["normal", "raised"]);
+const VALID_STEP_TRENDS = new Set(["closing", "stuck", "worse", "unknown"]);
+const VALID_STEP_HOSTS = new Set([
+    "claude-code",
+    "codex",
+    "cursor",
+    "opencode",
+    "antigravity",
+    "unknown",
 ]);
 // ---------------------------------------------------------------------------
 // Writing the row
@@ -649,10 +664,21 @@ function stepProgress(cwd, r, number) {
     let groups = [];
     if (r.workflow === "build" && canonical !== null) {
         const [file] = planFiles(canonical[1], canonical[2], canonical[3]);
+        let safeFile;
         if (file !== undefined) {
-            const text = readTextFile(file);
+            try {
+                safeFile = containedPlanInput(cwd, file);
+            }
+            catch (error) {
+                if (!(error instanceof CommandError))
+                    throw error;
+                safeFile = undefined;
+            }
+        }
+        if (safeFile !== undefined) {
+            const text = readTextFile(safeFile);
             if (!text.ok)
-                throw new CommandError(EXIT.USAGE, `progress plan ${file} is unreadable`);
+                throw new CommandError(EXIT.USAGE, `progress plan ${safeFile} is unreadable`);
             const plan = parsePlanBlocks(text.text);
             if (plan.errors.length > 0 || plan.fenceOpen !== undefined)
                 throw new CommandError(EXIT.USAGE, `invalid progress plan: ${plan.errors.map((e) => e.message).join("; ") || "unclosed code fence"}`);
@@ -764,6 +790,10 @@ export function writeStepRow(cwd, r, log) {
         ...(r.attempt === undefined ? {} : { attempt: r.attempt }),
         ...(r.group === undefined ? {} : { group: r.group }),
         ...(r.failures === undefined ? {} : { failures: r.failures }),
+        ...(r.trend === undefined ? {} : { trend: r.trend }),
+        ...(r.tier === undefined ? {} : { tier: r.tier }),
+        ...(r.model === undefined ? {} : { model: r.model }),
+        ...(r.effort === undefined ? {} : { effort: r.effort }),
         ...(r.extras ?? {}),
         ...(r.commit === "none" ? { uncommitted: true } : {}),
     };
@@ -1445,10 +1475,17 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
     const step = String(f.step);
     const group = positiveInt(f.group, "group");
     const agents = list(f.agent);
-    if (workflow === "build" && ["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
-        for (const arg of [str(f.plan), str(f.green)])
-            if (arg !== undefined)
-                containedPlanInput(ctx.cwd, arg);
+    if (workflow === "build" &&
+        (CODE_STEPS.has(step) ||
+            ["build-plan-verify", "build-plan-verify-holistic", "build-plan-tests"].includes(step))) {
+        const planArg = str(f.plan);
+        if (planArg !== undefined)
+            containedPlanInput(ctx.cwd, planArg);
+        if (["build-plan-verify", "build-plan-verify-holistic"].includes(step)) {
+            const greenArg = str(f.green);
+            if (greenArg !== undefined)
+                containedPlanInput(ctx.cwd, greenArg);
+        }
     }
     // Attempt: given, next from the log, or another step's counter.
     if ([f.attempt, f.attemptOf].filter((v) => v !== undefined).length > 1)
@@ -1588,6 +1625,41 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
         throw new CommandError(EXIT.USAGE, "--agent reads the verdict; drop --verdict / --failures");
     if (agents.length > artifacts.filter((a) => !isUrl(a)).length)
         throw new CommandError(EXIT.USAGE, "each --agent reads the --artifact in the same position");
+    const rawTier = f.tier !== undefined ? String(f.tier) : undefined;
+    if (rawTier !== undefined && !VALID_STEP_TIERS.has(rawTier)) {
+        throw new CommandError(EXIT.USAGE, `--tier must be normal or raised (got ${JSON.stringify(rawTier)})`);
+    }
+    const tierFlag = rawTier;
+    const rawTrend = f.trend !== undefined ? String(f.trend) : undefined;
+    if (rawTrend !== undefined &&
+        !VALID_STEP_TRENDS.has(rawTrend)) {
+        throw new CommandError(EXIT.USAGE, `--trend must be closing, stuck, worse, or unknown (got ${JSON.stringify(rawTrend)})`);
+    }
+    const trendFlag = rawTrend;
+    const rawHost = f.host !== undefined ? String(f.host) : undefined;
+    if (rawHost !== undefined && !VALID_STEP_HOSTS.has(rawHost)) {
+        throw new CommandError(EXIT.USAGE, `--host must be one of ${[...VALID_STEP_HOSTS].join(", ")} (got ${JSON.stringify(rawHost)})`);
+    }
+    if ((step === "build-plan-tests" || step === "build-plan-tasks") && tierFlag === "raised") {
+        throw new CommandError(EXIT.USAGE, `${step} runs only at normal tier; --tier=raised is not allowed`);
+    }
+    const resolveRaisedAgent = (base) => {
+        const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+        const raised = readRaisedSubagents(promptsMd);
+        if (!raised.ok) {
+            throw new CommandError(EXIT.NO, raised.error);
+        }
+        const spec = raised.specs.find((s) => s.base === base);
+        if (!spec) {
+            throw new CommandError(EXIT.NO, `Missing raised subagent entry for "${base}" in ${promptsMd}`);
+        }
+        return spec.raised;
+    };
+    const reaskAgent = (base) => tierFlag === "raised" ? resolveRaisedAgent(base) : base;
+    const fieldClash = Object.keys(extras).filter((k) => CORE_ROW_KEYS.has(k));
+    if (fieldClash.length > 0) {
+        throw new CommandError(EXIT.USAGE, `--field cannot set ${fieldClash.join(", ")}; use its own flag`);
+    }
     let verdict = str(f.verdict);
     let failures = f.failures === undefined ? undefined : nonNegativeInt(f.failures, "failures");
     let allowed = f.allowed === undefined ? DEFAULT_VERDICTS : allowedVerdicts({ allowed: f.allowed });
@@ -1601,13 +1673,16 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
             const missing = artifactProblem(ctx.cwd, artifacts[i]);
             if (missing) {
                 ctx.log(missing);
-                ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: missing });
+                ctx.emit({ reask: { agent: reaskAgent(agent), artifact: artifacts[i] }, problem: missing });
                 return EXIT_INVALID;
             }
             const read = readHeader(path.resolve(ctx.cwd, artifacts[i]), header.verdicts, [], header.fields);
             if (!read.ok) {
                 ctx.log(read.problem);
-                ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: read.problem });
+                ctx.emit({
+                    reask: { agent: reaskAgent(agent), artifact: artifacts[i] },
+                    problem: read.problem,
+                });
                 return read.code;
             }
             // A review section is evidence only outside code fences; other reports may answer in one.
@@ -1625,13 +1700,13 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
                     }
                 }
                 ctx.log(problem);
-                ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
+                ctx.emit({ reask: { agent: reaskAgent(agent), artifact: artifacts[i] }, problem });
                 return EXIT_INVALID;
             }
             const wrong = bodyProblem(ctx, agent, artifacts[i], header.fields, read.fields, read.verdict);
             if (wrong !== undefined) {
                 ctx.log(wrong);
-                ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: wrong });
+                ctx.emit({ reask: { agent: reaskAgent(agent), artifact: artifacts[i] }, problem: wrong });
                 return EXIT_INVALID;
             }
             verdicts.push(read.verdict);
@@ -1656,7 +1731,7 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
     if (mismatch) {
         ctx.log(mismatch);
         ctx.emit({
-            reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+            reask: agents.length ? { agent: reaskAgent(agents[0]), artifact: artifacts[0] } : null,
             problem: mismatch,
         });
         return agents.length ? EXIT_INVALID : EXIT.USAGE;
@@ -1904,6 +1979,85 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
     const commit = str(f.commit) ?? "auto";
     if (!["auto", "none"].includes(commit))
         throw new CommandError(EXIT.USAGE, "--commit must be auto or none");
+    // Resolve tier / trend / model / effort telemetry before bkit:generate, tracker --post,
+    // and compaction-advice writes so a missing raised pin or malformed prompts.md fails closed
+    // with no side effects.
+    let rowTier = tierFlag;
+    let rowTrend = trendFlag;
+    let rowModel;
+    let rowEffort;
+    if (workflow === "build" &&
+        (step === "build-plan-tests" || step === "build-plan-tasks") &&
+        group !== undefined) {
+        const explicitPlan = str(f.plan);
+        let planAbs;
+        if (explicitPlan !== undefined) {
+            planAbs = containedPlanInput(ctx.cwd, explicitPlan);
+        }
+        else if (fs.existsSync(file)) {
+            try {
+                planAbs = containedPlanInput(ctx.cwd, runPlanPath(file));
+            }
+            catch (error) {
+                if (!(error instanceof CommandError))
+                    throw error;
+                planAbs = undefined;
+            }
+        }
+        if (planAbs !== undefined && fs.existsSync(planAbs)) {
+            const blocks = parsePlanBlocks(fs.readFileSync(planAbs, "utf-8"));
+            const grp = blocks.groups.find((g) => g.group === group);
+            const challengeRound = grp ? challengeGroupRound(grp.title) : null;
+            if (challengeRound !== null) {
+                rowTier = "normal";
+                if (challengeRound === 1) {
+                    rowTrend = undefined;
+                }
+                else if (rowTrend === undefined && challengeRound >= 2 && fs.existsSync(file)) {
+                    const startAt = activeRunStart(file, "build")?.at;
+                    const active = typeof startAt === "string"
+                        ? runStatusRows(readStatusEvents(file), "build", startAt)
+                        : readStatusRows(file);
+                    const mergeRow = active
+                        .filter((r) => r.type === "challenge-merge" &&
+                        (r.workflow === undefined || r.workflow === "build") &&
+                        r.round === challengeRound)
+                        .at(-1);
+                    const mergeTrend = mergeRow?.trend;
+                    if (typeof mergeTrend === "string" &&
+                        VALID_STEP_TRENDS.has(mergeTrend)) {
+                        rowTrend = mergeTrend;
+                    }
+                }
+            }
+            else {
+                rowTier = undefined;
+                rowTrend = undefined;
+            }
+        }
+    }
+    if (rowTier !== undefined) {
+        const platform = rawHost ?? hostChat(process.env, undefined, ctx.log).platform;
+        const targetAgent = agents.length > 0
+            ? rowTier === "raised"
+                ? resolveRaisedAgent(agents[0])
+                : agents[0]
+            : undefined;
+        if (platform === "unknown" || targetAgent === undefined) {
+            rowModel = null;
+            rowEffort = null;
+        }
+        else {
+            const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+            const pin = configuredModel(top, platform, targetAgent) ??
+                (top !== ctx.cwd ? configuredModel(ctx.cwd, platform, targetAgent) : null);
+            if (pin === null) {
+                throw new CommandError(EXIT.NO, `Missing installed host agent file or model pin for "${targetAgent}" on ${platform}`);
+            }
+            rowModel = pin.model;
+            rowEffort = pin.effort;
+        }
+    }
     // A code step never edits a planned test case: each one's own lines must still be the
     // lines the group's tests step recorded at its red. Every other edit to the file is
     // ordinary code-step work the verifier reads in the diff. The holistic fix spans every group.
@@ -2066,7 +2220,7 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
                 recordTestLockFriction(top, step, named);
                 ctx.emit({
                     pass: false,
-                    reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+                    reask: agents.length ? { agent: reaskAgent(agents[0]), artifact: artifacts[0] } : null,
                     problem,
                     touched,
                     tests,
@@ -2135,10 +2289,24 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
         const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
         const statusAbs = path.resolve(ctx.cwd, file);
         const planArg = str(f.plan);
-        const planFile = planArg === undefined ? runPlanPath(statusAbs) : path.resolve(ctx.cwd, planArg);
-        if (planArg !== undefined)
+        let planFile;
+        if (planArg !== undefined) {
+            planFile = containedPlanInput(ctx.cwd, planArg);
             requirePlanFile({ planArg, planPath: planFile });
-        const plan = fs.existsSync(planFile) ? fs.readFileSync(planFile, "utf-8") : undefined;
+        }
+        else {
+            try {
+                planFile = containedPlanInput(ctx.cwd, runPlanPath(statusAbs));
+            }
+            catch (error) {
+                if (!(error instanceof CommandError))
+                    throw error;
+                planFile = undefined;
+            }
+        }
+        const plan = planFile !== undefined && fs.existsSync(planFile)
+            ? fs.readFileSync(planFile, "utf-8")
+            : undefined;
         const execution = artifacts[0] ? readTextFile(path.resolve(ctx.cwd, artifacts[0])) : undefined;
         const completed = execution?.ok ? doneTasks(execution.text) : [];
         const planBlocks = parsePlanBlocks(plan ?? "");
@@ -2173,7 +2341,9 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
                     task: changingTask,
                     reason: `${step}${group === undefined ? "" : ` in group ${group}`} changed the recorded planned test from TASK ${c.task}${isGitObjectSha(c.text) ? ` at blob ${c.text}` : ""}`,
                 }));
-            const takeovers = addTakeoverTasks(ctx.cwd, planFile, path.resolve(ctx.cwd, file), entries, ctx.log, planCaps(top, "head"));
+            const takeovers = planFile === undefined || entries.length === 0
+                ? []
+                : addTakeoverTasks(ctx.cwd, planFile, path.resolve(ctx.cwd, file), entries, ctx.log, planCaps(top, "head"));
             const contradicts = entries.map((e, i) => ({
                 test: e.test,
                 name: e.name,
@@ -2190,7 +2360,7 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
             recordTestLockFriction(top, step, named);
             ctx.emit({
                 pass: false,
-                reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+                reask: agents.length ? { agent: reaskAgent(agents[0]), artifact: artifacts[0] } : null,
                 problem,
                 touched,
                 tests,
@@ -2236,7 +2406,7 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
                 const detail = err.message.startsWith("Tasks:") ? err.message : `Tasks: ${err.message}`;
                 const problem = `${artifacts[0]}: ${detail}`;
                 ctx.log(problem);
-                ctx.emit({ reask: { agent: agents[0], artifact: artifacts[0] }, problem });
+                ctx.emit({ reask: { agent: reaskAgent(agents[0]), artifact: artifacts[0] }, problem });
                 return EXIT_INVALID;
             }
             throw err;
@@ -2406,6 +2576,10 @@ async function finishBody(ctx, onGraphSnapshot, onGraphCommitted) {
             failures,
             attempt,
             group,
+            trend: rowTrend,
+            tier: rowTier,
+            model: rowModel,
+            effort: rowEffort,
             artifacts: allArtifacts,
             extras,
             parentSha: str(f.parentSha),
@@ -2752,6 +2926,21 @@ export const stepsCommand = {
                     type: "string",
                     repeatable: true,
                     help: "extra comment header field Name=value",
+                },
+                {
+                    name: "tier",
+                    type: "string",
+                    help: "fix-loop execution tier recorded on step-done row: normal | raised",
+                },
+                {
+                    name: "trend",
+                    type: "string",
+                    help: "fix-loop trend recorded on step-done row after round 1: closing | stuck | worse | unknown",
+                },
+                {
+                    name: "host",
+                    type: "string",
+                    help: "host platform override for reading installed agent model/effort pin (claude-code | codex | cursor | opencode | antigravity | unknown)",
                 },
             ],
             output: {

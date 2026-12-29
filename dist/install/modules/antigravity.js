@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { stampManagedVersion } from "../version-file.js";
-import { ANTIGRAVITY_AGENTS_DIR, applyAntigravityPrompt, applyAntigravitySkill, } from "../../render/hosts.js";
+import { ANTIGRAVITY_AGENTS_DIR, applyAntigravityPrompt, applyAntigravitySkill, rewritePromptFrontmatter, } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
@@ -80,6 +80,28 @@ export function renderAntigravityAgentsSkills(ctx) {
                 const rel = path.join(dest, f);
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
+            }
+        }
+        if (ctx.raisedSubagents?.length) {
+            const raisedEfforts = ctx.raisedEffortByHost?.antigravity ?? ctx.raisedEffortLookup;
+            for (const spec of ctx.raisedSubagents) {
+                const baseFile = `${spec.base}.md`;
+                const raisedFile = `${spec.raised}.md`;
+                sourceSet.add(raisedFile);
+                const raisedEffort = raisedEfforts?.get(spec.raised);
+                const transform = (c) => {
+                    const resolved = substituteWorkflow(c, issueTracker).output;
+                    const rewritten = rewritePromptFrontmatter(resolved, {
+                        name: spec.raised,
+                        ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+                    });
+                    return stampManagedVersion(applyAntigravityPrompt(rewritten, modelLookup, effortMap), version);
+                };
+                if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+                    const rel = path.join(dest, raisedFile);
+                    console.log(`${logPrefix} ${tag}write: ${rel}`);
+                    trackMirrorWrite(ctx, rel, written);
+                }
             }
         }
         // Orphan sweep is bkit-prefix scoped — the plugin's agents/ is bkit-owned, so every

@@ -1477,7 +1477,7 @@ describe("bkit decisions counts", () => {
         "--loop=verify",
         `--file=${status}`,
         "--group=1",
-        "--attempt=2",
+        ...(extra.some((a) => a.startsWith("--attempt=")) ? [] : ["--attempt=2"]),
         "--max=2",
         ...extra,
       ],
@@ -2029,13 +2029,13 @@ describe("bkit decisions counts", () => {
     countsFor(["--loop=verify", "--group=1", `--attempt=${attempt}`, `--max=${max}`], (logs) =>
       statusRows(logs, [
         groupVerify("2026-10-01T00:10:00Z", 1, 2),
-        gateRow("2026-10-01T00:29:00Z", "build-group-gate-1", attempt, null),
+        gateRow("2026-10-01T00:29:00Z", "build-group-gate-1", 2, null),
         groupVerify("2026-10-01T00:30:00Z", 2, 0),
       ]),
     );
 
   it("--loop on an unknown trend says the limit is used up", async () => {
-    const { r, engine } = await unknownTrend(2, 2);
+    const { r, engine } = await unknownTrend(3, 2);
     expect(r.code).toBe(0);
     expect(engine).toContain("Trend: unknown");
     expect(engine).toContain("limit is used up");
@@ -2188,7 +2188,7 @@ describe("bkit decisions counts", () => {
     }
     fs.writeFileSync(status, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
     const extra = base === undefined ? [] : [`--base-check=${baseFile(root, base)}`];
-    const r = await countsAt(root, out, status, ...extra);
+    const r = await countsAt(root, out, status, "--attempt=3", ...extra);
     return { r, logs };
   }
 
@@ -2266,7 +2266,7 @@ describe("bkit decisions counts", () => {
       ...verifyRows,
     ];
     fs.writeFileSync(status, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
-    const r = await countsAt(root, current, status);
+    const r = await countsAt(root, current, status, "--attempt=3");
     expect(r.code).toBe(0);
     expect(r.json.loopRecommended).toBe("Decide");
     expect(countsRows(logs).at(-1)).toMatchObject({
@@ -5514,11 +5514,12 @@ describe("bkit decisions route", () => {
       pause,
       limits: { "build.verify": { ask: true, max: 2 } },
       rows: (sha) => [
-        rowOf("build-plan-verify", 4, sha, { group: 1 }),
+        rowOf("build-plan-gaps-remediate", 4, sha, { group: 1 }),
+        rowOf("build-plan-gaps-remediate", 5, sha, { group: 1 }),
         {
           type: "decision-counts",
           workflow: "build",
-          at: at(5),
+          at: at(6),
           file: decisionRel,
           sourceChanged: false,
           loop: {
@@ -5701,6 +5702,424 @@ describe("bkit decisions route", () => {
     }
   });
 
+  function testsTierPause(failures: number[], withItem = false) {
+    const limits = { "build.tests": { ask: true, max: 2 } };
+    const pause = [
+      "From: tests",
+      "Pause step: 12",
+      "Plan: docs/plans/202610/7-x-plan.md",
+      "",
+      ...(withItem
+        ? [
+            "**Q2 — Task 1 gap:** Keep the existing fix?",
+            "A) Accept — the item is recorded as accepted and the build moves on",
+            "B) Fix now — one more fix round runs",
+            "Recommended: A) Accept — step 3: the code already contains the fix",
+            "Default if unanswered: A) Accept",
+            "",
+          ]
+        : []),
+    ].join("\n");
+    const f = fixture({ pause, verified: () => [], limits });
+    const rows: object[] = [];
+    failures.forEach((count, index) => {
+      fs.writeFileSync(path.join(f.root, "src/a.ts"), `export const round = ${index};\n`);
+      const sha = commitAll(f.root, `round ${index + 1}`);
+      rows.push(
+        rowOf("build-run-tests", index * 2 + 1, sha, {
+          attempt: index + 1,
+          failures: count,
+          verdict: "FAIL",
+        }),
+      );
+      if (index < failures.length - 1)
+        rows.push(
+          rowOf("build-failure-remediate", index * 2 + 2, sha, {
+            attempt: index + 1,
+            failures: undefined,
+          }),
+        );
+    });
+    writeStatus(f.logs, rows, limits);
+    const count = (attempt = 2, ...extra: string[]) =>
+      run(
+        [
+          "decisions",
+          "counts",
+          `--decision=${f.file}`,
+          "--loop=tests",
+          `--file=${f.status}`,
+          `--attempt=${attempt}`,
+          "--max=2",
+          ...extra,
+        ],
+        f.root,
+      );
+    const countsRows = () =>
+      fs
+        .readFileSync(f.status, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((row) => row.type === "decision-counts");
+    return { ...f, count, countsRows };
+  }
+
+  function debugTierStatus(loop: string, failures: number[]) {
+    const { root, logs } = checkout();
+    fs.mkdirSync(path.join(root, "src"));
+    const rows: object[] = [
+      { type: "workflow-started", workflow: "debug", at: "2026-10-01T00:00:00Z" },
+    ];
+    failures.forEach((count, index) => {
+      fs.writeFileSync(path.join(root, "src/a.ts"), `export const round = ${index};\n`);
+      const sha = commitAll(root, `round ${index + 1}`);
+      rows.push({
+        ...rowOf("debug-run-tests", index * 2 + 1, sha, {
+          attempt: index + 1,
+          failures: count,
+          verdict: "FAIL",
+        }),
+        workflow: "debug",
+      });
+      if (index < failures.length - 1)
+        rows.push({
+          ...rowOf(
+            loop === "fix" ? "debug-failure-remediate" : "debug-failure-soak",
+            index * 2 + 2,
+            sha,
+            { attempt: index + 1, failures: undefined },
+          ),
+          workflow: "debug",
+        });
+    });
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(status, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    return { root, status };
+  }
+
+  it("decisions check preserves raised-tier Try again wording on resume and decisions counts --loop=fix recommends raised Try again while keeping soak at Stop", async () => {
+    const paused = testsTierPause([4, 4]);
+    const initial = await paused.count();
+    expect(initial.code, initial.err).toBe(0);
+    expect(initial.json.loopRecommended).toBe("Try again");
+    expect(initial.json.show.join("\n")).toContain("one more fix round runs at the raised tier");
+    const body = fs.readFileSync(paused.file, "utf8");
+    const resumed = await run(["decisions", "check", `--file=${paused.file}`], paused.root);
+    expect(resumed.code, resumed.err).toBe(0);
+    expect(resumed.json.show).toEqual(initial.json.show);
+    expect(resumed.json.show.join("\n")).toContain("Recommended: A) Try again — step 7:");
+    expect(paused.countsRows().at(-1)).toMatchObject({
+      loop: { raised: true, recommended: "Try again" },
+    });
+    expect(fs.readFileSync(paused.file, "utf8")).toBe(body);
+
+    const cases = [
+      {
+        loop: "fix",
+        failures: [4, 4],
+        attempt: 2,
+        trend: "stuck",
+        recommended: "Try again",
+        raised: true,
+        recommendation: "Recommended: B) Try again — step 7:",
+      },
+      {
+        loop: "fix",
+        failures: [4, 5],
+        attempt: 2,
+        trend: "worse",
+        recommended: "Try again",
+        raised: true,
+        recommendation: "Recommended: B) Try again — step 7:",
+      },
+      {
+        loop: "fix",
+        failures: [4, 4],
+        attempt: 3,
+        trend: "stuck",
+        recommended: "Stop",
+        raised: false,
+        recommendation: "Recommended: A) Stop",
+      },
+      {
+        loop: "soak",
+        failures: [4, 4],
+        attempt: 2,
+        trend: "stuck",
+        recommended: "Stop",
+        raised: false,
+        recommendation: "Recommended: A) Stop",
+      },
+      {
+        loop: "soak",
+        failures: [4, 5],
+        attempt: 2,
+        trend: "worse",
+        recommended: "Stop",
+        raised: false,
+        recommendation: "Recommended: A) Stop",
+      },
+      {
+        loop: "soak",
+        failures: [4, 4],
+        attempt: 3,
+        trend: "stuck",
+        recommended: "Stop",
+        raised: false,
+        recommendation: "Recommended: A) Stop",
+      },
+    ];
+    for (const item of cases) {
+      const f = debugTierStatus(item.loop, item.failures);
+      const before = fs.readFileSync(f.status, "utf8");
+      const result = await run(
+        [
+          "decisions",
+          "counts",
+          `--loop=${item.loop}`,
+          `--file=${f.status}`,
+          `--attempt=${item.attempt}`,
+          "--max=2",
+        ],
+        f.root,
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.json).toMatchObject({
+        askNow: true,
+        trend: item.trend,
+        recommended: item.recommended,
+        raised: item.raised,
+        options: ["Stop", "Try again"],
+      });
+      const shown = result.json.show.join("\n");
+      expect(shown).toContain(item.recommendation);
+      expect(shown.includes("B) Try again — one more attempt runs at the raised tier")).toBe(
+        item.raised,
+      );
+      expect(fs.readFileSync(f.status, "utf8")).toBe(before);
+    }
+  });
+
+  it("decisions counts --loop=fix words Q1 so yes accepts Try again when recommending a raised attempt", async () => {
+    for (const failures of [
+      [4, 4],
+      [4, 5],
+    ]) {
+      const f = debugTierStatus("fix", failures);
+      const result = await run(
+        ["decisions", "counts", "--loop=fix", `--file=${f.status}`, "--attempt=2", "--max=2"],
+        f.root,
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.recommended).toBe("Try again");
+      expect(result.json.raised).toBe(true);
+      const q1 = (result.json.show as string[]).find((line) => line.startsWith("**Q1 — Fix:**"));
+      expect(q1).toBeDefined();
+      expect(q1).not.toMatch(/Stop here instead of/i);
+      expect(q1).toMatch(/try(?:ing)? again|another (?:fix )?(?:attempt|round)/i);
+      expect(q1).toMatch(/\?$/);
+    }
+
+    for (const item of [
+      { loop: "fix", attempt: 3, heading: "**Q1 — Soak:**" },
+      { loop: "soak", attempt: 2, heading: "**Q1 — Soak:**" },
+    ]) {
+      const f = debugTierStatus(item.loop, [4, 4]);
+      const result = await run(
+        [
+          "decisions",
+          "counts",
+          `--loop=${item.loop}`,
+          `--file=${f.status}`,
+          `--attempt=${item.attempt}`,
+          "--max=2",
+        ],
+        f.root,
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.recommended).toBe("Stop");
+      expect(result.json.raised).toBe(false);
+      const q1 = (result.json.show as string[]).find((line) => line.startsWith(item.heading));
+      expect(q1).toBeDefined();
+      expect(q1).toContain("Stop here instead of");
+    }
+  });
+
+  it("decisions counts does not promise a raised round that counters progress would run at normal", async () => {
+    const f = testsTierPause([4, 4]);
+    const rows = fs
+      .readFileSync(f.status, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .filter((line) => !line.includes("build-failure-remediate"));
+    fs.writeFileSync(f.status, rows.join("\n") + "\n");
+    const progress = await run(
+      ["counters", "progress", `--file=${f.status}`, "--workflow=build", "--loop=tests"],
+      f.root,
+    );
+    expect(progress.json).toMatchObject({ trend: "stuck", tier: "normal" });
+    const result = await f.count();
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.show.join("\n")).not.toContain("raised tier");
+    expect(f.countsRows().at(-1)?.loop).not.toHaveProperty("raised");
+  });
+
+  it("decisions counts recommends Try again at the raised tier for build.tests stuck or worse within fix-round limit and decisions route grants only on completed fix rounds", async () => {
+    for (const failures of [
+      [4, 4],
+      [4, 5],
+    ]) {
+      const f = testsTierPause(failures);
+      const result = await f.count();
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.loopRecommended).toBe("Try again");
+      expect(result.json.show.join("\n")).toContain(
+        "Try again — one more fix round runs at the raised tier",
+      );
+      expect(result.json.show.join("\n")).toContain("Recommended: A) Try again — step 7:");
+      expect(result.json.show.join("\n")).not.toContain("limit is used up");
+      expect(f.countsRows().at(-1)).toMatchObject({
+        loop: { raised: true, attempt: "2", max: "2", recommended: "Try again" },
+      });
+    }
+    for (const item of [
+      { withItem: false, expected: "Stop" },
+      { withItem: true, expected: "Decide" },
+    ]) {
+      const f = testsTierPause([4, 4], item.withItem);
+      const base = path.join(f.root, "base.json");
+      fs.writeFileSync(
+        base,
+        JSON.stringify({
+          verdict: "all",
+          failing: 4,
+          baseRed: 4,
+          adopt: false,
+          reason: null,
+          base: f.sha,
+          source: "local",
+        }),
+      );
+      const result = await f.count(2, `--base-check=${base}`);
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.loopRecommended).toBe(item.expected);
+      expect(result.json.show.join("\n")).not.toContain(
+        "one more fix round runs at the raised tier",
+      );
+    }
+    const exhausted = testsTierPause([4, 4, 5]);
+    const over = await exhausted.count(3);
+    expect(over.code, over.err).toBe(0);
+    expect(over.json.loopRecommended).toBe("Stop");
+    expect(over.json.show.join("\n")).not.toContain("one more fix round runs at the raised tier");
+
+    const loops = [
+      {
+        from: "verify",
+        point: "build.verify",
+        check: "build-plan-verify",
+        fix: "build-plan-gaps-remediate",
+        shape: { group: 1 },
+        items: ACCEPT,
+      },
+      {
+        from: "holistic",
+        point: "build.holistic",
+        check: "build-plan-verify-holistic",
+        fix: "build-plan-gaps-remediate-holistic",
+        shape: {},
+        items: ACCEPT,
+      },
+      {
+        from: "tests",
+        point: "build.tests",
+        check: "build-run-tests",
+        fix: "build-failure-remediate",
+        shape: {},
+        items: [],
+      },
+    ];
+    for (const loop of loops) {
+      for (const state of [
+        { fixes: 0, granted: false, grants: 0 },
+        { fixes: 1, granted: false, grants: 0 },
+        { fixes: 2, granted: true, grants: 1 },
+      ]) {
+        const f = fixture({
+          pause: pauseText({ from: loop.from, loop: "A", items: loop.items }),
+          verified: () => [],
+          rows: (sha) => [
+            ...[1, 2, 3].map((attempt) =>
+              rowOf(loop.check, attempt, sha, { attempt, ...loop.shape }),
+            ),
+            ...Array.from({ length: state.fixes }, (_, index) =>
+              rowOf(loop.fix, index + 10, sha, {
+                attempt: index + 1,
+                ...loop.shape,
+                failures: undefined,
+              }),
+            ),
+          ],
+          limits: { [loop.point]: { ask: true, max: 2 } },
+        });
+        const first = await f.route();
+        expect(first.code, first.err).toBe(0);
+        expect(first.json.granted).toBe(state.granted);
+        expect(f.allowances()).toHaveLength(state.grants);
+        expect(f.allowances()).toEqual(
+          Array.from({ length: state.grants }, () =>
+            expect.objectContaining({ point: loop.point, ...loop.shape }),
+          ),
+        );
+        const resumed = await f.route();
+        expect(resumed.code, resumed.err).toBe(0);
+        expect(resumed.json.granted).toBe(false);
+        expect(f.allowances()).toHaveLength(state.grants);
+      }
+    }
+  });
+
+  it("decisions route grants a verify allowance for rounds that only restored loosened tests, and Try again gives exactly one more round", async () => {
+    const limits = { "build.verify": { ask: true, max: 1 } };
+    const looseRound = (sha: string, n: number, attempt: number) =>
+      rowOf("build-plan-verify", n, sha, {
+        group: 1,
+        attempt,
+        failures: 1,
+        verdict: "CONCERNS",
+        loosened: "a.test.ts::t",
+      });
+    const restoreRow = (sha: string, n: number, attempt: number) =>
+      rowOf("build-plan-tests", n, sha, { group: 1, attempt, failures: undefined });
+    const f = fixture({
+      pause: pauseText({ from: "verify", loop: "A", items: [] }),
+      verified: (sha) => [looseRound(sha, 1, 1), restoreRow(sha, 2, 1), looseRound(sha, 3, 2)],
+      limits,
+    });
+    const next = async () => {
+      const result = await run(
+        ["loops", "next", `--file=${f.status}`, "--loop=verify", "--group=1"],
+        f.root,
+      );
+      expect(result.code, result.err).toBe(0);
+      return result.json.next;
+    };
+    expect(await next()).toBe("pause");
+    const routed = await f.route();
+    expect(routed.code, routed.err).toBe(0);
+    expect(routed.json).toMatchObject({ granted: true });
+    expect(f.allowances()).toHaveLength(1);
+    expect(await next()).toBe("fix");
+    fs.appendFileSync(
+      f.status,
+      [restoreRow(f.sha, 20, 2), looseRound(f.sha, 21, 3)]
+        .map((row) => JSON.stringify({ ...row, at: "2027-01-01T00:00:00Z" }) + "\n")
+        .join(""),
+    );
+    expect(await next()).toBe("pause");
+  });
+
   it("decisions route grants allowance idempotently on used-up verify, holistic, and tests loops and updates challengeRound and challengeDone", async () => {
     const used = [
       {
@@ -5708,7 +6127,10 @@ describe("bkit decisions route", () => {
         point: "build.verify",
         items: ACCEPT,
         shape: { group: 1 },
-        rows: (sha: string) => [rowOf("build-plan-verify", 4, sha, { group: 1 })],
+        rows: (sha: string) => [
+          rowOf("build-plan-gaps-remediate", 4, sha, { group: 1 }),
+          rowOf("build-plan-gaps-remediate", 5, sha, { group: 1 }),
+        ],
       },
       {
         from: "holistic",
@@ -5725,7 +6147,10 @@ describe("bkit decisions route", () => {
         point: "build.tests",
         items: [] as Item[],
         shape: {},
-        rows: (sha: string) => [rowOf("build-run-tests", 4, sha), rowOf("build-run-tests", 5, sha)],
+        rows: (sha: string) => [
+          rowOf("build-failure-remediate", 4, sha),
+          rowOf("build-failure-remediate", 5, sha),
+        ],
       },
     ];
     for (const u of used) {

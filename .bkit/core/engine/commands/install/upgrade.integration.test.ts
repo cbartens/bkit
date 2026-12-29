@@ -2022,6 +2022,31 @@ describe("upgrade-render", () => {
       localLimit(180_000),
     );
 
+    it(
+      "rejected override reported: upgrade names an override row whose model ID is not accepted, exit 0",
+      () => {
+        const install = runBkit(["install", "--claude"]);
+        expect(`${install.stdout}\n${install.stderr}`).toMatch(/\[bkit-install\]/);
+        const promptsPath = path.join(tmpDir, ".bkit", "prompts.md");
+        const prompts = fs.readFileSync(promptsPath, "utf-8");
+        const end = prompts.search(/^<!-- bkit:end -->$/m);
+        const sep = prompts.indexOf("| --- | --- | --- |\n", end);
+        expect(sep).toBeGreaterThan(end);
+        const at = sep + "| --- | --- | --- |\n".length;
+        fs.writeFileSync(
+          promptsPath,
+          `${prompts.slice(0, at)}| bkit-build-plan-verify | cursor | ~bad-model |\n| bkit-gone | cursor | some-model |\n${prompts.slice(at)}`,
+          "utf-8",
+        );
+        const upgrade = runBkit(["upgrade", "--auto-apply"]);
+        const combined = `${upgrade.stdout}\n${upgrade.stderr}`;
+        expect(upgrade.status, combined).toBe(0);
+        expect(combined).toContain("names agents bkit no longer ships: bkit-gone");
+        expect(combined).toContain("model ID is not accepted: bkit-build-plan-verify (cursor)");
+      },
+      localLimit(180_000),
+    );
+
     it.each(["github", "linear", "jira"])(
       "upgrade renders opencode.json with provider/tracker sentinels resolved for %s (no raw @@…@@ leak, #245)",
       (tracker) => {

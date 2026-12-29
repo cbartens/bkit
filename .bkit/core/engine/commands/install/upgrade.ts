@@ -95,10 +95,14 @@ import {
 import { reconcileMcpJson, enrichClaudeSettingsAllows } from "../../install/modules/claude.js";
 import {
   type EffortMap,
+  type RaisedSubagentSpec,
   parseModelLookup,
   applyModelOverrides,
   buildOpencodeModelLookup,
   buildAntigravityModelLookup,
+  parseAnthropicModelLookup,
+  parseAgentEffortLookup,
+  extendLookupsWithRaised,
   parseEffortMap,
 } from "../../render/models.js";
 
@@ -874,16 +878,46 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   let renderOpencodeModelLookup: Map<string, string> = new Map();
   let renderCodexModelLookup: Map<string, string> = new Map();
   let renderAntigravityModelLookup: Map<string, string> = new Map();
+  let renderAnthropicModelLookup: Map<string, string> = new Map();
+  let renderRaisedSubagents: readonly RaisedSubagentSpec[] = [];
+  let renderRaisedEffortLookup: Map<string, string | null> = new Map();
+  const renderRaisedEffortByHost: Partial<
+    Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity", Map<string, string | null>>
+  > = {};
   let renderEffortMap: EffortMap = new Map();
   const pkgPromptsMd = path.join(getBkitDocsRoot(), "prompts.md");
   const consumerPromptsMd = path.join(process.cwd(), ".bkit", "prompts.md");
   if (fs.existsSync(pkgPromptsMd)) {
+    renderEffortMap = parseEffortMap(pkgPromptsMd);
+    const baseEffortLookup = parseAgentEffortLookup(pkgPromptsMd);
+    const claudeRaised = extendLookupsWithRaised(pkgPromptsMd, {
+      program: "claude",
+      provider: "anthropic",
+      modelLookup: parseAnthropicModelLookup(pkgPromptsMd),
+      effortLookup: baseEffortLookup,
+    });
+    renderRaisedSubagents = claudeRaised.specs;
+    renderAnthropicModelLookup = claudeRaised.modelLookup;
+    renderRaisedEffortLookup = claudeRaised.effortLookup;
+    renderRaisedEffortByHost.claude = claudeRaised.effortLookup;
+
     try {
       renderModelLookup = parseModelLookup(pkgPromptsMd);
     } catch {
       // Not fatal — the cursor render fails per-file if a model is missing
     }
     applyModelOverrides(renderModelLookup, "cursor", consumerPromptsMd);
+    if (renderModelLookup.size > 0) {
+      const cursorRaised = extendLookupsWithRaised(pkgPromptsMd, {
+        program: "cursor",
+        provider: "cursor",
+        modelLookup: renderModelLookup,
+        effortLookup: baseEffortLookup,
+        overridesPath: consumerPromptsMd,
+      });
+      renderModelLookup = cursorRaised.modelLookup;
+      renderRaisedEffortByHost.cursor = cursorRaised.effortLookup;
+    }
     // Non-null exactly when opencode is a detected host (see renderProvider above).
     if (renderProvider) {
       try {
@@ -892,6 +926,17 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         // Not fatal — the opencode render fails per-file if a model is missing
       }
       applyModelOverrides(renderOpencodeModelLookup, renderProvider, consumerPromptsMd);
+      if (renderOpencodeModelLookup.size > 0) {
+        const opencodeRaised = extendLookupsWithRaised(pkgPromptsMd, {
+          program: "opencode",
+          provider: renderProvider,
+          modelLookup: renderOpencodeModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMd,
+        });
+        renderOpencodeModelLookup = opencodeRaised.modelLookup;
+        renderRaisedEffortByHost.opencode = opencodeRaised.effortLookup;
+      }
     }
     if (renderModules.has("codex")) {
       try {
@@ -900,6 +945,17 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         // Not fatal — the codex module fails per-file if a model is missing
       }
       applyModelOverrides(renderCodexModelLookup, "openai", consumerPromptsMd);
+      if (renderCodexModelLookup.size > 0) {
+        const codexRaised = extendLookupsWithRaised(pkgPromptsMd, {
+          program: "codex",
+          provider: "openai",
+          modelLookup: renderCodexModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMd,
+        });
+        renderCodexModelLookup = codexRaised.modelLookup;
+        renderRaisedEffortByHost.codex = codexRaised.effortLookup;
+      }
     }
     if (renderModules.has("antigravity")) {
       try {
@@ -908,8 +964,18 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         // Not fatal — the antigravity module fails per-file if a model is missing
       }
       applyModelOverrides(renderAntigravityModelLookup, "google", consumerPromptsMd);
+      if (renderAntigravityModelLookup.size > 0) {
+        const agyRaised = extendLookupsWithRaised(pkgPromptsMd, {
+          program: "antigravity",
+          provider: "google",
+          modelLookup: renderAntigravityModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMd,
+        });
+        renderAntigravityModelLookup = agyRaised.modelLookup;
+        renderRaisedEffortByHost.antigravity = agyRaised.effortLookup;
+      }
     }
-    renderEffortMap = parseEffortMap(pkgPromptsMd);
   }
   const renderWs: WriteSet = { writes: [] };
   const renderCtx: ModuleContext = {
@@ -920,6 +986,10 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     codexModelLookup: renderCodexModelLookup,
     antigravityModelLookup: renderAntigravityModelLookup,
     effortMap: renderEffortMap,
+    raisedSubagents: renderRaisedSubagents,
+    anthropicModelLookup: renderAnthropicModelLookup,
+    raisedEffortLookup: renderRaisedEffortLookup,
+    raisedEffortByHost: renderRaisedEffortByHost,
     opencodeProvider: renderProvider,
     advisories: [],
     ws: renderWs,

@@ -5763,3 +5763,172 @@ it("manage prompts do not reference an undefined BKIT placeholder in Owner answe
     ).toBe(true);
   }
 });
+
+describe("fix-loop tier raising and trend recording (#1192)", () => {
+  it("shared Step 9 calls counters progress for verify and holistic, dispatches raised gaps-remediate on stuck, and records trend and tier", () => {
+    const step9 = stepBody(workflow("build"), /Step 9 — Plan Gaps Remediate/);
+    const progressCalls = commandLines(step9, "counters progress");
+    expect(progressCalls).toHaveLength(1);
+    expect(progressCalls[0]).toContain('--file="{STATUS}"');
+    expect(progressCalls[0]).toContain("--workflow=build");
+    expect(progressCalls[0]).toContain("--loop={LOOP}");
+    expect(progressCalls[0]).toContain("{GROUP_FLAG}");
+    expect(step9).toMatch(/`rowTrend` as `FIX_TREND`/);
+    expect(step9).toMatch(/`tier` as `FIX_TIER`/);
+    expect(step9).toContain("@bkit-build-plan-gaps-remediate`");
+    expect(step9).toContain("@bkit-build-plan-gaps-remediate-raised`");
+    expect(step9).toMatch(/FIX_TIER[^\n]*raised[^\n]*bkit-build-plan-gaps-remediate-raised/);
+
+    const finishes = commandLines(step9, "steps finish").filter((line) =>
+      line.includes("--step=build-plan-gaps-remediate"),
+    );
+    expect(finishes).toHaveLength(2);
+    for (const line of finishes) {
+      expect(line).toMatch(/--tier=\{FIX_TIER\}/);
+      expect(line).toMatch(/--trend=\{FIX_TREND\}|\{TREND_FLAG\}/);
+    }
+    expect(step9).toContain("--trend={FIX_TREND}");
+  });
+
+  it("build.tests Step 13 calls counters progress, dispatches raised diagnose on stuck, keeps remediate normal, and records trend and tier", () => {
+    const build = workflow("build");
+    const step13 = section(build, /Step 13 — Failure Diagnose/);
+    const progressCalls = commandLines(step13, "counters progress");
+    expect(progressCalls).toHaveLength(1);
+    expect(progressCalls[0]).toContain('--file="{STATUS}"');
+    expect(progressCalls[0]).toContain("--workflow=build");
+    expect(progressCalls[0]).toContain("--loop=tests");
+    expect(step13).toMatch(/`rowTrend` as `FIX_TREND`/);
+    expect(step13).toMatch(/`tier` as `FIX_TIER`/);
+    expect(step13).toContain("@bkit-debug-failure-diagnose`");
+    expect(step13).toContain("@bkit-debug-failure-diagnose-raised`");
+    expect(step13).toMatch(/FIX_TIER[^\n]*raised[^\n]*bkit-debug-failure-diagnose-raised/);
+
+    const finishes = commandLines(step13, "steps finish").filter((line) =>
+      line.includes("--step=build-failure-diagnose"),
+    );
+    expect(finishes).toHaveLength(1);
+    expect(finishes[0]).toMatch(/--tier=\{FIX_TIER\}/);
+    expect(finishes[0]).toMatch(/--trend=\{FIX_TREND\}|\{TREND_FLAG\}/);
+    expect(step13).toContain("--trend={FIX_TREND}");
+
+    const step14 = section(build, /Step 14 — Failure Remediate/);
+    expect(step14).not.toContain("-raised");
+    expect(commandLines(step14, "counters progress")).toEqual([]);
+  });
+
+  it("build.challenge records challenge merge trend on fix group rows and never dispatches a raised agent", () => {
+    const build = workflow("build");
+    const step7 = stepBody(build, /Step 7 — Plan Execute/);
+    const step11 = section(build, /Step 11 — Build Challenge/);
+
+    expect(step11).toContain("`trend` as `CHALLENGE_TREND`");
+    expect(step11).not.toContain("-raised");
+    expect(step7).not.toContain("-raised");
+
+    const tasksFinish = commandLines(step7, "steps finish").filter((line) =>
+      line.includes("--step=build-plan-tasks"),
+    );
+    expect(tasksFinish).toHaveLength(1);
+    expect(tasksFinish[0]).toContain('--plan="docs/plans/{YYYYMM}/{FID}-plan.md"');
+    expect(tasksFinish[0]).toMatch(/--tier=normal|\{CHALLENGE_TIER_FLAGS\}|\{CHALLENGE_FLAGS\}/);
+
+    const testsFinish = commandLines(step7, "steps finish").filter((line) =>
+      line.includes("--step=build-plan-tests"),
+    );
+    expect(testsFinish).toHaveLength(1);
+    expect(testsFinish[0]).toMatch(/--tier=normal|\{CHALLENGE_TIER_FLAGS\}|\{CHALLENGE_FLAGS\}/);
+
+    expect(step7).toContain("--tier=normal");
+    expect(step7).toContain("--trend={CHALLENGE_TREND}");
+    expect(step7).toMatch(/Challenge round/i);
+    expect(step7).toMatch(/clear[^\n]*`CHALLENGE_TREND`/i);
+  });
+
+  it("debug.fix Loop Question raises and continues when ask is false, Step 6 dispatches raised diagnose on stuck and records trend and tier, and remediate and soak stay unraised", () => {
+    const debug = workflow("debug");
+    const loop = section(debug, /Loop Question/);
+    expect(commandLines(loop, "counters progress")).toEqual([]);
+    expect(loop).toContain("`recommended` as `LOOP_RECOMMENDED`");
+    expect(loop).toMatch(
+      /LOOP_ASK[^\n]*false[^\n]*LOOP_RECOMMENDED[^\n]*Try again|LOOP_RECOMMENDED[^\n]*Try again[^\n]*LOOP_ASK[^\n]*false/,
+    );
+    expect(loop).toMatch(/LOOP_RECOMMENDED[^\n]*Try again[\s\S]{0,300}return to the calling step/i);
+    expect(loop).toMatch(/LOOP_RECOMMENDED[^\n]*Stop|A\) Stop/);
+
+    const step6 = section(debug, /Step 6 — Failure Diagnose/);
+    const progressCalls = commandLines(step6, "counters progress");
+    expect(progressCalls).toHaveLength(1);
+    expect(progressCalls[0]).toContain('--file="{STATUS}"');
+    expect(progressCalls[0]).toContain("--workflow=debug");
+    expect(progressCalls[0]).toContain("--loop=fix");
+    expect(step6.indexOf("Hold `repeatTests` as `REPEAT_TESTS`.")).toBeLessThan(
+      step6.indexOf("counters progress"),
+    );
+    expect(step6).toMatch(/`rowTrend` as `FIX_TREND`/);
+    expect(step6).toMatch(/`tier` as `FIX_TIER`/);
+    expect(step6).toContain("@bkit-debug-failure-diagnose`");
+    expect(step6).toContain("@bkit-debug-failure-diagnose-raised`");
+    expect(step6).toMatch(/FIX_TIER[^\n]*raised[^\n]*bkit-debug-failure-diagnose-raised/);
+
+    const finishes = commandLines(step6, "steps finish").filter((line) =>
+      line.includes("--step=debug-failure-diagnose"),
+    );
+    expect(finishes).toHaveLength(1);
+    expect(finishes[0]).toMatch(/--tier=\{FIX_TIER\}/);
+    expect(finishes[0]).toMatch(/--trend=\{FIX_TREND\}|\{TREND_FLAG\}/);
+    expect(step6).toContain("--trend={FIX_TREND}");
+
+    const step7 = section(debug, /Step 7 — Failure Remediate/);
+    expect(step7).not.toContain("-raised");
+    expect(commandLines(step7, "counters progress")).toEqual([]);
+
+    const step8 = section(debug, /Step 8 — Failure Remediate Soak/);
+    expect(step8).not.toContain("-raised");
+    expect(commandLines(step8, "counters progress")).toEqual([]);
+  });
+
+  it("debug Loop Question clears LOOP_RECOMMENDED before decisions counts so non-zero exit fails closed to Stop", () => {
+    const loop = section(workflow("debug"), /Loop Question/);
+    const step2Idx = loop.indexOf("\n2. Route");
+    expect(step2Idx).toBeGreaterThan(0);
+    const step1 = loop.slice(0, step2Idx);
+    const nonZeroIdx = step1.indexOf("exit non-zero");
+    expect(nonZeroIdx).toBeGreaterThan(0);
+    const beforeError = step1.slice(0, nonZeroIdx);
+    expect(beforeError).toMatch(/Clear[^\n]*`LOOP_ROUTINE`/i);
+    expect(beforeError).toMatch(/Clear[^\n]*`LOOP_RECOMMENDED`/i);
+    expect(step1).toMatch(/exit non-zero[^\n]*`LOOP_ASK`\s*=\s*false[^\n]*step 2/i);
+    const step2 = loop.slice(step2Idx);
+    expect(step2).toContain("`LOOP_CHOSE` = `A) Stop`");
+  });
+
+  it("debug.fix Loop Question clears LOOP_RECOMMENDED before error fallback and restricts auto-continue to non-limit fix rounds", () => {
+    const loop = section(workflow("debug"), /Loop Question/);
+    const step2Idx = loop.indexOf("\n2. Route");
+    const step3Idx = loop.indexOf("\n3. Ask");
+    expect(step2Idx).toBeGreaterThan(0);
+    expect(step3Idx).toBeGreaterThan(step2Idx);
+
+    const step1 = loop.slice(0, step2Idx);
+    const nonZeroIdx = step1.indexOf("exit non-zero");
+    expect(nonZeroIdx).toBeGreaterThan(0);
+    const beforeError = step1.slice(0, nonZeroIdx);
+    expect(beforeError).toMatch(
+      /Clear[^\n]*`LOOP_ROUTINE`[^\n]*`LOOP_RECOMMENDED`|Clear[^\n]*`LOOP_RECOMMENDED`[^\n]*`LOOP_ROUTINE`/i,
+    );
+    expect(step1).toMatch(/exit non-zero[^\n]*`LOOP_ASK`\s*=\s*false[^\n]*step 2/i);
+
+    const step2 = loop.slice(step2Idx, step3Idx);
+    const autoContinueLine = step2
+      .split("\n")
+      .find((line) =>
+        /`LOOP_RECOMMENDED`\s*=\s*`Try again`[^\n]*return to the calling step/i.test(line),
+      );
+    expect(autoContinueLine).toBeDefined();
+    expect(autoContinueLine).toMatch(/`LOOP_ASK`\s*=\s*false/);
+    expect(autoContinueLine).toMatch(/`LOOP_POINT`\s*=\s*`fix`/);
+    expect(autoContinueLine).toMatch(/`LOOP_LIMIT`\s*(?:≠|!=)\s*true/);
+    expect(step2).toContain("`LOOP_CHOSE` = `A) Stop`");
+  });
+});

@@ -244,6 +244,28 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 | `model` | Explicit per-agent model pin (both hosts) | this file § Models (table above) | per-agent — drives cross-family diversity on Cursor; locks Claude variant against session-default drift |
 | `maxTurns` | Runaway-loop cap (Claude) | this file § `maxTurns` calibration | per workload class — see § calibration table |
 
+### Raised subagent pins
+
+Fix loops raise only the fixer or diagnosis twin on stalled, worsening, or repeated-failure rounds after round 1 (`workflows.md`). Install synthesizes each twin at render time from its base prompt with the model and effort sources below. When a provider's resolved raised model and effort match its normal pick, effort steps up one tier (`low` → `medium` → `high` → `xhigh`, clamped to the model's effort cap), except where the provider writes no effort setting (`ollama` omits `variant:`). On `opencode-go`, `gemini-4-argon` clamps `xhigh` to `high`.
+
+<!-- prettier-ignore -->
+| Base agent | Raised agent | Model pins from | Effort from |
+| --- | --- | --- | --- |
+| `bkit-build-plan-gaps-remediate` | `bkit-build-plan-gaps-remediate-raised` | `bkit-build-plan-verify` | `bkit-plan-scope-check` |
+| `bkit-debug-failure-diagnose` | `bkit-debug-failure-diagnose-raised` | `bkit-debug-failure-diagnose` | `bkit-debug-failure-soak` |
+
+<!-- prettier-ignore -->
+| Provider | `gaps-remediate` normal → raised | `diagnose` normal → raised |
+| --- | --- | --- |
+| Anthropic (Claude) | `claude-sonnet-5-6` `medium` → `claude-opus-5-6` `medium` | `claude-opus-5-6` `high` → `claude-opus-5-6` `xhigh` |
+| OpenAI (Codex) | `gpt-6.2-sol` `medium` → `gpt-6.3-astra` `medium` | `gpt-6.3-astra` `high` → `gpt-6.3-astra` `xhigh` |
+| Google (Antigravity) | `gemini-4-neon` `medium` → `gemini-4-neon` `high` | `gemini-4-neon` `high` → `gemini-4-neon` `xhigh` |
+| Cursor | `composer-2.5` `medium` → `grok-4.7-medium` `medium` | `grok-4.7-high` `high` → `grok-4.7-xhigh` `xhigh` |
+| OpenRouter | `deepseek/deepseek-v4.1-flash-1214` `max` → `openai/gpt-6.2-sol` `medium` | `openai/gpt-6.2-sol` `high` → `openai/gpt-6.2-sol` `xhigh` |
+| Ollama | `deepseek-v4.1-flash:1214` (no `variant:`) → `deepseek-v4.1-flash:1214` (no `variant:`) | `deepseek-v4.1-flash:1214` (no `variant:`) → `deepseek-v4.1-flash:1214` (no `variant:`) |
+| OpenCode Zen | `deepseek-v4.1-flash` `max` → `gpt-6.2-sol` `medium` | `gpt-6.2-sol` `high` → `gpt-6.2-sol` `xhigh` |
+| OpenCode Go | `deepseek-v4.1-flash` `max` → `gemini-4-argon` `high` | `gemini-4-argon` `high` → `gemini-4-argon` `high` |
+
 ### Live model-ID verification
 
 > **Verified against live provider APIs** (`providers.md` § Per-provider live model lookup). Last verification: 2026-12-27 (Claude Opus 5.6 and Sonnet 5.6 — one `claude -p` reply per pin, `cursor-agent models`, OpenRouter `/api/v1/models`, models.dev), 2026-12-23 (Sol 6.2 on OpenRouter and Zen via models.dev and OpenRouter `/endpoints`, catalog only), 2026-12-20 (OpenRouter and Ollama DeepSeek `1214` — OpenRouter `/api/v1/models` + `/endpoints`, Ollama library tags, models.dev `ollama-cloud`; existence only, no tool-call smoke); 2026-11-29 (Google / Antigravity — `agy models`, models.dev `google` / `opencode` / `opencode-go`, OpenRouter `/api/v1/models` + `/endpoints` for Gemini 4); 2026-10-28 (all four OpenCode columns — existence via OpenRouter `/api/v1/models`, Ollama `/v1/models` and models.dev; tool-call smoke refused: the OpenRouter key is past its monthly limit, no Ollama or OpenCode key); 2026-10-09 (Claude; haiku cells of every column — existence only, no tool-call smoke: Ollama needs a paid plan, Zen balance zero, no Go subscription, no OpenAI key); 2026-10-06 (Cursor); 2026-07-25 (remaining columns).

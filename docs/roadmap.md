@@ -23,9 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-28T15:16:05Z)_
-_(refreshed 2026-12-28T11:44:20Z)_
-_(refreshed 2026-12-28T09:58:53Z)_
+_(refreshed 2026-12-29T03:50:40Z)_
 
 ### Design
 
@@ -122,6 +120,7 @@ _(refreshed 2026-12-28T09:58:53Z)_
 | 1178-plans-carry-issue | Feature 1178-plans-carry-issue reached BUILT after build close. | 1796617261731 |
 | 1180-rules-one-decision | Feature 1180-rules-one-decision reached BUILT after build close. | 1797051009666 |
 | 1188-engine-enforce-manager | Feature 1188-engine-enforce-manager reached BUILT after build close. | 1797457100307 |
+| 1192-feature-fix-loops | Feature 1192-feature-fix-loops reached BUILT after build close. | 1798516240043 |
 | 1197-task-groups-fail | Feature 1197-task-groups-fail reached BUILT after build close. | 1798390742218 |
 | 1214-build-recording-fix | Feature 1214-build-recording-fix reached BUILT after build close. | 1797235941507 |
 | 1215-verifiers-flag-owner | Feature 1215-verifiers-flag-owner reached BUILT after build close. | 1797247950633 |
@@ -134,10 +133,10 @@ _(refreshed 2026-12-28T09:58:53Z)_
 | 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
 | 1257-feature-unblock-bkit | Feature 1257-feature-unblock-bkit reached BUILT after build close. | 1797432092619 |
 | 1286-build-rebuilt-issue | Feature 1286-build-rebuilt-issue reached BUILT after build close. | 1797752587231 |
-| 1308-serena-lookups-fail | Feature 1308-serena-lookups-fail reached BUILT after build close. | 1798451933015 |
 | 1288-opencode-v2-plugins | Feature 1288-opencode-v2-plugins reached BUILT after build close. | 1797907399946 |
 | 1289-cursor-ignores-bkit | Feature 1289-cursor-ignores-bkit reached BUILT after build close. | 1798208247890 |
 | 1300-manager-s-answer | Feature 1300-manager-s-answer reached BUILT after build close. | 1798296249490 |
+| 1308-serena-lookups-fail | Feature 1308-serena-lookups-fail reached BUILT after build close. | 1798451933015 |
 | 1314-count-plan-fix | Feature 1314-count-plan-fix reached BUILT after build close. | 1798353768931 |
 | 1358-record-owner-answers | Feature 1358-record-owner-answers reached BUILT after build close. | 1798382458670 |
 | 1360-manager-approve-edits | Feature 1360-manager-approve-edits reached BUILT after build close. | 1798470965147 |

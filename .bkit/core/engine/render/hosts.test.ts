@@ -21,6 +21,7 @@ import {
   antigravityToolsBlock,
   OPENCODE_SESSION_PROMPT_ANCHOR,
   parseFrontmatter,
+  rewritePromptFrontmatter,
 } from "./hosts";
 import {
   buildAntigravityModelLookup,
@@ -236,6 +237,125 @@ function readToml(src: string): Record<string, string> {
   }
   return out;
 }
+
+it("rewrites both normal and raised agent tokens on a Subagent line across Cursor, OpenCode, and Antigravity", () => {
+  const normal = "bkit-build-plan-gaps-remediate";
+  const raised = `${normal}-raised`;
+  const action = `   - **Subagent:** Invoke \`@${normal}\` or \`@${raised}\` using \`Agent\` tool.\n`;
+  const untouched = `- [ ] Subagent invoked (\`@${normal}\`, \`@${raised}\`)\nBody mentions \`@${raised}\`.\n`;
+  const hosts = [
+    { render: applyT2, normal: `/${normal}`, raised: `/${raised}` },
+    { render: applyOpencodeToolRewrites, normal: `/${normal}`, raised: `/${raised}` },
+    {
+      render: applyAntigravityToolRewrites,
+      normal: `.agents/plugins/bkit/agents/${normal}.md`,
+      raised: `.agents/plugins/bkit/agents/${raised}.md`,
+    },
+  ];
+  for (const host of hosts) {
+    const rendered = host.render(action + untouched);
+    expect(rendered).toContain(`**Subagent:** Invoke \`${host.normal}\` or \`${host.raised}\``);
+    expect(rendered).toContain(untouched);
+  }
+});
+
+it("rewrites every normal and raised agent token on exit-11 re-ask invoke lines across Cursor, OpenCode, and Antigravity", () => {
+  const normal = "bkit-debug-failure-diagnose";
+  const raised = `${normal}-raised`;
+  const action = `   **If** exit 11 → invoke \`@${normal}\` or \`@${raised}\` again with \`"<problem>"\` → wait for subagent and re-run the block.\n`;
+  const untouched = `Gate checklist: \`@${normal}\`, \`@${raised}\`.\nBody mentions \`@${raised}\`.\n`;
+  const hosts = [
+    { render: applyT2, normal: `/${normal}`, raised: `/${raised}` },
+    { render: applyOpencodeToolRewrites, normal: `/${normal}`, raised: `/${raised}` },
+    {
+      render: applyAntigravityToolRewrites,
+      normal: `.agents/plugins/bkit/agents/${normal}.md`,
+      raised: `.agents/plugins/bkit/agents/${raised}.md`,
+    },
+  ];
+  for (const host of hosts) {
+    const rendered = host.render(action + untouched);
+    expect(rendered).toContain(`exit 11 → invoke \`${host.normal}\``);
+    expect(rendered).toContain(`or \`${host.raised}\` again`);
+    expect(rendered).toContain(untouched);
+  }
+});
+
+it("rewritePromptFrontmatter rejects line breaks and treats dollar replacement tokens literally", () => {
+  const basePrompt = "---\nname: bkit-base\nmodel: sonnet\neffort: medium\n---\nBody.\n";
+  const barePrompt = "---\ndescription: bare\n---\nBody.\n";
+
+  const badInputs: Array<{
+    prompt: string;
+    updates: { name: string; model?: string; effort?: string | null };
+    label: string;
+  }> = [
+    { prompt: basePrompt, updates: { name: "bkit-a\ninjected: true" }, label: "LF in name" },
+    { prompt: basePrompt, updates: { name: "bkit-a\rinjected: true" }, label: "CR in name" },
+    { prompt: basePrompt, updates: { name: "bkit-a\u0000bad" }, label: "NUL in name" },
+    {
+      prompt: barePrompt,
+      updates: { name: "bkit-a\ninjected: true" },
+      label: "LF in inserted name",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", model: "opus\neffort: low" },
+      label: "LF in model",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", model: "opus\rinjected: true" },
+      label: "CR in model",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", model: "opus\u001b[31m" },
+      label: "ESC in model",
+    },
+    {
+      prompt: barePrompt,
+      updates: { name: "bkit-a", model: "opus\neffort: low" },
+      label: "LF in inserted model",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", effort: "high\npermissionMode: bypass" },
+      label: "LF in effort",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", effort: "high\rinjected: true" },
+      label: "CR in effort",
+    },
+    {
+      prompt: basePrompt,
+      updates: { name: "bkit-a", effort: "high\u0000" },
+      label: "NUL in effort",
+    },
+    {
+      prompt: barePrompt,
+      updates: { name: "bkit-a", effort: "high\ninjected: true" },
+      label: "LF in inserted effort",
+    },
+  ];
+
+  for (const { prompt, updates, label } of badInputs) {
+    expect(() => rewritePromptFrontmatter(prompt, updates), label).toThrow();
+  }
+
+  const literal = rewritePromptFrontmatter(basePrompt, {
+    name: "bkit-$&-$$-name",
+    model: "vendor/$&-$$-$'-model",
+    effort: "$&-$`-high",
+  });
+  expect(literal).toContain("name: bkit-$&-$$-name\n");
+  expect(literal).toContain("model: vendor/$&-$$-$'-model\n");
+  expect(literal).toContain("effort: $&-$`-high\n");
+  expect(literal).not.toContain("bkit-base");
+  expect(literal).not.toContain("sonnet");
+  expect(literal).not.toContain("medium");
+});
 
 describe("applyCodexAgent", () => {
   it("emits every field Codex requires", () => {

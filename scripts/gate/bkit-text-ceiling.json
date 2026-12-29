@@ -8,7 +8,7 @@
     "reason": "1360: merge dev + carried-out-decision approvals (Q225 A, Q228 B, Q232 A)"
   },
   "workflows": {
-    "ceiling": 58973,
-    "reason": "1360: merge dev + carried-out-decision approvals (Q225 A, Q228 B, Q232 A)"
+    "ceiling": 59159,
+    "reason": "1192: merge dev + raised fix-loop tier wording (Q224 A, Q229 A, Q232 A)"
   }
 }

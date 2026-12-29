@@ -9,6 +9,10 @@ export interface FixLoop {
   check: string;
   /** The step that fixes them. */
   fix: string;
+  /** The step whose `step-done` rows carry `tier` for this loop (omitted for unraised loops). */
+  tierStep?: string;
+  /** The base subagent name raised on unhelpful rounds (omitted for unraised loops). */
+  fixAgent?: string;
   /** The `build {point}: attempt` line's name. */
   point: string;
   /** Only the rounds after the check's last clean round count: the loop reopens. */
@@ -27,6 +31,8 @@ export const LOOPS: Readonly<Record<string, FixLoop>> = {
     title: "Verify",
     check: "build-plan-verify",
     fix: "build-plan-gaps-remediate",
+    tierStep: "build-plan-gaps-remediate",
+    fixAgent: "bkit-build-plan-gaps-remediate",
     point: "verify",
     gate: "build-group-gate",
     gateTitle: "Group gate",
@@ -38,6 +44,8 @@ export const LOOPS: Readonly<Record<string, FixLoop>> = {
     title: "Holistic verify",
     check: "build-plan-verify-holistic",
     fix: "build-plan-gaps-remediate-holistic",
+    tierStep: "build-plan-gaps-remediate-holistic",
+    fixAgent: "bkit-build-plan-gaps-remediate",
     point: "holistic",
     sinceClean: true,
     gate: "build-holistic-gate",
@@ -48,6 +56,8 @@ export const LOOPS: Readonly<Record<string, FixLoop>> = {
     title: "Tests",
     check: "build-run-tests",
     fix: "build-failure-diagnose",
+    tierStep: "build-failure-diagnose",
+    fixAgent: "bkit-debug-failure-diagnose",
     point: "tests",
   },
   // The debug loop questions have no decision file: `decisions counts --loop=fix|soak` composes them.
@@ -56,6 +66,8 @@ export const LOOPS: Readonly<Record<string, FixLoop>> = {
     title: "Fix",
     check: "debug-run-tests",
     fix: "debug-failure-remediate",
+    tierStep: "debug-failure-diagnose",
+    fixAgent: "bkit-debug-failure-diagnose",
     point: "fix",
   },
   soak: {
@@ -68,6 +80,26 @@ export const LOOPS: Readonly<Record<string, FixLoop>> = {
 };
 
 export const buildLoops = () => Object.values(LOOPS).filter((l) => l.workflow === "build");
+
+/**
+ * Look up a `FixLoop` by `(workflow, check, fix)`. Matches `LOOPS.tests` on both
+ * `build-failure-diagnose` and `build-failure-remediate` (legacy Step 12 callers), and
+ * `LOOPS.fix` on both `debug-failure-diagnose` and `debug-failure-remediate`.
+ */
+export function findLoopByCheckFix(
+  workflow: string,
+  check: string,
+  fix: string,
+): FixLoop | undefined {
+  return Object.values(LOOPS).find(
+    (l) =>
+      l.workflow === workflow &&
+      l.check === check &&
+      (l.fix === fix ||
+        l.tierStep === fix ||
+        (l.point === "tests" && fix === "build-failure-remediate")),
+  );
+}
 
 /** Fix steps outside the build loops, and the test step each one's rounds are judged by. */
 export const OTHER_FIX_TESTS: Readonly<Record<string, string>> = {

@@ -267,7 +267,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
    Context: You are a subagent in the Plan phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. Workstreams this plan covers: {WORKSTREAMS}. Invocation id: `{INVOCATION}`.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/plan-input-{RUN}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md` (if present — superseded plan, context only, not a constraint).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`.
-   **If** the draft still holds `PENDING` → invoke `@bkit-plan-generate` once more with Context `"Fill only the sections still marked PENDING and the empty groups; leave every finished section as it is. Invocation id: {INVOCATION}."` and the plan caps and workstreams above, Read: the same inputs, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`.
+   **If** the draft still holds `PENDING` → invoke `/bkit-plan-generate` once more with Context `"Fill only the sections still marked PENDING and the empty groups; leave every finished section as it is. Invocation id: {INVOCATION}."` and the plan caps and workstreams above, Read: the same inputs, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`.
 2. Check the draft's groups and task blocks, that every symbol it names exists, and that every `key` on its `**Ledger rows:**` line is on disk:
    ```bash
    "{BKIT}" tests plan-check --plan=docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md --existence=refuse --ledger-rows --log=docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md
@@ -276,7 +276,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
    - **If** exit 0 → sub-step 3.
    - **If** exit 1 **and** `problems` is nonempty **and** every `kind` is `format|stray` **and** `existence` is empty → sub-step 3; the check findings go to Step 5 for review and Step 6 for correction.
    - **If** this is the second exit 1 → **Failure Path**.
-   - **If** exit 1 → invoke `@bkit-plan-generate` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md' names; edit only those lines. Invocation id: {INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` → re-run this sub-step.
+   - **If** exit 1 → invoke `/bkit-plan-generate` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md' names; edit only those lines. Invocation id: {INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` → re-run this sub-step.
    - **Else** → **Failure Path**.
 3. Finish:
    ```bash
@@ -442,7 +442,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
    Route — first match wins:
    - **If** exit 0 → sub-step 6.
    - **If** this is the second exit 1 → **Failure Path**.
-   - **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.
+   - **If** exit 1 → invoke `/bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.
    - **Else** → **Failure Path**.
 6. Finish:
    ```bash
@@ -492,7 +492,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
        Route — first match wins:
        - **If** exit 0 → the next bullet.
        - **If** this is the second exit 1 → **Failure Path**.
-       - **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-settled-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` with those plan caps, Update: `{PLAN_FINAL}` → re-run this check.
+       - **If** exit 1 → invoke `/bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-settled-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` with those plan caps, Update: `{PLAN_FINAL}` → re-run this check.
        - **Else** → **Failure Path**.
      - Record every settled question from that file in status:
        ```bash
@@ -591,7 +591,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
      Route — first match wins:
      - **If** exit 0 → the next bullet.
      - **No commit:** **If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names; commit nothing from this round.
-     - **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what '{OUTBOX}/plan-answers-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."`, Update: `docs/plans/{YYYYMM}/{FID}-plan.md` → re-run this sub-step.
+     - **If** exit 1 → invoke `/bkit-plan-update` again with Context `"Fix only what '{OUTBOX}/plan-answers-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."`, Update: `docs/plans/{YYYYMM}/{FID}-plan.md` → re-run this sub-step.
      - **No commit:** **Else** → tell the user what the command printed; commit nothing from this round.
    - **Skip if** `ISSUE_ID` empty. Comment — this round's answers:
      ```bash

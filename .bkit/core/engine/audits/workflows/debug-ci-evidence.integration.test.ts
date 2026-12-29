@@ -189,6 +189,8 @@ reject("unsupported fixture endpoint "+endpoint);
 `,
   );
   fs.chmodSync(gh, 0o755);
+  const psStub = write("bin/ps", "#!/bin/sh\nexit 1\n");
+  fs.chmodSync(psStub, 0o755);
   const vars: Record<string, string> = {
     BKIT: wrapper,
     STATUS: status,
@@ -216,7 +218,7 @@ reject("unsupported fixture endpoint "+endpoint);
     DEBUG_MODE: "NORMAL",
     PUSH_MODE: "LOCAL",
   };
-  const childEnv = {
+  const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     CI: "true",
@@ -225,6 +227,16 @@ reject("unsupported fixture endpoint "+endpoint);
     // suite runs the same however it is started, and the gate logs must keep pnpm's own lines.
     npm_config_reporter: "silent",
   };
+  for (const key of [
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "OPENCODE_SESSION_ID",
+    "CURSOR_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_APP_DATA_DIR",
+  ]) {
+    delete childEnv[key];
+  }
   const runLine = (line: string) => {
     let rendered = line.replaceAll('"$SCRIPT"', '"{SCRIPT}"').replaceAll("<attempt>", vars.ROUND!);
     for (const [name, value] of Object.entries(vars))
@@ -310,7 +322,14 @@ reject("unsupported fixture endpoint "+endpoint);
     const number = { diagnose: 6, remediate: 7, reproduce: 5 }[kind];
     const suffix = { diagnose: "", remediate: "-log", reproduce: "" }[kind];
     let header = "Verdict: PASS\n";
-    if (kind === "diagnose") header += "Mode: NORMAL\n";
+    if (kind === "diagnose") {
+      const progress = execute(6, "counters progress");
+      if (progress.code !== 0) throw new Error(`Prepare diagnose tier: ${progress.err}`);
+      const rowTrend = typeof progress.json?.rowTrend === "string" ? progress.json.rowTrend : "";
+      vars.FIX_TIER = String(progress.json?.tier ?? "normal");
+      vars.TREND_FLAG = rowTrend ? `--trend=${rowTrend}` : "";
+      header += "Mode: NORMAL\n";
+    }
     if (kind === "reproduce") {
       let tests = "none";
       if (reproduced === "YES") {

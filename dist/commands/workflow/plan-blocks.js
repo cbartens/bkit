@@ -35,6 +35,11 @@ export const NO_MARKERS_REASON = "this plan has no task markers; run /bkit-build
 export const TAKEOVER_GROUP_TITLE = "Planned tests the build took over";
 /** Heading title of an engine-appended build-challenge group for `round`. */
 export const challengeGroupTitle = (round) => `Challenge round ${round} findings`;
+/** Round number of a `Challenge round R findings` group title, or null for any other group title. */
+export const challengeGroupRound = (title) => {
+    const m = /^Challenge round (\d+) findings$/.exec(title);
+    return m ? Number(m[1]) : null;
+};
 /** True when `title` names an engine-appended takeover or build-challenge group. */
 export const isEngineAppendedGroupTitle = (title) => title === TAKEOVER_GROUP_TITLE || /^Challenge round \d+ findings$/.test(title);
 const tableCells = (row) => row

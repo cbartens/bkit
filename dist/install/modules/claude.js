@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir, mergeTrackerEntry, trackerEntryInSync, } from "../write.js";
 import { readBkitVersion, stampManagedVersion } from "../version-file.js";
 import { readJsonFile } from "../../shared/json.js";
-import { applyEffortRemap } from "../../render/hosts.js";
+import { applyEffortRemap, rewritePromptFrontmatter } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
@@ -100,6 +100,40 @@ export function renderClaudeAgentsCommands(ctx) {
                 }
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
+            }
+        }
+        if (dest === ".claude/agents" && ctx.raisedSubagents?.length) {
+            const raisedEfforts = ctx.raisedEffortByHost?.claude ?? ctx.raisedEffortLookup;
+            for (const spec of ctx.raisedSubagents) {
+                const baseFile = `${spec.base}.md`;
+                const raisedFile = `${spec.raised}.md`;
+                sourceSet.add(raisedFile);
+                const destPath = path.join(dest, raisedFile);
+                const existingContent = fs.existsSync(destPath) ? fs.readFileSync(destPath, "utf-8") : null;
+                let renderedContent = null;
+                const raisedModel = ctx.anthropicModelLookup?.get(spec.raised);
+                const raisedEffort = raisedEfforts?.get(spec.raised);
+                const transform = (c) => {
+                    const resolved = substituteWorkflow(c, issueTracker).output;
+                    const rewritten = rewritePromptFrontmatter(resolved, {
+                        name: spec.raised,
+                        ...(raisedModel !== undefined ? { model: raisedModel } : {}),
+                        ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+                    });
+                    const body = applyClaudeAutoCompactWindow(applyEffortRemap(rewritten, effortMap, "claude"), autoCompactWindow);
+                    renderedContent = stampManagedVersion(body, version);
+                    return renderedContent;
+                };
+                if (installFile(path.join(src, baseFile), destPath, transform, dryRun)) {
+                    const rel = path.join(dest, raisedFile);
+                    if (existingContent !== null &&
+                        renderedContent !== null &&
+                        isAutoCompactWindowOnlyDiff(existingContent, renderedContent)) {
+                        ctx.autoCompactWindowOnlyWrites = (ctx.autoCompactWindowOnlyWrites ?? 0) + 1;
+                    }
+                    console.log(`${logPrefix} ${tag}write: ${rel}`);
+                    trackMirrorWrite(ctx, rel, written);
+                }
             }
         }
         for (const f of removeOrphans(dest, sourceSet, dryRun, BKIT_PREFIX)) {

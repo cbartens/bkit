@@ -9951,6 +9951,33 @@ A `Fix now` that passes the opt-out test above, with your own `fixTask`, approve
 Only a `Fix now` by `owner` that `bkit decisions answers` lists on a decision file in your Read, with your own `fixTask` and titled with that file and rule, approves it.
 ```
 
+### workflow-fix-trend-tier
+
+- workflow: repeatable
+- carriers: workflow `bkit-build`, `bkit-debug`
+
+```text
+Hold `rowTrend` as `FIX_TREND` and `tier` as `FIX_TIER`.
+```
+
+### workflow-fix-trend-flag
+
+- workflow: repeatable
+- carriers: workflow `bkit-build`, `bkit-debug`
+
+```text
+Set `{TREND_FLAG}` = `--trend={FIX_TREND}` when `FIX_TREND` is non-empty, else empty.
+```
+
+### workflow-dispatch-raised-tier
+
+- workflow: repeatable
+- carriers: workflow `bkit-build`, `bkit-debug`
+
+```text
+**Subagent:** Invoke `@{{agent}}` (or, when `FIX_TIER` = raised, `@{{raised}}`) using `Agent` tool:
+```
+
 ## Hook Text
 
 Text hooks inject mid-run, every agent and subagent. Delivery per host → `.bkit/providers.md` § Guardrails, § GateGuard, § ReadGuard; catalog → `.bkit/prompts.md` § Hook-injected text. Hook text is advisory and fail-open; a must-hold instruction stays in the prompt.
@@ -11370,8 +11397,7 @@ Record the reds, before any task code exists:
 **If** exit 1 → the gaps stand and the run goes on; `tests green` lists each as `unproven`, and the owner answers them once, at Step 15 → step 7.
 **If** exit 11 → invoke `@bkit-build-plan-tests` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** exit 11 → invoke `@bkit-build-plan-tasks` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
-**If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
-**If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+**If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` (or, when `FIX_TIER` = raised, `@bkit-build-plan-gaps-remediate-raised`) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 Audit planned tests that never failed before their code existed. **Skip if** a `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` file holds the line `Question: UNPROVEN` → check unsettled findings below.
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN`:
 Run automatic pre-fix replay and seal the untrusted evidence packet:
@@ -11549,7 +11575,8 @@ Test files changed since the latest passing holistic gate or fix run, falling ba
 **If** `LOOP_NEXT` = continue → Step 15.
 **If** `LOOP_NEXT` = fix → Step 13.
 Restore the test round:
-**Limits:** `bkit loops next` reads `build.verify`, `build.holistic` and `build.tests` allowances. `bkit counters max` reads the challenge allowance. Verify counts rounds per group, holistic counts fix rounds over the run, and tests counts test rounds. Exhausted fix-loop allowances enter **Decision Pause**. With `ask` = false or headless, `bkit decisions apply --by=worker` takes recommendations there. `bkit decisions route` grants each extra allowance.
+**Limits:** `bkit loops next` reads `build.verify`, `build.holistic` and `build.tests` allowances. `bkit counters max` reads the challenge allowance. Verify counts fix rounds per group, holistic counts fix rounds over the run, and tests counts fix rounds. Exhausted fix-loop allowances enter **Decision Pause**. With `ask` = false or headless, `bkit decisions apply --by=worker` takes recommendations there. `bkit decisions route` grants each extra allowance.
+**If** `GROUP` is a `Challenge round R findings` group → set `{CHALLENGE_FLAGS}` = `--tier=normal` plus `--trend={CHALLENGE_TREND}` when `CHALLENGE_TREND` is `closing|stuck|worse|unknown`; **Else** → clear `CHALLENGE_TREND` and leave `{CHALLENGE_FLAGS}` empty.
 For routing checks, fixes and remediation resume reads, hold `gateVerdict` as `GATE_VERDICT`, `loosened` as `VERIFY_LOOSENED`, `scope` as `SCOPE`, `repeatLine` as `REPEAT_LINE` and `gateCommand` as `GATE_COMMAND`.
 For routing checks and fixes, also hold `next` as `LOOP_NEXT`. Resume-only reads do not route.
 **If** exit 0 **or** 1 → continue.
@@ -11732,6 +11759,7 @@ PR created or adopted
 Compose the loop question (writes nothing):
 **If** exit non-zero **and** `LOOP_ASK` = false → `LOOP_TREND` = `LOOP_TREND_LINE` = `progress could not be read` → step 2.
 **If** `LOOP_ASK_NOW` = false → `LOOP_ROUTINE` = true → step 2.
+**If** `LOOP_ASK` = false **and** `LOOP_POINT` = `fix` **and** `LOOP_LIMIT` != true **and** `LOOP_RECOMMENDED` = `Try again` → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taking raised round without asking ({LOOP_TREND})` → return to the calling step.
 `LOOP_SHOW` word for word (attempt line, failure counts, Q1, options, recommendation and default).
 `LOOP_ARTIFACT` in one line.
 Asked only with `ask` = true and not headless, when `askNow` is true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up

@@ -70,7 +70,7 @@ import {
   type PlanTaskBlock,
 } from "./plan-blocks.js";
 import { COMMENT_FILE_OUTPUT, commentFileOf } from "./tracker.js";
-import { readRunPlan } from "./open-decision.js";
+import { runPlanFile } from "./open-decision.js";
 import { EXIT_NO_STATUS, FILE_FLAG, positiveInt, readRuns, str } from "./status.js";
 import { EXIT_COMMIT, writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
@@ -647,7 +647,7 @@ export function pendingCandidateFullReviews(
   const active = lastRun(runs, "build");
   if (active === undefined) return [];
   const activeRun = runs.filter((run) => run.workflow === "build").length;
-  const activePlanPath = readRunPlan(file)?.file ?? null;
+  const activePlanPath = runPlanFile(file);
   const activePlan =
     activePlanPath !== null ? resolveContainedCandidatePath(cwd, activePlanPath) : null;
   const pending: PendingCandidateFullReview[] = [];

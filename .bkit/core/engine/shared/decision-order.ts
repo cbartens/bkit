@@ -5,7 +5,7 @@
 // against the rule's own text, so changing the rule's steps fails there until this file follows.
 
 /** The steps the engine names. */
-export const DECISION_STEP = { facts: 3, goals: 4, quality: 6 } as const;
+export const DECISION_STEP = { facts: 3, goals: 4, quality: 6, earlier: 7 } as const;
 
 /** The last step that can decide; the steps after it pick the winner or leave it to the human. */
 export const LAST_DECISION_STEP = 7;

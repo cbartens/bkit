@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  type Step,
   type StatusEvent,
   type StatusRow,
   actionHash,
@@ -35,6 +36,74 @@ import {
 } from "./status";
 import { appendLedgerRows } from "../commands/workflow/ledgers";
 import { readStatusEvents, readStatusRows } from "../commands/workflow/status";
+
+it("fold handles mixed historical and new step-done rows with trend, tier, model, and effort", () => {
+  const legacy: Step = {
+    step: "build-plan-gaps-remediate",
+    status: "DONE",
+    at: "2026-12-01T00:01:00Z",
+    parentSha: "first",
+    artifacts: ["fix-1.md"],
+    attempt: 1,
+    group: 1,
+  };
+  const raised: Step = {
+    ...legacy,
+    at: "2026-12-01T00:02:00Z",
+    parentSha: "second",
+    artifacts: ["fix-2.md"],
+    attempt: 2,
+    trend: "stuck",
+    tier: "raised",
+    model: "claude-opus-5-5",
+    effort: "medium",
+  };
+  const normal: Step = {
+    ...legacy,
+    at: "2026-12-01T00:03:00Z",
+    parentSha: "third",
+    artifacts: ["fix-3.md"],
+    attempt: 3,
+    trend: "closing",
+    tier: "normal",
+    model: null,
+    effort: null,
+  };
+  const raisedEvent: StatusEvent = { type: "step-done", workflow: "build", ...raised };
+  const rows: StatusEvent[] = [
+    { type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" },
+    { type: "step-done", workflow: "build", ...legacy },
+    raisedEvent,
+    { type: "step-done", workflow: "build", ...normal },
+    raisedEvent,
+    { type: "workflow-done", workflow: "build", at: "2026-12-01T00:04:00Z" },
+  ];
+  const runs = fold(rows);
+  expect(runs).toEqual([
+    {
+      workflow: "build",
+      startedAt: "2026-12-01T00:00:00Z",
+      status: "DONE",
+      steps: [legacy, raised, normal],
+    },
+  ]);
+  expect(runs[0]!.steps[0]).not.toHaveProperty("trend");
+  expect(runs[0]!.steps[0]).not.toHaveProperty("tier");
+  expect(runs[0]!.steps[0]).not.toHaveProperty("model");
+  expect(runs[0]!.steps[0]).not.toHaveProperty("effort");
+  expect(runs[0]!.steps[1]).toMatchObject({
+    trend: "stuck",
+    tier: "raised",
+    model: "claude-opus-5-5",
+    effort: "medium",
+  });
+  expect(runs[0]!.steps[2]).toMatchObject({
+    trend: "closing",
+    tier: "normal",
+    model: null,
+    effort: null,
+  });
+});
 
 describe("CI evidence selection contract", () => {
   it("validates atomic CI and local selections with stable evidence identities", () => {

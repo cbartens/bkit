@@ -3416,4 +3416,36 @@ describe("bkit challenge merge — shared findings integration", () => {
     expect(res.err).toContain("all 1 finding(s) omit **Confidence:**; treating as likely");
     expect(res.err).not.toContain("[bkit-challenge] [bkit-review]");
   });
+
+  it("challenge merge skips challenge-merge append instead of crashing or creating a headless status.jsonl when status.jsonl is absent", async () => {
+    const sampleReport = report({
+      sev: "HIGH",
+      loc: "src/absent.ts:10",
+      title: "Missing status guard",
+      goal: "in",
+    });
+
+    // Case 1: --log directory exists, but status.jsonl is absent — must not create a headless status.jsonl.
+    write(PLAN, plan(2));
+    write(R1, sampleReport);
+    expect(fs.existsSync(path.join(cwd, `${LOG}/status.jsonl`))).toBe(false);
+    const existingDirRes = await merge(...args([R1], 1));
+    expect(existingDirRes.code, existingDirRes.err).toBe(0);
+    expect(fs.existsSync(path.join(cwd, `${LOG}/status.jsonl`))).toBe(false);
+
+    // Case 2: --log directory itself does not exist — must not crash with ENOENT after writing the plan.
+    write(PLAN, plan(2));
+    const externalReport = `docs/plans/${MONTH}/external-challenge-1.md`;
+    const missingLog = `docs/plans/${MONTH}/logs/absent-log-dir`;
+    write(externalReport, sampleReport);
+    expect(fs.existsSync(path.join(cwd, missingLog))).toBe(false);
+    const missingDirRes = await merge(
+      `--plan=${PLAN}`,
+      `--log=${missingLog}`,
+      "--round=1",
+      `--report=${externalReport}`,
+    );
+    expect(missingDirRes.code, missingDirRes.err).toBe(0);
+    expect(fs.existsSync(path.join(cwd, `${missingLog}/status.jsonl`))).toBe(false);
+  });
 });

@@ -171,7 +171,7 @@ The persistent variant is a `RunAtLoad` LaunchAgent plist (`~/Library/LaunchAgen
 
 - Replace literal `` `Agent` tool `` with `` `invoke_subagent` / `swarm` route (per **Subagent spawns**) ``.
 - Replace literal `` `Skill` tool `` (and `bkit-auto` Step 2 / Gate 2 exit wording) with `` `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`) `` executed in-session.
-- Replace `@<name>` on `**Subagent:**` lines and actionable retry / re-ask `` invoke `@bkit-...` `` directives with `.agents/plugins/bkit/agents/<name>.md` (referring fresh dispatches, retries and re-asks to **Subagent spawns**, and `send_message` / `@name` to continue an active subagent), leaving prose mentions and gate checklists unchanged.
+- Replace `@<name>` on `**Subagent:**` lines and actionable retry / re-ask `` invoke `@bkit-...` `` directives (rewriting every backticked `@bkit-*` token on the line, including normal and `-raised` twins) with `.agents/plugins/bkit/agents/<name>.md` (referring fresh dispatches, retries and re-asks to **Subagent spawns**, and `send_message` / `@name` to continue an active subagent), leaving prose mentions and gate checklists unchanged.
 - Rewrite stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines and step bodies so `run_command`'s fresh-shell behaviour does not conflict with worktree checks.
 - Insert `- **Subagent spawns:**` and `- **Shell cwd:**` protocol bullets in every workflow skill that invokes subagents, naming the effective-pin rule (read `model:` and `effort:` from `.agents/plugins/bkit/agents/<name>.md` with explicit dispatch pins taking precedence; `invoke_subagent` with `TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"` only when the session matches both model and effort; `swarm` `action: "add"` with exact `<model>-<effort>` repeated in the brief, a `<= 24`-character lowercase worker `name` dropping the `bkit-<phase>-` prefix, `swarm_wait` or turn-end before `kill` on completion whenever model or effort differs; report the missing `<model>-<effort>` and leave the role pending instead of silently falling back if `swarm` is unavailable; never `Model: "pro"`; `send_message` / `@name` for continuations) and `cd "{WORKTREE_PATH}" && ...` for worktree shell calls.
 
@@ -181,7 +181,7 @@ The persistent variant is a `RunAtLoad` LaunchAgent plist (`~/Library/LaunchAgen
 - Replace `using \`Agent\` tool`with`using \`Task\` tool`.
 - Replace literal `` `Skill` tool `` with `` `Task` tool `` (for slash commands: Cursor's `Task` covers both subagents and slash commands, where Claude splits them into `Agent` and `Skill`).
 - Replace `using \`Skill\` tool`with`using \`Task\` tool`.
-- Replace `@<name>` with `/<name>` for kebab-case identifiers, only inside `**Subagent:**` lines and the protocol description block. Leave `@` alone everywhere else (anchors, email, npm scopes).
+- Replace `@<name>` with `/<name>` for every kebab-case identifier on `**Subagent:**` lines, actionable retry / re-ask `` invoke `@bkit-...` `` lines (including normal and `-raised` twins) and the protocol description block. Leave `@` alone everywhere else (anchors, email, npm scopes).
 - Subagent body files hold no invocation phrasing, so they get no body transform.
 
 ---
@@ -244,6 +244,8 @@ The Cursor CLI is Grok Build (`grok 2.0.25 [unified]`): `agent`, `cursor-agent` 
 The per-subagent model assignment lives in `.bkit/prompts.md`, with the per-agent metadata: descriptions, the effort / maxTurns rationale and tool patterns.
 
 `prompts.md` has one row per agent: `name | Cursor model | Claude effort | role hint`. It is canonical for the Cursor frontmatter rewrite (T3), and `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` checks it against the prompt frontmatter.
+
+**Raised twin agent files:** At install and upgrade, all five hosts synthesize `-raised` twin agent files (`bkit-build-plan-gaps-remediate-raised`, `bkit-debug-failure-diagnose-raised`) from the base prompt body plus the raised model and effort pins in `.bkit/prompts.md` § Raised subagent pins (no hardcoded defaults; missing settings fail loudly). Uninstall and orphan cleanup remove rendered twins alongside base agents. On OpenCode `ollama`, `variant:` is omitted on raised twins just as on base agents; on `opencode-go`, `xhigh` clamps to the gateway's supported variant ceiling (`max` where supported, else `high`). Consumer `## Model Overrides` on non-Claude providers can target either the source pin agent or the `-raised` twin directly.
 
 ### Per-workflow (orchestrator) model
 

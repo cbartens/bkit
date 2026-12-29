@@ -298,6 +298,14 @@ export type Step = {
   challengeFindings?: unknown;
   /** Snapshot of merged findings recorded on `plan-review` and `design-review` rows. */
   reviewFindings?: unknown;
+  /** Fix-loop trend recorded on fix-step `step-done` rows after round 1 (`#1193`). */
+  trend?: "closing" | "stuck" | "worse" | "unknown";
+  /** Execution tier recorded on fix-step `step-done` rows (`#1193`). */
+  tier?: "normal" | "raised";
+  /** Installed host model ID that ran the fix step (`#1193`). */
+  model?: string | null;
+  /** Installed host effort/variant string that ran the fix step (`#1193`). */
+  effort?: string | null;
 };
 
 export interface LocalEvidenceRef {
@@ -911,6 +919,8 @@ export type DecisionCountsLoop = {
   /** The attempt the loop is on and its limit, as the pause's `attempt X of Y` line gives them. */
   attempt?: string;
   max?: string;
+  /** True when the pause recommends retrying at the raised tier (`build.tests` / `debug.fix`). */
+  raised?: boolean;
   /** The `loopProgress` numbers the `## Progress` block prints. */
   progress?: {
     problems: string;
@@ -919,6 +929,16 @@ export type DecisionCountsLoop = {
     minutesPerRound: number | null;
     trend: string;
   };
+};
+
+/** Challenge merge trend row appended by `bkit challenge merge` on non-validate merges. */
+export type ChallengeMergeRow = {
+  type: "challenge-merge";
+  workflow: string;
+  at: string;
+  round: number;
+  trend?: "closing" | "stuck" | "worse" | "unknown";
+  inGoalCounts?: string;
 };
 
 /** The engine's counts for one decision file, appended by `decisions counts`. */

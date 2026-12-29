@@ -18,7 +18,11 @@ import {
 } from "../write.js";
 import { buildOpencodeShellPermissions, type ShellEffect } from "../shell-permissions.js";
 import { stampManagedVersion } from "../version-file.js";
-import { applyOpencodeAgent, applyOpencodeCommand } from "../../render/hosts.js";
+import {
+  applyOpencodeAgent,
+  applyOpencodeCommand,
+  rewritePromptFrontmatter,
+} from "../../render/hosts.js";
 import type { PreflightFinding } from "../../checks/before/index.js";
 import {
   getBkitDocsRoot,
@@ -86,6 +90,32 @@ export function renderOpencodeAgentsCommands(ctx: ModuleContext): string[] {
         const rel = path.join(dest, f);
         console.log(`${logPrefix} ${tag}write: ${rel}`);
         trackMirrorWrite(ctx, rel, written);
+      }
+    }
+
+    if (ctx.raisedSubagents?.length) {
+      const raisedEfforts = ctx.raisedEffortByHost?.opencode ?? ctx.raisedEffortLookup;
+      for (const spec of ctx.raisedSubagents) {
+        const baseFile = `${spec.base}.md`;
+        const raisedFile = `${spec.raised}.md`;
+        sourceSet.add(raisedFile);
+        const raisedEffort = raisedEfforts?.get(spec.raised);
+        const transform = (c: string) => {
+          const resolved = substituteWorkflow(c, issueTracker).output;
+          const rewritten = rewritePromptFrontmatter(resolved, {
+            name: spec.raised,
+            ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+          });
+          return stampManagedVersion(
+            applyOpencodeAgent(rewritten, opencodeModelLookup, effortMap, provider),
+            version,
+          );
+        };
+        if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+          const rel = path.join(dest, raisedFile);
+          console.log(`${logPrefix} ${tag}write: ${rel}`);
+          trackMirrorWrite(ctx, rel, written);
+        }
       }
     }
 

@@ -187,6 +187,8 @@ Disabled candidate selection, pending expansion persistence and resume recovery 
 - `[bkit-context] pending full review: run {run} attempt {attempt} {invocation}: {reason}` — persisted in the existing context/report artifact before full expansion starts.
 - `[bkit-status] pending full review: {reason} — existing attempt and decision allowance retained` / `[bkit-status] pending full review with uncertain provenance — existing attempt and decision allowance retained` — `bkit status resume` resumed a pending full review (or restarted full on uncertain handover) without resetting attempt or decision allowances.
 
+Fix-loop `step-done` rows record additive `trend` (`closing|stuck|worse|unknown`), `tier` (`normal|raised`), `model`, and `effort` so pass rate and cost of raised rounds can be compared against normal rounds. When interpreting real-run telemetry across hosts, note that Google `gemini-4-neon` raises `bkit-build-plan-gaps-remediate` via same-model effort step-up (`medium` → `high`) rather than a model swap, and `opencode-go` clamps `xhigh` to the gateway's supported variant ceiling. Missing or invalid raised-subagent settings in `.bkit/core/.bkit/prompts.md` or missing installed agent files on a known host fail loudly (exit 1 / `EXIT.NO`) rather than falling back to a hidden default, while invalid CLI flag values (such as `--tier` or `--trend`) fail with exit 2 (`EXIT.USAGE`).
+
 ### `[bkit-workflows]` prefix
 
 Workflow lifecycle stderr (`bkit workflows close`). Canonical grep patterns:

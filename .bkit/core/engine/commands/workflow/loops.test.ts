@@ -62,6 +62,8 @@ const decisionResume = (f: ReturnType<typeof fixture>, loop: string, route: stri
 it("loops next emits executable gate flags and workflow pause discriminators", async () => {
   const f = fixture(true, 1);
   f.check("verify", "FAIL");
+  f.step("build-plan-gaps-remediate", { group: 1, attempt: 1 });
+  f.check("verify", "FAIL", 1, { attempt: 2 });
   const result = await f.next("verify");
   expect(result.json.pauseQuestion).toBe("VERIFY_GAPS");
   expect(result.json.gateCommand).toContain("--gate=bkit:gate:static-unit");
@@ -101,7 +103,7 @@ it("loops next identifies completed fix pause steps and holistic fix counts", as
       pauseQuestion: "VERIFY_GAPS",
       pauseLoop: null,
       pauseStep,
-      pauseAttempt: 1,
+      pauseAttempt: 2,
     });
   }
 });
@@ -153,7 +155,14 @@ it("loops next returns continue after a green Gate rerun and routes red Gate rer
       ] as const) {
         const f = fixture(true, max);
         const priorRepair: Record<string, () => void> = {
-          verify: () => {},
+          verify: () => {
+            f.check("verify", "FAIL");
+            f.step("build-plan-gaps-remediate", {
+              group: 1,
+              attempt: 1,
+              artifacts: [f.report("fix.md", "Verdict: PASS\nFixed: 1\n")],
+            });
+          },
           holistic: () => {
             f.check("holistic", "FAIL");
             f.step("build-plan-gaps-remediate-holistic", {
@@ -163,8 +172,7 @@ it("loops next returns continue after a green Gate rerun and routes red Gate rer
           },
         };
         priorRepair[loop]!();
-        const attempts: Record<string, number> = { verify: 1, holistic: 2 };
-        const attempt = attempts[loop]!;
+        const attempt = 2;
         f.check(loop, "FAIL", 1, { attempt });
         const gateSteps: Record<string, string> = {
           verify: "build-group-gate-1",
@@ -269,6 +277,8 @@ it("loops next routes verify rounds across continue, fix, pause under ask true o
     }
     const exhausted = fixture(ask, 1);
     exhausted.check("verify", "FAIL");
+    exhausted.step("build-plan-gaps-remediate", { group: 1, attempt: 1 });
+    exhausted.check("verify", "FAIL", 1, { attempt: 2 });
     expect((await exhausted.next("verify")).json).toMatchObject({
       next: "pause",
       pauseStep: WORKFLOW_STEPS.build.find((s) => s.step === "build-plan-verify")!.number,
@@ -310,7 +320,10 @@ it("loops next routes holistic rounds across continue, fix, pause under ask true
 });
 
 it("loops next routes tests rounds across continue, fix, pause on stuck trend or exhausted limit, and failure on bad verdict", async () => {
-  for (const ask of [true, false]) {
+  for (const [ask, stuckNext] of [
+    [true, "pause"],
+    [false, "fix"],
+  ] as const) {
     for (const [verdict, count, next] of [
       ["PASS", 0, "continue"],
       ["FAIL", 1, "fix"],
@@ -325,10 +338,12 @@ it("loops next routes tests rounds across continue, fix, pause on stuck trend or
       f.check("tests", "FAIL");
       f.step("build-failure-remediate");
       f.check("tests", "FAIL", failures, { attempt: 2, parentSha: "b".repeat(40) });
-      expect((await f.next("tests")).json.next).toBe("pause");
+      expect((await f.next("tests")).json.next).toBe(stuckNext);
     }
     const f = fixture(ask, 1);
     f.check("tests", "FAIL");
+    f.step("build-failure-remediate");
+    f.check("tests", "FAIL", 1, { attempt: 2, parentSha: "b".repeat(40) });
     expect((await f.next("tests")).json.next).toBe("pause");
   }
 });
@@ -576,8 +591,15 @@ it("only tests pause early on stuck or worse progress", async () => {
     holistic: fixMode.holistic!.step,
     tests: "build-failure-remediate",
   };
-  const wanted: Record<string, string> = { verify: "fix", holistic: "fix", tests: "pause" };
-  for (const ask of [true, false]) {
+  for (const [ask, testsNext] of [
+    [true, "pause"],
+    [false, "fix"],
+  ] as const) {
+    const wanted: Record<string, string> = {
+      verify: "fix",
+      holistic: "fix",
+      tests: testsNext,
+    };
     for (const loop of ["verify", "holistic", "tests"] as const) {
       for (const second of [1, 2]) {
         const f = fixture(ask, 5);
@@ -688,4 +710,171 @@ describe("build fix loops", () => {
   ])("gatedCheckStep(%s) is %s: only a loop with a gate has one", (fix, expected) => {
     expect(gatedCheckStep(fix)).toBe(expected);
   });
+});
+
+it("loops next counts fix rounds for verify and tests and continues tests on stuck or worse when ask is false", async () => {
+  // verify with max = 1: first check failure has 0 completed fix rounds (used = 1 <= 1) -> fix
+  const verifyFirst = fixture(true, 1);
+  verifyFirst.check("verify", "FAIL", 1, { attempt: 1 });
+  expect((await verifyFirst.next("verify")).json).toMatchObject({
+    next: "fix",
+    attempt: 1,
+  });
+
+  // verify with max = 1: after 1 completed fix round, second check failure has used = 2 > 1 -> pause
+  const verifyExhausted = fixture(true, 1);
+  verifyExhausted.check("verify", "FAIL", 1, { attempt: 1 });
+  verifyExhausted.step("build-plan-gaps-remediate", { group: 1, attempt: 1 });
+  verifyExhausted.check("verify", "FAIL", 1, { attempt: 2 });
+  expect((await verifyExhausted.next("verify")).json).toMatchObject({
+    next: "pause",
+    pauseQuestion: "VERIFY_GAPS",
+    pauseLoop: "verify",
+    pauseAttempt: 2,
+  });
+
+  // tests with max = 1: first test failure has 0 completed fix rounds (used = 1 <= 1) -> fix
+  const testsFirst = fixture(true, 1);
+  testsFirst.check("tests", "FAIL", 1, { attempt: 1 });
+  expect((await testsFirst.next("tests")).json).toMatchObject({
+    next: "fix",
+    attempt: 1,
+  });
+
+  // tests with max = 1: after 1 completed fix round, second test failure has used = 2 > 1 -> pause
+  const testsExhausted = fixture(true, 1);
+  testsExhausted.check("tests", "FAIL", 1, { attempt: 1 });
+  testsExhausted.step("build-failure-remediate", { attempt: 1 });
+  testsExhausted.check("tests", "FAIL", 1, { attempt: 2, parentSha: "b".repeat(40) });
+  expect((await testsExhausted.next("tests")).json).toMatchObject({
+    next: "pause",
+    pauseQuestion: "TESTS_LOOP",
+    pauseLoop: "tests",
+    pauseAttempt: 2,
+  });
+
+  // tests on stuck (1 -> 1) or worse (1 -> 2) with allowance remaining:
+  // ask: false -> fix (Step 13 runs raised); ask: true -> pause with pauseAttempt = 2
+  for (const failures of [1, 2]) {
+    const autoContinue = fixture(false, 3);
+    autoContinue.check("tests", "FAIL", 1, { attempt: 1 });
+    autoContinue.step("build-failure-remediate", { attempt: 1 });
+    autoContinue.check("tests", "FAIL", failures, { attempt: 2, parentSha: "b".repeat(40) });
+    expect(
+      (await autoContinue.next("tests")).json,
+      `tests ask=false failures 1 -> ${failures}`,
+    ).toMatchObject({
+      next: "fix",
+      attempt: 2,
+    });
+
+    const askPause = fixture(true, 3);
+    askPause.check("tests", "FAIL", 1, { attempt: 1 });
+    askPause.step("build-failure-remediate", { attempt: 1 });
+    askPause.check("tests", "FAIL", failures, { attempt: 2, parentSha: "b".repeat(40) });
+    expect(
+      (await askPause.next("tests")).json,
+      `tests ask=true failures 1 -> ${failures}`,
+    ).toMatchObject({
+      next: "pause",
+      pauseQuestion: "TESTS_LOOP",
+      pauseLoop: "tests",
+      pauseAttempt: 2,
+    });
+  }
+});
+
+it("loops next emits completedFixes + 1 for post-fix pauseAttempt at the loop limit", async () => {
+  for (const [loop, gateStep] of [
+    ["verify", "build-group-gate-1"],
+    ["holistic", "build-holistic-gate"],
+  ] as const) {
+    const f = fixture(false, 2);
+    f.check(loop, "FAIL", 2, { attempt: 1 });
+    f.step(fixMode[loop]!.step, {
+      attempt: 1,
+      ...fixMode[loop]!.group,
+      artifacts: [f.report("fix-1.md", "Verdict: PASS\nFixed: 1\n")],
+    });
+    f.check(loop, "FAIL", 1, { attempt: 2 });
+    f.row("test-run", {
+      step: gateStep,
+      verdict: "FAIL",
+      failures: 1,
+      attempt: 2,
+      failedTests: ["a.test.ts > fails"],
+    });
+    f.step(fixMode[loop]!.step, {
+      attempt: 2,
+      ...fixMode[loop]!.group,
+      artifacts: [f.report("fix-2.md", "Verdict: PASS\nFixed: 0\n")],
+    });
+    expect((await f.next(loop)).json, `${loop} post-fix at limit`).toMatchObject({
+      next: "pause",
+      pauseQuestion: "VERIFY_GAPS",
+      pauseLoop: loop,
+      pauseMax: 2,
+      pauseAttempt: 3,
+    });
+  }
+});
+
+const looseVerify = (f: ReturnType<typeof fixture>, attempt: number, loosened = "a.test.ts::t") => {
+  const report = f.report(
+    `verify-${attempt}.md`,
+    `Verdict: CONCERNS\nFailures: 1\nFixable: true\nLoosened: ${loosened}\n`,
+  );
+  f.check("verify", "CONCERNS", 1, { attempt, loosened, artifacts: [report] });
+};
+const restore = (f: ReturnType<typeof fixture>, attempt: number) =>
+  f.step("build-plan-tests", { group: 1, attempt });
+const gapFix = (f: ReturnType<typeof fixture>, attempt: number, tier = "normal") =>
+  f.step("build-plan-gaps-remediate", { group: 1, attempt, tier });
+
+it("loops next counts verify rounds that only restored loosened tests towards the limit", async () => {
+  const f = fixture(false, 2);
+  const answers: unknown[] = [];
+  for (let attempt = 1; attempt <= 6; attempt += 1) {
+    looseVerify(f, attempt);
+    answers.push((await f.next("verify")).json.next);
+    restore(f, attempt);
+  }
+  expect(answers).toEqual(["fix", "fix", "pause", "pause", "pause", "pause"]);
+});
+
+it("loops next counts a restore round and a gap fix round once each", async () => {
+  const f = fixture(false, 3);
+  looseVerify(f, 1);
+  restore(f, 1);
+  looseVerify(f, 2);
+  gapFix(f, 2);
+  looseVerify(f, 3, "none");
+  expect((await f.next("verify")).json).toMatchObject({ next: "fix", pauseAttempt: 3 });
+  gapFix(f, 3);
+  looseVerify(f, 4, "none");
+  expect((await f.next("verify")).json).toMatchObject({ next: "pause", pauseAttempt: 4 });
+});
+
+it("counters progress counts restore rounds when it places a granted verify round", async () => {
+  const f = fixture(true, 2);
+  looseVerify(f, 1);
+  restore(f, 1);
+  looseVerify(f, 2, "none");
+  gapFix(f, 2, "raised");
+  fs.mkdirSync(path.join(f.root, "src"));
+  fs.writeFileSync(path.join(f.root, "src/a.ts"), "export const a = 1;\n");
+  f.git("add", "src/a.ts");
+  f.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fix");
+  f.check("verify", "CONCERNS", 0.5, { attempt: 3, parentSha: f.git("rev-parse", "HEAD") });
+  f.row("allowance-granted", { point: "build.verify", group: 1, value: 2 });
+  const result = await f.command([
+    "counters",
+    "progress",
+    `--file=${f.file}`,
+    "--workflow=build",
+    "--loop=verify",
+    "--group=1",
+  ]);
+  expect(result.code, result.err).toBe(0);
+  expect(result.json).toMatchObject({ trend: "closing", tier: "raised" });
 });

@@ -685,6 +685,18 @@ export const challengeCommand = {
                 const outOfGoal = notLow.filter((f) => findingGoal(f) === "out");
                 const { trend, inGoalCounts } = roundTrend(statusFile, roundN, tasks.length, accepted, ctx.flags.report, ctx.log);
                 const trendOut = { trend, ...(inGoalCounts ? { inGoalCounts } : {}) };
+                const recordChallengeMerge = () => {
+                    if (!fs.existsSync(statusFile))
+                        return;
+                    fs.appendFileSync(statusFile, appendLine({
+                        type: "challenge-merge",
+                        workflow: "build",
+                        at: statusTimestamp(),
+                        round: roundN,
+                        ...(trend === "first-round" ? {} : { trend }),
+                        ...(inGoalCounts ? { inGoalCounts } : {}),
+                    }));
+                };
                 // Each finding against earlier tasks with its location, severity and normalized title: an open one
                 // runs again; a done one from this round is this round's re-run and is left alone;
                 // otherwise (none, or every match done in an earlier round: the fix did not hold)
@@ -718,6 +730,7 @@ export const challengeCommand = {
                 if (fresh.length > most) {
                     if (rows.length > 0)
                         appendLedgerRows(top, "deferrals", rows);
+                    recordChallengeMerge();
                     ctx.emit({
                         route: "pause",
                         fixTasks: "",
@@ -767,6 +780,7 @@ export const challengeCommand = {
                     appendLedgerRows(top, "deferrals", rows);
                 if (after !== before)
                     writeAtomic(planAbs, after);
+                recordChallengeMerge();
                 const running = [...fresh, ...open.map((x) => x.f)];
                 const route = fixTasks.length === 0
                     ? "none"

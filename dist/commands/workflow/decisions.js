@@ -36,7 +36,7 @@ import { queryLedger } from "../../ledgers/telemetry.js";
 import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { parseJson, readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, mainCheckoutRoot, managedRunFor, } from "../lib.js";
-import { askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, } from "./counters.js";
+import { activeUsedFixRounds, askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, loopTier, } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
 import { bareName, checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, isAutomaticStop, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, OWNER_ONLY_PROTECTED_PATH, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, unprovenProofMetadata, whoMayAnswer, } from "./open-decision.js";
@@ -133,7 +133,11 @@ function loopQuestionLines(o) {
     const letter = letterAt(o.options.indexOf(o.recommended));
     return [
         `**Q1 — ${o.title}:** ${o.question}`,
-        ...o.options.map((name, i) => `${letterAt(i)}) ${name} — ${name === "Try again" && o.gateFirst ? "the gate runs again first; a fix round runs only if it is still red" : FIXED_EFFECTS[name]}`),
+        ...o.options.map((name, i) => `${letterAt(i)}) ${name} — ${name === "Try again" && o.gateFirst
+            ? "the gate runs again first; a fix round runs only if it is still red"
+            : name === "Try again" && o.raised === true
+                ? "one more fix round runs at the raised tier"
+                : FIXED_EFFECTS[name]}`),
         `Recommended: ${letter}) ${o.recommended} — ${o.step === undefined ? "" : `step ${o.step}: `}${o.reason}`,
         `Default if unanswered: the run waits for you; taken as ${letter} when nobody can be asked`,
     ];
@@ -154,11 +158,15 @@ function debugLoopQuestion(ctx, loop) {
     const p = loopProgress(path.resolve(ctx.cwd, String(ctx.flags.file)), ctx.cwd, "debug", loop.check, loop.fix, undefined);
     const limit = attempt > max;
     const askNow = limit || p.trend === "stuck" || p.trend === "worse";
+    const raised = loop.point === "fix" && !limit && (p.trend === "stuck" || p.trend === "worse");
+    const recommended = raised ? "Try again" : "Stop";
     const name = loop.title;
     const question = limit
         ? `**Q1 — Soak:** The soak attempts are used up. ${p.trendLine} Stop here instead of trying one more set of attempts?`
         : loop.point === "fix"
-            ? `**Q1 — Fix:** ${p.trendLine} Stop here instead of trying again?`
+            ? raised
+                ? `**Q1 — Fix:** ${p.trendLine} Try again at the raised tier?`
+                : `**Q1 — Fix:** ${p.trendLine} Stop here instead of trying again?`
             : attempt === 1
                 ? `**Q1 — Soak:** The fix attempts are used up. ${p.trendLine} Stop here instead of starting soak (a slower, step-by-step investigation)?`
                 : `**Q1 — Soak:** ${p.trendLine} Stop here instead of trying again?`;
@@ -169,15 +177,21 @@ function debugLoopQuestion(ctx, loop) {
         "",
         question,
         "A) Stop — the run ends here with a handover; the next run resumes here",
-        "B) Try again — one more attempt runs",
+        raised
+            ? "B) Try again — one more attempt runs at the raised tier"
+            : "B) Try again — one more attempt runs",
         limit
             ? `Recommended: A) Stop — step ${DECISION_STEP.facts}: the attempts set aside for this are used up`
-            : `Recommended: A) Stop — step ${DECISION_STEP.quality}: the attempts so far have not brought the failures down through a code change`,
+            : raised
+                ? `Recommended: B) Try again — step ${DECISION_STEP.earlier}: the last attempt did not bring the failures down; one more attempt runs at the raised tier`
+                : `Recommended: A) Stop — step ${DECISION_STEP.quality}: the attempts so far have not brought the failures down through a code change`,
         "Default if unanswered: the run waits for you",
     ];
     ctx.emit({
         loop: name,
         askNow,
+        recommended,
+        raised,
         options: ["Stop", "Try again"],
         trend: p.trend,
         trendLine: p.trendLine,
@@ -1090,7 +1104,7 @@ export const decisionsCommand = {
                     const given = str(ctx.flags.attempt) ?? String(p.rounds.length);
                     const attemptNum = Number(given);
                     const maxNum = Number(max);
-                    const limitUsed = Number.isFinite(attemptNum) && Number.isFinite(maxNum) && attemptNum >= maxNum;
+                    const limitUsed = Number.isFinite(attemptNum) && Number.isFinite(maxNum) && attemptNum > maxNum;
                     // Nobody is asked at a used-up limit when its ask point is false or the run is headless:
                     // that route takes the recommendation, so another round past the limit is not offered.
                     const point = askPoint(`build.${loop.point}`);
@@ -1098,20 +1112,31 @@ export const decisionsCommand = {
                     const asked = (frozenAskSetting(statusPath, "build", point) ?? askSetting(ctx.cwd, point)).ask &&
                         !headlessRun(ctx.cwd);
                     const repeatStop = limitUsed && !asked && earlierUsedUpPause(decision, loop.title, decisionText);
-                    loopRecommended =
-                        p.recommend === "stop" || (limitUsed && !asked) ? "Decide" : "Try again";
+                    const testsRaised = loop.point === "tests" &&
+                        !limitUsed &&
+                        (p.trend === "stuck" || p.trend === "worse") &&
+                        baseCheck?.verdict !== "all" &&
+                        loopTier(statusPath, ctx.cwd, loop, p, group, loop.sinceClean === true, gate).tier ===
+                            "raised";
+                    loopRecommended = testsRaised
+                        ? "Try again"
+                        : p.recommend === "stop" || (limitUsed && !asked)
+                            ? "Decide"
+                            : "Try again";
                     // An attempt above max is the round the limit refused (`counters route ... :next`
                     // exits 1 with max + 1), so the rounds run are max.
                     const attempt = limitUsed && attemptNum > maxNum ? max : given;
-                    const trendReason = p.trend === "unknown"
-                        ? limitUsed
-                            ? `the limit is used up and the counts cannot show whether the rounds helped (${p.trendLine})`
-                            : `the counts cannot show whether the rounds helped (${p.trendLine})`
-                        : p.trend === "first-round"
-                            ? "there is no earlier round to compare with"
-                            : p.trend === "closing"
-                                ? "the last round made progress"
-                                : "another round is unlikely to close the remaining items";
+                    const trendReason = testsRaised
+                        ? "the last round did not bring the failures down; one more fix round runs at the raised tier"
+                        : p.trend === "unknown"
+                            ? limitUsed
+                                ? `the limit is used up and the counts cannot show whether the rounds helped (${p.trendLine})`
+                                : `the counts cannot show whether the rounds helped (${p.trendLine})`
+                            : p.trend === "first-round"
+                                ? "there is no earlier round to compare with"
+                                : p.trend === "closing"
+                                    ? "the last round made progress"
+                                    : "another round is unlikely to close the remaining items";
                     let reason = trendReason;
                     if (baseCheck !== undefined) {
                         const b = baseCheck;
@@ -1153,9 +1178,10 @@ export const decisionsCommand = {
                         options: loopOptions,
                         recommended: loopPick,
                         reason,
-                        step: 3,
+                        step: testsRaised && !repeatStop ? DECISION_STEP.earlier : 3,
                         attempt,
                         max,
+                        ...(testsRaised && !repeatStop ? { raised: true } : {}),
                         progress: {
                             problems: p.counts,
                             ...(p.gateCounts === undefined ? {} : { gateFailures: p.gateCounts }),
@@ -2291,16 +2317,16 @@ export const decisionsCommand = {
                         point: "build.verify",
                         value: group === undefined
                             ? undefined
-                            : activeDoneSteps(runs, "build", { step: "build-plan-verify", group }).length,
+                            : activeUsedFixRounds(runs, "build", "build-plan-verify", "build-plan-gaps-remediate", group),
                     },
                     holistic: {
                         point: "build.holistic",
                         value: activeDoneSteps(runs, "build", { step: "build-plan-gaps-remediate-holistic" })
-                            .length + 1,
+                            .length,
                     },
                     tests: {
                         point: "build.tests",
-                        value: activeDoneSteps(runs, "build", { step: "build-run-tests" }).length,
+                        value: activeDoneSteps(runs, "build", { step: "build-failure-remediate" }).length,
                     },
                 };
                 const owed = loops[from];

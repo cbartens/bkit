@@ -154,7 +154,7 @@ const OPENCODE_AT_BAR_MODELS = [
  * The effort ladder for `model` on opencode: the agent's own for an at-bar model, else "opencode".
  * Zen writes a Claude version with a hyphen (`claude-opus-5-6`), OpenRouter with a dot.
  */
-function opencodeEffortProgram(model) {
+export function opencodeEffortProgram(model) {
     const slug = (model.split("/").pop() ?? model).replace(/^(claude-[a-z]+-\d+)-(\d+)$/, "$1.$2");
     return OPENCODE_AT_BAR_MODELS.includes(slug) ? "claude" : "opencode";
 }
@@ -232,6 +232,56 @@ export function applyOpencodeAgent(content, opencodeModelLookup, effortMap, prov
     newFm += "---\n";
     return newFm + afterFm;
 }
+function assertSafeFrontmatterValue(field, value) {
+    for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+            throw new Error(`Invalid frontmatter ${field}: control characters are not allowed`);
+        }
+    }
+}
+/**
+ * Rewrite `name`, and optionally `model` and `effort`, in a markdown prompt's YAML frontmatter
+ * while preserving body, `tools`, `permissionMode`, `maxTurns`, `autoCompactWindow`, and other
+ * keys verbatim. Passing `effort: null` removes any `effort:` line.
+ */
+export function rewritePromptFrontmatter(content, updates) {
+    assertSafeFrontmatterValue("name", updates.name);
+    if (updates.model !== undefined)
+        assertSafeFrontmatterValue("model", updates.model);
+    if (updates.effort !== undefined && updates.effort !== null) {
+        assertSafeFrontmatterValue("effort", updates.effort);
+    }
+    const fmMatch = content.match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/);
+    if (!fmMatch)
+        return content;
+    const open = fmMatch[1];
+    let fmBlock = fmMatch[2];
+    const close = fmMatch[3];
+    const afterFm = content.slice(fmMatch[0].length);
+    const eol = open.includes("\r\n") ? "\r\n" : "\n";
+    fmBlock = /^name:\s*.*$/m.test(fmBlock)
+        ? fmBlock.replace(/^name:\s*.*$/m, () => `name: ${updates.name}`)
+        : `name: ${updates.name}${eol}${fmBlock}`;
+    if (updates.model !== undefined) {
+        const model = updates.model;
+        fmBlock = /^model:\s*.*$/m.test(fmBlock)
+            ? fmBlock.replace(/^model:\s*.*$/m, () => `model: ${model}`)
+            : `${fmBlock}${eol}model: ${model}`;
+    }
+    if (updates.effort !== undefined) {
+        if (updates.effort === null) {
+            fmBlock = fmBlock.replace(/^effort:\s*.*\r?\n?/m, "").replace(/\r?\n$/, "");
+        }
+        else {
+            const effort = updates.effort;
+            fmBlock = /^effort:\s*.*$/m.test(fmBlock)
+                ? fmBlock.replace(/^effort:\s*.*$/m, () => `effort: ${effort}`)
+                : `${fmBlock}${eol}effort: ${effort}`;
+        }
+    }
+    return `${open}${fmBlock}${close}${afterFm}`;
+}
 /**
  * Remap frontmatter `effort:` through the prompts.md effort table for a host column
  * (Claude / Cursor). Used by Claude (native `effort:`) and Cursor (emits `effort:` from
@@ -267,7 +317,11 @@ export function escapeTomlMultiline(body) {
 }
 /** Emit a TOML `key = "value"` line, escaping the basic-string metacharacters. */
 function tomlString(key, value) {
-    const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+    const escaped = value
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, "\\r")
+        .replace(/\n/g, "\\n");
     return `${key} = "${escaped}"\n`;
 }
 /**
@@ -351,10 +405,12 @@ function rewriteInvocations(content, tools) {
     result = result.replace(/using `Agent` tool/g, `using \`${tools.agent}\` tool`);
     result = result.replace(/`Skill` tool/g, `\`${tools.skill}\` tool`);
     result = result.replace(/using `Skill` tool/g, `using \`${tools.skill}\` tool`);
-    // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare).
-    result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*?)`@([a-z][a-z0-9-]*)`/gm, "$1`/$2`");
+    // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare) — every token.
+    result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*)$/gm, (line) => line.replace(/`@([a-z][a-z0-9-]*)`/g, "`/$1`"));
     // Bare `@agent` immediately after **Subagent:** (exact-line form).
     result = result.replace(/^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm, "$1/$2");
+    // Actionable retry / re-ask `invoke \`@bkit-...\`` lines — every `@bkit-*` token on the line.
+    result = result.replace(/^([^\n]*\binvoke `@bkit-[a-z0-9-]+`[^\n]*)$/gm, (line) => line.replace(/`@(bkit-[a-z0-9-]+)`/g, "`/$1`"));
     result = result.replace(/Invoke using `@name`/g, "Invoke using `/name`");
     return result;
 }
@@ -407,11 +463,11 @@ export function applyT1(content) {
 // Parse simple YAML frontmatter block (key: value, or key: | multiline)
 export function parseFrontmatter(fmBlock) {
     const map = new Map();
-    const lines = fmBlock.split("\n");
+    const lines = fmBlock.split(/\r?\n/);
     let i = 0;
     while (i < lines.length) {
         const line = lines[i];
-        const keyMatch = line.match(/^([a-zA-Z_][a-zA-Z0-9_-]*):\s*(.*)/);
+        const keyMatch = line.match(/^([a-zA-Z_][a-zA-Z0-9_-]*):[ \t]*([^\n]*)/);
         if (!keyMatch) {
             i++;
             continue;
@@ -532,12 +588,14 @@ export function applyAntigravityToolRewrites(content, agentsDir = ANTIGRAVITY_AG
     result = result.replace(/Invoke the matching phase skill with the `Skill` tool, then exit\./g, "Read and execute the matching phase skill in-session with the `Skill` tool using the arguments in `Route:` below.");
     result = result.replace(/`Skill` tool/g, "`read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`)");
     result = result.replace(/^(- \[ \] )Orchestrator exits and the dispatched skill owns the session$/gm, "$1Phase skill read and executed in-session (`.agents/plugins/bkit/skills/<name>/SKILL.md`)");
-    // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare).
-    result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*?)`@([a-z][a-z0-9-]*)`/gm, `$1\`${agentsDir}/$2.md\``);
+    // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare) — every token.
+    result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*)$/gm, (line) => line.replace(/`@([a-z][a-z0-9-]*)`/g, `\`${agentsDir}/$1.md\``));
     // Bare `@agent` immediately after **Subagent:** (exact-line form).
     result = result.replace(/^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm, `$1\`${agentsDir}/$2.md\` via \`invoke_subagent\` / \`swarm\` route (per **Subagent spawns**)`);
-    // Actionable retry / re-ask `invoke \`@bkit-...\`` directives outside **Subagent:** lines and gate checklists.
-    result = result.replace(/\binvoke `@(bkit-[a-z0-9-]+)`/g, `invoke \`${agentsDir}/$1.md\` (via \`send_message\` / \`@name\` to continue the active subagent, or a fresh \`invoke_subagent\` / \`swarm\` spawn per **Subagent spawns**)`);
+    // Actionable retry / re-ask `invoke \`@bkit-...\`` directives outside **Subagent:** lines and gate checklists — every `@bkit-*` token on the line.
+    result = result.replace(/^([^\n]*\binvoke `@bkit-[a-z0-9-]+`[^\n]*)$/gm, (line) => line
+        .replace(/\binvoke `@(bkit-[a-z0-9-]+)`/g, `invoke \`${agentsDir}/$1.md\` (via \`send_message\` / \`@name\` to continue the active subagent, or a fresh \`invoke_subagent\` / \`swarm\` spawn per **Subagent spawns**)`)
+        .replace(/`@(bkit-[a-z0-9-]+)`/g, `\`${agentsDir}/$1.md\``));
     result = result.replace(/Invoke using `@name`/g, `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` / \`swarm\` route (per **Subagent spawns**)`);
     result = result.replace(/cwd persists across subsequent Bash calls\. \*\*If\*\* steps ever find `pwd` != `\{WORKTREE_PATH\}` → \*\*Failure Path\*\*/g, '`run_command` runs each command in a fresh shell (no persistent `cd`); prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**');
     result = result.replace(/Switch into the working directory with `cd "(\{[A-Z_]+\})"`, check it with `pwd`, and use it for every file operation that follows\./g, 'Your working directory is `$1`: resolve every file path against `$1`, and prefix every `run_command` call with `cd "$1" && ...` (`run_command` does not persist `cd` across calls).');
@@ -554,6 +612,17 @@ export function applyAntigravityToolRewrites(content, agentsDir = ANTIGRAVITY_AG
 const ANTIGRAVITY_HIGH_CAP_MODELS = ["gemini-4-argon", "gemini-4-carbon", "gemini-3.8-flash"];
 /** Antigravity Google models whose top effort rung is `xhigh` (no `max`). */
 const ANTIGRAVITY_XHIGH_CAP_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"];
+/** Clamp a mapped Antigravity effort rung to the pinned Google model's ceiling. */
+export function clampAntigravityEffort(model, mapped) {
+    if ((mapped === "xhigh" || mapped === "max") &&
+        ANTIGRAVITY_HIGH_CAP_MODELS.some((m) => model.includes(m))) {
+        return "high";
+    }
+    if (mapped === "max" && ANTIGRAVITY_XHIGH_CAP_MODELS.some((m) => model.includes(m))) {
+        return "xhigh";
+    }
+    return mapped;
+}
 /**
  * Convert a Claude-format subagent prompt (`.bkit/core/prompts/*.md`) into an Antigravity
  * prompt (`.agents/plugins/bkit/agents/<name>.md`).
@@ -590,13 +659,7 @@ export function applyAntigravityPrompt(content, modelLookup, effortMap) {
         // Per-model ceiling: carbon/argon/3.8-flash stop at `high`, and neon/hydrogen stop at
         // `xhigh`, so an agent never asks Antigravity for a rung the pinned model does not expose.
         const mapped = lookupEffort(effortMap, "antigravity", effort);
-        const clamped = (mapped === "xhigh" || mapped === "max") &&
-            ANTIGRAVITY_HIGH_CAP_MODELS.some((m) => model.includes(m))
-            ? "high"
-            : mapped === "max" && ANTIGRAVITY_XHIGH_CAP_MODELS.some((m) => model.includes(m))
-                ? "xhigh"
-                : mapped;
-        newFm += `effort: ${clamped}\n`;
+        newFm += `effort: ${clampAntigravityEffort(model, mapped)}\n`;
     }
     newFm += antigravityToolsBlock(toolsBlock);
     newFm += "---\n";

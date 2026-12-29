@@ -27,11 +27,16 @@ import { resolveTokens } from "../../install/placeholders.js";
 import { syncProjectDocs } from "../../install/project-docs.js";
 import {
   type EffortMap,
+  type RaisedSubagentSpec,
   parseModelLookup,
   applyModelOverrides,
   unknownModelOverrides,
+  rejectedModelOverrides,
   buildOpencodeModelLookup,
   buildAntigravityModelLookup,
+  parseAnthropicModelLookup,
+  parseAgentEffortLookup,
+  extendLookupsWithRaised,
   parseEffortMap,
 } from "../../render/models.js";
 import { getBkitDocsRoot } from "../../shared/package-roots.js";
@@ -312,10 +317,29 @@ export async function runInstall(
   let opencodeModelLookup: Map<string, string> = new Map();
   let codexModelLookup: Map<string, string> = new Map();
   let antigravityModelLookup: Map<string, string> = new Map();
+  let anthropicModelLookup: Map<string, string> = new Map();
+  let raisedSubagents: readonly RaisedSubagentSpec[] = [];
+  let raisedEffortLookup: Map<string, string | null> = new Map();
+  const raisedEffortByHost: Partial<
+    Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity", Map<string, string | null>>
+  > = {};
   let effortMap: EffortMap = new Map();
   const promptsMdPath = path.join(getBkitDocsRoot(), "prompts.md");
   const consumerPromptsMdPath = path.join(process.cwd(), ".bkit", "prompts.md");
   if (fs.existsSync(promptsMdPath)) {
+    effortMap = parseEffortMap(promptsMdPath);
+    const baseEffortLookup = parseAgentEffortLookup(promptsMdPath);
+    const claudeRaised = extendLookupsWithRaised(promptsMdPath, {
+      program: "claude",
+      provider: "anthropic",
+      modelLookup: parseAnthropicModelLookup(promptsMdPath),
+      effortLookup: baseEffortLookup,
+    });
+    raisedSubagents = claudeRaised.specs;
+    anthropicModelLookup = claudeRaised.modelLookup;
+    raisedEffortLookup = claudeRaised.effortLookup;
+    raisedEffortByHost.claude = claudeRaised.effortLookup;
+
     try {
       modelLookup = parseModelLookup(promptsMdPath);
     } catch {
@@ -324,6 +348,17 @@ export async function runInstall(
     // Consumer overrides merge after the base parse — parseModelOverrides is internally
     // guarded (returns [] when the file/section is absent), so it needs no catch here.
     applyModelOverrides(modelLookup, "cursor", consumerPromptsMdPath);
+    if (modelLookup.size > 0) {
+      const cursorRaised = extendLookupsWithRaised(promptsMdPath, {
+        program: "cursor",
+        provider: "cursor",
+        modelLookup,
+        effortLookup: baseEffortLookup,
+        overridesPath: consumerPromptsMdPath,
+      });
+      modelLookup = cursorRaised.modelLookup;
+      raisedEffortByHost.cursor = cursorRaised.effortLookup;
+    }
     if (effectiveModules.has("opencode")) {
       // On install `--opencode=<provider>` already set this; on check it comes from what the
       // consumer installed. Either way the opencode host cannot render without a real one.
@@ -335,6 +370,17 @@ export async function runInstall(
         // Not fatal — opencode module will fail per-file if a model is missing
       }
       applyModelOverrides(opencodeModelLookup, provider, consumerPromptsMdPath);
+      if (opencodeModelLookup.size > 0) {
+        const opencodeRaised = extendLookupsWithRaised(promptsMdPath, {
+          program: "opencode",
+          provider,
+          modelLookup: opencodeModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMdPath,
+        });
+        opencodeModelLookup = opencodeRaised.modelLookup;
+        raisedEffortByHost.opencode = opencodeRaised.effortLookup;
+      }
     }
     if (effectiveModules.has("codex")) {
       // Codex is nullary — one gateway (`openai`), so there is nothing to detect.
@@ -344,6 +390,17 @@ export async function runInstall(
         // Not fatal — codex module will fail per-file if a model is missing
       }
       applyModelOverrides(codexModelLookup, "openai", consumerPromptsMdPath);
+      if (codexModelLookup.size > 0) {
+        const codexRaised = extendLookupsWithRaised(promptsMdPath, {
+          program: "codex",
+          provider: "openai",
+          modelLookup: codexModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMdPath,
+        });
+        codexModelLookup = codexRaised.modelLookup;
+        raisedEffortByHost.codex = codexRaised.effortLookup;
+      }
     }
     if (effectiveModules.has("antigravity")) {
       // Antigravity is nullary — one gateway (`google`), so there is nothing to detect.
@@ -353,8 +410,18 @@ export async function runInstall(
         // Not fatal — antigravity module will fail per-file if a model is missing
       }
       applyModelOverrides(antigravityModelLookup, "google", consumerPromptsMdPath);
+      if (antigravityModelLookup.size > 0) {
+        const agyRaised = extendLookupsWithRaised(promptsMdPath, {
+          program: "antigravity",
+          provider: "google",
+          modelLookup: antigravityModelLookup,
+          effortLookup: baseEffortLookup,
+          overridesPath: consumerPromptsMdPath,
+        });
+        antigravityModelLookup = agyRaised.modelLookup;
+        raisedEffortByHost.antigravity = agyRaised.effortLookup;
+      }
     }
-    effortMap = parseEffortMap(promptsMdPath);
   }
 
   // Seed preflight advisories into ctx so modules can accumulate into the same list.
@@ -363,13 +430,33 @@ export async function runInstall(
     modelLookup.size > 0
       ? unknownModelOverrides(consumerPromptsMdPath, new Set(modelLookup.keys()))
       : [];
-  if (deadOverrides.length > 0) {
+  const rejectedOverrides = rejectedModelOverrides(consumerPromptsMdPath);
+  const skipped = [
+    ...(deadOverrides.length > 0
+      ? [
+          {
+            detect: `names agents bkit no longer ships: ${deadOverrides.join(", ")}`,
+            action:
+              "Delete the rows naming an unknown agent, or move each pin to the agent that now does that work (see .bkit/prompts.md § Models).",
+          },
+        ]
+      : []),
+    ...(rejectedOverrides.length > 0
+      ? [
+          {
+            detect: `has rows whose model ID is not accepted: ${rejectedOverrides.join(", ")}`,
+            action:
+              "Rewrite each rejected model ID to start with a letter or digit and to use only letters, digits and . _ : / @ - characters, or delete the row.",
+          },
+        ]
+      : []),
+  ];
+  if (skipped.length > 0) {
     advisories.push({
       id: "model-override-unknown-agent",
       severity: "advisory",
-      detect: `.bkit/prompts.md § Model Overrides names agents bkit no longer ships: ${deadOverrides.join(", ")}. Those rows are not applied.`,
-      action:
-        "Delete the rows, or move each pin to the agent that now does that work (see .bkit/prompts.md § Models).",
+      detect: `.bkit/prompts.md § Model Overrides ${skipped.map((s) => s.detect).join("; and it ")}. Those rows are not applied.`,
+      action: skipped.map((s) => s.action).join(" "),
     });
   }
 
@@ -480,6 +567,10 @@ export async function runInstall(
     codexModelLookup,
     antigravityModelLookup,
     effortMap,
+    raisedSubagents,
+    anthropicModelLookup,
+    raisedEffortLookup,
+    raisedEffortByHost,
     opencodeProvider: renderOpencodeProvider,
     advisories,
     ws,

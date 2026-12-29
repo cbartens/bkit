@@ -35,7 +35,7 @@ import { getBkitDocsRoot, isBkitOwnRepo, findTemplateSource, TEMPLATE_COPIES_DIR
 import { PAYLOAD_LINKS } from "../../install/payload-links.js";
 import { CANONICAL_AREA_MAP_PATH, PROJECT_INDEX_PATH, isPristineAreaMap, removeAreaIndexRow, } from "../../install/project-docs.js";
 import { removeOpencodeProviderBlock, renderOpencodeAgentsCommands, renderOpencodeJson, } from "../../install/modules/opencode.js";
-import { applyModelOverrides, buildOpencodeModelLookup, parseEffortMap, } from "../../render/models.js";
+import { applyModelOverrides, buildOpencodeModelLookup, extendLookupsWithRaised, parseAgentEffortLookup, parseEffortMap, } from "../../render/models.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { SEEDED_BKIT_DEFAULTS } from "../../install/modules/core.js";
@@ -1073,14 +1073,25 @@ export async function runSurgicalOpencodeUninstall(providerKey, dryRun, cwd) {
 function rerenderOpencodeMirrors(provider, logPrefix) {
     const cwd = process.cwd();
     const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
-    const opencodeModelLookup = buildOpencodeModelLookup(promptsMd, provider);
-    applyModelOverrides(opencodeModelLookup, provider, path.join(cwd, ".bkit", "prompts.md"));
+    const consumerPromptsMd = path.join(cwd, ".bkit", "prompts.md");
+    const baseOpencodeLookup = buildOpencodeModelLookup(promptsMd, provider);
+    applyModelOverrides(baseOpencodeLookup, provider, consumerPromptsMd);
+    const opencodeRaised = extendLookupsWithRaised(promptsMd, {
+        program: "opencode",
+        provider,
+        modelLookup: baseOpencodeLookup,
+        effortLookup: parseAgentEffortLookup(promptsMd),
+        overridesPath: consumerPromptsMd,
+    });
     const written = renderOpencodeAgentsCommands({
         dryRun: false,
         tokens: { DEFAULT_BRANCH: "", PROJECT_NAME: "", REPO_SLUG: "" },
         modelLookup: new Map(),
-        opencodeModelLookup,
+        opencodeModelLookup: opencodeRaised.modelLookup,
         effortMap: parseEffortMap(promptsMd),
+        raisedSubagents: opencodeRaised.specs,
+        raisedEffortLookup: opencodeRaised.effortLookup,
+        raisedEffortByHost: { opencode: opencodeRaised.effortLookup },
         opencodeProvider: provider,
         advisories: [],
         ws: { writes: [] },

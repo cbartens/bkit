@@ -579,6 +579,7 @@ describe("the Decision order rule", () => {
     expect(stepOf(/name the goal/)).toEqual([DECISION_STEP.goals]);
     expect(stepOf(/checked fact/)).toEqual([DECISION_STEP.facts]);
     expect(stepOf(/worse on none/)).toEqual([DECISION_STEP.quality]);
+    expect(stepOf(/keep earlier decisions/)).toEqual([DECISION_STEP.earlier]);
     expect(stepOf(/^(?:Drop|Raise)\b/).at(-1)).toBe(LAST_DECISION_STEP);
   });
 

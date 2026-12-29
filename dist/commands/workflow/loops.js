@@ -2,14 +2,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CommandError, EXIT, runGit } from "../lib.js";
 import { repeatTests } from "../../ledgers/status.js";
-import { limitOf, loopProgress } from "./counters.js";
+import { limitOf, loopProgress, usedFixRounds } from "./counters.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
 import { checkoutOf, decisionHeader, gateRerunAtCounts, resolveGroupStartSha, runPlanPath, SOURCE_PATHS, } from "./open-decision.js";
 import { resolveBkitBinary } from "./repo.js";
 import { stepBase } from "./step-base.js";
 import { WORKFLOW_STEPS } from "./step-table.js";
 import { FILE_FLAG, GROUP_FLAG, readStatusRows, positiveInt } from "./status.js";
-export { LOOPS, buildLoops, OTHER_FIX_TESTS, loopGateStep, fixTestStep, gatedCheckStep, } from "./loop-defs.js";
+export { LOOPS, buildLoops, findLoopByCheckFix, OTHER_FIX_TESTS, loopGateStep, fixTestStep, gatedCheckStep, } from "./loop-defs.js";
 const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 export const loopsCommand = {
     noun: "loops",
@@ -165,10 +165,10 @@ export const loopsCommand = {
                 const clean = (check.verdict === "PASS" || (check.verdict === "CONCERNS" && check.failures === 0)) &&
                     gateVerdict !== "FAIL";
                 const progress = loopProgress(file, root, workflow, loop.check, loop.fix, group, loop.sinceClean === true, loop.gate);
-                const used = name === "holistic"
-                    ? rows.filter((r) => r.type === "step-done" && r.step === loop.fix && rows.indexOf(r) < checkIndex).length + 1
-                    : attempt;
-                const exhausted = name === "holistic" ? used > limit.max : used >= limit.max;
+                const completedFixStep = name === "tests" ? "build-failure-remediate" : loop.fix;
+                const steps = rows.filter((r) => r.type === "step-done");
+                const used = usedFixRounds(rows.slice(0, checkIndex + 1).filter((r) => r.type === "step-done"), loop.check, completedFixStep, group) + 1;
+                const exhausted = used > limit.max;
                 if (!known)
                     next = "failure";
                 else if (postFix) {
@@ -205,7 +205,7 @@ export const loopsCommand = {
                     next = "continue";
                 else if (exhausted ||
                     (header.Fixable === "false" && gateVerdict !== "FAIL") ||
-                    (name === "tests" && progress.recommend === "stop"))
+                    (name === "tests" && progress.recommend === "stop" && limit.ask))
                     next = "pause";
                 else
                     next = "fix";
@@ -226,9 +226,9 @@ export const loopsCommand = {
                     pauseStep: WORKFLOW_STEPS.build.find((s) => s.step === (postFix && name === "verify" ? loop.fix : loop.check))?.number ?? null,
                     pausePoint: limit.point,
                     pauseMax: limit.max,
-                    pauseAttempt: name === "holistic"
-                        ? rows.filter((r) => r.type === "step-done" && r.step === loop.fix).length
-                        : attempt,
+                    pauseAttempt: postFix
+                        ? usedFixRounds(steps, loop.check, completedFixStep, group) + 1
+                        : used,
                 });
                 return EXIT.OK;
             },

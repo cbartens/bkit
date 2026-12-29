@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_AGENTS_DIR,
   applyAntigravityPrompt,
   applyAntigravitySkill,
+  rewritePromptFrontmatter,
 } from "../../render/hosts.js";
 import {
   getCoreRoot,
@@ -111,6 +112,32 @@ export function renderAntigravityAgentsSkills(ctx: ModuleContext): string[] {
         const rel = path.join(dest, f);
         console.log(`${logPrefix} ${tag}write: ${rel}`);
         trackMirrorWrite(ctx, rel, written);
+      }
+    }
+
+    if (ctx.raisedSubagents?.length) {
+      const raisedEfforts = ctx.raisedEffortByHost?.antigravity ?? ctx.raisedEffortLookup;
+      for (const spec of ctx.raisedSubagents) {
+        const baseFile = `${spec.base}.md`;
+        const raisedFile = `${spec.raised}.md`;
+        sourceSet.add(raisedFile);
+        const raisedEffort = raisedEfforts?.get(spec.raised);
+        const transform = (c: string) => {
+          const resolved = substituteWorkflow(c, issueTracker).output;
+          const rewritten = rewritePromptFrontmatter(resolved, {
+            name: spec.raised,
+            ...(raisedEffort !== undefined ? { effort: raisedEffort } : {}),
+          });
+          return stampManagedVersion(
+            applyAntigravityPrompt(rewritten, modelLookup, effortMap),
+            version,
+          );
+        };
+        if (installFile(path.join(src, baseFile), path.join(dest, raisedFile), transform, dryRun)) {
+          const rel = path.join(dest, raisedFile);
+          console.log(`${logPrefix} ${tag}write: ${rel}`);
+          trackMirrorWrite(ctx, rel, written);
+        }
       }
     }
 

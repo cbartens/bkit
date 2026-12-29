@@ -44,6 +44,12 @@ export const TAKEOVER_GROUP_TITLE = "Planned tests the build took over";
 /** Heading title of an engine-appended build-challenge group for `round`. */
 export const challengeGroupTitle = (round: number): string => `Challenge round ${round} findings`;
 
+/** Round number of a `Challenge round R findings` group title, or null for any other group title. */
+export const challengeGroupRound = (title: string): number | null => {
+  const m = /^Challenge round (\d+) findings$/.exec(title);
+  return m ? Number(m[1]) : null;
+};
+
 /** True when `title` names an engine-appended takeover or build-challenge group. */
 export const isEngineAppendedGroupTitle = (title: string): boolean =>
   title === TAKEOVER_GROUP_TITLE || /^Challenge round \d+ findings$/.test(title);

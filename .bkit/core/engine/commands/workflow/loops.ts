@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { CommandError, EXIT, runGit, type CommandSpec } from "../lib.js";
 import { repeatTests } from "../../ledgers/status.js";
-import { limitOf, loopProgress } from "./counters.js";
+import { limitOf, loopProgress, usedFixRounds } from "./counters.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
 import {
   checkoutOf,
@@ -20,6 +20,7 @@ import { FILE_FLAG, GROUP_FLAG, readStatusRows, positiveInt } from "./status.js"
 export {
   LOOPS,
   buildLoops,
+  findLoopByCheckFix,
   OTHER_FIX_TESTS,
   loopGateStep,
   fixTestStep,
@@ -210,14 +211,16 @@ export const loopsCommand: CommandSpec = {
           loop.sinceClean === true,
           loop.gate,
         );
+        const completedFixStep = name === "tests" ? "build-failure-remediate" : loop.fix;
+        const steps = rows.filter((r) => r.type === "step-done");
         const used =
-          name === "holistic"
-            ? rows.filter(
-                (r) =>
-                  r.type === "step-done" && r.step === loop.fix && rows.indexOf(r) < checkIndex,
-              ).length + 1
-            : attempt;
-        const exhausted = name === "holistic" ? used > limit.max : used >= limit.max;
+          usedFixRounds(
+            rows.slice(0, checkIndex + 1).filter((r) => r.type === "step-done"),
+            loop.check,
+            completedFixStep,
+            group,
+          ) + 1;
+        const exhausted = used > limit.max;
         if (!known) next = "failure";
         else if (postFix) {
           const preceding = stepBase({ cwd: root, file, step: loop.fix });
@@ -247,7 +250,7 @@ export const loopsCommand: CommandSpec = {
         else if (
           exhausted ||
           (header.Fixable === "false" && gateVerdict !== "FAIL") ||
-          (name === "tests" && progress.recommend === "stop")
+          (name === "tests" && progress.recommend === "stop" && limit.ask)
         )
           next = "pause";
         else next = "fix";
@@ -273,10 +276,9 @@ export const loopsCommand: CommandSpec = {
             )?.number ?? null,
           pausePoint: limit.point,
           pauseMax: limit.max,
-          pauseAttempt:
-            name === "holistic"
-              ? rows.filter((r) => r.type === "step-done" && r.step === loop.fix).length
-              : attempt,
+          pauseAttempt: postFix
+            ? usedFixRounds(steps, loop.check, completedFixStep, group) + 1
+            : used,
         });
         return EXIT.OK;
       },

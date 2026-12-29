@@ -10,6 +10,9 @@ import {
   buildOpencodeModelLookup,
   parseEffortMap,
   parseModelLookup,
+  configuredModel,
+  parseModelLookupForColumn,
+  formatModelPin,
 } from "../../render/models";
 import { listFilesRecursive, remapTemplateDest } from "../template-copies";
 import { getBkitDocsRoot, getTemplatesRoot } from "../../shared/package-roots";
@@ -2303,6 +2306,261 @@ describe("codex rules", () => {
       expect(uninstall.status, `uninstall failed:\n${uninstall.out}`).toBe(0);
       expect(fs.existsSync(rulesPath)).toBe(false);
       expect(fs.readFileSync(own, "utf-8")).toBe("# the consumer's own rule file\n");
+    },
+    localLimit(180_000),
+  );
+});
+
+describe("raised fix-loop twin installation", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  const prompts = path.join(getBkitDocsRoot(), "prompts.md");
+  const gaps = "bkit-build-plan-gaps-remediate";
+  const diagnose = "bkit-debug-failure-diagnose";
+  const allHosts = ["--claude", "--cursor", "--codex", "--antigravity"];
+
+  function runTwinCli(args: string[]): { status: number | null; output: string } {
+    const result = spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+    return { status: result.status, output: `${result.stdout ?? ""}\n${result.stderr ?? ""}` };
+  }
+
+  function pins(column: string): { gapsModel: string; diagnoseModel: string } {
+    const models = parseModelLookupForColumn(prompts, column);
+    return {
+      gapsModel: models.get("bkit-build-plan-verify") ?? "",
+      diagnoseModel: models.get(diagnose) ?? "",
+    };
+  }
+
+  function agentBody(file: string): string {
+    const text = fs.readFileSync(path.join(tmpDir, file), "utf-8");
+    if (file.endsWith(".toml"))
+      return text.match(/^developer_instructions = """\n([\s\S]*)\n"""/m)?.[1] ?? "";
+    return text.replace(/^(?:[^\n]*\n)*?---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+  }
+
+  it(
+    "install renders raised twin agent files matching live prompts.md pins on all five hosts and omits variant on ollama",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      const gateways = [
+        {
+          provider: "openrouter",
+          column: "OpenRouter",
+          gapsEffort: "medium",
+          diagnoseEffort: "xhigh",
+        },
+        {
+          provider: "opencode-zen",
+          column: "OpenCode Zen",
+          gapsEffort: "medium",
+          diagnoseEffort: "xhigh",
+        },
+        {
+          provider: "opencode-go",
+          column: "OpenCode Go",
+          gapsEffort: "high",
+          diagnoseEffort: "high",
+        },
+        { provider: "ollama", column: "Ollama", gapsEffort: null, diagnoseEffort: null },
+      ];
+      for (const gateway of gateways) {
+        const installed = runTwinCli(["install", ...allHosts, `--opencode=${gateway.provider}`]);
+        expect(installed.status, installed.output).toBe(0);
+        const cursor = pins("Cursor");
+        const opencode = pins(gateway.column);
+        const hosts = [
+          {
+            platform: "claude-code",
+            dir: ".claude/agents",
+            ext: "md",
+            ...pins("Anthropic"),
+            gapsEffort: "medium",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "codex",
+            dir: ".codex/agents",
+            ext: "toml",
+            ...pins("OpenAI"),
+            gapsEffort: "medium",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "cursor",
+            dir: ".cursor/agents",
+            ext: "md",
+            gapsModel: cursor.gapsModel.replace(/-(low|medium|high|xhigh)$/, "-medium"),
+            diagnoseModel: cursor.diagnoseModel.replace(/-(low|medium|high|xhigh)$/, "-xhigh"),
+            gapsEffort: "medium",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "antigravity",
+            dir: ".agents/plugins/bkit/agents",
+            ext: "md",
+            ...pins("Google"),
+            gapsEffort: "high",
+            diagnoseEffort: "xhigh",
+          },
+          {
+            platform: "opencode",
+            dir: ".opencode/agents",
+            ext: "md",
+            gapsModel: formatModelPin("opencode", gateway.provider, opencode.gapsModel),
+            diagnoseModel: formatModelPin("opencode", gateway.provider, opencode.diagnoseModel),
+            gapsEffort: gateway.gapsEffort,
+            diagnoseEffort: gateway.diagnoseEffort,
+          },
+        ];
+        for (const host of hosts) {
+          const twins = [
+            { base: gaps, model: host.gapsModel, effort: host.gapsEffort },
+            { base: diagnose, model: host.diagnoseModel, effort: host.diagnoseEffort },
+          ];
+          for (const twin of twins) {
+            const file = `${host.dir}/${twin.base}-raised.${host.ext}`;
+            expect(fs.existsSync(path.join(tmpDir, file)), file).toBe(true);
+            expect(configuredModel(tmpDir, host.platform, `${twin.base}-raised`)).toEqual({
+              model: twin.model,
+              effort: twin.effort,
+            });
+            const baseBody = agentBody(`${host.dir}/${twin.base}.${host.ext}`);
+            expect(baseBody).not.toBe("");
+            expect(agentBody(file)).toBe(baseBody);
+          }
+        }
+        const ollamaResult = runTwinCli(["install", "--opencode=ollama"]);
+        expect(ollamaResult.status, ollamaResult.output).toBe(0);
+        for (const base of [gaps, diagnose]) {
+          expect(
+            fs.readFileSync(path.join(tmpDir, `.opencode/agents/${base}-raised.md`), "utf-8"),
+          ).not.toMatch(/^variant:/m);
+        }
+      }
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "bkit check reports zero drift after install with raised twin agent files and preserves raised Model Overrides",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      const installed = runTwinCli(["install", ...allHosts, "--opencode=openrouter"]);
+      expect(installed.status, installed.output).toBe(0);
+      const claudeBefore = [gaps, diagnose].map((base) =>
+        configuredModel(tmpDir, "claude-code", base),
+      );
+      const clean = runTwinCli(["check"]);
+      expect(clean.status, clean.output).toBe(0);
+      expect(clean.output).toContain("0 write(s) would occur");
+      const overrides = [
+        "",
+        "## Model Overrides",
+        "",
+        "| Prompt | Provider | Model |",
+        "| --- | --- | --- |",
+        "| bkit-build-plan-verify | openai | gpt-6.1-sol |",
+        "| bkit-debug-failure-diagnose-raised | openai | gpt-6.1-sol |",
+        "| bkit-build-plan-verify | google | gemini-4-carbon |",
+        "| bkit-debug-failure-diagnose-raised | google | gemini-4-carbon |",
+        "| bkit-build-plan-verify | cursor | composer-2.5 |",
+        "| bkit-debug-failure-diagnose-raised | cursor | composer-2.5 |",
+        "| bkit-build-plan-verify | openrouter | deepseek/deepseek-v4.1-flash-1214 |",
+        "| bkit-debug-failure-diagnose-raised | openrouter | deepseek/deepseek-v4.1-flash-1214 |",
+        "",
+      ].join("\n");
+      const installedPrompts = path.join(tmpDir, ".bkit/prompts.md");
+      fs.appendFileSync(installedPrompts, overrides);
+      const rerendered = runTwinCli(["install", ...allHosts, "--opencode=openrouter"]);
+      expect(rerendered.status, rerendered.output).toBe(0);
+      expect(rerendered.output).not.toMatch(/unknown.*(?:agent|prompt|override)/i);
+      const expected = [
+        { platform: "codex", model: "gpt-6.1-sol" },
+        { platform: "antigravity", model: "gemini-4-carbon" },
+        { platform: "cursor", model: "composer-2.5" },
+        { platform: "opencode", model: "openrouter/deepseek/deepseek-v4.1-flash-1214" },
+      ];
+      for (const host of expected) {
+        for (const base of [gaps, diagnose]) {
+          expect(configuredModel(tmpDir, host.platform, `${base}-raised`)).toEqual(
+            expect.objectContaining({ model: host.model }),
+          );
+        }
+      }
+      expect([gaps, diagnose].map((base) => configuredModel(tmpDir, "claude-code", base))).toEqual(
+        claudeBefore,
+      );
+      expect(fs.readFileSync(installedPrompts, "utf-8")).toContain(overrides);
+      const checked = runTwinCli(["check"]);
+      expect(checked.status, checked.output).toBe(0);
+      expect(checked.output).toContain("0 write(s) would occur");
+      expect(checked.output).not.toMatch(/unknown.*(?:agent|prompt|override)/i);
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "bkit upgrade synthesizes raised twins and uninstall rerenderOpencodeMirrors preserves them on provider switch",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      const installed = runTwinCli(["install", ...allHosts, "--opencode=openrouter"]);
+      expect(installed.status, installed.output).toBe(0);
+      const dirs = [
+        { dir: ".claude/agents", ext: "md" },
+        { dir: ".cursor/agents", ext: "md" },
+        { dir: ".codex/agents", ext: "toml" },
+        { dir: ".agents/plugins/bkit/agents", ext: "md" },
+        { dir: ".opencode/agents", ext: "md" },
+      ];
+      const twins = dirs.flatMap((host) =>
+        [gaps, diagnose].map((base) => ({
+          file: `${host.dir}/${base}-raised.${host.ext}`,
+          base: `${host.dir}/${base}.${host.ext}`,
+        })),
+      );
+      // An existing installation predating the synthesized twins has every base file.
+      for (const twin of twins) {
+        expect(fs.existsSync(path.join(tmpDir, twin.base))).toBe(true);
+        fs.rmSync(path.join(tmpDir, twin.file), { force: true });
+      }
+      const upgraded = runTwinCli(["upgrade", "--auto-apply"]);
+      expect(upgraded.status, upgraded.output).toBe(0);
+      for (const twin of twins) {
+        expect(fs.existsSync(path.join(tmpDir, twin.file)), twin.file).toBe(true);
+        expect(agentBody(twin.file)).toBe(agentBody(twin.base));
+      }
+      const afterUpgrade = runTwinCli(["check"]);
+      expect(afterUpgrade.status, afterUpgrade.output).toBe(0);
+      expect(afterUpgrade.output).toContain("0 write(s) would occur");
+      const added = runTwinCli(["install", "--opencode=ollama"]);
+      expect(added.status, added.output).toBe(0);
+      for (const base of [gaps, diagnose]) {
+        expect(configuredModel(tmpDir, "opencode", `${base}-raised`)).toEqual(
+          expect.objectContaining({ effort: null }),
+        );
+      }
+      const removed = runTwinCli(["uninstall", "--opencode=ollama"]);
+      expect(removed.status, removed.output).toBe(0);
+      const expectedModels = [
+        { base: gaps, model: pins("OpenRouter").gapsModel },
+        { base: diagnose, model: pins("OpenRouter").diagnoseModel },
+      ];
+      for (const expected of expectedModels) {
+        expect(configuredModel(tmpDir, "opencode", `${expected.base}-raised`)).toEqual(
+          expect.objectContaining({
+            model: formatModelPin("opencode", "openrouter", expected.model),
+          }),
+        );
+      }
+      for (const twin of twins) expect(fs.existsSync(path.join(tmpDir, twin.file))).toBe(true);
+      const checked = runTwinCli(["check"]);
+      expect(checked.status, checked.output).toBe(0);
+      expect(checked.output).toContain("0 write(s) would occur");
     },
     localLimit(180_000),
   );

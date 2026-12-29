@@ -9,6 +9,7 @@ import { localLimit } from "../../../../../vitest.timeout-budget";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
+import * as packageRoots from "../../shared/package-roots";
 
 vi.setConfig({ testTimeout: localLimit(30_000) });
 useGateRunner();
@@ -191,6 +192,48 @@ afterEach(() => {
 });
 
 describe("workflow progress command wiring", () => {
+  it("counters progress CLI fails loudly when prompts.md omits a raised subagent entry", async () => {
+    const cwd = repo();
+    const docs = path.join(cwd, "package-docs");
+    const source = fs.readFileSync(path.join(packageRoots.getBkitDocsRoot(), "prompts.md"), "utf8");
+    const missing = source.replace(
+      /^### Raised subagent pins\b[\s\S]*?(?=^#{1,3} |$(?![\s\S]))/m,
+      "",
+    );
+    write(cwd, "package-docs/prompts.md", missing);
+    expect(fs.readFileSync(path.join(docs, "prompts.md"), "utf8")).not.toContain(
+      "### Raised subagent pins",
+    );
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      jsonl([
+        completed(cwd, "build", "build-run-tests", { attempt: 1, failures: 4 }),
+        completed(cwd, "build", "build-failure-diagnose", { attempt: 1, tier: "normal" }),
+        completed(cwd, "build", "build-failure-remediate", { attempt: 1 }),
+        completed(cwd, "build", "build-run-tests", { attempt: 2, failures: 4 }),
+      ]),
+    );
+    const before = domainRows(cwd);
+    const root = vi.spyOn(packageRoots, "getBkitDocsRoot").mockReturnValue(docs);
+    try {
+      const result = await run(cwd, [
+        "counters",
+        "progress",
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--loop=tests",
+      ]);
+      expect(result.code).not.toBe(0);
+      expect(result.err).toMatch(/raised/i);
+      expect(result.err).toMatch(/missing|entry|section|config|pin/i);
+      expect(result.json?.agent).toBeUndefined();
+      expect(result.json?.tier).toBeUndefined();
+      expect(domainRows(cwd)).toEqual(before);
+    } finally {
+      root.mockRestore();
+    }
+  });
+
   it("progress ignores prior-run soak grants", async () => {
     const cwd = repo("debug", { "debug.soak": { ask: true, max: 3 } });
     fs.appendFileSync(

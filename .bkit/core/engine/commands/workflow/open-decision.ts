@@ -1068,14 +1068,18 @@ export function runPlanPath(statusFile: string): string {
 }
 
 /**
- * The text of a run's plan: the plan beside its logs (`runPlanPath`), else `plan.md` one folder
- * above a log folder kept outside `docs/plans`; null when neither exists.
+ * A run's plan file, without reading it: the plan beside its logs (`runPlanPath`), else `plan.md`
+ * one folder above a log folder kept outside `docs/plans`; null when neither exists.
  */
-export function readRunPlan(statusFile: string): { file: string; text: string } | null {
+export function runPlanFile(statusFile: string): string | null {
   const flat = path.join(path.dirname(path.dirname(statusFile)), "plan.md");
-  for (const file of [runPlanPath(statusFile), flat])
-    if (fs.existsSync(file)) return { file, text: fs.readFileSync(file, "utf-8") };
-  return null;
+  return [runPlanPath(statusFile), flat].find((file) => fs.existsSync(file)) ?? null;
+}
+
+/** The run's plan file (`runPlanFile`) and its text; null when there is none. */
+export function readRunPlan(statusFile: string): { file: string; text: string } | null {
+  const file = runPlanFile(statusFile);
+  return file === null ? null : { file, text: fs.readFileSync(file, "utf-8") };
 }
 
 /** Groups holding an unticked takeover task named by a `build-takeover` row. */
