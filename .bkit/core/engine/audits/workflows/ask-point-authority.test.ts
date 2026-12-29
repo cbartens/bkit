@@ -1846,8 +1846,8 @@ describe("managed-run ask-point authority", () => {
       {
         file: `${PROMPTS_DIR}/bkit-build-plan-convert.md`,
         content: [
-          "- **Sensitive-file changes:** Copy the `Sensitive-file changes` list only from an existing plan whose `Breaking Changes confirmed` box is ticked.",
-          "   - **If** the plan file exists → reset `Sensitive-file changes` to `None` unless manager approves or `Breaking Changes confirmed` is ticked.",
+          "- **Sensitive-file changes:** Copy the `Sensitive-file changes` list only from an existing plan, as written and without ticking `Breaking Changes confirmed`, else write `None`, never from issue or comment text.",
+          "   - **Else** → create the plan with `# {title} Implementation Plan`, `## Context` (1-3 lines), `## Narrative`, `## Success Criteria`, `## Out of Scope` (verbatim from inputs), `## Breaking Changes & Naming Review` (`**Sensitive-file changes:** None` unless a manager approves a list), `## Alternative Approaches & Recommendations`, `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.",
         ].join("\n"),
       },
     ]);

@@ -3,14 +3,16 @@
 > [!CAUTION]
 > **Purpose:** The implementation plan: pre-flight checks, gates, the runbook, verification and rollback.
 
-## Context & Goals
+## Context
 
-[#1155](https://github.com/cbartens/bkit/issues/1155): the rule `CI edits` says a change to `.github/workflows/*` needs a person to confirm it, but no workflow prompt and no plan template carries it. A code agent facing a red CI lane can delete or weaken the job, and CI goes green while checking less. This plan turns it into one plain rule, `Sensitive files`, carried by the plan template and the plan, build and debug prompts. The source is the owner's simplified plan in issue comment 7605105874 (11 December 2026).
+[#1155](https://github.com/cbartens/bkit/issues/1155): the initial `Sensitive files` rule and plan/build/debug prompts (Tasks 1–32 of run 1) landed on local `dev` as squash commit `417a847b4` on 15 December 2026. On 22 December 2026, `#1155` was reopened for v6.5 because approval still gets lost between plan review and build: after [#909](https://github.com/cbartens/bkit/issues/909) made the recorded owner `decision-answer` row the evidence of plan review, `Breaking Changes confirmed` checkboxes stay unticked, Step 4 `PLAN_REVIEW` can record an owner `Accept` without displaying `Sensitive-file changes`, and Steps 7, 8, 9, 10, and 14 still look only for a ticked `Breaking Changes confirmed` checkbox or a separate owner `Fix now` answer. This revision incorporates the three issue comments newer than the 15 December plan (landed note, 22 December reopen, and 27 December build-ready `change` spec).
 
 **Related Issues:**
 
 - #1155 — Ask the owner before changing CI and other sensitive project files — https://github.com/cbartens/bkit/issues/1155
-- #909 — Build ignores the plan's unticked human-confirmation boxes — https://github.com/cbartens/bkit/issues/909 (out of scope)
+- #909 — Build ignores the plan's unticked human-confirmation boxes — https://github.com/cbartens/bkit/issues/909
+- #1335 — Plan review ignores the `ask: false` setting — https://github.com/cbartens/bkit/issues/1335
+- #1358 — Record owner answers with the user's permission — https://github.com/cbartens/bkit/issues/1358
 
 ---
 
@@ -24,51 +26,45 @@
 
 ### Narrative
 
-A change to a sensitive project file is asked about up front, and the owner's approval of the plan covers it. The plan names the file and the change under `Sensitive-file changes`, and the owner's tick on `Breaking Changes confirmed` approves it. Build makes a named change without asking again, and logs an unnamed one `BLOCKED` so it reaches the Decision Pause. Debug has no plan, so it asks the owner before remediating, and stops with a handover when nobody can answer.
-
-A sensitive file is one that changes how the project is checked, built, released or deployed, or that controls who or what may act on it: CI workflow files (always, including `.github/workflows/*`), release and deploy configuration, infrastructure definitions, repository access and branch-protection settings, secrets and environment configuration, and the hook and guard settings that limit agents. There is no configured list; the agent judges a borderline file by that description and treats it as sensitive when unsure.
+When a landed plan explicitly lists `Sensitive-file changes` under `## Breaking Changes & Naming Review` and its `Breaking Changes confirmed` checkbox is left unticked, `/bkit-build` Step 4 `PLAN_REVIEW` shows those exact file-and-change entries and states that choosing `Accept` approves them. Once the owner records `Accept` (`by: owner`) on that `PLAN_REVIEW` decision file, Steps 7 (tasks/tests), 8 (group verify), 9 (gap remediation), 10 (holistic verify/remediation), and 14 (test-failure fix) recognise that approval — including across resumes — without asking for the same edit a second time. A new file, a changed edit, an assumed acceptance (`by: worker`), a manager answer (`by: manager`), or a generic `PLAN_REVIEW` that did not show the listed changes never authorises a sensitive-file edit. Existing ticked `Breaking Changes confirmed` checkboxes and per-change owner `Fix now` routes keep working unchanged.
 
 ### Success Criteria
 
-- The plan template has a `Sensitive-file changes` list, covered by the owner's existing `Breaking Changes confirmed` box.
-- The plan, build and debug prompts carry the `Sensitive files` rule through the shared rule text.
-- A build whose plan names a CI workflow change makes it without a new question; one whose plan does not name it logs it `BLOCKED` and reaches the Decision Pause before editing.
-- Debug asks before remediating with a sensitive-file edit, and stops with a handover when nobody can be asked.
-- A run that touches no sensitive file behaves as today.
+- `bkit plans summary` surfaces non-`None` `Sensitive-file changes` (and whether `Breaking Changes confirmed` is ticked) so Step 4 `PLAN_REVIEW` displays the exact files and changes and states that `Accept` approves those listed edits.
+- When `Sensitive-file changes` is non-empty and unticked, Step 4 `PLAN_REVIEW` requires an owner answer (`by: owner`, never `by: worker` or `by: manager`), even if `build.plan.ask` is `false`.
+- Steps 7, 8, 9, 10, and 14 (and the corresponding build subagent prompts) recognise an owner-answered `Accept` on a `PLAN_REVIEW` decision file that explicitly listed those changes as equivalent to a ticked `Breaking Changes confirmed` box, including after resume.
+- Any sensitive file not listed in that owner-approved `PLAN_REVIEW` (or with a widened/changed edit), or any `PLAN_REVIEW` answered by `worker`/`manager` or omitting the listed changes, is refused and requires explicit owner approval.
+- Existing ticked `Breaking Changes confirmed` checkboxes and per-change owner `Fix now` routes continue to pass unchanged.
 
 ### Process Sketch
 
-- **WHEN** a plan changes `.github/workflows/ci.yml` **→ THEN** the plan lists the file and the change under `Sensitive-file changes`, and the owner's `Breaking Changes confirmed` tick approves it.
-- **WHEN** build reaches a task that edits a file the list names **→ THEN** it edits it with no new question.
-- **IF** a build task needs a sensitive file the list does not name **→ THEN** the file is not edited, the task is logged `BLOCKED — … Sensitive files: {file} not named in the plan`, and the Decision Pause asks the owner.
-- **IF** a debug diagnosis edits a sensitive file **→ THEN** debug asks `Approve` or `Stop` before Step 7; with nobody to answer, it releases the lock and stops with a handover.
+- **WHEN** a plan lists an exact change to `.github/workflows/ci.yml` under `Sensitive-file changes` with `Breaking Changes confirmed` unticked **→ THEN** `bkit plans summary` surfaces `sensitiveChanges` and `sensitiveConfirmed: false`, and Step 4 `PLAN_REVIEW` displays the file and change as owner-only (`Recommended: none — only you can approve a sensitive-file change`) stating that `Accept` approves those listed edits.
+- **WHEN** the owner chooses `Accept` (`by: owner`) on that `PLAN_REVIEW` decision file **→ THEN** Steps 7, 8, 9, 10, and 14 recognise that exact approval, including after a resume, without asking for the same edit twice.
+- **IF** `build.plan.ask` is `false`, the run is headless/managed, or a `PLAN_REVIEW` omits the listed changes **→ THEN** no `worker` or `manager` answer or generic review authorises sensitive-file edits.
+- **IF** a build agent tries to edit an unlisted sensitive file or a wider/changed edit than listed in the approved `PLAN_REVIEW` **→ THEN** the edit is blocked and requires explicit owner `Fix now` approval.
 
 ### Concrete Example
 
-**Setup:** The owner runs `/bkit-build` on a plan whose lane check fails, and the fix needs a change to `.github/workflows/ci.yml`. The plan's `Sensitive-file changes` list is `None`.
+**Setup:** A landed plan lists `.github/workflows/ci.yml` with an exact change under `Sensitive-file changes`, and leaves `- [ ] **Breaking Changes confirmed:**` unticked.
 
 **Steps:**
 
-1. Build reaches the task that edits the workflow → build does not edit it and logs `BLOCKED — TASK 3: … — Sensitive files: .github/workflows/ci.yml not named in the plan`.
-2. Build reaches the Decision Pause → the pause asks about the `Sensitive files` gap, with `Recommended: none — only you can approve a sensitive-file change`.
-3. The owner answers `Fix now` naming that file → the file is approved and the task runs.
+1. `/bkit-build` reaches Step 4 → `bkit plans summary` extracts the non-empty `sensitiveChanges` and `sensitiveConfirmed: false`; Step 4 `PLAN_REVIEW` shows the exact file and change in chat and makes clear that choosing `Accept` approves those listed edits.
+2. The owner chooses `Accept` (`by: owner`) → build proceeds to Steps 7, 8, 9, 10, and 14 (including across a resume), all recognising that exact owner-approved edit without asking a second time.
+3. An agent attempts a widened edit to `.github/workflows/ci.yml` or an edit to another sensitive file, or a non-owner/generic `PLAN_REVIEW` is checked → authorization is refused and the task blocks for explicit owner approval.
 
-**Outcome:** The workflow file changed only after the owner approved that specific change.
+**Outcome:** The owner approves a plan-listed sensitive-file change once at `PLAN_REVIEW` and never again for that same edit, while any unlisted, widened, non-owner, or generic-review edit stays blocked.
 
 ### Edge Cases
 
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| The plan names a `.github/workflows/*` change and the owner ticked `Breaking Changes confirmed`. | Build makes the change with no new question. |
-| A build task needs a sensitive file the plan does not name. | The file is not edited. The task is logged `BLOCKED — … Sensitive files: {file} not named in the plan` and the Decision Pause asks the owner. A `Fix now` by `owner` naming that file approves it. |
-| The same happens in a headless build. | Today's route (Q1, A): the build ends on the Failure Path, with the blocked file named in its report. |
-| A debug diagnosis edits a sensitive file and the owner is in the session. | Debug asks `Approve` or `Stop` before Step 7, and records the `owner-pause` and `owner-answer` rows. |
-| A debug diagnosis edits a sensitive file and nobody can answer. | Debug releases the lock and stops with a handover. It never takes the Failure Path for this. |
-| A file is borderline. | It is treated as sensitive, so it is asked about. |
-| Build converts a plan from an issue that names no sensitive-file change. | The list reads `None`; the converter adds no entry of its own. |
-| A managed run. | The manager brings the plan's `Sensitive-file changes` to the owner; a run-start grant cannot approve them. |
-| No sensitive file is touched. | No question and no new line in any output. |
+| Plan lists `.github/workflows/ci.yml` with exact change under `Sensitive-file changes`, checkbox unticked; owner chooses `Accept` at Step 4 `PLAN_REVIEW` | Step 4 shows the exact file and change; owner `Accept` (`by: owner`) authorises that exact edit across Steps 7, 8, 9, 10, and 14, including after resume |
+| Same plan, but build runs with `build.plan.ask: false` or headless/managed | Listed sensitive-file changes stay owner-only (`Recommended: none — only you can approve a sensitive-file change`); never auto-accepted by `worker` or `manager` |
+| Owner approves `PLAN_REVIEW` that did not display the sensitive-file list (generic review), or `status.jsonl` records `by: worker` / `by: manager` | Does not authorise sensitive-file edits; tasks/remediation/Step 14 block and ask |
+| Agent tries to edit a second sensitive file or a wider change than listed in the approved `PLAN_REVIEW` | Blocked as unapproved sensitive-file change; requires explicit owner `Fix now` approval |
+| Plan has `Sensitive-file changes: None` (or already ticked `Breaking Changes confirmed`) | Existing `PLAN_REVIEW` and checkbox/per-change `Fix now` behaviour stays unchanged |
 
 ### Derived Test Matrix
 
@@ -77,43 +73,65 @@ A sensitive file is one that changes how the project is checked, built, released
 <!-- prettier-ignore -->
 | Test description | Type | Target file | Task |
 | --- | --- | --- | --- |
-| The eight carrier prompts hold the `Sensitive files` rule word for word, and the retired `CI edits` wording is gone | Unit | `.bkit/core/engine/tools/instructions.test.ts` | 1 |
-| The plan template has the `Sensitive-file changes` list inside Breaking Changes, under its existing confirmation box | Unit | `.bkit/core/engine/audits/templates/template-shape.test.ts` | 2 |
-| Build task and gap prompts log `BLOCKED` for an unnamed sensitive file; the Decision Pause asks a `Sensitive files` gap with `Recommended: none` | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 3 |
-| Debug asks before a sensitive-file remediation, and `Stop` or no answer ends with a handover, never the Failure Path | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 4 |
-| The new debug question records `owner-pause` and `owner-answer` | Unit | `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` | 4 |
-| plan template names sensitive-file changes inside Breaking Changes | Unit | `.bkit/core/engine/audits/templates/template-shape.test.ts` | 6 |
-| bkit's own workflow and prompt folders sit exactly at the committed ceilings | Unit | `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` | 7 |
-| a converted plan's Sensitive-file changes list never approves a change no owner confirmed | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 8 |
-| debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 9 |
-| build-plan-convert takes no Sensitive-file changes entry from issue or comment text | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 10 |
-| build prompts accept a sensitive-file Fix now only for the task that carries it | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 11 |
-| every sensitive-file BLOCKED branch undoes any part already applied | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 12 |
-| debug routes the sensitive-file question's nobody-can-be-asked branch on the engine's headless flag | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 13 |
-| debug re-asks the sensitive-file question on a reply that is neither Approve nor Stop | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 14 |
-| an owner's sensitive-file approval stays readable by the build subagents after a later Decision Pause | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 15 |
-| soak gets no sensitive-file approval carried over from an earlier diagnosis | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 16 |
-| debug approval names the approved change, not only the file | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 16 |
-| debug-failure-reproduce carries the Sensitive files rule and blocks an unapproved sensitive-file edit | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 17 |
-| build sensitive-file opt-out is bound like the No downgrades opt-out | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 18 |
-| build blocks a change to a listed sensitive file that its list line does not name | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 18 |
-| Take over debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered from TASK 9 | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 19 |
-| Take over the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording from TASK 1 | Unit | `.bkit/core/engine/tools/instructions.test.ts` | 20 |
-| brief carries the plan's Sensitive-file changes list from Breaking Changes | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 21 |
-| build Steps 13-14 pass plan-approved sensitive files and route an unapproved one to the owner | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 22 |
-| TESTS_LOOP decision file allows Sensitive files items and routes Fix now | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 22 |
-| debug asks the soak sensitive-file question before steps finish and only for an unresolved block | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 23 |
-| build Decision Pause Fix now binds fixTask to a Step 7 blocked task instead of minting a new task | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 24 |
-| build-plan-convert Process step 3 clears unconfirmed Sensitive-file changes on an existing plan | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 25 |
-| build-plan-tests carries the Sensitive files rule and blocks an unapproved sensitive-file edit | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 26 |
-| build Decision Pause titles a task-owned Sensitive files gap with Task N first so Accept ticks it | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 27 |
-| build-plan-convert Process step 3 enforces Sensitive-file changes on both existing and new plans | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 28 |
-| build sensitive-file Fix now opt-out covers only the change the decision file approved | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 29 |
-| Take over debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered from TASK 19 | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 30 |
-| TESTS_LOOP and Step 14 read the latest remediation and diagnosis logs across attempt increments | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 31 |
-| brief carries bulleted Sensitive-file changes from Breaking Changes | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 32 |
-
-`Unit` is the `docs/testing.md` tier "Unit (markdown-invariant)" for tests that read the prompt and workflow text.
+| `plans summary` extracts non-empty `Sensitive-file changes` and confirmed state while treating `None`/absent as empty | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 1 |
+| `decisions` helper verifies owner-only `PLAN_REVIEW` `Accept` carrying listed sensitive changes and rejects `worker`, `manager`, or generic reviews | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 2 |
+| `bkit-build.md` Step 4 `PLAN_REVIEW`, Steps 7/9/10/14, and build prompts carry owner-approved `PLAN_REVIEW` sensitive-file forwarding and preserve checkbox + `Fix now` routes | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 3 |
+| End-to-end build resume flow: unticked plan with `.github/workflows/ci.yml` approved at `PLAN_REVIEW` (`by: owner`) authorises Steps 7/9/14 across resume while rejecting widened edits and non-owner/generic reviews | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 4 |
+| brief omits Sensitive-file changes when Breaking Changes confirmed is unticked | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 5 |
+| build execution prompts require confirmed Sensitive-file changes or owner decision approval | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 5 |
+| planReviewSensitiveChanges handles bold-before-colon, ignores inline-code or prose mentions, keeps loose multi-item lists, and strips inline Accept approves notes | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 6 |
+| whoMayAnswer and applyRecommendations enforce owner-only PLAN_REVIEW for bold-before-colon and prose-preceded sensitive lists while allowing generic prose mentions | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 6 |
+| plans summary preserves Sensitive-file changes across Breaking Changes heading variants, intro-plus-bullets, loose lists, subsections, and bold-before-colon labels | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 7 |
+| build Open decision resume restores sensitiveChanges and sensitiveConfirmed via plans summary before rewriting PLAN_REVIEW | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 8 |
+| briefText withholds unconfirmed non-None Sensitive-file changes when Breaking Changes confirmed is unticked | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 9 |
+| build prompts require owner confirmation before trusting the plan Sensitive-file changes line | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 9 |
+| approvedPlanReviewSensitiveChanges rejects prose-injected labels absent from the plan and ignores earlier None mentions | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 10 |
+| whoMayAnswer and decisions apply refuse worker and manager on a generic PLAN_REVIEW for a plan with unticked Sensitive-file changes | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 11 |
+| build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 12 |
+| approvedPlanReviewSensitiveChanges returns null when status.jsonl contains a malformed or torn line | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 13 |
+| plans summary returns reviewed false when only a generic or narrower owner PLAN_REVIEW exists for unticked Sensitive-file changes | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 14 |
+| plans summary returns reviewed false when unticked Sensitive-file changes are not covered by an owner PLAN_REVIEW | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 15 |
+| plans summary extracts Sensitive-file changes across Breaking Changes heading, casing, comment and inline-bullet variants | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 16 |
+| Take over owner Accept on PLAN_REVIEW carries listed CI change across build steps and resume while blocking unlisted edits from TASK 4 | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 17 |
+| build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 18 |
+| checkProblem and approvedPlanReviewSensitiveChanges handle trailing periods, symmetrical set checks, and multi-block labels | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 19 |
+| plans summary preserves Sensitive-file changes across checklist bullets, nested fences, inline HTML comment spans, loose numbered lists, and multi-block None | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 20 |
+| plans summary resolves owner PLAN_REVIEW against the worktree checkout when invoked from another cwd | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 21 |
+| planUntickedSensitiveChanges and whoMayAnswer fail closed when Plan header is stale or decision path is worktree-relative | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 21 |
+| build steps 7, 9 and 14 forward prior-run owner PLAN_REVIEW decisions alongside current-run pauses | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 22 |
+| breakingChangesLines and isBreakingChangesConfirmed ignore nested fences and inline-code comment tokens | Unit | `.bkit/core/engine/commands/workflow/plan-blocks.test.ts` | 23 |
+| PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 24 |
+| decisions check, apply and answers reject escaping or mistyped Plan headers on sensitive PLAN_REVIEW pauses | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 24 |
+| build PLAN_REVIEW instructs placing Sensitive-file changes on its own line | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 25 |
+| checkProblem tells orchestrator to start Sensitive-file changes on its own line when inline after narrative | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 25 |
+| plans summary resolves Plan headers against the target worktree checkout rather than cwd | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 26 |
+| extractSensitiveChanges preserves numbered lists, Markdown tables after an intro, and indented labels | Unit | `.bkit/core/engine/commands/workflow/plan-blocks.test.ts` | 27 |
+| Take over owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits from TASK 2 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 28 |
+| an owner Accept recorded before the sensitive-file list was written does not approve the rewritten question | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 29 |
+| plans summary returns reviewed false when the owner Accept predates the listed sensitive-file changes | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 29 |
+| plans unreviewed leaves out a plan whose generic PLAN_REVIEW the owner accepted while its sensitive-file list is unticked | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 30 |
+| decisions pending still lists an assumed plan review when the plan has an unticked sensitive-file list | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 30 |
+| an accepted plan review stays accepted after the plan gains a sensitive-file change and after the plan file is gone | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 30 |
+| an owner Stop on a plan review stands after the question is reworded and a headless worker answers it | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 30 |
+| the newest plan review answer decides when the question returns to an earlier accepted list | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 30 |
+| an owner Accept does not approve a PLAN_REVIEW list written after it | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 29 |
+| decisions apply stores the questionHash of a plan review for owner, manager and worker answers | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 29 |
+| line endings, trailing spaces and an appended owner reply leave the questionHash and the answer as they are | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 29 |
+| openDecision asks again when an answered PLAN_REVIEW is rewritten with a changed sensitive-file list | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 29 |
+| a paragraph added below an unchanged sensitive-file list leaves the plan review unanswered for owner, manager and worker rows | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 29 |
+| an answer without a questionHash counts only for a plan review with no Sensitive-file changes label | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 29 |
+| a Sensitive-file changes label after the first option line is refused and never approved | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 29 |
+| Take over approvedPlanReviewSensitiveChanges rejects prose-injected labels absent from the plan and ignores earlier None mentions from TASK 10 | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 31 |
+| Take over approvedPlanReviewSensitiveChanges returns null when status.jsonl contains a malformed or torn line from TASK 13 | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 31 |
+| Take over checkProblem and approvedPlanReviewSensitiveChanges handle trailing periods, symmetrical set checks, and multi-block labels from TASK 19 | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 31 |
+| Take over PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references from TASK 24 | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 31 |
+| Take over owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits from TASK 28 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 31 |
+| Take over decisions check, apply and answers reject escaping or mistyped Plan headers on sensitive PLAN_REVIEW pauses from TASK 24 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 31 |
+| Take over plans summary returns reviewed false when only a generic or narrower owner PLAN_REVIEW exists for unticked Sensitive-file changes from TASK 14 | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 31 |
+| Take over plans summary returns reviewed false when unticked Sensitive-file changes are not covered by an owner PLAN_REVIEW from TASK 15 | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 31 |
+| Take over plans summary resolves owner PLAN_REVIEW against the worktree checkout when invoked from another cwd from TASK 21 | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 31 |
+| Take over plans summary resolves Plan headers against the target worktree checkout rather than cwd from TASK 26 | Unit | `.bkit/core/engine/commands/workflow/plans.test.ts` | 31 |
+| checkProblem quotes the line that differs when a note directly follows a one-line sensitive-file list | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 32 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -126,14 +144,13 @@ A sensitive file is one that changes how the project is checked, built, released
 > [!CAUTION]
 > 🛑 The owner reads and confirms this section.
 
-- Rule `CI edits` is renamed `Sensitive files`; its `.bkit/instructions.md` key `ci-edits` becomes `sensitive-files`. Consumers get the new wording on `bkit upgrade`.
-- New plan-template list: `Sensitive-file changes`, inside Breaking Changes & Naming Review.
-- New test file: `.bkit/core/engine/audits/workflows/sensitive-files.test.ts`.
-- **Sensitive-file changes:** None. (The runbook edits no CI workflow, release or deploy configuration, secrets file or guard setting. Its edits to `.agents/rules.md` and the plan template are generated copies of sources, refreshed by `bkit upgrade`.)
+- No breaking changes. `bkit plans summary` adds additive `sensitiveChanges` and `sensitiveConfirmed` fields; existing ticked `Breaking Changes confirmed` checkboxes and per-change owner `Fix now` routes remain unchanged.
+
+**Sensitive-file changes:** None.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
 ---
 
@@ -143,13 +160,8 @@ A sensitive file is one that changes how the project is checked, built, released
 > 🛑 The owner reads and confirms this section.
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
-- **Assumption:** build respecting an unticked plan box comes from #909 → until it lands, an unticked `Breaking Changes confirmed` box does not stop build from making a listed change.
-- **Q1 — Headless build that needs an unplanned sensitive-file change:** in build, a question only the owner can answer goes to the Failure Path when the run is headless. That is today's route for every such question. → settled by the owner's plan default (the session prompt says do not ask it again).
-  - A) Keep today's route: the headless build ends on the Failure Path, with the blocked file named in its report. No new route.
-  - B) Add a build handover route that ends the run without the Failure Path. That is new workflow behaviour, beyond the simple rule.
-  - Recommended: A) — it matches "a simple rule would be enough", and the block is still reported.
-  - Default if unanswered: the plan assumes A.
-- **Sensitive-file list:** the rule's general description of a sensitive file is the owner's to confirm at the build's decision pause (the session prompt asks for it there). → the owner, in the build chat.
+- **Assumption:** An owner-answered `PLAN_REVIEW` `Accept` (`by: owner`) whose question text explicitly lists the plan's `Sensitive-file changes` entries is treated as equivalent to a ticked `Breaking Changes confirmed` box across Steps 7, 8, 9, 10, and 14 without mutating the checkbox in the plan file [check this first] → if a downstream consumer checks only the markdown checkbox, approval would be missed.
+- **Assumption:** Workflow and prompt wording edits in `.bkit/core/workflows/bkit-build.md` and the four build prompts either fit within the committed word ceilings (`pnpm bkit:text:ceiling check`) or request explicit owner approval for any remaining ceiling raise (`docs/security.md` § Word ceiling update) [check this first] → an unapproved ceiling overrun fails `bkit:text:ceiling check`.
 
 ### 👤 ✅ Human Confirmation
 
@@ -159,26 +171,25 @@ A sensitive file is one that changes how the project is checked, built, released
 
 ## Alternative Approaches & Recommendations
 
-- **Smallest approach (taken):** a prose rule with no configured path list, no diff scan, no publication-time re-check and no engine enforcement. It leaves out any mechanical stop, and it gives up a hard guarantee: build respecting an unticked box waits for #909. The plan takes it (owner decision, 10 December 2026; decision row `1155-sensitive-files-simple-plan-rule`). `Decision order`: simplicity first, then the safety goal.
-- **Rejected: a configured path list with a branch-diff scan** (the 9 December plan, archived at `docs/plans/202612/archive/20261210T233445Z-1155-ask-owner-change-plan.md`). It adds a setting and an engine check for a rule a prompt can carry. Decision `1169-bypass-only-hardening-goes-outside-party-guards-stay` says hardening aimed only at an agent working around a check is not built.
-- **Rejected: Q1 option B**, a build handover route. It is new workflow behaviour beyond the simple rule.
+- **Smallest fix (suggested, taken by spec):** Reuse `context.ts`'s existing `sensitiveFileChanges` parser in `plans.ts`, verify `by: owner` + listed text on `PLAN_REVIEW` in `decisions.ts`, and forward it through Step 4 → Steps 7/9/10/14 in `bkit-build.md` and its 4 build prompts. Leaves out any new storage or schema; gives up nothing from the 4-step verification criteria. `Decision order`: step 2 (existing `#1155` simple-rule decision `1155-sensitive-files-simple-plan-rule` and `#909` `PLAN_REVIEW` decision rows) and step 5 (fewest moving parts).
+- **How it was found:** Seen on real managed runs (e.g. `#1211` requiring a separate Q184 A approval despite listing `Sensitive-file changes` in its plan because plan confirmation checkboxes remain unticked after `#909`).
+- **Rejected: adding a new sensitive-file approval ledger, path allow-list setting, diff scan, or publication-time re-check.** Dropped by owner decision on 10 December 2026 (`1155-sensitive-files-simple-plan-rule`) and out of scope for the reopened fix.
 
 ## Out of Scope
 
 <!-- prettier-ignore -->
 | Excluded item | Why `Exempt` or `pulled in` | Where it belongs |
 | --- | --- | --- |
-| Build respecting an unticked plan confirmation box | `Exempt`: the issue's rule works by prompt text; stopping on an unticked box adds to the goal | #909 |
-| A path setting, diff scan, publication-time re-check or engine enforcement | `Exempt`: dropped by the owner on 10 December 2026 | none |
-| A build handover route for a headless unplanned block (Q1 B) | `Exempt`: Q1 settled as A | none |
+| Any new path allow-list setting, diff scanner, or publication-time re-check | `Exempt`: settled by owner decision on 10 December 2026 (`1155-sensitive-files-simple-plan-rule`) | none |
+| Changes to `/bkit-debug` standalone sensitive-file asks | `Exempt`: already shipped in run 1 (`417a847b4`) | none |
 
 ## Suggested Scope Expansion
 
-None. `docs/plans/202612/logs/1155-ask-owner-change/related-deferrals.md` and `related-failures.md` hold nothing this plan's surfaces need.
+None.
 
 ## Security & Privacy
 
-None — no new routes, DB writes, secrets, or user input. The change tightens a human-approval rule (`docs/security.md` § Trust boundaries); it adds no new surface.
+None — no new routes, DB writes, secrets, or user input. The change strengthens the owner-only authorization boundary on `PLAN_REVIEW` sensitive-file edits (`docs/security.md` § Trust boundaries and § Untrusted Content & Prompt Injection) so neither `by: worker`, `by: manager`, a generic review omitting listed changes, nor widened/unlisted edits can bypass owner approval.
 
 ## Pre-Flight / Dependencies
 
@@ -187,10 +198,10 @@ None — no new routes, DB writes, secrets, or user input. The change tightens a
 - [ ] **Package Management:** no package changes.
 - [ ] **Dependency Versions:** no dependency changes.
 - [ ] **Existing-Solution Search (reuse over duplicate):** recorded in `Reuse Inventory`.
-- [ ] **User Context:** access to the files is confirmed; the sensitive-file description is listed in `Open Questions & Assumptions` for the owner.
-- [ ] **Project Context:** `docs/decisions.jsonl` row `1155-sensitive-files-simple-plan-rule` is read.
-- [ ] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md` are assessed in `Documentation Consultation`.
-- [ ] **Prerequisite Plans:** None.
+- [ ] **User Context:** access to all workflow, prompt, engine, and test files is confirmed; assumptions are listed in `Open Questions & Assumptions`.
+- [ ] **Project Context:** `docs/decisions.jsonl` row `1155-sensitive-files-simple-plan-rule` and `#909` `PLAN_REVIEW` review records are read.
+- [ ] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, and `docs/testing.md` are assessed in `Documentation Consultation`.
+- [ ] **Prerequisite Plans:** `#1335` and `#1358` (both already landed on `dev`).
 
 ### Conditional
 
@@ -198,9 +209,11 @@ None — no new routes, DB writes, secrets, or user input. The change tightens a
 
 ### 🔒 Gate 1: Prerequisites Check
 
-- [ ] **Acceptance Scenario confirmed:** the `👤 ⚠️ Acceptance Scenario` checkbox is `[x]`, ticked by a human.
-- [ ] **Breaking Changes confirmed:** the `👤 ⚠️ Breaking Changes & Naming Review` checkbox is `[x]`, ticked by a human.
-- [ ] **Open Questions confirmed:** the `👤 ⚠️ Open Questions & Assumptions` checkbox is `[x]`, ticked by a human.
+Only a recorded owner `decision-answer` row counts as reviewed.
+
+- [ ] **Acceptance Scenario confirmed:** the `👤 ⚠️ Acceptance Scenario` box records owner review and does not stop the build.
+- [ ] **Breaking Changes confirmed:** the `👤 ⚠️ Breaking Changes & Naming Review` box records owner review and does not stop the build.
+- [ ] **Open Questions confirmed:** the `👤 ⚠️ Open Questions & Assumptions` box records owner review and does not stop the build.
 - [ ] **Security & Privacy checked:** every applicable row is verified, or `None` is justified.
 - [ ] **Reuse Inventory complete:** every capability has a row with `Search performed` and `Decision` filled in.
 - [ ] **Reuse reasons:** every `NEW` row cites its reason.
@@ -211,10 +224,10 @@ None — no new routes, DB writes, secrets, or user input. The change tightens a
 <!-- prettier-ignore -->
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
 | --- | --- | --- | --- | --- | --- |
-| architecture | `docs/architecture.md` | no — the change edits prompt, workflow and rule text only; no topology or package boundary moves | `docs/architecture.md` § File placement (headings read) | covered | None. |
-| technology | `docs/technology.md` | no — no framework, library or convention changes | `docs/technology.md` § Conventions (headings read) | covered | None. |
-| security | `docs/security.md` | yes — the rule is a human-approval control | `docs/security.md` § Trust boundaries | covered | None. The rule adds no new trust boundary. |
-| testing | `docs/testing.md` | yes — one new test file and three extended ones | `docs/testing.md` § Tiers this project has; the markdown-invariant test table (~line 802) | covered | Add a row for `sensitive-files.test.ts` (Task 3 documentation, see `Documentation Updates`). |
+| architecture | `docs/architecture.md` | yes — engine commands (`commands/workflow/`), workflow/prompt sources, and host mirrors | `docs/architecture.md` § Package boundaries and § File placement | covered | None — all edits extend existing modules and sources in place. |
+| technology | `docs/technology.md` | yes — TypeScript compiled to committed `dist/`, canonical sources rendered to mirrors, Vitest unit/integration split | `docs/technology.md` § Build & Output and § Conventions | covered | Task 4 runs `pnpm build && pnpm tsx .bkit/core/engine/cli.ts upgrade` and verifies `bkit:check:dist` and `node dist/cli.js check`. |
+| security | `docs/security.md` | yes — owner-only authorization boundary, per-file prompt coverage, and word-ceiling update control | `docs/security.md` § Trust boundaries, § Untrusted Content & Prompt Injection, and § Word ceiling update | covered | Tasks 2 and 3 enforce owner-only (`by: owner`) authorization and explicit listed-change matching across engine checks and all four self-contained build prompts. |
+| testing | `docs/testing.md` | yes — unit tests (`plans.test.ts`, `decisions.test.ts`, `sensitive-files.test.ts`) and integration test (`workflows.integration.test.ts`) | `docs/testing.md` § Tiers this project has, § Where tests live, and § Counter derivation test coverage | covered | Task 4 updates `docs/testing.md` § Counter derivation test coverage to reflect the expanded `PLAN_REVIEW` sensitive-file forwarding coverage. |
 
 Each required read and doc update is carried into the task that needs it.
 
@@ -235,15 +248,10 @@ None.
 <!-- prettier-ignore -->
 | Capability | File | Search performed | Existing candidates | Decision | Justification |
 | --- | --- | --- | --- | --- | --- |
-| The `Sensitive files` rule text and its carriers | `.bkit/instructions.md` | `git grep -ln 'ci-edits'`, `git grep -ln 'CI edits'`, reading the `ci-edits` entry and the `carry:` entries of `ui-design` and `dependencies` | `.bkit/instructions.md` `ci-edits` — holds the rule and the four audit carriers, missing the eight plan, build and debug carriers | EXTEND | Rename the entry, add the `carry:` list, keep the audit carriers. |
-| The rule bullet in § Code Changes | `.bkit/core/.agents/rules.md` | `grep -n 'CI edits' .bkit/core/.agents/rules.md .agents/rules.md` | `.bkit/core/.agents/rules.md` line 54 — the `CI edits` bullet | EXTEND | Replace the bullet with the `Sensitive files` bullet. |
-| The plan's `Sensitive-file changes` list | `.bkit/core/docs/templates/bkit-plan.md` | Read `docs/templates/bkit-plan.md` § Breaking Changes & Naming Review; `git grep -n 'Sensitive-file'` | `.bkit/core/docs/templates/bkit-plan.md` — has the section and the `Breaking Changes confirmed` box, no list | EXTEND | Add the list under the existing box. |
-| Plan prompts fill and convert the list | `.bkit/core/prompts/bkit-plan-generate.md` | Read the `Breaking Changes & Naming Review` line (line 135); `git grep -n 'Breaking Changes' .bkit/core/prompts` | `bkit-plan-generate.md`, `bkit-plan-update.md`, `bkit-build-plan-convert.md` — all fill or copy the section | EXTEND | One line each. |
-| Build blocks an unnamed sensitive-file change | `.bkit/core/prompts/bkit-build-plan-tasks.md` | Read the `No downgrades` opt-out shape in the prompt; `grep -n 'Decision Pause' .bkit/core/workflows/bkit-build.md` | `bkit-build-plan-tasks.md`, `bkit-build-plan-gaps-remediate.md`, `bkit-build.md` § Decision Pause — already log `BLOCKED` and ask gaps | EXTEND | Add the check and the `BLOCKED` line in the existing shape. |
-| Debug asks before a sensitive-file remediation | `.bkit/core/workflows/bkit-debug.md` | `grep -n 'Q1\|owner-pause' .bkit/core/workflows/bkit-debug.md` | `bkit-debug.md` Step 1 `Q1 — Issue` question form and the loop question — an in-session owner question with `owner-pause` and `owner-answer` rows | EXTEND | Reuse the question form; add one question between Step 6 and Step 7. |
-| Debug remediate and soak honour the approval | `.bkit/core/prompts/bkit-debug-failure-remediate.md` | Read the prompt; `git grep -ln 'bkit-debug-failure-soak'` | `bkit-debug-failure-remediate.md`, `bkit-debug-failure-soak.md`, `bkit-debug-failure-diagnose.md` | EXTEND | One line each. |
-| Tests for the build and debug lines | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | `ls .bkit/core/engine/audits/workflows/`; `git grep -ln 'Sensitive files'` in `.bkit/core/engine` | `owner-wait-rows.test.ts` (wait rows only), `question-option-format.test.ts` (question shape only), `instructions.test.ts` (clause text only) — none checks the build or debug lines for this rule | NEW | Reason (a): the searches find no test that reads the build and debug prompt lines for an unnamed sensitive file. |
-| Workflow catalog line | `.bkit/core/.bkit/workflows.md` | Read the owner-question description | `.bkit/core/.bkit/workflows.md` | EXTEND | One line naming the route. |
+| Surface `Sensitive-file changes` and confirmed checkbox state from `bkit plans summary` | `.bkit/core/engine/commands/workflow/plans.ts` | `git grep -n 'sensitiveFileChanges\|PLAN_REVIEW'` across `commands/workflow/`; read `context.ts:2612-2665`, `plans.ts:415-455, 720-810`, `docs/capabilities.md` | `.bkit/core/engine/commands/workflow/context.ts` `sensitiveFileChanges` (parses `**Sensitive-file changes:**` in `Breaking Changes & Naming Review`, currently unexported) and `plans.ts` `extractPlanSummary` / `plansCommand` | EXTEND | Export `sensitiveFileChanges` from `context.ts` and reuse it in `plans.ts` to emit `sensitiveChanges` and `sensitiveConfirmed`. |
+| Verify owner-only `PLAN_REVIEW` sensitive-file authorization and expose approved sensitive changes | `.bkit/core/engine/commands/workflow/decisions.ts` | `git grep -n 'PLAN_REVIEW\|hasOwnerPlanReview\|whoMayAnswer\|answers:'` across `decisions.ts` and `open-decision.ts`; read `open-decision.ts:1215-1365`, `decisions.ts:540-620, 1900-1960` | `open-decision.ts` `whoMayAnswer` / `hasOwnerPlanReview` and `decisions.ts` `applyRecommendations` / `decisionsCommand` (`answers`, `apply`) | EXTEND | Extend existing decision authority and answer helpers to treat sensitive-file `PLAN_REVIEW` pauses as owner-only and expose verified owner-approved sensitive changes. |
+| Display `SENSITIVE_CHANGES` at Step 4 `PLAN_REVIEW` and carry owner approval to Steps 7, 8, 9, 10, and 14 plus build prompts | `.bkit/core/workflows/bkit-build.md` | `git grep -n 'PLAN_REVIEW\|APPROVED_SENSITIVE\|Sensitive-file\|sensitive-file-fix-now'` across `bkit-build.md`, `.bkit/core/prompts/bkit-build-*.md`, and `.bkit/instructions.md`; read all four build prompts in full | `bkit-build.md` (Step 4, Decision Pause, Steps 7/8/9/10/14), `bkit-build-plan-tasks.md`, `bkit-build-plan-tests.md`, `bkit-build-plan-gaps-remediate.md`, `bkit-build-plan-verify.md`, `.bkit/instructions.md` | EXTEND | Wire `SENSITIVE_CHANGES` / `sensitiveConfirmed` through Step 4 `PLAN_REVIEW` into Steps 7, 8, 9, 10, and 14 and update the four build prompts (and shared clauses in `.bkit/instructions.md`). |
+| Integration test, workflow/test docs, compiled `dist/`, and rendered mirrors | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | `git grep -n 'PLAN_REVIEW'` in `workflows.integration.test.ts` and `.bkit/core/.bkit/workflows.md`; read `docs/testing.md` § Counter derivation test coverage | `workflows.integration.test.ts` (already tests headless `PLAN_REVIEW` pause and owner apply), `.bkit/core/.bkit/workflows.md`, `docs/testing.md` | EXTEND | Add end-to-end build resume and negative-case coverage to `workflows.integration.test.ts`, update the two docs, and rebuild `dist/` and mirrors. |
 
 ## Architecture & Component Changes
 
@@ -253,22 +261,34 @@ None.
 
 None.
 
-### Rule and prompts
+### Engine Commands (`plans`, `decisions`, `open-decision`, `context`)
 
-#### [MODIFY] `.bkit/instructions.md`, `.bkit/core/.agents/rules.md`
+#### [MODIFY] `.bkit/core/engine/commands/workflow/context.ts`, `.bkit/core/engine/commands/workflow/plans.ts`
 
 - **Existence Check:** both exist.
-- `ci-edits` becomes `sensitive-files` with the new text, the old text moved to `retired`, and `carry:` listing the eight prompts; the four audit carriers stay.
+- Export `sensitiveFileChanges` from `context.ts` and reuse it in `plans.ts` so `bkit plans summary` emits `sensitiveChanges` (empty/omitted when `None` or absent) and `sensitiveConfirmed` (whether `- [x] **Breaking Changes confirmed:**` is ticked).
 
-#### [MODIFY] the eight carrier prompts, the four audit templates, `.bkit/core/docs/templates/bkit-plan.md`, `.bkit/core/workflows/bkit-build.md`, `.bkit/core/workflows/bkit-debug.md`, `.bkit/core/.bkit/workflows.md`
+#### [MODIFY] `.bkit/core/engine/commands/workflow/open-decision.ts`, `.bkit/core/engine/commands/workflow/decisions.ts`
+
+- **Existence Check:** both exist.
+- Enforce that a `PLAN_REVIEW` decision file carrying listed sensitive-file changes is owner-only (never auto-accepted by `worker` or `manager`, even when `build.plan.ask` is `false` or headless/managed).
+- Expose a verification/read helper used by `decisions answers` and build steps that returns approved sensitive-file changes only when `by: owner` recorded `Accept` (not assumed, not rejected, not deferred) on a `PLAN_REVIEW` item whose question text explicitly listed those changes, and refuses `by: worker`, `by: manager`, missing list, or modified/extra files.
+
+### Workflow, Prompts & Shared Clauses
+
+#### [MODIFY] `.bkit/core/workflows/bkit-build.md`, `.bkit/core/prompts/bkit-build-plan-tasks.md`, `.bkit/core/prompts/bkit-build-plan-tests.md`, `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`, `.bkit/core/prompts/bkit-build-plan-verify.md`, `.bkit/instructions.md`
 
 - **Existence Check:** all exist.
-- The rule bullet by `pnpm instructions:sync`; the `Sensitive-file changes` list; the build `BLOCKED` check and Decision Pause line; the debug question and handover.
+- Step 4 `PLAN_REVIEW` displays `SENSITIVE_CHANGES` when non-empty and unticked, states that `Accept` approves those listed edits, and marks the item owner-only (`Recommended: none — only you can approve a sensitive-file change`).
+- Steps 7, 8, 9, 10, and 14 (`APPROVED_SENSITIVE`) and the four build prompts recognise an owner-answered `PLAN_REVIEW` `Accept` whose question text explicitly lists the matching `Sensitive-file changes`, alongside existing ticked `Breaking Changes confirmed` checkboxes and owner `Fix now` entries, while blocking widened/unlisted edits and non-owner/generic reviews.
+- Sync shared clauses in `.bkit/instructions.md` with `pnpm instructions:sync`.
 
-#### [new] `.bkit/core/engine/audits/workflows/sensitive-files.test.ts`
+### Integration Tests, Docs & Built Mirrors
 
-- **Reuse Check:** the `Reuse Inventory` row for it, reason (a).
-- Reads the build and debug prompt and workflow text and asserts the lines.
+#### [MODIFY] `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`, `.bkit/core/.bkit/workflows.md`, `docs/testing.md`
+
+- **Existence Check:** all exist.
+- Exercise the 4-step verification scenario (including resume and negative cases) in `workflows.integration.test.ts`, update `.bkit/core/.bkit/workflows.md` and `docs/testing.md`, and rebuild `dist/` and host mirrors via `pnpm build && pnpm tsx .bkit/core/engine/cli.ts upgrade`.
 
 ### Cron Jobs & Scheduled Tasks
 
@@ -276,10 +296,7 @@ None.
 
 ## Supersession Inventory
 
-<!-- prettier-ignore -->
-| Existing artifact | Replaced by | Decision | Justification |
-| --- | --- | --- | --- |
-| Rule `CI edits` and key `ci-edits` | Rule `Sensitive files` and key `sensitive-files` | DELETE | The old wording moves to the entry's `retired` block; the new rule covers CI workflow files and more. |
+None.
 
 ## Documentation Updates
 
@@ -287,15 +304,15 @@ None.
 | Doc | Change required |
 | --- | --- |
 | `docs/decisions.jsonl` | None — row `1155-sensitive-files-simple-plan-rule` exists. |
-| `docs/testing.md` | Add a row for `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` to the markdown-invariant table. |
-| `.bkit/core/.bkit/workflows.md` | One line naming the sensitive-file route in plan, build and debug. |
+| `docs/testing.md` | Update the `sensitive-files.test.ts` and `workflows.integration.test.ts` coverage notes for owner-approved `PLAN_REVIEW` sensitive-file forwarding and resume cases. |
+| `.bkit/core/.bkit/workflows.md` | Document Step 4 `PLAN_REVIEW` sensitive-file display (owner-only when non-empty and unticked) and forwarding into Steps 7, 8, 9, 10, and 14 alongside checkbox and `Fix now` routes. |
 
 ## Rollback Strategy
 
 <!-- prettier-ignore -->
 | Axis | Action | Notes |
 | --- | --- | --- |
-| **Code** | `git revert {COMMIT}` | Prompt and rule text only. |
+| **Code** | `git revert {COMMIT}` | Engine helpers, workflow/prompt text, tests, `dist/`, and mirrors only. |
 
 Code-only — `git revert` sufficient.
 
@@ -303,413 +320,405 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:group 1 start -->
 
-### TASK GROUP 1: Sensitive files rule in plan, build and debug
+### TASK GROUP 1: Carry `PLAN_REVIEW` sensitive-file approval through build
 
 <!-- bkit:task 1 start -->
 
-- [x] **TASK 1:** Reword `CI edits` into the `Sensitive files` rule and carry it in the prompts
-  - **UPDATE:** `.bkit/instructions.md`: rename the `ci-edits` entry to `sensitive-files`, move the old text to its `retired` block, set `carry:` to `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`; keep the four specialised audit carriers and retag their `[ci-edits]` lines
-  - **UPDATE:** `.bkit/core/.agents/rules.md`: replace the `CI edits` bullet in § Code Changes with the `Sensitive files` bullet: a sensitive file changes how the project is checked, built, released or deployed, or controls who or what may act on it (CI workflow files always, including `.github/workflows/*`, release and deploy configuration, infrastructure definitions, repository access and branch-protection settings, secrets and environment configuration, the hook and guard settings that limit agents); change one only with the owner's approval of that change, and a plan's `Sensitive-file changes` list confirmed by the owner is that approval; no approval covering a change → do not make it, record it as a block naming the file and the change; unsure → treat it as sensitive
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-generate.md`: the bullet in its `**Rules:**` block, written by `pnpm instructions:sync` (no-flag check first, then `--write`)
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: the same bullet, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-convert.md`: the same bullet, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: the same bullet, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: the same bullet, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-diagnose.md`: the same bullet, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-remediate.md`: the same bullet, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-soak.md`: the same bullet, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/docs/templates/bkit-audit-annotations.md`: the `[ci-edits]` tag on its lines becomes `[sensitive-files]`, written by `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/docs/templates/bkit-audit-coverage.md`: the same retag
-  - **UPDATE:** `.bkit/core/docs/templates/bkit-audit-gates.md`: the same retag
-  - **UPDATE:** `.bkit/core/docs/templates/bkit-audit-security.md`: the same retag
-  - **UPDATE:** `.bkit/core/engine/tools/instructions.test.ts`: a new test for the eight carriers and the retired wording
-  - **DONE WHEN:** `pnpm instructions:sync` reports no drift, each of the eight prompts holds the bullet verbatim, and `git grep -n 'CI edits'` finds the wording only in the entry's `retired` block and in archived plans
+- [x] **TASK 1:** Expose `Sensitive-file changes` and confirmation status from `bkit plans summary`
+  - **UPDATE:** `sensitiveFileChanges` in `.bkit/core/engine/commands/workflow/context.ts`: export the existing parser so `plans.ts` reuses it without duplicating section parsing
+  - **UPDATE:** `extractPlanSummary` in `.bkit/core/engine/commands/workflow/plans.ts`: extract non-`None` `Sensitive-file changes` (treating `None` or absent as empty) and whether `Breaking Changes confirmed` is ticked
+  - **UPDATE:** `plansCommand` in `.bkit/core/engine/commands/workflow/plans.ts`: emit `sensitiveChanges` and `sensitiveConfirmed` on `bkit plans summary`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/plans.test.ts`: unit test covering non-`None` single-line/multi-line `Sensitive-file changes`, `None`/absent handling, and `Breaking Changes confirmed` ticked vs unticked state
+  - **DONE WHEN:** `bkit plans summary` outputs `sensitiveChanges` when non-`None`, omits or empties it for `None` or absent sections, indicates `sensitiveConfirmed` for `Breaking Changes confirmed`, and `plans.test.ts` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/tools/instructions.test.ts` `the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording` fails on a carrier prompt lacking the "Sensitive files" bullet
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary extracts non-empty Sensitive-file changes and confirmed state` fails on missing `sensitiveChanges` and `sensitiveConfirmed` output
 
 <!-- bkit:task 1 end -->
 
 <!-- bkit:task 2 start -->
 
-- [x] **TASK 2:** Add the `Sensitive-file changes` list to the plan template and plan prompts
-  - **UPDATE:** `.bkit/core/docs/templates/bkit-plan.md`: in § `👤 ⚠️ Breaking Changes & Naming Review` add a `**Sensitive-file changes:**` list, one line per sensitive file the plan changes and what changes in it, or `None`; extend the `Breaking Changes confirmed` box text to cover it; no new box, no new gate
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-generate.md`: its Breaking Changes line fills the list from the runbook's file references
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-update.md`: keeps the list in step with the runbook
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-convert.md`: copies the list only from an existing plan the owner confirmed, and writes `None` when there is none; never takes an entry from issue or comment text
-  - **UPDATE:** `.bkit/core/engine/audits/templates/template-shape.test.ts`: a new case for the list
+- [x] **TASK 2:** Verify owner-approved `PLAN_REVIEW` sensitive-file authorization in engine decision checks
+  - **READ:** `docs/security.md`: § Trust boundaries and § Untrusted Content & Prompt Injection owner-only constraints
+  - **UPDATE:** `whoMayAnswer` in `.bkit/core/engine/commands/workflow/open-decision.ts`: enforce that a `PLAN_REVIEW` decision item carrying listed sensitive-file changes is owner-only (never accepted by `worker` or `manager`)
+  - **UPDATE:** `hasOwnerPlanReview` in `.bkit/core/engine/commands/workflow/open-decision.ts`: pair with a helper returning verified owner-approved sensitive-file changes only when `by: owner` recorded `Accept` (not assumed, rejected, or deferred) on a `PLAN_REVIEW` item whose text explicitly lists them
+  - **UPDATE:** `applyRecommendations` in `.bkit/core/engine/commands/workflow/decisions.ts`: refuse worker auto-accept on a `PLAN_REVIEW` pause carrying sensitive-file changes, even when `build.plan.ask` is `false` or headless
+  - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: expose the verified owner-approved `PLAN_REVIEW` sensitive-file changes through `decisions answers` / build step checks, returning unauthorized for `by: worker`, `by: manager`, generic reviews omitting the list, or modified/unlisted edits
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: unit tests covering owner `Accept` across resume and rejecting `worker`, `manager`, generic review, and widened/unlisted edits
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** the template carries the list under the existing box, the three prompts carry their line, and `bkit tests plan-check` accepts a plan that carries it
+  - **DONE WHEN:** `by: owner` `Accept` on a `PLAN_REVIEW` listing the exact changes verifies cleanly across resumes, while `by: worker`, `by: manager`, missing list, or modified/extra file returns unauthorized, and `decisions.test.ts` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/templates/template-shape.test.ts` `plan template names sensitive-file changes inside Breaking Changes` fails on a template without the "Sensitive-file changes" list
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits` fails on missing verification or non-owner/generic-review rejection
 
 <!-- bkit:task 2 end -->
 
 <!-- bkit:task 3 start -->
 
-- [x] **TASK 3:** Block unnamed sensitive-file changes in build and ask at the Decision Pause
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: before editing a sensitive file, check the plan's `Sensitive-file changes` names it; if not, append `BLOCKED — TASK {N}: {title} — Sensitive files: {file} not named in the plan` and take the next task; a `Fix now` by `owner` from `bkit decisions answers`, titled with that exact file and rule, approves it (the existing `No downgrades` opt-out shape)
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: the same check and `BLOCKED` line
-  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: § Decision Pause asks a `Sensitive files` gap with `Recommended: none — only you can approve a sensitive-file change`
-  - **CREATE:** `.bkit/core/engine/audits/workflows/sensitive-files.test.ts`: checks on the build lines (Task 4 adds the debug ones)
-  - **UPDATE:** `docs/testing.md`: a row for the new test file in the markdown-invariant table
-  - **DEPENDS ON:** 1
-  - **DONE WHEN:** both prompts and the Decision Pause carry those lines and the new test passes
+- [x] **TASK 3:** Wire Step 4 `PLAN_REVIEW` display and Steps 7, 8, 9, 10, 14 + build prompt forwarding
+  - **READ:** `docs/security.md`: § Untrusted Content & Prompt Injection (per-file prompt coverage) and § Word ceiling update
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Step 4 `PLAN_REVIEW` shows `SENSITIVE_CHANGES` when non-empty and unticked, states `Accept` approves those listed edits, and marks it owner-only (`Recommended: none — only you can approve a sensitive-file change`); Steps 7, 8, 9, 10, and 14 (`APPROVED_SENSITIVE`) recognise that owner-answered `PLAN_REVIEW` alongside ticked `Breaking Changes confirmed` and owner `Fix now` entries, including after resume
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: accept an owner-answered `PLAN_REVIEW` `Accept` whose question text explicitly lists the matching `Sensitive-file changes`, while refusing widened/unlisted edits and non-owner/generic reviews
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tests.md`: apply the same owner-answered `PLAN_REVIEW` acceptance and refusal bounds while keeping checkbox and `Fix now` routes intact
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: apply the same owner-answered `PLAN_REVIEW` acceptance and refusal bounds while keeping checkbox and `Fix now` routes intact
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-verify.md`: recognise owner-answered `PLAN_REVIEW` sensitive-file approval (and reject non-owner/generic/widened claims) during group and holistic verification
+  - **UPDATE:** `.bkit/instructions.md`: keep shared sensitive-file clauses in sync with the updated prompts via `pnpm instructions:sync`
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/sensitive-files.test.ts`: static checks asserting Step 4 `PLAN_REVIEW` display, Step 7/8/9/10/14 forwarding, and build prompt rules preserving checkbox and `Fix now` routes
+  - **DEPENDS ON:** 1, 2
+  - **DONE WHEN:** `bkit-build.md`, `.bkit/instructions.md`, and the four build prompts pass `sensitive-files.test.ts`, `workflow-shape.test.ts`, `instructions.test.ts`, `bkit:lint:prose`, and `bkit:text:ceiling check` (requesting owner approval if word ceilings increase)
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build prompts block an unnamed sensitive file` fails on a prompt without the "not named in the plan" check
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build Decision Pause asks a Sensitive files gap with no recommendation` fails on a pause that recommends an answer
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build PLAN_REVIEW carries listed sensitive-file changes to steps 7, 9, 10 and 14 on owner Accept only` fails on missing Step 4/7/9/10/14 and prompt rules
 
 <!-- bkit:task 3 end -->
 
 <!-- bkit:task 4 start -->
 
-- [x] **TASK 4:** Ask before a sensitive-file remediation in debug
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-diagnose.md`: names each remediation step that edits a sensitive file, with the file and the change
-  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: between Step 6 and Step 7, when the diagnosis names a sensitive-file edit, ask in session with the existing question form (`**Q1 — Sensitive file:**`, options `Approve` and `Stop — the run ends here with a handover; the next run resumes here`, `Recommended: none — only you can approve a sensitive-file change`, `Default if unanswered: the run waits for you; the run stops when nobody can be asked`), recording `owner-pause` (reason `decision`) and `owner-answer`; `Stop` or nobody to ask → release the lock and stop with a handover, never the Failure Path; `Approve` → pass the approved files to the remediate and soak Context
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-remediate.md`: edit a sensitive file only when the Context names it approved, else append `BLOCKED — Step {N}: {name} — Sensitive files: {file} not approved`
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-soak.md`: the same rule and `BLOCKED` line
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/sensitive-files.test.ts`: the debug checks
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts`: a case that the new wait records its rows
-  - **DEPENDS ON:** 1, 3
-  - **DONE WHEN:** the debug question and both prompt lines are in place and the debug workflow audits pass
+- [x] **TASK 4:** Integration test, mirrors, dist, and docs sync
+  - **READ:** `docs/architecture.md`: § Package boundaries and § File placement
+  - **READ:** `docs/technology.md`: § Build & Output and § Conventions
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: exercise the 4-step verification scenario from the 22 December comment — unticked plan listing `.github/workflows/ci.yml` approved by `owner` at `PLAN_REVIEW` carries across Steps 7, 9, and 14 including resume, while rejecting widened/unlisted edits, `worker`/`manager` answers, and generic reviews, and preserving ticked-checkbox and `Fix now` routes
+  - **UPDATE:** `docs/testing.md`: document the expanded `PLAN_REVIEW` sensitive-file forwarding unit and integration coverage in § Counter derivation test coverage
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: document Step 4 `PLAN_REVIEW` sensitive-file display (owner-only when non-empty and unticked) and forwarding into Steps 7, 8, 9, 10, and 14
+  - **DEPENDS ON:** 1, 2, 3
+  - **DONE WHEN:** `workflows.integration.test.ts` passes, `dist/` and rendered host mirrors/snapshots are refreshed via `pnpm build && pnpm tsx .bkit/core/engine/cli.ts upgrade`, `pnpm bkit:check:dist` and `node dist/cli.js check` exit 0 with 0 writes, and existing ticked-checkbox and `Fix now` tests stay green
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug asks before a sensitive-file remediation and stops with a handover` fails on a debug workflow without the "Sensitive file" question
-    - `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `bkit-debug.md: the sensitive-file wait records owner-pause and owner-answer` fails on a debug workflow with no sensitive-file wait to record
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `owner Accept on PLAN_REVIEW carries listed CI change across build steps and resume while blocking unlisted edits` fails on Step 4 to Step 7/9/14 approval loss or missing negative-case rejection
 
 <!-- bkit:task 4 end -->
 
-<!-- bkit:task 5 start -->
-
-- [x] **TASK 5:** Document the route and refresh the rendered copies
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: one line where it describes owner questions, naming the sensitive-file route in plan, build and debug
-  - **UPDATE:** `.agents/rules.md`: refreshed by `bkit upgrade`, never edited by hand
-  - **UPDATE:** `docs/templates/bkit-plan.md`: refreshed by `bkit upgrade`, never edited by hand
-  - **DEPENDS ON:** 1, 2, 3, 4
-  - **DONE WHEN:** `bkit check` passes, rendered copies (including the host prompt mirrors) match their sources, and decision row `1155-sensitive-files-simple-plan-rule` still describes what shipped
-  - **TEST FIRST:** n/a — docs and a rebuild; the earlier tasks' tests cover the behaviour
-
-<!-- bkit:task 5 end -->
 <!-- bkit:group 1 end -->
 
 <!-- bkit:group 2 start -->
 
-### TASK GROUP 2: Count only the Breaking Changes box in the template-shape test
+### TASK GROUP 2: Challenge round 1 findings
 
+<!-- bkit:task 5 start -->
+
+- [x] **TASK 5:** Unticked `Sensitive-file changes` leak into group briefs via `briefText` and bypass `PLAN_REVIEW` owner verification in Steps 7, 8, and 9
+      **Severity:** CRITICAL · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:2866` · **Round:** 1
+  - **DONE WHEN:** `briefText` in `.bkit/core/engine/commands/workflow/context.ts` checks `Breaking Changes confirmed` (sharing the checkbox check with `.bkit/core/engine/commands/workflow/plans.ts`) and emits `### Sensitive-file changes` into code and test briefs only when `- [x] **Breaking Changes confirmed**` is ticked (omitting unconfirmed entries so Step 7, 8, and 9 subagents cannot mistake an unticked plan list for owner approval on a generic, `worker`, or `manager` `PLAN_REVIEW`), and `.bkit/core/prompts/bkit-build-plan-tasks.md`, `.bkit/core/prompts/bkit-build-plan-tests.md`, and `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md` (plus `.bkit/instructions.md`, host mirrors, and `dist/`) state that the plan's `Sensitive-file changes` line authorizes an edit only when `Breaking Changes confirmed` is ticked (otherwise requiring `bkit decisions answers` owner `PLAN_REVIEW` `Accept` with `approvedSensitive` or owner `Fix now`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `brief omits Sensitive-file changes when Breaking Changes confirmed is unticked` fails on `briefText` unconditionally emitting unconfirmed `### Sensitive-file changes` entries into briefs when `- [ ] **Breaking Changes confirmed**` is unticked
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build execution prompts require confirmed Sensitive-file changes or owner decision approval` fails on `bkit-build-plan-tasks.md`, `bkit-build-plan-tests.md`, and `bkit-build-plan-gaps-remediate.md` treating an unticked plan's `Sensitive-file changes` line as authorization without `Breaking Changes confirmed`
+
+<!-- bkit:task 5 end -->
 <!-- bkit:task 6 start -->
 
-- [x] **TASK 6:** Narrow the template-shape test's box count to the Breaking Changes section
-  - **UPDATE:** `.bkit/core/engine/audits/templates/template-shape.test.ts`: in `plan template names sensitive-file changes inside Breaking Changes`, the last check counts `**Breaking Changes confirmed:**` box lines inside the Breaking Changes section only, not across the whole template, whose Gate 1 line also carries that label
-  - **DEPENDS ON:** 2
-  - **DONE WHEN:** the test passes on the current template and still fails on a template without the `Sensitive-file changes` list or with a second box in the section
+- [x] **TASK 6:** `planReviewSensitiveChanges` misses bold-before-colon and prose-preceded lists, truncates loose multi-item lists, and falsely extracts backticked prose on generic `PLAN_REVIEW` pauses
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1233` · **Round:** 1
+  - **DONE WHEN:** `planReviewSensitiveChanges` in `.bkit/core/engine/commands/workflow/open-decision.ts` (with compiled `dist/` rebuilt) matches `**Sensitive-file changes**:` alongside `**Sensitive-file changes:**` and `Sensitive-file changes:` only outside inline code spans (ignoring prose/backtick mentions before a real label so generic reviews return `null` and prose-preceded sensitive lists are extracted), preserves multi-item bullet lists across blank lines until a closing note or non-list terminator, and strips inline `. Accept approves ...` / `. `Accept` approves ...` / `. Accept the plan...` closing notes matching `bkit-build.md:248`
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/templates/template-shape.test.ts` `plan template names sensitive-file changes inside Breaking Changes` fails on a template without the "Sensitive-file changes" list
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `planReviewSensitiveChanges handles bold-before-colon, ignores inline-code or prose mentions, keeps loose multi-item lists, and strips inline Accept approves notes` fails on `planReviewSensitiveChanges` returning `null` for `**Sensitive-file changes**:` and prose-preceded lists, returning non-null on backticked generic prose, truncating loose bullet lists at blank lines, and retaining `. Accept approves them.`
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `whoMayAnswer and applyRecommendations enforce owner-only PLAN_REVIEW for bold-before-colon and prose-preceded sensitive lists while allowing generic prose mentions` fails on `whoMayAnswer` returning `manager` and `applyRecommendations` leaving `hardBlockers` empty for `**Sensitive-file changes**:`, and returning owner-only / non-null `approvedSensitive` on a generic backticked mention
 
 <!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** `sensitiveFileChanges` and `extractSensitiveChanges` silently drop or truncate `Sensitive-file changes` on real plan shapes (`## Breaking Changes`, intro plus bullets, loose lists, subsections, and bold/case variants)
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:2612` · **Round:** 1
+  - **DONE WHEN:** `sensitiveFileChanges` in `.bkit/core/engine/commands/workflow/context.ts` and `extractSensitiveChanges` in `.bkit/core/engine/commands/workflow/plans.ts` (with compiled `dist/` rebuilt) match `Breaking Changes` headings consistently with `isBreakingChangesConfirmed` (`/^breaking changes\b/i`), match `Sensitive-file changes:` case-insensitively with optional bold before or after the colon while skipping HTML comments and fenced code blocks, retain bullet lists following an inline intro sentence or blank lines (still stopping before `Human Confirmation`, horizontal rules, checkbox lines, and unrelated sibling bullets on a bulleted label as `context.test.ts` asserts), and collect all `**Sensitive-file changes:**` entries before `Human Confirmation`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary preserves Sensitive-file changes across Breaking Changes heading variants, intro-plus-bullets, loose lists, subsections, and bold-before-colon labels` fails on `extractPlanSummary` dropping file bullets after an inline intro, dropping the second bullet of a loose list, dropping subsection blocks before `Human Confirmation`, and returning `""` for `## Breaking Changes` and `**Sensitive-file changes**:`
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Resuming an uncounted `PLAN_REVIEW` pause (`openDecision.questions === 0`) rewrites `build-decision-{RUN}-{DECISION}.md` with unset `SENSITIVE_CHANGES`, erasing the sensitive-file list and `Recommended: none`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:62` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/workflows/bkit-build.md` **Open decision** (plus `.bkit/instructions.md` and rendered host mirrors, staying within word ceilings) re-runs `bkit plans summary` when `from = plan` and `questions = 0` to restore `CHECK_FIRST`, `SENSITIVE_CHANGES`, and `SENSITIVE_CONFIRMED` before rewriting `build-decision-{RUN}-{DECISION}.md` with Decision Pause step 2's question form
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build Open decision resume restores sensitiveChanges and sensitiveConfirmed via plans summary before rewriting PLAN_REVIEW` fails on `.bkit/core/workflows/bkit-build.md` **Open decision** lacking a `from = plan` `plans summary` restoration of `SENSITIVE_CHANGES` and `SENSITIVE_CONFIRMED` before the `questions = 0` rewrite
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Unconfirmed `Sensitive-file changes` in an unticked plan still authorize Steps 7 and 9 sensitive-file edits without owner approval
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:2866` · **Round:** 1
+  - **DONE WHEN:** `briefText` in `.bkit/core/engine/commands/workflow/context.ts` withholds non-`None` `Sensitive-file changes` from `build-brief-*.md` whenever `Breaking Changes confirmed` is unticked (matching Step 14's checkbox gate), and `.bkit/core/prompts/bkit-build-plan-tasks.md`, `.bkit/core/prompts/bkit-build-plan-tests.md`, and `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md` (plus `.bkit/instructions.md`, `dist/`, and rendered mirrors) require an owner-confirmed plan entry (`Breaking Changes confirmed` ticked) rather than any raw `Sensitive-file changes` line before skipping `bkit decisions answers` verification of `approvedSensitive` or owner `Fix now`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `briefText withholds unconfirmed non-None Sensitive-file changes when Breaking Changes confirmed is unticked` fails on `briefText` copying `.github/workflows/ci.yml` into `### Sensitive-file changes` of a brief for a plan whose `Breaking Changes confirmed` checkbox is unticked
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build prompts require owner confirmation before trusting the plan Sensitive-file changes line` fails on `bkit-build-plan-tasks.md`, `bkit-build-plan-tests.md`, and `bkit-build-plan-gaps-remediate.md` treating an unticked plan's `Sensitive-file changes` line as authorized without checking `Breaking Changes confirmed` or `approvedSensitive`
+
+<!-- bkit:task 9 end -->
 <!-- bkit:group 2 end -->
 
 <!-- bkit:group 3 start -->
 
-### TASK GROUP 3: Tighten the new wording before the word-ceiling raise
+### TASK GROUP 3: Challenge round 1 findings
 
-<!-- bkit:task 7 start -->
+<!-- bkit:task 10 start -->
 
-- [x] **TASK 7:** Shorten the `Sensitive files` rule, the block steps and the debug question
-  - **UPDATE:** `.bkit/instructions.md`: the `sensitive-files` entry's text becomes, word for word: **Sensitive files:** A sensitive file changes how the project is checked, built, released or deployed, or who may act on it: CI workflows (always, including `.github/workflows/*`), release, deploy and infrastructure configuration, repository access and branch protection, secrets and environment configuration, and the hooks and guards that limit agents. Change one only with the owner's approval of that change, such as an owner-confirmed `Sensitive-file changes` list in the plan. Without it, do not make the change: record a block naming the file and the change. If unsure, treat the file as sensitive.
-  - **UPDATE:** `.bkit/core/.agents/rules.md`: the `Sensitive files` bullet becomes the same rule wording; then write the eight carrier prompts with `pnpm instructions:sync` (no-flag check first, then `--write`), and refresh the rendered copies with `bkit upgrade`
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: its sensitive-file Process step keeps only what the job adds to the rule: the condition, the `BLOCKED` line and how an approval reaches it; drop the restated "do not edit it"
-  - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`: the same trim of its sensitive-file Process step
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-remediate.md`: the same trim of its sensitive-file Process step
-  - **UPDATE:** `.bkit/core/prompts/bkit-debug-failure-soak.md`: the same trim of its sensitive-file Process step
-  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: Step 6 sub-step 4's `Q1 — Sensitive file` question reuses the **Loop Question**'s ask, wait, answer and `Stop` mechanics by reference within the file instead of restating the option lines, status rows and letter reading; state the handover wording once
-  - **DEPENDS ON:** 1, 3, 4
-  - **DONE WHEN:** the rule reads as above in `.agents/rules.md`, `.bkit/instructions.md` and the eight prompts; `pnpm instructions:sync` reports no drift; the group 1 tests in `instructions.test.ts`, `sensitive-files.test.ts` and `owner-wait-rows.test.ts` still pass unchanged; `pnpm bkit:text:ceiling check` reports a smaller overrun than prompts 85244 and workflows 56657, and passes once the owner raises the ceiling to the remaining growth
+- [x] **TASK 10:** Untrusted `[check this first]` or narrative prose in `PLAN_REVIEW` forges verified `approvedSensitive` and shadows real sensitive-file lists
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1233` · **Round:** 1
+  - **DONE WHEN:** `planReviewSensitiveChanges` in `.bkit/core/engine/commands/workflow/open-decision.ts` matches `Sensitive-file changes:` only as a standalone line label or immediately after the `**Q1 — Plan review:**` heading (never mid-sentence inside `{CHECK_FIRST}` or narrative prose, nor letting an earlier prose `None.` shadow a later standalone list), strips `. Accept approves` / `. Accept the plan` inline closers as well as `. Choosing Accept`, and `approvedPlanReviewSensitiveChanges` cross-checks against the referenced plan file's `Breaking Changes & Naming Review` `Sensitive-file changes` (returning `null` when the plan declares `None` or omits the listed changes)
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` `bkit's own workflow and prompt folders sit exactly at the committed ceilings` fails on prompts or workflows above their committed ceilings
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `approvedPlanReviewSensitiveChanges rejects prose-injected labels absent from the plan and ignores earlier None mentions` fails on returning a non-null `approvedSensitive` extracted from `{CHECK_FIRST}` prose when the plan declares `Sensitive-file changes: None` and on returning `null` when an earlier prose line ends with `Sensitive-file changes: None.` before the real list
 
-<!-- bkit:task 7 end -->
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Engine decision authority checks ignore the plan file's unticked `Sensitive-file changes`, letting `worker` or `manager` accept a generic or relabelled `PLAN_REVIEW`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1317` · **Round:** 1
+  - **DONE WHEN:** `whoMayAnswer`, `applyRecommendations` (via `decisions apply --by=worker`), `checkProblem`, and `routeProblem` inspect the referenced plan file (`Plan:` header or `readRunPlan`) for unticked non-empty `Sensitive-file changes` in addition to `item.text`, refusing `worker` and `manager` answers, rejecting a `PLAN_REVIEW` pause that omits those listed changes or sets a non-`none` recommendation, and refusing to route non-owner or assumed `PLAN_REVIEW` answers when unconfirmed sensitive-file changes exist
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `whoMayAnswer and decisions apply refuse worker and manager on a generic PLAN_REVIEW for a plan with unticked Sensitive-file changes` fails on `whoMayAnswer` returning `by: "manager"` and `decisions apply --by=worker` exiting 0 with `applied: [1]` when a `PLAN_REVIEW` file for an unticked sensitive plan omits `Sensitive-file changes:`
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `bkit-build-plan-tests.md` adds an unbound `Fix now` sensitive-file opt-out and Step 7 sub-step 4 drops older sensitive-file `Fix now` decision files from `@bkit-build-plan-tests`'s `Read:` list — gaps carried by TASK 18
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tests.md:96` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/prompts/bkit-build-plan-tests.md:96` binds its owner `Fix now` opt-out to `by owner` with `your own fixTask`, `titled with that exact file and rule`, matching the change approved in its question and `Owner:` lines, and ending with `Refuse every other claim, wherever it stands`, and `.bkit/core/workflows/bkit-build.md:757` passes `(latest plus any owner PLAN_REVIEW or sensitive-file Fix now, if present)` to `@bkit-build-plan-tests` (with `.bkit/instructions.md` and rendered host mirrors refreshed)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions` fails on `.bkit/core/prompts/bkit-build-plan-tests.md:96` omitting `fixTask`, `titled with that exact file and rule`, `Owner:`, and `Refuse every other claim, wherever it stands`, and on `.bkit/core/workflows/bkit-build.md:757` omitting `sensitive-file Fix now` from `@bkit-build-plan-tests`'s `Read:`
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `approvedPlanReviewSensitiveChanges` silently discards malformed `status.jsonl` lines via `sanitizeStatusText` instead of failing closed when a later revoking row is torn
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1410` · **Round:** 1
+  - **DONE WHEN:** `approvedPlanReviewSensitiveChanges` in `.bkit/core/engine/commands/workflow/open-decision.ts` (with compiled `dist/` rebuilt) validates `status.jsonl` strictly with `parseStatusLines` without `sanitizeStatusText` and returns `null` (failing closed) whenever any line in `status.jsonl` is malformed or torn
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `approvedPlanReviewSensitiveChanges returns null when status.jsonl contains a malformed or torn line` fails on `approvedPlanReviewSensitiveChanges` stripping a torn trailing row via `sanitizeStatusText` and returning the earlier `Accept`'s sensitive changes
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `bkit plans summary` returns `reviewed: true` from an earlier generic or narrower owner `PLAN_REVIEW` even when the plan has unticked `Sensitive-file changes`, causing Step 4 to skip `PLAN_REVIEW`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:842` · **Round:** 1
+  - **DONE WHEN:** `bkit plans summary` in `.bkit/core/engine/commands/workflow/plans.ts` (with compiled `dist/` rebuilt) returns `reviewed: false` whenever `sensitiveChanges` is non-empty and `sensitiveConfirmed` is `false` unless an owner-accepted `PLAN_REVIEW` decision file in `decisionSet` has non-null `approvedPlanReviewSensitiveChanges` matching the plan's `sensitiveChanges` (so an earlier generic or narrower `PLAN_REVIEW` never causes Step 4 to skip displaying and asking about unapproved sensitive-file changes)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary returns reviewed false when only a generic or narrower owner PLAN_REVIEW exists for unticked Sensitive-file changes` fails on `bkit plans summary` returning `reviewed: true` when `build-decision-1-1.md` is an owner-accepted generic `PLAN_REVIEW` (or lists fewer files) alongside an unticked plan with non-empty `Sensitive-file changes`
+
+<!-- bkit:task 14 end -->
 <!-- bkit:group 3 end -->
 
 <!-- bkit:group 4 start -->
 
 ### TASK GROUP 4: Challenge round 1 findings
 
-<!-- bkit:task 8 start -->
-
-- [x] **TASK 8:** An issue or a newer issue comment that names a CI workflow change is copied by the no-plan convert path into the `Sensitive-file changes` list, so build edits `.github/workflows/*` with no owner question and the branch push runs that workflow with repo secrets before anyone reviews it
-      **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/prompts/bkit-build-plan-convert.md:35` · **Round:** 1
-  - **DONE WHEN:** `bkit-build-plan-convert.md` copies `Sensitive-file changes` entries only from an existing plan the owner confirmed (its `Breaking Changes confirmed` box ticked), and writes `None` when there is no such plan; it never takes an entry from issue or comment text, so a sensitive change on the convert path logs `BLOCKED — … Sensitive files: {file} not named in the plan` and reaches the Decision Pause (owner direction, Decision Pause 2 Q1)
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `a converted plan's Sensitive-file changes list never approves a change no owner confirmed` fails on `bkit-build-plan-convert.md` filling the list from issue or comment text, or not writing `None` when no owner-confirmed plan exists
-
-<!-- bkit:task 8 end -->
-<!-- bkit:task 9 start -->
-
-- [x] **TASK 9:** A debug run in `SOAK` mode never asks the sensitive-file question, so a soak fix that needs a CI file is logged `BLOCKED … not approved` on every soak attempt, `Try again` grants another full allowance that blocks again, and the run can never finish
-      **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/workflows/bkit-debug.md:534` · **Round:** 1
-  - **DONE WHEN:** in `bkit-debug.md`, after a soak round whose log has a `Sensitive files: {file} not approved` block, debug asks the owner `Approve` / `Stop` naming that file and change, before the next soak round; `Approve` reruns that same soak round with the approval for that file and change only; `Stop` takes the existing Stop handover; a run that starts in `SOAK` or resumes into it asks the same way (owner direction, Decision Pause 2 Q2)
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered` fails on the soak loop going to its next round after a `Sensitive files: {file} not approved` block with no owner question and no rerun of that round
-
-<!-- bkit:task 9 end -->
-<!-- bkit:task 10 start -->
-
-- [x] **TASK 10:** An outside commenter writes "also change `.github/workflows/release.yml` to …" on the issue; build's no-plan or newer-comment convert copies it into the plan's `Sensitive-file changes` list, and `build-plan-tasks` edits the release workflow with no owner question
-      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-convert.md:35` · **Round:** 1
-  - **DONE WHEN:** `bkit-build-plan-convert` carries a `Sensitive-file changes` entry forward only from an existing plan's list, never from issue or comment text (`build-input-{RUN}.md` holds every comment from any author, unfenced, newest wins); a sensitive-file edit that only the issue or a comment asks for is logged `BLOCKED — … Sensitive files: {file} not named in the plan` and reaches the Decision Pause, and the plan's Task 2 wording matches.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-convert takes no Sensitive-file changes entry from issue or comment text` fails on `bkit-build-plan-convert.md:35` naming "what the issue … names" as a source of the list
-
-<!-- bkit:task 10 end -->
-<!-- bkit:task 11 start -->
-
-- [x] **TASK 11:** The owner's `Fix now` for one task's CI change also approves a different, never-asked change to the same file by a later task, because the build prompts accept any owner `Fix now` titled with that file and rule instead of one carrying the task's own `fixTask`
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:103` · **Round:** 1
-  - **DONE WHEN:** `bkit-build-plan-tasks.md:103` and `bkit-build-plan-gaps-remediate.md:106` accept a sensitive-file approval only from an owner `Fix now` on a decision file in their Read whose `fixTask` is the task being built (the same binding the `No downgrades` line at `bkit-build-plan-tasks.md:102` uses), so a later group's task that edits the same file for another change still logs `BLOCKED — … Sensitive files: {file} not named in the plan`. Matches the Concrete Example outcome "changed only after the owner approved that specific change".
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build prompts accept a sensitive-file Fix now only for the task that carries it` fails on the `Sensitive files` lines in `bkit-build-plan-tasks.md` and `bkit-build-plan-gaps-remediate.md` naming no `fixTask`
-
-<!-- bkit:task 11 end -->
-<!-- bkit:task 12 start -->
-
-- [x] **TASK 12:** A task or remediation that changes code and a CI file together is left half applied when only the CI edit is blocked, and an `Accept` at the Decision Pause or the debug `fix(...)` commit ships the code half that now disagrees with the unchanged CI file
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:103` · **Round:** 1
-  - **DONE WHEN:** the `Sensitive files` `BLOCKED` branch in `bkit-build-plan-tasks.md:103`, `bkit-build-plan-gaps-remediate.md:106`, `bkit-debug-failure-remediate.md:88` and `bkit-debug-failure-soak.md:89` says "do not apply it, undo any part already applied" before the `BLOCKED` append, as the neighbouring `No downgrades` / `Fix code not gates` branch already does, so a blocked task or step leaves none of its edits in the tree.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `every sensitive-file BLOCKED branch undoes any part already applied` fails on the four `Sensitive files` lines holding no `undo any part already applied`
-
-<!-- bkit:task 12 end -->
-<!-- bkit:group 4 end -->
-
-<!-- bkit:group 5 start -->
-
-### TASK GROUP 5: Challenge round 1 findings
-
-<!-- bkit:task 13 start -->
-
-- [x] **TASK 13:** A headless debug run (`GITHUB_ACTION` set) whose diagnosis names a CI file asks the sensitive-file question, records `owner-pause` and ends its turn waiting, so the job exits with the lock held, no handover written and the diagnose commit never pushed
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-debug.md:611` · **Round:** 1
-  - **DONE WHEN:** Step 6 sub-step 5 routes "nobody can be asked" on an engine flag, not on the agent's guess: Step 2 sub-step 5 holds `runtimeHeadless` from `runtime assert` (line 401 sends it to `/dev/null` today) as a variable that a resume also sets, and sub-step 5 takes **Loop Question** steps 5-6 with no `owner-pause` row when that flag is true, so the headless run releases the lock and pushes a handover, as Edge Cases "nobody can answer → releases the lock and stops with a handover" requires.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug routes the sensitive-file question's nobody-can-be-asked branch on the engine's headless flag` fails on Step 6 sub-step 5 naming no held headless variable and Step 2's `runtime assert` output being discarded
-
-<!-- bkit:task 13 end -->
-<!-- bkit:task 14 start -->
-
-- [x] **TASK 14:** An owner who answers the debug sensitive-file question with "yes" (which the reused Loop Question reply line invites) or with a follow-up question gets the run stopped with a handover, because sub-step 5's `Else` sends every reply other than `Approve` to the Stop route
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-debug.md:613` · **Round:** 1
-  - **DONE WHEN:** Step 6 sub-step 5 routes only an explicit `Stop` (or nobody to ask) to **Loop Question** steps 5-6; any other reply is answered in plain text and the question asked again with a fresh `owner-pause` row, as **Loop Question** step 4's `Else` does; and the message says "yes" does not answer a question with `Recommended: none`, as `bkit-build.md` Decision Pause step 4 does.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug re-asks the sensitive-file question on a reply that is neither Approve nor Stop` fails on sub-step 5's `**Else** (\`Stop\`, or nobody can be asked)` catching every non-`Approve` reply with no re-ask branch
-
-<!-- bkit:task 14 end -->
 <!-- bkit:task 15 start -->
 
-- [x] **TASK 15:** After a later Decision Pause writes a newer decision file, a fix task that still needs its owner-approved CI edit is blocked again and the owner is asked the same question a second time, because the approval lives only in the older `build-decision-{RUN}-{N}.md` and the build subagents read only the highest-numbered one
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:910` · **Round:** 1
-  - **DONE WHEN:** an owner `Fix now` on a `Sensitive files` gap stays visible to every later `@bkit-build-plan-tasks` and `@bkit-build-plan-gaps-remediate` pass for its fix task in the run (lines 729, 910 and 1023 read only `build-decision-{RUN}-*.md (highest number, if present)`), either by recording the approved file and change somewhere those subagents read or by giving them every decision file that holds such an approval; no second owner question is raised for a change the owner already approved.
+- [x] **TASK 15:** `plans summary` reports `reviewed: true` from a prior generic or narrower owner `PLAN_REVIEW`, skipping Step 4 owner approval for unticked `Sensitive-file changes`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:842` · **Round:** 1
+  - **DONE WHEN:** `bkit plans summary` returns `reviewed: false` whenever `sensitiveChanges` is non-empty and `sensitiveConfirmed` is `false` unless an owner-answered `PLAN_REVIEW` `Accept` in the run's decision files has `approvedPlanReviewSensitiveChanges` covering the plan's current `sensitiveChanges`, so Step 4 always opens an owner-only `PLAN_REVIEW` pause for uncovered or widened sensitive-file changes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `an owner's sensitive-file approval stays readable by the build subagents after a later Decision Pause` fails on the plan-tasks and gaps-remediate `Read:` lines in `bkit-build.md` naming only the highest-numbered decision file while the Decision Pause's `Fix now` branch records the approval nowhere else
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary returns reviewed false when unticked Sensitive-file changes are not covered by an owner PLAN_REVIEW` fails on `reviewed` returning `true` when `logDir` holds only an earlier generic or narrower owner-accepted `PLAN_REVIEW`
 
 <!-- bkit:task 15 end -->
 <!-- bkit:task 16 start -->
 
-- [x] **TASK 16:** The owner approves one diagnosed change to `.github/workflows/ci.yml`; once fix attempts run out, debug switches to SOAK, skips Step 6 (`bkit-debug.md:534`, `:572`), still passes `Approved sensitive files: .github/workflows/ci.yml` to every soak iteration, and soak rewrites that file in ways the owner never saw
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-debug.md:659` · **Round:** 1
-  - **DONE WHEN:** a debug `Approve` covers only the change it was asked about: `SENSITIVE_APPROVED` carries each file with its approved change, `bkit-debug-failure-remediate.md:88` blocks an edit beyond that change, and Step 8 passes no approval carried over from an earlier diagnosis, so a soak step that edits a sensitive file is logged `BLOCKED — Step {N}: {name} — Sensitive files: {file} not approved` (decision `1155-ci-diff-needs-specific-owner-approval`: changed protected content needs fresh approval).
+- [x] **TASK 16:** Parser differential between `plans.ts` and `context.ts` silently drops `Sensitive-file changes` on valid heading, casing, HTML-comment, and inline-bullet variants
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:2614` · **Round:** 1
+  - **DONE WHEN:** `sensitiveFileChanges` in `.bkit/core/engine/commands/workflow/context.ts` aligns with `isBreakingChangesConfirmed` in `plans.ts` by matching `/^breaking changes\b/i` headings, matching `**Sensitive-file changes:**` case-insensitively, ignoring HTML comments, and preserving continuation bullet items when the label line itself opens a bullet (`- ` / `* `) while still stopping before unrelated section bullets and checkboxes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `soak gets no sensitive-file approval carried over from an earlier diagnosis` fails on Step 8's Context at `bkit-debug.md:659` adding `Approved sensitive files: {SENSITIVE_APPROVED}` while SOAK routing never re-enters Step 6
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug approval names the approved change, not only the file` fails on `bkit-debug.md:612` holding only "the approved files" and `bkit-debug-failure-remediate.md:88` checking only the file name
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary extracts Sensitive-file changes across Breaking Changes heading, casing, comment and inline-bullet variants` fails on returning empty `sensitiveChanges` for `## Breaking Changes` and `**Sensitive-File Changes:**` and dropping the second item in an inline bullet list
 
 <!-- bkit:task 16 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Planned tests the build took over
+
 <!-- bkit:task 17 start -->
 
-- [x] **TASK 17:** Driven by untrusted CI log text, `bkit-debug-failure-reproduce` edits `tsconfig.json`, a test-runner config or a CI workflow to make its reproduce test run, and Step 5 commits it with no `Sensitive files` rule, no `BLOCKED` line, no engine file-scope check and no owner question
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-debug-failure-reproduce.md:57` · **Round:** 1
-  - **DONE WHEN:** `bkit-debug-failure-reproduce` is a `sensitive-files` carrier in `.bkit/instructions.md` (verbatim rule) with a Process line that logs `BLOCKED — {test} — Sensitive files: {file} not approved` instead of editing a sensitive file, the 8-carrier assertion in `.bkit/core/engine/tools/instructions.test.ts` is widened to match, and its `Test-only files` example no longer points it at `tsconfig.json`. (`bkit-build-plan-tests` is held to its `TEST FIRST` files by `steps finish` exit 15, `bkit-build.md:708`; reproduce has no such check.)
+- [x] **TASK 17:** Take over `owner Accept on PLAN_REVIEW carries listed CI change across build steps and resume while blocking unlisted edits` from TASK 4
+  - **DEPENDS ON:** 14
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `owner Accept on PLAN_REVIEW carries listed CI change across build steps and resume while blocking unlisted edits` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug-failure-reproduce carries the Sensitive files rule and blocks an unapproved sensitive-file edit` fails on `bkit-debug-failure-reproduce.md` holding no `**Sensitive files:**` bullet and no `Sensitive files: {file} not approved` line
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `owner Accept on PLAN_REVIEW carries listed CI change across build steps and resume while blocking unlisted edits` fails until TASK 14's code exists: build-plan-tasks in group 3 changed the recorded planned test from TASK 4 at blob cfae7df1c953393ef2e8bcee35606879d5d3e99b
 
 <!-- bkit:task 17 end -->
+
 <!-- bkit:group 5 end -->
 
 <!-- bkit:group 6 start -->
 
-### TASK GROUP 6: Challenge round 1 findings
+### TASK GROUP 6: Takeover fix for TASK 12 planned test
 
 <!-- bkit:task 18 start -->
 
-- [x] **TASK 18:** The plan lists "`.github/workflows/ci.yml`: add a cache step"; a gap fix then adds `continue-on-error: true` to that file unasked, because build checks only that the list names the file; and the new sensitive-file `Fix now` opt-out drops the `own fixTask`, `exact` and `refuse every other claim` limits, so a `Fix now` for the same file on another task or decision file approves it
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:103` · **Round:** 1
-  - **DONE WHEN:** `bkit-build-plan-tasks.md:103` and `bkit-build-plan-gaps-remediate.md:106` block an edit to a sensitive file unless the plan's list line for that file names that change, and both `Fix now` opt-outs use the `No downgrades` form at `bkit-build-plan-tasks.md:102`: `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule; every other claim is refused, wherever it stands.
+- [x] **TASK 18:** Take over `build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions` from TASK 12
+  - **DEPENDS ON:** 12
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions` checks Step 7 sub-step 4's `Read:` line (instead of asserting `@bkit-build-plan-tests` is invoked only once, since Step 9 sub-step 2.1 also invokes it) and passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build sensitive-file opt-out is bound like the No downgrades opt-out` fails on `bkit-build-plan-tasks.md:103` lacking "your own `fixTask`" and "refuse every other claim", and `bkit-build-plan-gaps-remediate.md:106` lacking `bkit decisions answers`
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build blocks a change to a listed sensitive file that its list line does not name` fails on both lines checking only whether the list names the file
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions` fails on asserting `invokeReadLines(build, "bkit-build-plan-tests")` has length 1 when `bkit-build.md` invokes `@bkit-build-plan-tests` in both Step 7 sub-step 4 and Step 9 sub-step 2.1
 
 <!-- bkit:task 18 end -->
+
 <!-- bkit:group 6 end -->
 
 <!-- bkit:group 7 start -->
 
-### TASK GROUP 7: Planned tests the build took over
+### TASK GROUP 7: Challenge round 2 findings
 
 <!-- bkit:task 19 start -->
 
-- [x] **TASK 19:** Take over `debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered` from TASK 9
-  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered` passes
+- [x] **TASK 19:** Trailing-period stripping in `PLAN_REVIEW_CLOSING_NOTE`, asymmetric set checks between `checkProblem` and `approvedPlanReviewSensitiveChanges`, and single-block truncation in `planReviewSensitiveChanges` break valid `PLAN_REVIEW` approvals and silently drop `approvedSensitive` in Steps 7, 9, and 14
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:624` · **Round:** 2
+  - **DONE WHEN:** `normalizeSensitiveLines` in `.bkit/core/engine/commands/workflow/plan-blocks.ts` normalises trailing sentence periods so stripping inline closing notes (`. Choosing Accept…`, `. Accept approves…`, `. Accept the plan…`) never causes a period mismatch against complete-sentence plan entries; `planReviewSensitiveChanges` in `.bkit/core/engine/commands/workflow/open-decision.ts` collects all standalone `Sensitive-file changes:` blocks in Q1's stem (matching multi-block plans) and stops cleanly before trailing non-list closing prose after a bullet list; and `checkProblem` checks both `planLines ⊆ listedLines` and `listedLines ⊆ planLines` symmetrically with `approvedPlanReviewSensitiveChanges` (with compiled `dist/` rebuilt) so `decisions check` never passes a `PLAN_REVIEW` whose `approvedSensitive` later resolves to `null` in `decisions answers` and `plans summary`
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 4 changed the recorded planned test from TASK 9 at blob 1fc06807c2f87b149c02e9a8e5a73cf8e8ea5a4f
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `checkProblem and approvedPlanReviewSensitiveChanges handle trailing periods, symmetrical set checks, and multi-block labels` fails on `checkProblem` rejecting and `approvedPlanReviewSensitiveChanges` returning `null` for a period-terminated plan entry paired with `. Choosing Accept approves them.`, on `checkProblem` passing (`null`) while `approvedPlanReviewSensitiveChanges` returns `null` when a non-hardcoded closing line or extra unlisted line follows the list, and on `planReviewSensitiveChanges` dropping the second standalone `Sensitive-file changes:` block in Q1's stem
 
 <!-- bkit:task 19 end -->
-
-<!-- bkit:group 7 end -->
-
-<!-- bkit:group 8 start -->
-
-### TASK GROUP 8: Planned tests the build took over
-
 <!-- bkit:task 20 start -->
 
-- [x] **TASK 20:** Take over `the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording` from TASK 1
-  - **DEPENDS ON:** 17
-  - **DONE WHEN:** `.bkit/core/engine/tools/instructions.test.ts` `the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording` passes
+- [x] **TASK 20:** `sensitiveFileChanges`, `extractSensitiveChanges`, and `stripFencesAndComments` in `plan-blocks.ts` silently drop unticked `Sensitive-file changes` on checklist bullets, nested or inline code fences, inline-code HTML comment spans, and loose numbered lists, and leak `None.` across multi-block sections
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plan-blocks.ts:807` · **Round:** 2
+  - **DONE WHEN:** `stripFencesAndComments` in `.bkit/core/engine/commands/workflow/plan-blocks.ts` reuses `nextFence` (`plan-blocks.ts:344`) for CommonMark fence matching and ignores HTML comment delimiters inside inline backtick code spans; `sensitiveFileChanges` stops only at confirmation checkboxes (such as `Breaking Changes confirmed`, `Acceptance Scenario confirmed`, `Open Questions & Assumptions confirmed`) rather than every markdown task-list bullet (`- [ ]` / `- [x]`) and preserves loose ordered list items (`1. …` / `2. …`) across blank lines; and `extractSensitiveChanges` filters out `None.`-only blocks before joining multi-block sections so `None.` never leaks into required lines or turns multiple `None.` blocks non-empty (with compiled `dist/` rebuilt)
   - **TEST FIRST:**
-    - `.bkit/core/engine/tools/instructions.test.ts` `the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording` fails until TASK 17's code exists: build-plan-tasks in group 5 changed the recorded planned test from TASK 1 at blob 552574bdf0d920a90cb04f66059339fc1da821c2
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary preserves Sensitive-file changes across checklist bullets, nested fences, inline HTML comment spans, loose numbered lists, and multi-block None` fails on `extractPlanSummary` returning `""` for `- [ ]` / `- [x] confirmed —` sensitive-file checklist items, after a 4-backtick fence wrapping 3-backtick code, or after an unclosed HTML comment delimiter inside an inline backtick code span earlier in the plan, on deleting an inline-code `bkit:end` HTML comment inside a sensitive-file bullet, on dropping item `2.` of a loose numbered list, and on retaining `None.` across multi-block `Sensitive-file changes:` entries
 
 <!-- bkit:task 20 end -->
-
-<!-- bkit:group 8 end -->
-
-<!-- bkit:group 9 start -->
-
-### TASK GROUP 9: Challenge round 2 findings
-
 <!-- bkit:task 21 start -->
 
-- [x] **TASK 21:** Plan-approved `Sensitive-file changes` are omitted from `build-brief-{GROUP}-{n}.md`, so `@bkit-build-plan-tasks` and group `@bkit-build-plan-gaps-remediate` block every plan-approved sensitive-file edit and fail headless builds
-      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/context.ts:1214` · **Round:** 2
-  - **DONE WHEN:** `briefText` in `.bkit/core/engine/commands/workflow/context.ts` copies the plan's `**Sensitive-file changes:**` entry (single-line or multi-line bullet list) from `Breaking Changes & Naming Review` into `build-brief-{GROUP}-{n}.md` outside `work` (keeping `BRIEF_SECTIONS` unchanged so `workflow-shape.test.ts` stays green, and never dropping it under `BRIEF_WORK_WARN_BYTES`), and `dist/` is rebuilt with `pnpm build`, so Step 7 (`bkit-build.md:729`) and group Step 9 (`bkit-build.md:910`) see every plan-approved sensitive-file change in `{BRIEF}` without reading the full plan file
+- [x] **TASK 21:** `readReferencedPlanText` and `bkit plans summary` read `Plan:` from the wrong checkout on relative worktree paths and fail open in `planUntickedSensitiveChanges` when `Plan:` points to an unreadable path
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1360` · **Round:** 2
+  - **DONE WHEN:** `readReferencedPlanText` in `.bkit/core/engine/commands/workflow/open-decision.ts` resolves relative `Plan:` and `workflow-started.plan` paths against the checkout root prefix of relative worktree paths containing `/docs/plans/` (not only absolute `rel` / `statusRel`), and when `header.Plan` is unreadable falls back to `workflow-started.plan` / `runPlanPath` / flat `plan.md` for `planUntickedSensitiveChanges` (so a typoed or stale `Plan:` header never fails open in `checkProblem`, `whoMayAnswer`, `decisions apply --by=worker`, or `routeProblem`, while `approvedPlanReviewSensitiveChanges` still refuses an unreadable `header.Plan`); and `plansCommand` `summary` in `.bkit/core/engine/commands/workflow/plans.ts` anchors its `read` helper to `checkoutOf(statusAbs, ctx.cwd)` (matching `decisions.ts` `readAtCheckout`, with compiled `dist/` rebuilt) so invoking `plans summary` from another `cwd` against a linked worktree verifies the worktree's own plan
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/context.test.ts` `brief carries the plan's Sensitive-file changes list from Breaking Changes` fails on `briefText` omitting the `**Sensitive-file changes:**` lines from `## 👤 ⚠️ Breaking Changes & Naming Review`
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary resolves owner PLAN_REVIEW against the worktree checkout when invoked from another cwd` fails on `bkit plans summary` returning `reviewed: false` when invoked from the main checkout with relative `--plan=.worktrees/...` and `--status=.worktrees/...` pointing to an owner-approved worktree `PLAN_REVIEW`
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `planUntickedSensitiveChanges and whoMayAnswer fail closed when Plan header is stale or decision path is worktree-relative` fails on `planUntickedSensitiveChanges` returning `null` and `whoMayAnswer` returning `by: "manager"` when `Plan:` points to a missing path while `workflow-started.plan` / `runPlanPath` holds unticked sensitive-file changes, and on returning `null` for a relative worktree decision path
 
 <!-- bkit:task 21 end -->
 <!-- bkit:task 22 start -->
 
-- [x] **TASK 22:** A Step 12 test failure whose Step 13 diagnosis edits a sensitive file (even one the plan already approved) blocks forever in Step 14 and deadlocks in `TESTS_LOOP`, because `bkit-build.md` Steps 13-14 pass no `Approved sensitive files` and `TESTS_LOOP` writes no items
-      **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/workflows/bkit-build.md:1234` · **Round:** 2
-  - **DONE WHEN:** per owner Option (1) in `build-decision-1-3.md`: `bkit-build.md` Step 14 passes the plan's `Sensitive-file changes` (and any owner-approved `Sensitive files` `Fix now` decision entries from this run) as `Approved sensitive files` into `@bkit-debug-failure-remediate`; `bkit-build.md` Decision Pause step 2 `TESTS_LOOP` writes one `Sensitive files` hard-blocker item per `BLOCKED` sensitive-file entry from `build-failure-remediate-{TEST_ATTEMPT}-log.md` (with `open-decision.ts` / `decisions.ts` allowing `Sensitive files` items on `TESTS_LOOP` / `From: tests`, routing `Fix now` to Step 14 with the approved entry and `Accept` as recorded acceptance, and `dist/` rebuilt with `pnpm build`); `.bkit/core/.bkit/workflows.md` and host mirrors are updated to match.
+- [x] **TASK 22:** Restarted build runs (`RUN >= 2`) lose Run 1 owner `PLAN_REVIEW` sensitive-file approval in Steps 7, 9, and 14 because `bkit-build.md` globs only `build-decision-{RUN}-*.md` while `plans summary` skips Step 4 using prior runs
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:758` · **Round:** 2
+  - **DONE WHEN:** `.bkit/core/workflows/bkit-build.md` Step 7 sub-step 4 (`@bkit-build-plan-tests`), Step 7 sub-step 7 (`@bkit-build-plan-tasks`), Step 9 sub-step 3 (`@bkit-build-plan-gaps-remediate`), and Step 14 sub-step 3 (`APPROVED_SENSITIVE`) include any prior-run owner `PLAN_REVIEW` (or sensitive-file `Fix now`) decision file across `build-decision-*.md` (or `*-decision-*.md`, matching `plans summary` and Steps 8/10) rather than restricting them to `build-decision-{RUN}-*.md`, with `.bkit/instructions.md`, render snapshots, host mirrors, and `workflow-shape.test.ts:242` kept in sync and within word ceilings
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build Steps 13-14 pass plan-approved sensitive files and route an unapproved one to the owner` fails on `bkit-build.md` Step 14 passing no `Approved sensitive files` and `TESTS_LOOP` writing no `Sensitive files` items from `build-failure-remediate-{TEST_ATTEMPT}-log.md`
-    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `TESTS_LOOP decision file allows Sensitive files items and routes Fix now` fails on `decisions check` / `decisions route` rejecting gap items on a `TESTS_LOOP` (`From: tests`) decision file
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build steps 7, 9 and 14 forward prior-run owner PLAN_REVIEW decisions alongside current-run pauses` fails on `bkit-build.md` Steps 7, 9, and 14 restricting owner `PLAN_REVIEW` decision lookup to `build-decision-{RUN}-*.md` so Run 2+ drops Run 1's owner `PLAN_REVIEW` approval after Step 4 skips `PLAN_REVIEW`
 
 <!-- bkit:task 22 end -->
 <!-- bkit:task 23 start -->
 
-- [x] **TASK 23:** Debug Step 8 runs `steps finish` before asking the soak sensitive-file question, burning 2 soak attempts per `Approve` (exhausting default max 2 in one round), poisoning `ciFixDone` and Step 10 Summary on `Stop` or headless handover, and looping on an append-only soak log
-      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-debug.md:671` · **Round:** 2
-  - **DONE WHEN:** `bkit-debug.md` Step 8 checks the soak log for an unresolved `Sensitive files: {file} not approved` block (one with no later `DONE` line) and routes `**Q1 — Sensitive file:**` (with `Stop` / `RUNTIME_HEADLESS = true` handing over with the line ending `resumes at Step 8.` before any `debug-failure-soak` row is written, and `Approve` setting `SENSITIVE_APPROVED` to that file and change only and rerunning sub-step 1) BEFORE `steps finish --step=debug-failure-soak`, so one approved round burns one `soakAttempt`, a handover leaves `ciFixDone` unset and writes no stale `FAIL` soak row (`summary.ts:672`, `docs/testing.md:801`), an appended `DONE` after `Approve` does not re-trigger the ask, and `.bkit/core/engine/audits/workflows/sensitive-files.test.ts:129-132` and `.bkit/core/.bkit/workflows.md:1034` reflect the pre-finish order
+- [x] **TASK 23:** Fenced code examples and inline-code comment tokens in earlier plan sections spoof `Breaking Changes confirmed` or erase `Sensitive-file changes`, bypassing owner-only `PLAN_REVIEW`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plan-blocks.ts:807` · **Round:** 2
+  - **DONE WHEN:** `stripFencesAndComments` in `.bkit/core/engine/commands/workflow/plan-blocks.ts` (rebuilt into `dist/commands/workflow/plan-blocks.js`) tracks CommonMark fence character, minimum closing length, no-info-string closers, and rejects backticks in backtick-fence info strings (matching `plans.ts` `parseMarkdownLines`), and skips inline code spans before scanning for HTML comment openers and closers so earlier fenced examples cannot spoof `isBreakingChangesConfirmed` (`true`) and earlier inline code spans cannot silence `breakingChangesLines` / `extractSensitiveChanges`
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug asks the soak sensitive-file question before steps finish and only for an unresolved block` fails on `bkit-debug.md` Step 8 running `steps finish --step=debug-failure-soak` before `**Q1 — Sensitive file:**` and matching any block line regardless of a later `DONE`
+    - `.bkit/core/engine/commands/workflow/plan-blocks.test.ts` `breakingChangesLines and isBreakingChangesConfirmed ignore nested fences and inline-code comment tokens` fails on `isBreakingChangesConfirmed` returning `true` for a nested fenced example containing a ticked confirmation line and on `extractSensitiveChanges` returning empty string after an earlier inline-code comment opener or line-leading triple-backtick code span
 
 <!-- bkit:task 23 end -->
+<!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Challenge round 2 findings
+
 <!-- bkit:task 24 start -->
 
-- [x] **TASK 24:** Answering `Fix now` to a Step 7 blocked task's `Sensitive files` gap mints a new `TASK {M}` with `fixTask: M` while leaving `TASK {N}` open without `fixTask: N`, so `TASK {N}` blocks again and deadlocks Group `{GROUP}` whenever `TASK {M}` spills into a new group
-      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:306` · **Round:** 2
-  - **DONE WHEN:** `bkit-build.md` Decision Pause step 5 (`Fix now`), keeping the challenge-task branch intact, checks whether a `Sensitive files` gap belongs to an unticked plan task `TASK {N}` with no `DONE — TASK {N}` line in `build-plan-tasks-{GROUP}-log.md` and, when so, keeps `TASK {N}` in place (applying any owner direction to it) and records `--fix-task=Q{n}={N}` for `{N}` instead of minting a new `TASK {M}` (minting a new task block only when the gap has no such un-`DONE` task, e.g. a gap raised after `DONE — TASK {N}` or a taskless gap), so Step 7 runs `TASK {N}` with its own matching `fixTask` and verifies it cleanly (`context.ts:1654-1658`, `summary-findings.ts:24-49`)
+- [x] **TASK 24:** Mistyped, missing, or out-of-checkout `Plan:` headers fail open across all `PLAN_REVIEW` owner-only engine checks and allow reading plan files outside the checkout — gaps carried by TASK 28
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1359` · **Round:** 2
+  - **DONE WHEN:** `readReferencedPlanText` in `.bkit/core/engine/commands/workflow/open-decision.ts` and the checkout readers in `.bkit/core/engine/commands/workflow/decisions.ts` (`readAtCheckout`, `whoMayAnswerParts`, `--by=manager`) enforce canonical checkout containment (rejecting parent-directory traversal, external absolute paths, and symlink escapes per `docs/security.md` § Input validation), check `runPlanPath` alongside `header.Plan` so a mistyped or redirected `Plan:` header never hides the run's unticked `Sensitive-file changes`, make `checkProblem` reject a `PLAN_REVIEW` pause whose `Plan:` header is unreadable, escapes the checkout, or disagrees with `runPlanPath`, and make `approvedPlanReviewSensitiveChanges` fail closed (returning `null`) whenever no readable in-checkout plan file verifies the listed changes (rebuilding `dist/` and updating any plan-less test fixture such as `decisions.test.ts` via takeover if needed)
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build Decision Pause Fix now binds fixTask to a Step 7 blocked task instead of minting a new task` fails on `bkit-build.md` Decision Pause step 5 keeping an existing task number only for a challenge task and routing every `Sensitive files` `Fix now` item to `write a new task block`
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references` fails on `checkProblem` returning `null` and `whoMayAnswer` returning `manager` for a generic `PLAN_REVIEW` with a mistyped or escaping `Plan:` header beside an unticked sensitive plan at `runPlanPath`, and on `approvedPlanReviewSensitiveChanges` returning non-null when `Plan:` is omitted and no plan file exists
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions check, apply and answers reject escaping or mistyped Plan headers on sensitive PLAN_REVIEW pauses` fails on `decisions check` exiting 0 and `decisions apply --by=worker` applying `Q1` when a generic `PLAN_REVIEW` carries a mistyped or escaping `Plan:` header alongside an unticked sensitive plan
 
 <!-- bkit:task 24 end -->
 <!-- bkit:task 25 start -->
 
-- [x] **TASK 25:** An existing plan with an unticked `Breaking Changes confirmed` box lists `.github/workflows/*` under `Sensitive-file changes`; when Step 4 runs `bkit-build-plan-convert`, Process step 3 instructs the agent to keep every section except `Agent Execution Runbook` as written, preserving the unconfirmed list so `bkit-build-plan-tasks` edits the workflow with no owner approval
-      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-convert.md:73` · **Round:** 2
-  - **DONE WHEN:** `.bkit/core/prompts/bkit-build-plan-convert.md` Process step 3 aligns with Contract line 35 (`Sensitive-file changes`) and `docs/security.md` § Trust boundaries (Agent host): the existing-plan branch (`line 73`) explicitly replaces `Sensitive-file changes` with `None` whenever the plan's `Breaking Changes confirmed` box is not ticked (keeping only the other non-runbook sections as written), and the new-plan `Else` branch (`line 74`) writes `## Breaking Changes & Naming Review` with `**Sensitive-file changes:** None`; host prompt mirrors are refreshed to match.
+- [x] **TASK 25:** `bkit-build.md:249` and `checkProblem` (`open-decision.ts:621`) omit the standalone-line constraint for `Sensitive-file changes:` in `PLAN_REVIEW`, causing unactionable exit-6 retries when `{CHECK_FIRST}` or narrative precedes the label on Q1's first line
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:249` · **Round:** 2
+  - **DONE WHEN:** `.bkit/core/workflows/bkit-build.md` Decision Pause `PLAN_REVIEW` (plus `.bkit/instructions.md`, render snapshots, and host mirrors, staying within word ceilings) instructs placing `Sensitive-file changes: {SENSITIVE_CHANGES}` on its own line, and `checkProblem` in `.bkit/core/engine/commands/workflow/open-decision.ts` (with compiled `dist/` rebuilt) tells the orchestrator to start `Sensitive-file changes:` on its own line when `planReviewSensitiveChanges(q1.text)` returns `null`
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-convert Process step 3 clears unconfirmed Sensitive-file changes on an existing plan` fails on `bkit-build-plan-convert.md` Process step 3 keeping every section except `Agent Execution Runbook` as written with no `Breaking Changes confirmed` / `Sensitive-file changes` reset and omitting `Breaking Changes & Naming Review` on the `Else` branch
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build PLAN_REVIEW instructs placing Sensitive-file changes on its own line` fails on `.bkit/core/workflows/bkit-build.md:249` omitting the own-line placement instruction for `Sensitive-file changes: {SENSITIVE_CHANGES}`
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `checkProblem tells orchestrator to start Sensitive-file changes on its own line when inline after narrative` fails on `checkProblem` returning an error without telling the orchestrator to start `Sensitive-file changes:` on its own line when narrative prose precedes it on Q1's first line
 
 <!-- bkit:task 25 end -->
-<!-- bkit:group 9 end -->
-
-<!-- bkit:group 10 start -->
-
-### TASK GROUP 10: Challenge round 2 findings
-
 <!-- bkit:task 26 start -->
 
-- [x] **TASK 26:** Driven by an untrusted issue `Tasks` block or while creating a test helper or config, `bkit-build-plan-tests` creates an unlisted sensitive file (such as `.github/workflows/*.yml`, `.env*` or a guard config) or modifies a sensitive file named in `TEST FIRST`, and `steps finish` commits it in Step 7 before `bkit-build-plan-tasks` runs because `bkit-build-plan-tests` carries no `Sensitive files` rule or `BLOCKED` branch and `sourceTouched` (`steps.ts:1223-1226`) permits both added files absent from `CREATE:` and modified files named in `TEST FIRST`
-      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tests.md:63` · **Round:** 2
-  - **DONE WHEN:** per `docs/security.md` § Untrusted Content & Prompt Injection (per-file prompt coverage is load-bearing because subagents spawn self-contained without `.agents/rules.md`) and decision `1155-sensitive-files-simple-plan-rule`, `bkit-build-plan-tests` is a `sensitive-files` carrier in `.bkit/instructions.md` (`carry:` and `prompt: verbatim:`) carrying the verbatim `**Sensitive files:**` bullet, Process step 6 (`bkit-build-plan-tests.md:91`) adds a `Sensitive files` `BLOCKED` branch that undoes any part already applied and logs `BLOCKED` instead of editing or creating a sensitive file, `Test-only files` (`bkit-build-plan-tests.md:63`) drops the `tsconfig.json` example, `CARRIERS` in `.bkit/core/engine/tools/instructions.test.ts` is widened to match, and host prompt mirrors are refreshed.
+- [x] **TASK 26:** `bkit plans summary` invoked from a parent checkout with relative worktree paths validates `Plan:` against `cwd` instead of the target worktree checkout, letting a stale main-checkout plan override `reviewed`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:805` · **Round:** 2
+  - **DONE WHEN:** `plansCommand` `summary` in `.bkit/core/engine/commands/workflow/plans.ts` anchors decision and plan reads to the target checkout root (`checkoutOf(statusAbs, ctx.cwd)`) using absolute or target-checkout-relative paths and validates `approvedPlanReviewSensitiveChanges` against the target checkout's `--plan` rather than `ctx.cwd`, and `resolvePlan` in `.bkit/core/engine/commands/workflow/open-decision.ts` derives the checkout prefix from relative `docs/plans/` paths as well as absolute ones (with `dist/` rebuilt)
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-tests carries the Sensitive files rule and blocks an unapproved sensitive-file edit` fails on `bkit-build-plan-tests.md` lacking a `**Sensitive files:**` bullet and a `Sensitive files` `BLOCKED` branch while its `Test-only files` line still names `tsconfig.json`
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary resolves Plan headers against the target worktree checkout rather than cwd` fails on `bkit plans summary` reading a stale plan in `cwd` instead of the worktree's `--plan` when invoked with relative `.worktrees/...` `--plan` and `--status` paths, returning `reviewed: true` for an invalid worktree `PLAN_REVIEW` and `reviewed: false` for a valid one
 
 <!-- bkit:task 26 end -->
 <!-- bkit:task 27 start -->
 
-- [x] **TASK 27:** Titling a task-owned `Sensitive files` Decision Pause item without leading `Task {N}` breaks `Accept`, leaving `TASK {N}` unticked so build re-briefs the blocked group or fails Step 15 Summary with `Task {N} not done`
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:218` · **Round:** 2
-  - **DONE WHEN:** `bkit-build.md:218` titles a task-owned `Sensitive files` gap starting with `Task {N}` followed by its one file and rule (e.g. `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when the gap has no task number), so `acceptedTaskNumbers` (`open-decision.ts:942`) matches `/^task\s+(\d+)\b/i` and ticks `TASK {N}` on `Accept` (`decisions.ts:1557`) while keeping the exact file and rule in the title for `bkit-build-plan-tasks.md:103` and `bkit-build-plan-gaps-remediate.md:106`
+- [x] **TASK 27:** `sensitiveFileChanges` silently drops numbered lists and Markdown tables after an intro line and blank line, omitting listed sensitive files from `PLAN_REVIEW` display and `checkProblem` validation
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plan-blocks.ts:912` · **Round:** 2
+  - **DONE WHEN:** `sensitiveFileChanges` in `.bkit/core/engine/commands/workflow/plan-blocks.ts` retains numbered list items (`1. ...`) and Markdown table rows (`| ... |`) following an intro line or blank line (still stopping before headings, horizontal rules, checkboxes, and unrelated sibling bullets on a bulleted label) and `SENSITIVE_LABEL_PREFIX` strips leading indentation before the label so `extractSensitiveChanges`, `plans summary`, and `checkProblem` never drop real sensitive-file entries (with `dist/` rebuilt)
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build Decision Pause titles a task-owned Sensitive files gap with Task N first so Accept ticks it` fails on `bkit-build.md:218` specifying only `title it with its one file and rule` with no leading `Task {N}` for task gaps
+    - `.bkit/core/engine/commands/workflow/plan-blocks.test.ts` `extractSensitiveChanges preserves numbered lists, Markdown tables after an intro, and indented labels` fails on `extractSensitiveChanges` dropping a Markdown table following an intro line plus blank line, dropping the second item of a loose numbered list, and retaining the label prefix on an indented bulleted label
 
 <!-- bkit:task 27 end -->
+<!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Planned tests the build took over
+
 <!-- bkit:task 28 start -->
 
-- [x] **TASK 28:** `bkit-build-plan-convert.md` Process step 3 keeps every non-runbook section of an existing plan "as written" and omits `Sensitive-file changes` on new plans, letting unconfirmed sensitive-file entries pass through into build
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-convert.md:73` · **Round:** 2
-  - **DONE WHEN:** `bkit-build-plan-convert.md` Process step 3 aligns with Contract line 35 (`Sensitive-file changes`) and Edge Case 7: on an existing plan it resets `**Sensitive-file changes:**` to `None` unless `Breaking Changes confirmed` is ticked `[x]`, and on the `Else` new-plan branch it includes `## Breaking Changes & Naming Review` with `**Sensitive-file changes:** None`
+- [x] **TASK 28:** Take over `owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits` from TASK 2
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/decisions.test.ts` `owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-convert Process step 3 enforces Sensitive-file changes on both existing and new plans` fails on `bkit-build-plan-convert.md:73-74` keeping every non-runbook section as written without resetting an unconfirmed `Sensitive-file changes` list and omitting `Sensitive-file changes` from the new-plan section list
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 8 changed the recorded planned test from TASK 2 at blob bcc2274f3041521465d35c564e4312d4575760a7
 
 <!-- bkit:task 28 end -->
+
+<!-- bkit:group 9 end -->
+
+<!-- bkit:group 10 start -->
+
+### TASK GROUP 10: Challenge round 3 findings
+
 <!-- bkit:task 29 start -->
 
-- [x] **TASK 29:** After the owner approves `Fix now` for one narrow `.github/workflows/ci.yml` change on `TASK N`, `bkit-build-plan-tasks` or a later `bkit-build-plan-gaps-remediate` pass (which receives older sensitive-file `Fix now` decision files via `bkit-build.md:910, 1023`) makes a different, unapproved change to `.github/workflows/ci.yml` (such as adding `continue-on-error: true` or widening `permissions:`) under `TASK N`, because the `Fix now` opt-out (`sensitive-file-fix-now`) checks only `bkit decisions answers` (which omits the change description, `decisions.ts:1280-1293`) for `owner`, `fixTask`, file and rule without verifying that the edit matches the change approved in that decision file
-      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-tasks.md:103` · **Round:** 2
-  - **DONE WHEN:** consistent with decision `1155-ci-diff-needs-specific-owner-approval` and `docs/security.md` § Trust boundaries (Agent host), `.bkit/core/workflows/bkit-build.md:218` requires a `Sensitive files` Decision Pause question to state both the blocked file and the specific change from the `BLOCKED` reason, and the `sensitive-file-fix-now` clause in `.bkit/instructions.md`, `.bkit/core/prompts/bkit-build-plan-tasks.md:103` and `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md:106` (plus host mirrors) permits a sensitive-file edit under `Fix now` only when it matches the specific change approved in that decision file's question and `Owner:` lines, refusing any other change to that file.
+- [x] **TASK 29:** An owner `Accept` given before a sensitive-file list was shown approves that list, because the resume rewrites the same `PLAN_REVIEW` file and the old answer row counts for the new question
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:397` · **Round:** 3
+  - **DONE WHEN:** an answer to a `PLAN_REVIEW` counts only for the question text shown when it was recorded (this task also carries the same finding of the second reviewer, C3-8). Every `decision-answer` row written for `Q1` of a plan review, by `owner`, `manager`, `worker` or `ship` (`decisions pending --defer`), holds `questionHash`, set inside `answerRow` and on the worker rows that go through `appendRow`: `actionHash` (`.bkit/core/engine/ledgers/status.ts`) of the question from its `**Q1` heading to just before its first option or meta line (`PLAN_REVIEW_OPTION_OR_META`) that starts at column 0, exactly where the parser starts to read options (an indented `  A) note` does not end it), with line endings turned into `\n`, trailing spaces cut from each line and blank lines cut from the end. The fold takes the newest row for `Q1` first and checks only that row's hash; it never falls back to an older row. An `Accept` row whose `questionHash` differs from the question file's reads as unanswered for every writer; an `Accept` row without one counts only when the question has no `Sensitive-file changes:` label. A `Stop` or another rejection stands whatever its hash, until the owner answers again. After a rewrite with another text, `approvedPlanReviewSensitiveChanges` returns `null`, `plans summary` prints `reviewed: false`, `decisions apply --by=worker` lists `Q1` under `hardBlockers`, and `openDecision` asks again until the owner answers; an unchanged question keeps its approval across a resume. Only text before the first option line counts towards `approvedSensitive`, and `checkProblem` refuses a `Sensitive-file changes:` label after it, while the owner's reply appended to the file's end stays allowed. `.bkit/core/.bkit/jsonl.md` and `docs/data-schema.md` name the field and say what is hashed and what a missing value means; `jsonl.md` also says that option lines stay outside the hash, so a reworded option effect is not covered (`dist/` and mirrors rebuilt)
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build sensitive-file Fix now opt-out covers only the change the decision file approved` fails on the `Proceed only when` sentence in `bkit-build-plan-tasks.md:103` and `bkit-build-plan-gaps-remediate.md:106` binding only to `fixTask`, file and rule with no check against the change approved in the decision file, and `bkit-build.md:218` not naming the blocked change in the question
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `an owner Accept recorded before the sensitive-file list was written does not approve the rewritten question` fails on `decisions answers` returning a non-null `approvedSensitive` after the plan and the question gain a list and `decisions counts` and `decisions check` re-run with no new answer
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `an owner Accept does not approve a PLAN_REVIEW list written after it` fails on `decisions answers` printing the new list as `approvedSensitive` after the owner accepted a different list, and after the owner accepted a review with no list
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions apply stores the questionHash of a plan review for owner, manager and worker answers` fails on the appended `decision-answer` row holding no `questionHash`, also for the row `decisions pending --defer` writes
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `line endings, trailing spaces and an appended owner reply leave the questionHash and the answer as they are` fails on the appended row holding no `questionHash`
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary returns reviewed false when the owner Accept predates the listed sensitive-file changes` fails on `reviewed: true` for the same rewritten question
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `openDecision asks again when an answered PLAN_REVIEW is rewritten with a changed sensitive-file list` fails on `openDecision` returning `null` for the rewritten file, because the old answer settles it
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a paragraph added below an unchanged sensitive-file list leaves the plan review unanswered for owner, manager and worker rows` fails on the old answer still counting for the changed question, also when the changed text stands below an indented `  A) note` line
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `an answer without a questionHash counts only for a plan review with no Sensitive-file changes label` fails on the answer counting for a question whose label the reader finds no entry under
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `a Sensitive-file changes label after the first option line is refused and never approved` fails on the list below the options reaching `approvedSensitive`
 
 <!-- bkit:task 29 end -->
-<!-- bkit:group 10 end -->
-
-<!-- bkit:group 11 start -->
-
-### TASK GROUP 11: Planned tests the build took over
-
 <!-- bkit:task 30 start -->
 
-- [x] **TASK 30:** Take over `debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered` from TASK 19
-  - **DEPENDS ON:** 25
-  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered` passes
+- [x] **TASK 30:** Plan reviews the owner already accepted turn back into unanswered ones, because every read of a recorded answer now re-checks the question against today's plan file
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:351` · **Round:** 3
+  - **DONE WHEN:** as `909-plan-review-q1-q3-defaults-confirmed` decides, reading a recorded `PLAN_REVIEW` answer (`decisionItems`, `hasOwnerPlanReview`, `openDecision`, `plans unreviewed`, `decisions pending`, the build and ship summaries) depends neither on the plan's present text nor on the plan file existing, while `decisions check`, `decisions apply` and `decisions route` still refuse a question that omits the unticked list, `approvedPlanReviewSensitiveChanges` stays `null` for it, and `plans summary` still prints `reviewed: false` for uncovered changes (`dist/` rebuilt)
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered` fails until TASK 25's code exists: build-plan-tasks in group 9 changed the recorded planned test from TASK 19 at blob c2dd4f41810daf7778092dd8ee22eb8857692ae5
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans unreviewed leaves out a plan whose generic PLAN_REVIEW the owner accepted while its sensitive-file list is unticked` fails on the plan being listed as waiting for review
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions pending still lists an assumed plan review when the plan has an unticked sensitive-file list` fails on `count: 0`
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `an accepted plan review stays accepted after the plan gains a sensitive-file change and after the plan file is gone` fails on the answer reading as `null` once the plan text differs from the question or is missing
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `an owner Stop on a plan review stands after the question is reworded and a headless worker answers it` fails on the `Stop` row holding no `questionHash`, so the test cannot show that the reworded question has another hash; `decisions route` must still exit 6 after a headless `decisions apply --by=worker` on it
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `the newest plan review answer decides when the question returns to an earlier accepted list` fails on the `Accept` for the first list still counting once the question shows the second; after a `Stop` on the second list, the question with the first list again must read `Stop`, never the older `Accept`
 
 <!-- bkit:task 30 end -->
-
-<!-- bkit:group 11 end -->
-
-<!-- bkit:group 12 start -->
-
-### TASK GROUP 12: Holistic verification integration fixes
-
 <!-- bkit:task 31 start -->
 
-- [x] **TASK 31:** Read the latest `build-failure-remediate-*-log.md` in `TESTS_LOOP` and the latest `build-failure-diagnose-*.md` in Step 14
-  - **DONE WHEN:** `.bkit/core/workflows/bkit-build.md` Decision Pause step 2 `TESTS_LOOP` reads the latest `build-failure-remediate-*-log.md` (not `build-failure-remediate-{TEST_ATTEMPT}-log.md`, mirrored in `.bkit/core/.bkit/workflows.md`), Step 14 reads the latest `build-failure-diagnose-*.md` (not `build-failure-diagnose-{TEST_ATTEMPT}.md`), `.bkit/instructions.md` and host mirrors are synced, and `workflows` stays within `56764` words (`bkit:text:ceiling check` passes)
+- [x] **TASK 31:** Take over the earlier planned tests that write a plan review answer by hand, so that their rows hold the `questionHash` of TASK 29
+  - **DONE WHEN:** each hand-written `decision-answer` row for `Q1` of a plan review in the ten tests below holds the `questionHash` of the question in its fixture, every test keeps its name and all its other assertions, a test that expects a refusal is refused for its own reason and not for a missing hash, and all ten pass
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `TESTS_LOOP and Step 14 read the latest remediation and diagnosis logs across attempt increments` fails on `bkit-build.md` reading `build-failure-remediate-{TEST_ATTEMPT}-log.md` in `TESTS_LOOP` and `build-failure-diagnose-{TEST_ATTEMPT}.md` in Step 14
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `approvedPlanReviewSensitiveChanges rejects prose-injected labels absent from the plan and ignores earlier None mentions` fails on its rows holding no `questionHash` once TASK 29 is built
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `approvedPlanReviewSensitiveChanges returns null when status.jsonl contains a malformed or torn line` fails on its rows holding no `questionHash` once TASK 29 is built
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `checkProblem and approvedPlanReviewSensitiveChanges handle trailing periods, symmetrical set checks, and multi-block labels` fails on its rows holding no `questionHash` once TASK 29 is built
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references` fails on its rows holding no `questionHash`, so that a missing hash hides the reason under test
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits` fails on its rows holding no `questionHash` once TASK 29 is built
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions check, apply and answers reject escaping or mistyped Plan headers on sensitive PLAN_REVIEW pauses` fails on its rows holding no `questionHash`, so that a missing hash hides the reason under test
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary returns reviewed false when only a generic or narrower owner PLAN_REVIEW exists for unticked Sensitive-file changes` fails on its rows holding no `questionHash` once TASK 29 is built
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary returns reviewed false when unticked Sensitive-file changes are not covered by an owner PLAN_REVIEW` fails on its rows holding no `questionHash` once TASK 29 is built
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary resolves owner PLAN_REVIEW against the worktree checkout when invoked from another cwd` fails on its rows holding no `questionHash` once TASK 29 is built
+    - `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary resolves Plan headers against the target worktree checkout rather than cwd` fails on its rows holding no `questionHash` once TASK 29 is built
 
 <!-- bkit:task 31 end -->
 <!-- bkit:task 32 start -->
 
-- [x] **TASK 32:** Accept bulleted `- **Sensitive-file changes:**` and `* **Sensitive-file changes:**` lines in `context brief`
-  - **DONE WHEN:** `SENSITIVE_LABEL` in `.bkit/core/engine/commands/workflow/context.ts` accepts an optional leading list marker (`/^(?:[-*]\s+)?\*\*Sensitive-file changes:\*\*(.*)$/`), `dist/` is rebuilt with `pnpm build`, and `context brief` includes `### Sensitive-file changes` for both bulleted single-line and nested-list `Breaking Changes & Naming Review` sections
+- [x] **TASK 32:** A short note written straight after a one-line sensitive-file list makes `decisions check` refuse a correct question, and the message does not name the line at fault, so one failed retry ends the build
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:716` · **Round:** 3
+  - **DONE WHEN:** when the question and the plan's list differ, the `checkProblem` message quotes the first question line that is not in the plan, or the first plan line the question lacks, and says to put a note in its own paragraph after a blank line, so that the one allowed retry can correct it; the workflow wording stays as it is (`dist/` rebuilt)
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/context.test.ts` `brief carries bulleted Sensitive-file changes from Breaking Changes` fails on `sensitiveFileChanges()` returning `undefined` for `- **Sensitive-file changes:**` in `Breaking Changes & Naming Review`
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `checkProblem quotes the line that differs when a note directly follows a one-line sensitive-file list` fails on the message holding no part of `Note: Accept approves them.`
 
 <!-- bkit:task 32 end -->
-
-<!-- bkit:group 12 end -->
+<!-- bkit:group 10 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
@@ -740,7 +749,8 @@ Code-only — `git revert` sufficient.
 
 - [ ] **Full Local Gate Suite:** the deepest declared `bkit:gate:*` script and `bkit check` pass.
 - [ ] **Word limit:** `pnpm bkit:text:ceiling check` is measured; an overrun is reported to the owner, who alone raises the limit.
-- [ ] **Run all tests:** `pnpm bkit:test:file` on the four test files above passes.
+- [ ] **Dist & mirrors:** `pnpm bkit:check:dist` and `node dist/cli.js check` exit 0 with 0 writes.
+- [ ] **Run affected tests:** `pnpm bkit:test:file` on `.bkit/core/engine/commands/workflow/plans.test.ts`, `.bkit/core/engine/commands/workflow/decisions.test.ts`, `.bkit/core/engine/audits/workflows/sensitive-files.test.ts`, and `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` passes.
 
 ### 🔒 Gate 4: Automated Verification Check
 
@@ -751,4 +761,4 @@ Code-only — `git revert` sufficient.
 > [!CAUTION]
 > **Owner-run acceptance checks, advisory only.** An unticked box blocks nothing: not the merge, and not plan approval. This is not a Gate 1 human-confirmation section.
 
-- [ ] **Step 1:** Read the `Sensitive files` bullet in `.agents/rules.md` § Code Changes and confirm the description of a sensitive file is what you want.
+- [ ] **Step 1:** Run `/bkit-build` on an unticked plan listing a `.github/workflows/ci.yml` edit under `Sensitive-file changes`, confirm Step 4 `PLAN_REVIEW` shows the file and change as owner-only, choose `Accept`, and confirm no second approval is asked across tasks, verification fixes, and Step 14 (including after resume).

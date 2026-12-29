@@ -10,8 +10,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CommandError, EXIT, runGit, } from "../lib.js";
+import { extractSensitiveChanges, isBreakingChangesConfirmed, normalizeSensitiveLines, } from "./plan-blocks.js";
 import { FID_PATTERNS } from "./fids.js";
-import { decisionHeader, hasOwnerPlanReview, isPlanReviewHeader, } from "./open-decision.js";
+import { approvedPlanReviewSensitiveChanges, checkoutOf, decisionHeader, hasOwnerPlanReview, isPlanReviewHeader, readContainedText, } from "./open-decision.js";
 import { parseStatusLines } from "../../ledgers/status.js";
 import { readTextFile } from "../../shared/json.js";
 import { COMMENT_FILE_OUTPUT, GENERATED_MARKER, commentFileOf, stampMarker } from "./tracker.js";
@@ -331,6 +332,8 @@ function markdownCodeSpan(code) {
  */
 export function extractPlanSummary(planText, opts = {}) {
     const parsed = parseMarkdownLines(planText);
+    const sensitiveChanges = extractSensitiveChanges(planText);
+    const sensitiveConfirmed = isBreakingChangesConfirmed(planText.split(/\r?\n/));
     const checkFirst = [];
     for (const line of parsed) {
         if (!CHECK_FIRST_TAG.test(line.plain))
@@ -362,7 +365,7 @@ export function extractPlanSummary(planText, opts = {}) {
     if (!opts.reviewed && opts.decisionFile) {
         lines.push(`**Record your review:** ${markdownCodeSpan(formatReviewCommand(opts.decisionFile))}`);
     }
-    return { comment: lines.join("\n"), checkFirst };
+    return { comment: lines.join("\n"), checkFirst, sensitiveChanges, sensitiveConfirmed };
 }
 function decisionSortKey(filename) {
     const m = /-decision-(\d+)-(\d+)\.md$/.exec(filename);
@@ -644,6 +647,8 @@ export const plansCommand = {
                 commentFile: COMMENT_FILE_OUTPUT,
                 reviewed: "whether an owner decision-answer row already exists for the plan",
                 checkFirst: "up to two [check this first] points found in the plan",
+                sensitiveChanges: "non-None Sensitive-file changes from Breaking Changes & Naming Review, or empty string when none or absent",
+                sensitiveConfirmed: "whether the Breaking Changes confirmed checkbox is ticked",
             },
             run: (ctx) => {
                 const planAbs = path.resolve(ctx.cwd, String(ctx.flags.plan));
@@ -652,14 +657,15 @@ export const plansCommand = {
                 const planText = fs.readFileSync(planAbs, "utf-8");
                 const statusFlag = String(ctx.flags.status);
                 const statusAbs = path.resolve(ctx.cwd, statusFlag);
-                const statusRel = path.relative(ctx.cwd, statusAbs);
+                const checkoutRoot = checkoutOf(statusAbs, ctx.cwd);
+                const statusRel = path.relative(checkoutRoot, statusAbs);
                 const decisionFlag = ctx.flags.decisionFile !== undefined ? String(ctx.flags.decisionFile) : undefined;
                 const logDir = path.dirname(statusAbs);
                 const decisionSet = new Set();
                 let decisionForSummary = decisionFlag;
                 if (decisionFlag !== undefined) {
                     const decisionAbs = path.resolve(ctx.cwd, decisionFlag);
-                    decisionSet.add(path.relative(ctx.cwd, decisionAbs));
+                    decisionSet.add(path.relative(checkoutRoot, decisionAbs));
                     const { real: targetReal, ancestor } = canonicalPathWithAncestor(decisionAbs);
                     const cwdTopRes = runGit(ctx.cwd, ["rev-parse", "--show-toplevel"]);
                     const cwdRoot = safeRealpath(cwdTopRes.ok && cwdTopRes.stdout.trim() !== "" ? cwdTopRes.stdout.trim() : ctx.cwd);
@@ -678,16 +684,26 @@ export const plansCommand = {
                 if (fs.existsSync(logDir)) {
                     for (const f of fs.readdirSync(logDir)) {
                         if (/^[a-z]+-decision-\d+-\d+\.md$/.test(f)) {
-                            decisionSet.add(path.relative(ctx.cwd, path.join(logDir, f)));
+                            decisionSet.add(path.relative(checkoutRoot, path.join(logDir, f)));
                         }
                     }
                 }
-                const read = (rel) => {
-                    const abs = path.isAbsolute(rel) ? rel : path.join(ctx.cwd, rel);
-                    return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
-                };
-                const reviewed = hasOwnerPlanReview(read, statusRel, [...decisionSet]);
-                const { comment, checkFirst } = extractPlanSummary(planText, {
+                const read = (rel) => readContainedText(checkoutRoot, rel);
+                const decisionFiles = [...decisionSet];
+                const planSensitive = extractSensitiveChanges(planText);
+                const planSensitiveConfirmed = isBreakingChangesConfirmed(planText.split(/\r?\n/));
+                let reviewed = hasOwnerPlanReview(read, statusRel, decisionFiles);
+                if (reviewed && planSensitive !== "" && !planSensitiveConfirmed) {
+                    const requiredLines = normalizeSensitiveLines(planSensitive);
+                    reviewed = decisionFiles.some((rel) => {
+                        const approved = approvedPlanReviewSensitiveChanges(read, rel, statusRel);
+                        if (approved === null)
+                            return false;
+                        const approvedSet = new Set(normalizeSensitiveLines(approved));
+                        return requiredLines.every((line) => approvedSet.has(line));
+                    });
+                }
+                const { comment, checkFirst, sensitiveChanges, sensitiveConfirmed } = extractPlanSummary(planText, {
                     decisionFile: decisionForSummary,
                     reviewed,
                 });
@@ -696,6 +712,8 @@ export const plansCommand = {
                     commentFile: commentFileOf(ctx.cwd, comment, ctx),
                     reviewed,
                     checkFirst,
+                    sensitiveChanges,
+                    sensitiveConfirmed,
                 });
                 return EXIT.OK;
             },

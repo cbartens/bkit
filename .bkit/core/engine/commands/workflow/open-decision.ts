@@ -4,7 +4,8 @@
 // open pause, and the two rules read from them — whether a resume re-runs a red gate
 // (`gateRerun`) and whether a pause may route `continue` (`skipProblem`). The row appended last
 // wins for a question; `at` is never compared. An old file (`isOldLayout`) keeps its own answer
-// lines; any other file settles only through rows, and only once `checkProblem` passes. The module imports
+// lines; any other file settles only through rows, and only once `fileProblem` passes. A plan
+// review's `Accept` also has to belong to the question text the file shows (`staleAccept`). The module imports
 // nothing from the command modules, so `status.ts`, `steps.ts` and `workflows.ts` read it
 // without an import cycle.
 
@@ -13,6 +14,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import {
+  actionHash,
   fold,
   parseStatusLines,
   type DecisionAnswerRow,
@@ -21,7 +23,16 @@ import {
   type StatusRow,
 } from "../../ledgers/status.js";
 import { CommandError, runGit } from "../lib.js";
-import { doneTasks, parsePlanBlocks, SEVERITY } from "./plan-blocks.js";
+import {
+  doneTasks,
+  extractSensitiveChanges,
+  isNoSensitiveChange,
+  SENSITIVE_LABEL_SOURCE,
+  isBreakingChangesConfirmed,
+  normalizeSensitiveLines,
+  parsePlanBlocks,
+  SEVERITY,
+} from "./plan-blocks.js";
 import {
   activeRunRows,
   normalizeLocation,
@@ -338,24 +349,21 @@ function foldDecision(read: ReadText, rel: string, answersOf?: string, textOnly 
   if (textOnly || (old && rows.length === 0)) {
     return { items: own, header, hasLoop: hasProgress(text) };
   }
-  // A file `checkProblem` refuses settles nothing: no answer row counts for it.
-  const settles = old || checkProblem(read, rel) === null;
+  // A file `fileProblem` refuses settles nothing: no answer row counts for it.
+  const settles = old || fileProblem(read, rel) === null;
   const counts = lastOf<DecisionCountsRow>(rows, "decision-counts");
-  const items: DecisionItem[] = own.map((i) =>
-    old
-      ? i
-      : {
-          ...i,
-          decision: null,
-          fixTask: null,
-          assumed: false,
-          rejected: false,
-          deferred: false,
-          by: null,
-          verified: false,
-          proofRef: null,
-        },
-  );
+  const unanswered = (i: DecisionItem): DecisionItem => ({
+    ...i,
+    decision: null,
+    fixTask: null,
+    assumed: false,
+    rejected: false,
+    deferred: false,
+    by: null,
+    verified: false,
+    proofRef: null,
+  });
+  const items: DecisionItem[] = old ? [...own] : own.map(unanswered);
   const loop = counts?.loop;
   if (loop !== undefined && !items.some((i) => i.n === 1)) {
     items.push({
@@ -394,6 +402,7 @@ function foldDecision(read: ReadText, rel: string, answersOf?: string, textOnly 
   const folded = items.map((i) => {
     const a = answers.get(i.n);
     if (a === undefined) return i;
+    if (staleAccept(header, i, a)) return unanswered(i);
     return {
       ...i,
       decision: optionAnswer(String(a.answer), i.options),
@@ -424,7 +433,8 @@ const hasProgress = (text: string | null | undefined): boolean =>
  * `decision-counts` row, each answer from the row appended last for its question. `read` returns
  * a path's text, or null when the file is absent. An old file (`isOldLayout`) is the base: its
  * in-file answers stand, and a row overrides only the question it names. Any other file reads
- * no answer while `checkProblem` refuses it. `answersOf` keeps only that workflow's answer rows.
+ * no answer while `fileProblem` refuses it. A plan review's `Q1` reads as unanswered while its
+ * newest row is a `staleAccept`. `answersOf` keeps only that workflow's answer rows.
  */
 export function decisionItems(read: ReadText, rel: string, answersOf?: string): DecisionItem[] {
   return foldDecision(read, rel, answersOf).items;
@@ -645,11 +655,12 @@ export function itemProblem(
 }
 
 /**
- * The first rule a pause file breaks, or null: no `decision-counts` row names it, or its text
- * breaks an item rule (`itemProblem`, the loop question from the last counts row). `decisions
- * check`, `decisions apply` and the fold (`foldDecision`) refuse a file on it.
+ * The first rule the pause file breaks by its own text and rows, or null: no `decision-counts`
+ * row names it, it breaks an item rule (`itemProblem`, the loop question from the last counts
+ * row), or a plan review holds a `Sensitive-file changes:` label after its first option line.
+ * The plan file is not read: the fold (`foldDecision`) refuses a file on it.
  */
-export function checkProblem(read: ReadText, rel: string): string | null {
+function fileProblem(read: ReadText, rel: string): string | null {
   const counts = lastOf<DecisionCountsRow>(decisionRows(read, rel), "decision-counts");
   if (counts === null)
     return `no \`decision-counts\` row names ${path.basename(rel)}; run Decision Pause step 2's \`decisions counts\` block for it, then check again`;
@@ -662,11 +673,110 @@ export function checkProblem(read: ReadText, rel: string): string | null {
         : null;
   if (attemptLine !== null && !/^[0-9]+$/.test(header[attemptLine] ?? ""))
     return `a \`From: ${header.From}\` pause has no \`${attemptLine}:\` line; add \`${attemptLine}: {n}\` to its header, then check again`;
-  return itemProblem(
+  const problem = itemProblem(
     read(rel) ?? "",
     counts.loop ?? null,
     typeof counts.provenance === "number" ? counts.provenance : 0,
   );
+  if (problem !== null) return problem;
+  if (!asksPlanReview(header)) return null;
+  const q1 = parseDecisionItems(read(rel) ?? "").find((i) => i.n === 1);
+  const afterOptions = q1?.text.split(/\r?\n/).slice(questionLines(q1.text).length) ?? [];
+  return afterOptions.some(hasSensitiveLabel)
+    ? 'Q1: a "Sensitive-file changes:" label stands after the first option line; put the label and its list above the options'
+    : null;
+}
+
+/**
+ * The first way a plan review differs from the plan on disk, or null: its `Plan:` header is
+ * wrong, or its question does not show exactly the plan's unticked `Sensitive-file changes`.
+ */
+function planProblem(read: ReadText, rel: string): string | null {
+  const header = decisionHeader(read(rel) ?? "");
+  if (asksPlanReview(header)) {
+    const fromHeader = header.Plan?.trim() ?? "";
+    const runPlan = readRunPlanText(read, rel);
+    if (fromHeader !== "") {
+      const resolvedHeader = resolveContainedPlanPath(fromHeader, rel, "");
+      if (resolvedHeader === null) {
+        return `Plan: header (${fromHeader}) escapes the checkout`;
+      }
+      const headerText = read(resolvedHeader);
+      if (headerText === null) {
+        return `Plan: header (${fromHeader}) does not name a readable plan inside the checkout`;
+      }
+      if (
+        runPlan !== null &&
+        path.posix.normalize(resolvedHeader.replace(/\\/g, "/")) !==
+          path.posix.normalize(runPlan.resolved.replace(/\\/g, "/"))
+      ) {
+        return `Plan: header (${fromHeader}) does not match the run's plan (${runPlan.planRel})`;
+      }
+    }
+    const untickedSensitive = planUntickedSensitiveChanges(read, rel, header);
+    if (untickedSensitive !== null) {
+      const q1 = parseDecisionItems(read(rel) ?? "").find((i) => i.n === 1);
+      if (q1 !== undefined) {
+        const listed = planReviewSensitiveChanges(q1.text, untickedSensitive);
+        if (listed === null) {
+          return 'Q1: plan has unticked Sensitive-file changes; list them in the PLAN_REVIEW question starting "Sensitive-file changes:" on its own line and set "Recommended: none — only you can approve a sensitive-file change"';
+        }
+        const listedLines = normalizeSensitiveLines(listed);
+        const listedSet = new Set(listedLines);
+        const planLines = normalizeSensitiveLines(untickedSensitive);
+        const planSet = new Set(planLines);
+        const omits =
+          "Q1: PLAN_REVIEW omits one or more unticked Sensitive-file changes from the plan";
+        const differs = differingLine(listed, untickedSensitive);
+        if (!planLines.every((line) => listedSet.has(line))) return `${omits}; ${differs}`;
+        if (listedLines.length === 0 || !listedLines.every((line) => planSet.has(line))) {
+          return `Q1: PLAN_REVIEW lists Sensitive-file changes not present in the plan; ${differs}`;
+        }
+        if (listed !== untickedSensitive) return `${omits}; ${differs}`;
+        if (q1.recommended !== null) {
+          return 'Q1: PLAN_REVIEW with unticked Sensitive-file changes must set "Recommended: none — {why}"';
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The line where a question's list and the plan's list part, quoted: the first question line the
+ * plan does not hold, else the first plan line the question lacks, else the first line out of
+ * place. Ends with how to keep a note out of the list.
+ */
+function differingLine(listed: string, planList: string): string {
+  const linesOf = (text: string) =>
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+  const lacking = (from: string[], other: string) => {
+    const known = new Set(normalizeSensitiveLines(other));
+    return from.find((line) => normalizeSensitiveLines(line).some((n) => !known.has(n)));
+  };
+  const asked = linesOf(listed);
+  const planned = linesOf(planList);
+  const extra = lacking(asked, planList);
+  const missing = lacking(planned, listed);
+  const fault =
+    extra !== undefined
+      ? `the question line "${extra}" is not in the plan`
+      : missing !== undefined
+        ? `the question lacks the plan line "${missing}"`
+        : `the question line "${asked.find((line, i) => line !== planned[i]) ?? asked.at(-1)}" is not as the plan writes it`;
+  return `${fault}. Copy the plan's list as written, and put a note in its own paragraph after a blank line`;
+}
+
+/**
+ * The first rule a pause file breaks, or null: a rule of the file itself (`fileProblem`), or a
+ * difference from the plan on disk (`planProblem`). `decisions check` and `decisions apply`
+ * refuse a file on it, and it approves no sensitive-file change.
+ */
+export function checkProblem(read: ReadText, rel: string): string | null {
+  return fileProblem(read, rel) ?? planProblem(read, rel);
 }
 
 /**
@@ -827,7 +937,8 @@ export function routeProblem(read: ReadText, rel: string): string | null {
   if (items.length === 0) return "the file holds no question";
   const status = foldedStatus(read, rel);
   if (status === "OPEN") return "the pause still has unanswered questions";
-  if (decisionFileHeader(read, rel).From === "plan") {
+  const header = decisionFileHeader(read, rel);
+  if (header.From === "plan" || header.Question === "PLAN_REVIEW") {
     const stopped = items.find((i) => /^Stop\b/i.test((i.decision ?? "").trim()));
     if (stopped !== undefined) return `Q${stopped.n} was answered Stop`;
     const q1 = items.find((i) => i.n === 1);
@@ -835,6 +946,12 @@ export function routeProblem(read: ReadText, rel: string): string | null {
     if (q1.rejected) return "Q1 is rejected, not Accept";
     if (q1.decision === null || !ACCEPTED.test(q1.decision))
       return `Q1 is ${q1.decision === null ? "undecided" : `"${q1.decision}"`}, not Accept`;
+    const needsOwner =
+      planReviewSensitiveChanges(q1.text) !== null ||
+      planUntickedSensitiveChanges(read, rel, header) !== null;
+    if (needsOwner && (q1.by !== "owner" || q1.assumed)) {
+      return "Q1 requires an unassumed owner Accept for unconfirmed Sensitive-file changes";
+    }
   }
   return null;
 }
@@ -1430,14 +1547,380 @@ export function unprovenProofCheck(
   return meta;
 }
 
+const PLAN_REVIEW_SENSITIVE_LABEL = new RegExp(
+  String.raw`^(?:[-*]\s+|\*\*Q\d+\s+[—–-]\s+[^*]+:\*\*\s+)?${SENSITIVE_LABEL_SOURCE}`,
+  "i",
+);
+const PLAN_REVIEW_OPTION_OR_META = /^(?:[A-Z]\)\s+|Recommended:|Default if unanswered:)/;
+const PLAN_REVIEW_CLOSING_NOTE =
+  /\.\s+(?:Choosing\s+`?Accept`?\b|`?Accept`?\s+approves\b|Accept\s+the\s+plan\b)[\s\S]*$/i;
+const PLAN_REVIEW_CLOSING_LINE =
+  /^(?:Choosing\s+`?Accept`?\b|Accept\s+the\s+plan\b|`?Accept`?\s+approves\b)/i;
+
+/** Replaces inline code spans with spaces of equal length so label matching ignores them. */
+function maskInlineCode(line: string): string {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "`") {
+      let run = 0;
+      while (i + run < line.length && line[i + run] === "`") run++;
+      const delim = "`".repeat(run);
+      const close = line.indexOf(delim, i + run);
+      if (close >= 0) {
+        out += " ".repeat(close + run - i);
+        i = close + run;
+        continue;
+      }
+      out += delim;
+      i += run;
+      continue;
+    }
+    out += line[i]!;
+    i++;
+  }
+  return out;
+}
+
+/** Whether a decision file header asks for a plan review, by `From` or `Question`. */
+const asksPlanReview = (header: Record<string, string>): boolean =>
+  header.Question === "PLAN_REVIEW" || header.From === "plan";
+
+/** Whether a question line holds the `Sensitive-file changes` label outside inline code. */
+const hasSensitiveLabel = (line: string): boolean =>
+  PLAN_REVIEW_SENSITIVE_LABEL.test(maskInlineCode(line.trimStart()));
+
+/**
+ * A question's lines up to its first option or meta line, which starts at column 0 as the parser
+ * reads options. The `questionHash` and the sensitive-file readers read these lines only.
+ */
+function questionLines(itemText: string): string[] {
+  const lines = itemText.split(/\r?\n/);
+  const end = lines.findIndex((line) => PLAN_REVIEW_OPTION_OR_META.test(line));
+  return end < 0 ? lines : lines.slice(0, end);
+}
+
+/** The hash of the question text shown, whatever its line endings and trailing spaces. */
+function shownQuestionHash(itemText: string): string {
+  const lines = questionLines(itemText).map((line) => line.trimEnd());
+  while (lines.at(-1) === "") lines.pop();
+  return actionHash(lines.join("\n"));
+}
+
+/** The `questionHash` field of an answer row for question `q` of the decision file's text: `Q1` of a plan review only. */
+export function questionHashField(text: string, q: number): { questionHash?: string } {
+  if (q !== 1 || !asksPlanReview(decisionHeader(text))) return {};
+  const q1 = parseDecisionItems(text).find((i) => i.n === 1);
+  return q1 === undefined ? {} : { questionHash: shownQuestionHash(q1.text) };
+}
+
+/**
+ * Whether a plan review's answer row is an `Accept` that does not belong to the question the file
+ * shows: its `questionHash` differs, or it has none and the question holds a `Sensitive-file
+ * changes` label. A `Stop` or another rejection stands whatever its hash.
+ */
+function staleAccept(
+  header: Record<string, string>,
+  item: DecisionItem,
+  row: DecisionAnswerRow,
+): boolean {
+  if (item.n !== 1 || !asksPlanReview(header) || row.rejected === true) return false;
+  if (!/^Accept\b/i.test(optionAnswer(String(row.answer), item.options))) return false;
+  return typeof row.questionHash === "string"
+    ? row.questionHash !== shownQuestionHash(item.text)
+    : questionLines(item.text).some(hasSensitiveLabel);
+}
+
+/**
+ * Whether the question holds every line of `whole` in order, starting at a `Sensitive-file
+ * changes` label; a closing note may follow the last line.
+ */
+function showsWholeList(itemText: string, whole: string): boolean {
+  const lines = questionLines(itemText);
+  const want = normalizeSensitiveLines(whole);
+  const labelOf = (line: string) =>
+    PLAN_REVIEW_SENSITIVE_LABEL.exec(maskInlineCode(line.trimStart()));
+  return lines.some((first, start) => {
+    if (labelOf(first) === null) return false;
+    const shown = lines.slice(start).flatMap((line) => {
+      const label = labelOf(line);
+      const text = label === null ? line : line.trimStart().slice(label[0].length);
+      return normalizeSensitiveLines(text).map((full) => ({
+        full,
+        cut: normalizeSensitiveLines(text.replace(PLAN_REVIEW_CLOSING_NOTE, ""))[0],
+      }));
+    });
+    return want.every(
+      (line, i) => shown[i]?.full === line || (i === want.length - 1 && shown[i]?.cut === line),
+    );
+  });
+}
+
+/**
+ * Extracts non-`None` `Sensitive-file changes` explicitly listed in a `PLAN_REVIEW` question's
+ * stem (before its option lines). Matches `Sensitive-file changes:` only as a standalone line
+ * label or immediately after the `**Q1 — Plan review:**` heading (never mid-sentence inside
+ * narrative prose), and returns `null` when absent, `None`, or only mentioned in prose/code.
+ * Returns `whole`, the plan's list text, when the question holds all of it and lists nothing else.
+ */
+export function planReviewSensitiveChanges(
+  itemText: string,
+  whole: string | null = null,
+): string | null {
+  const listed = listedSensitiveChanges(itemText);
+  if (whole === null || !showsWholeList(itemText, whole)) return listed;
+  const known = new Set(normalizeSensitiveLines(whole));
+  return normalizeSensitiveLines(listed ?? "").every((line) => known.has(line)) ? whole : listed;
+}
+
+/** The list as the question's lines after each label read it. */
+function listedSensitiveChanges(itemText: string): string | null {
+  const stem = questionLines(itemText);
+  const blocks: string[] = [];
+  for (let start = 0; start < stem.length; start++) {
+    const trimmedStart = stem[start]!.trimStart();
+    const m = PLAN_REVIEW_SENSITIVE_LABEL.exec(maskInlineCode(trimmedStart));
+    if (m === null) continue;
+    const inline = trimmedStart.slice(m.index + m[0].length).trim();
+    const collected: string[] = [];
+    let closedInline = false;
+    let sawListItem = false;
+    if (inline !== "") {
+      const cleaned = inline.replace(PLAN_REVIEW_CLOSING_NOTE, "").trim();
+      closedInline = cleaned.length < inline.length;
+      if (cleaned === "") continue;
+      collected.push(cleaned);
+    }
+    let end = start + 1;
+    if (!closedInline) {
+      for (let i = start + 1; i < stem.length; i++) {
+        end = i;
+        const trimmedStartLine = stem[i]!.trimStart();
+        if (PLAN_REVIEW_SENSITIVE_LABEL.test(maskInlineCode(trimmedStartLine))) break;
+        const trimmed = trimmedStartLine.trimEnd();
+        if (trimmed === "") {
+          if (collected.length === 0) continue;
+          let next = i + 1;
+          while (next < stem.length && stem[next]!.trim() === "") next++;
+          if (
+            next < stem.length &&
+            /^(?:[-*]|\d+[.)])\s+/.test(stem[next]!.trim()) &&
+            !PLAN_REVIEW_CLOSING_LINE.test(stem[next]!.trim()) &&
+            !PLAN_REVIEW_SENSITIVE_LABEL.test(maskInlineCode(stem[next]!.trimStart()))
+          ) {
+            continue;
+          }
+          break;
+        }
+        if (PLAN_REVIEW_CLOSING_LINE.test(trimmed)) break;
+        const isListItem = /^(?:[-*]|\d+[.)])\s+/.test(trimmed);
+        if (sawListItem && !isListItem && !/^[ \t]+/.test(stem[i]!)) break;
+        const lineTrimmedEnd = stem[i]!.trimEnd();
+        const lineCleaned = lineTrimmedEnd.replace(PLAN_REVIEW_CLOSING_NOTE, "").trimEnd();
+        if (lineCleaned.trim() === "") break;
+        collected.push(lineCleaned);
+        if (isListItem) sawListItem = true;
+        end = i + 1;
+        if (lineCleaned.length < lineTrimmedEnd.length) break;
+      }
+    }
+    const body = collected.join("\n").trim();
+    if (body !== "" && !isNoSensitiveChange(body)) {
+      blocks.push(body);
+    }
+    start = end - 1;
+  }
+  return blocks.length > 0 ? blocks.join("\n") : null;
+}
+
+/**
+ * Reads `target` only when it resolves lexically and canonically (after following symlinks) to a
+ * regular file strictly inside `root`. Returns `null` when missing, non-file, or escaping `root`.
+ */
+export function readContainedText(root: string, target: string): string | null {
+  const absRoot = path.resolve(root);
+  const absTarget = path.resolve(absRoot, target);
+  const lexRel = path.relative(absRoot, absTarget);
+  if (
+    lexRel === "" ||
+    lexRel === ".." ||
+    lexRel.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(lexRel)
+  ) {
+    return null;
+  }
+  if (!fs.existsSync(absRoot) || !fs.existsSync(absTarget)) return null;
+  const realpath = fs.realpathSync.native ?? fs.realpathSync;
+  const realRoot = realpath(absRoot);
+  const realTarget = realpath(absTarget);
+  const realRel = path.relative(realRoot, realTarget);
+  if (
+    realRel === "" ||
+    realRel === ".." ||
+    realRel.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(realRel)
+  ) {
+    return null;
+  }
+  if (!fs.statSync(realTarget).isFile()) return null;
+  return fs.readFileSync(realTarget, "utf-8");
+}
+
+const checkoutPrefixOf = (p: string): string => {
+  if (p === "") return "";
+  const norm = p.replace(/\\/g, "/");
+  const at = norm.lastIndexOf("/docs/plans/");
+  return at > 0 ? norm.slice(0, at) : "";
+};
+
+/**
+ * Resolves a plan path `p` against the checkout implied by `rel` / `statusRel`, returning `null`
+ * when `p` lexically escapes that checkout (parent-directory traversal or external absolute path).
+ */
+function resolveContainedPlanPath(p: string, rel: string, statusRel: string): string | null {
+  const trimmed = p.trim();
+  if (trimmed === "") return null;
+  const normP = trimmed.replace(/\\/g, "/");
+  const prefix = checkoutPrefixOf(rel) || checkoutPrefixOf(statusRel);
+  if (path.isAbsolute(trimmed) || path.posix.isAbsolute(normP)) {
+    if (prefix === "" || !path.posix.isAbsolute(prefix)) return null;
+    const normPrefix = path.posix.normalize(prefix);
+    const normTarget = path.posix.normalize(normP);
+    const relToRoot = path.posix.relative(normPrefix, normTarget);
+    if (
+      relToRoot === "" ||
+      relToRoot === ".." ||
+      relToRoot.startsWith("../") ||
+      path.posix.isAbsolute(relToRoot)
+    ) {
+      return null;
+    }
+    return trimmed;
+  }
+  const normRel = path.posix.normalize(normP);
+  if (
+    normRel === "" ||
+    normRel === "." ||
+    normRel === ".." ||
+    normRel.startsWith("../") ||
+    path.posix.isAbsolute(normRel)
+  ) {
+    return null;
+  }
+  if (prefix !== "") {
+    const normPrefix = path.posix.normalize(prefix);
+    if (normRel === normPrefix || normRel.startsWith(`${normPrefix}/`)) {
+      const relToRoot = path.posix.relative(normPrefix, normRel);
+      if (
+        relToRoot === "" ||
+        relToRoot === ".." ||
+        relToRoot.startsWith("../") ||
+        path.posix.isAbsolute(relToRoot)
+      ) {
+        return null;
+      }
+      return normRel;
+    }
+    return path.isAbsolute(rel) || path.isAbsolute(statusRel)
+      ? path.join(prefix, normRel)
+      : `${normPrefix}/${normRel}`;
+  }
+  return normRel;
+}
+
+/** Reads the run's plan text from `workflow-started`, `runPlanPath`, or flat `plan.md` inside the checkout. */
+function readRunPlanText(
+  read: ReadText,
+  rel: string,
+  statusRel = "",
+): { planRel: string; resolved: string; text: string } | null {
+  const besideRel = path.join(path.dirname(rel), "status.jsonl");
+  const statusTarget = statusRel || besideRel;
+  const rawStatus = (statusRel !== "" ? read(statusRel) : null) ?? read(besideRel);
+  if (rawStatus !== null) {
+    const parsed = parseStatusLines(rawStatus, statusTarget);
+    if (!("line" in parsed)) {
+      const started = [...parsed.rows]
+        .reverse()
+        .find((r) => r.type === "workflow-started" && typeof r.plan === "string" && r.plan !== "");
+      if (started !== undefined && "plan" in started && typeof started.plan === "string") {
+        const resolved = resolveContainedPlanPath(started.plan, rel, statusRel);
+        if (resolved !== null) {
+          const text = read(resolved);
+          if (text !== null) return { planRel: started.plan, resolved, text };
+        }
+      }
+    }
+  }
+  const flat = path.join(path.dirname(path.dirname(statusTarget)), "plan.md");
+  for (const candidate of [runPlanPath(statusTarget), flat]) {
+    const text = read(candidate);
+    if (text !== null) return { planRel: candidate, resolved: candidate, text };
+  }
+  return null;
+}
+
+/** Reads the plan text referenced by a decision file (`Plan:` header, else `workflow-started`, `runPlanPath` or flat `plan.md`). */
+function readReferencedPlanText(
+  read: ReadText,
+  rel: string,
+  header: Record<string, string>,
+  statusRel = "",
+): { planRel: string; resolved?: string; text: string | null } | null {
+  const fromHeader = header.Plan?.trim() ?? "";
+  if (fromHeader !== "") {
+    const resolved = resolveContainedPlanPath(fromHeader, rel, statusRel);
+    if (resolved === null) return { planRel: fromHeader, text: null };
+    return { planRel: fromHeader, resolved, text: read(resolved) };
+  }
+  return readRunPlanText(read, rel, statusRel);
+}
+
+const untickedSensitiveOfText = (text: string): string | null => {
+  if (isBreakingChangesConfirmed(text.split(/\r?\n/))) return null;
+  const sensitive = extractSensitiveChanges(text);
+  return sensitive === "" ? null : sensitive;
+};
+
+/**
+ * The unticked non-empty `Sensitive-file changes` declared in the plan file referenced by `rel`
+ * (`Plan:` header and/or `workflow-started` / `runPlanPath`), or `null` when absent, `None`, or
+ * already confirmed via a ticked `Breaking Changes confirmed` box.
+ */
+export function planUntickedSensitiveChanges(
+  read: ReadText,
+  rel: string,
+  header: Record<string, string>,
+  statusRel = "",
+): string | null {
+  const fromHeader = header.Plan?.trim() ?? "";
+  if (fromHeader !== "") {
+    const resolved = resolveContainedPlanPath(fromHeader, rel, statusRel);
+    if (resolved !== null) {
+      const headerText = read(resolved);
+      if (headerText !== null) {
+        const headerSensitive = untickedSensitiveOfText(headerText);
+        if (headerSensitive !== null) return headerSensitive;
+      }
+    }
+  }
+  const runPlan = readRunPlanText(read, rel, statusRel);
+  if (runPlan !== null) {
+    const runSensitive = untickedSensitiveOfText(runPlan.text);
+    if (runSensitive !== null) return runSensitive;
+  }
+  return null;
+}
+
 /**
  * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: a plan
- * review, the loop question and every fix, stop or retry on a verify, holistic, tests or challenge
- * pause go to the manager; an `UNPROVEN` `Accept` backed by a live hash-matched
- * `history-equivalent` proof goes to the manager under `workflow:build.test-proof-equivalent`;
- * accepting a gap, a hard blocker, an owner-only pause question, an unknown question and a
- * challenge finding the manager may not accept go to the owner. A `Fix now` on a `Sensitive files`
- * item or a review finding held only by a protected file may be answered by the manager only when
+ * review (without listed sensitive-file changes), the loop question and every fix, stop or retry
+ * on a verify, holistic, tests or challenge pause go to the manager; an `UNPROVEN` `Accept` backed
+ * by a live hash-matched `history-equivalent` proof goes to the manager under
+ * `workflow:build.test-proof-equivalent`; accepting a gap, a hard blocker, a `PLAN_REVIEW` carrying
+ * listed sensitive-file changes, an owner-only pause question, an unknown question and a challenge
+ * finding the manager may not accept go to the owner. A `Fix now` on a `Sensitive files` item or a
+ * review finding held only by a protected file may be answered by the manager only when
  * `carriedOut` supplies the owner's words and decision link and the item does not name a CI
  * workflow or environment file.
  */
@@ -1467,6 +1950,14 @@ export function whoMayAnswer(
   ];
   const managerPoint = typeof entry === "string" ? entry : entry?.[from];
   if (managerPoint === undefined) return { by: "owner", point: "unclassified" };
+  // Ahead of the carried-out route: no manager words approve a plan review's listed changes.
+  if (
+    (question === "PLAN_REVIEW" || from === "plan") &&
+    (planReviewSensitiveChanges(item.text) !== null ||
+      planUntickedSensitiveChanges(read, rel, folded.header) !== null)
+  ) {
+    return { by: "owner", point: "workflow:build.sensitive-file" };
+  }
   const task = /^task\s+(\d+)\b/i.exec(item.title.trim());
   const text = plan === "" ? null : read(plan);
   const block =
@@ -1574,6 +2065,61 @@ export function hasOwnerPlanReview(
     }
   }
   return false;
+}
+
+/**
+ * Returns the verified owner-approved `Sensitive-file changes` text from a `PLAN_REVIEW` decision
+ * file when `Q1` has a folded `Accept` recorded by `owner` (`by === "owner"`, `!assumed`,
+ * `!rejected`, `!deferred`) and its question text explicitly lists non-empty `Sensitive-file
+ * changes` covering the whole plan list, which it returns. Returns `null` for non-`PLAN_REVIEW` files, `by: worker`, `by: manager`,
+ * assumed/rejected/deferred/Stop answers, or generic reviews omitting the list.
+ */
+export function approvedPlanReviewSensitiveChanges(
+  read: ReadText,
+  rel: string,
+  statusRel = "",
+): string | null {
+  const text = read(rel);
+  if (text === null) return null;
+  const header = decisionHeader(text);
+  if (!isPlanReviewHeader(header)) return null;
+  const besideRel = path.join(path.dirname(rel), "status.jsonl");
+  const rawStatus = (statusRel !== "" ? read(statusRel) : null) ?? read(besideRel);
+  if (rawStatus === null) return null;
+  const parsedStatus = parseStatusLines(rawStatus, statusRel || besideRel);
+  if ("line" in parsedStatus) return null;
+  const strictRead: ReadText = (target) =>
+    target === besideRel || (statusRel !== "" && target === statusRel) ? rawStatus : read(target);
+  if (pauseProblem(strictRead, rel) !== null) return null;
+  const items = decisionItems(strictRead, rel);
+  const q1 = items.find((i) => i.n === 1);
+  if (
+    q1 === undefined ||
+    q1.decision === null ||
+    !/^Accept(?:$|[ \t]+—)/.test(q1.decision) ||
+    q1.by !== "owner" ||
+    q1.assumed ||
+    q1.rejected ||
+    q1.deferred
+  ) {
+    return null;
+  }
+  const referenced = readReferencedPlanText(read, rel, header, statusRel);
+  if (referenced === null || referenced.text === null) return null;
+  const runPlan = readRunPlanText(read, rel, statusRel);
+  if (
+    runPlan !== null &&
+    referenced.resolved !== undefined &&
+    path.posix.normalize(referenced.resolved.replace(/\\/g, "/")) !==
+      path.posix.normalize(runPlan.resolved.replace(/\\/g, "/"))
+  ) {
+    return null;
+  }
+  const planSensitive = extractSensitiveChanges(referenced.text);
+  if (planSensitive === "") return null;
+  return planReviewSensitiveChanges(q1.text, planSensitive) === planSensitive
+    ? planSensitive
+    : null;
 }
 
 /**

@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import {
   codeSpan,
   derivedTestMatrix,
+  extractSensitiveChanges,
+  isBreakingChangesConfirmed,
   outOfScope,
   parsePlanBlocks,
   reuseInventory,
@@ -578,4 +580,257 @@ it("parses matrix Type column and classifies e2e in testTier", () => {
   expect(matrix).not.toBeNull();
   expect(matrix!.typeColumn).toBe(1);
   expect(matrix!.rows.map((r) => r.tier)).toEqual(["Unit", "Integration", "E2E"]);
+});
+
+it("breakingChangesLines and isBreakingChangesConfirmed ignore nested fences and inline-code comment tokens", () => {
+  // 1. Nested 4-backtick fence containing a 3-backtick inner fence and a ticked confirmation example
+  //    must not spoof isBreakingChangesConfirmed (true) or shadow the real unticked section.
+  const nestedFenceSpoof = [
+    "# Plan",
+    "",
+    "## Example",
+    "````markdown",
+    "```markdown",
+    "## Breaking Changes & Naming Review",
+    "- [x] **Breaking Changes confirmed**",
+    "```",
+    "````",
+    "",
+    "## Breaking Changes & Naming Review",
+    "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+    "",
+    "### Human Confirmation",
+    "- [ ] **Breaking Changes confirmed**",
+    "",
+  ];
+  expect(isBreakingChangesConfirmed(nestedFenceSpoof)).toBe(false);
+  expect(extractSensitiveChanges(nestedFenceSpoof.join("\n"))).toContain(
+    ".github/workflows/ci.yml",
+  );
+
+  // 2. Earlier inline-code HTML comment opener must not silence Breaking Changes / Sensitive-file changes.
+  const inlineCommentOpener = [
+    "# Plan",
+    "",
+    "## Context",
+    "Markers start with `<!--` in generated docs.",
+    "",
+    "## Breaking Changes & Naming Review",
+    "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+    "",
+    "### Human Confirmation",
+    "- [ ] **Breaking Changes confirmed**",
+    "",
+  ].join("\n");
+  expect(extractSensitiveChanges(inlineCommentOpener)).toContain(".github/workflows/ci.yml");
+
+  // 3. Line-leading triple-backtick inline code span (info string contains backticks) is not a fence opener.
+  const inlineTripleBacktick = [
+    "# Plan",
+    "",
+    "## Context",
+    "```inline code``` mentions a token on its own line.",
+    "",
+    "## Breaking Changes & Naming Review",
+    "**Sensitive-file changes:** `.husky/pre-push` — enforce gate order",
+    "",
+    "### Human Confirmation",
+    "- [ ] **Breaking Changes confirmed**",
+    "",
+  ].join("\n");
+  expect(extractSensitiveChanges(inlineTripleBacktick)).toContain(".husky/pre-push");
+});
+
+it("extractSensitiveChanges preserves numbered lists, Markdown tables after an intro, and indented labels", () => {
+  // 1. Markdown table following an intro line and blank line.
+  const tableAfterIntro = [
+    "# Feature Plan",
+    "",
+    "## Breaking Changes & Naming Review",
+    "**Sensitive-file changes:** The following workflow files change:",
+    "",
+    "| File | Change |",
+    "| --- | --- |",
+    "| `.github/workflows/ci.yml` | add cache step |",
+    "| `.husky/pre-push` | enforce gate order |",
+    "",
+    "### Human Confirmation",
+    "- [ ] **Breaking Changes confirmed**",
+    "",
+  ].join("\n");
+  const tableExtracted = extractSensitiveChanges(tableAfterIntro);
+  expect(tableExtracted).toContain("`.github/workflows/ci.yml`");
+  expect(tableExtracted).toContain("`.husky/pre-push`");
+
+  // 2. Loose numbered list following an intro line and blank line.
+  const looseNumberedAfterIntro = [
+    "# Feature Plan",
+    "",
+    "## Breaking Changes & Naming Review",
+    "**Sensitive-file changes:** Two workflow files change:",
+    "",
+    "1. `.github/workflows/ci.yml` — add cache step",
+    "",
+    "2. `.github/workflows/release.yml` — bump node",
+    "",
+    "### Human Confirmation",
+    "- [ ] **Breaking Changes confirmed**",
+    "",
+  ].join("\n");
+  const numberedExtracted = extractSensitiveChanges(looseNumberedAfterIntro);
+  expect(numberedExtracted).toContain("1. `.github/workflows/ci.yml` — add cache step");
+  expect(numberedExtracted).toContain("2. `.github/workflows/release.yml` — bump node");
+
+  // 3. Indented bulleted label strips the label prefix cleanly.
+  const indentedBullet = [
+    "# Feature Plan",
+    "",
+    "## Breaking Changes & Naming Review",
+    "  - **Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+    "",
+    "### Human Confirmation",
+    "- [ ] **Breaking Changes confirmed**",
+    "",
+  ].join("\n");
+  const indentedExtracted = extractSensitiveChanges(indentedBullet);
+  expect(indentedExtracted).toBe("`.github/workflows/ci.yml` — add cache step");
+});
+
+const sensitivePlan = (...list: string[]): string =>
+  [
+    "# Plan",
+    "",
+    "## Breaking Changes & Naming Review",
+    "",
+    ...list,
+    "",
+    "### Human Confirmation",
+    "",
+    "- [ ] **Breaking Changes confirmed**",
+    "",
+  ].join("\n");
+
+it("extractSensitiveChanges returns the whole list text, fences, comments and subheadings included", () => {
+  const fenced = extractSensitiveChanges(
+    sensitivePlan(
+      "**Sensitive-file changes:**",
+      "",
+      "- `.github/workflows/ci.yml`: apply exactly this diff:",
+      "",
+      "  ```diff",
+      "  -  needs: [security]",
+      "  ```",
+    ),
+  );
+  expect(fenced).toContain("-  needs: [security]");
+
+  const subheading = extractSensitiveChanges(
+    sensitivePlan(
+      "**Sensitive-file changes:** The owner must approve only these edits.",
+      "",
+      "**Source edits**",
+      "",
+      "- `.github/workflows/ci.yml`: delete the security job.",
+    ),
+  );
+  expect(subheading).toContain("**Source edits**");
+  expect(subheading).toContain("delete the security job");
+
+  const comment = extractSensitiveChanges(
+    sensitivePlan(
+      "**Sensitive-file changes:**",
+      "- `.husky/pre-push`: reorder.",
+      "<!-- also drop the lint gate -->",
+    ),
+  );
+  expect(comment).toContain("also drop the lint gate");
+});
+
+it("extractSensitiveChanges reads a suffixed label and a label followed by a heading", () => {
+  const suffixed = sensitivePlan(
+    "**Sensitive-file changes (Task 2):**",
+    "",
+    "- `.github/workflows/ci.yml`: bump node.",
+  );
+  expect(extractSensitiveChanges(suffixed)).toBe("- `.github/workflows/ci.yml`: bump node.");
+
+  const headed = sensitivePlan(
+    "**Sensitive-file changes:**",
+    "",
+    "#### CI",
+    "",
+    "- `.github/workflows/ci.yml`: bump node.",
+  );
+  expect(extractSensitiveChanges(headed)).toContain("bump node");
+});
+
+it("extractSensitiveChanges ends a bulleted label's list at a bullet of the same indent", () => {
+  const plan = sensitivePlan(
+    "- **Sensitive-file changes:** The following:",
+    "- `.github/workflows/ci.yml`: bump node.",
+  );
+  expect(extractSensitiveChanges(plan)).toBe("The following:");
+});
+
+it("extractSensitiveChanges treats an explained None as none unless it holds more structure", () => {
+  const explained = "None. The plan edits no CI workflow, hook, guard, secret or release file.";
+  for (const inline of [explained, "None — docs only", "None - docs only", "None (docs only)"]) {
+    expect(extractSensitiveChanges(sensitivePlan(`**Sensitive-file changes:** ${inline}`))).toBe(
+      "",
+    );
+  }
+  for (const extra of [
+    "- `.husky/pre-push`: reorder.",
+    "| `.husky/pre-push` | reorder |",
+    "<!-- reorder -->",
+    "```sh\nrm .husky/pre-push\n```",
+  ]) {
+    const plan = sensitivePlan(`**Sensitive-file changes:** ${explained}`, "", extra);
+    expect(extractSensitiveChanges(plan)).toContain(extra);
+  }
+});
+
+it("extractSensitiveChanges lists a None that names an exception", () => {
+  for (const inline of [
+    "None — except `ci.yml`: drop a job",
+    "None. Apart from `.husky/pre-push`: drop the lint gate.",
+    "None - aside FROM `ci.yml`: drop a job",
+    "None (other than the `ci.yml` job)",
+    "None. BESIDES `ci.yml`: drop a job.",
+  ]) {
+    expect(extractSensitiveChanges(sensitivePlan(`**Sensitive-file changes:** ${inline}`))).toBe(
+      inline,
+    );
+  }
+});
+
+it("extractSensitiveChanges lists a None that goes on to limit itself", () => {
+  for (const inline of [
+    "None — only ci.yml: drop the job",
+    "None. Only ci.yml changes: drop the job.",
+    "None — but ci.yml drops a job",
+    "None. HOWEVER, Task 2 edits ci.yml",
+    "None — save for ci.yml",
+    "None — with the exception of ci.yml",
+  ]) {
+    expect(extractSensitiveChanges(sensitivePlan(`**Sensitive-file changes:** ${inline}`))).toBe(
+      inline,
+    );
+  }
+  expect(
+    extractSensitiveChanges(sensitivePlan("**Sensitive-file changes:** None — docs only.")),
+  ).toBe("");
+});
+
+it("extractSensitiveChanges reads only and but later in an explanation as none", () => {
+  for (const inline of [
+    "None — docs only (no CI)",
+    "None (docs-only change)",
+    "None. The plan edits only prompts and docs.",
+    "None — the plan reads `ci.yml` but does not edit it.",
+  ]) {
+    expect
+      .soft(extractSensitiveChanges(sensitivePlan(`**Sensitive-file changes:** ${inline}`)), inline)
+      .toBe("");
+  }
 });

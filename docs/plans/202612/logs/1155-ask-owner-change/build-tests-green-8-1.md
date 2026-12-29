@@ -12,43 +12,17 @@ Plan: `docs/plans/202612/1155-ask-owner-change-plan.md`
 <!-- prettier-ignore -->
 | Task | Test | Red | Green |
 | --- | --- | --- | --- |
-| 20 | `.bkit/core/engine/tools/instructions.test.ts` "the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording" | taken-over | passed |
+| 24 | `.bkit/core/engine/commands/workflow/open-decision.test.ts` "PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references" | red | passed |
+| 24 | `.bkit/core/engine/commands/workflow/decisions.test.ts` "decisions check, apply and answers reject escaping or mistyped Plan headers on sensitive PLAN_REVIEW pauses" | red | passed |
+| 25 | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` "build PLAN_REVIEW instructs placing Sensitive-file changes on its own line" | red | passed |
+| 25 | `.bkit/core/engine/commands/workflow/open-decision.test.ts` "checkProblem tells orchestrator to start Sensitive-file changes on its own line when inline after narrative" | red | passed |
+| 26 | `.bkit/core/engine/commands/workflow/plans.test.ts` "plans summary resolves Plan headers against the target worktree checkout rather than cwd" | passed-accepted | passed |
+| 27 | `.bkit/core/engine/commands/workflow/plan-blocks.test.ts` "extractSensitiveChanges preserves numbered lists, Markdown tables after an intro, and indented labels" | red | passed |
 
 ## Gaps
 
 None.
 
-## Taken over
+## Already landed
 
-- Task 20 `.bkit/core/engine/tools/instructions.test.ts` "the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording" — taken over from Task 1; changed hands and passes after the rewrite: not proven failing, and never a gap
-
-  ```diff
-     it("the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording", () => {
-       const masterRules = fs.readFileSync(
-         path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"),
-         "utf-8",
-       );
-       const bullet = masterRules
-         .split("\n")
-         .find((line) => line.startsWith("- **Sensitive files:**"));
-       expect(bullet, "Sensitive files bullet in .bkit/core/.agents/rules.md").toBeDefined();
-       expect(masterRules).not.toContain("**CI edits:**");
-       const text = bullet!.replace(/^- /, "");
-       const entry = parseRuleEntries(STORE, "Rules").find((e) => e.name === "sensitive-files");
-       expect(entry, "sensitive-files entry in .bkit/instructions.md").toBeDefined();
-       expect(parseRuleEntries(STORE, "Rules").some((e) => e.name === "ci-edits")).toBe(false);
-       const carriers = [...String(entry?.carry).matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort();
-       expect(carriers).toEqual(CARRIERS);
-       for (const name of CARRIERS) {
-         const prompt = fs.readFileSync(
-           path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
-           "utf-8",
-         );
-         expect(prompt, `${name} carries Sensitive files word for word`).toContain(text);
-       }
-       for (const f of CORPUS.filter((c) => c.surface === "prompt")) {
-         expect(f.content, `${f.id} must not hold CI edits`).not.toContain("**CI edits:**");
-       }
-     });
-  ```
-
+- Task 26 `.bkit/core/engine/commands/workflow/plans.test.ts` "plans summary resolves Plan headers against the target worktree checkout rather than cwd" — passed at the group's red, and the tests step accepted it: Task 21 in Group 7 already anchored plansCommand summary reads to checkoutOf(statusAbs, ctx.cwd) in plans.ts:768-807 and derived relative /docs/plans/ checkout prefixes in resolvePlan (open-decision.ts:1387-1406); no red is due

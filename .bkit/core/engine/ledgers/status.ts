@@ -971,6 +971,8 @@ export type DecisionAnswerRow = {
   fixTask?: number;
   reasonFile?: string;
   runtime?: string;
+  /** `actionHash` of the question text a plan review's `Q1` showed; an `Accept` counts only for that text. */
+  questionHash?: string;
   /** The `Decision order` step that picked the answer, and the goal when one decided. */
   step?: number;
   goal?: string;

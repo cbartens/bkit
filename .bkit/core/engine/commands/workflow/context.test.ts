@@ -2896,6 +2896,103 @@ describe("bkit context brief", () => {
     expect(inlineAdjacentBeforeWork).not.toContain("Breaking Changes confirmed");
   });
 
+  it("brief omits Sensitive-file changes when Breaking Changes confirmed is unticked", async () => {
+    const unticked = setupWithTests("sensitive-unticked");
+    const untickedSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml`: add cache step",
+      "",
+      "### 👤 ✅ Human Confirmation",
+      "",
+      "- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      unticked.plan,
+      read(unticked.plan).replace("## Agent Execution Runbook", untickedSection),
+    );
+
+    for (const extra of [[], ["--tests-only"]]) {
+      const r = await run(
+        ["brief", `--plan=${unticked.plan}`, "--group=2", `--dir=${unticked.logs}`, ...extra],
+        unticked.dir,
+      );
+      expect(r.code).toBe(0);
+      const beforeWork = read(r.json.artifact).split("## The work")[0]!;
+      expect(beforeWork).not.toContain("### Sensitive-file changes");
+      expect(beforeWork).not.toContain(".github/workflows/ci.yml");
+    }
+
+    const noCheckbox = setupWithTests("sensitive-no-checkbox");
+    const noCheckboxSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      noCheckbox.plan,
+      read(noCheckbox.plan).replace("## Agent Execution Runbook", noCheckboxSection),
+    );
+    const rNoBox = await run(
+      ["brief", `--plan=${noCheckbox.plan}`, "--group=2", `--dir=${noCheckbox.logs}`],
+      noCheckbox.dir,
+    );
+    expect(rNoBox.code).toBe(0);
+    const noBoxBeforeWork = read(rNoBox.json.artifact).split("## The work")[0]!;
+    expect(noBoxBeforeWork).not.toContain("### Sensitive-file changes");
+    expect(noBoxBeforeWork).not.toContain(".github/workflows/ci.yml");
+  });
+
+  it("briefText withholds unconfirmed non-None Sensitive-file changes when Breaking Changes confirmed is unticked", async () => {
+    const unticked = setup("sensitive-unconfirmed-withheld");
+    const untickedSection = [
+      "## 👤 ⚠️ Breaking Changes & Naming Review",
+      "",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add deploy job",
+      "",
+      "### 👤 ✅ Human Confirmation",
+      "",
+      "- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+      "",
+      "## Agent Execution Runbook",
+    ].join("\n");
+    fs.writeFileSync(
+      unticked.plan,
+      read(unticked.plan).replace("## Agent Execution Runbook", untickedSection),
+    );
+    const rUnticked = await run(
+      ["brief", `--plan=${unticked.plan}`, "--group=2", `--dir=${unticked.logs}`],
+      unticked.dir,
+    );
+    expect(rUnticked.code).toBe(0);
+    const untickedBeforeWork = read(rUnticked.json.artifact).split("## The work")[0]!;
+    expect(untickedBeforeWork).not.toContain("### Sensitive-file changes");
+    expect(untickedBeforeWork).not.toContain(".github/workflows/ci.yml");
+
+    const ticked = setup("sensitive-confirmed-included");
+    const tickedSection = untickedSection.replace(
+      "- [ ] **Breaking Changes confirmed:**",
+      "- [x] **Breaking Changes confirmed:**",
+    );
+    fs.writeFileSync(
+      ticked.plan,
+      read(ticked.plan).replace("## Agent Execution Runbook", tickedSection),
+    );
+    const rTicked = await run(
+      ["brief", `--plan=${ticked.plan}`, "--group=2", `--dir=${ticked.logs}`],
+      ticked.dir,
+    );
+    expect(rTicked.code).toBe(0);
+    const tickedBeforeWork = read(rTicked.json.artifact).split("## The work")[0]!;
+    expect(tickedBeforeWork).toContain("### Sensitive-file changes");
+    expect(tickedBeforeWork).toContain(".github/workflows/ci.yml");
+  });
+
   it("brief refuses a group the plan does not have", async () => {
     const { dir, plan, logs } = setup("nogroup");
     const r = await run(["brief", `--plan=${plan}`, "--group=9", `--dir=${logs}`], dir);

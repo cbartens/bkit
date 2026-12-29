@@ -75,7 +75,7 @@ tools:
    - The supplied briefs' task blocks are the work.
    - Judge them against the supplied group diff, not the whole branch.
    - **If** a brief has `Deviations` → judge the named tasks as those instructions direct.
-   - Check that every task field and gate maps to real changes in the codebase.
+   - Check that every task field and gate maps to real codebase changes.
    - Find missing components, skipped steps and unimplemented edge cases.
    - A failing test the group gate (`bkit:gate:static-unit`) runs is not a gap unless a task's `DONE WHEN` or `TEST FIRST` names it, because the workflow routes that gate. The holistic gate and the final run cover it after the last group.
 7. **If** `Mode` = `Holistic`:
@@ -105,7 +105,7 @@ tools:
    - A gap you leave `Fixable: false` is a `FAIL`.
 9. For each task, check that the codebase satisfies its `DONE WHEN` and that the task has no test-first audit gap:
    - `BLOCKED` log lines, `docs/deferrals.jsonl` rows and out-of-scope notes never satisfy it.
-   - A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`.
+   - A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`. Owner `PLAN_REVIEW` `Accept` (`approvedSensitive` listing that edit), or a `Fix now` by `owner` — or by `manager` with both `words` and `evidence` naming the carried-out owner decision — titled with that file and matching the change approved in its question, authorises sensitive-file changes; reject unlisted, widened, generic or other claims.
    - **If** it shows `assumed: true` → add `assumed, not the owner's acceptance` to that note.
    - An adversarial-only spelling that needs deliberate guard bypass goes to `Notes`, not a gap, unless `DONE WHEN` or `TEST FIRST` explicitly names it; an explicitly named requirement left unmet is a gap.
    - Check `bkit-text-ceiling.json` changes:
@@ -114,7 +114,7 @@ tools:
      - A raise with no `reason` change, and a task needing a raise with the file unchanged, keep their gap status.
      - **If** the diff says `partial diff coverage`, because `not shown whole` truncates files → run `git diff` over the header's `<range> -- ':(glob)**/bkit-text-ceiling.json'`.
    - **If** the task is satisfied → name its number on the header's `Tasks` line.
-   - **If** the task is not satisfied, or its work is missing → leave it off that line, and append its log entry.
+   - **Else** → leave it off and append its log entry.
 10. Update **Create** via `Edit`:
     - Set `Failures` = the count of unresolved gaps.
     - Set `Fixable`:

@@ -68,13 +68,14 @@ description: "Build Feature — Autonomous implementation (Antigravity)"
        - Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5.
        - Hold `fixTasks` as `CHALLENGE_TASKS`, `fixTaskIds` as `CHALLENGE_TASK_IDS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS` and `overflowIds` as `CHALLENGE_OVERFLOW_IDS`.
        - NEVER go on to Step 11 sub-step 6: the pause routes.
-    4. Route on `status resume`:
+    4. **If** `from` = `plan` and `questions` = 0 → Step 4's `plans summary`; hold `CHECK_FIRST`, `SENSITIVE_CHANGES`, `SENSITIVE_CONFIRMED`.
+    5. Route on `status resume`:
        - **If** `questions` = 0 → rewrite using **Decision Pause** step 2's question form:
          - **If** `counted` = false → run step 2's `decisions counts` block, `{COUNT_FLAGS}` empty.
          - Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix per `problem`, retry once. Failure → **Failure Path**.
          - On success → **Decision Pause** step 2's final hold, then step 3.
        - **If** `gateRerun` = true → the **Gate rerun** steps below.
-       - **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
+       - **If** `counted` = true → step 2's `decisions check`. Exit 0 → final hold, then step 3; else → **Failure Path**.
        - **Else** → set `PAUSE_SHOW` and `PAUSE_HANDOVER_SHOW` empty → **Decision Pause** step 3.
   - **Gate rerun:** Skip **Decision Pause** step 3 and re-run the gate:
     1. Run **Decision Pause** step 6's `decisions route` block with `--rerun` added. The engine answers `Try again` without an allowance. After an interruption before `steps finish`, `status resume` restores the gate rerun from pre-answer counts when only the rerun answer exists and no `build-decision` row names the pause.
@@ -220,7 +221,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
      Recommended: A) {name} — step {n}: {reason}
      Default if unanswered: the run waits for you; taken as {letter} when nobody can be asked
      ```
-     A hard blocker (no agent can settle it) has `Recommended: none — {why}` (no step decides it) and a `Default if unanswered:` line saying the run stops when nobody can be asked. Default effects: `Accept` = `the item is recorded as accepted and the build moves on`, `Fix now` = `one more fix round runs before the build moves on` and `Stop` = `the run stops and hands over; the next run resumes here`. A pick a goal decided reads `step {n} (goal: {goal}): {reason}`. Per `question`: word each so "yes" accepts the recommendation. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
+     A hard blocker has `Recommended: none — {why}` (no step decides it) and `Default if unanswered:` saying the run stops when nobody can be asked. Default effects: `Accept` = `the item is recorded as accepted and the build moves on`, `Fix now` = `one more fix round runs before the build moves on` and `Stop` = `the run stops and hands over; the next run resumes here`. A goal-decided pick reads `step {n} (goal: {goal}): {reason}`. Per `question`: word each so "yes" accepts the recommendation. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
 
    Items:
    - **If** `PAUSE_QUESTION` = `VERIFY_GAPS` **and** `PAUSE_STEP` = 10 → write one item per `Identified Gaps Log` line of `build-plan-verify-holistic-{RUN}-{HOLISTIC_ATTEMPT}.md`. Add the gap's last `BLOCKED` reason from `build-plan-gaps-remediate-holistic-{RUN}-*-log.md` when it has one.
@@ -241,7 +242,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
      - **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
    - **If** `PAUSE_QUESTION` = `TESTS_LOOP` → write one untasked `Sensitive files` item plus option `Stop` for each unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, where `Fix now` approves the change for Step 14. **If** none exist → write no items.
    - **If** `PAUSE_QUESTION` = `UNPROVEN` → one item per `UNPROVEN_TESTS` entry titled `Task {task} — {test} :: {name}`, options `Accept`, `Stop`, recommended `Accept`; end `Accept it? Write reason; owner waivers write TEST EXCEPTION.`
-   - **If** `PAUSE_QUESTION` = `PLAN_REVIEW` → write one `Plan review` item naming `{CHECK_FIRST}`, or the plan narrative when empty, with options `Accept` and `Stop` and `Recommended: A) Accept — step {n}: the plan is ready to build and stays unblocked`.
+   - **If** `PAUSE_QUESTION` = `PLAN_REVIEW` → write one `Plan review` item naming `{CHECK_FIRST}` (or narrative), options `Accept` and `Stop`. With `SENSITIVE_CHANGES` set and `SENSITIVE_CONFIRMED` false, put `Sensitive-file changes: {SENSITIVE_CHANGES}` on its own line, note `Accept` approves them, set `Recommended: none — only you can approve a sensitive-file change`; else `Recommended: A) Accept — step {n}: the plan is ready to build and stays unblocked`.
    - **If** `PAUSE_QUESTION` = `CHECK_HARM` → write one hard-blocker item naming the finding's id, location and command, with options `Run check`, `Skip check` and `Stop`.
    - **If** `PAUSE_QUESTION` = `UNSETTLED` → write one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]`, listing its checks, results and unknowns, with options `Try again` and `Stop` and no `Accept`.
 
@@ -327,8 +328,8 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
        - Rewrite its rows in the `Derived Test Matrix` to match the new `TEST FIRST`.
        - Keep the task's number, title, group and meta line, `**Fixable:** false` included.
        - Keep it open; Step 7 builds it.
-     - **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task, because Step 14 reads the recorded owner or manager carried-out-decision answer directly.
-     - **If** the item is a `Sensitive files` gap on an unticked `TASK {N}` with no `DONE — TASK {N}` in `build-plan-tasks-{GROUP}-log.md` → keep `TASK {N}` in place, apply any owner direction to it, and record `--fix-task=Q{n}={N}` instead of minting a new task.
+     - **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task; Step 14 reads the recorded owner or manager carried-out-decision answer directly.
+     - **If** the item is a `Sensitive files` gap on an unticked `TASK {N}` without `DONE — TASK {N}` in `build-plan-tasks-{GROUP}-log.md` → keep `TASK {N}`, apply any owner direction, and record `--fix-task=Q{n}={N}` instead of a new task.
      - **Else** → write a new task block:
        - Use the task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), numbered one above the plan's highest task.
        - Give it `**DONE WHEN:**` and `**TEST FIRST:**` the same way.
@@ -621,7 +622,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
    ```bash
    "{BKIT}" plans summary --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --status="{STATUS}" --decision-file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md"
    ```
-   Hold `commentFile` as `PLAN_SUMMARY_FILE`, `reviewed` as `PLAN_REVIEWED` and `checkFirst` as `CHECK_FIRST`.
+   Hold `commentFile` as `PLAN_SUMMARY_FILE`, `reviewed` as `PLAN_REVIEWED`, `checkFirst` as `CHECK_FIRST`, `sensitiveChanges` as `SENSITIVE_CHANGES` and `sensitiveConfirmed` as `SENSITIVE_CONFIRMED`.
    **Skip if** `ISSUE_ID` empty. Post the summary:
    ```bash
    "{BKIT}" issues comment --post --purpose=attention --workflow=build --step-number=4 --step-title="Plan Summary" --file="{STATUS}" --issue="{ISSUE_ID}" --body-file="{PLAN_SUMMARY_FILE}"
@@ -746,10 +747,10 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```bash
    "{BKIT}" context brief --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --group={GROUP} --tests-only --dir="docs/plans/{YYYYMM}/logs/{FID}" --file="{STATUS}" --note-file="{SESSION_DIR}/brief-note.md"
    ```
-   Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (tests already proved red are omitted). **If** `WRITE_LEFT` = 0 → step 7.
+   Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (already proved reds omitted). **If** `WRITE_LEFT` = 0 → step 7.
 4. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build phase. Write the planned tests of group `{GROUP}` from the brief `{WRITE_BRIEF}`; append to the existing log. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `RED_REPORT` is held → add `Your tests were run: read '{RED_REPORT}' and rewrite only the tests it lists as vacuous, missing, no-report or lint.`
-   Read: `{WRITE_BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when writing tests; do not revise plan), `{RED_REPORT}` (if held), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
+   Read: `{WRITE_BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider its findings; do not revise plan), `{RED_REPORT}` (if held), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any owner `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
    Update: Test files only.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md`.
 5. Finish:
@@ -759,7 +760,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    **If** exit 15 → the diff changes a file no `TEST FIRST` line of the group names (`source`): invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with `"<problem> Undo your edits to each file in <source>: restore it to its committed content, or delete it when you created it. Write no source code."` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
    **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
    Hold `verdict` as `WRITE_VERDICT`.
-   **If** `WRITE_RESUMED` is not held for `GROUP` **and** `WRITE_VERDICT` = HANDOVER → the agent stopped at its turn cap. This is a handover, not a failed attempt: `WRITE_RESUMED` = `GROUP`, then re-run from step 3. Its brief leaves out the tests the log records `WROTE`.
+   **If** `WRITE_RESUMED` is not held for `GROUP` **and** `WRITE_VERDICT` = HANDOVER → `WRITE_RESUMED` = `GROUP`, then re-run from step 3; its brief leaves out the tests the log records `WROTE`.
 6. Record the reds, before any task code exists:
    ```bash
    "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-tests-red --group={GROUP} --position=next
@@ -777,7 +778,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 7. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: Build phase. Execute group `{GROUP}`, tasks `{GROUP_TASKS}`, from `{BRIEF}`, appending to its log. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. Pass the recorded red tests without editing them.
    With configured fallback, add Helper identity: `{HELPER_WHO}`.
-   Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (latest plus any holding an owner sensitive-file `Fix now`, if present).
+   Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any owner `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md`.
 8. Finish:
@@ -791,9 +792,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `handover` as `TASKS_HANDOVER`.
    Route:
-   - **If** `TASKS_RESUMED` is not held for `GROUP` **and** `TASKS_HANDOVER` = true → the agent stopped at its turn cap. This is a handover, not a failed attempt:
-     - `TASKS_RESUMED` = `GROUP`.
-     - Re-run Step 7. Its briefs leave out the `DONE` tasks and the tests already proved red.
+   - **If** `TASKS_RESUMED` is not held for `GROUP` **and** `TASKS_HANDOVER` = true → `TASKS_RESUMED` = `GROUP`, re-run Step 7 (briefs omit `DONE` tasks and proved reds).
    - **Else** → Step 8.
 
 ### 🔒 Gate 7 — Plan Execute
@@ -938,7 +937,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
       - **Else** → **Failure Path**.
 3. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` (or, when `FIX_TIER` = raised, `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate-raised.md`) using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: Build phase. For verify, Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. For holistic, `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. Include nonempty `{REPEAT_LINE}` and `Scope`: `{SCOPE}`. With `GATE_VERDICT` = FAIL, supply `{GATE_COMMAND}` as `Group gate` for verify or `Holistic gate` for holistic. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there.
-   Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (latest plus any holding an owner sensitive-file `Fix now`, if present).
+   Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any owner `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
    For verify:
    Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`.
    For holistic:
@@ -1220,7 +1219,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `attempt` as `TEST_ATTEMPT`. This resume-only read does not route.
 2. Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
-3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any `Fix now` `Sensitive files` entries answered by `owner` (or by `manager` with `words` and `evidence` carrying out an earlier owner decision) in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
+3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` when `Breaking Changes confirmed` is ticked, any owner `PLAN_REVIEW` `approvedSensitive` (`decisions answers`), and any `Fix now` `Sensitive files` entries answered by `owner` (or by `manager` with `words` and `evidence` carrying out an earlier owner decision) in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md`, or empty when none.
 4. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-failure-remediate.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Invocation: `{INVOCATION}`. **If** `APPROVED_SENSITIVE` is set → add `Approved sensitive files`: `{APPROVED_SENSITIVE}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Use only text search there.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, latest `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-*.md`.

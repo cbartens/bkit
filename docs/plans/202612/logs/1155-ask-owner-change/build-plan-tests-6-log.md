@@ -5,9 +5,6 @@ Verdict: PASS
 # Build Plan Tests
 
 ## Test Log
-SOURCE — TASK 18: No downgrades opt-out form from .bkit/core/prompts/bkit-build-plan-tasks.md:102
-SOURCE — TASK 18: sensitive-file block line marker from .bkit/core/prompts/bkit-build-plan-tasks.md:103
-SOURCE — TASK 18: No downgrades opt-out form from .bkit/core/prompts/bkit-build-plan-gaps-remediate.md:105
-SOURCE — TASK 18: sensitive-file block line marker from .bkit/core/prompts/bkit-build-plan-gaps-remediate.md:106
-WROTE — TASK 18: `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build sensitive-file opt-out is bound like the No downgrades opt-out`
-WROTE — TASK 18: `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build blocks a change to a listed sensitive file that its list line does not name`
+SOURCE — TASK 18: Step 7 sub-step 4 @bkit-build-plan-tests invocation and Read: line from .bkit/core/workflows/bkit-build.md:756
+SOURCE — TASK 18: Step 9 sub-step 2.1 @bkit-build-plan-tests invocation from .bkit/core/workflows/bkit-build.md:919
+PASSES — TASK 18: `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions`: Task 12 source and mirror edits already landed in Group 3 (`.bkit/core/prompts/bkit-build-plan-tests.md` and `.bkit/core/workflows/bkit-build.md` Step 7 sub-step 4 `Read:` line).

@@ -39,7 +39,7 @@ import { defaultRange } from "./feature-base.js";
 import { scrubSecrets } from "./scrub-secrets.js";
 export { defaultRange, featureBase } from "./feature-base.js";
 import { buildComment } from "./issues.js";
-import { codeSpan, derivedTestMatrix, documentationUpdates, nextFence, parsePlanBlocks, rawSpans, reuseInventory, } from "./plan-blocks.js";
+import { codeSpan, derivedTestMatrix, documentationUpdates, isBreakingChangesConfirmed, nextFence, parsePlanBlocks, rawSpans, reuseInventory, sensitiveFileChanges, } from "./plan-blocks.js";
 import { COMMENT_FILE_OUTPUT, commentFileOf } from "./tracker.js";
 import { runPlanFile } from "./open-decision.js";
 import { EXIT_NO_STATUS, FILE_FLAG, positiveInt, readRuns, str } from "./status.js";
@@ -2133,56 +2133,7 @@ function loggedDone(dir) {
 const INVENTORY_SECTION = "Reuse Inventory";
 const ARCHITECTURE_SECTION = "Architecture & Component Changes";
 const DOCUMENTATION_SECTION = "Documentation Updates";
-const BREAKING_SECTION = "Breaking Changes & Naming Review";
-const SENSITIVE_LABEL = /^(?:[-*]\s+)?\*\*Sensitive-file changes:\*\*(.*)$/;
-/**
- * The plan's `**Sensitive-file changes:**` entry from `Breaking Changes & Naming Review`,
- * stopping before any subheading (such as `Human Confirmation`) or horizontal rule.
- */
-function sensitiveFileChanges(lines) {
-    const body = planSection(lines, BREAKING_SECTION);
-    if (body === undefined)
-        return undefined;
-    const sectionLines = body.split("\n");
-    let fence = false;
-    let start = -1;
-    let inline = "";
-    for (let i = 0; i < sectionLines.length; i++) {
-        const line = sectionLines[i];
-        if (/^\s*(`{3,}|~{3,})/.test(line))
-            fence = !fence;
-        if (fence)
-            continue;
-        if (/^#{1,6}\s+/.test(line) || /^\s*---+\s*$/.test(line))
-            break;
-        const m = SENSITIVE_LABEL.exec(line.trim());
-        if (m !== null) {
-            start = i;
-            inline = m[1].trim();
-            break;
-        }
-    }
-    if (start < 0)
-        return undefined;
-    const startIsBullet = /^[-*]\s+/.test(sectionLines[start].trimStart());
-    const collected = [sectionLines[start]];
-    let sawContent = inline.length > 0;
-    for (let i = start + 1; i < sectionLines.length; i++) {
-        const line = sectionLines[i];
-        if (/^#{1,6}\s+/.test(line) || /^\s*---+\s*$/.test(line))
-            break;
-        if (line.trim() === "") {
-            if (sawContent)
-                break;
-            continue;
-        }
-        if ((startIsBullet || inline.length > 0) && /^[-*]\s+/.test(line))
-            break;
-        collected.push(line);
-        sawContent = true;
-    }
-    return collected.join("\n").trim();
-}
+export { isBreakingChangesConfirmed, sensitiveFileChanges } from "./plan-blocks.js";
 /** Backticked repo-relative paths in `text`, normalised. */
 const backticked = (text) => rawSpans(text).map((s) => path.posix.normalize(s));
 /**
@@ -2356,7 +2307,7 @@ export function briefText(o) {
         if (body !== undefined && body !== "")
             out.push(`### ${name}`, "", body, "");
     }
-    const sensitive = sensitiveFileChanges(lines);
+    const sensitive = isBreakingChangesConfirmed(lines) ? sensitiveFileChanges(lines) : undefined;
     if (sensitive !== undefined)
         out.push("### Sensitive-file changes", "", sensitive, "");
     const isSkipped = (t) => !o.isDone(t) && (o.skipped?.has(t.task) ?? false);

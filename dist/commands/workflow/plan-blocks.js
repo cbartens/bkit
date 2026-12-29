@@ -181,14 +181,23 @@ const GROUP_HEAD = /^###\s+(?:TASK\s+)?GROUP\s+(\d+):\s*(.*)$/;
 export const TASK_HEAD = /^\s*- \[([ xX])\] \*\*TASK (\d+):\*\*\s*(.*)$/;
 const LABEL_LINE = /^(\s*)(?:- )?\*\*([A-Za-z][A-Za-z -]*?):\*\*\s*(.*)$/;
 const SUB_BULLET = /^(\s*)- (.*)$/;
-const FENCE = /^\s*(`{3,}|~{3,})/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 /** The open fence after a line; closing fences match its character and minimum length. */
 export function nextFence(line, open) {
-    const mark = FENCE.exec(line)?.[1];
+    const m = FENCE.exec(line);
+    const mark = m?.[1];
+    if (mark === undefined)
+        return open;
+    if (open === null) {
+        // CommonMark: backtick fence info strings cannot contain backticks.
+        if (mark[0] === "`" && m[2].includes("`"))
+            return null;
+        return mark;
+    }
     // A closing fence carries no info string: only the fence characters and spaces.
-    const closes = open !== null && mark?.startsWith(open) === true && FENCE_CLOSE.test(line);
-    return mark !== undefined && (open === null || closes) ? (open === null ? mark : null) : open;
+    const closes = mark.startsWith(open) && FENCE_CLOSE.test(line);
+    return closes ? null : open;
 }
 const STRAY_TASK = /\*\*\s*task\s+\d+/i;
 /** A bold `**TASK N:**` inside a task block other than its own task line. */
@@ -572,4 +581,194 @@ export function parsePlanBlocks(text) {
 export function doneTasks(log, verbs = ["DONE"]) {
     const closing = verbs.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     return [...log.matchAll(new RegExp(`^(?:${closing})\\s*[—–-]+\\s*TASK\\s+(\\d+)\\b`, "gim"))].map((m) => Number(m[1]));
+}
+const BREAKING_HEADING = /^breaking changes\b/i;
+const HUMAN_CONFIRMATION_HEADING = /^human confirmation\b/i;
+const BREAKING_CONFIRMED_BOX = /^[-*]\s+\[[xX]\]\s+\*\*Breaking Changes confirmed\b/i;
+/** The `Sensitive-file changes` label, with or without a suffix such as `(Task 2)`. */
+export const SENSITIVE_LABEL_SOURCE = String.raw `(?:\*\*Sensitive-file changes\b[^*]*?(?::\*\*|\*\*:)|Sensitive-file changes(?:\s*\([^)]*\))?:)`;
+const SENSITIVE_LABEL = new RegExp(String.raw `^(?:[-*]\s+)?${SENSITIVE_LABEL_SOURCE}`, "i");
+const SENSITIVE_LABEL_PREFIX = new RegExp(String.raw `^[ \t]*(?:[-*]\s+)?${SENSITIVE_LABEL_SOURCE}[ \t]*`, "i");
+const BREAKING_BOX = /^[-*]\s+\[[ xX]\]\s+\*{0,2}Breaking Changes confirmed\b/i;
+const NONE_BARE = /^(?:[-*]\s+)?\(?none\)?\.?$/i;
+const NONE_EXPLAINED = /^\(?none\)?\s*(?:$|[.—(-])/i;
+/** A list item, table row, code fence or HTML comment. */
+const STRUCTURE = /^\s*(?:(?:[-*+]|\d+[.)])\s|\||`{3,}|~{3,})|<!--/m;
+/**
+ * Words that name a change a leading `None` does not cover; `only` and `but` count only straight
+ * after it.
+ */
+const EXCEPTION = /^\(?none\)?[\s.—(-]*(?:only|but)\b|\b(?:except|exception|apart\s+from|aside\s+from|other\s+than|besides|save\s+for|however)\b/i;
+/** Whether a `Sensitive-file changes` body says there are none. */
+export const isNoSensitiveChange = (body) => NONE_BARE.test(body) ||
+    (NONE_EXPLAINED.test(body) && !STRUCTURE.test(body) && !EXCEPTION.test(body));
+const stripHeadingPrefix = (text) => text.replace(/^[^A-Za-z0-9]+/, "").trim();
+/**
+ * Strips fenced code blocks and HTML comments from `lines`, returning the
+ * non-comment, non-fenced text of each line (blank string for skipped lines).
+ */
+function stripFencesAndComments(lines) {
+    const out = [];
+    let fence = null;
+    let inComment = false;
+    for (const raw of lines) {
+        if (!inComment) {
+            const afterFence = nextFence(raw, fence);
+            if (fence !== null || afterFence !== null) {
+                fence = afterFence;
+                out.push("");
+                continue;
+            }
+        }
+        let line = "";
+        let i = 0;
+        while (i < raw.length) {
+            if (inComment) {
+                const end = raw.indexOf("-->", i);
+                if (end < 0) {
+                    i = raw.length;
+                }
+                else {
+                    inComment = false;
+                    i = end + 3;
+                }
+                continue;
+            }
+            if (raw.startsWith("<!--", i)) {
+                inComment = true;
+                i += 4;
+                continue;
+            }
+            if (raw[i] === "`") {
+                let len = 1;
+                while (i + len < raw.length && raw[i + len] === "`")
+                    len += 1;
+                let close = -1;
+                let j = i + len;
+                while (j < raw.length) {
+                    if (raw[j] === "`") {
+                        let run = 1;
+                        while (j + run < raw.length && raw[j + run] === "`")
+                            run += 1;
+                        if (run === len) {
+                            close = j;
+                            break;
+                        }
+                        j += run;
+                        continue;
+                    }
+                    j += 1;
+                }
+                if (close >= 0) {
+                    line += raw.slice(i, close + len);
+                    i = close + len;
+                    continue;
+                }
+                line += raw.slice(i, i + len);
+                i += len;
+                continue;
+            }
+            line += raw[i];
+            i += 1;
+        }
+        out.push(line);
+    }
+    return out;
+}
+/**
+ * The first `## Breaking Changes...` / `### Breaking Changes...` section up to the next heading of
+ * the same or higher level: its lines as written (`raw`) beside their text outside code fences and
+ * HTML comments (`clean`).
+ */
+function breakingChangesSection(lines) {
+    const clean = stripFencesAndComments(lines);
+    let start = -1;
+    let level = 0;
+    for (let i = 0; i < clean.length; i++) {
+        const m = /^(#{2,3})\s+(.*?)\s*$/.exec(clean[i]);
+        if (m === null)
+            continue;
+        if (BREAKING_HEADING.test(stripHeadingPrefix(m[2]))) {
+            start = i + 1;
+            level = m[1].length;
+            break;
+        }
+    }
+    if (start < 0)
+        return undefined;
+    let end = start;
+    while (end < clean.length) {
+        const h = /^(#{1,6})\s+/.exec(clean[end]);
+        if (h !== null && h[1].length <= level)
+            break;
+        end++;
+    }
+    return { raw: lines.slice(start, end), clean: clean.slice(start, end) };
+}
+/** True when the plan's `Breaking Changes` section has a ticked `Breaking Changes confirmed` box. */
+export function isBreakingChangesConfirmed(lines) {
+    const section = breakingChangesSection(lines)?.clean;
+    if (section === undefined)
+        return false;
+    return section.some((line) => BREAKING_CONFIRMED_BOX.test(line.trim()));
+}
+/**
+ * Each label's text as written, up to the next label, the `Breaking Changes confirmed` box, the
+ * `Human Confirmation` heading or the section's end; a bulleted label's text also ends at a bullet
+ * of its indent or lower.
+ */
+function sensitiveFileChangeBlocks(lines) {
+    const section = breakingChangesSection(lines);
+    if (section === undefined)
+        return [];
+    const { raw, clean } = section;
+    const blocks = [];
+    let from;
+    let bulletIndent;
+    for (let i = 0; i <= clean.length; i++) {
+        const line = clean[i] ?? "";
+        const trimmed = line.trim();
+        const indent = line.length - line.trimStart().length;
+        const isBullet = /^[-*]\s+/.test(trimmed);
+        const heading = /^#{1,6}\s+(.*)$/.exec(line);
+        const isEnd = i === clean.length ||
+            (heading !== null && HUMAN_CONFIRMATION_HEADING.test(stripHeadingPrefix(heading[1])));
+        const isLabel = SENSITIVE_LABEL.test(trimmed);
+        const isSibling = bulletIndent !== undefined && isBullet && indent <= bulletIndent;
+        if (from !== undefined && (isEnd || isLabel || isSibling || BREAKING_BOX.test(trimmed))) {
+            blocks.push(raw.slice(from, i).join("\n").trim());
+            from = undefined;
+        }
+        if (isEnd)
+            break;
+        if (isLabel) {
+            from = i;
+            bulletIndent = isBullet ? indent : undefined;
+        }
+    }
+    return blocks;
+}
+/** The plan's `Sensitive-file changes:` entries from `Breaking Changes`, each as written. */
+export function sensitiveFileChanges(lines) {
+    const blocks = sensitiveFileChangeBlocks(lines);
+    return blocks.length > 0 ? blocks.join("\n") : undefined;
+}
+/** The entries' text without their labels, entries that mean none left out; `""` when none remain. */
+export function extractSensitiveChanges(planText) {
+    return sensitiveFileChangeBlocks(planText.split(/\r?\n/))
+        .map((block) => block.replace(SENSITIVE_LABEL_PREFIX, "").trim())
+        .filter((body) => body !== "" && !isNoSensitiveChange(body))
+        .join("\n");
+}
+/** Normalises non-empty sensitive-file change lines for cross-checking between plan and pause. */
+export function normalizeSensitiveLines(text) {
+    return text
+        .split(/\r?\n/)
+        .map((line) => line
+        .trim()
+        .replace(/^[-*]\s+/, "")
+        .replace(/\s+/g, " ")
+        .replace(/\.$/, "")
+        .trim())
+        .filter((line) => line !== "");
 }

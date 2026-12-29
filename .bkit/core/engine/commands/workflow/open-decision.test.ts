@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  approvedPlanReviewSensitiveChanges,
   PROVENANCE_VERSION,
   checkProblem,
   decisionHeader,
@@ -22,6 +23,8 @@ import {
   parseDecisionItems,
   parseUnprovenTitle,
   pauseStatus,
+  planReviewSensitiveChanges,
+  planUntickedSensitiveChanges,
   resolveGroupStartSha,
   settledPause,
   skipProblem,
@@ -32,9 +35,23 @@ import {
   unprovenProofCheck,
   whoMayAnswer,
 } from "./open-decision.js";
+import { actionHash } from "../../ledgers/status.js";
+import { extractSensitiveChanges } from "./plan-blocks.js";
 import { blockHash } from "./test-identity.js";
 
 const tmpDirs: string[] = [];
+
+/** The `questionHash` of a plan review's `Q1`: the text shown, up to its first option or meta line at column 0. */
+function planReviewHash(decision: string): string {
+  const lines = decision.split(/\r?\n/);
+  const from = lines.findIndex((l) => l.startsWith("**Q1"));
+  const end = lines.findIndex(
+    (l, i) => i > from && /^(?:[A-Z]\)\s+|Recommended:|Default if unanswered:)/.test(l),
+  );
+  const shown = lines.slice(from, end < 0 ? undefined : end).map((l) => l.trimEnd());
+  while (shown.at(-1) === "") shown.pop();
+  return actionHash(shown.join("\n"));
+}
 function countedTestPause(text: string) {
   const f = pauseDir(text.replace("Status: OPEN", "Question: CHALLENGE"));
   fs.writeFileSync(
@@ -2346,5 +2363,1308 @@ describe("UNPROVEN canonical titles and history-equivalent test proofs", () => {
       by: "owner",
       point: "workflow:build.test-exception",
     });
+  });
+});
+
+describe("planReviewSensitiveChanges", () => {
+  it("keeps continuation lines when Sensitive-file changes starts inline on the label line", () => {
+    const itemText = [
+      "**Q1 — Plan review:** Sensitive-file changes: - `.github/workflows/ci.yml` — add unit shard",
+      "- `.husky/pre-push` — enforce gate order",
+      "Choosing `Accept` approves these listed edits. Accept the plan and start building?",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(itemText)).toBe(
+      "- `.github/workflows/ci.yml` — add unit shard\n- `.husky/pre-push` — enforce gate order",
+    );
+  });
+
+  it("stops before inline closing notes, Accept approves notes, and blank lines, and returns null for None", () => {
+    const inlineClosing = [
+      "**Q1 — Plan review:** Sensitive-file changes: `.github/workflows/ci.yml` — add cache. Choosing `Accept` approves them.",
+      "Extra unrelated line.",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(inlineClosing)).toBe(
+      "`.github/workflows/ci.yml` — add cache",
+    );
+
+    const trailingAcceptApproves = [
+      "**Q1 — Plan review:** Sensitive-file changes: - `.github/workflows/ci.yml` — add cache",
+      "- `.husky/pre-push` — run checks",
+      "Accept approves them.",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(trailingAcceptApproves)).toBe(
+      "- `.github/workflows/ci.yml` — add cache\n- `.husky/pre-push` — run checks",
+    );
+
+    const noneInline = [
+      "**Q1 — Plan review:** Sensitive-file changes: None.",
+      "Accept the plan and start building?",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(noneInline)).toBeNull();
+  });
+
+  it("planReviewSensitiveChanges handles bold-before-colon, ignores inline-code or prose mentions, keeps loose multi-item lists, and strips inline Accept approves notes", () => {
+    const boldBeforeColon = [
+      "**Q1 — Plan review:** **Sensitive-file changes**: `.github/workflows/ci.yml` — add cache step",
+      "Accept the plan and start building?",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(boldBeforeColon)).toBe(
+      "`.github/workflows/ci.yml` — add cache step",
+    );
+
+    const genericInlineCode = [
+      "**Q1 — Plan review:** The plan updates how `Sensitive-file changes:` is parsed without modifying any sensitive files. Accept the plan?",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(genericInlineCode)).toBeNull();
+
+    const prosePreceded = [
+      "**Q1 — Plan review:** The plan updates how `Sensitive-file changes:` is parsed.",
+      "**Sensitive-file changes**:",
+      "- `.github/workflows/ci.yml` — add cache step",
+      "Accept approves them.",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(prosePreceded)).toBe(
+      "- `.github/workflows/ci.yml` — add cache step",
+    );
+
+    const looseList = [
+      "**Q1 — Plan review:** Sensitive-file changes:",
+      "- `.github/workflows/ci.yml` — add unit shard",
+      "",
+      "- `.husky/pre-push` — enforce gate order",
+      "",
+      "Accept the plan and start building?",
+      "A) Accept — approve",
+    ].join("\n");
+    const extractedLoose = planReviewSensitiveChanges(looseList);
+    expect(extractedLoose).not.toBeNull();
+    expect(extractedLoose).toContain("`.github/workflows/ci.yml` — add unit shard");
+    expect(extractedLoose).toContain("`.husky/pre-push` — enforce gate order");
+    expect(extractedLoose).not.toContain("Accept the plan");
+
+    const inlineAcceptApproves = [
+      "**Q1 — Plan review:** Sensitive-file changes: `.github/workflows/ci.yml` — add cache. Accept approves them.",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(inlineAcceptApproves)).toBe(
+      "`.github/workflows/ci.yml` — add cache",
+    );
+
+    const inlineBacktickAcceptApproves = [
+      "**Q1 — Plan review:** Sensitive-file changes: `.github/workflows/ci.yml` — add cache. `Accept` approves those listed edits.",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(inlineBacktickAcceptApproves)).toBe(
+      "`.github/workflows/ci.yml` — add cache",
+    );
+
+    const inlineAcceptPlan = [
+      "**Q1 — Plan review:** Sensitive-file changes: `.github/workflows/ci.yml` — add cache. Accept the plan and start building?",
+      "A) Accept — approve",
+    ].join("\n");
+    expect(planReviewSensitiveChanges(inlineAcceptPlan)).toBe(
+      "`.github/workflows/ci.yml` — add cache",
+    );
+  });
+
+  const makePlanReviewRead = (files: Record<string, string>) => (rel: string) => files[rel] ?? null;
+
+  it("approvedPlanReviewSensitiveChanges rejects prose-injected labels absent from the plan and ignores earlier None mentions", () => {
+    const planRel = "docs/plans/202612/1155-demo-plan.md";
+    const decRel = "docs/plans/202612/logs/1155-demo/build-decision-1-1.md";
+    const statusRel = "docs/plans/202612/logs/1155-demo/status.jsonl";
+    const statusText = (decision: string) =>
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-27T00:00:00Z",
+          plan: planRel,
+        }),
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          file: decRel,
+          at: "2026-12-27T00:01:00Z",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          file: decRel,
+          q: 1,
+          answer: "Accept — owner approved",
+          by: "owner",
+          questionHash: planReviewHash(decision),
+          assumed: false,
+          at: "2026-12-27T00:02:00Z",
+        }),
+      ].join("\n");
+
+    const makeRead = (planText: string, decisionText: string) =>
+      makePlanReviewRead({
+        [planRel]: planText,
+        [decRel]: decisionText,
+        [statusRel]: `${statusText(decisionText)}\n`,
+      });
+
+    const nonePlan = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:** None.",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+
+    const proseInjectedDecision = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** Check first: note that Sensitive-file changes: `.github/workflows/ci.yml` — add cache step appears in narrative prose.",
+      "Accept the plan and start building?",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: A) Accept — step 5: ready",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+
+    expect(planReviewSensitiveChanges(proseInjectedDecision)).toBeNull();
+    expect(
+      approvedPlanReviewSensitiveChanges(makeRead(nonePlan, proseInjectedDecision), decRel),
+    ).toBeNull();
+
+    const standaloneUnlistedDecision = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:**",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step. Accept approves them.",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    expect(
+      approvedPlanReviewSensitiveChanges(makeRead(nonePlan, standaloneUnlistedDecision), decRel),
+    ).toBeNull();
+
+    const sensitivePlan = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml` — add cache step",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+
+    const earlierNoneBeforeRealList = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** Prior draft said Sensitive-file changes: None.",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml` — add cache step. Accept approves them.",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+
+    expect(planReviewSensitiveChanges(earlierNoneBeforeRealList)).toBe(
+      "- `.github/workflows/ci.yml` — add cache step",
+    );
+    expect(
+      approvedPlanReviewSensitiveChanges(
+        makeRead(sensitivePlan, earlierNoneBeforeRealList),
+        decRel,
+      ),
+    ).toBe("- `.github/workflows/ci.yml` — add cache step");
+  });
+
+  it("approvedPlanReviewSensitiveChanges returns null when status.jsonl contains a malformed or torn line", () => {
+    const planRel = "docs/plans/202612/1155-torn-plan.md";
+    const decRel = "docs/plans/202612/logs/1155-torn/build-decision-1-1.md";
+    const statusRel = "docs/plans/202612/logs/1155-torn/status.jsonl";
+    const planText = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+    const decisionText = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** **Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step. Choosing Accept approves those listed edits.",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const validStatusLines = [
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-27T00:00:00Z",
+        plan: planRel,
+      }),
+      JSON.stringify({
+        type: "decision-counts",
+        workflow: "build",
+        file: decRel,
+        at: "2026-12-27T00:01:00Z",
+      }),
+      JSON.stringify({
+        type: "decision-answer",
+        workflow: "build",
+        file: decRel,
+        q: 1,
+        answer: "Accept — owner approved",
+        by: "owner",
+        questionHash: planReviewHash(decisionText),
+        assumed: false,
+        at: "2026-12-27T00:02:00Z",
+      }),
+    ];
+    const cleanRead = makePlanReviewRead({
+      [planRel]: planText,
+      [decRel]: decisionText,
+      [statusRel]: `${validStatusLines.join("\n")}\n`,
+    });
+    expect(approvedPlanReviewSensitiveChanges(cleanRead, decRel)).toBe(
+      "`.github/workflows/ci.yml` — add cache step",
+    );
+
+    const tornStatus = `${validStatusLines.join("\n")}\n{"type":"decision-answer","workflow":"build","file":"${decRel}","q":1,"answer":"Stop`;
+    const tornRead = makePlanReviewRead({
+      [planRel]: planText,
+      [decRel]: decisionText,
+      [statusRel]: tornStatus,
+    });
+    expect(approvedPlanReviewSensitiveChanges(tornRead, decRel)).toBeNull();
+  });
+
+  const readRawIf = (p: string): string | null =>
+    fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null;
+
+  it("approvedPlanReviewSensitiveChanges and planUntickedSensitiveChanges resolve Plan: against the decision checkout root and fall back to flat plan.md", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-open-dec-checkout-"));
+    tmpDirs.push(tmp);
+    const planRel = "docs/plans/202612/1155-wt-plan.md";
+    const decAbs = path.join(tmp, "docs/plans/202612/logs/1155-wt/build-decision-1-1.md");
+    const statusAbs = path.join(tmp, "docs/plans/202612/logs/1155-wt/status.jsonl");
+    fs.mkdirSync(path.dirname(decAbs), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, planRel),
+      [
+        "# Feature Plan",
+        "",
+        "## Breaking Changes & Naming Review",
+        "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+        "",
+        "### Human Confirmation",
+        "- [ ] **Breaking Changes confirmed**",
+        "",
+      ].join("\n"),
+    );
+    const decText = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** **Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step. Choosing Accept approves those listed edits.",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    fs.writeFileSync(decAbs, decText);
+    fs.writeFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-27T00:00:00Z",
+          plan: planRel,
+        }),
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          file: "docs/plans/202612/logs/1155-wt/build-decision-1-1.md",
+          at: "2026-12-27T00:01:00Z",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          file: "docs/plans/202612/logs/1155-wt/build-decision-1-1.md",
+          q: 1,
+          answer: "Accept — owner approved",
+          by: "owner",
+          questionHash: planReviewHash(decText),
+          assumed: false,
+          at: "2026-12-27T00:02:00Z",
+        }),
+      ].join("\n") + "\n",
+    );
+
+    // Raw filesystem reader relative to process.cwd() (not `tmp`), matching `decisions.ts` readIf.
+    expect(approvedPlanReviewSensitiveChanges(readRawIf, decAbs)).toBe(
+      "`.github/workflows/ci.yml` — add cache step",
+    );
+    expect(planUntickedSensitiveChanges(readRawIf, decAbs, decisionHeader(decText))).toBe(
+      "`.github/workflows/ci.yml` — add cache step",
+    );
+
+    // Flat plan.md fallback when Plan: header and workflow-started.plan are absent.
+    const flatRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-open-dec-flat-"));
+    tmpDirs.push(flatRoot);
+    const flatLogDir = path.join(flatRoot, "logs");
+    fs.mkdirSync(flatLogDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(flatRoot, "plan.md"),
+      [
+        "# Feature Plan",
+        "",
+        "## Breaking Changes & Naming Review",
+        "**Sensitive-file changes:** `.github/workflows/release.yml` — bump node",
+        "",
+        "### Human Confirmation",
+        "- [ ] **Breaking Changes confirmed**",
+        "",
+      ].join("\n"),
+    );
+    const flatDec = path.join(flatLogDir, "build-decision-1-1.md");
+    const flatDecText = "Question: PLAN_REVIEW\nFrom: plan\nPause step: 4\n";
+    fs.writeFileSync(flatDec, flatDecText);
+    expect(planUntickedSensitiveChanges(readRawIf, flatDec, decisionHeader(flatDecText))).toBe(
+      "`.github/workflows/release.yml` — bump node",
+    );
+  });
+
+  it("checkProblem and approvedPlanReviewSensitiveChanges handle trailing periods, symmetrical set checks, and multi-block labels", () => {
+    const planRel = "docs/plans/202612/1155-t19-plan.md";
+    const decRel = "docs/plans/202612/logs/1155-t19/build-decision-1-1.md";
+    const statusRel = "docs/plans/202612/logs/1155-t19/status.jsonl";
+    const ownerStatus = (decision: string) =>
+      `${[
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-27T00:00:00Z",
+          plan: planRel,
+        }),
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          file: decRel,
+          at: "2026-12-27T00:01:00Z",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          file: decRel,
+          q: 1,
+          answer: "Accept — owner approved",
+          by: "owner",
+          questionHash: planReviewHash(decision),
+          assumed: false,
+          at: "2026-12-27T00:02:00Z",
+        }),
+      ].join("\n")}\n`;
+
+    // 1. Period-terminated plan entry paired with ". Choosing Accept approves them."
+    const periodPlan = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step.",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+    const periodDecision = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** **Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step. Choosing Accept approves them.",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const periodRead = makePlanReviewRead({
+      [planRel]: periodPlan,
+      [decRel]: periodDecision,
+      [statusRel]: ownerStatus(periodDecision),
+    });
+    expect(checkProblem(periodRead, decRel)).toBeNull();
+    expect(approvedPlanReviewSensitiveChanges(periodRead, decRel)).toContain(
+      "`.github/workflows/ci.yml` — add cache step",
+    );
+
+    // 2a. Non-hardcoded closing prose after a bullet list stops cleanly before the prose.
+    const bulletPlan = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml` — add cache step",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+    const closingProseDecision = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:**",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml` — add cache step",
+      "Review this diff before approving the build.",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const closingProseRead = makePlanReviewRead({
+      [planRel]: bulletPlan,
+      [decRel]: closingProseDecision,
+      [statusRel]: ownerStatus(closingProseDecision),
+    });
+    expect(checkProblem(closingProseRead, decRel)).toBeNull();
+    expect(approvedPlanReviewSensitiveChanges(closingProseRead, decRel)).toBe(
+      "- `.github/workflows/ci.yml` — add cache step",
+    );
+
+    // 2b. Extra unlisted sensitive-file line is rejected symmetrically by both checkProblem and approvedPlanReviewSensitiveChanges.
+    const extraLineDecision = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:**",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml` — add cache step",
+      "- `.github/workflows/release.yml` — bump node",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const extraLineRead = makePlanReviewRead({
+      [planRel]: bulletPlan,
+      [decRel]: extraLineDecision,
+      [statusRel]: ownerStatus(extraLineDecision),
+    });
+    expect(checkProblem(extraLineRead, decRel)).not.toBeNull();
+    expect(approvedPlanReviewSensitiveChanges(extraLineRead, decRel)).toBeNull();
+
+    // 3. Multi-block standalone Sensitive-file changes: labels in Q1's stem.
+    const multiBlockPlan = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml` — add cache step",
+      "",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/release.yml` — bump node",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+    const multiBlockQ1 = [
+      "**Q1 — Plan review:**",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/ci.yml` — add cache step",
+      "",
+      "**Sensitive-file changes:**",
+      "- `.github/workflows/release.yml` — bump node",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+    ].join("\n");
+    const extractedMulti = planReviewSensitiveChanges(multiBlockQ1);
+    expect(extractedMulti).toContain("`.github/workflows/ci.yml` — add cache step");
+    expect(extractedMulti).toContain("`.github/workflows/release.yml` — bump node");
+
+    const multiBlockDecision = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      multiBlockQ1,
+      "",
+    ].join("\n");
+    const multiBlockRead = makePlanReviewRead({
+      [planRel]: multiBlockPlan,
+      [decRel]: multiBlockDecision,
+      [statusRel]: ownerStatus(multiBlockDecision),
+    });
+    expect(checkProblem(multiBlockRead, decRel)).toBeNull();
+    expect(approvedPlanReviewSensitiveChanges(multiBlockRead, decRel)).toContain(
+      "`.github/workflows/release.yml` — bump node",
+    );
+  });
+
+  it("planUntickedSensitiveChanges and whoMayAnswer fail closed when Plan header is stale or decision path is worktree-relative", () => {
+    const planText = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+
+    // 1. Stale/missing Plan: header falls back to workflow-started.plan for planUntickedSensitiveChanges and whoMayAnswer,
+    //    while approvedPlanReviewSensitiveChanges still refuses an unreadable Plan: header.
+    const realPlanRel = "docs/plans/202612/1155-t21-plan.md";
+    const missingPlanRel = "docs/plans/202612/1155-typo-plan.md";
+    const decRel = "docs/plans/202612/logs/1155-t21/build-decision-1-1.md";
+    const statusRel = "docs/plans/202612/logs/1155-t21/status.jsonl";
+    const staleDecText = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${missingPlanRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** The plan is ready to build. Accept it?",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: A) Accept — looks ready",
+      "Default if unanswered: A) Accept",
+      "",
+    ].join("\n");
+    const staleStatus = `${[
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-27T00:00:00Z",
+        plan: realPlanRel,
+      }),
+      JSON.stringify({
+        type: "decision-counts",
+        workflow: "build",
+        file: decRel,
+        at: "2026-12-27T00:01:00Z",
+      }),
+    ].join("\n")}\n`;
+    const staleRead = makePlanReviewRead({
+      [realPlanRel]: planText,
+      [decRel]: staleDecText,
+      [statusRel]: staleStatus,
+    });
+    expect(planUntickedSensitiveChanges(staleRead, decRel, decisionHeader(staleDecText))).toBe(
+      "`.github/workflows/ci.yml` — add cache step",
+    );
+    const staleQ1 = parseDecisionItems(staleDecText)[0]!;
+    expect(whoMayAnswer(staleRead, decRel, staleQ1, "A) Accept — approve and build")).toEqual({
+      by: "owner",
+      point: "workflow:build.sensitive-file",
+    });
+
+    // 2. Relative worktree decision path resolves Plan: against the worktree prefix before /docs/plans/.
+    const wtRel = ".worktrees/1155-wt";
+    const wtPlanHeader = "docs/plans/202612/1155-wt-plan.md";
+    const wtPlanKey = `${wtRel}/${wtPlanHeader}`;
+    const wtDecRel = `${wtRel}/docs/plans/202612/logs/1155-wt/build-decision-1-1.md`;
+    const wtStatusRel = `${wtRel}/docs/plans/202612/logs/1155-wt/status.jsonl`;
+    const wtDecText = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${wtPlanHeader}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** The plan is ready to build. Accept it?",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: A) Accept — looks ready",
+      "Default if unanswered: A) Accept",
+      "",
+    ].join("\n");
+    const wtRead = makePlanReviewRead({
+      [wtPlanKey]: planText,
+      [wtDecRel]: wtDecText,
+      [wtStatusRel]: `${JSON.stringify({
+        type: "decision-counts",
+        workflow: "build",
+        file: wtDecRel,
+        at: "2026-12-27T00:01:00Z",
+      })}\n`,
+    });
+    expect(planUntickedSensitiveChanges(wtRead, wtDecRel, decisionHeader(wtDecText))).toBe(
+      "`.github/workflows/ci.yml` — add cache step",
+    );
+    const wtQ1 = parseDecisionItems(wtDecText)[0]!;
+    expect(whoMayAnswer(wtRead, wtDecRel, wtQ1, "A) Accept — approve and build")).toEqual({
+      by: "owner",
+      point: "workflow:build.sensitive-file",
+    });
+  });
+
+  it("PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references", () => {
+    const sensitivePlan = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+    const benignPlan = [
+      "# Other Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:** None.",
+      "",
+    ].join("\n");
+    const runPlanRel = "docs/plans/202612/1155-t24-plan.md";
+    const decRel = "docs/plans/202612/logs/1155-t24/build-decision-1-1.md";
+    const statusRel = "docs/plans/202612/logs/1155-t24/status.jsonl";
+    const countsStatus = `${JSON.stringify({
+      type: "decision-counts",
+      workflow: "build",
+      file: decRel,
+      at: "2026-12-28T00:01:00Z",
+    })}\n`;
+
+    // 1. Mistyped/redirected Plan: header pointing to another benign plan while runPlanPath has unticked sensitive changes.
+    const mistypedPlanRel = "docs/plans/202612/1155-other-plan.md";
+    const mistypedDec = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${mistypedPlanRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** The plan is ready to build. Accept it?",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: A) Accept — looks ready",
+      "Default if unanswered: A) Accept",
+      "",
+    ].join("\n");
+    const mistypedRead = makePlanReviewRead({
+      [runPlanRel]: sensitivePlan,
+      [mistypedPlanRel]: benignPlan,
+      [decRel]: mistypedDec,
+      [statusRel]: countsStatus,
+    });
+    expect(checkProblem(mistypedRead, decRel)).not.toBeNull();
+    const mistypedQ1 = parseDecisionItems(mistypedDec)[0]!;
+    expect(whoMayAnswer(mistypedRead, decRel, mistypedQ1, "A) Accept — approve and build")).toEqual(
+      {
+        by: "owner",
+        point: "workflow:build.sensitive-file",
+      },
+    );
+
+    // 2. Escaping Plan: headers (parent-directory traversal and external absolute path) beside an unticked sensitive runPlanPath.
+    for (const escapingPlan of ["../../outside-benign-plan.md", "/outside/benign-plan.md"]) {
+      const escapingDec = [
+        "Question: PLAN_REVIEW",
+        "From: plan",
+        `Plan: ${escapingPlan}`,
+        "Pause step: 4",
+        "",
+        "**Q1 — Plan review:** The plan is ready to build. Accept it?",
+        "A) Accept — approve and build",
+        "B) Stop — hand over",
+        "Recommended: A) Accept — looks ready",
+        "Default if unanswered: A) Accept",
+        "",
+      ].join("\n");
+      const escapingRead = makePlanReviewRead({
+        [runPlanRel]: sensitivePlan,
+        [escapingPlan]: benignPlan,
+        [decRel]: escapingDec,
+        [statusRel]: countsStatus,
+      });
+      expect(checkProblem(escapingRead, decRel), escapingPlan).not.toBeNull();
+      const escapingQ1 = parseDecisionItems(escapingDec)[0]!;
+      expect(
+        whoMayAnswer(escapingRead, decRel, escapingQ1, "A) Accept — approve and build"),
+        escapingPlan,
+      ).toEqual({
+        by: "owner",
+        point: "workflow:build.sensitive-file",
+      });
+    }
+
+    // 3. approvedPlanReviewSensitiveChanges fails closed when Plan: is omitted and no plan file exists,
+    //    or when Plan: escapes the checkout even if an outside file matches.
+    const ownerStatus = (decision: string) =>
+      `${[
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          file: decRel,
+          at: "2026-12-28T00:01:00Z",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-12-28T00:02:00Z",
+          file: decRel,
+          q: 1,
+          answer: "Accept — approve and build",
+          by: "owner",
+          assumed: false,
+          questionHash: planReviewHash(decision),
+        }),
+      ].join("\n")}\n`;
+    const noPlanDec = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:**",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const noPlanRead = makePlanReviewRead({
+      [decRel]: noPlanDec,
+      [statusRel]: ownerStatus(noPlanDec),
+    });
+    expect(approvedPlanReviewSensitiveChanges(noPlanRead, decRel)).toBeNull();
+
+    const escapingApprovedDec = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      "Plan: ../../outside-sensitive-plan.md",
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:**",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const escapingApprovedRead = makePlanReviewRead({
+      "../../outside-sensitive-plan.md": sensitivePlan,
+      [decRel]: escapingApprovedDec,
+      [statusRel]: ownerStatus(escapingApprovedDec),
+    });
+    expect(approvedPlanReviewSensitiveChanges(escapingApprovedRead, decRel)).toBeNull();
+  });
+
+  it("checkProblem tells orchestrator to start Sensitive-file changes on its own line when inline after narrative", () => {
+    const planRel = "docs/plans/202612/1155-t25-plan.md";
+    const decRel = "docs/plans/202612/logs/1155-t25/build-decision-1-1.md";
+    const statusRel = "docs/plans/202612/logs/1155-t25/status.jsonl";
+    const planText = [
+      "# Feature Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml` — add cache step",
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+    const inlineAfterNarrativeDec = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** Check the rollout notes first. Sensitive-file changes: `.github/workflows/ci.yml` — add cache step. Choosing Accept approves those listed edits.",
+      "A) Accept — approve and build",
+      "B) Stop — hand over",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const read = makePlanReviewRead({
+      [planRel]: planText,
+      [decRel]: inlineAfterNarrativeDec,
+      [statusRel]: `${JSON.stringify({
+        type: "decision-counts",
+        workflow: "build",
+        file: decRel,
+        at: "2026-12-28T00:01:00Z",
+      })}\n`,
+    });
+    const problem = checkProblem(read, decRel);
+    expect(problem).not.toBeNull();
+    expect(problem).toMatch(/Sensitive-file changes:/);
+    expect(problem).toMatch(/own line/i);
+  });
+});
+
+it("planReviewSensitiveChanges lists a None that names an exception", () => {
+  const listed = "None — except `ci.yml`: drop a job";
+  const question = ["**Q1 — Plan review:** Is it ready?", `Sensitive-file changes: ${listed}`].join(
+    "\n",
+  );
+  expect(planReviewSensitiveChanges(question)).toBe(listed);
+});
+
+it("planReviewSensitiveChanges lists a None that goes on to limit itself", () => {
+  for (const listed of [
+    "None — only ci.yml: drop the job",
+    "None. Only ci.yml changes: drop the job.",
+    "None — but ci.yml drops a job",
+    "None. HOWEVER, Task 2 edits ci.yml",
+    "None — save for ci.yml",
+    "None — with the exception of ci.yml",
+  ]) {
+    const question = `**Q1 — Plan review:** Is it ready?\nSensitive-file changes: ${listed}`;
+    expect(planReviewSensitiveChanges(question)).toBe(listed);
+  }
+});
+
+it("planReviewSensitiveChanges reads only and but later in an explanation as none", () => {
+  for (const listed of [
+    "None — docs only (no CI)",
+    "None (docs-only change)",
+    "None. The plan edits only prompts and docs.",
+    "None — the plan reads `ci.yml` but does not edit it.",
+  ]) {
+    const question = `**Q1 — Plan review:** Is it ready?\nSensitive-file changes: ${listed}`;
+    expect.soft(planReviewSensitiveChanges(question), listed).toBeNull();
+  }
+});
+
+describe("sensitive-file list shown whole", () => {
+  const planRel = "docs/plans/202612/1155-whole-plan.md";
+  const decRel = "docs/plans/202612/logs/1155-whole/build-decision-1-1.md";
+  const statusRel = "docs/plans/202612/logs/1155-whole/status.jsonl";
+  const at = "2026-12-29T00:00:00Z";
+  const status = (decision: string) =>
+    `${[
+      { type: "workflow-started", workflow: "build", at, plan: planRel },
+      { type: "decision-counts", workflow: "build", file: decRel, at },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        file: decRel,
+        q: 1,
+        answer: "Accept — owner approved",
+        by: "owner",
+        questionHash: planReviewHash(decision),
+        assumed: false,
+        at,
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n")}\n`;
+
+  const shown = (list: string[], question: string) => {
+    const decision = [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** Is the plan ready?",
+      "",
+      `Sensitive-file changes: ${question}`,
+      "",
+      "Choosing Accept approves them.",
+      "A) Accept — build",
+      "B) Stop — stop",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const files: Record<string, string> = {
+      [planRel]: [
+        "# Plan",
+        "",
+        "## Breaking Changes & Naming Review",
+        "",
+        ...list,
+        "",
+        "### Human Confirmation",
+        "",
+        "- [ ] **Breaking Changes confirmed**",
+        "",
+      ].join("\n"),
+      [decRel]: decision,
+      [statusRel]: status(decision),
+    };
+    const read = (rel: string) => files[rel] ?? null;
+    return {
+      problem: checkProblem(read, decRel),
+      approved: approvedPlanReviewSensitiveChanges(read, decRel),
+    };
+  };
+
+  const cases: [string, string[], string[]][] = [
+    [
+      "a fenced diff",
+      [
+        "**Sensitive-file changes:**",
+        "",
+        "- `.github/workflows/ci.yml`: apply exactly this diff:",
+        "",
+        "  ```diff",
+        "  -  needs: [security]",
+        "  ```",
+      ],
+      ["ci.yml", "needs: [security]"],
+    ],
+    [
+      "a bold subheading",
+      [
+        "**Sensitive-file changes:** The owner must approve only these edits.",
+        "",
+        "**Source edits**",
+        "",
+        "- `.github/workflows/ci.yml`: delete the security job.",
+      ],
+      ["**Source edits**", "delete the security job"],
+    ],
+    [
+      "an explained None followed by a comment",
+      ["**Sensitive-file changes:** None. See below.", "", "<!-- drop the lint gate -->"],
+      ["drop the lint gate"],
+    ],
+  ];
+
+  it.each(cases)("shows and approves %s, and refuses a cut question", (_name, list, parts) => {
+    const whole = extractSensitiveChanges(
+      ["## Breaking Changes", ...list, "", "### Human Confirmation"].join("\n"),
+    );
+    const full = shown(list, whole);
+    for (const part of parts) {
+      expect(whole).toContain(part);
+      expect(full.approved).toContain(part);
+    }
+    expect(full.problem).toBeNull();
+
+    const cut = shown(list, whole.split("\n")[0]!);
+    expect(cut.problem).not.toBeNull();
+    expect(cut.approved).toBeNull();
+  });
+});
+
+describe("the questionHash of a plan review answer", () => {
+  const planRel = "docs/plans/202612/1155-hash-plan.md";
+  const decRel = "docs/plans/202612/logs/1155-hash/build-decision-1-1.md";
+  const statusRel = "docs/plans/202612/logs/1155-hash/status.jsonl";
+  const at = "2026-12-29T00:00:00Z";
+  const ciChange = "`.github/workflows/ci.yml` — add cache step";
+
+  const planWith = (entry: string) =>
+    [
+      "# Plan",
+      "",
+      "## Breaking Changes & Naming Review",
+      `**Sensitive-file changes:** ${entry}`,
+      "",
+      "### Human Confirmation",
+      "- [ ] **Breaking Changes confirmed**",
+      "",
+    ].join("\n");
+
+  const review = (stem: string[], tail: string[] = [], recommended = "none — only you can") =>
+    [
+      "Question: PLAN_REVIEW",
+      "From: plan",
+      `Plan: ${planRel}`,
+      "Pause step: 4",
+      "",
+      "**Q1 — Plan review:** Is the plan ready?",
+      ...stem,
+      "A) Accept — build",
+      "B) Stop — stop",
+      `Recommended: ${recommended}`,
+      "Default if unanswered: the run waits for you",
+      ...tail,
+      "",
+    ].join("\n");
+  const generic = review([], [], "A) Accept — step 5: the plan is ready");
+  const listing = review(["", `Sensitive-file changes: ${ciChange}`]);
+
+  const writers = [
+    { by: "owner", answer: "Accept — owner approved", assumed: false },
+    { by: "manager", answer: "Accept — ready", assumed: false },
+    { by: "worker", answer: "Accept (assumed) — ready", assumed: true },
+  ];
+
+  /** The reader over a plan (null = no plan file), a question and its answer rows, oldest first. */
+  const readerOf = (
+    plan: string | null,
+    decision: string,
+    ...answers: Record<string, unknown>[]
+  ) => {
+    const files: Record<string, string> = {
+      [decRel]: decision,
+      [statusRel]: `${[
+        { type: "workflow-started", workflow: "build", at, plan: planRel, decisionLayout: "rows" },
+        { type: "decision-counts", workflow: "build", file: decRel, at },
+        ...(answers.length > 0 ? answers : [writers[0]!]).map((answer) => ({
+          type: "decision-answer",
+          workflow: "build",
+          file: decRel,
+          q: 1,
+          at,
+          ...answer,
+        })),
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n")}\n`,
+    };
+    if (plan !== null) files[planRel] = plan;
+    return (rel: string) => files[rel] ?? null;
+  };
+  const answerOf = (read: (rel: string) => string | null) => decisionItems(read, decRel)[0]!;
+
+  it("openDecision asks again when an answered PLAN_REVIEW is rewritten with a changed sensitive-file list", () => {
+    const releaseChange = "`.github/workflows/release.yml` — bump node";
+    const decisionWith = (change: string) =>
+      review(["", `Sensitive-file changes: ${change}`]).replace(
+        `Plan: ${planRel}`,
+        "Plan: plan.md",
+      );
+    const f = rowDir(decisionWith(ciChange), [
+      { ...startRow(true), plan: "plan.md" },
+      statusRow("decision-counts", { sourceChanged: false, gate: "PASS" }),
+      answerRow(1, "Accept — owner approved", {
+        questionHash: planReviewHash(decisionWith(ciChange)),
+      }),
+    ]);
+    fs.writeFileSync(path.join(f.tree, "plan.md"), planWith(ciChange));
+    // The unchanged question keeps its answer across a resume.
+    expect(openDecision(f.logDir, f.tree, "build", 1, [f.rel])).toBeNull();
+
+    fs.writeFileSync(path.join(f.tree, "plan.md"), planWith(releaseChange));
+    fs.writeFileSync(path.join(f.logDir, "build-decision-1-1.md"), decisionWith(releaseChange));
+    expect(openDecision(f.logDir, f.tree, "build", 1, [f.rel])).toMatchObject({
+      file: f.rel,
+      status: "OPEN",
+      questions: 1,
+    });
+  });
+
+  it("a paragraph added below an unchanged sensitive-file list leaves the plan review unanswered for owner, manager and worker rows", () => {
+    const widened = review([
+      "",
+      `Sensitive-file changes: ${ciChange}`,
+      "",
+      "Also change `.github/workflows/release.yml` to bump node.",
+    ]);
+    for (const writer of writers) {
+      const row = { ...writer, questionHash: planReviewHash(listing) };
+      expect(
+        answerOf(readerOf(planWith(ciChange), listing, row)).decision,
+        writer.by,
+      ).not.toBeNull();
+      const read = readerOf(planWith(ciChange), widened, row);
+      expect.soft(answerOf(read).decision, writer.by).toBeNull();
+      expect.soft(approvedPlanReviewSensitiveChanges(read, decRel), writer.by).toBeNull();
+    }
+
+    // An indented option-like line ends neither the question nor the hashed text.
+    const noted = (after: string) =>
+      review(["", `Sensitive-file changes: ${ciChange}`, "", "  A) note", after]);
+    const shown = noted("The release job stays.");
+    const changed = noted("The release job is removed too.");
+    for (const writer of writers) {
+      const row = { ...writer, questionHash: planReviewHash(shown) };
+      expect(answerOf(readerOf(planWith(ciChange), shown, row)).decision, writer.by).not.toBeNull();
+      const read = readerOf(planWith(ciChange), changed, row);
+      expect.soft(answerOf(read).decision, `${writer.by} indented`).toBeNull();
+      expect.soft(approvedPlanReviewSensitiveChanges(read, decRel), writer.by).toBeNull();
+    }
+  });
+
+  it("the newest plan review answer decides when the question returns to an earlier accepted list", () => {
+    const widerChange = "`.github/workflows/release.yml` — bump node";
+    const first = listing;
+    const second = review(["", `Sensitive-file changes: ${widerChange}`]);
+    const accepted = { ...writers[0]!, questionHash: planReviewHash(first) };
+    const stopped = {
+      by: "owner",
+      answer: "Stop — stop",
+      assumed: false,
+      questionHash: planReviewHash(second),
+    };
+    expect(answerOf(readerOf(planWith(ciChange), first, accepted)).decision).toMatch(/^Accept/);
+
+    const rewritten = readerOf(planWith(widerChange), second, accepted);
+    expect.soft(answerOf(rewritten).decision).toBeNull();
+
+    const reverted = readerOf(planWith(ciChange), first, accepted, stopped);
+    expect.soft(answerOf(reverted).decision).toMatch(/^Stop/);
+    expect.soft(approvedPlanReviewSensitiveChanges(reverted, decRel)).toBeNull();
+  });
+
+  it("a question returning to the first of two accepted lists reads as unanswered", () => {
+    const second = review([
+      "",
+      "Sensitive-file changes: `.github/workflows/release.yml` — bump node",
+    ]);
+    const [onFirst, onSecond] = [listing, second].map((decision) => ({
+      ...writers[0]!,
+      questionHash: planReviewHash(decision),
+    }));
+    expect(
+      approvedPlanReviewSensitiveChanges(readerOf(planWith(ciChange), listing, onFirst!), decRel),
+    ).toBe(ciChange);
+
+    const reverted = readerOf(planWith(ciChange), listing, onFirst!, onSecond!);
+    expect.soft(answerOf(reverted).decision).toBeNull();
+    expect.soft(approvedPlanReviewSensitiveChanges(reverted, decRel)).toBeNull();
+  });
+
+  it("an answer without a questionHash counts only for a plan review with no Sensitive-file changes label", () => {
+    for (const writer of writers) {
+      const plain = readerOf(planWith("None."), generic, writer);
+      expect(answerOf(plain).decision, writer.by).toMatch(/^Accept/);
+
+      // The reader finds no entry under this label; the label alone decides.
+      const explainedNone = review(["", "Sensitive-file changes: None."]);
+      expect(planReviewSensitiveChanges(explainedNone)).toBeNull();
+      const none = readerOf(planWith("None."), explainedNone, writer);
+      expect.soft(answerOf(none).decision, `${writer.by} None`).toBeNull();
+
+      const listed = readerOf(planWith(ciChange), listing, writer);
+      expect.soft(answerOf(listed).decision, `${writer.by} list`).toBeNull();
+      expect.soft(approvedPlanReviewSensitiveChanges(listed, decRel), writer.by).toBeNull();
+    }
+  });
+
+  it("a Sensitive-file changes label after the first option line is refused and never approved", () => {
+    const below = ["", `Sensitive-file changes: ${ciChange}`];
+    const cases: [string, string, string][] = [
+      ["a list below the options only", ciChange, review([], below)],
+      ["a second label below the options", ciChange, review(below, below)],
+      ["a label below a plan with no change", "None.", review([], below)],
+    ];
+    for (const [name, entry, decision] of cases) {
+      const row = { ...writers[0]!, questionHash: planReviewHash(decision) };
+      const read = readerOf(planWith(entry), decision, row);
+      expect.soft(checkProblem(read, decRel), name).toMatch(/Sensitive-file changes/);
+      expect.soft(approvedPlanReviewSensitiveChanges(read, decRel), name).toBeNull();
+    }
+    // The owner's reply appended to the end of the file stays allowed.
+    const replied = review(below, ["", "Owner (2026-12-29): go ahead"]);
+    expect(checkProblem(readerOf(planWith(ciChange), replied), decRel)).toBeNull();
+  });
+
+  it("an accepted plan review stays accepted after the plan gains a sensitive-file change and after the plan file is gone", () => {
+    const row = { ...writers[0]!, questionHash: planReviewHash(generic) };
+    expect(answerOf(readerOf(planWith("None."), generic, row)).decision).toMatch(/^Accept/);
+
+    const gained = readerOf(planWith(ciChange), generic, row);
+    expect.soft(answerOf(gained).decision).toMatch(/^Accept/);
+    expect.soft(hasOwnerPlanReview(gained, statusRel, [decRel])).toBe(true);
+    // The live plan is still compared where the question is checked and where it approves edits.
+    expect.soft(checkProblem(gained, decRel)).toMatch(/Sensitive-file changes/);
+    expect.soft(approvedPlanReviewSensitiveChanges(gained, decRel)).toBeNull();
+
+    const gone = readerOf(null, generic, row);
+    expect.soft(answerOf(gone).decision).toMatch(/^Accept/);
+    expect.soft(hasOwnerPlanReview(gone, statusRel, [decRel])).toBe(true);
+  });
+
+  it("checkProblem quotes the line that differs when a note directly follows a one-line sensitive-file list", () => {
+    const hookChange = "`.husky/pre-push` — enforce gate order";
+    const oneLine = [`Sensitive-file changes: ${ciChange}`];
+    const twoEntries = ["Sensitive-file changes:", `- ${ciChange}`, `- ${hookChange}`];
+    const oneLinePlan = planWith(ciChange);
+    const twoEntryPlan = planWith(`\n- ${ciChange}\n- ${hookChange}`);
+    const problemOf = (plan: string, stem: string[]) =>
+      checkProblem(readerOf(plan, review(["", ...stem])), decRel);
+
+    // [wording, plan, refused question, the line at fault, the same question as advised]
+    const cases: [string, string, string[], string, string[]][] = [
+      [
+        "a Note: line",
+        oneLinePlan,
+        [...oneLine, "Note: Accept approves them."],
+        "Note: Accept approves them.",
+        [...oneLine, "", "Note: Accept approves them."],
+      ],
+      [
+        "an Accepting line",
+        oneLinePlan,
+        [...oneLine, "Accepting approves these edits."],
+        "Accepting approves these edits.",
+        [...oneLine, "", "Accepting approves these edits."],
+      ],
+      [
+        "a bracketed note on a one-line list",
+        oneLinePlan,
+        [`${oneLine[0]} (Accept approves them)`],
+        `${ciChange} (Accept approves them)`,
+        [...oneLine, "", "(Accept approves them)"],
+      ],
+      [
+        "a bracketed note on the last of several entries",
+        twoEntryPlan,
+        [...twoEntries.slice(0, 2), `${twoEntries[2]} (Accept approves them)`],
+        `${hookChange} (Accept approves them)`,
+        [...twoEntries, "", "(Accept approves them)"],
+      ],
+    ];
+    for (const [name, plan, refused, atFault, advised] of cases) {
+      const problem = problemOf(plan, refused);
+      expect.soft(problem, name).not.toBeNull();
+      expect.soft(problem, name).toContain(atFault);
+      expect.soft(problem, name).toMatch(/own paragraph/i);
+      expect.soft(problem, name).toMatch(/blank line/i);
+      expect.soft(problemOf(plan, advised), name).toBeNull();
+    }
+    expect(problemOf(oneLinePlan, [...oneLine, "Choosing Accept approves them."])).toBeNull();
   });
 });

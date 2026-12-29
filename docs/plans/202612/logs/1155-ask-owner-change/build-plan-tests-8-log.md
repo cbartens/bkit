@@ -6,7 +6,17 @@ Verdict: PASS
 
 ## Test Log
 
-SOURCE — TASK 20: carrier list (nine names incl. `bkit-debug-failure-reproduce`) from .bkit/instructions.md:684
-SOURCE — TASK 20: Sensitive files bullet text from .bkit/core/.agents/rules.md:54
-SOURCE — TASK 20: reproduce prompt carries the bullet from .bkit/core/prompts/bkit-debug-failure-reproduce.md:46
-PASSES — TASK 20: `.bkit/core/engine/tools/instructions.test.ts` `the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording`: the group 5 code step (commit ff1d39a4a) already added `bkit-debug-failure-reproduce` to the test's CARRIERS list, and TASK 17's code (the `sensitive-files` carry line at .bkit/instructions.md:684 and the rule at .bkit/core/prompts/bkit-debug-failure-reproduce.md:46) is on the branch, so the test as written asserts TASK 17's behaviour and passes; left unchanged
+SOURCE — TASK 24: checkProblem PLAN_REVIEW validation from .bkit/core/engine/commands/workflow/open-decision.ts:595
+SOURCE — TASK 24: readReferencedPlanText, whoMayAnswer, approvedPlanReviewSensitiveChanges from .bkit/core/engine/commands/workflow/open-decision.ts:1379
+WROTE — TASK 24: `.bkit/core/engine/commands/workflow/open-decision.test.ts` `PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references`
+SOURCE — TASK 24: readAtCheckout, whoMayAnswerParts, approvedSensitive from .bkit/core/engine/commands/workflow/decisions.ts:220
+WROTE — TASK 24: `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions check, apply and answers reject escaping or mistyped Plan headers on sensitive PLAN_REVIEW pauses`
+SOURCE — TASK 25: Decision Pause PLAN_REVIEW item instruction from .bkit/core/workflows/bkit-build.md:249
+WROTE — TASK 25: `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build PLAN_REVIEW instructs placing Sensitive-file changes on its own line`
+SOURCE — TASK 25: checkProblem null listed error message from .bkit/core/engine/commands/workflow/open-decision.ts:621
+WROTE — TASK 25: `.bkit/core/engine/commands/workflow/open-decision.test.ts` `checkProblem tells orchestrator to start Sensitive-file changes on its own line when inline after narrative`
+SOURCE — TASK 26: plansCommand summary checkoutRoot and read from .bkit/core/engine/commands/workflow/plans.ts:768
+SOURCE — TASK 26: resolvePlan checkoutPrefix from .bkit/core/engine/commands/workflow/open-decision.ts:1387
+PASSES — TASK 26: `.bkit/core/engine/commands/workflow/plans.test.ts` `plans summary resolves Plan headers against the target worktree checkout rather than cwd`: Task 21 in Group 7 already anchored plansCommand summary reads to checkoutOf(statusAbs, ctx.cwd) in plans.ts:768-807 and derived relative /docs/plans/ checkout prefixes in resolvePlan (open-decision.ts:1387-1406)
+SOURCE — TASK 27: SENSITIVE_LABEL_PREFIX and sensitiveFileChangeBlocks from .bkit/core/engine/commands/workflow/plan-blocks.ts:803
+WROTE — TASK 27: `.bkit/core/engine/commands/workflow/plan-blocks.test.ts` `extractSensitiveChanges preserves numbered lists, Markdown tables after an intro, and indented labels`

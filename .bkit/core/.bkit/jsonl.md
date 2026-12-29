@@ -463,6 +463,10 @@ These are hand-written rows in a run's `status.jsonl` recording work the owner o
 - `decision-answer.why` holds a fixed set (`ask:false|headless|settled|rerun|managed-run`) and says how. A re-run row says `by: manager` in a bound managed run, else `by: owner`.
 - `decision-answer.verified` (optional `true`) and `decision-answer.proofRef` (optional `proofId` string) appear only on engine-verified `by: manager` closures for `workflow:build.test-proof-equivalent` (`assumed: false`), skipped by `bkit decisions pending`.
 - Plan-review pauses use `From: plan` decision files and `decision-answer` rows with `point: "build.plan"`; only a folded row with `by: "owner"` and `assumed: false` counts as reviewed.
+- Every `decision-answer` row for `Q1` of a plan review holds `questionHash`, the SHA-256 hex of the question shown:
+  - The hashed text runs from the `**Q1` heading to just before the first option, `Recommended:` or `Default if unanswered:` line that starts at column 0. Line endings become `\n`, trailing spaces are cut from each line, and blank lines are cut from the end.
+  - An `Accept` row counts only when its `questionHash` matches the question file's. An `Accept` row without one counts only when the question has no `Sensitive-file changes:` label. A `Stop` or another rejection counts whatever its hash.
+  - Option lines are outside the hash, so it does not cover a reworded option effect.
 - When the manager approves a protected-file edit carrying out an earlier owner decision (`bkit decisions apply --by=manager --words=... --evidence=...`), the `decision-answer` row records `words` (the owner's exact words) and `evidence` (the decision link or key).
 - `ship-gate-override.assertedBy` names a source, not a person.
 

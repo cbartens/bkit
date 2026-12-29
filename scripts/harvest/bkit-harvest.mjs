@@ -1135,7 +1135,7 @@ const TASK_START = /^(\s*)- \[[ xX]\] \*\*(?:Task \d+|T\d+)\b/;
  * `.bkit/core/engine/commands/workflow/plan-blocks.ts`; a test holds them equal.
  */
 export const PLAN_MARKER = /^\s*<!--\s*bkit:(group|task)\s+(\d+)\s+(start|end)\s*-->\s*$/;
-export const PLAN_FENCE = /^\s*(`{3,}|~{3,})/;
+export const PLAN_FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 /** A reconciled challenge finding: a heading whose first severity word is the finding's. */
 const FINDING_HEADING = /^#{3,4} [^\n]*?\b(CRITICAL|HIGH|MEDIUM|LOW)\b/gm;
 const msOf = (iso) => (typeof iso === "string" ? Date.parse(iso) : NaN);
@@ -1210,11 +1210,19 @@ export function planGroups(text) {
   let fence = null;
   let group = null;
   let task = null;
-  for (const line of text.split("\n")) {
-    const mark = PLAN_FENCE.exec(line)?.[1];
-    if (mark !== undefined && (fence === null || mark.startsWith(fence))) {
-      fence = fence === null ? mark : null;
-      continue;
+  for (const line of text.split(/\r?\n/)) {
+    const fm = PLAN_FENCE.exec(line);
+    const mark = fm?.[1];
+    if (mark !== undefined) {
+      if (fence === null) {
+        if (!(mark[0] === "`" && fm[2].includes("`"))) {
+          fence = mark;
+          continue;
+        }
+      } else if (mark.startsWith(fence) && fm[2].trim() === "") {
+        fence = null;
+        continue;
+      }
     }
     if (fence !== null) continue;
     const m = PLAN_MARKER.exec(line);

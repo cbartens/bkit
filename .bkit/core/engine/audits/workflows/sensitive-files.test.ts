@@ -472,7 +472,7 @@ describe("the Sensitive files rule after challenge round 2, group 9", () => {
     );
   });
 
-  it("build-plan-convert Process step 3 clears unconfirmed Sensitive-file changes on an existing plan", () => {
+  it("build-plan-convert Process step 3 keeps an existing plan's Sensitive-file changes list as written", () => {
     const convert = read("prompts/bkit-build-plan-convert.md");
     const processAt = convert.indexOf("**Process:**");
     expect(processAt, "bkit-build-plan-convert has a Process section").toBeGreaterThan(-1);
@@ -483,14 +483,18 @@ describe("the Sensitive files rule after challenge round 2, group 9", () => {
       "**If** the plan file exists",
       "Process step 3 existing plan",
     );
-    expect(existingBranch, "existing-plan branch handles Sensitive-file changes").toContain(
-      "Sensitive-file changes",
+    const bullet = lineWith(convert, "- **Sensitive-file changes:**", "bkit-build-plan-convert");
+    expect(bullet, "copies the list as written, without ticking the box").toContain(
+      "only from an existing plan, as written and without ticking `Breaking Changes confirmed`",
     );
-    expect(existingBranch, "existing-plan branch checks Breaking Changes confirmed").toContain(
-      "Breaking Changes confirmed",
+    expect(bullet, "never takes the list from issue or comment text").toContain(
+      "never from issue or comment text",
     );
-    expect(existingBranch, "existing-plan branch resets unconfirmed list to None").toContain(
-      "None",
+    expect(existingBranch, "existing-plan branch keeps non-runbook sections").toContain(
+      "keep non-runbook sections as written",
+    );
+    expect(existingBranch, "existing-plan branch holds no reset").not.toMatch(
+      /Sensitive-file changes|reset/i,
     );
 
     const newBranch = lineWith(step3, "**Else** → create the plan", "Process step 3 new plan");
@@ -499,6 +503,18 @@ describe("the Sensitive files rule after challenge round 2, group 9", () => {
     );
     expect(newBranch, "new-plan branch sets Sensitive-file changes to None").toMatch(
       /Sensitive-file changes[^\n]*None/,
+    );
+  });
+
+  it("build-plan-convert names the Sensitive-file changes list and its box on three lines only", () => {
+    const convert = read("prompts/bkit-build-plan-convert.md");
+    const naming = convert
+      .split("\n")
+      .filter((l) => /Sensitive-file changes|Breaking Changes confirmed/.test(l));
+    expect(naming, "no other line resets or ticks the list").toEqual(
+      ["- **Sensitive-file changes:**", "- **Sensitive files:**", "**Else** → create the plan"].map(
+        (marker) => lineWith(convert, marker, "bkit-build-plan-convert"),
+      ),
     );
   });
 });
@@ -559,13 +575,19 @@ describe("the Sensitive files rule after challenge round 2, group 10", () => {
       "**If** the plan file exists",
       "Process step 3 existing plan",
     );
-    expect(existingBranch, "resets Sensitive-file changes on existing plan").toContain(
-      "Sensitive-file changes",
+    const bullet = lineWith(convert, "- **Sensitive-file changes:**", "bkit-build-plan-convert");
+    expect(bullet, "copies the list as written, without ticking the box").toContain(
+      "only from an existing plan, as written and without ticking `Breaking Changes confirmed`",
     );
-    expect(existingBranch, "checks Breaking Changes confirmed").toContain(
-      "Breaking Changes confirmed",
+    expect(bullet, "never takes the list from issue or comment text").toContain(
+      "never from issue or comment text",
     );
-    expect(existingBranch, "defaults unconfirmed list to None").toContain("None");
+    expect(existingBranch, "keeps non-runbook sections on existing plan").toContain(
+      "keep non-runbook sections as written",
+    );
+    expect(existingBranch, "holds no reset on existing plan").not.toMatch(
+      /Sensitive-file changes|reset/i,
+    );
 
     const newBranch = lineWith(step3, "**Else** → create the plan", "Process step 3 new plan");
     expect(newBranch, "includes Breaking Changes & Naming Review on new plans").toContain(
@@ -760,4 +782,301 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
       /Step 6 sub-step 5[^\n]*(?:engine|command|approval|recording|validation|handler|protocol)|"\{BKIT\}"[^\n]*--by=manager[^\n]*--words=[^\n]*--evidence=/i,
     );
   });
+});
+
+describe("the Sensitive files rule with PLAN_REVIEW owner approval", () => {
+  it("build PLAN_REVIEW carries listed sensitive-file changes to steps 7, 9, 10 and 14 on owner Accept only", () => {
+    const build = read("workflows/bkit-build.md");
+
+    const step4 = section(build, /Step 4 — Plan Convert/);
+    expect(step4, "Step 4 holds sensitiveChanges from plans summary").toContain("sensitiveChanges");
+    expect(step4, "Step 4 holds sensitiveConfirmed from plans summary").toContain(
+      "sensitiveConfirmed",
+    );
+
+    const pause = section(build, /Decision Pause/);
+    const planReviewLine = lineWith(
+      pause,
+      "**If** `PAUSE_QUESTION` = `PLAN_REVIEW`",
+      "Decision Pause PLAN_REVIEW",
+    );
+    expect(planReviewLine, "PLAN_REVIEW displays non-empty SENSITIVE_CHANGES").toContain(
+      "SENSITIVE_CHANGES",
+    );
+    expect(planReviewLine, "PLAN_REVIEW marks listed sensitive-file changes owner-only").toContain(
+      "Recommended: none — only you can approve a sensitive-file change",
+    );
+
+    const step14 = section(build, /Step 14 — Failure Remediate/);
+    const approvedLine = lineWith(
+      step14,
+      "Hold as `APPROVED_SENSITIVE`",
+      "Step 14 APPROVED_SENSITIVE",
+    );
+    expect(
+      approvedLine,
+      "Step 14 includes owner-answered PLAN_REVIEW Accept listing sensitive-file changes",
+    ).toContain("PLAN_REVIEW");
+    expect(approvedLine, "Step 14 preserves Breaking Changes confirmed checkbox route").toContain(
+      "Breaking Changes confirmed",
+    );
+    expect(approvedLine, "Step 14 preserves owner Fix now route").toContain("Fix now");
+
+    for (const name of [
+      "bkit-build-plan-tasks",
+      "bkit-build-plan-tests",
+      "bkit-build-plan-gaps-remediate",
+      "bkit-build-plan-verify",
+    ]) {
+      const prompt = read(`prompts/${name}.md`);
+      expect(
+        prompt,
+        `${name}: recognises owner-answered PLAN_REVIEW Accept for listed sensitive-file changes`,
+      ).toContain("PLAN_REVIEW");
+      expect(prompt, `${name}: scopes PLAN_REVIEW approval to owner`).toMatch(
+        /PLAN_REVIEW[^\n]*owner|owner[^\n]*PLAN_REVIEW/i,
+      );
+    }
+
+    for (const name of ["bkit-build-plan-tasks", "bkit-build-plan-gaps-remediate"]) {
+      const prompt = read(`prompts/${name}.md`);
+      expect(prompt, `${name}: preserves Fix now by owner route`).toMatch(/`Fix now` by `owner`/);
+    }
+  });
+
+  it("build execution prompts require confirmed Sensitive-file changes or owner decision approval", () => {
+    for (const name of [
+      "bkit-build-plan-tasks",
+      "bkit-build-plan-tests",
+      "bkit-build-plan-gaps-remediate",
+    ]) {
+      const line = lineWith(read(`prompts/${name}.md`), "not named in the plan", name);
+      const arrow = line.indexOf("→");
+      expect(arrow, `${name}: has a conditional branch`).toBeGreaterThan(-1);
+      const condition = line.slice(0, arrow);
+      const proceed = line.slice(arrow);
+      expect(
+        condition,
+        `${name}: requires Breaking Changes confirmed before trusting the plan's Sensitive-file changes line`,
+      ).toMatch(/Breaking Changes confirmed/i);
+      expect(proceed, `${name}: checks bkit decisions answers`).toContain(
+        "`bkit decisions answers`",
+      );
+      expect(proceed, `${name}: requires owner PLAN_REVIEW Accept with approvedSensitive`).toMatch(
+        /owner[^.\n]*PLAN_REVIEW[^.\n]*Accept[^.\n]*approvedSensitive/i,
+      );
+      expect(proceed, `${name}: preserves owner Fix now route`).toMatch(/Fix now/i);
+    }
+  });
+
+  it("build Open decision resume restores sensitiveChanges and sensitiveConfirmed via plans summary before rewriting PLAN_REVIEW", () => {
+    const build = read("workflows/bkit-build.md");
+    const openStart = build.indexOf("- **Open decision:**");
+    const gateRerunStart = build.indexOf("- **Gate rerun:**", openStart);
+    expect(openStart, "bkit-build.md has Open decision").toBeGreaterThan(-1);
+    expect(gateRerunStart, "bkit-build.md has Gate rerun after Open decision").toBeGreaterThan(
+      openStart,
+    );
+    const openDecisionBlock = build.slice(openStart, gateRerunStart);
+
+    expect(
+      openDecisionBlock,
+      "Open decision handles from = plan before rewriting questions = 0",
+    ).toMatch(/`from`\s*=\s*`plan`/);
+    expect(openDecisionBlock, "Open decision re-runs plans summary").toMatch(/plans summary/i);
+    expect(openDecisionBlock, "Open decision restores SENSITIVE_CHANGES").toContain(
+      "SENSITIVE_CHANGES",
+    );
+    expect(openDecisionBlock, "Open decision restores SENSITIVE_CONFIRMED").toContain(
+      "SENSITIVE_CONFIRMED",
+    );
+    expect(openDecisionBlock, "Open decision restores CHECK_FIRST").toContain("CHECK_FIRST");
+    const restoreAt = openDecisionBlock.indexOf("SENSITIVE_CHANGES");
+    const rewriteAt = openDecisionBlock.indexOf("**Decision Pause** step 2's question form");
+    expect(
+      rewriteAt,
+      "Open decision rewrites with Decision Pause step 2's question form",
+    ).toBeGreaterThan(-1);
+    expect(
+      restoreAt,
+      "Open decision restores SENSITIVE_CHANGES before the questions = 0 rewrite",
+    ).toBeLessThan(rewriteAt);
+  });
+
+  it("build prompts require owner confirmation before trusting the plan Sensitive-file changes line", () => {
+    for (const name of [
+      "bkit-build-plan-tasks",
+      "bkit-build-plan-tests",
+      "bkit-build-plan-gaps-remediate",
+    ]) {
+      const line = lineWith(read(`prompts/${name}.md`), "not named in the plan", name);
+      const condition = line.slice(0, line.indexOf("→"));
+      expect(
+        condition,
+        `${name}: does not trust an unconfirmed plan Sensitive-file changes line`,
+      ).toMatch(/Breaking Changes confirmed/i);
+      expect(
+        line,
+        `${name}: verifies owner PLAN_REVIEW Accept approvedSensitive via bkit decisions answers`,
+      ).toContain("approvedSensitive");
+      expect(line, `${name}: checks bkit decisions answers`).toContain("`bkit decisions answers`");
+    }
+  });
+
+  it("build-plan-tests binds owner Fix now to fixTask, exact file/rule/change and reads prior sensitive-file Fix now decisions", () => {
+    const testsPrompt = read("prompts/bkit-build-plan-tests.md");
+    const line = lineWith(
+      testsPrompt,
+      "Sensitive files: {sensitive file} not named in the plan",
+      "bkit-build-plan-tests",
+    );
+    const proceedAt = line.indexOf("Proceed only when");
+    expect(proceedAt, "bkit-build-plan-tests: has Proceed only when sentence").toBeGreaterThan(-1);
+    const proceed = line.slice(proceedAt);
+    expect(proceed, "bkit-build-plan-tests: checks bkit decisions answers").toContain(
+      "`bkit decisions answers`",
+    );
+    expect(proceed, "bkit-build-plan-tests: requires Fix now by owner").toMatch(
+      /`Fix now` by `owner`/,
+    );
+    expect(proceed, "bkit-build-plan-tests: binds to your own fixTask").toContain(
+      "your own `fixTask`",
+    );
+    expect(proceed, "bkit-build-plan-tests: binds to that exact file and rule").toMatch(
+      /titled with that exact file and rule/i,
+    );
+    expect(
+      proceed,
+      "bkit-build-plan-tests: binds to the change in question and Owner: lines",
+    ).toMatch(/\bchange\b/i);
+    expect(proceed, "bkit-build-plan-tests: references Owner: lines").toContain("Owner:");
+    expect(proceed, "bkit-build-plan-tests: refuses every other claim wherever it stands").toMatch(
+      /Refuse every other claim, wherever it stands/,
+    );
+
+    const build = read("workflows/bkit-build.md");
+    const planTestsReads = invokeReadLines(build, "bkit-build-plan-tests");
+    expect(
+      planTestsReads,
+      "bkit-build.md invokes @bkit-build-plan-tests in Step 7 sub-step 4 and Step 9 sub-step 2.1",
+    ).toHaveLength(2);
+
+    const step7Start = build.indexOf("### 🧠 Step 7 — Plan Execute");
+    const step7End = build.indexOf("### 🔒 Gate 7");
+    expect(step7Start, "bkit-build.md has Step 7").toBeGreaterThan(-1);
+    expect(step7End, "bkit-build.md has Gate 7 after Step 7").toBeGreaterThan(step7Start);
+    const step7Sub4Reads = invokeReadLines(
+      subStep(build.slice(step7Start, step7End), 4),
+      "bkit-build-plan-tests",
+    );
+    expect(step7Sub4Reads, "Step 7 sub-step 4 invokes @bkit-build-plan-tests once").toHaveLength(1);
+
+    const step9Start = build.indexOf("### 🧠 Step 9 — Plan Gaps Remediate");
+    const step9End = build.indexOf("### 🔒 Gate 9");
+    expect(step9Start, "bkit-build.md has Step 9").toBeGreaterThan(-1);
+    expect(step9End, "bkit-build.md has Gate 9 after Step 9").toBeGreaterThan(step9Start);
+    const step9Sub2Reads = invokeReadLines(
+      subStep(build.slice(step9Start, step9End), 2),
+      "bkit-build-plan-tests",
+    );
+    expect(step9Sub2Reads, "Step 9 sub-step 2.1 invokes @bkit-build-plan-tests once").toHaveLength(
+      1,
+    );
+
+    const readLine = step7Sub4Reads[0]!;
+    expect(
+      readLine,
+      "bkit-build.md passes owner PLAN_REVIEW and sensitive-file Fix now decisions to @bkit-build-plan-tests",
+    ).toMatch(/sensitive-file `?Fix now`?/);
+    expect(readLine, "bkit-build.md still passes owner PLAN_REVIEW").toContain("PLAN_REVIEW");
+  });
+
+  it("build steps 7, 9 and 14 forward prior-run owner PLAN_REVIEW decisions alongside current-run pauses", () => {
+    const build = read("workflows/bkit-build.md");
+    const crossRunGlob = /(?:build-decision|\*-decision)-\*\.md/;
+
+    const step7Start = build.indexOf("### 🧠 Step 7 — Plan Execute");
+    const step7End = build.indexOf("### 🔒 Gate 7");
+    expect(step7Start, "bkit-build.md has Step 7").toBeGreaterThan(-1);
+    expect(step7End, "bkit-build.md has Gate 7 after Step 7").toBeGreaterThan(step7Start);
+    const step7 = build.slice(step7Start, step7End);
+
+    const step7Sub4Reads = invokeReadLines(subStep(step7, 4), "bkit-build-plan-tests");
+    expect(step7Sub4Reads, "Step 7 sub-step 4 invokes @bkit-build-plan-tests once").toHaveLength(1);
+    expect(
+      step7Sub4Reads[0]!,
+      "Step 7 sub-step 4 (@bkit-build-plan-tests) reads prior-run decision files across runs",
+    ).toMatch(crossRunGlob);
+    expect(step7Sub4Reads[0]!, "Step 7 sub-step 4 forwards owner PLAN_REVIEW").toContain(
+      "PLAN_REVIEW",
+    );
+
+    const step7Sub7Reads = invokeReadLines(subStep(step7, 7), "bkit-build-plan-tasks");
+    expect(step7Sub7Reads, "Step 7 sub-step 7 invokes @bkit-build-plan-tasks once").toHaveLength(1);
+    expect(
+      step7Sub7Reads[0]!,
+      "Step 7 sub-step 7 (@bkit-build-plan-tasks) reads prior-run decision files across runs",
+    ).toMatch(crossRunGlob);
+    expect(step7Sub7Reads[0]!, "Step 7 sub-step 7 forwards owner PLAN_REVIEW").toContain(
+      "PLAN_REVIEW",
+    );
+
+    const step9Start = build.indexOf("### 🧠 Step 9 — Plan Gaps Remediate");
+    const step9End = build.indexOf("### 🔒 Gate 9");
+    expect(step9Start, "bkit-build.md has Step 9").toBeGreaterThan(-1);
+    expect(step9End, "bkit-build.md has Gate 9 after Step 9").toBeGreaterThan(step9Start);
+    const step9Sub3Reads = invokeReadLines(
+      subStep(build.slice(step9Start, step9End), 3),
+      "bkit-build-plan-gaps-remediate",
+    );
+    expect(
+      step9Sub3Reads,
+      "Step 9 sub-step 3 invokes @bkit-build-plan-gaps-remediate once",
+    ).toHaveLength(1);
+    expect(
+      step9Sub3Reads[0]!,
+      "Step 9 sub-step 3 (@bkit-build-plan-gaps-remediate) reads prior-run decision files across runs",
+    ).toMatch(crossRunGlob);
+    expect(step9Sub3Reads[0]!, "Step 9 sub-step 3 forwards owner PLAN_REVIEW").toContain(
+      "PLAN_REVIEW",
+    );
+
+    const step14Start = build.indexOf("## 🧠 Step 14 — Failure Remediate");
+    const step14End = build.indexOf("### 🔒 Gate 14");
+    expect(step14Start, "bkit-build.md has Step 14").toBeGreaterThan(-1);
+    expect(step14End, "bkit-build.md has Gate 14 after Step 14").toBeGreaterThan(step14Start);
+    const step14Sub3 = subStep(build.slice(step14Start, step14End), 3);
+    expect(
+      step14Sub3,
+      "Step 14 sub-step 3 (APPROVED_SENSITIVE) checks prior-run decision files across runs",
+    ).toMatch(crossRunGlob);
+    expect(step14Sub3, "Step 14 sub-step 3 includes owner PLAN_REVIEW approvedSensitive").toContain(
+      "PLAN_REVIEW",
+    );
+  });
+
+  it("build PLAN_REVIEW instructs placing Sensitive-file changes on its own line", () => {
+    const pause = section(read("workflows/bkit-build.md"), /Decision Pause/);
+    const line = lineWith(pause, "`PAUSE_QUESTION` = `PLAN_REVIEW`", "bkit-build Decision Pause");
+    expect(line, "PLAN_REVIEW lists Sensitive-file changes").toContain(
+      "Sensitive-file changes: {SENSITIVE_CHANGES}",
+    );
+    expect(line, "PLAN_REVIEW instructs placing Sensitive-file changes on its own line").toMatch(
+      /own line/i,
+    );
+  });
+});
+
+it("build prompts let a manager Fix now carrying words and evidence approve a sensitive file", () => {
+  const route =
+    "by `manager` with both `words` and `evidence` naming the carried-out owner decision";
+  for (const name of ["tasks", "tests", "gaps-remediate", "verify"]) {
+    const line = lineWith(
+      read(`prompts/bkit-build-plan-${name}.md`),
+      "`approvedSensitive` listing",
+      name,
+    );
+    expect(line, name).toContain(route);
+    expect(line, `${name}: PLAN_REVIEW stays owner-only`).toMatch(/owner `PLAN_REVIEW` `Accept`/i);
+  }
 });

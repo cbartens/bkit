@@ -1,7 +1,7 @@
 Enforced: true
 Verdict: PASS
 Gaps: 0
-Unproven: 1
+Unproven: 0
 
 <!-- verdict:end -->
 
@@ -12,16 +12,14 @@ Plan: `docs/plans/202612/1155-ask-owner-change-plan.md`
 <!-- prettier-ignore -->
 | Task | Test | Red | Green |
 | --- | --- | --- | --- |
-| 8 | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` "a converted plan's Sensitive-file changes list never approves a change no owner confirmed" | red | passed |
-| 9 | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` "debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered" | changed | passed |
-| 10 | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` "build-plan-convert takes no Sensitive-file changes entry from issue or comment text" | red | passed |
-| 11 | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` "build prompts accept a sensitive-file Fix now only for the task that carries it" | red | passed |
-| 12 | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` "every sensitive-file BLOCKED branch undoes any part already applied" | red | passed |
+| 15 | `.bkit/core/engine/commands/workflow/plans.test.ts` "plans summary returns reviewed false when unticked Sensitive-file changes are not covered by an owner PLAN_REVIEW" | passed-accepted | passed |
+| 16 | `.bkit/core/engine/commands/workflow/plans.test.ts` "plans summary extracts Sensitive-file changes across Breaking Changes heading, casing, comment and inline-bullet variants" | passed-accepted | passed |
 
 ## Gaps
 
 None.
 
-## Unproven
+## Already landed
 
-- Task 9 `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` "debug asks the sensitive-file question before a soak remediation that no diagnosis in this session covered" — the test's lines changed after its recorded red without an approved takeover or TEST EXCEPTION; the owner answers it at the end of the build
+- Task 15 `.bkit/core/engine/commands/workflow/plans.test.ts` "plans summary returns reviewed false when unticked Sensitive-file changes are not covered by an owner PLAN_REVIEW" — passed at the group's red, and the tests step accepted it: already landed in Task 14 via approvedPlanReviewSensitiveChanges coverage check in .bkit/core/engine/commands/workflow/plans.ts:813-825; no red is due
+- Task 16 `.bkit/core/engine/commands/workflow/plans.test.ts` "plans summary extracts Sensitive-file changes across Breaking Changes heading, casing, comment and inline-bullet variants" — passed at the group's red, and the tests step accepted it: already landed in Task 7 via unified sensitiveFileChanges and extractSensitiveChanges in .bkit/core/engine/commands/workflow/plan-blocks.ts:878-947 (re-exported by context.ts:2613 and used by plans.ts:432); no red is due

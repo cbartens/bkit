@@ -39,7 +39,7 @@ import { CommandError, EXIT, git, mainCheckoutRoot, managedRunFor, } from "../li
 import { activeUsedFixRounds, askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, loopTier, } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
-import { bareName, checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, isAutomaticStop, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, OWNER_ONLY_PROTECTED_PATH, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, unprovenProofMetadata, whoMayAnswer, } from "./open-decision.js";
+import { approvedPlanReviewSensitiveChanges, bareName, checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, isAutomaticStop, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, OWNER_ONLY_PROTECTED_PATH, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, planReviewSensitiveChanges, planUntickedSensitiveChanges, questionHashField, readRunPlan, routeProblem, readContainedText, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, unprovenProofMetadata, whoMayAnswer, } from "./open-decision.js";
 import { resolveBkitBinary } from "./repo.js";
 import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
@@ -122,6 +122,11 @@ export const EXIT_BAD_DECISION = 6;
 const ROUTE_FROMS = ["verify", "holistic", "challenge", "tests", "summary", "plan"];
 /** A decision file's text, or null when the path is missing. */
 const readIf = (file) => fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
+/** Reads paths canonically contained inside `file`'s checkout root (`checkoutOf(file, cwd)`). */
+const readAtCheckout = (file, cwd) => {
+    const top = checkoutOf(file, cwd);
+    return (rel) => readContainedText(top, rel);
+};
 /** The effect a bare fixed option name gets. */
 const FIXED_EFFECTS = {
     "Try again": "one more fix round runs",
@@ -252,12 +257,15 @@ function verifyUnprovenProofOnDisk(top, file, item) {
 /**
  * Reader for `whoMayAnswer` that reads the pause file and its sibling `status.jsonl` directly,
  * and confines every other path to `top` via `resolveContainedPath`, failing closed on errors.
+ * An absolute path (a plan path resolved beside `file`) is read only inside `file`'s checkout.
  */
 function containedReadAt(top, file) {
     const statusFile = path.join(path.dirname(file), "status.jsonl");
     return (rel) => {
         if (rel === file || rel === statusFile)
             return readIf(rel);
+        if (path.isAbsolute(rel))
+            return readContainedText(checkoutOf(file, top), rel);
         const abs = resolveContainedPath(top, rel);
         if (abs === null)
             return null;
@@ -410,8 +418,8 @@ function pauseDisplay(file) {
 // apply
 // ---------------------------------------------------------------------------
 /** The decision file's folded items. */
-function pauseOf(file) {
-    return { text: readText(file), items: decisionItems(readIf, file) };
+function pauseOf(file, read = readIf) {
+    return { text: readText(file), items: decisionItems(read, file) };
 }
 /** Appends `rows` to `status` in one write; exit 3 leaves a missing or malformed log alone. */
 function appendStatusRows(status, rows) {
@@ -507,7 +515,14 @@ function earlierUsedUpPause(decision, title, decisionText) {
     });
 }
 /** One `decision-answer` row for question `q` of the decision file. */
-const answerRow = (file, cwd, q, answer, by, extra = {}) => appendRow(file, cwd, { type: "decision-answer", q, answer, by, ...extra });
+const answerRow = (file, cwd, q, answer, by, extra = {}) => appendRow(file, cwd, {
+    type: "decision-answer",
+    q,
+    answer,
+    by,
+    ...questionHashField(readIf(path.resolve(cwd, file)) ?? "", q),
+    ...extra,
+});
 /**
  * The gate re-run an earlier `route --rerun` answer already started: the pause's only answer since
  * its last `decision-counts` row is the engine's `rerun` Q1 and no `build-decision` row names the
@@ -588,7 +603,7 @@ function answerRerun(file, cwd) {
  * Each undecided item's recommendation as a `decision-answer` row; hard blockers left for the
  * owner. The loop question is `loopItemOf(items, hasLoop)`, the rule the pause's Status uses.
  */
-export function applyRecommendations(items, hasLoop, runtime, why) {
+export function applyRecommendations(items, hasLoop, runtime, why, opts) {
     const loopItem = loopItemOf(items, hasLoop);
     const loop = loopItem?.decision?.split(" — ")[0] ?? loopItem?.recommended ?? null;
     const rows = [];
@@ -599,7 +614,12 @@ export function applyRecommendations(items, hasLoop, runtime, why) {
         // `Try again` settles the loop alone; the items wait for the next round.
         if (it !== loopItem && (loop === "Try again" || loop === "Stop"))
             continue;
-        if (it.recommended === null) {
+        const isPlanPause = opts?.question === "PLAN_REVIEW" ||
+            opts?.from === "plan" ||
+            (opts?.question === undefined && /^plan review\b/i.test(it.title));
+        const sensitivePlanReview = opts?.planHasUntickedSensitive === true ||
+            (isPlanPause && planReviewSensitiveChanges(it.text) !== null);
+        if (it.recommended === null || sensitivePlanReview) {
             hardBlockers.push(it.n);
             continue;
         }
@@ -1005,7 +1025,8 @@ export const decisionsCommand = {
             run: (ctx) => {
                 const file = path.resolve(ctx.cwd, String(ctx.flags.file));
                 const text = readText(file);
-                const problem = checkProblem(readIf, file);
+                const readAt = readAtCheckout(file, ctx.cwd);
+                const problem = checkProblem(readAt, file);
                 ctx.emit({
                     file: path.relative(ctx.cwd, file),
                     questions: parseDecisionItems(text).length,
@@ -1544,8 +1565,9 @@ export const decisionsCommand = {
                     managerTop = assertInsideCheckout(file, targetDir);
                     assertInsideCheckout(path.join(targetDir, "status.jsonl"), targetDir);
                 }
-                const pause = pauseOf(file);
-                const statusNow = () => pauseStatus(readIf, file);
+                const readAt = readAtCheckout(file, ctx.cwd);
+                const pause = pauseOf(file, readAt);
+                const statusNow = () => pauseStatus(readAt, file);
                 if (by !== "manager")
                     for (const name of ["step", "goal", "reason", "words", "evidence"])
                         if (ctx.flags[name] !== undefined)
@@ -1564,7 +1586,7 @@ export const decisionsCommand = {
                     const asking = [point, ...(headerPoint === null ? [] : [headerPoint])].find(askOf);
                     if (asking !== undefined && !headlessRun(ctx.cwd))
                         throw new CommandError(EXIT.USAGE, `${asking} asks the owner in an attended run, so a worker cannot answer it; ask the owner`);
-                    const refused = pauseProblem(readIf, file);
+                    const refused = pauseProblem(readAt, file);
                     if (refused !== null) {
                         ctx.emit({
                             status: "OPEN",
@@ -1610,7 +1632,7 @@ export const decisionsCommand = {
                     // A live session resuming a stopped loop asks the stopped question instead of stopping again.
                     if (!headlessRun(ctx.cwd) &&
                         pause.items.find((i) => i.n === 1)?.decision === null &&
-                        loopAutoStopped(readIf, file)) {
+                        loopAutoStopped(readAt, file)) {
                         ctx.emit({
                             status: statusNow(),
                             applied: [],
@@ -1622,12 +1644,16 @@ export const decisionsCommand = {
                         ctx.log("hard blockers need the owner: Q1 (its loop already took an automatic Stop)");
                         return EXIT_HARD_BLOCKERS;
                     }
-                    const r = applyRecommendations(pause.items, undecidedBesidesLoop(readIf, file).hasLoop, runtime, why);
+                    const header = decisionFileHeader(readAt, file);
+                    const planHasUntickedSensitive = (header.Question === "PLAN_REVIEW" || header.From === "plan") &&
+                        planUntickedSensitiveChanges(readAt, file, header) !== null;
+                    const r = applyRecommendations(pause.items, undecidedBesidesLoop(readAt, file).hasLoop, runtime, why, { question: header.Question, from: header.From, planHasUntickedSensitive });
                     for (const row of r.rows) {
                         const it = pause.items.find((i) => i.n === row.q);
                         const at = it.recommended === null ? -1 : it.options.indexOf(it.recommended);
                         appendRow(file, ctx.cwd, {
                             ...row,
+                            ...questionHashField(pause.text, row.q),
                             point,
                             why,
                             question: it.title,
@@ -1635,7 +1661,7 @@ export const decisionsCommand = {
                             reason: it.reason,
                         });
                     }
-                    const after = decisionItems(readIf, file);
+                    const after = decisionItems(readAt, file);
                     ctx.emit({
                         status: statusNow(),
                         applied: r.applied,
@@ -1709,7 +1735,7 @@ export const decisionsCommand = {
                 }
                 // The full check the fold applies, so a row is written exactly when it counts. An old
                 // file passes.
-                const refused = pauseProblem(readIf, file);
+                const refused = pauseProblem(readAt, file);
                 if (refused !== null) {
                     ctx.emit({ status: statusNow(), problem: refused });
                     ctx.log(`${path.basename(file)}: ${refused}`);
@@ -1935,13 +1961,16 @@ export const decisionsCommand = {
                 file: "the decision file read",
                 status: "the pause's Status: OPEN | ASSUMED | DECIDED",
                 items: "[{q, title, answer, by, assumed, rejected, deferred, fixTask, words?, evidence?, flag?}], answer null while unanswered, or with a flag when a manager answer stands outside an active managed run bound to the file's FID",
+                approvedSensitive: "verified owner-approved Sensitive-file changes from a PLAN_REVIEW decision file, or null when absent or unauthorized",
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file has a malformed line",
             },
             run: (ctx) => {
                 const file = path.resolve(ctx.cwd, String(ctx.flags.file));
+                const readAt = readAtCheckout(file, ctx.cwd);
                 const items = pauseOf(file).items;
+                const approvedSensitive = approvedPlanReviewSensitiveChanges(readAt, file);
                 const targetDir = path.dirname(file);
                 const fid = path.basename(targetDir);
                 const rawAnswers = new Map();
@@ -1993,6 +2022,7 @@ export const decisionsCommand = {
                             ...(stray ? { flag: `manager answer outside an active managed run for ${fid}` } : {}),
                         };
                     }),
+                    approvedSensitive,
                 });
                 return EXIT.OK;
             },
@@ -2117,11 +2147,12 @@ export const decisionsCommand = {
                     });
                     return EXIT.OK;
                 };
+                const readAt = readAtCheckout(file, top);
                 if (ctx.flags.rerun === true) {
-                    const refused = pauseProblem(readIf, file);
+                    const refused = pauseProblem(readAt, file);
                     if (refused !== null)
                         return refuse(refused);
-                    const g = gateRerun({ gate: header.Gate ?? null, status: pauseStatus(readIf, file), from }, readIf, file);
+                    const g = gateRerun({ gate: header.Gate ?? null, status: pauseStatus(readAt, file), from }, readAt, file);
                     const interrupted = g.gateRerun ? null : interruptedGateRerun(file);
                     if ((!g.gateRerun || g.rerunFrom === null) && interrupted === null)
                         throw new CommandError(EXIT.USAGE, `${path.basename(file)} is not an open pause that only asks to retry a red gate`);
@@ -2150,10 +2181,10 @@ export const decisionsCommand = {
                     });
                     return EXIT.OK;
                 }
-                const problem = routeProblem(readIf, file);
+                const problem = routeProblem(readAt, file);
                 if (problem !== null)
                     return refuse(problem);
-                const items = decisionItems(readIf, file);
+                const items = decisionItems(readAt, file);
                 const question = header.Question ?? "";
                 if (question === "UNSETTLED") {
                     const ownerContinued = items.length > 0 &&

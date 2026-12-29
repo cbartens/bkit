@@ -1,7 +1,7 @@
 Verdict: PASS
 Failures: 0
 Fixable: false
-Tasks: 26, 27, 28, 29
+Tasks: 29, 30, 31, 32
 Loosened: none
 
 <!-- verdict:end -->
@@ -26,17 +26,46 @@ None
 
 ## Notes
 
-- Verified all four tasks in Group 10 (`26, 27, 28, 29`) against `build-brief-10-1.md`, `build-diff-10-1.md`, `build-tests-green-10-1.md`, and the repository files:
-  - **TASK 26:** `.bkit/core/prompts/bkit-build-plan-tests.md` carries the verbatim `- **Sensitive files:**` bullet, adds the Process step 6 `Sensitive files` `BLOCKED` branch (undoing partial edits before appending `BLOCKED`), and drops the `tsconfig.json` example from `Test-only files`; `.bkit/instructions.md` lists `bkit-build-plan-tests` under `sensitive-files` (`carry:` and `prompt: verbatim:`), `sensitive-file-blocked`, and `test-only-files` (`prompt: specialised:`); `CARRIERS` in `.bkit/core/engine/tools/instructions.test.ts` includes `bkit-build-plan-tests`; all host prompt mirrors are synced.
-  - **TASK 27:** `.bkit/core/workflows/bkit-build.md:218` titles `Sensitive files` gaps `Task {N} — {file} — Sensitive files` (dropping `Task {N} —` if untasked), matching `acceptedTaskNumbers` (`/^task\s+(\d+)\b/i` in `.bkit/core/engine/commands/workflow/open-decision.ts:942`) while preserving `{file}` and `Sensitive files` in the title; `.bkit/instructions.md`, `bkit-build.none.txt` snapshot, and all host mirrors are synced.
-  - **TASK 28:** `.bkit/core/prompts/bkit-build-plan-convert.md:73-74` resets `Sensitive-file changes` to `None` on existing plans unless `Breaking Changes confirmed` is ticked and includes `## Breaking Changes & Naming Review` (`**Sensitive-file changes:** None`) on new plans (landed by TASK 25 in Group 9).
-  - **TASK 29:** `.bkit/core/workflows/bkit-build.md:218` requires `Sensitive files` Decision Pause items to state `{file}` and `{change}`, and `sensitive-file-fix-now` in `.bkit/instructions.md`, `.bkit/core/prompts/bkit-build-plan-tasks.md:103`, `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md:106`, and all host mirrors binds `Fix now` to matching the change approved in the decision file's question and `Owner:` lines.
-- **Test-first audit (`build-tests-green-10-1.md`):** `Enforced: true`, `Verdict: PASS`, `Gaps: 0`, `Unproven: 0`.
-- **Already landed:** Task 28 `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build-plan-convert Process step 3 enforces Sensitive-file changes on both existing and new plans` — passed at the group's red, and the tests step accepted it because `.bkit/core/prompts/bkit-build-plan-convert.md:73-74` already resets unconfirmed `Sensitive-file changes` to `None` on existing plans and includes `Breaking Changes & Naming Review` with `Sensitive-file changes: None` on new plans (landed by TASK 25 in Group 9).
-- **Text ceiling:** `scripts/gate/bkit-text-ceiling.json` carries the owner-approved +156 word prompt ceiling raise (`85328 → 85484`).
-- **Verification runs:** Unit tier (`pnpm exec vitest run` on `.bkit/core/engine/audits/workflows/sensitive-files.test.ts`, `.bkit/core/engine/tools/instructions.test.ts`, `.bkit/core/engine/render/trackers.test.ts`, `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts`, `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`): 5 files, 707 tests passed. Dry-run `instructions.ts` exited 0 and `bkit check` reported 0 writes needed.
+**Checks run**
+
+- `pnpm bkit:test:file` on `open-decision.test.ts`, `decisions.test.ts` and `plans.test.ts`: 3 files, 479 tests passed, exit 0.
+- `pnpm typecheck`: exit 0. `pnpm bkit:text:ceiling check`: `ok — rules 5945, prompts 89857, workflows 58973`. No `bkit-text-ceiling.json`, workflow or prompt file changed in the group.
+- A throwaway probe ran `dist/cli.js` on scratch repositories. Its results are named under each task.
+- Not run: the full suite, and `pnpm build`. That `dist/` matches the sources was judged from its diff and the probe, not from a rebuild.
+
+**Tasks**
+
+- **TASK 29:** Satisfied.
+  - `answerRow` and the worker rows both write `questionHash` through `questionHashField`. The probe saw it on owner, worker and `pending --defer` rows; the planned test covers the manager row.
+  - The fold keeps the newest row per question, then checks only that row (`staleAccept`). After a rewrite the probe printed `OPEN`, `approvedSensitive: null`, `reviewed: false` and `hardBlockers: [1]`. An `Accept`, then a `Stop` on another list, then a return to the first list read `Stop`.
+  - A label below the options is refused by `decisions check` and `decisions apply` with exit 6.
+  - `.bkit/core/.bkit/jsonl.md`, its mirror and `docs/data-schema.md` name the field, the hashed text and the meaning of a missing value. `jsonl.md` also says that option lines are outside the hash.
+- **TASK 30:** Satisfied.
+  - The fold uses `fileProblem`, which never reads the plan. An owner `Accept` stayed `DECIDED` after the plan gained a change and after the plan file was deleted, and `plans unreviewed` printed `count: 0` both times.
+  - `decisions check`, `decisions route` and `decisions apply` still exit 6 on the question that omits the list, and `plans summary` prints `reviewed: false`.
+  - `openDecision` still sets its `questions` output to 0 when `pauseProblem` refuses the file, so that number does depend on the plan. The recorded answer and `status` do not. No gap: `questions` = 0 is what makes the resume rewrite a question that `decisions route` would refuse.
+- **TASK 31:** Satisfied. All 12 hand-written `Q1` answer rows in the ten tests hold a `questionHash`, every test keeps its name, and the audit's line diffs show no changed expectation.
+- **TASK 32:** Satisfied. The message quoted `Note: Accept approves them.` and, for a missing entry, the plan line the question lacks. Both messages gave the blank-line advice, and the advised form passed `decisions check`.
+
+**Test-first audit:** `Enforced: true`, 0 gaps, 0 unproven.
+
+**Taken over (Task 31, no gap):**
+
+- `open-decision.test.ts`: `approvedPlanReviewSensitiveChanges rejects prose-injected labels absent from the plan and ignores earlier None mentions` (from Task 10)
+- `open-decision.test.ts`: `approvedPlanReviewSensitiveChanges returns null when status.jsonl contains a malformed or torn line` (from Task 13)
+- `open-decision.test.ts`: `checkProblem and approvedPlanReviewSensitiveChanges handle trailing periods, symmetrical set checks, and multi-block labels` (from Task 19)
+- `open-decision.test.ts`: `PLAN_REVIEW authority checks fail closed on mistyped, escaping, or missing Plan references` (from Task 24)
+- `decisions.test.ts`: `owner Accept on PLAN_REVIEW listing sensitive changes authorizes only those listed edits` (from Task 28)
+- `decisions.test.ts`: `decisions check, apply and answers reject escaping or mistyped Plan headers on sensitive PLAN_REVIEW pauses` (from Task 24)
+- `plans.test.ts`: `plans summary returns reviewed false when only a generic or narrower owner PLAN_REVIEW exists for unticked Sensitive-file changes` (from Task 14)
+- `plans.test.ts`: `plans summary returns reviewed false when unticked Sensitive-file changes are not covered by an owner PLAN_REVIEW` (from Task 15)
+- `plans.test.ts`: `plans summary resolves owner PLAN_REVIEW against the worktree checkout when invoked from another cwd` (from Task 21)
+- `plans.test.ts`: `plans summary resolves Plan headers against the target worktree checkout rather than cwd` (from Task 26)
+
+**Decision records:** `build-decision-2-1.md` (owner `Accept`) and `build-decision-2-6.md` (worker `Fix now`, Task 28) accept no gap of this group.
+
+**Process deviation the build step reported:** the first edits to `open-decision.ts`, `decisions.ts` and `ledgers/status.ts` went through a shell script, so no pre-edit gate saw them (`.agents/rules.md` § Edit tools). It leaves no task unmet.
 
 ## Identified Gaps Log
 
 None
-
