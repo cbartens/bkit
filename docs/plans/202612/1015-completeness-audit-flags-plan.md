@@ -383,7 +383,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Scope `resolveActiveRun` by `feat/{FID}` branch, active workflow lock and checkout diff before the full scan
+- [x] **TASK 1:** Scope `resolveActiveRun` by `feat/{FID}` branch, active workflow lock and checkout diff before the full scan
   - **UPDATE:** `resolveActiveRun` in `.bkit/core/engine/commands/lib.ts`: return immediately after `--file` (`status.jsonl`) and explicit `--fid` handling, then resolve unflagged calls first on any `feat/*` branch read via `git symbolic-ref --quiet --short HEAD` (returning `undefined` immediately without falling back when the suffix fails `^[a-z0-9]+(?:-[a-z0-9]+)*$` or when `{FID}` has no `IN_PROGRESS` run across `docs/plans/*/logs/{FID}/status.jsonl` under `top`), second from a single active `.lock` under `mainCheckoutRoot(opts.cwd)` (`holder.workflow === workflow`, `holder.fid === fid`, newer of `holder.at` and latest `step-done` / `workflow-started` within `1800`s) whose `status.jsonl` in `top` folds to `IN_PROGRESS` with `bookRoot: top` (ignoring expired `>1800`s locks and returning `undefined` when multiple active locks match), third from a single `IN_PROGRESS` `status.jsonl` changed since trunk merge-base or dirty/untracked in `top` (returning `undefined` when multiple changed logs are `IN_PROGRESS`), and finally from the single-`IN_PROGRESS` checkout scan
   - **UPDATE:** `.bkit/core/engine/commands/lib.test.ts`: add unit tests covering `feat/{FID}` scoping alongside stale logs, non-fallback on `feat/{FID}` when its own run is closed, malformed `feat/1-x/nested` rejection seeded with both `logs/1-x/nested/status.jsonl` and a valid unrelated `IN_PROGRESS` log, linked-worktree `.lock` selection on an adopted non-`feat/*` branch (all candidate `status.jsonl` files committed on the base branch, `.lock` in main checkout, `bookRoot` equal to the worktree, expired `>1800`s lock ignored, two active locks returning `undefined`), single checkout-changed `IN_PROGRESS` selection on an unlocked non-`feat/*` branch, and `runCommand` dispatch journaling of `--file`-less commands with `vi.stubEnv("BKIT_ENGINE_JOURNAL", "on")`
   - **READ:** `mainCheckoutRoot` in `.bkit/core/engine/commands/lib.ts`: non-throwing main-checkout root helper from linked worktrees
@@ -405,7 +405,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Close the three abandoned November 2026 `IN_PROGRESS` build logs on `dev`
+- [x] **TASK 2:** Close the three abandoned November 2026 `IN_PROGRESS` build logs on `dev`
   - **UPDATE:** `docs/plans/202611/logs/803-close-codex-opencode/status.jsonl`: append one terminal `{"type":"workflow-failed","workflow":"build","at":"..."}` row at EOF with a UTC ISO-8601 `at` newer than `2026-12-29T12:51:18Z` without editing earlier lines
   - **UPDATE:** `docs/plans/202611/logs/887-review-doc-starters/status.jsonl`: append one terminal `{"type":"workflow-failed","workflow":"build","at":"..."}` row at EOF with a UTC ISO-8601 `at` newer than `2026-12-29T12:51:18Z` without editing earlier lines
   - **UPDATE:** `docs/plans/202611/logs/895-one-question-format/status.jsonl`: append one terminal `{"type":"workflow-failed","workflow":"build","at":"..."}` row at EOF with a UTC ISO-8601 `at` newer than `2026-12-29T12:51:19Z` without editing earlier lines
@@ -447,7 +447,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Update project documentation, sync capability register if needed, and rebuild compiled `dist/` output
+- [x] **TASK 4:** Update project documentation, sync capability register if needed, and rebuild compiled `dist/` output
   - **UPDATE:** `docs/testing.md`: update § Tier-3 fail-open advisory channel and the `commands/lib.test.ts` row to describe per-writer Step 8 and Step 10 attribution, same-group `GROUP_BASE` carry-forward, and branch/lock/diff active-run resolution
   - **UPDATE:** `docs/observability.md`: update § `[bkit-telemetry]` prefix (line 126) to state that `resolveActiveRun` scopes `--file`-less command journaling by `feat/{FID}` branch, live workflow lock and checkout diff before scanning checkout logs
   - **UPDATE:** `docs/capabilities.md`: refresh symbol counts with `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register` if TASK 1 or TASK 3 changed top-level symbol counts in `lib.ts` or `status-holes.ts`
