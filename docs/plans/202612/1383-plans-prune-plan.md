@@ -164,7 +164,7 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Prune one feature
+- [x] **TASK 1:** Prune one feature
   - **UPDATE:** `.bkit/core/engine/commands/workflow/plans.ts`: add `pruneFeature`. Given a checkout, a feature and its month, it deletes every file in the log folder that is in `HEAD`, has no staged or unstaged change and is not on the keep list, and returns the files and bytes (with a dry-run option that deletes nothing). The keep list is defined once, here. It never follows a symbolic link out of the log folder. It does not commit and does not check for a lock or a worktree, because #1382 calls it inside ship's close, which still holds both
   - **UPDATE:** `plansCommand` in `.bkit/core/engine/commands/workflow/plans.ts`: new verb `prune` with `--fid`, `--month` and `--dry-run`. It skips a feature with a held lock or an open worktree. It commits only its own deletions, as `docs(plans): …` with `bkit [skip ci]`, passes the paths through `--pathspec-from-file`, and never pushes
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerate the command table with `pnpm cli:sync`
@@ -187,7 +187,7 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Prune every finished feature
+- [x] **TASK 2:** Prune every finished feature
   - **UPDATE:** `plansCommand` in `.bkit/core/engine/commands/workflow/plans.ts`: `--all` goes through every log folder that still holds something to delete, and prunes it when its issue is closed. A feature without an issue is pruned only after a finished ship run. `--all` and `--fid` can be given together: the named feature then counts as finished. `--month` limits `--all` to that bucket. Neither `--all` nor `--fid` is a usage error
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tracker.ts`: add `issueClosed`, whether one issue is closed on GitHub, Linear and Jira, judged by the existing `isTerminal`
   - **UPDATE:** `fidShipped` in `.bkit/core/engine/checks/before/repo.ts`: export it, for features without an issue
@@ -204,7 +204,7 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Update the docs and the installed copies
+- [x] **TASK 3:** Update the docs and the installed copies
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: the `plans` section
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: which run files stay after an issue is finished
   - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: in § Key & References, how to read a linked run file that was pruned (`git log -1 --diff-filter=D --format=%H -- {path}`, then `git show {sha}^:{path}`)
