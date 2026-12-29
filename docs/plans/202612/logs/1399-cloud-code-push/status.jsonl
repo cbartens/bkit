@@ -93,3 +93,7 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:40:03Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
 {"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-29T23:40:03Z","parentSha":"04f506875fb01e1fa6503ac94d0a5de72a13f37b","artifacts":[],"group":2,"uncommitted":true}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:40:03Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:42:33Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:42:52Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/2/1/comment","hash":"f90346d7f8fae56f78022d052a8d5c2890923bd830c3967f62c39391a9b1db8c","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8203695805","at":"2026-12-29T23:42:53Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-29T23:42:53Z","parentSha":"3d658a60e1da66a89812d5e0899e1f45a95a805f","artifacts":["docs/plans/202612/logs/1399-cloud-code-push/build-plan-tests-2-log.md"],"verdict":"PASS","attempt":1,"group":2}

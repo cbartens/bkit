@@ -129,6 +129,7 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | A finished process that is not cleared yet counts as stopped | Integration | `.bkit/core/engine/audits/templates/machine-lock.integration.test.ts` | 4 |
 | As `root` on Linux bkit's own test commands start without the two file-permission powers, and for any other user or system the command is unchanged | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 5 |
 | A full check runs the new script's test | Manual | none: the output of `pnpm bkit:test:awake` names both tests | 5 |
+| replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 6 |
 | a PATH folder that may not be entered changes nothing about a --shell run | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
 | a Ctrl-C at a terminal also stops a recorded process outside the terminal's group | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
 | starts the command when a PATH folder may not be entered | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 6 |
@@ -320,6 +321,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
     - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a PATH folder that may not be entered changes nothing about a --shell run` fails on the wrapper ending with exit 1 while its chain goes on (the folders on `PATH` are one with mode 000 and one link to itself, which throws for `root` too)
     - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper getting no signal and the wrapper waiting for it (a real pseudo-terminal; where the system has no tool for one, the skip names the missing tool)
     - `scripts/ci/bkit-test-powers.test.mjs` `starts the command when a PATH folder may not be entered` fails on the script ending with an error instead of starting the command (the same two folders)
+    - `.bkit/core/engine/install/modules/core.integration.test.ts` `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once` fails on the unedited 6.4.0 copy being left as it is (taken over from TASK 2 only because its stored copy is now named `.mjs.txt`; TASK 2 already makes it pass, so its failure is shown by the replay against the old code)
 
 <!-- bkit:task 6 end -->
 

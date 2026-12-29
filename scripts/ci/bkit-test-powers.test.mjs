@@ -2,7 +2,12 @@
 // Each test imports the script itself, so a missing script fails the named test.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const args = ["run", "a file.test.ts"];
 
@@ -34,5 +39,33 @@ test("leaves the command unchanged for any other user or system", async () => {
       { cmd: "vitest", args },
       JSON.stringify(system),
     );
+  }
+});
+
+test("starts the command when a PATH folder may not be entered", async () => {
+  await import("./bkit-test-powers.mjs");
+  const script = fileURLToPath(new URL("./bkit-test-powers.mjs", import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), "powers-path-"));
+  // Looking into `locked` throws for any user but `root`; a link to itself throws for `root` too.
+  const locked = join(dir, "locked");
+  const loop = join(dir, "loop");
+  mkdirSync(locked);
+  chmodSync(locked, 0o000);
+  symlinkSync(loop, loop);
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [script, process.execPath, "-e", "process.stdout.write('started')"],
+      {
+        encoding: "utf8",
+        timeout: 8000,
+        env: { ...process.env, PATH: `${locked}:${loop}:${process.env.PATH}` },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "started");
+  } finally {
+    chmodSync(locked, 0o700);
+    rmSync(dir, { recursive: true, force: true });
   }
 });
