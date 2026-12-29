@@ -12,7 +12,7 @@ Plan: `docs/plans/202612/1399-cloud-code-push-plan.md`. Caps: 5 tasks and 25 TES
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Remove the causes | 5 | 4 | 10.1 |
+| 1 | Remove the causes | 5 | 4 | 10.7 |
 
 ## Tasks
 

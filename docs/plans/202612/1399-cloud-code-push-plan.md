@@ -62,16 +62,16 @@ No database, route or API contract changes.
 **Behaviour that reaches projects (TASK 2):**
 
 - The shipped wrapper records the process tree of every `--shell` chain from its start, so it runs `ps` about once a second while the chain runs.
-- `bkit upgrade` replaces an unedited 6.3.0 or 6.4.0 copy of the wrapper that sits beside the machine-lock script. This extends an existing migration, and rewrites 0 files in this repository through the upgrade (the `scripts/ci/` copy is changed directly).
+- `bkit upgrade` replaces an unedited 6.2.0, 6.3.0 or 6.4.0 copy of the wrapper that sits beside the machine-lock script. This extends an existing migration, and rewrites 0 files in this repository through the upgrade (the `scripts/ci/` copy is changed directly).
 
 **Sensitive-file changes:**
 
-The owner has approved the start of this build, not these edits.
+The owner accepted these edits on 29 December 2026: ["Q19 A, Q20 A"](https://github.com/cbartens/bkit/issues/1399#issuecomment-8201310371).
 
 - `.bkit/templates/scripts/ci/bkit-test-awake.mjs` (TASK 2, shipped): `runAwake` records a `--shell` chain's process tree from the start of the command, with the tracking `holdLimit` already does. `cancelShell` adds the recorded processes that still run, matched by pid and start time, to the ones its own lists find. When its own list cannot be had, it behaves as today. No `setpriv` start goes into this file.
 - `scripts/ci/bkit-test-awake.mjs` (TASK 2): the same bytes as the template.
-- `.bkit/core/engine/install/modules/core.ts` (TASK 2, shipped): one entry appended to `SHIPPED_AWAKE_HASHES`, `"4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8"`, the hash of the template text that TASK 2 replaces.
-- `dist/install/modules/core.js` (TASK 2): rebuilt by `pnpm build` from that change.
+- `.bkit/core/engine/install/modules/core.ts` (TASK 2, shipped): two entries added to `SHIPPED_AWAKE_HASHES`: `"4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202"`, the wrapper of release 6.2.0, and `"4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8"`, the hash of the template text that TASK 2 replaces.
+- `dist/install/modules/core.js` (TASK 2): rebuilt by `pnpm build` from that change, with both hashes.
 - `scripts/ci/bkit-test-powers.mjs` (TASK 5 = issue TASK 8, new): on Linux, as `root`, with `setpriv` on `PATH`, it starts a command as `setpriv --inh-caps=-dac_override,-dac_read_search --bounding-set=-dac_override,-dac_read_search <command>`. Everywhere else it starts the command unchanged.
 - `package.json` (TASK 5 = issue TASK 8), five script keys. Each holds `vitest run` once, and only the part shown changes:
   - `test`: `node scripts/ci/bkit-test-awake.mjs vitest run` becomes `node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-powers.mjs vitest run`
@@ -79,6 +79,7 @@ The owner has approved the start of this build, not these edits.
   - `test:coverage:unit`: the start `node scripts/ci/bkit-test-awake.mjs vitest run -c vitest.unit.config.ts` becomes `node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-powers.mjs vitest run -c vitest.unit.config.ts`
   - `bkit:gate:min`: inside the `--shell` string, `&& vitest run .bkit/core/engine/audits/repo/ledger-integrity.test.ts` becomes `&& node scripts/ci/bkit-test-powers.mjs vitest run .bkit/core/engine/audits/repo/ledger-integrity.test.ts`
   - `bkit:generate`: `${BKIT_LOCK_WAIT_S:+env LOCAL_STACK_LOCK_WAIT_S=${LOCAL_STACK_LOCK_WAIT_S:-$BKIT_LOCK_WAIT_S}} vitest run .bkit/core/engine/render -u` becomes `${BKIT_LOCK_WAIT_S:+env LOCAL_STACK_LOCK_WAIT_S=${LOCAL_STACK_LOCK_WAIT_S:-$BKIT_LOCK_WAIT_S}} node scripts/ci/bkit-test-powers.mjs vitest run .bkit/core/engine/render -u`
+- `package.json` (TASK 5 = issue TASK 8), the script key `bkit:test:awake`: `node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-file.mjs scripts/ci/bkit-test-awake.test.mjs` becomes `node scripts/ci/bkit-test-awake.mjs node scripts/ci/bkit-test-file.mjs scripts/ci/bkit-test-awake.test.mjs scripts/ci/bkit-test-powers.test.mjs`
 - `scripts/ci/bkit-test-file.mjs` (TASK 5 = issue TASK 8), function `runCli`: old `spawnSync(spec.cmd, spec.args, …)`. New: for the `vitest` kind, `spawnSync` gets the command and arguments from `startCommand(spec.cmd, spec.args)`. The `.bats` and `.mjs` kinds are unchanged. `runnerCommand` is unchanged.
 - `scripts/gate/bkit-gate-changed.mjs` (TASK 5 = issue TASK 8), function `run`: old `spawnSync(cmd, args, …)`. New: when `cmd` is `bin("vitest")` (stages `unit`, `related` and the Vitest batch of `named`), `spawnSync` gets `startCommand(cmd, args)`. The printed stage line keeps the original command.
 - `.bkit/version` and installed copies: no change expected, because no mirrored source changes. If `bkit:generate`, which the code step runs, rewrites one from the changes above, that rewrite only.
@@ -115,9 +116,11 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | The guard answers with a firm refusal for a 56 KB command that also writes a protected file, whatever the machine's speed | Unit | `.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts` | 1 |
 | After Ctrl-C the wrapper waits for a worker whose parent exits before `ps` answers | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 2 |
 | `bkit upgrade` replaces an unedited copy of the wrapper text that TASK 2 replaces | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 2 |
+| `bkit upgrade` from the packed package replaces an unedited 6.2.0 copy of the wrapper | Manual | none: the packed-package run of TASK 2 | 2 |
 | The hook tests without `direnv` pass when a stand-in for `rm` comes first on `PATH` | Integration | `.bkit/core/engine/audits/templates/husky-pre-push.integration.test.ts` | 3 |
 | A finished process that is not cleared yet counts as stopped | Integration | `.bkit/core/engine/audits/templates/machine-lock.integration.test.ts` | 4 |
 | As `root` on Linux bkit's own test commands start without the two file-permission powers, and for any other user or system the command is unchanged | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 5 |
+| A full check runs the new script's test | Manual | none: the output of `pnpm bkit:test:awake` names both tests | 5 |
 
 ## Open Questions & Assumptions
 
@@ -133,15 +136,13 @@ Found while planning:
 
 - **Assumption:** one record per second is not enough for TASK 2. The existing Ctrl-C test signals within the first second, so the record must hold the worker by then. [check this first] A worker started after the last record, whose parent exits before `ps` answers, can still be missed.
 - **Assumption:** `root` on Linux with `setpriv` may change its capability set. In a container that forbids that, `setpriv` fails and the tests do not start.
-- **Q1 — Files outside the session's allowed list:** the session allows the group's files, the tests next to them and docs on how tests start. → The manager confirms these three before the code step.
+- **Files outside the session's first allowed list:** the owner allowed these three on 29 December 2026 (["Q19 A, Q20 A"](https://github.com/cbartens/bkit/issues/1399#issuecomment-8201310371)).
   - `.bkit/core/engine/audits/repo/package-json.test.ts`: without the fixture change, three `bkit:generate` tests fail on the new start.
   - `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: a byte copy of today's template, to prove the new hash.
   - `docs/migrations.md`: the migration's release range becomes `6.1.0-6.4.x`.
-  - Recommended: allow all three. Default if unanswered: the build stops and reports the file.
 - **Correction:** the issue names three `process.kill(pid, 0)` checks in the wrapper's test. The one near line 2000 is inside `isRunning`, which already reads `/proc/{pid}/stat` on Linux and counts `Z` as stopped. Two change, near lines 2337 and 2357. They then accept a finished process that is not cleared yet, which is what the task asks.
-- **Limit, proposed separately:** the wrapper text shipped in 6.2.0 (hash starting `4e3f08ea`) is not in `SHIPPED_AWAKE_HASHES`, so those unedited copies are not updated. TASK 2 adds only the one hash it replaces.
 - **Limit:** the upgrade reaches the wrapper only where `scripts/ci/bkit-machine-lock.sh` exists.
-- **Proposed separately:** no full gate runs `scripts/ci/bkit-test-limits.test.mjs` or `scripts/gate/bkit-gate-changed.test.mjs`, and the new script's test is the same. The changed-files gate runs them when a changed file is named in them.
+- **Out of this build:** no full gate runs `scripts/ci/bkit-test-limits.test.mjs` or `scripts/gate/bkit-gate-changed.test.mjs`. The changed-files gate runs them when a changed file is named in them. The gap is recorded as one row in `docs/failures.jsonl`. The new script's test does run in the full gate, through `bkit:test:awake`.
 
 ## Alternative Approaches & Recommendations
 
@@ -210,7 +211,7 @@ Found while planning:
   - **UPDATE:** `holdLimit` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: share its tracking instead of copying it. Do not send the record's `ps` calls through `spawnSync` (see `lookupFailurePreload` in the test file)
   - **UPDATE:** `scripts/ci/bkit-test-awake.mjs`: the same bytes as the template
   - **UPDATE:** `scripts/ci/bkit-test-awake.test.mjs`: the same bytes as the template's test
-  - **UPDATE:** `SHIPPED_AWAKE_HASHES` in `.bkit/core/engine/install/modules/core.ts`: add `4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8`, so that an unedited copy in a project is still updated
+  - **UPDATE:** `SHIPPED_AWAKE_HASHES` in `.bkit/core/engine/install/modules/core.ts`: add `4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202` (the wrapper of release 6.2.0) and `4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8` (the text this task replaces), so that an unedited copy in a project is still updated
   - **UPDATE:** `dist/install/modules/core.js`: rebuilt by `pnpm build`
   - **CREATE:** `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs`: a byte copy of the template as it is before this task
   - **UPDATE:** `docs/testing.md`: § Local test sleep prevention says that a `--shell` chain's process tree is recorded from the start
@@ -220,6 +221,7 @@ Found while planning:
     - every existing test in the wrapper's test file passes with its lines unchanged, among them the three `shell cancellation retries an unavailable first lookup` tests, `shell cancellation bounds persistent lookup failure and reports it`, `cancellation fixture reports captured wrapper diagnostics on failure`, `cancellation failure attaches wrapper diagnostics to the JUnit testcase failure element` and `nested cancellation teardown does not signal exited wrapper pids after clean inner completion`. If one cannot, only the preload may change, no assertion
     - both copies of the wrapper and of its test are identical; `pnpm bkit:test:file .bkit/core/engine/install/modules/core.integration.test.ts`, `pnpm bkit:test:file .bkit/core/engine/audits/repo/test-file-script.integration.test.ts`, `pnpm bkit:test:awake` and `pnpm bkit:check:dist` pass
     - installed from the packed tarball in an empty folder, after `bkit install`, `bkit upgrade` replaces the fixture's text beside a machine-lock script with the new wrapper, and `bkit check` passes
+    - the same packed run replaces an unedited 6.2.0 wrapper too, with the text from `git show v6.2.0:.bkit/templates/scripts/ci/bkit-test-awake.mjs` (hash `4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202`); no second fixture is added
   - **TEST FIRST:**
     - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `waits for a worker whose parent exits before ps answers` fails on the wrapper ending while its worker still cleans up, "the wrapper returned before its worker finished" (only the wrapper under test gets the slowed `ps`; the signal is sent after the record had time to see the worker; no time limit is raised)
     - `.bkit/core/engine/install/modules/core.integration.test.ts` `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once` fails on the unedited 6.4.0 copy being left as it is
@@ -258,6 +260,7 @@ Found while planning:
   - **CREATE:** `scripts/ci/bkit-test-powers.mjs`: for bkit's own checkout only, with the same "never shipped" header as `bkit-test-limits.mjs`. It exports `startCommand(cmd, args, system)`, which returns `{ cmd, args }`: on Linux, as `root`, with `setpriv` on `PATH`, the `setpriv` start from `Breaking Changes & Naming Review`; else both unchanged. `system` holds the platform, user id and whether `setpriv` is there, so tests can set them. Run as a program (`node scripts/ci/bkit-test-powers.mjs <command> [args...]`), it starts that through `runAwake`, imported only on this path
   - **READ:** `runAwake` in `scripts/ci/bkit-test-awake.mjs`: start, signals and exit status
   - **UPDATE:** `package.json`: the five script keys `test`, `test:integration`, `test:coverage:unit`, `bkit:gate:min` and `bkit:generate`, exactly as listed under `Sensitive-file changes`
+  - **UPDATE:** `package.json`: the script key `bkit:test:awake` gets `scripts/ci/bkit-test-powers.test.mjs` at its end, so that a full check runs the new script's test
   - **UPDATE:** `runCli` in `scripts/ci/bkit-test-file.mjs`: the `vitest` kind starts through `startCommand`
   - **UPDATE:** `run` in `scripts/gate/bkit-gate-changed.mjs`: a `bin("vitest")` command starts through `startCommand`; the printed stage line stays as it is
   - **UPDATE:** `mechanicalGateFixture` in `scripts/gate/bkit-gate-changed.test.mjs`: its copied file list gains `scripts/ci/bkit-test-powers.mjs`
@@ -268,6 +271,7 @@ Found while planning:
     - `pnpm bkit:test:file` passes `package-json.test.ts` and `test-file-script.integration.test.ts` under `.bkit/core/engine/audits/repo/`, and `pnpm bkit:test:file scripts/gate/bkit-gate-changed.test.mjs` passes as it did before the change
     - `bkit-test-awake.mjs` and every file under `.bkit/core`, `.bkit/shared`, `.bkit/templates` and `dist/` are untouched by this task, and nothing changes for any other user or system
     - the new test file imports the script inside each test, so a missing script fails the named tests
+    - `pnpm bkit:test:awake` runs `scripts/ci/bkit-test-powers.test.mjs` too, and passes
   - **TEST FIRST:**
     - `scripts/ci/bkit-test-powers.test.mjs` `starts the tests without the file-permission powers when it runs as root on Linux` fails on the script not existing yet, so no command gets the `setpriv` start
     - `scripts/ci/bkit-test-powers.test.mjs` `leaves the command unchanged for any other user or system` fails on the script not existing yet, so nothing shows that other users and systems keep the command as given
