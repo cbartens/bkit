@@ -939,3 +939,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-27T20:41:56Z","noun":"workflows","verb":"summary","flags":["workflow","file","publish"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-27T20:46:59Z","noun":"ledgers","verb":"triage","flags":["fid","plan"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-27T23:07:29Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T09:54:50Z","noun":"worktrees","verb":"remove","flags":["fid","branch"]}
