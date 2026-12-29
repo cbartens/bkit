@@ -39,7 +39,7 @@ None
 
 None
 
-**Sensitive-file changes:** None
+**Sensitive-file changes:** `.bkit/core/engine/checks/after/github.ts` (and its built copy `dist/checks/after/github.js`): the Antigravity part of the `tracker-setup-github` advice names the Marketplace plugin sign-in first, then `agy mcp add` with `${BKIT_GH_TOKEN:?}`, then `chmod 600 ~/.gemini/config/mcp_config.json`, and says that the file holds the token in plain text. Advice text only.
 
 ## Open Questions & Assumptions
 

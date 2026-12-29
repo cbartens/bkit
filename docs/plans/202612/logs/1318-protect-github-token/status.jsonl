@@ -16,3 +16,20 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T13:31:23Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","optional-artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-convert/-/1/comment","hash":"1fa0653a20627a2842072f352cc90a45ecfcc2659062cdd7bf2bc37f8a993a3d","ref":"https://github.com/cbartens/bkit/issues/1318#issuecomment-8187158598","at":"2026-12-29T13:31:24Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-convert","status":"DONE","at":"2026-12-29T13:31:24Z","parentSha":"4bb575e0ee36f561495576c9978f901d390b0335","artifacts":["docs/plans/202612/1318-protect-github-token-plan.md","docs/plans/202612/logs/1318-protect-github-token/build-plan-check.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:31:27Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:31:31Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"aa17a502e6a29cbe8053fcd6ebafb8b2386ad089cc05fcc8c0456ed5168d33ec","ref":"https://github.com/cbartens/bkit/issues/1318#issuecomment-8187162372","at":"2026-12-29T13:31:32Z"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:31:39Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:31:40Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"workflow":"build","at":"2026-12-29T13:31:50Z","file":"docs/plans/202612/logs/1318-protect-github-token/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:31:53Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-pause","workflow":"build","at":"2026-12-29T13:31:53Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:33:10Z","noun":"status","verb":"row","flags":["file","workflow","type"]}
+{"type":"owner-answer","workflow":"build","at":"2026-12-29T13:33:10Z"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:33:16Z","noun":"issues","verb":"comment","flags":["post","purpose","workflow","step-number","step-title","file","issue","body-file"]}
+{"type":"engine-action","action":"comment","key":"build/1/step/4/-/-/comment","hash":"b6f2fce56ea0d08ea344ac89550fb13e3e9aa67ce6cab61f0ef0f89b10ebd202","ref":"https://github.com/cbartens/bkit/issues/1318#issuecomment-8187209859","at":"2026-12-29T13:33:17Z"}
+{"workflow":"build","at":"2026-12-29T13:33:23Z","file":"docs/plans/202612/logs/1318-protect-github-token/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"workflow":"build","at":"2026-12-29T13:33:33Z","file":"docs/plans/202612/logs/1318-protect-github-token/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-29)","by":"owner","questionHash":"73816b06158819b699ab0925e0f0e70dc25d823e458a704b2bc02bd026fc0846"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:33:44Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-decision/-/1/comment","hash":"a99321ba3960ed7e5b5e24cb337176e40324eaa148361da77a2d2ab057670be9","ref":"https://github.com/cbartens/bkit/issues/1318#issuecomment-8187222360","at":"2026-12-29T13:33:45Z"}
+{"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-29T13:33:45Z","parentSha":"3d596a1a6ed2767f764dcf7c12139319e40bd15c","artifacts":["docs/plans/202612/logs/1318-protect-github-token/build-decision-1-1.md"],"attempt":1,"route":"plan"}
