@@ -278,7 +278,7 @@ export function detectInvalidEscalateSettings(cwd) {
 }
 const PLAN_FILE = /^(.+)-plan\.md$/;
 /** The FID's `docs/plans/{month}/logs/{FID}/status.jsonl` holds a ship `workflow-done` row. */
-function fidShipped(monthDir, fid) {
+export function fidShipped(monthDir, fid) {
     const file = path.join(monthDir, "logs", fid, "status.jsonl");
     if (!fs.existsSync(file))
         return false;

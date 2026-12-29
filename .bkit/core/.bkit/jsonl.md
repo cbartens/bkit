@@ -200,6 +200,7 @@ An append that names its invocation fills `by` from it. `by.model` is then the m
 - Keep each item as the source wrote it. A trailing qualifier (`ISSUE-142 §A2`) is meaning, not noise.
 - No separate identity field exists: `key` is the identity, and `references` holds pointers only.
 - Omit the field when there is nothing to point at.
+- **If** a linked file under `docs/plans/*/logs/` is gone because it was pruned → run `git log -1 --diff-filter=D --format=%H -- {path}`, then `git show {sha}^:{path}` with the sha it printed.
 - Pointers between ledgers never need rewriting: a correction is a same-`key` append. When a correction affects rows in other ledgers that point at it, the ledger updater (`@bkit-utility-update-decisions`, `-knowledge`, `-deferrals`, `-failures`) reports those rows under `Cross-Ledger Impact`. Each row's own ledger writer appends any change.
 
 ## Friction Is a Drained Queue — the non-append-only rows

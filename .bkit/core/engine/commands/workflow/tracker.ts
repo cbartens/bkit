@@ -900,6 +900,37 @@ function isTerminal(tracker: "github" | "linear" | "jira", state: string, catego
   return category === "done";
 }
 
+/**
+ * Whether the issue is finished, from its state alone. Throws `TrackerError` when the
+ * state cannot be read, so a caller never takes a failed read for an answer.
+ */
+export async function issueClosed(t: TrackerTarget): Promise<boolean> {
+  if (t.issue === null || t.tracker === "none") throw new TrackerError("not-found", "no issue");
+  let state = "";
+  let category = "";
+  if (t.tracker === "github") {
+    const path = `repos/${t.ownerRepo}/issues/${t.issue}`;
+    state = gh(t, ["api", path, "--jq", ".state"]).trim();
+  } else if (t.tracker === "linear") {
+    const data = await linearGql("query($id: String!) { issue(id: $id) { state { type } } }", {
+      id: t.issue,
+    });
+    category = str(asRecord(asRecord(data.issue).state).type);
+  } else {
+    const raw = await JiraSession.open().call(JIRA_TOOLS.getIssue, {
+      cloudId: jiraSite(t),
+      issueIdOrKey: t.issue,
+      view: "evidence",
+    });
+    const status = asRecord(asRecord(asRecord(raw).fields).status);
+    category = str(asRecord(status.statusCategory).key);
+  }
+  if (state === "" && category === "") {
+    throw new TrackerError("not-found", `${t.tracker}: ${t.issue} has no readable state`);
+  }
+  return isTerminal(t.tracker, state, category);
+}
+
 // ADF nodes whose children are inline text; every other node's children are blocks, one per line.
 const ADF_INLINE = new Set(["paragraph", "heading", "codeBlock", "mediaSingle"]);
 

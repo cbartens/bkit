@@ -9,22 +9,30 @@
 // write itself stays an MCP call in the workflow; this prepares its body.
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import {
   CommandError,
   EXIT,
+  git,
+  parseWorktreeHolding,
+  repoRoot,
   runGit,
+  sessionCheckout,
   type CommandSpec,
   type FlagSpec,
   type RunContext,
 } from "../lib.js";
+import { fidShipped } from "../../checks/before/repo.js";
 import {
   extractSensitiveChanges,
   isBreakingChangesConfirmed,
   normalizeSensitiveLines,
 } from "./plan-blocks.js";
 import { FID_PATTERNS } from "./fids.js";
+import { gitRaw, nulList } from "./ledgers.js";
+import { EXIT_SPLIT_BUCKET, resolveMonth, workflowLockFresh, workflowLockLive } from "./locks.js";
 import {
   approvedPlanReviewSensitiveChanges,
   checkoutOf,
@@ -36,7 +44,14 @@ import {
 } from "./open-decision.js";
 import { parseStatusLines } from "../../ledgers/status.js";
 import { readTextFile } from "../../shared/json.js";
-import { COMMENT_FILE_OUTPUT, GENERATED_MARKER, commentFileOf, stampMarker } from "./tracker.js";
+import {
+  COMMENT_FILE_OUTPUT,
+  GENERATED_MARKER,
+  commentFileOf,
+  issueClosed,
+  stampMarker,
+  trackerTarget,
+} from "./tracker.js";
 
 /** Exit code: no workstream parsed — the workflow's Failure Path. */
 export const EXIT_NONE = 3;
@@ -679,6 +694,163 @@ function read(ctx: RunContext): { workstreams: Workstream[]; plans: Plan[] } {
   return { workstreams, plans: parsePlans(md) };
 }
 
+/** Log files a prune keeps, by name, at any depth. Plans and designs sit outside the log folders. */
+const KEPT_LOG_FILE = /^(?:status\.jsonl|build-install-skills\.md|[a-z]+-decision-\d+-\d+\.md)$/;
+
+export interface PrunedFiles {
+  /** Paths from the checkout root. */
+  files: string[];
+  bytes: number;
+}
+
+/** Runs git on `paths`, passed through a pathspec file and taken literally. */
+function gitOnPaths(checkout: string, args: string[], paths: string[]) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-prune-"));
+  try {
+    const list = path.join(tmp, "paths");
+    fs.writeFileSync(list, paths.map((p) => `${p}\0`).join(""));
+    return gitRaw(checkout, [
+      "--literal-pathspecs",
+      ...args,
+      `--pathspec-from-file=${list}`,
+      "--pathspec-file-nul",
+    ]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Puts deleted files back from `HEAD`. */
+function restore(checkout: string, files: string[]): void {
+  if (files.length === 0) return;
+  const res = gitOnPaths(checkout, ["checkout", "HEAD"], files);
+  if (res.status !== 0) {
+    throw new CommandError(EXIT.NO, `could not restore the deleted files from HEAD: ${res.stderr}`);
+  }
+}
+
+/** Removes the folders that deleting `file` left empty, up to and including `top`. */
+function removeEmptied(checkout: string, file: string, top: string): void {
+  for (let dir = path.posix.dirname(file); dir.startsWith(top); dir = path.posix.dirname(dir)) {
+    const abs = path.join(checkout, dir);
+    if (!fs.existsSync(abs) || fs.readdirSync(abs).length > 0) return;
+    fs.rmdirSync(abs);
+  }
+}
+
+/**
+ * Deletes the run files of one feature's log folder in `checkout`: each regular file
+ * that is in `HEAD`, has no staged or unstaged change, is not kept and is reached
+ * through no symbolic link, so Git can bring every one back. It commits nothing and
+ * checks no lock or worktree: the caller owns both.
+ */
+export function pruneFeature(
+  checkout: string,
+  fid: string,
+  month: string,
+  opts: { dryRun?: boolean } = {},
+): PrunedFiles {
+  const folder = `docs/plans/${month}/logs/${fid}`;
+  const list = (args: string[]) => {
+    const res = gitRaw(checkout, ["--literal-pathspecs", ...args, "--", folder]);
+    if (res.status !== 0) throw new CommandError(EXIT.NO, `git ${args[0]} failed: ${res.stderr}`);
+    return nulList(res.stdout);
+  };
+  const changed = new Set(
+    list(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"]).map((e) =>
+      e.slice(3),
+    ),
+  );
+  // `H` only: an assume-unchanged or skip-worktree file can hide an edit from `status`.
+  const plain = new Set(
+    list(["ls-files", "-v", "-z"])
+      .filter((e) => e.startsWith("H "))
+      .map((e) => e.slice(2)),
+  );
+  const root = fs.realpathSync(checkout);
+  const found: PrunedFiles = { files: [], bytes: 0 };
+  for (const entry of list(["ls-tree", "-r", "-l", "-z", "HEAD"])) {
+    const tab = entry.indexOf("\t");
+    const [mode, , , size] = entry.slice(0, tab).split(/ +/);
+    const file = entry.slice(tab + 1);
+    if (!mode!.startsWith("100") || KEPT_LOG_FILE.test(path.posix.basename(file))) continue;
+    if (changed.has(file) || !plain.has(file)) continue;
+    const abs = path.join(root, file);
+    if (fs.realpathSync(path.dirname(abs)) !== path.dirname(abs)) continue;
+    if (!fs.lstatSync(abs).isFile()) continue;
+    found.files.push(file);
+    found.bytes += Number(size);
+  }
+  if (opts.dryRun === true) return found;
+  const removed: string[] = [];
+  try {
+    for (const file of found.files) {
+      fs.unlinkSync(path.join(root, file));
+      removed.push(file);
+    }
+  } catch (err) {
+    restore(checkout, removed);
+    throw err;
+  }
+  for (const file of removed) removeEmptied(root, file, folder);
+  return found;
+}
+
+/** Commits the deletion of `files` and nothing else; a failed commit puts them back. */
+function commitDeletions(checkout: string, files: string[], subject: string): string {
+  const res = gitOnPaths(checkout, ["commit", "-m", `${subject} bkit [skip ci]`], files);
+  if (res.status !== 0) {
+    restore(checkout, files);
+    throw new CommandError(EXIT.NO, `git commit failed, nothing was pruned: ${res.stderr}`);
+  }
+  return git(checkout, ["rev-parse", "HEAD"])!;
+}
+
+/** Why `fid` is in use, or null: a held workflow lock, or a checkout on its branch. */
+function inUse(root: string, fid: string): string | null {
+  if (workflowLockLive(root, fid) || workflowLockFresh(root, fid)) return "a workflow lock is held";
+  const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const list = runGit(root, ["worktree", "list", "--porcelain"]);
+  if (common === null || !list.ok) return "its worktrees could not be listed";
+  const holder = parseWorktreeHolding(list.stdout, `feat/${fid}`, common, { includeMain: true });
+  return holder === null ? null : `open worktree at ${holder}`;
+}
+
+interface LogFolder {
+  fid: string;
+  month: string;
+}
+
+/** Every feature log folder of `checkout`, in one month bucket when `month` is given. */
+function logFolders(checkout: string, month: string | undefined): LogFolder[] {
+  const dirs = (dir: string) =>
+    fs.existsSync(dir)
+      ? fs
+          .readdirSync(dir, { withFileTypes: true })
+          .filter((e) => e.isDirectory())
+          .map((e) => e.name)
+          .sort()
+      : [];
+  const plans = path.join(checkout, "docs", "plans");
+  return dirs(plans)
+    .filter((m) => /^\d{6}$/.test(m) && (month === undefined || m === month))
+    .flatMap((m) =>
+      dirs(path.join(plans, m, "logs"))
+        .filter((fid) => FID_PATTERNS.none.test(fid))
+        .map((fid) => ({ fid, month: m })),
+    );
+}
+
+/** Why the feature does not count as finished, or null. Throws when its issue cannot be read. */
+async function unfinished(checkout: string, { fid, month }: LogFolder): Promise<string | null> {
+  const target = trackerTarget(checkout, { fid });
+  if (target.tracker === "none" || target.issue === null) {
+    const monthDir = path.join(checkout, "docs", "plans", month);
+    return fidShipped(monthDir, fid) ? null : "no issue and no finished ship run";
+  }
+  return (await issueClosed(target)) ? null : "its issue is not closed";
+}
+
 export const plansCommand: CommandSpec = {
   noun: "plans",
   summary:
@@ -851,6 +1023,88 @@ export const plansCommand: CommandSpec = {
         const plans = pendingPlanReviews(ctx.cwd);
         ctx.emit({ count: plans.length, plans });
         return EXIT.OK;
+      },
+    },
+    prune: {
+      summary:
+        "Delete a finished feature's run files and commit the deletions; plans, designs, step logs, decision and installed-skills files stay, and a feature in use is skipped.",
+      use: "by-hand",
+      flags: [
+        {
+          name: "all",
+          type: "boolean",
+          help: "prune every feature whose issue is closed, or, with no issue, that has shipped",
+        },
+        {
+          name: "fid",
+          type: "string",
+          help: "the feature to prune, without asking the tracker; with --all it counts as finished",
+        },
+        { name: "month", type: "string", help: "YYYYMM bucket of the log folders" },
+        { name: "dry-run", type: "boolean", help: "list files and sizes and change nothing" },
+      ],
+      output: {
+        dryRun: "whether nothing was changed",
+        features: "[{fid, month, files, bytes}] pruned, or to prune with --dry-run",
+        skipped: "[{fid, month, reason}] left untouched",
+        commit: "sha of the commit holding the deletions, or null",
+      },
+      exitCodes: {
+        [EXIT_SPLIT_BUCKET]: "the feature has logs in more than one month bucket: pass --month",
+      },
+      run: async (ctx) => {
+        const all = ctx.flags.all === true;
+        const fid = ctx.flags.fid === undefined ? undefined : String(ctx.flags.fid);
+        const given = ctx.flags.month === undefined ? undefined : String(ctx.flags.month);
+        if (!all && fid === undefined) throw new CommandError(EXIT.USAGE, "pass --all or --fid");
+        if (fid !== undefined && !FID_PATTERNS.none.test(fid))
+          throw new CommandError(EXIT.USAGE, `--fid must be a slug: ${FID_PATTERNS.none.source}`);
+        if (given !== undefined && !/^\d{6}$/.test(given))
+          throw new CommandError(EXIT.USAGE, "--month must be YYYYMM");
+        const checkout = sessionCheckout(ctx.cwd);
+        const root = repoRoot(ctx.cwd);
+        const folders = all
+          ? logFolders(checkout, given)
+          : [{ fid: fid!, month: resolveMonth(checkout, fid!, given) }];
+        const dryRun = ctx.flags.dryRun === true;
+        const features: { fid: string; month: string; files: number; bytes: number }[] = [];
+        const skipped: { fid: string; month: string; reason: string }[] = [];
+        const deleted: string[] = [];
+        let unread = false;
+        let commit: string | null = null;
+        try {
+          for (const folder of folders) {
+            const found = pruneFeature(checkout, folder.fid, folder.month, { dryRun: true });
+            if (all && found.files.length === 0) continue;
+            let reason = inUse(root, folder.fid);
+            if (reason === null && folder.fid !== fid) {
+              try {
+                reason = await unfinished(checkout, folder);
+              } catch (err) {
+                unread = true;
+                reason = `its issue could not be read: ${err instanceof Error ? err.message : String(err)}`;
+              }
+            }
+            if (reason !== null) {
+              skipped.push({ ...folder, reason });
+              continue;
+            }
+            const { files, bytes } = dryRun
+              ? found
+              : pruneFeature(checkout, folder.fid, folder.month);
+            deleted.push(...files);
+            features.push({ ...folder, files: files.length, bytes });
+          }
+        } finally {
+          // What is already deleted is committed, even when a later feature fails.
+          if (!dryRun && deleted.length > 0) {
+            const pruned = features.filter((f) => f.files > 0);
+            const what = pruned.length === 1 ? pruned[0]!.fid : `${pruned.length} features`;
+            commit = commitDeletions(checkout, deleted, `docs(plans): prune run files of ${what}`);
+          }
+        }
+        ctx.emit({ dryRun, features, skipped, commit });
+        return unread ? EXIT.USE_MCP : EXIT.OK;
       },
     },
   },

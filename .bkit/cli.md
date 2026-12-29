@@ -276,6 +276,7 @@ Parse the organised design's suggested plans and workstreams and build the advis
 | `comment` | workflow | **`--artifact`** **`--fid`** **`--month`** **`--owner-repo`** | The Step 11 comment body for the feature's own issue (posted via MCP by the workflow). |
 | `summary` | workflow | **`--plan`** **`--status`** `--decision-file` | Build a concise plan summary comment body (unstamped) highlighting up to two `[check this first]` points. |
 | `unreviewed` | by hand | — | List built plans waiting for the owner's review across checkout and worktrees. |
+| `prune` | by hand | `--all` `--fid` `--month` `--dry-run` | Delete a finished feature's run files and commit the deletions; plans, designs, step logs, decision and installed-skills files stay, and a feature in use is skipped. |
 
 ### `prs`
 
