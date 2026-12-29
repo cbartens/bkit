@@ -858,6 +858,37 @@ describe("buildTrackerSetupAdvisory", () => {
       expect(action).toContain(needle);
     }
   });
+
+  it("tracker-setup-github action gives the Antigravity token-safety steps inline", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "x", bkit: { tracker: { default: "github" } } }),
+    );
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
+    const action = buildTrackerSetupAdvisory(tmpDir)!.action;
+
+    const command = [
+      "agy mcp add",
+      '--header "Authorization: Bearer ${BKIT_GH_TOKEN:?}"',
+      '--header "X-MCP-Toolsets: context,issues,pull_requests,repos,users,projects,actions"',
+      "github https://api.githubcopilot.com/mcp/",
+    ].join(" ");
+    const signIn = action.indexOf("Marketplace plugin");
+    const register = action.indexOf(command);
+    const restrict = action.indexOf("chmod 600 ~/.gemini/config/mcp_config.json");
+
+    expect(register).toBeGreaterThan(-1);
+    expect(signIn).toBeGreaterThan(-1);
+    expect(signIn).toBeLessThan(register);
+    expect(restrict).toBeGreaterThan(register);
+    expect(action).toMatch(/plain[ -]?text/i);
+    // The wording about the other hosts stays as it is.
+    expect(
+      action.startsWith(
+        "GitHub tracker: the GitHub MCP server authenticates with `BKIT_GH_TOKEN` (fine-grained PAT for one owner, classic PAT across owners) — set it in `.bkit/.env`, then `direnv allow`. Unset → every tracker and PR MCP call fails. The `gh` CLI signs in separately: run `gh auth login` once. Ensure the `github` MCP server is configured in your host's MCP config: `.mcp.json` (Claude), `.cursor/mcp.json` (Cursor), `.opencode/opencode.json` (OpenCode), `.codex/config.toml` (Codex)",
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("installed-host gating for Antigravity, Codex, and OpenCode", () => {
