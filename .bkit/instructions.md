@@ -10791,7 +10791,7 @@ Each agent's prompt explicitly forbids reading any sibling output. The triplet c
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-Per-attempt log files (`*-{N}-*.md`): the agent globs its own prior logs, avoids repeating earlier attempts on retries (`Repeat tests`), and returns `BLOCKED —` when the plan or problem is wrong. Each loop stops at its ask point's limit (`bkit.workflows.<workflow>.<point>`) → Failure Path. With `ask` on, the orchestrator asks before each further round (`.bkit/workflows.md` § Ask points). `bkit-debug-failure-remediate` applies whatever the diagnosis generates (and logs `BLOCKED —` without source edits when `Recommended Remediation` carries `BLOCKED —`). See `.bkit/workflows.md` § Loop context accumulation.
+Per-attempt log files (`*-{N}-*.md`): the agent globs its own prior logs, avoids repeating earlier attempts on retries (`Repeat tests`), and returns `BLOCKED —` when the plan or problem is wrong. Each loop stops at its ask point's limit (`bkit.workflows.<workflow>.<point>`): build goes to the Decision Pause, a debug fix loop switches to soak, and a used-up soak limit goes to the Loop Question. With `ask` on, the orchestrator also asks earlier when a build test round or a debug attempt did not help (`.bkit/workflows.md` § Ask points). `bkit-debug-failure-remediate` applies whatever the diagnosis generates (and logs `BLOCKED —` without source edits when `Recommended Remediation` carries `BLOCKED —`). See `.bkit/workflows.md` § Loop context accumulation.
 ```
 
 ### tracker-bound-output-output-cap-500-token-prose

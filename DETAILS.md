@@ -54,7 +54,7 @@ Everything a senior team would otherwise write down over years, in files you can
 <!-- prettier-ignore -->
 | What | How many | What it does for you |
 | --- | --- | --- |
-| [Agents](.bkit/prompts.md) | 40 | Single-job specialists, each with its own model, thinking depth and tool list. A reviewer can read code but can't change it. |
+| [Agents](.bkit/prompts.md) | 41 | Single-job specialists, each with its own model, thinking depth and tool list. A reviewer can read code but can't change it. |
 | [Workflows](.bkit/workflows.md) | 6 | The five phases plus a cloud router. Every step ends in a checklist and a mechanical check before the next one starts. |
 | [Agent rules](.agents/rules.md) | 70+ | One rulebook every agent follows: read before editing, never defer silently, report honestly, never rewrite history. |
 | [Writing rules](.bkit/authoring.md) | 50+ | How every prompt, workflow, rule and doc is worded, [matched practice by practice](.bkit/authoring.md#who-says-what) against Anthropic's, OpenAI's and Google's prompting guides, so one text works on every model. |
@@ -120,7 +120,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 | Tool | Hardest jobs: design, plans, reviews, security, audits | Everyday jobs: writing code and docs, the second model in each review pair |
 | --- | --- | --- |
 | Claude | `claude-opus-5-6` · bar **72.8** | `claude-sonnet-5-6` · bar **62.5** |
-| Codex | `gpt-6.3-astra` · 74.4 for all 27 Opus roles | `gpt-6.2-sol` · 63.6 for all 13 Sonnet roles |
+| Codex | `gpt-6.3-astra` · 74.4 for all 28 Opus roles | `gpt-6.2-sol` · 63.6 for all 13 Sonnet roles |
 | Antigravity | `gemini-4-neon` · 82.6 | `gemini-4-neon` · 82.6 |
 | Cursor | `grok-4.7-high` · 45.3; `grok-4.7-xhigh` · 45.3 for reviews; `grok-4.7-medium` · 45.3 for ledger updates | `composer-2.5` · not measured |
 | OpenCode + OpenRouter | `deepseek/deepseek-v4.1-flash-1214` · 45.8; `openai/gpt-6.2-sol` · 63.6 for the four key gates | `deepseek/deepseek-v4.1-flash-1214` · 45.8 |
@@ -221,7 +221,7 @@ How the lanes join into the one final check, and what happens on green or red: [
 **CI checks the code agents write; the engine checks the run itself.** Agents are good at judgement, not bookkeeping. Ask a model to count fix rounds, confirm a test failed before its code existed, or remember where a stopped run left off, and it can get it wrong, and differently on each tool. bkit doesn't ask. Anything with one right answer is a `bkit` command, plain TypeScript covered by 5,800+ tests, and the agents keep only the calls that need judgement.
 
 - **Steps that can't be faked.** A step can't finish until `bkit steps gate` finds its verdict and files, whatever the agent reports. A test counts as written first only once `bkit tests red` has seen it fail before its code existed.
-- **Limits no answer can raise.** `bkit counters route` counts fix rounds and stops at the limit set under `bkit.workflows` in `package.json` (2 attempts by default), however sure the agent is.
+- **Limits an agent can't argue past.** `bkit loops next` in build, and `bkit counters route` in debug and ship, count the rounds and stop at the limit set under `bkit.workflows` in `package.json` (2 attempts by default), however sure the agent is. A loop gets more rounds only after a recorded answer says to go on.
 - **The same answer on every tool.** Where a stopped run resumes, what goes in a ledger row and what each agent's brief holds are worked out by code, so Claude, Codex, Antigravity, Cursor and OpenCode run the same steps the same way.
 - **Fewer tokens, as a bonus.** No model turn is spent on bookkeeping, and each build agent starts on a brief of a few KB instead of the whole plan ([spending fewer tokens](#token-costs)).
 
@@ -436,7 +436,7 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 - **Best model for each job, on every tool.** Each agent has its own model and thinking depth, per tool and provider: deep reasoning models for architecture and security review, faster ones for writing code and docs. Starting a session on a cheaper model never quietly downgrades the reviewers. [Which model does each job](#models).
 - **It tests ideas before you commit to them.** When reviewers flag an unknown a design depends on, design writes throwaway probe code to settle it before you approve. A design reviewer also checks failure modes and monitoring, not just whether it can be built.
 - **Big features are built a group at a time.** The plan's tasks are grouped by the code they share. Each group gets a fresh agent and a short brief from `bkit`, never the whole plan, and an independent check of just that group's changes before the next group starts. [The engine](#engine).
-- **The right expertise for each feature, added and removed for you.** Before build writes code, an agent works out which tools the plan needs (say Stripe or Supabase) and installs one matching skill (a packaged set of instructions for that tool) from [skills.sh](https://skills.sh) for each one not already covered. It only takes a skill from the official publisher, or one with 1,000+ installs and 100+ stars on its repo. It never runs scripts a skill brings along. When the feature ships, bkit removes every skill not listed in `.agents/skills.md`, so add one there to keep it. Put `[skills=false]` in the issue to skip it.
+- **The right expertise for each feature, added and removed for you.** Before build writes code, an agent works out which tools the plan needs (say Stripe or Supabase) and installs one matching skill (a packaged set of instructions for that tool) from [skills.sh](https://skills.sh) for each one not already covered. It only takes a skill from the official publisher, or one with 1,000+ installs and 100+ stars on its repo. It never runs scripts a skill brings along. The build agents get the path of each skill their tasks need, and log which ones they read. When the feature ships, bkit says which unlisted skills look worth keeping, then removes every skill not listed in `.agents/skills.md`, so add one there to keep it. Put `[skills=false]` in the issue to skip it.
 - **Numbers on your own work.** Every run records its time, size of change, retries and the tokens each agent read in `.bkit/stats.jsonl`, and posts them to the issue next to the median of your last five runs.
 
 ### It fits how you work
@@ -457,8 +457,8 @@ All templates, what each is for, and how to install them: [`.bkit/templates.md`]
 
 - **Decide in plain English, not code.** Before any code is written you approve two short documents: a design ("three ways to build this; we recommend this one, because…") and a plan ("these twelve steps, and how we'll know each is done").
 - **Three sign-offs, and production stays yours.** The workflows stop after the design, after the plan and before merging. bkit merges into your `dev` branch and never touches `main`: promoting to production is always your call. Cloud mode ships on green without you only for issues you've labelled `bkit:auto`; removing the label stops it.
-- **A fix that doesn't work comes back to you.** After one automatic fix round, build decides whether to try again from a report: problems per round, code changed, and whether it's closing in, stuck or getting worse. A fix that is stuck or getting worse stops the run and hands it back to you. Each place a run can ask has its own setting under `bkit.workflows` in `package.json`: whether to ask you first (by default only the design interview does), and a hard limit (2 attempts by default) that no answer can raise.
-- **Questions don't stall the build.** When build needs your decision, it keeps working on the tasks the question doesn't touch. With nobody at the keyboard, it goes ahead on its own recommendation, marks it as assumed, and won't merge until you confirm it.
+- **A fix that doesn't work comes back to you.** After one automatic fix round, build decides whether to try again from a report: problems per round, code changed, and whether it's closing in, stuck or getting worse. A fix that is stuck or getting worse stops the run and hands it back to you. Each place a run can ask has its own setting under `bkit.workflows` in `package.json`: whether to ask you first (by default only the design interview and the question about a plan nobody reviewed do), and, for every loop, a hard limit (2 attempts by default). A loop goes past its limit only after a recorded answer says to go on.
+- **Questions don't stall the build.** When build needs your decision, it keeps working on the tasks the question doesn't touch. With nobody at the keyboard, it goes ahead on its own recommendation and marks it as assumed; ship lists each assumed item and records it as a decision still waiting for you, then carries on. A question it has no recommendation for stops the run, which waits on the issue with the label `bkit:question` until you answer.
 - **Guardrails on the AI itself.** Dangerous commands like force-pushing or rewriting history are blocked, private keys can't be read, and each agent only gets the tools its job needs. [What each guard does](.bkit/providers.md#guardrails) and [what it tells agents](.bkit/prompts.md#hook-injected-text).
 
 <a id="token-costs"></a>

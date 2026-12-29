@@ -445,14 +445,17 @@ pnpm harvest --rescan    # after a change to how the scan counts: re-read every 
 
 - **Canonical `[bkit-tests]` stderr log signatures:**
   - `[bkit-tests] replay skipped <test> (<testName>): <skipReason>` — emitted when `bkit tests replay` safe-skips a test under a closed `ReplaySkipReason`.
-  - `[bkit-tests] replay copy filtered: <dirs>` — emitted when `tests-base.ts` filters compiled build-output directories (`dist`, `build`, `.next`, `out`) from `worktreeCopy`.
-  - `[bkit-tests] replay floor rejected <test> (<testName>): <redState>` — emitted when pre-fix replay fails the mechanical floor (`judgeRed !== "red"`).
+  - `[bkit-tests] replay copy filtered <entry>: build-output entry skipped` — emitted once per entry when `tests-base.ts` filters compiled build-output directories (`dist`, `build`, `.next`, `out`) from `worktreeCopy`.
+  - `[bkit-tests] replay floor rejected <test> (<testName>): state=<redState>` — emitted when pre-fix replay fails the mechanical floor (`judgeRed !== "red"`).
   - `[bkit-tests] replay legacy red-log unreadable (<path>): <reason>` — emitted when a legacy `build-tests-red` row lacks structured failure fields and its fallback log is missing or unreadable.
   - `[bkit-tests] replay reviewer output invalid (<artifact>): <reason>` — emitted when `bkit tests replay --apply` rejects malformed or unfinished reviewer output.
   - `[bkit-tests] replay apply rejected <test> (<testName>): <reason> (expected=<expected>, actual=<actual>)` — emitted when `--apply` rejects a verdict fail-closed on hash mismatch, failed floor, or live hash drift.
+  - `[bkit-tests] replay candidate-check <test> (<testName>): <reason>` — emitted when the current test does not pass, or its path is unsafe or missing.
+  - `[bkit-tests] replay worktree/install failed at <sha>: <reason>` — emitted when the pre-fix checkout or its install fails.
+  - `[bkit-tests] replay cleanup failed for <path>: <reason>` / `[bkit-tests] replay cleanup could not read <path>: <reason>` — emitted when a temporary checkout could not be removed or listed.
 - **Friction hooks:** malformed or incomplete `@bkit-build-test-proof` output appends a best-effort `tool-failure` row to `.bkit/friction.jsonl` (`step: "build-test-proof"`) without aborting Step 15.
 - **`tests-replay` `test-span` rows:** isolated pre-fix replay and live candidate checks record `test-span` rows with `step: "tests-replay"`, including `outcome: "load-high"` with `waitMs` populated from `room.waitedS * 1000`. `testsLockBlock()` counts `load-high` spans in both `waitMinutes` and `giveUps`.
-- **`outcome.build.testProof` counters:** computed from active-run `test-replay-receipt`, `test-proof`, and `decision-answer` rows at close and aggregated by `bkit stats` and `harvest/stats.md`: `unprovenInput`, `replayAttempted`, `replayRed`, `replayRejectedFloor`, `replaySkippedByReason`, `verdictReplayProven`, `verdictHistoryEquivalent`, `verdictOwnerRequired`, `reviewerErrors`, `hashDriftRefusals`, `managerVerifiedClosures`, and `ownerWaivers`.
+- **`outcome.build.testProof` counters:** computed from active-run `test-replay-receipt`, `test-proof`, `test-proof-apply`, and `decision-answer` rows at close and aggregated by `bkit stats` and `harvest/stats.md`: `unprovenInput`, `replayAttempted`, `replayRed`, `replayRejectedFloor`, `replaySkippedByReason`, `verdictReplayProven`, `verdictHistoryEquivalent`, `verdictOwnerRequired`, `reviewerErrors`, `hashDriftRefusals`, `managerVerifiedClosures`, and `ownerWaivers`.
 
 ## Open questions
 

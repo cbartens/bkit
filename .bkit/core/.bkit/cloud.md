@@ -580,6 +580,7 @@ The tracker keys are read at step scope, never job-wide. The workflow grants `id
 | `unreadable` `bkit-unavailable` | `node_modules/.bin/bkit` is absent: the lockfile install failed. | Fix the install step. |
 | `unreadable` `reason=auth` | The tracker refused the read; the line names the secret (`BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY` or `GH_TOKEN`) and whether it is set. | Rotate or set that secret. |
 | `unreadable` `reason=<other>` / `exit-<N>` / `output-unparseable` | Service down, issue not found, or output the router cannot parse. | Re-run once the tracker answers. |
+| `unreadable` `reason=waiting-exit-<N>` / `waiting-unparseable` | The issue carries `bkit:question`, and `bkit workflows waiting` failed (for example, no feature id or no run status in the PR head) or printed output the router cannot parse. | Check that the PR head holds the run's `status.jsonl`, then re-run. |
 
 The codex job writes a `### bkit-cloud codex` summary row: the action outcome, commits and comments landed since it started (`-` when unknown).
 
@@ -622,7 +623,9 @@ The slash command body is already in the checked-out repo (mirrored to `.claude/
 **Open-question wait and cross-phase resume (`bkit:question`):** When the issue carries `bkit:question`, `bkit_gate` calls `bkit workflows waiting --phase="$PHASE" --issue="$ISSUE" --fid="$FID" --check-answered --json` from the `dev` checkout against `pr-head`.
 
 - With no matching owner answer (CI has no managed-run `active` marker, so manager answers and `why: rerun` rows do not settle a wait in CI), `bkit_gate` logs `waiting`, writes the summary row, skips dispatch (`skip=true`) and exits green.
-- When a matching owner answer permits continuation of a waiting build, either CI conclusion (`success` selecting ship or `failure` selecting debug) resumes `build` with the issue as `arg` and the full `{FID}`, leaving the saved run and step intact.
+- When a matching owner answer permits continuation of a waiting build on `feat/**`, either CI conclusion (`success` selecting ship or `failure` selecting debug) resumes `build` with the issue as `arg` and the full `{FID}`, leaving the saved run and step intact.
+- When the answered wait on `feat/**` belongs to `debug` or `ship`, either CI conclusion resumes that workflow, with the PR number as `arg`.
+- On `dev`, an answered wait lets the gate pass and never changes the phase, so a failed CI run still starts `/bkit-debug {FID}`.
 - After agent success in all three runner jobs (`run`, `opencode` and `codex`), `bkit workflows waiting --summary-file="$GITHUB_STEP_SUMMARY"` checks the feature worktree for a new open question. An unresolved wait appends `### Waiting on open question` to the job summary and exits 1 (job ends red) while `status.jsonl` stays `IN_PROGRESS` with no `workflow-failed` row. Actual agent failures skip that check and stay red on their own error.
 - **Host limits:** Cursor runs through its native Automations rather than `bkit-cloud.yml`, and Antigravity has no cloud runner job in `bkit-cloud.yml`.
 

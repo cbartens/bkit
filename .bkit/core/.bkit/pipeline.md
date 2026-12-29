@@ -101,7 +101,10 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
   11. run tests          (deepest declared local gate, plus bkit check;
                          includes integration when declared, excludes @live)
     ↳ on test failure → debug-failure-diagnose + debug-failure-remediate, run inside build
-  12. summary            (engine-written from status rows + plan tasks, tracker-facing;
+  12. test proof         (only for planned tests never seen failing: the engine replays each
+                         one on the code from before the fix; one reviewer judges what the
+                         replay leaves open; what stays unproven → Decision Pause)
+  13. summary            (engine-written from status rows + plan tasks, tracker-facing;
                          no plan file or an unticked task → FAIL)
   → publish=true: PR opened; CI runs the adopted scaffold below
     publish=false on a local run: worktree retained, no push or PR
@@ -214,6 +217,7 @@ Output: a PR to `dev`. This is the heaviest phase: most of its steps verify rath
 | `bkit-build-challenge-2` | Security | Same diff, security lens. Runs on every change, alone on a small one. |
 | `bkit-debug-failure-diagnose` | Diagnostician | When tests fail, diagnoses with repeat-test retry routing and a `BLOCKED —` escape hatch. Shared with debug. |
 | `bkit-debug-failure-remediate` | Fixer | When tests fail, applies the diagnosed fix. |
+| `bkit-build-test-proof` | Test-proof reviewer | Runs only when a planned test never failed before its code existed and the engine's replay on the pre-fix code leaves something to judge. Reads the engine's evidence packet, runs no command, and rules each test proven by replay, equivalent by history, or left to the owner. `bkit tests replay --apply` checks every ruling before it counts. |
 
 <a id="bkit-debug"></a>
 
