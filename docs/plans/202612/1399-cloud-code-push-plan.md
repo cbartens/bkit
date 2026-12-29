@@ -302,7 +302,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
 - [ ] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for
   - **UPDATE:** `psBinary` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: a `PATH` folder whose lookup throws counts as not holding `ps` (`statSync` with `throwIfNoEntry: false` still throws `EACCES` and `ELOOP`)
   - **UPDATE:** `readTable` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: resolve `null` on any error, a throw from starting `ps` included
-  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`, with its call in `forward`: read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to the recorded processes outside the wrapper's own group, and send nothing to those in it. Take a smaller way if one keeps both rules in `DONE WHEN`
+  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with its call in `forward`, read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to the recorded processes outside the wrapper's own group, and send nothing to those in it. Take a smaller way if one keeps both rules in `DONE WHEN`
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the comment above `cancelShell` is true for a Ctrl-C at a terminal and for a passed-on signal
   - **UPDATE:** `scripts/ci/bkit-test-awake.mjs`: the same bytes as the template
   - **UPDATE:** `scripts/ci/bkit-test-awake.test.mjs`: the same bytes as the template's test

@@ -1,4 +1,4 @@
-Problems: 1
+Problems: 0
 Existence: 0
 
 <!-- verdict:end -->
@@ -29,7 +29,7 @@ Plan: `docs/plans/202612/1399-cloud-code-push-plan.md`. Caps: 5 tasks and 25 TES
 
 ## Problems
 
-- `docs/plans/202612/1399-cloud-code-push-plan.md:305` `format` — TASK 6: UPDATE is neither `symbol` in `file`: what nor `file`: what
+None.
 
 ## Existence (reported only)
 

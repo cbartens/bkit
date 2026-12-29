@@ -85,3 +85,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:31:45Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:31:45Z","noun":"context","verb":"diff","flags":["reset-log","artifact","fid","step"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-29T23:31:51Z","noun":"context","verb":"diff","flags":["reset-log","base","artifact","fid","step"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:39:55Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:39:55Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:39:55Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:40:03Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:40:03Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:40:03Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-29T23:40:03Z","parentSha":"04f506875fb01e1fa6503ac94d0a5de72a13f37b","artifacts":[],"group":2,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T23:40:03Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
