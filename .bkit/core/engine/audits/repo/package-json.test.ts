@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 const generationFixtures: string[] = [];
 afterEach(() => {
@@ -158,6 +159,17 @@ describe("package.json manifest invariants (BAR-138)", () => {
   it("description does not claim a private git dependency", () => {
     expect(pkg.description).toBeTruthy();
     expect(pkg.description).not.toContain("git dependency from a private GitHub repo");
+  });
+
+  // Vitest workers crash with SIGSEGV on Node 24 releases below 24.22.0 (#1320).
+  it("the Node floor excludes the worker crash and pnpm enforces it", () => {
+    const nvmrc = fs.readFileSync(path.resolve(".nvmrc"), "utf-8").trim();
+    const workspace = parseYaml(fs.readFileSync(path.resolve("pnpm-workspace.yaml"), "utf-8")) as {
+      engineStrict?: boolean;
+    };
+    expect(pkg.engines?.node).toBe(">=24.22.0");
+    expect(nvmrc).toBe("24.22.0");
+    expect(workspace.engineStrict).toBe(true);
   });
 
   // Tarball exclusions live in `.bkit/core/engine/.npmignore`; the real-packer

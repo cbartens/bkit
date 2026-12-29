@@ -37,3 +37,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T13:51:19Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-install-skills/-/1/comment","hash":"89999e27e175ec3408266f8fad1bd1c4051b3617ce7232240a2dfbd1648336a5","ref":"https://github.com/cbartens/bkit/issues/1320#issuecomment-8187706449","at":"2026-12-29T13:51:20Z"}
 {"type":"step-done","workflow":"build","step":"build-install-skills","status":"DONE","at":"2026-12-29T13:51:20Z","parentSha":"1daa393c9fc0cd15a0c4a9af88e2e339f10d562e","artifacts":["docs/plans/202612/logs/1320-set-node-floor/build-install-skills.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:51:22Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:51:22Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:51:26Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-29T13:51:26Z","parentSha":"72533f985afcb3a89fa229cd7400f1233b1f261f","artifacts":[],"group":1,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:51:26Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:52:14Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/1/1/comment","hash":"9310cfa62083d556caa88849341d51b7dd83a489769ffbcb0c95a8b69b85e947","ref":"https://github.com/cbartens/bkit/issues/1320#issuecomment-8187732030","at":"2026-12-29T13:52:15Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-29T13:52:15Z","parentSha":"72533f985afcb3a89fa229cd7400f1233b1f261f","artifacts":["docs/plans/202612/logs/1320-set-node-floor/build-plan-tests-1-log.md"],"verdict":"PASS","attempt":1,"group":1}

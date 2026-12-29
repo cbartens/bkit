@@ -56,6 +56,7 @@ import {
   MULTI_TENANT_APEXES,
   type OpencodeProvider,
 } from "../shared/egress";
+import { compareSemver } from "../shared/bkit-latest";
 import { isOpencodeProvider } from "../render/models";
 import { readTemplate } from "../render/parts";
 import { parsePins } from "../commands/ci/pins";
@@ -543,14 +544,16 @@ describe("template generation sentinels", () => {
     expect(template.indexOf("@@CLOUD_COREPACK@@")).toBeGreaterThan(pathIdx);
   });
 
-  it("pins a Node major that satisfies package.json engines.node", () => {
+  it("pins a Node version that satisfies the full package.json engines.node floor", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf-8")) as {
       engines: { node: string };
     };
-    const minMajor = Number(/^>=(\d+)/.exec(pkg.engines.node)?.[1]);
+    // A floor that names only a major would admit the releases below the full version.
+    const floor = /^>=(\d+\.\d+\.\d+)$/.exec(pkg.engines.node)?.[1];
+    expect(floor, `engines.node ${pkg.engines.node} names a full version`).toBeDefined();
     const nodeVersion = pins(template).get("NODE_VERSION");
-    expect(minMajor).toBeGreaterThan(0);
-    expect(Number(nodeVersion?.split(".")[0])).toBeGreaterThanOrEqual(minMajor);
+    expect(nodeVersion).toBeDefined();
+    expect([0, 1]).toContain(compareSemver(nodeVersion!, floor!));
   });
 
   it("pairs every download *_VERSION with a *_SHA256", () => {
