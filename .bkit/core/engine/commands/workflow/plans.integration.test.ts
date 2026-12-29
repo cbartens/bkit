@@ -1,10 +1,11 @@
 // `bkit plans prune` through the source CLI, against real temporary Git checkouts.
 // The command deletes files, so every checkout here is a throwaway one under the temp folder.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -41,6 +42,9 @@ const n = /issues\\/(\\d+)/.exec(line)?.[1]
   ?? /(?:^| )(?:number|n|issue)=(\\d+)/.exec(line)?.[1]
   ?? (args[0] === "issue" && args[1] === "view" ? /(\\d+)$/.exec(args[2])?.[1] : undefined);
 if (!n) { console.error("unexpected gh call: " + line); process.exit(1); }
+// A test acts in the middle of a run by naming a shell script here: it runs at each issue read.
+if (process.env.FAKE_GH_ON_READ)
+  require("node:child_process").execFileSync("sh", [process.env.FAKE_GH_ON_READ, n], { stdio: "ignore" });
 const listed = (key) => (process.env[key] ?? "").split(",").includes(n);
 if (listed("FAKE_GH_BROKEN")) { console.error("HTTP 502: Bad Gateway"); process.exit(1); }
 const state = listed("FAKE_GH_CLOSED") ? "closed" : "open";
@@ -102,18 +106,33 @@ function feature(root: string, fid: string): void {
   for (const file of [...RUN_FILES, ...KEPT_FILES]) write(root, logRel(fid, file), `${file}\n`);
 }
 
-function cli(c: Consumer, args: string[], env: Record<string, string> = {}) {
-  const result = spawnSync(requireTsx(), [CLI, ...args, "--json"], {
+/** The environment of a CLI run: the fake tools of `c` come first on `PATH`. */
+const cliEnv = (c: Consumer, env: Record<string, string>) => ({
+  ...process.env,
+  PATH: `${path.join(c.base, "bin")}${path.delimiter}${process.env.PATH ?? ""}`,
+  FAKE_GH_LOG: c.ghLog,
+  ...env,
+});
+
+/** Runs the CLI; `wrapper` is a command that starts it, such as a capability drop. */
+function cli(
+  c: Consumer,
+  args: string[],
+  env: Record<string, string> = {},
+  wrapper: string[] = [],
+) {
+  const [command, ...rest] = [...wrapper, requireTsx(), CLI, ...args, "--json"];
+  const result = spawnSync(command!, rest, {
     cwd: c.root,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      PATH: `${path.join(c.base, "bin")}${path.delimiter}${process.env.PATH ?? ""}`,
-      FAKE_GH_LOG: c.ghLog,
-      ...env,
-    },
+    env: cliEnv(c, env),
   });
-  return { code: result.status, stdout: result.stdout, text: `${result.stdout}${result.stderr}` };
+  return {
+    code: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    text: `${result.stdout}${result.stderr}`,
+  };
 }
 
 /** The run files of `fid` still on disk. */
@@ -403,5 +422,439 @@ describe("bkit plans prune --all", () => {
     expect(runFilesLeft(c.root, "11-closed")).toEqual([]);
     expect(runFilesLeft(c.root, "15-unreadable")).toEqual(RUN_FILES);
     expect(reportAbout(result.stdout, "15-unreadable"), result.text).not.toEqual([]);
+  });
+});
+
+/** The `git status` lines of files that are deleted and not committed, staged or not. */
+function uncommittedDeletions(root: string): string[] {
+  const result = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.split("\n").filter((line) => /^( D|D )/.test(line));
+}
+
+/** Every run file of `fid` is on disk with the content it was committed with. */
+function expectRunFiles(root: string, fid: string): void {
+  expect(runFilesLeft(root, fid), fid).toEqual(RUN_FILES);
+  for (const file of RUN_FILES)
+    expect(fs.readFileSync(path.join(root, logRel(fid, file)), "utf8")).toBe(`${file}\n`);
+}
+
+/** Writes an executable shell script. */
+function script(file: string, body: string): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+const hook = (root: string, name: string, body: string) =>
+  script(path.join(root, ".git/hooks", name), body);
+
+/**
+ * Puts a `git` first on the CLI's `PATH` that runs `body` for the subcommands in `pattern`
+ * (a shell `case` pattern) and hands every other call to the real Git.
+ */
+function fakeGit(c: Consumer, pattern: string, body: string): void {
+  const found = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" });
+  expect(found.status, found.stderr).toBe(0);
+  script(
+    path.join(c.base, "bin/git"),
+    [
+      "sub=",
+      "skip=",
+      'for a in "$@"; do',
+      '  if [ -n "$skip" ]; then skip=; continue; fi',
+      '  case "$a" in -C|-c) skip=1 ;; -*) ;; *) sub=$a; break ;; esac',
+      "done",
+      'case "$sub" in',
+      `  ${pattern}) ${body} ;;`,
+      "esac",
+      `exec '${found.stdout.trim()}' "$@"`,
+    ].join("\n"),
+  );
+}
+
+/**
+ * The wrapper the CLI needs so the read-only mode of `dir` holds for it. Root ignores the mode
+ * while it holds these two capabilities, so the CLI then starts without them.
+ */
+function enforcingModes(dir: string): string[] {
+  if (spawnSync("sh", ["-c", 'test -w "$1"', "sh", dir]).status !== 0) return [];
+  const drop = "-dac_override,-dac_read_search";
+  return ["setpriv", `--inh-caps=${drop}`, `--bounding-set=${drop}`];
+}
+
+/** Every line a run printed,with the strings of its JSON report unescaped. */
+function printedLines(result: { stdout: string; stderr: string }): string[] {
+  const strings = (value: unknown): string[] => {
+    if (typeof value === "string") return [value];
+    if (value === null || typeof value !== "object") return [];
+    return Object.values(value).flatMap(strings);
+  };
+  const out = result.stdout.trim();
+  const report = out.startsWith("{") ? strings(JSON.parse(out)) : [out];
+  return [...report, result.stderr].flatMap((text) => text.split("\n"));
+}
+
+/** The Git commands a run printed for bringing files back, each to the end of its line. */
+function restoreCommands(result: { stdout: string; stderr: string }): string[] {
+  return printedLines(result).flatMap((line) => {
+    const start = line.search(/\bgit (?:-C |--|ls-files |checkout|restore )/);
+    if (start < 0) return [];
+    const command = line
+      .slice(start)
+      .split("`")[0]!
+      .trim()
+      .replace(/(?<=\S)\.$/, "");
+    return /\b(checkout|checkout-index|restore)\b/.test(command) ? [command] : [];
+  });
+}
+
+/** Runs the printed commands in a shell, with the real Git. */
+function runPrinted(root: string, commands: string[]): void {
+  for (const command of commands) spawnSync("sh", ["-c", command], { cwd: root });
+}
+
+describe("bkit plans prune that cannot finish", () => {
+  it("prune deletes nothing or restores everything while the index lock is held", () => {
+    const c = consumer();
+    feature(c.root, "11-closed");
+    feature(c.root, "12-closed");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    write(c.root, ".git/index.lock", "");
+
+    const result = cli(c, ["plans", "prune", "--all"], { FAKE_GH_CLOSED: "11,12" });
+
+    fs.rmSync(path.join(c.root, ".git/index.lock"), { force: true });
+    expect(uncommittedDeletions(c.root), result.text).toEqual([]);
+    expect(git(c.root, "rev-parse", "HEAD")).toBe(before);
+    expectRunFiles(c.root, "11-closed");
+    expectRunFiles(c.root, "12-closed");
+  });
+
+  it("a failing commit restores the files even when the index lock is left behind", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    fakeGit(c, "commit", `: > '${c.root}/.git/index.lock'; exit 1`);
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.code, result.text).not.toBe(0);
+    fs.rmSync(path.join(c.root, ".git/index.lock"), { force: true });
+    expect(uncommittedDeletions(c.root), result.text).toEqual([]);
+    expect(git(c.root, "rev-parse", "HEAD")).toBe(before);
+    expectRunFiles(c.root, "11-done");
+  });
+
+  it("prune prints the command that brings the files back when it cannot restore them", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    write(c.root, logRel("11-done", "edited.log"), "committed\n");
+    commitAll(c.root);
+    write(c.root, logRel("11-done", "edited.log"), "edited\n");
+    write(c.root, logRel("11-done", "status.jsonl"), "edited\n");
+    fakeGit(
+      c,
+      "commit|checkout|checkout-index|restore|reset|read-tree",
+      'echo "refused by the fake" >&2; exit 1',
+    );
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.code, result.text).not.toBe(0);
+    expect(runFilesLeft(c.root, "11-done"), result.text).toEqual([]);
+    const commands = restoreCommands(result);
+    expect(commands, result.text).not.toEqual([]);
+    // `HEAD` moves before anyone gets to run the command.
+    write(c.root, "src/later.txt", "later\n");
+    git(c.root, "add", "src/later.txt");
+    git(c.root, "commit", "-q", "-m", "later");
+    runPrinted(c.root, commands);
+    expectRunFiles(c.root, "11-done");
+    expect(uncommittedDeletions(c.root)).toEqual([]);
+    for (const file of ["edited.log", "status.jsonl"])
+      expect(fs.readFileSync(path.join(c.root, logRel("11-done", file)), "utf8"), file).toBe(
+        "edited\n",
+      );
+  });
+
+  it("a folder that cannot be removed leaves no uncommitted deletion", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    const nested = logRel("11-done", "nested/inner/test.log");
+    write(c.root, nested, "nested\n");
+    commitAll(c.root);
+    // `inner` stays writable, so its file can be deleted, but the read-only `nested` holds it.
+    const parent = path.join(c.root, logRel("11-done", "nested"));
+    fs.chmodSync(parent, 0o555);
+    const wrapper = enforcingModes(parent);
+
+    let result: ReturnType<typeof cli>;
+    try {
+      result = cli(c, ["plans", "prune", "--fid=11-done"], {}, wrapper);
+    } finally {
+      fs.chmodSync(parent, 0o755);
+    }
+
+    expect(uncommittedDeletions(c.root), result.text).toEqual([]);
+    expect(result.code, result.text).toBe(0);
+    expect(runFilesLeft(c.root, "11-done")).toEqual([]);
+    expect(exists(c.root, nested)).toBe(false);
+    expect(git(c.root, "show", "--name-status", "--format=", "HEAD")).toContain(`D\t${nested}`);
+  });
+
+  it("prune reports a commit that landed although git ended with an error", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    // The hook's parent is the `git commit` of the prune; the commit is already written.
+    hook(c.root, "post-commit", 'kill -KILL "$PPID"');
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.code, result.text).toBe(0);
+    expect(result.text).not.toContain("could not restore");
+    const head = git(c.root, "rev-parse", "HEAD");
+    expect(head).not.toBe(before);
+    expect(JSON.parse(result.stdout)).toMatchObject({ commit: head });
+    expect(runFilesLeft(c.root, "11-done")).toEqual([]);
+    expect(uncommittedDeletions(c.root)).toEqual([]);
+  });
+
+  it("a failed prune commit does not overwrite a file written after the deletion", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const taken = logRel("11-done", "build-diff.patch");
+    hook(c.root, "pre-commit", `echo 'written by another run' > '${c.root}/${taken}'\nexit 1`);
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.code, result.text).not.toBe(0);
+    expect(fs.readFileSync(path.join(c.root, taken), "utf8")).toBe("written by another run\n");
+    expect(result.text).toContain(taken);
+    expect(uncommittedDeletions(c.root), result.text).toEqual([]);
+    expect(runFilesLeft(c.root, "11-done")).toEqual(RUN_FILES);
+  });
+
+  it("prune leaves every file in place while the index lock is held", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    write(c.root, ".git/index.lock", "");
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(runFilesLeft(c.root, "11-done"), result.text).toEqual(RUN_FILES);
+    fs.rmSync(path.join(c.root, ".git/index.lock"), { force: true });
+    expectRunFiles(c.root, "11-done");
+    expect(git(c.root, "rev-parse", "HEAD")).toBe(before);
+    expect(git(c.root, "status", "--porcelain")).toBe("");
+  });
+});
+
+/** Waits until `ready` holds, at most `ms`. */
+async function until(ready: () => boolean, ms: number, what: string): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!ready()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/**
+ * Starts the CLI, sends SIGINT to its process group once `marker` exists, and returns what it
+ * printed. It runs as one Node process with the `tsx` loader, because the `tsx` command would
+ * put its own signal relay between the test and the CLI. The group is the CLI's own, so the
+ * signal reaches the CLI, Git and the hook as a terminal's Ctrl-C does.
+ */
+async function interrupt(c: Consumer, args: string[], marker: string): Promise<string> {
+  requireTsx();
+  const loader = pathToFileURL(path.resolve("node_modules/tsx/dist/loader.mjs")).href;
+  const child = spawn(process.execPath, ["--import", loader, CLI, ...args, "--json"], {
+    cwd: c.root,
+    env: cliEnv(c, {}),
+    detached: true,
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += String(chunk)));
+  child.stderr.on("data", (chunk) => (output += String(chunk)));
+  let closed = false;
+  child.on("close", () => (closed = true));
+  try {
+    await until(() => fs.existsSync(marker) || closed, 30_000, "the pre-commit hook");
+    expect(fs.existsSync(marker), output).toBe(true);
+    process.kill(-child.pid!, "SIGINT");
+    await until(() => closed, 30_000, "the CLI to end");
+  } finally {
+    if (!closed) process.kill(-child.pid!, "SIGKILL");
+  }
+  return output;
+}
+
+/** The run files are committed as deleted or all back, and `output` says which. */
+function expectCommittedOrRestored(root: string, fid: string, before: string, output: string) {
+  const committed = git(root, "rev-parse", "HEAD") !== before;
+  expect(runFilesLeft(root, fid)).toEqual(committed ? [] : RUN_FILES);
+  expect(git(root, "status", "--porcelain")).toBe("");
+  expect(output).toMatch(committed ? /commit/i : /restor/i);
+}
+
+describe("bkit plans prune while the run goes on", () => {
+  it("prune --all deletes no file before the last issue state is read", () => {
+    const c = consumer();
+    feature(c.root, "11-closed");
+    feature(c.root, "12-closed");
+    commitAll(c.root);
+    const seen = path.join(c.base, "seen.log");
+    const onRead = script(
+      path.join(c.base, "on-read.sh"),
+      `echo "read $1" >> '${seen}'\ngit -C '${c.root}' status --porcelain >> '${seen}'`,
+    );
+
+    const result = cli(c, ["plans", "prune", "--all"], {
+      FAKE_GH_CLOSED: "11,12",
+      FAKE_GH_ON_READ: onRead,
+    });
+
+    expect(result.code, result.text).toBe(0);
+    const recorded = fs.readFileSync(seen, "utf8").split("\n");
+    expect(recorded.filter((line) => line.startsWith("read ")).length).toBeGreaterThanOrEqual(2);
+    expect(recorded.filter((line) => /^( D|D )/.test(line))).toEqual([]);
+    expect(runFilesLeft(c.root, "11-closed")).toEqual([]);
+    expect(runFilesLeft(c.root, "12-closed")).toEqual([]);
+  });
+
+  it("a stop during the commit hook leaves no uncommitted deletion", async () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    const marker = path.join(c.base, "hook-started");
+    hook(c.root, "pre-commit", `: > '${marker}'\nsleep 5`);
+
+    const output = await interrupt(c, ["plans", "prune", "--fid=11-done"], marker);
+
+    expect(uncommittedDeletions(c.root), output).toEqual([]);
+    expectCommittedOrRestored(c.root, "11-done", before, output);
+  }, 90_000);
+
+  it("prune --all skips a feature whose lock is taken while the issues are read", () => {
+    const c = consumer();
+    feature(c.root, "11-alpha");
+    feature(c.root, "12-beta");
+    commitAll(c.root);
+    const lock = path.join(c.root, logRel("11-alpha", ".lock"));
+    const onRead = script(
+      path.join(c.base, "on-read.sh"),
+      `if [ "$1" = 11 ]; then echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) build 11-alpha deadbeef" > '${lock}'; fi`,
+    );
+
+    const result = cli(c, ["plans", "prune", "--all"], {
+      FAKE_GH_CLOSED: "11,12",
+      FAKE_GH_ON_READ: onRead,
+    });
+
+    expect(fs.existsSync(lock), result.text).toBe(true);
+    expectRunFiles(c.root, "11-alpha");
+    expect(result.code, result.text).toBe(0);
+    expect(runFilesLeft(c.root, "12-beta")).toEqual([]);
+    const { skipped } = JSON.parse(result.stdout) as { skipped: unknown[] };
+    expect(skipped).toContainEqual(
+      expect.objectContaining({ fid: "11-alpha", reason: expect.stringMatching(/lock/i) }),
+    );
+  });
+
+  it("the prune commit holds deletions only", () => {
+    const c = consumer();
+    feature(c.root, "11-closed");
+    feature(c.root, "12-closed");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    const taken = logRel("11-closed", "build-diff.patch");
+    const onRead = script(
+      path.join(c.base, "on-read.sh"),
+      `if [ "$1" = 12 ]; then echo 'written by another run' > '${c.root}/${taken}'; fi`,
+    );
+
+    const result = cli(c, ["plans", "prune", "--all"], {
+      FAKE_GH_CLOSED: "11,12",
+      FAKE_GH_ON_READ: onRead,
+    });
+
+    expect(result.code, result.text).toBe(0);
+    expect(git(c.root, "rev-parse", "HEAD")).not.toBe(before);
+    const changes = git(c.root, "log", "--name-status", "--format=", `${before}..HEAD`)
+      .split("\n")
+      .filter((line) => line !== "");
+    expect(changes.filter((line) => !line.startsWith("D\t"))).toEqual([]);
+    expect(fs.readFileSync(path.join(c.root, taken), "utf8")).toBe("written by another run\n");
+  });
+});
+
+describe("bkit plans prune after a stopped run", () => {
+  it("prune --fid names leftover uncommitted deletions and does not commit them", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const unstaged = logRel("11-done", "build-diff.patch");
+    const staged = logRel("11-done", "build-brief-1-1.md");
+    fs.unlinkSync(path.join(c.root, unstaged));
+    git(c.root, "rm", "-q", staged);
+
+    const result = cli(c, ["plans", "prune", "--fid=11-done"]);
+
+    expect(result.stdout).toContain(unstaged);
+    expect(result.stdout).toContain(staged);
+    const committed = git(c.root, "log", "--name-status", "--format=", "-1");
+    expect(committed).not.toContain(unstaged);
+    expect(committed).not.toContain(staged);
+    expect(uncommittedDeletions(c.root).sort()).toEqual([` D ${unstaged}`, `D  ${staged}`]);
+    runPrinted(c.root, restoreCommands(result));
+    expect(exists(c.root, unstaged), result.text).toBe(true);
+    expect(exists(c.root, staged), result.text).toBe(true);
+  });
+
+  it("prune --all names leftover uncommitted deletions of a feature with nothing else to delete", () => {
+    const c = consumer();
+    feature(c.root, "11-closed");
+    commitAll(c.root);
+    const before = git(c.root, "rev-parse", "HEAD");
+    for (const file of RUN_FILES) fs.unlinkSync(path.join(c.root, logRel("11-closed", file)));
+    const left = uncommittedDeletions(c.root);
+
+    const result = cli(c, ["plans", "prune", "--all"], { FAKE_GH_CLOSED: "11" });
+
+    for (const file of RUN_FILES)
+      expect(result.stdout, result.text).toContain(logRel("11-closed", file));
+    expect(git(c.root, "rev-parse", "HEAD")).toBe(before);
+    expect(uncommittedDeletions(c.root)).toEqual(left);
+    expect(runFilesLeft(c.root, "11-closed")).toEqual([]);
+  });
+
+  it("prune names leftover uncommitted deletions", () => {
+    const c = consumer();
+    feature(c.root, "11-done");
+    commitAll(c.root);
+    const left = logRel("11-done", "build-diff.patch");
+    fs.unlinkSync(path.join(c.root, left));
+
+    for (const args of [["--fid=11-done", "--dry-run"], ["--all"], ["--fid=11-done"]]) {
+      const run = args.join(" ");
+      const result = cli(c, ["plans", "prune", ...args], { FAKE_GH_CLOSED: "11" });
+      expect(result.stdout, run).toContain(left);
+      expect(restoreCommands(result), `${run}\n${result.text}`).not.toEqual([]);
+      expect(exists(c.root, left), run).toBe(false);
+    }
+
+    const last = cli(c, ["plans", "prune", "--fid=11-done"]);
+    runPrinted(c.root, restoreCommands(last));
+    expect(fs.readFileSync(path.join(c.root, left), "utf8")).toBe("build-diff.patch\n");
+    expect(uncommittedDeletions(c.root)).toEqual([]);
   });
 });
