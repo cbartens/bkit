@@ -148,9 +148,9 @@ the block. It takes `.env` text.
   cannot be network secrets, because programs on the machine read them: `gh`, the MCP servers and
   bkit's own tracker commands each need the real value. Use a network secret for an app key that
   only goes out in web requests.
-- Google's docs do not say whether the Setup script can read these variables. If its output says
-  that `BKIT_GH_TOKEN` is not set, ask the agent to run
-  `printf '%s' "$BKIT_GH_TOKEN" | gh auth login --with-token` in the conversation.
+- The Setup script cannot read these variables, so its output says that `BKIT_GH_TOKEN` is not
+  set. The conversation can read them. If `gh auth status` fails there, ask the agent to run
+  `printf '%s' "$BKIT_GH_TOKEN" | gh auth login --with-token`.
 - The permissions that `BKIT_GH_TOKEN` needs are in `.bkit/cloud.md` § `BKIT_GH_TOKEN` — token
   permissions.
 

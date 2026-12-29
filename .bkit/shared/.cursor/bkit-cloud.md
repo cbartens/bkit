@@ -78,7 +78,8 @@ a change to the file.
    newest one.
 2. Wait until that Build has succeeded and is the active Build. Agents start from the active
    Build. Until the first one succeeds, they start on a machine without this setup.
-3. If the Build failed, open it, read its log, fix the cause, then select **Trigger build**.
+3. If the Build failed, open it, read its log, fix the cause, then select **Trigger build** and turn
+   off **Draft build**, which is on by default. Agents do not use a draft until someone promotes it.
 
 ## 6 · Check the environment
 
@@ -109,7 +110,7 @@ After a `bkit upgrade` that changes this file, or a change to one of the two fil
 
 1. Commit and push the changed files to the default branch.
 2. Change the secrets and the network list that differ.
-3. Select **Trigger build** on the environment's page, and wait as in § 5.
+3. Select **Trigger build** on the environment's page, turn off **Draft build**, and wait as in § 5.
 
 ---
 
