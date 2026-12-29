@@ -5101,6 +5101,170 @@ describe("bkit workflows input", () => {
     expect(text).toBe(PROMPT);
     expect(r.json).toMatchObject({ bytes: Buffer.byteLength(PROMPT) });
   });
+
+  const hour = (h: number) => `2026-07-01T${String(h).padStart(2, "0")}:00:00Z`;
+  const started = (workflow: string, h: number) => ({
+    type: "workflow-started",
+    workflow,
+    at: hour(h),
+  });
+  const failed = (workflow: string, h: number) => ({
+    type: "workflow-failed",
+    workflow,
+    at: hour(h),
+  });
+  const done = (workflow: string, h: number) => ({ type: "workflow-done", workflow, at: hour(h) });
+  const STATUS = `${REL}/status.jsonl`;
+  const handoverOf = (workflow: string) => `${REL}/${workflow}-handover.md`;
+  /** Markdown of its own, with trailing newlines the section drops. */
+  const HANDOVER =
+    "# Handover\n\n## What was tried\n\n- `pnpm build` failed: $& \\n stays as typed.\n\n" +
+    "## Do not roll back\n\n```sh\ngit log -1\n```";
+  const section = (workflow: string, date: string, body = HANDOVER) =>
+    `## Handover — ${handoverOf(workflow)} — ${date}\n\n${body}\n`;
+  const committed = (h: number) => `last committed ${new Date(hour(h)).toISOString()}`;
+  const UNCOMMITTED = "uncommitted changes, newer than any commit";
+  /** An uncommitted handover last written at hour `h`. */
+  const writtenAt = (cwd: string, workflow: string, h: number) => {
+    write(cwd, handoverOf(workflow), `${HANDOVER}\n\n`);
+    const at = new Date(hour(h));
+    fs.utimesSync(path.join(cwd, handoverOf(workflow)), at, at);
+  };
+  const committedHandover = (cwd: string, workflow: string, h: number) => {
+    write(cwd, handoverOf(workflow), `${HANDOVER}\n\n`);
+    commitAt(cwd, handoverOf(workflow), hour(h));
+  };
+  const inputOf = async (cwd: string, workflow: string, ...extra: string[]) => {
+    const r = await run(cwd, input(workflow, ...extra));
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, REL, `${workflow}-input-2.md`), "utf-8");
+    expect(r.json).toMatchObject({ bytes: Buffer.byteLength(text) });
+    return { text, err: r.err };
+  };
+
+  it("the next input holds the failed run's handover word for word under a dated heading", async () => {
+    const afterBuild = withIssue();
+    write(
+      afterBuild,
+      STATUS,
+      jsonl([started("build", 2), failed("build", 4), started("debug", 5)]),
+    );
+    committedHandover(afterBuild, "build", 3);
+    expect((await inputOf(afterBuild, "debug")).text).toBe(
+      `${PROMPT}\n${section("build", committed(3))}`,
+    );
+
+    // Plan again after a failed plan: after the audit reports, before the grill text.
+    const afterPlan = withIssue();
+    write(afterPlan, STATUS, jsonl([started("plan", 2), failed("plan", 4), started("plan", 5)]));
+    writtenAt(afterPlan, "plan", 3);
+    write(afterPlan, "docs/audits/a.md", "A report\n");
+    write(afterPlan, `${REL}/plan-grill-2.md`, GRILL);
+    expect((await inputOf(afterPlan, "plan", "--audit=docs/audits/a.md")).text).toBe(
+      `${PROMPT}\n` +
+        `## Audit Report — docs/audits/a.md — ${UNCOMMITTED}\n\nA report\n\n` +
+        `${section("plan", UNCOMMITTED)}\n${GRILL}`,
+    );
+  });
+
+  it("the next input leaves out a handover after a done run and one older than the failed run, and keeps a current one", async () => {
+    const failedBuild = [started("build", 2), failed("build", 4)];
+
+    // Current: dated the same instant the failed run started, so not older than it.
+    const current = withIssue();
+    write(current, STATUS, jsonl(failedBuild));
+    committedHandover(current, "build", 2);
+    expect((await inputOf(current, "debug")).text).toBe(
+      `${PROMPT}\n${section("build", committed(2))}`,
+    );
+
+    // A later run of any workflow ended well.
+    const ended = withIssue();
+    write(ended, STATUS, jsonl([...failedBuild, started("debug", 5), done("debug", 6)]));
+    committedHandover(ended, "build", 3);
+    expect((await inputOf(ended, "debug")).text).toBe(PROMPT);
+
+    // Committed before the failed run started.
+    const older = withIssue();
+    write(older, STATUS, jsonl(failedBuild));
+    committedHandover(older, "build", 1);
+    expect((await inputOf(older, "debug")).text).toBe(PROMPT);
+
+    // Uncommitted, and written before the failed run started.
+    const olderFile = withIssue();
+    write(olderFile, STATUS, jsonl(failedBuild));
+    writtenAt(olderFile, "build", 1);
+    expect((await inputOf(olderFile, "debug")).text).toBe(PROMPT);
+
+    // The newest failed run wrote none; another workflow's earlier one is still there.
+    const earlier = withIssue();
+    write(earlier, STATUS, jsonl([started("plan", 0), failed("plan", 1), ...failedBuild]));
+    committedHandover(earlier, "plan", 1);
+    expect((await inputOf(earlier, "debug")).text).toBe(PROMPT);
+
+    // No start row for the failed run, so the handover cannot be dated against it.
+    const unstarted = withIssue();
+    write(unstarted, STATUS, jsonl([failed("build", 4)]));
+    committedHandover(unstarted, "build", 3);
+    expect((await inputOf(unstarted, "debug")).text).toBe(PROMPT);
+
+    // The done row is only in origin/dev's copy of status.jsonl.
+    const landed = withIssue();
+    write(landed, STATUS, jsonl([...failedBuild, started("debug", 5), done("debug", 6)]));
+    commitAt(landed, STATUS, hour(6));
+    git(landed, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    write(landed, STATUS, jsonl(failedBuild));
+    committedHandover(landed, "build", 3);
+    expect((await inputOf(landed, "debug")).text).toBe(PROMPT);
+
+    // A later run of the same workflow, still open, rewrote the file when it was stopped.
+    const rewritten = withIssue();
+    write(rewritten, STATUS, jsonl([...failedBuild, started("build", 5)]));
+    writtenAt(rewritten, "build", 5);
+    expect((await inputOf(rewritten, "debug")).text).toBe(PROMPT);
+  });
+
+  it("the next input takes a ship handover that is only on origin/dev", async () => {
+    const cwd = withIssue();
+    git(cwd, "checkout", "-q", "-b", "landed");
+    write(cwd, STATUS, jsonl([started("ship", 2), failed("ship", 4)]));
+    commitAt(cwd, STATUS, hour(4));
+    committedHandover(cwd, "ship", 3);
+    git(cwd, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    git(cwd, "checkout", "-q", "dev");
+    expect(fs.existsSync(path.join(cwd, handoverOf("ship")))).toBe(false);
+    // This branch's own copies are behind: an earlier done run, and another handover text.
+    write(cwd, STATUS, jsonl([started("plan", 0), done("plan", 1)]));
+    write(cwd, handoverOf("ship"), "An older ship handover.\n");
+
+    expect((await inputOf(cwd, "debug")).text).toBe(`${PROMPT}\n${section("ship", committed(3))}`);
+  });
+
+  it("without a handover every input stays the same", async () => {
+    const cwd = withIssue();
+    write(cwd, STATUS, jsonl([started("build", 2), failed("build", 4)]));
+    // An empty handover is no handover.
+    write(cwd, handoverOf("build"), "");
+    const today =
+      `${PROMPT}\n## Issue description — oldest\n\nThe ask.\n\n` +
+      "## Issue comment — posted 2026-10-01T00:00:00.000Z\n\nearlier\n\n" +
+      "## Issue comment — posted 2026-10-02T00:00:00.000Z\n\nlater\n";
+    const workflows = ["design", "plan", "build", "debug", "ship"];
+
+    for (const workflow of workflows) {
+      const { text, err } = await inputOf(cwd, workflow, ...ISSUE);
+      expect(text).toBe(today);
+      // This repo has no origin/dev ref: the run says so and goes on.
+      expect(err).toContain("cannot read origin/dev");
+    }
+
+    git(cwd, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    for (const workflow of workflows) {
+      const { text, err } = await inputOf(cwd, workflow, ...ISSUE);
+      expect(text).toBe(today);
+      expect(err).not.toContain("cannot read origin/dev");
+    }
+  });
 });
 
 /** What `bkit tips --workflow=build` prints, under its heading; nothing when no tip fires. */
