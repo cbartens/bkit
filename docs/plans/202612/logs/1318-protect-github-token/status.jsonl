@@ -10,3 +10,6 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-29T13:29:17Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"f5bb48b2bf97b19ee2c5302e1cc398eb15d98efc3548c69b3f1fe38c1c5ed5c8","ref":"https://github.com/cbartens/bkit/issues/1318#issuecomment-8187102780","at":"2026-12-29T13:29:18Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2026-12-29T13:29:18Z","parentSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994","artifacts":["docs/plans/202612/logs/1318-protect-github-token/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T13:29:25Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"e22a358c54d0feb63eba19d12eff942b92403c6e386bbe0f372f32250eb6a39f","ref":"https://github.com/cbartens/bkit/issues/1318#issuecomment-8187106345","at":"2026-12-29T13:29:26Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2026-12-29T13:29:26Z","parentSha":"89e24ebf9e154191b0cd2656eb556366aa8461b2","artifacts":[]}
