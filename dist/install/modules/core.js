@@ -1575,9 +1575,9 @@ export function pruneMinPushPaths(dryRun, ws, logPrefix) {
 }
 const LAST_RELEASE_WITHOUT_VERIFY_CAP = "6.1.1";
 // Migration (up to 6.1.x installs, `docs/migrations.md`): `bkit.workflows.build.verify.maxAttempts`
-// is one non-resetting allowance per run, and every build limit is 2. A value above 2 is
-// lowered to 2 once, on the upgrade from an install that predates this release (no recorded
-// version, an unreadable one, or an older one); 2 or less is left alone, and a value set after
+// is one non-resetting allowance per run. A value above the default is lowered to it once, on
+// the upgrade from an install that predates this release (no recorded version, an unreadable
+// one, or an older one); a value at or under the default is left alone, and a value set after
 // that upgrade is the consumer's. Returns true when package.json changed.
 export function lowerVerifyMaxAttempts(dryRun, ws, logPrefix) {
     const pkgPath = "package.json";
@@ -1602,13 +1602,14 @@ export function lowerVerifyMaxAttempts(dryRun, ws, logPrefix) {
     if (!plainObject(build) || !plainObject(build.verify))
         return false;
     const old = build.verify.maxAttempts;
-    if (typeof old !== "number" || old <= 2)
+    const { max } = CONFIG_DEFAULTS.asks["build.verify"];
+    if (typeof old !== "number" || old <= max)
         return false;
-    build.verify.maxAttempts = 2;
+    build.verify.maxAttempts = max;
     ws.writes.push({ path: pkgPath, action: "update" });
     if (!dryRun)
         writePackageJsonLike(raw, pkg);
-    console.log(`${logPrefix} ${dryRun ? "[dry-run] " : ""}core: lowered bkit.workflows.build.verify.maxAttempts from ${old} to 2 in package.json — the holistic allowance is one per run`);
+    console.log(`${logPrefix} ${dryRun ? "[dry-run] " : ""}core: lowered bkit.workflows.build.verify.maxAttempts from ${old} to ${max} in package.json — the holistic allowance is one per run`);
     return true;
 }
 // Fill `into` with each `from` key it lacks, descending into blocks both sides hold.

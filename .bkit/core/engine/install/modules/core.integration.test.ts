@@ -1289,12 +1289,12 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         design: { grill: { ask: true, maxTurns: 6 } },
         build: {
           plan: { ask: true },
-          verify: { ask: false, maxAttempts: 2 },
-          challenge: { ask: false, maxAttempts: 2 },
-          tests: { ask: false, maxAttempts: 2 },
+          verify: { ask: false, maxAttempts: 3 },
+          challenge: { ask: false, maxAttempts: 3 },
+          tests: { ask: false, maxAttempts: 3 },
         },
-        debug: { fix: { ask: false, maxAttempts: 2 }, soak: { ask: false, maxAttempts: 2 } },
-        ship: { merge: { ask: false, maxAttempts: 2 } },
+        debug: { fix: { ask: false, maxAttempts: 3 }, soak: { ask: false, maxAttempts: 3 } },
+        ship: { merge: { ask: false, maxAttempts: 3 } },
       },
       prompts: { roadmapNext: 25 },
       dependencies: { updater: "" },
@@ -1304,15 +1304,15 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
 
   it("seedBkitDefaults (via seedCorePackageJsonScripts) writes defaults where a key has one and an empty value only for a choice not made", () => {
     expect(SEEDED_BKIT_DEFAULTS).toMatchObject({
-      testing: { maxLoadPerCore: 1 },
+      testing: { maxLoadPerCore: 3 },
       workflows: { worktrees: { minFreeGb: 40 } },
     });
     seed({});
     run();
-    expect(JSON.parse(read()).bkit.testing.maxLoadPerCore).toBe(1);
-    seed({ bkit: { testing: { maxLoadPerCore: 3 } } });
-    run();
     expect(JSON.parse(read()).bkit.testing.maxLoadPerCore).toBe(3);
+    seed({ bkit: { testing: { maxLoadPerCore: 2 } } });
+    run();
+    expect(JSON.parse(read()).bkit.testing.maxLoadPerCore).toBe(2);
   });
 
   /** Every group of the seeded settings that carries a comment, with its dotted path. */
@@ -1450,7 +1450,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       copy: [],
       install: true,
     });
-    expect(bkit.workflows.build.verify).toEqual({ ask: "yes", maxAttempts: 2 });
+    expect(bkit.workflows.build.verify).toEqual({ ask: "yes", maxAttempts: 3 });
     const before = read();
     expect(touched(run())).toBe(false);
     expect(read()).toBe(before);
@@ -1493,11 +1493,11 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     expect(JSON.parse(read()).bkit.workflows.build).toEqual({
       comments: expect.any(String),
       plan: { ask: true },
-      verify: { ask: false, maxAttempts: 2 },
-      challenge: { ask: false, maxAttempts: 2 },
-      tests: { ask: false, maxAttempts: 2 },
-      holistic: { ask: false, maxAttempts: 2 },
-      escalate: { ask: true, maxEscalate: 2 },
+      verify: { ask: false, maxAttempts: 3 },
+      challenge: { ask: false, maxAttempts: 3 },
+      tests: { ask: false, maxAttempts: 3 },
+      holistic: { ask: false, maxAttempts: 3 },
+      escalate: { ask: true, maxEscalate: 3 },
       publish: { remote: true, local: true },
     });
   });
@@ -1520,7 +1520,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({});
     run();
     const workflows = JSON.parse(read()).bkit.workflows;
-    const esc = { ask: true, maxEscalate: 2 };
+    const esc = { ask: true, maxEscalate: 3 };
     const comments = expect.any(String);
     expect(workflows.design).toEqual({
       comments,
@@ -1528,7 +1528,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       escalate: esc,
     });
     expect(workflows.plan).toEqual({ comments, tasks: expect.any(Object), escalate: esc });
-    const off = { ask: false, maxAttempts: 2 };
+    const off = { ask: false, maxAttempts: 3 };
     expect(workflows.build).toMatchObject({
       verify: off,
       holistic: off,
@@ -1544,24 +1544,24 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({
       bkit: {
         workflows: {
-          build: { verify: { ask: true, maxAttempts: 3 } },
+          build: { verify: { ask: true, maxAttempts: 4 } },
           ship: { merge: { ask: true } },
         },
       },
     });
     run();
     const workflows = JSON.parse(read()).bkit.workflows;
-    const off = { ask: false, maxAttempts: 2 };
-    const esc = { ask: true, maxEscalate: 2 };
+    const off = { ask: false, maxAttempts: 3 };
+    const esc = { ask: true, maxEscalate: 3 };
     expect(workflows.build).toMatchObject({
-      verify: { ask: true, maxAttempts: 3 },
+      verify: { ask: true, maxAttempts: 4 },
       holistic: off,
       challenge: off,
       tests: off,
       escalate: esc,
     });
     expect(workflows.debug).toMatchObject({ fix: off, soak: off, escalate: esc });
-    expect(workflows.ship).toMatchObject({ merge: { ask: true, maxAttempts: 2 }, escalate: esc });
+    expect(workflows.ship).toMatchObject({ merge: { ask: true, maxAttempts: 3 }, escalate: esc });
     expect(workflows.design).toMatchObject({ grill: { ask: true, maxTurns: 6 }, escalate: esc });
   });
 
@@ -1570,7 +1570,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     run();
     expect(JSON.parse(read()).bkit.workflows.build.holistic).toEqual({
       ask: false,
-      maxAttempts: 2,
+      maxAttempts: 3,
     });
     seed({ bkit: { workflows: { build: { holistic: { ask: true, maxAttempts: 1 } } } } });
     run();
@@ -1585,7 +1585,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     run();
     const build = JSON.parse(read()).bkit.workflows.build;
     expect(build.publish).toEqual({ remote: true, local: true });
-    expect(build.verify).toEqual({ ask: false, maxAttempts: 2 });
+    expect(build.verify).toEqual({ ask: false, maxAttempts: 3 });
   });
 
   it("seeds bkit.workflows.<workflow>.escalate for all five workflows while preserving existing values", async () => {
@@ -1593,7 +1593,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     run();
     const seeded = JSON.parse(read()).bkit.workflows;
     for (const wf of ["design", "plan", "build", "debug", "ship"] as const) {
-      expect(seeded[wf]?.escalate).toEqual({ ask: true, maxEscalate: 2 });
+      expect(seeded[wf]?.escalate).toEqual({ ask: true, maxEscalate: 3 });
     }
 
     seed({
@@ -1608,9 +1608,9 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     const preserved = JSON.parse(read()).bkit.workflows;
     expect(preserved.plan.escalate).toEqual({ ask: false, maxEscalate: 0 });
     expect(preserved.build.escalate).toEqual({ ask: true, maxEscalate: 4 });
-    expect(preserved.design.escalate).toEqual({ ask: true, maxEscalate: 2 });
-    expect(preserved.debug.escalate).toEqual({ ask: true, maxEscalate: 2 });
-    expect(preserved.ship.escalate).toEqual({ ask: true, maxEscalate: 2 });
+    expect(preserved.design.escalate).toEqual({ ask: true, maxEscalate: 3 });
+    expect(preserved.debug.escalate).toEqual({ ask: true, maxEscalate: 3 });
+    expect(preserved.ship.escalate).toEqual({ ask: true, maxEscalate: 3 });
 
     await runUninstall(["core"], {
       cwd: process.cwd(),
@@ -1882,13 +1882,13 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
   });
 
   it("turns loopPause into ask on every point, keeping an ask already set", () => {
-    seed({ loopPause: false, workflows: { build: { verify: { ask: true, maxAttempts: 3 } } } });
+    seed({ loopPause: false, workflows: { build: { verify: { ask: true, maxAttempts: 4 } } } });
     run();
     const workflows = bkitKey().workflows as Record<string, Record<string, unknown>>;
     expect(bkitKey()).not.toHaveProperty("loopPause");
     expect(workflows.build).toEqual({
       plan: { ask: false },
-      verify: { ask: true, maxAttempts: 3 },
+      verify: { ask: true, maxAttempts: 4 },
       holistic: { ask: false },
       challenge: { ask: false },
       tests: { ask: false },
@@ -1929,8 +1929,8 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     expect(bkit.workflows!.worktrees).toMatchObject({ minFreeGb: 12 });
     expect(bkit.workflows!.ship).toEqual({
       comments: expect.any(String),
-      merge: { ask: false, maxAttempts: 2 },
-      escalate: { ask: true, maxEscalate: 2 },
+      merge: { ask: false, maxAttempts: 3 },
+      escalate: { ask: true, maxEscalate: 3 },
     });
     expect(bkit.testing!.ciSkipPaths).toEqual([]);
     expect(bkit).not.toHaveProperty("disk");
@@ -2011,10 +2011,10 @@ describe("lowerVerifyMaxAttempts (via seedCorePackageJsonScripts)", () => {
     return lines.filter((l) => l.includes("maxAttempts"));
   };
 
-  it("upgrade lowers build.verify.maxAttempts above 2 to 2 and leaves 2 or less alone", () => {
+  it("upgrade lowers build.verify.maxAttempts above 3 to 3 and leaves 3 or less alone", () => {
     seed(5);
     const logged = run();
-    expect(verify()).toEqual({ ask: false, maxAttempts: 2 });
+    expect(verify()).toEqual({ ask: false, maxAttempts: 3 });
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain("core:");
     expect(logged[0]).toContain("build.verify.maxAttempts");
@@ -2023,7 +2023,7 @@ describe("lowerVerifyMaxAttempts (via seedCorePackageJsonScripts)", () => {
     const settled = read();
     expect(run()).toEqual([]);
     expect(read()).toBe(settled);
-    for (const kept of [2, 1]) {
+    for (const kept of [3, 2, 1]) {
       seed(kept);
       expect(run()).toEqual([]);
       expect(verify()).toEqual({ ask: false, maxAttempts: kept });
@@ -2038,13 +2038,13 @@ describe("lowerVerifyMaxAttempts (via seedCorePackageJsonScripts)", () => {
 });
 
 describe("lowerVerifyMaxAttempts runs once per install", () => {
-  it("a verify limit set above 2 after this release's upgrade is kept and bkit check reports no drift", () => {
+  it("a verify limit set above 3 after this release's upgrade is kept and bkit check reports no drift", () => {
     fs.writeFileSync(
       "package.json",
       JSON.stringify(
         {
           name: "x",
-          bkit: { workflows: { build: { verify: { ask: false, maxAttempts: 3 } } } },
+          bkit: { workflows: { build: { verify: { ask: false, maxAttempts: 5 } } } },
         },
         null,
         4,
@@ -2066,24 +2066,24 @@ describe("lowerVerifyMaxAttempts runs once per install", () => {
     });
     try {
       seedCorePackageJsonScripts(makeCtx());
-      expect(verify()).toEqual({ ask: false, maxAttempts: 3 });
+      expect(verify()).toEqual({ ask: false, maxAttempts: 5 });
       const dry = makeCtx({ dryRun: true });
       seedCorePackageJsonScripts(dry);
       expect(dry.ws.writes.filter((w) => w.path === "package.json")).toEqual([]);
     } finally {
       spy.mockRestore();
     }
-    expect(verify()).toEqual({ ask: false, maxAttempts: 3 });
+    expect(verify()).toEqual({ ask: false, maxAttempts: 5 });
     expect(lines.filter((l) => l.includes("maxAttempts"))).toEqual([]);
   });
 });
 
 describe("lowerVerifyMaxAttempts fixed threshold", () => {
-  it("an install recorded after 6.1.1 keeps a verify limit above 2 across a later version upgrade", () => {
+  it("an install recorded after 6.1.1 keeps a verify limit above 3 across a later version upgrade", () => {
     fs.writeFileSync(
       "package.json",
       JSON.stringify(
-        { name: "x", bkit: { workflows: { build: { verify: { ask: false, maxAttempts: 3 } } } } },
+        { name: "x", bkit: { workflows: { build: { verify: { ask: false, maxAttempts: 5 } } } } },
         null,
         4,
       ) + "\n",
@@ -2106,7 +2106,7 @@ describe("lowerVerifyMaxAttempts fixed threshold", () => {
       JSON.parse(fs.readFileSync("package.json", "utf-8")).bkit.workflows.build.verify,
     ).toEqual({
       ask: false,
-      maxAttempts: 3,
+      maxAttempts: 5,
     });
   });
 });

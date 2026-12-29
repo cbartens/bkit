@@ -153,10 +153,10 @@ describe("bkit workflows start", () => {
         parentSha: git(cwd, "rev-parse", "HEAD"),
         decisionLayout: "rows",
         limits: {
-          "build.verify": { ask: false, max: 2 },
-          "build.holistic": { ask: false, max: 2 },
-          "build.challenge": { ask: false, max: 2 },
-          "build.tests": { ask: false, max: 2 },
+          "build.verify": { ask: false, max: 3 },
+          "build.holistic": { ask: false, max: 3 },
+          "build.challenge": { ask: false, max: 3 },
+          "build.tests": { ask: false, max: 3 },
           "build.plan": { ask: true },
         },
       },
@@ -165,15 +165,15 @@ describe("bkit workflows start", () => {
 
   it("workflow-started freezes ask false defaults for build and debug runs", async () => {
     expect((await run(repo(), wf("start", "build"))).json.row.limits).toEqual({
-      "build.verify": { ask: false, max: 2 },
-      "build.holistic": { ask: false, max: 2 },
-      "build.challenge": { ask: false, max: 2 },
-      "build.tests": { ask: false, max: 2 },
+      "build.verify": { ask: false, max: 3 },
+      "build.holistic": { ask: false, max: 3 },
+      "build.challenge": { ask: false, max: 3 },
+      "build.tests": { ask: false, max: 3 },
       "build.plan": { ask: true },
     });
     expect((await run(repo(), wf("start", "debug"))).json.row.limits).toEqual({
-      "debug.fix": { ask: false, max: 2 },
-      "debug.soak": { ask: false, max: 2 },
+      "debug.fix": { ask: false, max: 3 },
+      "debug.soak": { ask: false, max: 3 },
     });
   });
 
@@ -186,7 +186,7 @@ describe("bkit workflows start", () => {
     );
     expect((await run(cwd, wf("start", "debug"))).json.row.limits).toEqual({
       "debug.fix": { ask: true, max: 4 },
-      "debug.soak": { ask: false, max: 2 },
+      "debug.soak": { ask: false, max: 3 },
     });
   });
 

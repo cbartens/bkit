@@ -1374,15 +1374,15 @@ describe("bkit counters route", () => {
 
   it("takes the max from an ask point with --point", async () => {
     const r = await run(
-      ["counters", "route", "--name=x", "--value=3", "--point=build.verify"],
+      ["counters", "route", "--name=x", "--value=4", "--point=build.verify"],
       pkgDir({ workflows: { build: { verify: { ask: false } } } }),
     );
     expect(r.code).toBe(1);
     expect(r.json).toEqual({
-      value: 3,
+      value: 4,
       exceeded: true,
       next: null,
-      max: 2,
+      max: 3,
       ask: false,
       limitsFrom: "package.json",
     });
@@ -1499,13 +1499,13 @@ describe("bkit counters route --point", () => {
 
   const DEFAULT_MAX: Record<string, number> = {
     "design.grill": 6,
-    "build.verify": 2,
-    "build.holistic": 2,
-    "build.challenge": 2,
-    "build.tests": 2,
-    "debug.fix": 2,
-    "debug.soak": 2,
-    "ship.merge": 2,
+    "build.verify": 3,
+    "build.holistic": 3,
+    "build.challenge": 3,
+    "build.tests": 3,
+    "debug.fix": 3,
+    "debug.soak": 3,
+    "ship.merge": 3,
   };
   const DEFAULT_ASK = new Set<string>(["design.grill", "build.plan"]);
 
@@ -1559,7 +1559,7 @@ describe("bkit counters route --point", () => {
 
   it("an invalid limit or ask takes its default", async () => {
     const cwd = pkgDir({ workflows: { ship: { merge: { ask: "no", maxAttempts: 0 } } } });
-    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 2, ask: false });
+    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 3, ask: false });
   });
 
   /** route over a status log whose active build run started with `start`. */
@@ -1612,7 +1612,7 @@ describe("bkit counters route --point", () => {
     );
 
   it("holistic fix rounds count within the run without a reset", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { holistic: { maxAttempts: 2 } } } });
     const check = (at: string, verdict: string, failures: number) =>
       done("build", "build-plan-verify-holistic", at, { verdict, failures });
     const fix = (at: string) => done("build", "build-plan-gaps-remediate-holistic", at);
@@ -1731,7 +1731,7 @@ describe("bkit counters grant", () => {
     );
 
   it("grants one more full allowance at the used-up limit, and route counts it", async () => {
-    const cwd = pkgDir({ workflows: { build: { verify: { ask: true } } } });
+    const cwd = pkgDir({ workflows: { build: { verify: { ask: true, maxAttempts: 2 } } } });
     const file = log([start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")]);
     const before = await route(file, cwd);
     expect(before.code).toBe(1);
@@ -1886,7 +1886,7 @@ describe("bkit counters grant", () => {
   });
 
   it("a grant raises only the loop it was given for", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { verify: { maxAttempts: 2 } } } });
     const file = log([
       start,
       verify("2026-10-01T00:10:00Z"),
@@ -1923,7 +1923,7 @@ describe("bkit counters grant", () => {
   });
 
   it("counts grants of the active run only, unless --all-runs", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { debug: { soak: { maxAttempts: 2 } } } });
     const file = log([
       started("debug", "2026-10-01T00:00:00Z"),
       {
@@ -2566,7 +2566,7 @@ describe("bkit counters max", () => {
     const all = (await run(["counters", "max"], cwd)).json;
     expect(Object.keys(all.points)).toEqual([...ASK_POINTS]);
     expect(all.points["debug.fix"]).toEqual({ ask: false, max: 4 });
-    expect(all.points["ship.merge"]).toEqual({ ask: false, max: 2 });
+    expect(all.points["ship.merge"]).toEqual({ ask: false, max: 3 });
   });
 
   it("refuses an unknown point", async () => {

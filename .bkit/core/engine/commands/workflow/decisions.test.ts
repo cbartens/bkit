@@ -6226,6 +6226,7 @@ describe("bkit decisions route", () => {
       pause: challengePause([["Task 4 [src/a.ts:1]", "Fix now — add the cap"]]),
       plan: { challenge: [{ n: 4, round: 2 }] },
       rows: challengeRow(2),
+      limits: { "build.challenge": { ask: false, max: 2 } },
     });
     expect((await lastRound.route()).json).toMatchObject({
       route: "fix",

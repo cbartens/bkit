@@ -53,11 +53,11 @@ export const SETTLE_POINTS = ["design.questions", "plan.questions"];
 export const ESCALATE_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
 /** Seeded install/upgrade values for `bkit.workflows.<workflow>.escalate` (never a runtime fallback). */
 export const SEEDED_ESCALATE_DEFAULTS = {
-    design: { ask: true, maxEscalate: 2 },
-    plan: { ask: true, maxEscalate: 2 },
-    build: { ask: true, maxEscalate: 2 },
-    debug: { ask: true, maxEscalate: 2 },
-    ship: { ask: true, maxEscalate: 2 },
+    design: { ask: true, maxEscalate: 3 },
+    plan: { ask: true, maxEscalate: 3 },
+    build: { ask: true, maxEscalate: 3 },
+    debug: { ask: true, maxEscalate: 3 },
+    ship: { ask: true, maxEscalate: 3 },
 };
 /** Whether `point` is the ask-only plan-review point. */
 export const isPlanAskPoint = (point) => point === "build.plan";
@@ -86,7 +86,7 @@ export const CONFIG_DEFAULTS = {
     worktreeCopy: [".env", ".env.local"],
     worktreeInstall: true,
     diskMinFreeGb: 40,
-    maxLoadPerCore: 1,
+    maxLoadPerCore: 3,
     issueTracker: DEFAULT_ISSUE_TRACKER,
     // The Status options of GitHub's Kanban and Team planning board templates.
     github: { project: null, projectUrl: null, progress: "In progress", review: "In review" },
@@ -106,13 +106,13 @@ export const CONFIG_DEFAULTS = {
     asks: {
         "design.grill": { ask: true, max: 6 },
         "build.plan": { ask: true },
-        "build.verify": { ask: false, max: 2 },
-        "build.holistic": { ask: false, max: 2 },
-        "build.challenge": { ask: false, max: 2 },
-        "build.tests": { ask: false, max: 2 },
-        "debug.fix": { ask: false, max: 2 },
-        "debug.soak": { ask: false, max: 2 },
-        "ship.merge": { ask: false, max: 2 },
+        "build.verify": { ask: false, max: 3 },
+        "build.holistic": { ask: false, max: 3 },
+        "build.challenge": { ask: false, max: 3 },
+        "build.tests": { ask: false, max: 3 },
+        "debug.fix": { ask: false, max: 3 },
+        "debug.soak": { ask: false, max: 3 },
+        "ship.merge": { ask: false, max: 3 },
     },
     // Plan caps, `.bkit/workflows.md` § Test-first.
     tasks: { maxPerGroup: 5, maxTestsPerGroup: 25, maxTestsPerTask: 10, maxTestFilesPerTask: 3 },

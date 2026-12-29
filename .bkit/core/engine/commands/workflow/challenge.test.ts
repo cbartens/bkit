@@ -596,6 +596,10 @@ describe("bkit challenge merge", () => {
   });
 
   it("refuses a round over the limit, and takes it once the owner granted one more allowance", async () => {
+    write(
+      "package.json",
+      JSON.stringify({ bkit: { workflows: { build: { challenge: { maxAttempts: 2 } } } } }),
+    );
     write(PLAN, plan(2));
     write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10" }));
     const refused = await merge(...args([R1], 3));

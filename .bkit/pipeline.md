@@ -97,7 +97,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
   10. challenge merge    (engine: findings become plan tasks, each with a test first;
                          a repeated finding reopens its open task; LOW → deferred;
                          fixable → back to the group loop, a last-round fix not
-                         challenged again; unfixable → Decision Pause; two rounds at most)
+                         challenged again; unfixable → Decision Pause; three rounds at most)
   11. run tests          (deepest declared local gate, plus bkit check;
                          includes integration when declared, excludes @live)
     ↳ on test failure → debug-failure-diagnose + debug-failure-remediate, run inside build

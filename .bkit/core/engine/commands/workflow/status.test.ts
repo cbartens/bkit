@@ -550,7 +550,7 @@ describe("debug evidence state", () => {
       ciFixDone: false,
       ciReproduced: false,
       debugMode: "NORMAL",
-      budget: "1/2 fix, 2/2 soak",
+      budget: "1/2 fix, 3/3 soak",
     });
     fs.appendFileSync(
       file,

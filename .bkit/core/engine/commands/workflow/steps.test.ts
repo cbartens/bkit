@@ -5997,7 +5997,7 @@ describe("bkit steps finish — a step commit never changes bkit.workflows", () 
     write(
       cwd,
       "package.json",
-      `${JSON.stringify({ name: "x", bkit: { workflows: verify, testing: { maxLoadPerCore: 1 } } }, null, 2)}\n`,
+      `${JSON.stringify({ name: "x", bkit: { workflows: verify, testing: { maxLoadPerCore: 3 } } }, null, 2)}\n`,
     );
     expect((await run(cwd, FINISH_SYNC)).code).toBe(0);
     expect(git(cwd, "show", "--name-only", "--format=", "HEAD")).toContain("package.json");
