@@ -7,6 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { compareSemver } from "../../shared/bkit-latest";
 
 const generationFixtures: string[] = [];
 afterEach(() => {
@@ -168,7 +169,11 @@ describe("package.json manifest invariants (BAR-138)", () => {
       engineStrict?: boolean;
     };
     expect(pkg.engines?.node).toBe(">=24.22.0");
-    expect(nvmrc).toBe("24.22.0");
+    // compareSemver returns null for a major-only or non-version pin, which fails too.
+    const minimum = String(pkg.engines?.node).replace(/^>=/, "");
+    expect([0, 1], `.nvmrc ${nvmrc} against the ${minimum} floor`).toContain(
+      compareSemver(nvmrc, minimum),
+    );
     expect(workspace.engineStrict).toBe(true);
   });
 
