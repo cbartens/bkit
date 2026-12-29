@@ -1135,3 +1135,4 @@
 {"type":"engine-action","action":"comment","key":"build/1/build-summary/-/1/comment","hash":"be738e7931af2f13a277201eb53dc52858a168c8118f0ed45f16b826e51d41d3","ref":"https://github.com/cbartens/bkit/issues/1290#issuecomment-8132490202","at":"2026-12-27T22:51:52Z"}
 {"type":"step-done","workflow":"build","step":"build-summary","status":"DONE","at":"2026-12-27T22:51:53Z","parentSha":"5f64a153db78aa0f5d15b288bf8b4681b3340f78","artifacts":["docs/plans/202612/logs/1290-guard-hooks-refused/build-summary.md"],"verdict":"FAIL","attempt":1,"failures":1}
 {"type":"engine-call","workflow":"build","at":"2026-12-27T22:54:18Z","noun":"ledgers","verb":"triage","flags":["fid","plan"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T12:51:22Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}

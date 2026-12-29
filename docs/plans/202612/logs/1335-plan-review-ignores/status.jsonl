@@ -1045,3 +1045,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-27T13:23:57Z","noun":"ledgers","verb":"triage","flags":["fid","plan","json"]}
 {"workflow":"build","at":"2026-12-27T22:50:24Z","file":"docs/plans/202612/logs/1335-plan-review-ignores/build-decision-1-9.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-27)","by":"owner"}
 {"workflow":"build","at":"2026-12-27T22:50:24Z","file":"docs/plans/202612/logs/1335-plan-review-ignores/build-decision-1-9.md","type":"decision-answer","q":2,"answer":"Accept — the owner's choice (owner, 2026-12-27)","by":"owner"}
+{"type":"engine-call","workflow":"build","at":"2026-12-29T12:51:24Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
