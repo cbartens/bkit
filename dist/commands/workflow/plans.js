@@ -12,6 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { CommandError, EXIT, git, parseWorktreeHolding, repoRoot, runGit, sessionCheckout, } from "../lib.js";
 import { fidShipped } from "../../checks/before/repo.js";
+import { withCleanup } from "../ci/ci.js";
 import { extractSensitiveChanges, isBreakingChangesConfirmed, normalizeSensitiveLines, } from "./plan-blocks.js";
 import { FID_PATTERNS } from "./fids.js";
 import { gitRaw, nulList } from "./ledgers.js";
@@ -598,29 +599,110 @@ function gitOnPaths(checkout, args, paths) {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 }
-/** Puts deleted files back from `HEAD`. */
-function restore(checkout, files) {
+/** Whether nothing is at `file` and no file or symbolic link stands where its folders go. */
+function isFree(checkout, file) {
+    let at = checkout;
+    const parts = file.split("/");
+    for (const [i, part] of parts.entries()) {
+        at = path.join(at, part);
+        let stat;
+        try {
+            stat = fs.lstatSync(at, { throwIfNoEntry: false });
+        }
+        catch {
+            return false; // A path that cannot be inspected is not written to.
+        }
+        if (stat === undefined)
+            return true;
+        if (i === parts.length - 1 || !stat.isDirectory())
+            return false;
+    }
+    return false;
+}
+/** The log folders, `docs/plans/{YYYYMM}/logs/{FID}`, that hold `files`. */
+const logFoldersOf = (files) => [
+    ...new Set(files.map((f) => f.split("/").slice(0, 5).join("/"))),
+];
+const shellQuote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
+/**
+ * One shell line that brings back the deleted tracked files of `folders`, staged or not.
+ * It writes only files that are missing, so it never overwrites one.
+ */
+function recoveryCommand(checkout, folders) {
+    const run = `git -C ${shellQuote(checkout)}`;
+    const on = folders.map(shellQuote).join(" ");
+    return [
+        `${run} diff --cached -z --name-only --no-renames --diff-filter=D -- ${on} | xargs -0 -r ${run} reset -q HEAD --`,
+        `${run} ls-files -z --deleted -- ${on} | ${run} checkout-index -z --stdin`,
+    ].join("; ");
+}
+const RESTORE_ATTEMPTS = 5;
+const RESTORE_WAIT_MS = 200;
+/**
+ * Writes the deleted `files` back as commit `base` has them, through an index of its own, so
+ * a held index lock does not stop it. It never writes over what now stands at a path. Returns
+ * a sentence on what happened; throws with the recovery command when files stay missing.
+ */
+function restore(checkout, base, files) {
     if (files.length === 0)
-        return;
-    const res = gitOnPaths(checkout, ["checkout", "HEAD"], files);
-    if (res.status !== 0) {
-        throw new CommandError(EXIT.NO, `could not restore the deleted files from HEAD: ${res.stderr}`);
+        return "";
+    const taken = files.filter((f) => !isFree(checkout, f));
+    let missing = files.filter((f) => isFree(checkout, f));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-prune-"));
+    try {
+        for (let attempt = 0; attempt < RESTORE_ATTEMPTS && missing.length > 0; attempt++) {
+            if (attempt > 0)
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RESTORE_WAIT_MS);
+            const env = { GIT_INDEX_FILE: path.join(tmp, `index-${attempt}`) };
+            if (gitRaw(checkout, ["read-tree", base], env).status === 0) {
+                const list = missing.map((f) => `${f}\0`).join("");
+                gitRaw(checkout, ["checkout-index", "-z", "--stdin"], env, list);
+            }
+            missing = missing.filter((f) => isFree(checkout, f));
+        }
+    }
+    finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    const left = taken.length === 0
+        ? ""
+        : `\nLeft alone, because something else is there now:\n${taken.join("\n")}`;
+    if (missing.length > 0) {
+        const command = recoveryCommand(checkout, logFoldersOf(missing));
+        throw new CommandError(EXIT.NO, `could not restore ${missing.length} deleted files. Bring them back with:\n${command}${left}`);
+    }
+    return `The deleted files are restored.${left}`;
+}
+/** Removes `dir` when it is empty. Returns whether it did, or why it could not. */
+function removeIfEmpty(dir) {
+    try {
+        if (!fs.existsSync(dir) || fs.readdirSync(dir).length > 0)
+            return false;
+        fs.rmdirSync(dir);
+        return true;
+    }
+    catch (err) {
+        return err instanceof Error ? err.message : String(err);
     }
 }
-/** Removes the folders that deleting `file` left empty, up to and including `top`. */
-function removeEmptied(checkout, file, top) {
+/**
+ * Removes the folders that deleting `file` left empty, up to and including `top`. Git
+ * tracks no folders, so one that cannot be removed is logged and changes no commit.
+ */
+function removeEmptied(checkout, file, top, log) {
     for (let dir = path.posix.dirname(file); dir.startsWith(top); dir = path.posix.dirname(dir)) {
-        const abs = path.join(checkout, dir);
-        if (!fs.existsSync(abs) || fs.readdirSync(abs).length > 0)
+        const done = removeIfEmpty(path.join(checkout, dir));
+        if (typeof done === "string")
+            log(`kept the folder ${dir}: ${done}`);
+        if (done !== true)
             return;
-        fs.rmdirSync(abs);
     }
 }
 /**
  * Deletes the run files of one feature's log folder in `checkout`: each regular file
  * that is in `HEAD`, has no staged or unstaged change, is not kept and is reached
- * through no symbolic link, so Git can bring every one back. It commits nothing and
- * checks no lock or worktree: the caller owns both.
+ * through no symbolic link, so Git can bring every one back. A failed deletion puts
+ * the others back. It commits nothing and checks no lock or worktree: the caller owns both.
  */
 export function pruneFeature(checkout, fid, month, opts = {}) {
     const folder = `docs/plans/${month}/logs/${fid}`;
@@ -636,8 +718,11 @@ export function pruneFeature(checkout, fid, month, opts = {}) {
         .filter((e) => e.startsWith("H "))
         .map((e) => e.slice(2)));
     const root = fs.realpathSync(checkout);
+    const base = git(checkout, ["rev-parse", "HEAD"]);
+    if (base === null)
+        throw new CommandError(EXIT.NO, "git rev-parse HEAD failed");
     const found = { files: [], bytes: 0 };
-    for (const entry of list(["ls-tree", "-r", "-l", "-z", "HEAD"])) {
+    for (const entry of list(["ls-tree", "-r", "-l", "-z", base])) {
         const tab = entry.indexOf("\t");
         const [mode, , , size] = entry.slice(0, tab).split(/ +/);
         const file = entry.slice(tab + 1);
@@ -663,21 +748,73 @@ export function pruneFeature(checkout, fid, month, opts = {}) {
         }
     }
     catch (err) {
-        restore(checkout, removed);
+        restore(checkout, base, removed);
         throw err;
     }
+    const log = opts.log ?? (() => { });
     for (const file of removed)
-        removeEmptied(root, file, folder);
+        removeEmptied(root, file, folder, log);
     return found;
 }
-/** Commits the deletion of `files` and nothing else; a failed commit puts them back. */
-function commitDeletions(checkout, files, subject) {
-    const res = gitOnPaths(checkout, ["commit", "-m", `${subject} bkit [skip ci]`], files);
-    if (res.status !== 0) {
-        restore(checkout, files);
-        throw new CommandError(EXIT.NO, `git commit failed, nothing was pruned: ${res.stderr}`);
-    }
-    return git(checkout, ["rev-parse", "HEAD"]);
+/**
+ * Commits the deletion of `files`, listed from commit `base`, and nothing else. A path where
+ * a file stands again is left out. A commit that did not land puts the files back.
+ */
+function commitDeletions(checkout, base, files, subject, log) {
+    const gone = files.filter((f) => isFree(checkout, f));
+    const taken = files.filter((f) => !gone.includes(f));
+    if (taken.length > 0)
+        log(`left out of the commit, because something else is there now: ${taken.join(", ")}`);
+    if (gone.length === 0)
+        return null;
+    const res = gitOnPaths(checkout, ["commit", "-m", `${subject} bkit [skip ci]`], gone);
+    if (res.status === 0)
+        return git(checkout, ["rev-parse", "HEAD"]);
+    const landed = landedCommit(checkout, base, gone);
+    if (landed !== null)
+        return landed;
+    const outcome = restore(checkout, base, files);
+    throw new CommandError(EXIT.NO, `git commit failed, nothing was pruned: ${res.stderr || "git ended without a message"}\n${outcome}`);
+}
+/** The commit since `base` that deleted `files`, when `HEAD` holds none of them; else null. */
+function landedCommit(checkout, base, files) {
+    const folders = logFoldersOf(files);
+    const held = gitRaw(checkout, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...folders]);
+    if (held.status !== 0)
+        return null;
+    const inHead = new Set(nulList(held.stdout));
+    if (files.some((f) => inHead.has(f)))
+        return null;
+    const log = ["log", "-1", "--format=%H", "--no-renames", "--diff-filter=D", `${base}..HEAD`];
+    return git(checkout, [...log, "--", ...folders]) || null;
+}
+/** Tracked files of the log folders that are deleted and not committed, staged or not. */
+function uncommittedDeletions(checkout, month, fid) {
+    const res = gitRaw(checkout, [
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        "--untracked-files=no",
+        "--",
+        "docs/plans",
+    ]);
+    if (res.status !== 0)
+        throw new CommandError(EXIT.NO, `git status failed: ${res.stderr}`);
+    return nulList(res.stdout)
+        .filter((e) => e[0] !== "A" && (e[0] === "D" || e[1] === "D"))
+        .map((e) => e.slice(3))
+        .filter((file) => {
+        const at = /^docs\/plans\/(\d{6})\/logs\/([^/]+)\//.exec(file);
+        return at !== null && (month ?? at[1]) === at[1] && (fid ?? at[2]) === at[2];
+    });
+}
+/** Throws while another Git process holds the index, because no commit could follow. */
+function requireFreeIndex(checkout) {
+    const at = git(checkout, ["rev-parse", "--git-path", "index.lock"]);
+    if (at !== null && !fs.existsSync(path.resolve(checkout, at)))
+        return;
+    throw new CommandError(EXIT.NO, `Git's index lock ${at ?? "could not be located"} is held, so nothing was deleted. Run again when it is gone.`);
 }
 /** Why `fid` is in use, or null: a held workflow lock, or a checkout on its branch. */
 function inUse(root, fid) {
@@ -894,6 +1031,7 @@ export const plansCommand = {
                 features: "[{fid, month, files, bytes}] pruned, or to prune with --dry-run",
                 skipped: "[{fid, month, reason}] left untouched",
                 commit: "sha of the commit holding the deletions, or null",
+                leftover: "{files, restore} naming tracked log files that are deleted and uncommitted, with the command that brings them back, or null",
             },
             exitCodes: {
                 [EXIT_SPLIT_BUCKET]: "the feature has logs in more than one month bucket: pass --month",
@@ -917,43 +1055,71 @@ export const plansCommand = {
                 const features = [];
                 const skipped = [];
                 const deleted = [];
+                const ready = [];
                 let unread = false;
                 let commit = null;
-                try {
-                    for (const folder of folders) {
-                        const found = pruneFeature(checkout, folder.fid, folder.month, { dryRun: true });
-                        if (all && found.files.length === 0)
-                            continue;
-                        let reason = inUse(root, folder.fid);
-                        if (reason === null && folder.fid !== fid) {
-                            try {
-                                reason = await unfinished(checkout, folder);
-                            }
-                            catch (err) {
-                                unread = true;
-                                reason = `its issue could not be read: ${err instanceof Error ? err.message : String(err)}`;
-                            }
+                // Every issue is read before the first file is deleted.
+                for (const folder of folders) {
+                    const found = pruneFeature(checkout, folder.fid, folder.month, { dryRun: true });
+                    if (all && found.files.length === 0)
+                        continue;
+                    let reason = inUse(root, folder.fid);
+                    if (reason === null && folder.fid !== fid) {
+                        try {
+                            reason = await unfinished(checkout, folder);
                         }
+                        catch (err) {
+                            unread = true;
+                            reason = `its issue could not be read: ${err instanceof Error ? err.message : String(err)}`;
+                        }
+                    }
+                    if (reason === null)
+                        ready.push({ ...folder, files: found.files.length });
+                    else
+                        skipped.push({ ...folder, reason });
+                }
+                const names = uncommittedDeletions(checkout, given, all ? undefined : fid);
+                const leftover = names.length === 0
+                    ? null
+                    : { files: names, restore: recoveryCommand(checkout, logFoldersOf(names)) };
+                // Logged as well as reported, so that a run that fails below still names them.
+                if (leftover !== null)
+                    ctx.log(`deleted earlier and not committed:\n${names.join("\n")}\nBring them back with:\n${leftover.restore}`);
+                if (!dryRun && ready.some((f) => f.files > 0))
+                    requireFreeIndex(checkout);
+                const base = git(checkout, ["rev-parse", "HEAD"]);
+                const remove = () => {
+                    for (const { fid: id, month } of ready) {
+                        const reason = inUse(root, id);
                         if (reason !== null) {
-                            skipped.push({ ...folder, reason });
+                            skipped.push({ fid: id, month, reason });
                             continue;
                         }
-                        const { files, bytes } = dryRun
-                            ? found
-                            : pruneFeature(checkout, folder.fid, folder.month);
+                        const { files, bytes } = pruneFeature(checkout, id, month, { dryRun, log: ctx.log });
+                        if (all && files.length === 0)
+                            continue;
                         deleted.push(...files);
-                        features.push({ ...folder, files: files.length, bytes });
+                        features.push({ fid: id, month, files: files.length, bytes });
                     }
+                };
+                const report = () => ctx.emit({ dryRun, features, skipped, commit, leftover });
+                if (dryRun) {
+                    remove();
+                    report();
                 }
-                finally {
-                    // What is already deleted is committed, even when a later feature fails.
-                    if (!dryRun && deleted.length > 0) {
-                        const pruned = features.filter((f) => f.files > 0);
-                        const what = pruned.length === 1 ? pruned[0].fid : `${pruned.length} features`;
-                        commit = commitDeletions(checkout, deleted, `docs(plans): prune run files of ${what}`);
-                    }
+                else {
+                    // SIGINT and SIGTERM wait for this. What is already deleted is committed or
+                    // restored, even when a later feature fails.
+                    await withCleanup(remove, () => {
+                        if (deleted.length > 0) {
+                            const pruned = features.filter((f) => f.files > 0);
+                            const what = pruned.length === 1 ? pruned[0].fid : `${pruned.length} features`;
+                            const subject = `docs(plans): prune run files of ${what}`;
+                            commit = commitDeletions(checkout, base, deleted, subject, ctx.log);
+                        }
+                        report();
+                    });
                 }
-                ctx.emit({ dryRun, features, skipped, commit });
                 return unread ? EXIT.USE_MCP : EXIT.OK;
             },
         },
