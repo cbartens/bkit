@@ -22,16 +22,25 @@ function psBinary() {
   return "/bin/ps";
 }
 
+const TABLE_ARGS = ["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart="];
+
+/** The running processes in `ps` output, by pid, each with its parent and start time. */
+function parseTable(stdout) {
+  const processes = new Map();
+  for (const row of stdout.split("\n")) {
+    const match = row.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/);
+    if (!match || match[3].startsWith("Z")) continue;
+    processes.set(Number(match[1]), { parent: Number(match[2]), started: match[4] });
+  }
+  return processes;
+}
+
 function processTable(onFailure = () => {}) {
-  const result = spawnSync(
-    psBinary(),
-    ["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart="],
-    {
-      encoding: "utf8",
-      timeout: 1000,
-      env: { ...process.env, LC_ALL: "C" },
-    },
-  );
+  const result = spawnSync(psBinary(), TABLE_ARGS, {
+    encoding: "utf8",
+    timeout: 1000,
+    env: { ...process.env, LC_ALL: "C" },
+  });
   if (result.error || result.status !== 0) {
     const stderr = String(result.stderr ?? "")
       .trim()
@@ -41,13 +50,27 @@ function processTable(onFailure = () => {}) {
     );
     return null;
   }
-  const processes = new Map();
-  for (const row of result.stdout.split("\n")) {
-    const match = row.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/);
-    if (!match || match[3].startsWith("Z")) continue;
-    processes.set(Number(match[1]), { parent: Number(match[2]), started: match[4] });
-  }
-  return processes;
+  return parseTable(result.stdout);
+}
+
+/**
+ * `processTable` without blocking the event loop; resolves null when `ps` fails. The `ps` runs in
+ * its own process group, so a Ctrl-C at the terminal does not end it.
+ */
+function readTable() {
+  return new Promise((resolve) => {
+    const ps = spawn(psBinary(), TABLE_ARGS, {
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 1000,
+      detached: process.platform !== "win32",
+      env: { ...process.env, LC_ALL: "C" },
+    });
+    let stdout = "";
+    ps.stdout?.setEncoding("utf8");
+    ps.stdout?.on("data", (chunk) => (stdout += chunk));
+    ps.on("error", () => resolve(null));
+    ps.on("close", (code) => resolve(code === 0 ? parseTable(stdout) : null));
+  });
 }
 
 function collectDescendants(processes, tracked) {
@@ -61,6 +84,46 @@ function collectDescendants(processes, tracked) {
       }
     }
   } while (added);
+}
+
+/** Bring a tracked tree up to date: drop exited and reused pids, then add new descendants. */
+function updateTree(processes, tracked) {
+  for (const [pid, entry] of tracked) {
+    const current = processes.get(pid);
+    // A null entry is a command that no table has listed yet.
+    if (!current || (entry && current.started !== entry.started)) tracked.delete(pid);
+    else tracked.set(pid, current);
+  }
+  collectDescendants(processes, tracked);
+}
+
+/**
+ * Record `child`'s process tree while it runs, so a process whose parent exits stays known: often
+ * in the first second, then once a second. Resolves to the tree once a record in flight is in it.
+ */
+function recordTree(child) {
+  const tree = new Map();
+  const running = () => child.exitCode === null && child.signalCode === null;
+  const from = Date.now();
+  let pending;
+  const record = async () => {
+    while (running()) {
+      pending = readTable().then((processes) => {
+        if (!processes) return;
+        // The command may have exited since `ps` listed it; its descendants are still recorded.
+        if (!tree.has(child.pid) && processes.has(child.pid))
+          tree.set(child.pid, processes.get(child.pid));
+        updateTree(processes, tree);
+      });
+      await pending;
+      await delay(Date.now() - from < 1000 ? 100 : 1000, undefined, { ref: false });
+    }
+  };
+  record();
+  return async () => {
+    await pending;
+    return tree;
+  };
 }
 
 /** Whether `pid` still runs; a signal it cannot receive from us counts as running. */
@@ -96,8 +159,11 @@ function inTerminalForeground() {
   return result.status === 0 && tpgid > 0 && tpgid === pgid;
 }
 
-/** Send `signal` through a shell chain and wait for its descendants; a null signal only waits. */
-async function cancelShell(child, signal) {
+/**
+ * Send `signal` through a shell chain and wait for its descendants, those `recorded` holds too; a
+ * null signal only waits.
+ */
+async function cancelShell(child, signal, recorded) {
   const failures = [];
   const recordFailure = (detail) => failures.push(detail);
   let processes = processTable(recordFailure);
@@ -108,7 +174,16 @@ async function cancelShell(child, signal) {
     processes = processTable(recordFailure);
   }
   const root = processes?.get(child.pid);
-  if (!root) {
+  const tracked = new Map(root ? [[child.pid, root]] : []);
+  if (processes) {
+    // A recorded process counts while the same pid still has the same start time.
+    for (const [pid, entry] of await recorded()) {
+      const current = processes.get(pid);
+      if (current?.started === entry.started) tracked.set(pid, current);
+    }
+    collectDescendants(processes, tracked);
+  }
+  if (tracked.size === 0) {
     if (!processes)
       console.error(
         `bkit-test-awake: could not inspect shell commands; waiting for completion (${failures.join("; ")})`,
@@ -116,8 +191,6 @@ async function cancelShell(child, signal) {
     if (signal) child.kill(signal);
     return;
   }
-  const tracked = new Map([[child.pid, root]]);
-  collectDescendants(processes, tracked);
   const signalled = new Set();
   const signalProcess = (pid, entry) => {
     const identity = `${pid}:${entry.started}`;
@@ -141,12 +214,7 @@ async function cancelShell(child, signal) {
       inspectionReported = true;
       continue;
     }
-    for (const [pid, entry] of tracked) {
-      const current = processes.get(pid);
-      if (current?.started !== entry.started) tracked.delete(pid);
-      else tracked.set(pid, current);
-    }
-    collectDescendants(processes, tracked);
+    updateTree(processes, tracked);
     // An exited intermediary can leave a worker behind; cancel that orphan root.
     for (const [pid, entry] of tracked) {
       if (entry.parent === child.pid || !tracked.has(entry.parent)) signalProcess(pid, entry);
@@ -180,13 +248,7 @@ async function holdLimit(child, closing, { holdS, graceS, stoppedFile }, state) 
       return;
     }
     const processes = processTable();
-    if (!processes) return;
-    for (const [pid, entry] of tracked) {
-      const current = processes.get(pid);
-      if (!current || (entry && current.started !== entry.started)) tracked.delete(pid);
-      else tracked.set(pid, current);
-    }
-    collectDescendants(processes, tracked);
+    if (processes) updateTree(processes, tracked);
   };
   const end = Date.now() + holdS * 1000;
   while (!closed && Date.now() < end) {
@@ -273,13 +335,14 @@ export async function runAwake(
     let child;
     const state = { stopping: false };
     let cleanup;
+    let recorded;
     const forward = (signal) => {
       if (!child?.pid || state.stopping) return;
       // A Ctrl-C at the terminal already reached the command, so it is not sent again; a shell
       // chain is still waited for.
       const resend = !(signal === "SIGINT" && platform !== "win32" && foreground());
       if (shell) {
-        cleanup ??= cancelShell(child, resend ? signal : null);
+        cleanup ??= cancelShell(child, resend ? signal : null, recorded);
         return;
       }
       if (!resend) return;
@@ -299,6 +362,7 @@ export async function runAwake(
     child = spawnCommand(command, args, {
       stdio: ["inherit", "inherit", "inherit", ...extra],
     });
+    if (shell && child.pid) recorded = recordTree(child);
     const held =
       hold && child.pid
         ? holdLimit(child, new Promise((resolve) => child.on("close", resolve)), hold, state)

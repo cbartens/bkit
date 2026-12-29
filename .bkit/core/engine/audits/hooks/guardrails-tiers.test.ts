@@ -1588,12 +1588,8 @@ it("mayNameKeyFile classifies uppercase and mixed-case .ssh globs while keeping 
 });
 
 it("advanceGlob stays linear on brace-separated unclosed brackets and preserves live-file-write hard deny", () => {
-  const { secretFileKind, classifyShell } = loadParts(FETCH_PARTS, [
-    "secretFileKind",
-    "classifyShell",
-  ]) as {
+  const { secretFileKind } = loadParts(FETCH_PARTS, ["secretFileKind"]) as {
     secretFileKind: (filePath: string) => string | null;
-    classifyShell: Classify;
   };
   const cases: [string, string][] = [
     ["50 KiB unclosed brackets", "{" + "*[,".repeat(17000) + "}"],
@@ -1605,10 +1601,10 @@ it("advanceGlob stays linear on brace-separated unclosed brackets and preserves 
     expect(performance.now() - start, label).toBeLessThan(localLimit(1000));
   }
 
-  fs.mkdirSync(path.join(tmp, ".git"));
-  const ctx = { cwd: tmp, root: tmp, dirs: [tmp] };
+  // The controlled clocks keep the guard's deadline out of the verdict on a slow machine.
+  const classify = classifyPastDeadline(() => false);
   const arg = "{" + "*[,".repeat(14000) + "}";
-  const verdict = classifyShell(`cat ${arg} && echo x > .claude/settings.json`, "claude", ctx);
+  const verdict = classify(`cat ${arg} && echo x > .claude/settings.json`);
   expect(verdict).toMatchObject({ tier: "deny", table: "hard", id: "live-file-write" });
 });
 

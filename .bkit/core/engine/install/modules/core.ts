@@ -1037,6 +1037,8 @@ const SHIPPED_AWAKE_HASHES: readonly string[] = [
   "a686bf75700f2ff54de2cedd3b7afc943774da40a68c243b9911bc435742f434",
   "0842c2e2789a1c77935655130de5b8cf253bfe0655407834f23a6abaaf1b0bb1",
   "0dce1b50638cd609183a871ed8d0d9e3d20c545073f0a32f18526d6f38b5b748",
+  "4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202",
+  "4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8",
 ];
 
 // The machine-lock script runs a command holding its own tests lock under

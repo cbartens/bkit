@@ -20,6 +20,11 @@ function generationFixture(graphify: boolean, syncFailure: boolean) {
   const dispatcher = path.resolve("tests/fixtures/gh/bin/gh");
   for (const name of ["pnpm", "vitest", "prettier", ...(graphify ? ["graphify"] : [])])
     fs.symlinkSync(dispatcher, path.join(bin, name));
+  // The script starts Vitest through bkit's own start script, which needs `node` and these files.
+  fs.symlinkSync(process.execPath, path.join(bin, "node"));
+  fs.mkdirSync(path.join(dir, "scripts", "ci"), { recursive: true });
+  for (const file of ["scripts/ci/bkit-test-powers.mjs", "scripts/ci/bkit-test-awake.mjs"])
+    fs.copyFileSync(path.resolve(file), path.join(dir, file));
   const body = path.join(dir, "tool.sh");
   fs.writeFileSync(
     body,

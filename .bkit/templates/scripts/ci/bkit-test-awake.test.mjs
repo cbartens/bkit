@@ -2399,7 +2399,7 @@ test(
     child.kill("SIGTERM");
     const [code] = await closed;
     assert.equal(code, 143);
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(isRunning(pid), false);
   },
 );
 
@@ -2419,7 +2419,7 @@ test(
     assert.equal(result.status, 0, result.stderr);
     const { pid, command, owner } = JSON.parse(result.stdout);
     assert.match(command, new RegExp("caffeinate -is -w " + owner));
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(isRunning(pid), false);
   },
 );
 
