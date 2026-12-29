@@ -88,7 +88,7 @@ None
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Inline the safe Antigravity steps in the advisory
+- [x] **TASK 1:** Inline the safe Antigravity steps in the advisory
   - **UPDATE:** `buildTrackerSetupAdvisory` in `.bkit/core/engine/checks/after/github.ts`: the Antigravity clause of the `tracker-setup-github` `action` gives the token-safety steps inline
   - **UPDATE:** `.bkit/core/engine/checks/after/github.test.ts`: the planned test, inside `describe("buildTrackerSetupAdvisory")`
   - **UPDATE:** `dist/checks/after/github.js`: rebuilt by `pnpm build`, never hand-edited
