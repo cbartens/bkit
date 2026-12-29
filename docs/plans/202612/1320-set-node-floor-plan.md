@@ -75,7 +75,7 @@ None open.
    Input suggestion, verbatim: "Seen on real runs (a guardrails tiers test that passed on rerun); raised by the 202612 failures audit."
 
 2. Turn Sparkplug off in the Vitest workers instead of raising the floor. Not taken: the ledger row for this crash records that it hides the crash and is not the fix (`Decision order` step 4, Quality code out).
-3. Recommendation, not part of this plan: `docs/setup.md` says `.nvmrc` "selects the development major", which is no longer exact once `.nvmrc` holds a full version. `docs/decisions.jsonl` key `619-node-floor-24` still records `>=24` as `ACTIVE`. Correct both in a follow-up (`Decision order` step 4, Quality code out).
+3. Recommendation, not part of this plan: `docs/decisions.jsonl` key `619-node-floor-24` still records `>=24` as `ACTIVE`. Correct it in a follow-up (`Decision order` step 4, Quality code out).
 
 ## Documentation Consultation
 
@@ -86,7 +86,7 @@ None open.
 | Technology | `docs/technology.md` | yes — Node runtime pin | `docs/technology.md` § Stack | covered | None. It points to `.nvmrc` and `package.json` and states no number. |
 | Security | `docs/security.md` | no — no auth, input, secret or release-path change | `docs/security.md` § Release & Distribution | covered | None. |
 | Testing | `docs/testing.md` | yes — two unit tests | `docs/testing.md` § Which tier does a behaviour need?, Test first | covered | None. Both tests extend existing files. |
-| Setup | `docs/setup.md` | yes — developer prerequisites | `docs/setup.md`, the Node.js prerequisite row | partial | "selects the development major" becomes inexact. The file is outside this run's allowed files; proposed separately above. |
+| Setup | `docs/setup.md` | yes — developer prerequisites | `docs/setup.md`, the Node.js prerequisite row | partial | "selects the development major" becomes inexact. Task 2 corrects it. |
 | Deployments | `docs/deployments.md` | yes — CI reads `.nvmrc` | none; `.github/workflows/bkit-ci.yml` (`node-version-file: .nvmrc`) and `release.yml` (`node-version: 24`) | partial | None. No workflow file changes. |
 | Data schema, design, observability, noise | `docs/data-schema.md`, `docs/design.md`, `docs/observability.md`, `docs/noise.md` | no — no database, UI, logging or signal change | none | covered | None. |
 
@@ -107,7 +107,7 @@ None open.
 
 - [MODIFY] `package.json`, `.nvmrc`, `pnpm-workspace.yaml`: the floor and its enforcement.
 - [MODIFY] `.bkit/core/engine/audits/repo/package-json.test.ts`, `.bkit/core/engine/install/cloud-env.test.ts`: the two tests.
-- [MODIFY] `.bkit/core/.bkit/README.md` and its installed copy, `README.md`, `DETAILS.md`, `CONTRIBUTING.md`, and one comment each in `.bkit/shared/.claude/bkit-cloud.md`, `.bkit/templates/.cursor/Dockerfile` and `.cursor/Dockerfile`.
+- [MODIFY] `.bkit/core/.bkit/README.md` and its installed copy, `README.md`, `DETAILS.md`, `CONTRIBUTING.md`, `docs/setup.md`, and one comment each in `.bkit/shared/.claude/bkit-cloud.md`, `.bkit/templates/.cursor/Dockerfile` and `.cursor/Dockerfile`.
 - [MODIFY] `docs/failures.jsonl`: the closed row.
 
 ## Agent Execution Runbook
@@ -143,6 +143,7 @@ None open.
   - **UPDATE:** `README.md`: the Node badge and the requirements line say 24.22.0
   - **UPDATE:** `DETAILS.md`: the Node badge and the requirements line say 24.22.0
   - **UPDATE:** `CONTRIBUTING.md`: the Node.js line under Development setup says `>=24.22.0`
+  - **UPDATE:** `docs/setup.md`: in the Node.js row, `.nvmrc` pins the development version instead of selecting the development major; nothing else changes
   - **UPDATE:** `.bkit/shared/.claude/bkit-cloud.md`: only the floor number in the comment above `NODE_VERSION` becomes 24.22.0
   - **UPDATE:** `.bkit/templates/.cursor/Dockerfile`: only the floor number in the Node comment becomes 24.22.0
   - **UPDATE:** `.cursor/Dockerfile`: the same one-number comment edit, so it stays identical to the template
