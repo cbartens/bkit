@@ -105,8 +105,8 @@ export function detectGhSecret(secretName: string): TokenPresence {
 
 /**
  * Build the consolidated cloud-secrets checklist advisory. Fires when the consumer's
- * repo has bkit-cloud.yml installed OR a `.claude/`, `.cursor/` or `.codex/` install
- * present — each indicates cloud-side agent use. Lists one location per trigger present:
+ * repo has bkit-cloud.yml installed OR a `.claude/`, `.cursor/`, `.codex/` or Antigravity
+ * plugin install present — each indicates cloud-side agent use. Lists one location per trigger present:
  * GitHub Actions for the router, plus each installed host's cloud dashboard with its
  * generated paste doc. Never depends on the issue tracker: every host's env block is the
  * same tracker-independent set (install/cloud-env.ts).
@@ -118,15 +118,19 @@ export function buildCloudDashboardsAdvisory(cwd: string): PreflightFinding | nu
   const hosts: Array<[string, string]> = [
     [
       ".cursor",
-      "**Cursor Cloud Agents**: open `https://cursor.com/dashboard/cloud-agents` → your environment → **Secrets** tab. Add each secret as a **Runtime Secret** (loaded as an env var, redacted from the agent's transcript). Cursor reads `.cursor/Dockerfile` + `.cursor/environment.json` from the repo but secrets come from this dashboard only; the resolved paste-ready values are in `.cursor/bkit-cloud.md` (gitignored).",
+      "**Cursor Cloud Agents**: open `https://cursor.com/dashboard/cloud-agents` → **Secrets** → **New secret**. Add each line of the **Needed** block in `.cursor/bkit-cloud.md` (gitignored) as a **Runtime secret**, which programs read as an env var and the agent's transcript hides. The tools come from `.cursor/Dockerfile` and `.cursor/environment.json` in the repo; secrets come from this dashboard only.",
     ],
     [
       ".claude",
-      "**Claude Code (web)**: open `https://claude.ai/code` → environment selector → your environment → **Environment variables**. Paste the block from `.claude/bkit-cloud.md` (gitignored), which also carries the setup script and network list. Claude reads both from the dashboard, NOT from the repo, so changes here do not require a commit.",
+      "**Claude Code (web)**: open `https://claude.ai/code` → environment selector → your environment → **Environment variables**. Paste the **Needed** block from `.claude/bkit-cloud.md` (gitignored), which also carries the setup script and network list. Claude reads all three from the environment, NOT from the repo, so changes here do not require a commit.",
     ],
     [
       ".codex",
-      "**Codex Cloud**: open ChatGPT → **Settings > Codex Cloud > Environments** → your environment → **Environment variables**. Paste the block from `.codex/bkit-cloud.md` (gitignored), which also carries the install script and allowed domains.",
+      "**Codex Cloud**: open ChatGPT → **Settings > Codex Cloud > Environments** → your environment → **Environment variables**. Paste the **Needed** block from `.codex/bkit-cloud.md` (gitignored), which also carries the install script and allowed domains.",
+    ],
+    [
+      ".agents/plugins/bkit",
+      "**Antigravity Remote Agents**: open `https://antigravity.google.com` → your project → **Project Settings > Environment** → **+ Add variable**. Paste the **Needed** block from `.agents/plugins/bkit/bkit-cloud.md` (gitignored), which also carries the setup script.",
     ],
   ];
   const present = hosts.filter(([dir]) => fs.existsSync(path.join(cwd, dir)));

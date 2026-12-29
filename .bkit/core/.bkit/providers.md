@@ -626,7 +626,7 @@ It is fail-open and never blocks. The log lives in per-user OS temp (`bkit-readg
 
 **`.bkit/allowlist.json`:** core-owned. It is written on every install / upgrade whatever the host set, and removed by full uninstall. Do not hand-edit it, because install / upgrade rewrites it whole. Change `allowed-domains` instead. `bkit check` fails when it is missing or stale. It carries `domains`, `fingerprint` (the Claude list) and `widenedFingerprint` (the Cursor and Codex list), which each cloud setup compares against `BKIT_CLOUD_ALLOWLIST_FINGERPRINT`. The hook finds it from the payload's repo dirs (`workspace_roots`, `cwd`, Antigravity `workspacePaths`), then its own cwd, walking up to the `.git` root, because Antigravity runs plugin hooks from the plugin dir. When the file is missing, every host reads as unknown. The hook embeds no list, because a second copy drifts from the registry silently.
 
-**Cloud egress (separate):** the derived registry, unioned with the same `allowed-domains`, feeds the paste instructions in `.claude/bkit-cloud.md` / `.codex/bkit-cloud.md` / `.cursor/bkit-cloud.md` for dashboard network Custom allowlists. That is proxy egress, not local agent permission files. See `.agents/context.md` § Allowed domains and `.bkit/cloud.md`.
+**Cloud egress (separate):** the derived registry, unioned with the same `allowed-domains`, feeds the paste instructions in `.claude/bkit-cloud.md` / `.codex/bkit-cloud.md` / `.cursor/bkit-cloud.md` for the dashboard network lists. Antigravity documents no such list. That is proxy egress, not local agent permission files. See `.agents/context.md` § Allowed domains and `.bkit/cloud.md`.
 
 ### MCP servers — one source, five hosts
 
@@ -811,22 +811,22 @@ bkit ships no default: the setting also hides each person's own connectors (mail
 > The setup recipe and alignment are in `.bkit/cloud.md`. This section holds the host-diff matrix only.
 
 <!-- prettier-ignore -->
-| Concern | Claude on the web | Codex Cloud | Cursor Background Agents |
-| --- | --- | --- | --- |
-| Where env config lives | Claude app (per-environment), not in repo | ChatGPT **Settings > Codex Cloud > Environments** (per-environment), not in repo | In repo (`.cursor/`) |
-| Custom base image | Not supported — setup script layers on top of Anthropic-managed Ubuntu 24.04 | Not used — install script layers on Codex's image | Supported — `.cursor/Dockerfile` |
-| Cold-start cache | Snapshot keyed by setup-script body hash (~7d TTL) | Not documented | Docker image layers |
-| Per-snapshot install | `.claude/hooks/bkit-cloud-bootstrap.sh` (SessionStart, fires when `CLAUDE_CODE_REMOTE=true`) | Install script tail (`pnpm install`, `vale sync`, `gh auth login`) | `.cursor/environment.json` → `install` |
-| Build env | Setup script (paste-in via Claude app UI) | **Install script** (paste-in from `.codex/bkit-cloud.md`) | `.cursor/Dockerfile` (Cursor Cloud builds custom image) |
-| Install / start | n/a (handled by bootstrap hook) | Install script | `.cursor/environment.json` → `install`, `start`, `terminals[]`, `env`, `ports` |
-| Port forwarding | n/a | n/a | `.cursor/environment.json` → `terminals[].ports` |
-| Cloud-session detection | `CLAUDE_CODE_REMOTE=true` (env var) | None — bkit ships no Codex cloud hook | `is_background_agent === true` (stdin JSON) |
-| Default network | `Trusted` allowlist (npm, GitHub, PyPI, Docker Hub, vale tarball) | **Internet access**: package-manager domains + **Additional allowed domains** (`*.` entries untested), or all public internet | Outbound open in the sandbox |
-| Reusable across repos | Setup script yes (generic snapshot); environment no — one per repo (secrets / PAT scope are per-repo) | Install script yes; environment one per repo; **Personal vault** shares chosen secrets | No — Dockerfile per repo (copied from the bkit template and owned by the repo) |
-| Secrets | Env vars in Claude app (plaintext; rotate PATs) | **Environment variables**; **Network secrets** = proxy-substituted, HTTP-only | Cursor Cloud env vars (Settings → Background Agents → Environment Variables) |
-| Tracker preflight + rules advisory | `.claude/hooks/bkit-preflight.sh` (SessionStart, non-blocking — one document carrying the rules-read advisory always, plus the guard's `additionalContext` HARD STOP when a tracker issue id is set) | `.codex/hooks/bkit-rules.cjs` advisory — unproven in cloud tasks; no tracker guard (Codex Cloud is unguarded). Router: `bkit install --auto=codex --codex` adds the `codex` job in `bkit-cloud.yml` (`openai/codex-action`, `BKIT_OPENAI_API_KEY`) | `.cursor/hooks/bkit-preflight.sh` (`sessionStart`, `failClosed: true`, blocks on non-zero; the same advisory + guard document) |
+| Concern | Claude on the web | Codex Cloud | Cursor Cloud Agents | Antigravity Remote Agents |
+| --- | --- | --- | --- | --- |
+| Where env config lives | Claude app (per-environment), not in repo | ChatGPT **Settings** > **Codex Cloud** > **Environments** (per-environment), not in repo | In repo (`.cursor/`), selected by one saved environment in the dashboard | Antigravity **Project Settings** > **Environment**, not in repo |
+| Custom base image | Not supported — setup script layers on top of Anthropic-managed Ubuntu 24.04 | Not used — install script layers on Codex's image | Supported — `.cursor/Dockerfile` | Not documented |
+| Cold-start cache | Saved machine, reused until the setup script or the allowed domains change, or for roughly two days | Published environment | The active Build | None: a fresh machine per conversation |
+| Per-snapshot install | `.claude/hooks/bkit-cloud-bootstrap.sh` (SessionStart, fires when `CLAUDE_CODE_REMOTE=true`) | Install script tail (`pnpm install`, `vale sync`, `gh auth login`) | `.cursor/environment.json` → `install`, in each Build | Setup script tail (`pnpm install`, `vale sync`, `gh auth login`) |
+| Build env | Setup script (paste-in via Claude app UI) | **Install script** (paste-in from `.codex/bkit-cloud.md`) | `.cursor/Dockerfile` (Cursor Cloud builds custom image) | Setup script (paste-in from `.agents/plugins/bkit/bkit-cloud.md`) |
+| Install / start | n/a (handled by bootstrap hook) | Install script | `.cursor/environment.json` → `install`, `start`, `terminals[]`, `env`, `ports` | Setup script |
+| Port forwarding | n/a | n/a | `.cursor/environment.json` → `terminals[].ports` | n/a |
+| Cloud-session detection | `CLAUDE_CODE_REMOTE=true` (env var) | None — bkit ships no Codex cloud hook | None — the `sessionStart` hook that reads `is_background_agent` does not run there | None — bkit ships no Antigravity cloud hook |
+| Default network | **Limited** with **Allow package managers**: package registries, GitHub and cloud SDKs | Package-manager domains + the domains you add (`*.` entries accepted), or unrestricted | Open, unless the account's **Network access** setting or a team policy limits it | No domain list documented |
+| Reusable across repos | Setup script yes (generic snapshot); environment no — one per repo (secrets / PAT scope are per-repo) | Install script yes; environment one per repo; **Personal vault** shares chosen secrets | No — Dockerfile per repo (copied from the bkit template and owned by the repo) | Setup script yes; project one per repo |
+| Secrets | Environment variables (everyone who uses the environment can read them; rotate PATs) | **Environment variables**; **HTTP secrets** = proxy-substituted, HTTP-only | **Runtime secret**s, each limited to the repos you choose | Environment variables; **Network secrets** = added to web requests only |
+| Tracker preflight + rules advisory | `.claude/hooks/bkit-preflight.sh` (SessionStart, non-blocking — one document carrying the rules-read advisory always, plus the guard's `additionalContext` HARD STOP when a tracker issue id is set) | None: Codex Cloud runs no agent hooks. Router: `bkit install --auto=codex --codex` adds the `codex` job in `bkit-cloud.yml` (`openai/codex-action`, `BKIT_OPENAI_API_KEY`) | None: Cloud Agents do not run `sessionStart` hooks (`.bkit/cloud.md` § Session guard per tracker) | `.agents/plugins/bkit/hooks/bkit-rules.cjs` advisory — unproven in remote conversations; no tracker guard |
 
-**Install behaviour:** template drops, with project tokens filled at install. bkit aligns all clouds on vale 3.9.1, pnpm (corepack-pinned `package.json#packageManager`) and the gh CLI. See `.bkit/cloud.md` for the paste-in recipe and the sharing pattern.
+**Install behaviour:** template drops, with project tokens filled at install. bkit aligns all clouds on the same pinned tools (`.bkit/cloud.md` § What lives where). Each host's generated setup file holds the steps (`.bkit/cloud.md` § Generated setup files).
 
 ---
 

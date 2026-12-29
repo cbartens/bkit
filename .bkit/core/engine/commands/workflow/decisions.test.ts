@@ -9193,6 +9193,10 @@ describe("bkit decisions apply --by=manager", () => {
       { label: "claude cloud secrets", lines: sensitiveItem(".claude/bkit-cloud.md") },
       { label: "cursor cloud secrets", lines: sensitiveItem(".cursor/bkit-cloud.md") },
       { label: "codex cloud secrets", lines: sensitiveItem(".codex/bkit-cloud.md") },
+      {
+        label: "antigravity cloud secrets",
+        lines: sensitiveItem(".agents/plugins/bkit/bkit-cloud.md"),
+      },
     ];
     for (const c of cases) {
       const { root, logs } = checkout();
@@ -9687,6 +9691,7 @@ describe("bkit decisions apply --by=manager", () => {
       ".env/",
       "path=scripts/secrets/bkit-secrets.mjs",
       "{.codex/bkit-cloud.md}",
+      ".agents//plugins/./bkit/bkit-cloud.md",
     ];
     for (const target of blockedCases) {
       const { root, logs } = checkout();

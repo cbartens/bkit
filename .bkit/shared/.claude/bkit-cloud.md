@@ -9,14 +9,21 @@
 > Regenerated on every `bkit install` / `bkit upgrade`. Full reference (PAT
 > permissions, auth flows, sharing across repos): `.bkit/cloud.md`.
 
-Cloud sessions can't see your local direnv, user-level pnpm token, or GitHub
-Actions secrets. Paste the blocks below into a new environment at claude.ai/code.
+This file sets up one Claude Code cloud environment for this repo. Work through the sections in
+order. Each fenced block is one thing to paste. A cloud session cannot see your local direnv,
+your user-level pnpm token or your GitHub Actions secrets.
 
-## 1 · Where
+## 1 · Open the environment form
 
-[claude.ai/code](https://claude.ai/code) → environment selector → **+ Add
-environment** → name it **{{PROJECT_NAME}}** (one env per repo — secrets are
-per-repo) → fill the fields below → **Save**.
+1. Open https://claude.ai/code on the screen where you start a new session.
+2. Open the environment selector, the first control in the row under the message box. If the
+   message box is in the middle of the window, open the **Environments** submenu. If it is
+   anywhere else, look under the **Cloud** heading.
+3. Select **New environment**.
+4. Name it **{{PROJECT_NAME}}**. Create one environment per repo, because the keys belong to one
+   repo.
+
+The next three sections each fill one row of this form. Save it in § 5.
 
 ## 2 · Network access
 
@@ -24,9 +31,8 @@ per-repo) → fill the fields below → **Save**.
 
 ## 3 · Setup script
 
-Paste into the **Setup script** field. Runs once as root before the first
-session; the resulting filesystem is snapshotted and reused, so later sessions
-start fast.
+Select the **Setup script** row and paste this script. It installs the pinned tools, each checked
+against its sha256.
 
 ```bash
 #!/bin/bash
@@ -34,23 +40,29 @@ start fast.
 set -euo pipefail
 # bkit-toolchain:start
 
+# The tools go into /usr/local. A user who cannot write there (Codex cloud runs this as `agent`,
+# with no sudo) gets them in ~/.local instead.
+TOOLS_PREFIX=/usr/local
+[ -w "$TOOLS_PREFIX/bin" ] || TOOLS_PREFIX="$HOME/.local"
+mkdir -p "$TOOLS_PREFIX/bin"
+
 # Every download is pinned to a version and checked against its published sha256
 # before it is unpacked or made executable. The image targets linux/amd64.
 # Node — nodejs.org tarball checked against SHASUMS256.txt (linux-x64), same pin as
 # `.bkit/templates/.cursor/Dockerfile`. bkit needs Node >=24 and the base image ships
-# older majors, so this one goes into /usr/local and leads PATH for every step below.
+# older majors, so this one leads PATH for every step below.
 # renovate: datasource=node-version depName=node
 NODE_VERSION="24.22.2"
 NODE_SHA256="48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75"
-if [ "$(/usr/local/bin/node --version 2>/dev/null || true)" != "v${NODE_VERSION}" ]; then
+if [ "$("$TOOLS_PREFIX/bin/node" --version 2>/dev/null || true)" != "v${NODE_VERSION}" ]; then
   command -v xz >/dev/null 2>&1 || { apt-get update && apt-get install -y --no-install-recommends xz-utils; }
   cd /tmp
   curl -fsSLO --retry 3 --retry-all-errors "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
   echo "${NODE_SHA256}  node-v${NODE_VERSION}-linux-x64.tar.xz" | sha256sum -c -
-  tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C /usr/local --strip-components=1
+  tar -xJf "node-v${NODE_VERSION}-linux-x64.tar.xz" -C "$TOOLS_PREFIX" --strip-components=1
   rm -f "node-v${NODE_VERSION}-linux-x64.tar.xz"
 fi
-export PATH="/usr/local/bin:$PATH"
+export PATH="$TOOLS_PREFIX/bin:$PATH"
 hash -r
 
 # renovate: datasource=github-releases depName=errata-ai/vale
@@ -60,8 +72,8 @@ if ! command -v vale >/dev/null 2>&1; then
   cd /tmp
   curl -fsSLO --retry 3 --retry-all-errors "https://github.com/errata-ai/vale/releases/download/v${VALE_VERSION}/vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
   echo "${VALE_SHA256}  vale_${VALE_VERSION}_Linux_64-bit.tar.gz" | sha256sum -c -
-  tar -xzf "vale_${VALE_VERSION}_Linux_64-bit.tar.gz" -C /usr/local/bin vale
-  chmod +x /usr/local/bin/vale
+  tar -xzf "vale_${VALE_VERSION}_Linux_64-bit.tar.gz" -C "$TOOLS_PREFIX/bin" vale
+  chmod +x "$TOOLS_PREFIX/bin/vale"
 fi
 
 # renovate: datasource=github-releases depName=cli/cli
@@ -74,8 +86,8 @@ if ! command -v gh >/dev/null 2>&1; then
   # image's apt repos; `apt install gh` is not (gh isn't in default repos).
   curl -fsSLO --retry 3 --retry-all-errors "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz"
   echo "${GH_SHA256}  gh_${GH_VERSION}_linux_amd64.tar.gz" | sha256sum -c -
-  tar -xzf "gh_${GH_VERSION}_linux_amd64.tar.gz" -C /usr/local/bin --strip-components=2 "gh_${GH_VERSION}_linux_amd64/bin/gh"
-  chmod +x /usr/local/bin/gh
+  tar -xzf "gh_${GH_VERSION}_linux_amd64.tar.gz" -C "$TOOLS_PREFIX/bin" --strip-components=2 "gh_${GH_VERSION}_linux_amd64/bin/gh"
+  chmod +x "$TOOLS_PREFIX/bin/gh"
 fi
 
 # renovate: datasource=github-releases depName=jqlang/jq extractVersion=^jq-(?<version>.+)$
@@ -89,7 +101,7 @@ if ! command -v jq >/dev/null 2>&1; then
   cd /tmp
   curl -fsSLO --retry 3 --retry-all-errors "https://github.com/jqlang/jq/releases/download/jq-${JQ_VERSION}/jq-linux-amd64"
   echo "${JQ_SHA256}  jq-linux-amd64" | sha256sum -c -
-  install -m 0755 jq-linux-amd64 /usr/local/bin/jq
+  install -m 0755 jq-linux-amd64 "$TOOLS_PREFIX/bin/jq"
   rm -f jq-linux-amd64
 fi
 # bkit-toolchain:end
@@ -105,48 +117,82 @@ fi
 echo "cloud setup done: node $(node --version), $(vale --version), $(gh --version | head -1), jq $(jq --version), pnpm $(pnpm -v)${BKIT_UNAVAILABLE:+ — UNAVAILABLE: $BKIT_UNAVAILABLE}"
 ```
 
-Keep total runtime under ~5 minutes or the snapshot won't build. `pnpm install`
-and `vale sync` are **not** here — they belong in `.claude/hooks/bkit-cloud-bootstrap.sh`
-(installed by `bkit install --auto=claude`) so they re-run on resumed sessions.
+- The script runs as root, before Claude Code starts and before the environment's variables are
+  set, so it reads none of them.
+- Anthropic saves the finished machine, and later sessions start from it. The script runs again
+  after roughly two days, and when you change the script or the allowed domains.
+- Keep the script under roughly five minutes. A slower one is not saved, so every session runs it.
+- `pnpm install` and `vale sync` run at the start of each session instead, from
+  `.claude/hooks/bkit-cloud-bootstrap.sh`. `bkit install --auto=claude` tells you how to add that
+  hook. Without it, commands 6 and 7 in § 5 fail.
 
 ## 4 · Environment variables
 
-Paste into the **Environment variables** field (`.env` format, one `KEY=value`
-per line):
+Select the **Environment variables** row and paste the block, one `KEY=value` per line. Put
+quotes around a value that contains a `#`, because Claude drops the rest of an unquoted line.
 
-```dotenv
 @@CLOUD_ENV_VARS@@
-```
+
+### Notes
 
 @@CLOUD_ENV_NOTES@@
 
-## 5 · Verify (first session)
+- Put these keys here, not under **Network secrets**. A program that reads the token itself, such
+  as `gh auth login --with-token`, cannot read a network secret, and Anthropic never adds one to a
+  request to GitHub.
+- The permissions that `BKIT_GH_TOKEN` needs are in `.bkit/cloud.md` § `BKIT_GH_TOKEN` — token
+  permissions.
 
-```bash
-node --version && vale --version && gh --version && jq --version && pnpm -v
-```
+## 5 · Save and check
 
-`node --version` must print `v24.22.2`. An older version means the session `PATH`
-puts the image's own Node ahead of `/usr/local/bin`.
+Select **Add environment**. Your new session then uses this environment. If Claude answers
+`This needs a recent sign-in.`, select **Sign in again**, then save again.
 
-Then confirm workspace trust. Unset, Claude Code ignores every `permissions.allow`
-row in `.claude/settings.json` and reports it on stderr only, where no cloud
-session shows it:
+@@CLOUD_FINAL_CHECK@@
+
+Claude loads bkit's hooks only in a session that starts with one repository. Add no second repo
+to this session.
+
+Then check workspace trust. Without it, Claude Code ignores every `permissions.allow` row in
+`.claude/settings.json`, and no cloud session shows you that:
 
 ```bash
 jq -r --arg p "$(git rev-parse --show-toplevel)" \
   '.projects[$p].hasTrustDialogAccepted // "MISSING"' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
 ```
 
-`true` = allow rows apply. `MISSING` = this container clones to a different path
-than the setup script baked in; `.claude/hooks/bkit-cloud-bootstrap.sh` warns each
-session — re-paste the setup script to fix the snapshot.
+- `true` means that the allow rows apply.
+- `MISSING` means that this machine clones the repo to another folder than the setup script
+  expects. `.claude/hooks/bkit-cloud-bootstrap.sh` warns about it in each session. Run
+  `bkit upgrade` in a folder that has the repo's name, then paste the setup script again.
 
-Your `/bkit-*` skills and bkit subagents load automatically from the committed
-`.claude/` mirror — nothing to configure for those.
+The `/bkit-*` skills and bkit's subagents load from the committed `.claude/` folder. There is
+nothing to set up for them.
 
----
+## 6 · Use it from the terminal
 
-`BKIT_GH_TOKEN` PAT permissions (fine-grained vs classic), the `gh auth login --with-token`
-step, MCP OAuth flow, and the one-environment-per-repo rationale all live in
-`.bkit/cloud.md` § Claude Code on the web.
+1. Run `/remote-env` in Claude Code in your local terminal, and pick **{{PROJECT_NAME}}**. It
+   only sets the default: it starts no session and edits no environment.
+2. Start a session with `claude --cloud "{task}"`.
+
+The pick applies to every project on your machine, until you pick again. So run `/remote-env`
+again before you start a session for another repo. `claude --environment` cannot name this
+environment: it takes only the ID of a self-hosted one, which starts with `ccpool_`.
+
+`/remote-env` saves the environment's ID, which starts with `env_`. Print it with:
+
+```bash
+jq -r '.remote.defaultEnvironmentId' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+```
+
+Record it as `bkit.cloud.environments.claude` in `package.json`, the one place for it in this
+repo. The ID is not a secret. It works only for accounts that can use the environment, and a new
+environment is personal to yours.
+
+## 7 · Update the environment
+
+After a `bkit upgrade` that changes this file:
+
+1. In the environment selector, hover over the environment's row and select the settings icon.
+2. Paste the changed blocks again, then select **Save changes**.
+3. Start a new session. A running session keeps its old setup script.

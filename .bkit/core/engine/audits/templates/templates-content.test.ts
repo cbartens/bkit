@@ -1031,6 +1031,17 @@ function valeSectionBody(ini: string, header: string): string {
   return next === -1 ? after : after.slice(0, next);
 }
 
+describe("Vale package", () => {
+  it.each([".vale.ini", ".bkit/templates/.vale.ini"])("%s pins the write-good package", (rel) => {
+    const ini = fs.readFileSync(path.resolve(rel), "utf-8");
+    const packages = /^Packages\s*=\s*(.*)$/m.exec(ini)?.[1];
+    // `vale sync` names a package after its archive, so `write-good.zip` keeps the style name.
+    expect(packages).toMatch(
+      /^https:\/\/github\.com\/errata-ai\/write-good\/releases\/download\/v\d+\.\d+\.\d+\/write-good\.zip$/,
+    );
+  });
+});
+
 describe("multi-host Serena and harness ignore templates", () => {
   it("Serena setup leaves workflow worktrees untrusted and explains command execution", () => {
     const doc = fs.readFileSync(path.join(getBkitDocsRoot(), "templates.md"), "utf-8");

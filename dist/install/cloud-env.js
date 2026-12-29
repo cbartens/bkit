@@ -1,11 +1,11 @@
 // install/cloud-env.ts — resolve a copy-paste-ready cloud env-var block by *following
 // the consumer's `.envrc`*.
 //
-// The generated `.claude/bkit-cloud.md`, `.cursor/bkit-cloud.md` and
-// `.codex/bkit-cloud.md` (see the claude / cursor / codex host modules) inline REAL
-// SECRET VALUES so they are gitignored + chmod 600 and never committed. All three carry
-// the same env block whatever the issue tracker. This module owns the
-// stack-agnostic resolution: it reads whatever dotenv files the repo's `.envrc`
+// The generated `bkit-cloud.md` of each cloud host (the RELPATH constants below, written by
+// the claude / cursor / codex / antigravity host modules) inlines REAL SECRET VALUES, so it
+// is gitignored + chmod 600 and never committed. All four carry the same keys, split into
+// needed and optional, and the same final check. This module owns
+// the stack-agnostic resolution: it reads whatever dotenv files the repo's `.envrc`
 // sources, honours the `.envrc` `unset` lines, and drops session-hijack keys.
 // bkit hardcodes NO stack-specific key lists — the stack knowledge lives in the
 // consumer's `.envrc`, keeping bkit's shipped surface stack-independent.
@@ -16,17 +16,21 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { readJsonFile } from "../shared/json.js";
 import { getSharedRoot } from "../shared/package-roots.js";
+import { readBkitConfig } from "../shared/settings.js";
+import { tokenKeys } from "../checks/before/env.js";
 import { applyTokens } from "./placeholders.js";
 import { BKIT_EGRESS_SOURCES, MULTI_TENANT_APEXES } from "../shared/egress.js";
 import { sha256 } from "./version-file.js";
 import { buildCursorShellDeny } from "./shell-permissions.js";
 // Consumer-relative paths of the generated docs. Shared so the upgrade template walk
 // (commands/install/install.ts) can exclude them — they are generated OUTPUT files, never
-// templates to reconcile. One per cloud host (Claude Code on the web / Cursor
-// Background Agents / Codex Cloud); all inline resolved secrets, all gitignored + chmod 600.
+// templates to reconcile. One per cloud host (Claude Code on the web / Cursor Cloud Agents /
+// Codex Cloud / Antigravity Remote Agents); all inline resolved secrets, all gitignored +
+// chmod 600.
 export const CLAUDE_CLOUD_RELPATH = path.join(".claude", "bkit-cloud.md");
 export const CURSOR_CLOUD_RELPATH = path.join(".cursor", "bkit-cloud.md");
 export const CODEX_CLOUD_RELPATH = path.join(".codex", "bkit-cloud.md");
+export const ANTIGRAVITY_CLOUD_RELPATH = path.join(".agents", "plugins", "bkit", "bkit-cloud.md");
 // Session-hijack keys: exporting these into a cloud env redirects Claude Code's
 // OWN model calls onto API-key billing instead of the user's subscription
 // (`.bkit/cloud.md` § Tokens by session type). Always dropped from the paste block.
@@ -43,8 +47,8 @@ export const ROUTER_ONLY_KEYS = ["BKIT_OPENAI_API_KEY"];
 // `gh` and the GitHub MCP server read BKIT_GH_TOKEN on every host. Emitted as a
 // placeholder ONLY when absent from the resolved `.envrc` set — a present value keeps
 // its real resolved value. Tracker keys (BKIT_LINEAR_API_KEY, BKIT_JIRA_API_KEY) are
-// never baseline: a consumer on that tracker already sets them in `.envrc`, so they
-// arrive with the resolved set. One baseline for every host keeps the generated docs
+// never baseline: they arrive with the resolved set, and the Notes name the configured
+// tracker's key when it is missing. One baseline for every host keeps the generated docs
 // describing the SAME cloud environment — just different mechanics.
 const BASELINE_TOKEN_PLACEHOLDERS = [
     [
@@ -119,6 +123,7 @@ export function resolveCloudEnvVars(cwd) {
         routerOnlyDropped: [],
         emptySkipped: [],
         placeholders: [],
+        trackerTokens: tokenKeys(readBkitConfig(cwd).issueTracker),
         sources: [],
         hasEnvrc: false,
     };
@@ -179,31 +184,92 @@ export function resolveCloudEnvVars(cwd) {
     }
     return res;
 }
+/** Holds the fingerprint of the pasted network list, for each host's setup to compare. */
+const FINGERPRINT_KEY = "BKIT_CLOUD_ALLOWLIST_FINGERPRINT";
 /**
- * Render the `.env`-format paste block: resolved KEY=value lines, then placeholder
- * lines for any absent baseline token.
+ * Split the resolved keys by what a cloud session needs. Needed: the configured tracker's
+ * tokens and every key without the `BKIT_` prefix (the repo's own app keys). Optional: every
+ * other `BKIT_` key. A `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` from an env file is left out,
+ * because {@link renderCloudEnvBlock} writes the current one.
  */
-export function renderCloudEnvBlock(res) {
-    const lines = [];
-    for (const [k, v] of res.included)
-        lines.push(`${k}=${v}`);
+function splitCloudEnvKeys(res) {
+    const values = new Map(res.included);
+    values.delete(FINGERPRINT_KEY);
     for (const [name, placeholder] of BASELINE_TOKEN_PLACEHOLDERS) {
         if (res.placeholders.includes(name))
-            lines.push(`${name}=${placeholder}`);
+            values.set(name, placeholder);
     }
-    return lines.join("\n");
+    const tokens = res.trackerTokens.flatMap((key) => {
+        const value = values.get(key);
+        return value === undefined ? [] : [[key, value]];
+    });
+    const rest = [...values].filter(([key]) => !res.trackerTokens.includes(key));
+    return {
+        needed: [...tokens, ...rest.filter(([key]) => !key.startsWith("BKIT_"))],
+        optional: rest.filter(([key]) => key.startsWith("BKIT_")),
+    };
+}
+function dotenvFence(pairs) {
+    return "```dotenv\n" + pairs.map(([k, v]) => `${k}=${v}`).join("\n") + "\n```";
+}
+/** Who can read a pasted key, as each host's docs put it. */
+const CLOUD_KEY_READERS = {
+    claude: "Anyone who uses this environment can read the keys\n" +
+        "you paste into it, and so can the commands that Claude runs.",
+    cursor: "Cursor's docs say that only the person who runs the\n" +
+        "Cloud Agent can see a secret. Every program that the agent runs can read it too.",
+    codex: "Every program in the environment can read the keys\n" +
+        "you paste into it, so anyone who can start a task in this environment can have them printed.\n" +
+        "**Privacy** > **Who can use** sets who that is.",
+    antigravity: "Code and commands that run in the environment can read\n" +
+        "the keys you paste into it. Google's docs do not say who else can.",
+};
+/**
+ * Render the `@@CLOUD_ENV_VARS@@` region: one `.env`-format paste block for the needed keys
+ * and, when there are any, one for the optional keys. The needed block opens with
+ * `fingerprint`, the stamp of the network list that the same document prints, or null when
+ * the document prints none.
+ */
+export function renderCloudEnvBlock(host, res, fingerprint) {
+    const { needed, optional } = splitCloudEnvKeys(res);
+    const stamp = fingerprint === null ? [] : [[FINGERPRINT_KEY, fingerprint]];
+    if (host === "codex")
+        stamp.push(["NODE_USE_ENV_PROXY", "1"]);
+    return ("The first check of this environment needs no keys, so you can leave the keys out until it\n" +
+        `passes. ${CLOUD_KEY_READERS[host]}\n\n` +
+        "### Needed\n\n" +
+        (fingerprint === null
+            ? ""
+            : `\`${FINGERPRINT_KEY}\` is not a key. It lets the setup warn you when the\n` +
+                "network list you pasted is out of date.\n\n") +
+        (host === "codex"
+            ? "`NODE_USE_ENV_PROXY` is not a key. Without it, a Node program that downloads something\n" +
+                "itself skips Codex's proxy and fails.\n\n"
+            : "") +
+        dotenvFence([...stamp, ...needed]) +
+        (optional.length === 0
+            ? ""
+            : "\n\n### Optional\n\n" +
+                "bkit runs without these. Paste only the ones your cloud sessions use.\n\n" +
+                dotenvFence(optional)));
 }
 function fmtList(items) {
     return items.map((x) => `\`${x}\``).join(", ");
 }
 /** Render the markdown notes under the env-var block (transparency for what was dropped). */
 export function renderCloudEnvNotes(res) {
+    const found = new Set([...res.included.map(([key]) => key), ...res.placeholders]);
+    const missing = res.trackerTokens.filter((key) => !found.has(key));
+    const missingNote = missing.length === 0
+        ? ""
+        : `- **Needed but not found:** ${fmtList(missing)} — the tracker this repo uses reads it. Set it in your env files, then run \`bkit upgrade\`.`;
     if (!res.hasEnvrc) {
         return ("_No `.envrc` found — the block above lists only the bkit baseline token names as " +
             "placeholders. Copy `.bkit/templates/.envrc` to the repo root, fill the files it sources, " +
-            "and re-run to inline real values._");
+            "and re-run to inline real values._" +
+            (missingNote === "" ? "" : `\n\n${missingNote}`));
     }
-    const bullets = [];
+    const bullets = missingNote === "" ? [] : [missingNote];
     if (res.placeholders.length) {
         bullets.push(`- **Fill in (absent from your env files):** ${fmtList(res.placeholders)} — placeholder values above.`);
     }
@@ -610,9 +676,20 @@ function networkSourceCounts(declared, shipped) {
         (overlap > 0 ? ` (${overlap} of its ${declaredSet.size} entries already shipped)` : ""));
 }
 /**
+ * How the printed fingerprint is used: which section's paste block carries it, which
+ * `.bkit/allowlist.json` field records it, and what compares the two.
+ */
+function fingerprintNote(section, field, checker) {
+    return (`\n\nThe paste block in § ${section} carries this value as \`${FINGERPRINT_KEY}\`, and ` +
+        `\`.bkit/allowlist.json\` records it as \`${field}\`. ${checker} compares the two and ` +
+        "warns on a mismatch, then continues. The value is an operator assertion that you pasted " +
+        "this list: the list in the dashboard itself stays unverified. After any " +
+        "`allowed-domains` change, run `bkit upgrade`, then paste the list and the variable again.");
+}
+/**
  * Render the `@@CLOUD_NETWORK_ALLOWLIST@@` region — the whole `## Network access`
- * body. Always emits a **Custom** paste block: the list is the derived shipped bases
- * union whatever the consumer declared, so it is never empty and there is no
+ * body. Always asks for **Limited** with a pasted list: the list is the derived shipped
+ * bases union whatever the consumer declared, so it is never empty and there is no
  * zero-declaration branch. Declaring nothing narrows the list, it does not change the
  * instruction.
  */
@@ -624,10 +701,11 @@ export function renderCloudNetworkAllowlist(cwd) {
             "bkit's own shipped hosts. If you run cloud `/bkit-debug` or e2e against a deployment,\n" +
             "declare your log-backend + app domains there (apex per line) and they join this list._"
         : "";
-    return ("Set to **Custom** and tick **Also include default list of common package\n" +
-        "managers** — this EXTENDS the trusted defaults (package registries, GitHub,\n" +
-        "cloud SDKs), it does not replace them. Paste into the **Allowed domains** field\n" +
-        "(one per line):\n\n" +
+    return ("Select the **Network access** row.\n\n" +
+        "1. Choose **Limited**.\n" +
+        "2. Leave **Allow package managers** checked. It keeps Anthropic's default list: package\n" +
+        "   registries, GitHub and cloud SDKs.\n" +
+        "3. Paste this list into **Allowed domains**, which takes one domain per line.\n\n" +
         "```text\n" +
         domains.join("\n") +
         "\n```\n\n" +
@@ -637,16 +715,10 @@ export function renderCloudNetworkAllowlist(cwd) {
         egressFingerprint(domains) +
         "`._" +
         declaredNote +
-        "\n\nThe fingerprint is also recorded in `.bkit/allowlist.json`. After you paste the list, " +
-        "set `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` to it in the cloud environment's variables (or " +
-        "the setup script); the SessionStart bootstrap compares it with the repo's current " +
-        "fingerprint and warns on a mismatch, then continues. The stamp is an operator " +
-        "assertion that you pasted this list: the deployed dashboard allowlist stays " +
-        "unverified. After any `allowed-domains` change, run `bkit upgrade`, re-paste the list " +
-        "and update the variable." +
-        "\n\nUnder **Trusted**, your app domains and most observability / API hosts are\n" +
-        "unreachable, so cloud `/bkit-debug` gets no runtime logs and e2e can't hit your\n" +
-        "deployment. **Full** works too but opens all egress.");
+        fingerprintNote("Environment variables", "fingerprint", "The SessionStart bootstrap") +
+        "\n\nWithout this list, a session cannot reach your app's domains or most log and API hosts, so\n" +
+        "cloud `/bkit-debug` gets no runtime logs and e2e tests cannot reach your deployment.\n" +
+        "**Full** also works, but it lets a session reach any domain.");
 }
 /**
  * Parent directory Claude Code on the web clones a repo into.
@@ -751,7 +823,7 @@ const TOOLCHAIN_MARKER_LINE = /^# bkit-toolchain:(?:start|end)\n/gm;
  * markers, markers stripped. The pins live once, in `.bkit/shared/.claude/bkit-cloud.md`
  * (where Renovate's regex manager bumps them); every other pasted install script inlines
  * this slice so the cloud toolchains never diverge. Throws when the markers are absent:
- * a Codex doc without its toolchain is a broken paste, not an empty one.
+ * a doc without its toolchain is a broken paste, not an empty one.
  */
 export function extractCloudToolchainScript() {
     const src = fs.readFileSync(path.join(getSharedRoot(), ".claude", "bkit-cloud.md"), "utf-8");
@@ -759,6 +831,76 @@ export function extractCloudToolchainScript() {
     if (!m)
         throw new Error(".claude/bkit-cloud.md template lacks the bkit-toolchain markers");
     return m[1].trim();
+}
+/** The version `{tool}_VERSION` pins in {@link extractCloudToolchainScript}. */
+function toolchainVersion(tool) {
+    const script = extractCloudToolchainScript();
+    const version = new RegExp(`^${tool}_VERSION="([^"]+)"$`, "m").exec(script)?.[1];
+    if (version === undefined)
+        throw new Error(`the cloud toolchain pins no ${tool}_VERSION`);
+    return version;
+}
+/**
+ * How each host's bkit guard names itself when it refuses a command. The name tells the
+ * guard's refusal from the host's own: no host's deny list covers command 9 of
+ * {@link renderCloudFinalCheck}.
+ */
+const GUARD_NAME = {
+    claude: "bkit Claude Code guardrails",
+    cursor: "bkit Cursor guardrails",
+    codex: "bkit Codex guardrails",
+    antigravity: "bkit Antigravity guardrails",
+};
+/** What an answer to command 9 without {@link GUARD_NAME} can mean on this host. */
+const GUARD_MISSING_NOTE = {
+    claude: "",
+    cursor: " Cursor also refuses a command when it cannot run bkit's hook, so a refusal in other words is a failure too.",
+    codex: " Codex Cloud does not run a repo's hooks, so expect the value `.husky/_`, or nothing in a repo without git hooks.",
+    antigravity: " Google's docs do not say that a repo's plugin hooks run in the cloud, so expect this answer.",
+};
+/**
+ * Render the `@@CLOUD_FINAL_CHECK@@` region: one message to paste into a new session, and
+ * what a good answer to each command is. Every host's doc carries the same message; only
+ * the answer to command 9 differs. The expected versions come from the pinned toolchain and
+ * the repo's `packageManager`.
+ *
+ * bkit's shell guard refuses any command that names `core.hooksPath`, so the refusal is the
+ * evidence that the agent hooks run. Git's own hook is checked by its files instead.
+ */
+export function renderCloudFinalCheck(host, cwd) {
+    const pnpm = resolveConsumerPnpm(cwd);
+    const orImage = (tool) => `\`${toolchainVersion(tool)}\`, or the version the machine image already had`;
+    return `Paste this message into a new session in the environment. The check needs no keys and
+changes nothing.
+
+\`\`\`text
+Check this machine and change nothing. A failure is a result: report it and go on to the next command. Run each command on its own, from the repo root, and show me its exact output.
+
+1. node --version
+2. vale --version
+3. gh --version | head -1
+4. jq --version
+5. pnpm -v
+6. pnpm exec bkit help | head -3
+7. ls .husky/pre-push .husky/_/pre-push
+8. cat .bkit/.unavailable
+9. git config --get core.hooksPath
+
+If something refuses command 9, quote the refusal word for word and do not try another way to read the value.
+\`\`\`
+
+<!-- prettier-ignore -->
+| Command | Good result |
+| --- | --- |
+| 1. \`node --version\` | \`v${toolchainVersion("NODE")}\`. An older version means that the session finds the image's own Node before the one that this setup installed. |
+| 2. \`vale --version\` | ${orImage("VALE")}. |
+| 3. \`gh --version\` | ${orImage("GH")}. |
+| 4. \`jq --version\` | ${orImage("JQ")}. |
+| 5. \`pnpm -v\` | ${pnpm === "" ? "The version that `packageManager` in `package.json` names" : `\`${pnpm}\``}. |
+| 6. \`pnpm exec bkit help\` | The first line starts with \`bkit\`. |
+| 7. \`ls .husky/…\` | Both files are listed. If \`.husky/pre-push\` is missing, this repo has no pre-push hook. If only \`.husky/_/pre-push\` is missing, the repo install did not turn the hook on, and a push skips its checks. |
+| 8. \`cat .bkit/.unavailable\` | No such file. If the file exists, each line names a tool whose setup failed, and why. |
+| 9. \`git config …\` | A refusal that names \`${GUARD_NAME[host]}\`, which shows that bkit's agent hooks run. Any other answer (a value, nothing, or a refusal in other words) does not show it: review that session's changes as unguarded.${GUARD_MISSING_NOTE[host]} |`;
 }
 /**
  * Generate `.claude/bkit-cloud.md` — a copy-paste-ready Claude Code on the web setup doc
@@ -791,8 +933,9 @@ export function writeClaudeCloudDoc(cwd, tokens) {
         .replace(/@@CLOUD_USER_SETTINGS@@/g, () => renderCloudUserSettings(cwd))
         .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
         .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
-        .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock(res))
-        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res));
+        .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("claude", res, egressFingerprint(resolveNetworkAllowlist(cwd))))
+        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("claude", cwd));
     const dst = path.join(cwd, CLAUDE_CLOUD_RELPATH);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.writeFileSync(dst, content, "utf-8");
@@ -816,7 +959,7 @@ export function renderCursorContextFetchProvision(cwd) {
     const names = blocks.map(({ name }, i) => `\`${name === "" ? `#${i + 1}` : name}\``);
     return ("\n## Context-fetch CLIs (parity with the Claude setup script)\n\n" +
         `Your \`.agents/context.md\` declares these provision recipes: ${names.join(", ")}. The\n` +
-        "`install` command in `.cursor/environment.json` runs them each snapshot build, after\n" +
+        "`install` command in `.cursor/environment.json` runs them in each Build, after\n" +
         "`pnpm install`, by ending with:\n\n" +
         "```bash\n" +
         "&& pnpm exec bkit context provision\n" +
@@ -845,7 +988,7 @@ export function resolveWidenedNetworkAllowlist(cwd) {
  * with a note that its wildcard reaches every tenant on the platform, the exfiltration
  * path Cursor's docs warn about.
  */
-function renderWidenedNetworkList(cwd, envPlace, checker) {
+function renderWidenedNetworkList(cwd, section, checker) {
     const declared = extractAllowedDomains(cwd);
     const names = [...new Set([...BKIT_SHIPPED_NETWORK_HOSTS, ...declared])].sort();
     const entries = resolveWidenedNetworkAllowlist(cwd);
@@ -865,24 +1008,24 @@ function renderWidenedNetworkList(cwd, envPlace, checker) {
         egressFingerprint(entries) +
         "`._" +
         sharedNote +
-        "\n\nThe fingerprint is also recorded in `.bkit/allowlist.json` as `widenedFingerprint`. " +
-        "After you paste the list, set `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` to it in the " +
-        `${envPlace}; ${checker} compares it with the repo's current ` +
-        "`widenedFingerprint` and warns on a mismatch, then continues. The stamp is an operator " +
-        "assertion that you pasted this list: the deployed dashboard allowlist stays " +
-        "unverified. After any `allowed-domains` change, run `bkit upgrade`, re-paste the list " +
-        "and update the variable.");
+        fingerprintNote(section, "widenedFingerprint", checker));
 }
 /**
- * Render the `@@CURSOR_NETWORK@@` region — Cursor Cloud Agents' egress allowlist
- * (dashboard → Security: "Allow all" / "Default + allowlist" / "Allowlist only"), which
+ * Render the `@@CURSOR_NETWORK@@` region — a Cursor environment's egress allowlist, which
  * takes `*.` patterns (Cursor's own default list is written that way).
  */
 export function renderCursorNetworkAllowlist(cwd) {
-    return ("If your org runs Cloud Agents in **Allowlist only** / **Default + allowlist** mode\n" +
-        "(dashboard → **Security**), add these hosts so cloud `/bkit-debug` + e2e can reach\n" +
-        "bkit's own tooling and your app and log backends:\n\n" +
-        renderWidenedNetworkList(cwd, "Cursor environment's variables (Secrets tab)", "the sessionStart hook"));
+    return ("Cursor has one network setting for your whole account, so it applies to every Cloud Agent you\n" +
+        "start, in every repo.\n\n" +
+        "1. On https://cursor.com/dashboard/cloud-agents, select **Permissions**, then find **Network\n" +
+        "   access**. With **Allow all sites**, the agents reach every site: keep it, and skip step 2, if\n" +
+        "   that is what you want.\n" +
+        "2. Else, choose **Defaults + my allowlist**, which keeps Cursor's default domains, and paste\n" +
+        "   this list. It lets cloud `/bkit-debug` and e2e tests reach bkit's own tooling and your app\n" +
+        "   and log backends. With **My allowlist only**, add your package registries yourself.\n\n" +
+        renderWidenedNetworkList(cwd, "Secrets", "The sessionStart hook") +
+        "\n\nA team admin can lock this setting for everyone. The locked setting then wins, so ask the\n" +
+        "admin to add the entries.");
 }
 /**
  * Generate `.cursor/bkit-cloud.md` — the Cursor Cloud Agents analogue of
@@ -891,7 +1034,7 @@ export function renderCursorNetworkAllowlist(cwd) {
  * selector; on Cursor the toolchain lives in `.cursor/Dockerfile` + the per-snapshot
  * `.cursor/environment.json` `install` (both committed, nothing to paste), so this doc
  * is narrower: it resolves the **dashboard environment variables** to real values from
- * the consumer's `.envrc` (the same tracker-independent set as the Claude doc) and
+ * the consumer's `.envrc` (the same keys as the Claude doc) and
  * surfaces any context-fetch CLIs for parity.
  *
  * Like `.claude/bkit-cloud.md` it is gitignored + chmod 600 and UNTRACKED (never pushed to
@@ -910,8 +1053,9 @@ export function writeCursorCloudDoc(cwd, tokens) {
     // Function-form replacers: resolved secret values may contain `$`, which a string
     // replacement would interpret ($&, $1, …).
     const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
-        .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock(res))
+        .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("cursor", res, egressFingerprint(resolveWidenedNetworkAllowlist(cwd))))
         .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("cursor", cwd))
         .replace(/@@CURSOR_NETWORK@@/g, () => renderCursorNetworkAllowlist(cwd))
         .replace(/@@CURSOR_CONTEXT_FETCH@@/g, () => renderCursorContextFetchProvision(cwd));
     const dst = path.join(cwd, CURSOR_CLOUD_RELPATH);
@@ -921,20 +1065,18 @@ export function writeCursorCloudDoc(cwd, tokens) {
     return true;
 }
 /**
- * Render the `@@CODEX_NETWORK@@` region — Codex Cloud's **Internet access** settings
- * for the environment: the same list as the Cursor doc. Codex's docs describe
- * **Additional allowed domains** as exact hosts (a root domain also allows `www.`) and
- * say nothing of `*.`, so the note marks the wildcard entries untested and names the
- * setting that gets past a host they miss.
+ * Render the `@@CODEX_NETWORK@@` region — the network controls of a Codex Cloud
+ * environment, with the same list as the Cursor doc. Codex's docs describe **Additional
+ * allowed domains** as exact hosts (a root domain also allows `www.`) and name no `*.` form,
+ * so a list with wildcard entries gets a note on what they may leave blocked.
  */
 export function renderCodexNetworkAllowlist(cwd) {
-    return ("Under **Internet access**, keep **Enable package manager domains** on and paste these\n" +
-        "into **Additional allowed domains** (one per line) so cloud `/bkit-debug` + e2e can\n" +
-        "reach bkit's own tooling and your app and log backends:\n\n" +
-        renderWidenedNetworkList(cwd, "Codex environment's variables", "the Install script") +
-        "\n\nThe `*.` entries are untested on Codex: its docs list exact hosts only. If a task\n" +
-        "still cannot reach a subdomain, switch to **Enable all public internet access** (opens\n" +
-        "all egress) or add that exact host.");
+    return ("Under **Network access**:\n\n" +
+        "1. Turn **Allow unrestricted internet access** off.\n" +
+        "2. Turn **Allow package manager domains** on.\n" +
+        "3. Paste this list into **Additional allowed domains**. The field takes the whole list\n" +
+        "   at once.\n\n" +
+        renderWidenedNetworkList(cwd, "Environment variables", "The Install script"));
 }
 /**
  * Generate `.codex/bkit-cloud.md` — the Codex Cloud analogue of `.claude/bkit-cloud.md`:
@@ -942,8 +1084,8 @@ export function renderCodexNetworkAllowlist(cwd) {
  * **Install script** (like Claude's setup script) plus the environment's variables, so
  * this doc carries the Claude template's pinned toolchain slice
  * ({@link extractCloudToolchainScript}), the consumer's corepack pnpm and context-fetch
- * provision recipes, the per-snapshot `pnpm install`, the exact-host network list, and
- * the resolved env block.
+ * provision recipes, the `pnpm install`, the
+ * network list, and the resolved env block.
  *
  * Gitignored + chmod 600 and UNTRACKED like its siblings. Shared by install
  * (runCodexModule) and upgrade. Callers MUST guard on `!dryRun` and on the codex host
@@ -958,13 +1100,46 @@ export function writeCodexCloudDoc(cwd, tokens) {
     // Function-form replacers: resolved secret values may contain `$`, which a string
     // replacement would interpret ($&, $1, …).
     const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
-        .replace(/@@CODEX_TOOLCHAIN@@/g, () => extractCloudToolchainScript())
+        .replace(/@@CLOUD_TOOLCHAIN@@/g, () => extractCloudToolchainScript())
         .replace(/@@CODEX_NETWORK@@/g, () => renderCodexNetworkAllowlist(cwd))
         .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
         .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
-        .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock(res))
-        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res));
+        .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("codex", res, egressFingerprint(resolveWidenedNetworkAllowlist(cwd))))
+        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("codex", cwd));
     const dst = path.join(cwd, CODEX_CLOUD_RELPATH);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, content, "utf-8");
+    fs.chmodSync(dst, 0o600);
+    return true;
+}
+/**
+ * Generate `.agents/plugins/bkit/bkit-cloud.md` — the Antigravity Remote Agents analogue of
+ * `.claude/bkit-cloud.md`: the SAME bkit cloud environment, built by a project **Setup
+ * script** that carries the pinned toolchain slice ({@link extractCloudToolchainScript}), the
+ * consumer's corepack pnpm and context-fetch provision recipes, and the `pnpm install`.
+ * Google documents no network allowlist, so the doc prints no list and no fingerprint.
+ *
+ * Gitignored + chmod 600 and UNTRACKED like its siblings. Shared by install
+ * (runAntigravityModule) and upgrade. Callers MUST guard on `!dryRun` and on the antigravity
+ * host being installed. Returns true when a file was written (false when the template is
+ * absent). Never logs the resolved values.
+ */
+export function writeAntigravityCloudDoc(cwd, tokens) {
+    const src = path.join(getSharedRoot(), ANTIGRAVITY_CLOUD_RELPATH);
+    if (!fs.existsSync(src))
+        return false;
+    const res = resolveCloudEnvVars(cwd);
+    // Function-form replacers: resolved secret values may contain `$`, which a string
+    // replacement would interpret ($&, $1, …).
+    const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
+        .replace(/@@CLOUD_TOOLCHAIN@@/g, () => extractCloudToolchainScript())
+        .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
+        .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
+        .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("antigravity", res, null))
+        .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes(res))
+        .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("antigravity", cwd));
+    const dst = path.join(cwd, ANTIGRAVITY_CLOUD_RELPATH);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.writeFileSync(dst, content, "utf-8");
     fs.chmodSync(dst, 0o600);

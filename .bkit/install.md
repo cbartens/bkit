@@ -508,7 +508,7 @@ bkit uninstall
 bkit uninstall --dry-run
 
 # Uninstall specific modules (targeted — leaves core + the other modules intact)
-bkit uninstall --claude       # removes the claude host only
+bkit uninstall --claude       # removes the claude host and its bkit.cloud.environments ID
 bkit uninstall --auto         # clears the bkit.cloud.agent key (cloud files are copy-and-own)
 
 # Force-delete byte-equal-text files even if consumer modified them

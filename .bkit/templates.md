@@ -155,7 +155,7 @@ Adopt:
 1. Copy the file's blocks below `<!-- bkit:end -->` in `.agents/context.md`: each fetch block you want, its provision block, and its `allowed-domains` and `mcp-servers` blocks. Several blocks of each kind merge.
 2. Replace the placeholders. Commit non-secret selectors inline so cloud agents inherit them.
 3. Set the secret env vars locally (app env via `.envrc`, not `.bkit/.env`) and in each cloud dashboard (`.bkit/cloud.md`).
-4. Run `bkit install`. The provision recipes reach `.claude/bkit-cloud.md`'s setup script and `.codex/bkit-cloud.md`'s install script (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach Claude, Cursor CLI and OpenCode allow rules (and drive the `codex-mcp-approval` check on `.codex/config.toml`; Antigravity uses UI Permission Grants).
+4. Run `bkit install`. The provision recipes reach the scripts in the Claude, Codex and Antigravity setup files, `bkit-cloud.md` (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach Claude, Cursor CLI and OpenCode allow rules (and drive the `codex-mcp-approval` check on `.codex/config.toml`; Antigravity uses UI Permission Grants).
 
 - **If** credentials are missing, or the block hits an API / auth error → it self-skips with `exit 0` and `[context-fetch:<name>] skipped — …` on stderr. `/bkit-debug` narrates that as not checked, never as clean.
 - `TRUNCATED` on stdout means the page cap or a failed later page stopped the read. Raise the block's `*_MAX_PAGES` knob.
@@ -469,7 +469,7 @@ Set `lint` to the value in § Gate tool scripts.
 
 ## direnv — `.envrc`
 
-It loads `.bkit/.env` on `cd`, so local sessions see `BKIT_GH_TOKEN` and the tracker keys. bkit reads your `.envrc` (its `dotenv*` and `unset` lines, never executed) to fill the env blocks of `.claude/bkit-cloud.md` / `.codex/bkit-cloud.md` / `.cursor/bkit-cloud.md`. Preflight's direnv advisories key on it. Reference: https://direnv.net/docs/installation.html.
+It loads `.bkit/.env` on `cd`, so local sessions see `BKIT_GH_TOKEN` and the tracker keys. bkit reads your `.envrc` (its `dotenv*` and `unset` lines, never executed) to fill the env block of every generated `bkit-cloud.md` (`.bkit/cloud.md` § Generated setup files). Preflight's direnv advisories key on it. Reference: https://direnv.net/docs/installation.html.
 
 ```bash
 brew install direnv     # then add the shell hook from the link
@@ -526,11 +526,11 @@ launchctl getenv BKIT_OPENROUTER_API_KEY    # bootstrap proof
 
 ## Cursor — `settings.json`, `environment.json`, `Dockerfile`
 
-These are the editor defaults (`settings.json`: prettier format-on-save, extension recommendations) and the Cursor Cloud Agent image (`environment.json` → `Dockerfile` + per-snapshot `install`). Cloud agents run bkit workflows. `bkit install --auto=cursor` (needs `--tracker=linear`) points at the two cloud files. Reference: https://cursor.com/docs/cloud-agent/setup.
+These are the editor defaults (`settings.json`: prettier format-on-save, extension recommendations) and the Cursor Cloud Agent image (`environment.json` → `Dockerfile` + per-Build `install`). Cloud agents run bkit workflows. `bkit install --auto=cursor` (needs `--tracker=linear`) points at the two cloud files. Reference: https://docs.grok.com/build/agents-window/cloud-agent/setup.
 
 - `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
 - `environment.json` `install`: `pnpm install --frozen-lockfile`, then `vale sync` when `.vale.ini` exists.
-- Secrets: Cloud Agents dashboard → Runtime Secrets (`.bkit/cloud.md`).
+- Dashboard steps and secrets: `.cursor/bkit-cloud.md`.
 - Traps:
   - The corepack pnpm pin must match `packageManager`.
   - Keep the `bkit toolchain` section as shipped, so the template diff on upgrade stays readable.

@@ -18,7 +18,7 @@ const TRACKER_TOKENS = {
     },
 };
 /** The token names `tracker` needs, `BKIT_GH_TOKEN` first. */
-function tokenKeys(tracker) {
+export function tokenKeys(tracker) {
     const own = TRACKER_TOKENS[tracker];
     return own ? ["BKIT_GH_TOKEN", own.key] : ["BKIT_GH_TOKEN"];
 }

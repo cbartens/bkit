@@ -1798,7 +1798,7 @@ Shell `curl` / `wget` carry no row, because Claude rules match a command prefix,
 
 - **If** the workspace is untrusted → every `allow` row above is ignored, and the sole notice is one stderr line that no cloud session surfaces. `deny` still applies. The identical retry of a refused-once command also needs an `allow` row, so the permission system blocks that retry (`providers.md` § Guardrails, live checks).
 
-`bkit install` writes `projects[<repo path>].hasTrustDialogAccepted` into `~/.claude.json` from the generated setup script (`.claude/bkit-cloud.md` § Setup script), which runs as root, pre-clone, pre-Claude, and is snapshotted. `.claude/hooks/bkit-cloud-bootstrap.sh` re-checks the discovered repo root each session and warns on mismatch.
+`bkit install` writes `projects[<repo path>].hasTrustDialogAccepted` into `~/.claude.json` from the generated setup script (`.claude/bkit-cloud.md` § Setup script), which runs as root before Claude, and whose result is saved with the machine. `.claude/hooks/bkit-cloud-bootstrap.sh` re-checks the discovered repo root each session and warns on mismatch.
 
 Auto mode drops broad allow rules that grant arbitrary code execution: blanket `Bash(*)`, wildcarded interpreters, package-manager run commands, `Agent` / `Monitor` rules. Narrow rows (`Bash(npm test)`) survive. `Bash(*)` is a non-auto-mode mechanism only; auto mode runs on classifier verdicts + `autoMode.environment`. The classifier reads `autoMode` from user / managed settings only, never `.claude/settings.json` / `.claude/settings.local.json`, so the setup script seeds it host-side.
 

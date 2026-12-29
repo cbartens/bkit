@@ -94,12 +94,12 @@ Not scanned; run the rollup with `--reachability`.
 <!-- prettier-ignore -->
 | File | Evaluates at import | Downstream files | of which tests |
 | --- | --- | --- | --- |
-| `.bkit/core/engine/shared/text.ts` | `Symbol` | 268 | 165 |
-| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 246 | 153 |
-| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 246 | 153 |
-| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 246 | 153 |
-| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 246 | 153 |
-| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 246 | 153 |
+| `.bkit/core/engine/shared/text.ts` | `Symbol` | 273 | 168 |
+| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 251 | 156 |
+| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 251 | 156 |
+| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 251 | 156 |
+| `.bkit/core/engine/commands/workflow/counters.ts` | `ESCALATE_WORKFLOWS.map` | 251 | 156 |
+| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 251 | 156 |
 
 1 further file nothing imports, though an entrypoint is supposed to do work when it loads. In the JSON report only.
 
@@ -128,7 +128,7 @@ flowchart LR
     n_bkit_core_engine_checks["checks<br/>374 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
     n_bkit_core_engine_commands["commands<br/>3016 symbols · 68 files"]
-    n_bkit_core_engine_install["install<br/>532 symbols · 22 files"]
+    n_bkit_core_engine_install["install<br/>544 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>306 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>332 symbols · 15 files<br/>1 open finding"]
@@ -137,8 +137,8 @@ flowchart LR
   nscripts_harvest["scripts/harvest<br/>178 symbols · 4 files"]
   n_bkit_core_engine_commands -->|688| n_bkit_core_engine_ledgers
   n_bkit_core_engine_commands -->|607| n_bkit_core_engine_shared
-  n_bkit_core_engine_commands -->|257| n_bkit_core_engine_install
-  n_bkit_core_engine_install -->|211| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|261| n_bkit_core_engine_install
+  n_bkit_core_engine_install -->|215| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|171| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|100| n_bkit_core_engine_checks
   n_bkit_core_engine_checks -->|99| n_bkit_core_engine_install
@@ -146,8 +146,8 @@ flowchart LR
   n_bkit_core_engine_commands -->|75| n_bkit_core_engine_render
   n_bkit_core_engine_cli -->|35| n_bkit_core_engine_commands
   n_bkit_core_engine_ledgers -->|24| n_bkit_core_engine_shared
+  n_bkit_core_engine_install -->|22| n_bkit_core_engine_checks
   nscripts_harvest -->|20| n_bkit_core_engine_commands
-  n_bkit_core_engine_install -->|19| n_bkit_core_engine_checks
   nscripts_harvest -->|19| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|18| n_bkit_core_engine_commands
   n_bkit_core_engine_shared -->|16| n_bkit_core_engine_install
@@ -230,7 +230,7 @@ flowchart LR
     n_bkit_core_engine_commands_install_install[".bkit/core/engine/commands/install/install<br/>12 symbols · 1 files"]
     n_bkit_core_engine_commands_install_uninstall[".bkit/core/engine/commands/install/uninstall<br/>31 symbols · 1 files"]
     n_bkit_core_engine_commands_install_upgrade[".bkit/core/engine/commands/install/upgrade<br/>18 symbols · 1 files"]
-    n_bkit_core_engine_install_cloud_env[".bkit/core/engine/install/cloud-env<br/>54 symbols · 1 files"]
+    n_bkit_core_engine_install_cloud_env[".bkit/core/engine/install/cloud-env<br/>66 symbols · 1 files"]
     n_bkit_core_engine_install_manifest[".bkit/core/engine/install/manifest<br/>35 symbols · 1 files"]
     n_bkit_core_engine_install_modules_index[".bkit/core/engine/install/modules/index<br/>13 symbols · 1 files"]
     n_bkit_core_engine_install_version_file[".bkit/core/engine/install/version-file<br/>19 symbols · 1 files"]
@@ -439,6 +439,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_workflows -->|19| n_bkit_core_engine_commands_workflow_open_decision
   n_bkit_core_engine_commands_workflow_prs -->|18| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_steps -->|18| n_bkit_core_engine_ledgers_status
+  n_bkit_core_engine_commands_install_upgrade -->|17| n_bkit_core_engine_install_cloud_env
   n_bkit_core_engine_commands_workflow_branches -->|17| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_open_decision -->|17| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_steps -->|17| n_bkit_core_engine_commands_workflow_context
@@ -467,7 +468,6 @@ flowchart LR
   n_bkit_core_engine_install_modules_core -->|15| n_bkit_core_engine_shared_settings
   n_bkit_core_engine_checks_after_managed -->|14| n_bkit_core_engine_install_managed_block
   n_bkit_core_engine_commands_install_upgrade -->|14| n_bkit_core_engine_install_version_file
-  n_bkit_core_engine_commands_install_upgrade -->|14| n_bkit_core_engine_install_cloud_env
   n_bkit_core_engine_commands_workflow_branches -->|14| n_bkit_core_engine_commands_workflow_prs
   n_bkit_core_engine_commands_workflow_context -->|14| n_bkit_core_engine_commands_workflow_test_identity
   n_bkit_core_engine_commands_workflow_context -->|14| n_bkit_core_engine_commands_workflow_status
@@ -626,6 +626,8 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_commands_workflow_worktrees
   n_bkit_core_engine_commands_workflow_workflows -->|7| n_bkit_core_engine_commands_workflow_summary
   n_bkit_core_engine_commands_workflow_worktrees -->|7| n_bkit_core_engine_ledgers_telemetry
+  n_bkit_core_engine_install_cloud_env -->|7| n_bkit_core_engine_shared_package_roots
+  n_bkit_core_engine_install_cloud_env -->|7| n_bkit_core_engine_install_placeholders
   n_bkit_core_engine_install_modules_cursor -->|7| n_bkit_core_engine_install_write
   n_bkit_core_engine_install_modules_opencode -->|7| n_bkit_core_engine_render_hosts
   n_bkit_core_engine_install_network_allowlist -->|7| n_bkit_core_engine_install_cloud_env
@@ -671,8 +673,6 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_workflows -->|6| n_bkit_core_engine_commands_workflow_steps
   n_bkit_core_engine_commands_workflow_workflows -->|6| n_bkit_core_engine_shared_json
   n_bkit_core_engine_commands_workflow_workflows -->|6| n_bkit_core_engine_commands_ci_ci
-  n_bkit_core_engine_install_cloud_env -->|6| n_bkit_core_engine_shared_package_roots
-  n_bkit_core_engine_install_cloud_env -->|6| n_bkit_core_engine_install_placeholders
   n_bkit_core_engine_install_modules_claude -->|6| n_bkit_core_engine_install_cloud_env
   n_bkit_core_engine_install_modules_opencode -->|6| n_bkit_core_engine_shared_json
   n_bkit_core_engine_tools_instructions_sources -->|6| n_bkit_core_engine_install_shell_permissions

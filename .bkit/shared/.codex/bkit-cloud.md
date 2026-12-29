@@ -9,33 +9,50 @@
 > Regenerated on every `bkit install` / `bkit upgrade`. Full reference (PAT
 > permissions, sharing across repos): `.bkit/cloud.md`.
 
-This is the Codex twin of `.claude/bkit-cloud.md`: the **same bkit cloud environment**,
-built by Codex's mechanics — a pasted **Install script** plus the environment's
-variables. Cloud tasks can't see your local direnv, user-level pnpm token, or GitHub
-Actions secrets.
+This file sets up one Codex Cloud environment for this repo, with the same tools as the
+Claude and Cursor environments. Work through the sections in order. Each fenced block is one
+thing to paste. A cloud task cannot see your local direnv, your user-level pnpm token or your
+GitHub Actions secrets.
 
-## 1 · Where
+## 1 · GitHub access
 
-ChatGPT → **Settings > Codex Cloud > Environments** → **Create environment** → pick
-this repo → name it **{{PROJECT_NAME}}** (one env per repo — secrets are per-repo) →
-fill the fields below → save.
+Codex pushes through the GitHub app `ChatGPT Codex Connector`. A push is refused with a 403
+error when the app has no access to this repo.
 
-## 2 · Network access
+1. On GitHub, open **Settings** > **Applications** > **Installed GitHub Apps**. For a repo that
+   an organization owns, open that organization's **Settings** > **GitHub Apps** instead.
+2. Select **Configure** next to `ChatGPT Codex Connector`. If the app is not listed, connect
+   GitHub when § 2 prompts you, then come back to this step.
+3. Under **Repository access**, include this repo, then select **Save**.
 
-@@CODEX_NETWORK@@
+## 2 · Create the environment
+
+1. Open https://chatgpt.com/settings/codex-cloud and select **Create environment**.
+2. Select this repo, and connect GitHub if ChatGPT prompts you.
+3. Name the environment **{{PROJECT_NAME}}**. Create one environment per repo, because the keys
+   belong to one repo.
+4. Select **Get started**. Codex starts a machine, inspects the repo and proposes a setup of its
+   own, which the next sections replace. Do not publish yet.
+5. Go back to https://chatgpt.com/settings/codex-cloud and select **Edit** in the environment's
+   **…** menu. Do §§ 3 to 5 on that page. Settings that you type into the chat's own panel are lost
+   when publishing fails.
 
 ## 3 · Install script
 
-Paste into the **Install script** field. Same pinned, sha256-checked toolchain as the
-Claude setup script, plus the repo install Claude runs from its bootstrap hook:
+Replace whatever the **Install script** field holds with this script. It installs the pinned
+tools, each checked against its sha256, then the repo's dependencies. Codex runs it as the user
+`agent`, who has no root access, so the tools go into that user's `~/.local`.
 
 ```bash
 #!/bin/bash
 set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 # Recorded first: the toolchain's download steps `cd /tmp`, where no repo is found.
+# Codex cloud reaches the internet through a proxy, which Node's own downloads (corepack) skip
+# unless this is set.
+export NODE_USE_ENV_PROXY=1
 
-@@CODEX_TOOLCHAIN@@
+@@CLOUD_TOOLCHAIN@@
 
 @@CLOUD_COREPACK@@
 
@@ -44,6 +61,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; fi
 if [ -f .vale.ini ]; then vale sync; fi
+
 if [ -n "${BKIT_GH_TOKEN:-}" ]; then
   printf '%s' "$BKIT_GH_TOKEN" | gh auth login --with-token \
     || echo "[cloud-setup] gh auth login failed (non-blocking); gh will be unauthenticated" >&2
@@ -70,47 +88,97 @@ fi
 echo "cloud setup done: node $(node --version), $(vale --version), $(gh --version | head -1), jq $(jq --version), pnpm $(pnpm -v)${BKIT_UNAVAILABLE:+ — UNAVAILABLE: $BKIT_UNAVAILABLE (see .bkit/.unavailable)}"
 ```
 
-## 4 · Environment variables
+Leave **Start skill** as it is. bkit does not use it.
 
-Paste into **Environment variables** (**Paste your .env or type a key**):
+## 4 · Network access
 
-```dotenv
+@@CODEX_NETWORK@@
+
+**Limit Git access to selected repositories** is optional. With it on, `git` and `gh` reach only
+the repos you selected, and `gh` cannot search across repositories.
+
+## 5 · Environment variables
+
+Select **Manage** beside **Environment variables**, paste the block into **Paste your .env or
+type a key**, then select **Save**.
+
 @@CLOUD_ENV_VARS@@
-```
+
+### Notes
 
 @@CLOUD_ENV_NOTES@@
 
-- **Environment variables** reach every program as-is — MCP servers, `gh`, `pnpm` and
-  bkit read them from the process env. Every line above goes here.
-- **Network secrets** (Key, Value, **Allowed domains**) are optional hardening for a
-  token used ONLY over HTTP to known hosts: programs see a placeholder and the proxy
-  swaps in the real value for the allowed destinations, during setup and tasks. A
-  token a program reads directly (e.g. `printf '%s' "$BKIT_GH_TOKEN" | gh auth login`)
-  breaks there — keep those as environment variables.
-- **Personal vault** shares a secret across **All environments** or **Selected
-  environments** — use it for a token several repos reuse (e.g. `BKIT_GH_TOKEN`).
-- `BKIT_GH_TOKEN` PAT permissions (fine-grained for one owner, classic across owners) are
-  documented in `.bkit/cloud.md` § `BKIT_GH_TOKEN` — token permissions (identical scope
-  to the Claude side).
+- Put every key under **Environment variables**, not under **HTTP secrets**. A program sees only
+  a placeholder for an HTTP secret (the docs also call it a network secret), so a program that
+  reads the token itself fails, as `gh auth login --with-token` does.
+- To reuse one token in several repos, save it once under **Settings** > **Codex Cloud** >
+  **Personal vault**, and choose the environments under **Applies to**.
+- The permissions that `BKIT_GH_TOKEN` needs are in `.bkit/cloud.md` § `BKIT_GH_TOKEN` — token
+  permissions.
 
-## 5 · Hooks and guardrails
+## 6 · Run the script and publish
 
-Repository skills (`.agents/skills/bkit-*`, invoked `$bkit-design`) load in cloud
-tasks. Codex's cloud docs say nothing about **hooks**: treat GateGuard, ReadGuard and
-the guardrails hook from `.codex/hooks.json` as **unproven** in cloud tasks — review
-cloud diffs as unguarded. Locally those hooks fire only once the `.codex/` layer is
-trusted (`.bkit/providers.md` § Codex CLI — three deviations).
+Publishing saves a copy of the setup machine, and every new task starts from that copy, so
+the script must succeed on that machine before you publish.
 
-## 6 · Verify (first task)
+1. Select **Save** on the settings page.
+2. Select **Continue setup** in the environment's **…** menu. A chat opens with the saved settings.
+   Its machine needs about a minute to start.
+3. Paste this message into that chat:
+
+   ```text
+   Run the saved Install script exactly as it is, from the repository root, outside the sandbox because it installs into the home folder. Show me the exit code and the last 60 lines of its output. If it fails, stop and show me the error. Do not write another setup and do not edit any tracked file.
+   ```
+
+4. Check that the exit code is 0 and that the last line starts with `cloud setup done:`. Read every
+   `WARNING` line.
+5. Open the chat's **Cloud environment** panel and check that the **Install script** field still
+   holds the script from § 3. If you change a setting there, select **Apply to this chat**, and run
+   the script again.
+6. Select **Save for future chats**. This publishes the environment, and it can also be named
+   **Save and publish**. Wait for **Environment published**.
+
+## 7 · Environment ID
+
+A script starts a task in this environment by its ID. Without `--env`, the task does not use
+this environment.
 
 ```bash
-node --version && vale --version && gh --version && jq --version && pnpm -v && gh auth status
+codex exec --cloud --env {ID} "Run node --version and show me the output."
 ```
 
-`node --version` must print the `NODE_VERSION` from the install script. An older
-version means the task `PATH` puts the image's own Node ahead of `/usr/local/bin`.
+Open the environment's settings (**…** > **Edit**). The ID is the `configId` value in the browser's
+address, in the form `{letters and digits}~asenvcfg_{letters and digits}`. The address shows the `~`
+as `%7E`: write `~`. `CODEX_ENVIRONMENT_ID` on a cloud machine is another ID, which `--env` refuses.
 
----
+Prove the ID with the command above: it must print the Node version that § 8 lists.
 
-`BKIT_GH_TOKEN` PAT permissions, the one-environment-per-repo rationale and the
-cloud-agent support matrix all live in `.bkit/cloud.md` § Codex Cloud.
+Record the proved ID as `bkit.cloud.environments.codex` in `package.json`, the one place for it in
+this repo. The ID is not a secret.
+
+## 8 · Check the environment
+
+Select **New chat**. It starts on **Default environment**, a bare machine without this setup. Select
+that name, point at **Cloud**, and choose this environment. You must do this for every new chat.
+
+@@CLOUD_FINAL_CHECK@@
+
+Command 7 shows Git's own hook, and command 9 shows bkit's agent hooks. On Codex the first works and
+the second does not (§ 9).
+
+## 9 · Hooks and guardrails
+
+bkit's agent hooks do not run in Codex Cloud. A cloud task does not run the hooks in a repo's
+`.codex/hooks.json`, and the only file that could force them, under `/etc/codex`, needs root access.
+GateGuard, ReadGuard and the guardrails hook therefore never check a cloud task: review its changes
+as unguarded. The git pre-push hook is installed, and skills (`.agents/skills/bkit-*`, for example
+`$bkit-design`) load.
+
+## 10 · Update the environment
+
+After a `bkit upgrade` that changes this file:
+
+1. Open https://chatgpt.com/settings/codex-cloud, and select **Edit** in the environment's **…**
+   menu.
+2. Paste the changed blocks again, then run the script and publish as in § 6. Existing tasks keep
+   the old setup, so start a new task.

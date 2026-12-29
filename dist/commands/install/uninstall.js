@@ -39,7 +39,7 @@ import { applyModelOverrides, buildOpencodeModelLookup, extendLookupsWithRaised,
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { SEEDED_BKIT_DEFAULTS } from "../../install/modules/core.js";
-import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, } from "../../install/cloud-env.js";
+import { ANTIGRAVITY_CLOUD_RELPATH, CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, } from "../../install/cloud-env.js";
 import { LOG_PREFIX, setLogPrefix } from "../../shared/log-prefix.js";
 import { isOpencodeSubstringFetchKey, redactUrlParts } from "../../checks/before/files.js";
 import { unusedTrackerMcpServers } from "../../checks/before/mcp.js";
@@ -795,7 +795,7 @@ export async function runUninstall(modules, ctx) {
             }
         }
     }
-    // Remove each uninstalled host's generated `<host>/bkit-cloud.md` (untracked,
+    // Remove each uninstalled host's generated `bkit-cloud.md` (untracked,
     // gitignored — holds resolved secrets). Not in the manifest, so the table-driven pass
     // never sees them; delete explicitly so a live-secrets file is never left behind.
     // Pushed to result.deleted so a dry-run reports them too.
@@ -803,6 +803,7 @@ export async function runUninstall(modules, ctx) {
         ["claude", CLAUDE_CLOUD_RELPATH],
         ["cursor", CURSOR_CLOUD_RELPATH],
         ["codex", CODEX_CLOUD_RELPATH],
+        ["antigravity", ANTIGRAVITY_CLOUD_RELPATH],
     ];
     for (const [host, relPath] of cloudDocs) {
         if (!moduleList.includes(host))
@@ -901,8 +902,12 @@ export async function runUninstall(modules, ctx) {
     }
     return result;
 }
-/** `package.json` `bkit.*` keys (dotted paths) each module records on install. */
+/** `package.json` `bkit.*` keys (dotted paths) that belong to each module. */
 const MODULE_BKIT_KEYS = {
+    // Each host's cloud environment ID, recorded by a person; the setup doc says how.
+    claude: ["cloud.environments.claude"],
+    cursor: ["cloud.environments.cursor"],
+    codex: ["cloud.environments.codex"],
     cloud: ["cloud.agent"],
     opencode: ["providers.opencode.default", "providers.opencode.installed"],
 };
@@ -926,7 +931,8 @@ function seededValue(key) {
 /**
  * Reset the `bkit.*` keys recorded by the modules in `moduleList` to the value install
  * seeds (`""` / `[]`, read as unset), keeping the package.json indent. Deleting them
- * would leave `bkit check` reporting the seeded key as missing. Lists each reset key in
+ * would leave `bkit check` reporting the seeded key as missing. A key install does not seed
+ * is deleted, with its parent once that is empty. Lists each reset key in
  * `result.stripped`; a dry run lists without writing.
  */
 function stripModuleBkitKeys(moduleList, ctx, result) {
@@ -954,7 +960,17 @@ function stripModuleBkitKeys(moduleList, ctx, result) {
         return;
     for (const k of reset) {
         const segs = k.split(".");
-        objectAt(bkit, segs.slice(0, -1))[segs[segs.length - 1]] = seededValue(k);
+        const parent = objectAt(bkit, segs.slice(0, -1));
+        const seeded = seededValue(k);
+        if (seeded === undefined) {
+            delete parent[segs.at(-1)];
+            if (Object.keys(parent).length === 0) {
+                delete objectAt(bkit, segs.slice(0, -2))[segs.at(-2)];
+            }
+        }
+        else {
+            parent[segs.at(-1)] = seeded;
+        }
         result.stripped.push(`package.json#bkit.${k}`);
     }
     console.log(`${ctx.logPrefix}${ctx.dryRun ? " [dry-run]" : ""} package.json: reset bkit.${reset.join(", bkit.")} to unset`);

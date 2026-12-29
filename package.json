@@ -275,7 +275,11 @@
     },
     "cloud": {
       "comments": "agent: cloud agent that takes the next phase after CI: claude, opencode, codex, cursor or none. Read .bkit/cloud.md § Routing decision.",
-      "agent": "claude"
+      "agent": "claude",
+      "environments": {
+        "codex": "dd85f2f5-fb7f-4dba-b394-f842bc0cff75~asenvcfg_d3a2463803ec819182b4d8abcf2754d0",
+        "cursor": "2bc0a515-0120-11f2-88af-d6c969ff3bb3"
+      }
     },
     "dependencies": {
       "comments": "updater: renovate, dependabot or none; must match the config in the repo. Read .bkit/install.md § Optional post-install decisions.",

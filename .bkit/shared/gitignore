@@ -62,10 +62,11 @@ docs/plans/*/logs/**/.rebase-failed
 .claude/scheduled_tasks.lock
 
 # Cloud setup docs — `bkit install` inlines resolved .envrc secrets; never commit.
-# One per host: .claude/bkit-cloud.md (Claude Code web), .cursor/bkit-cloud.md (Cursor Cloud Agents), .codex/bkit-cloud.md (Codex Cloud)
+# One per host: .claude/bkit-cloud.md (Claude Code web), .cursor/bkit-cloud.md (Cursor Cloud Agents), .codex/bkit-cloud.md (Codex Cloud), .agents/plugins/bkit/bkit-cloud.md (Antigravity Remote Agents)
 .claude/bkit-cloud.md
 .cursor/bkit-cloud.md
 .codex/bkit-cloud.md
+.agents/plugins/bkit/bkit-cloud.md
 
 # Claude native worktrees (isolation:worktree / EnterWorktree) — transient full-tree
 # copies; ignore or bkit:slop:delta double-counts the checkout

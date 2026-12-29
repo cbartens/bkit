@@ -52,7 +52,7 @@ if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && command -v jq >/dev/null 2>&1; then
   TRUST_FILE="${CLAUDE_CONFIG_DIR:-${HOME:-}}/.claude.json"
   TRUSTED=$(jq -r --arg p "$TRUST_ROOT" '.projects[$p].hasTrustDialogAccepted // false' "$TRUST_FILE" 2>/dev/null || printf 'false')
   if [ "$TRUSTED" != "true" ]; then
-    log "WORKSPACE NOT TRUSTED at $TRUST_ROOT -- Claude Code is ignoring EVERY permissions.allow row in .claude/settings.json for this session (deny/ask still apply, so destructive-op gating is unaffected). This container clones to a different path than the setup script baked in. Fix: re-paste the setup script from .claude/bkit-cloud.md section 4, which re-stamps the cache-bust line and rebuilds the snapshot."
+    log "WORKSPACE NOT TRUSTED at $TRUST_ROOT -- Claude Code is ignoring EVERY permissions.allow row in .claude/settings.json for this session (deny/ask still apply, so destructive-op gating is unaffected). This container clones to a different path than the setup script baked in. Fix: re-paste the setup script from .claude/bkit-cloud.md section 3, which re-stamps the cache-bust line and rebuilds the snapshot."
   fi
 fi
 

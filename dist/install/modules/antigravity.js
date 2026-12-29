@@ -7,6 +7,7 @@ import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { stampManagedVersion } from "../version-file.js";
 import { ANTIGRAVITY_AGENTS_DIR, applyAntigravityPrompt, applyAntigravitySkill, rewritePromptFrontmatter, } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
+import { ANTIGRAVITY_CLOUD_RELPATH, writeAntigravityCloudDoc } from "../cloud-env.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -22,6 +23,7 @@ import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite 
 //   .agents/plugins/bkit/skills/bkit-<wf>/SKILL.md — workflow entry points (skills)
 //   .agents/plugins/bkit/agents/<name>.md         — subagent prompt definitions
 //   .agents/plugins/bkit/hooks.json + hooks/      — SessionStart + PreToolUse hooks
+//   .agents/plugins/bkit/bkit-cloud.md            — generated cloud setup doc (gitignored)
 //
 // `.agents/` ROOT stays the dedicated Codex install: Codex workflow skills live at
 // `.agents/skills/bkit-<wf>/SKILL.md` and this module never writes there.
@@ -216,6 +218,14 @@ export function runAntigravityModule(ctx) {
             if (ws.writes.length > prevLen)
                 console.log(`${logPrefix} ${tag}antigravity: ${railDst}`);
         }
+    }
+    // Generated copy-paste-ready Remote Agents setup doc. Twin of `.claude/bkit-cloud.md`
+    // (runClaudeModule): UNTRACKED + gitignored, inlines REAL secret values resolved from
+    // `.envrc`, never enters ws.writes / canonicalHashes / `bkit check` drift. Skipped on
+    // dry-run (`bkit check`), which never writes secrets. Upgrade regenerates it via the same
+    // helper (see runUpgrade caller).
+    if (!dryRun && writeAntigravityCloudDoc(process.cwd(), ctx.tokens)) {
+        console.log(`${logPrefix} ${tag}antigravity: ${ANTIGRAVITY_CLOUD_RELPATH} (generated — gitignored, holds resolved secrets)`);
     }
     advisories.push({
         id: "antigravity-setup",

@@ -692,6 +692,29 @@ describe("targeted uninstall drops the module's bkit.* keys", () => {
     });
   });
 
+  it("a host's uninstall removes only its own cloud environment ID", async () => {
+    seed({
+      cloud: { agent: "claude", environments: { claude: "env_fake", codex: "codex-fake" } },
+    });
+    const result = await runUninstall(["codex"], makeCtx());
+    expect(readBkit()).toEqual({
+      cloud: { agent: "claude", environments: { claude: "env_fake" } },
+    });
+    expect(result.stripped).toContain("package.json#bkit.cloud.environments.codex");
+  });
+
+  it("the last host's uninstall removes bkit.cloud.environments itself", async () => {
+    seed({ cloud: { agent: "none", environments: { cursor: "cursor-fake" } } });
+    await runUninstall(["cursor"], makeCtx());
+    expect(readBkit()).toEqual({ cloud: { agent: "none" } });
+  });
+
+  it("--auto keeps the cloud environment IDs", async () => {
+    seed({ cloud: { agent: "claude", environments: { claude: "env_fake" } } });
+    await runUninstall(["cloud"], makeCtx());
+    expect(readBkit()).toEqual({ cloud: { agent: "", environments: { claude: "env_fake" } } });
+  });
+
   it("a dry run lists the keys and writes nothing", async () => {
     seed({ cloud: { agent: "cursor" } });
     const before = fs.readFileSync(path.join(tmpDir, "package.json"), "utf-8");

@@ -9,76 +9,105 @@
 > Regenerated on every `bkit install` / `bkit upgrade`. Full reference (PAT
 > permissions, tracker dispatch, sharing across repos): `.bkit/cloud.md`.
 
-This is the Cursor twin of `.claude/bkit-cloud.md`: the **same bkit cloud environment**,
-built by a different mechanic. Cursor **Cloud Agents**
-bake the toolchain (vale, gh, jq, python3, corepack pnpm) into `.cursor/Dockerfile`,
-and run the per-snapshot install from `.cursor/environment.json` — both ship in the
-repo, nothing to paste. The only thing you add in the dashboard is the **secrets**
-below.
+This file sets up one Cursor Cloud Agent environment for this repo, with the same tools as the
+Claude and Codex environments. Work through the sections in order. Cursor's docs call the product
+Grok Build, and its dashboard is on `cursor.com`. A Cloud Agent cannot see your local direnv, your
+user-level pnpm token or your GitHub Actions secrets.
 
-## 1 · Where
+## 1 · Commit the two setup files
 
-Cloud Agents dashboard → **https://cursor.com/dashboard/cloud-agents** → your
-environment → **Secrets** tab. (Secrets are scoped per environment — one set does not
-leak to another. See `.bkit/cloud.md` § Sharing across repos → Cursor.)
+Cursor builds the machine from two files in the repo, so there is no script to paste:
 
-## 2 · Secrets
+- `.cursor/Dockerfile` installs the pinned tools: Node, vale, gh, jq, python3 and pnpm.
+- `.cursor/environment.json` names that Dockerfile and the `install` command, which installs the
+  repo's dependencies.
 
-Add **each** line below as a secret (Name = the key, Value = the value). Set the
-**type** per the rule below — for bkit's tokens use **Runtime Secret**:
+Both must be on the repo's default branch, because Cursor reads them there. If one is missing,
+copy it from `.bkit/templates/.cursor/`, then commit and push it. In the Dockerfile, keep the
+`bkit toolchain` section as it is and make your own changes outside it.
 
-- **Runtime Secret** — loaded into the agent's environment **but redacted from the
-  agent's transcript/commits**. Use this for every token below: MCP servers, `gh`,
-  `pnpm`, and `bkit-preflight.sh` read them from the process env, while the agent never
-  sees the raw value. (Still visible to a human in the Terminal — that's expected.)
-- **Environment Variable** — visible to the agent; only for non-secret config.
-- **Build Secret** — Docker-build-time only; not needed unless you move the
-  `pnpm` auth into the Dockerfile (bkit runs it in `environment.json` `install`).
+## 2 · Create the environment
 
-```dotenv
-@@CLOUD_ENV_VARS@@
-```
+Create exactly one saved environment for this repo. A request that starts an agent on a branch
+cannot also name the environment, so Cursor picks one itself: a personal environment first, then
+a team one. A second environment makes that pick a guess.
 
-@@CLOUD_ENV_NOTES@@
+1. Open https://cursor.com/dashboard/cloud-agents and select **Environments**. If it already lists an environment for this
+   repo, open that one. Else, select **New environment** and choose this repo.
+2. Do not select **Start agent**. That lets an agent write a setup of its own.
+3. Name the environment **{{PROJECT_NAME}}**.
+4. Set **environment.json location** to this repo's `.cursor/environment.json`. A new environment
+   starts with **None (skip environment.json)**, which ignores both files from § 1.
+5. Save. Saving starts a Build, which is Cursor's word for preparing the machine.
 
-- `GITHUB_ISSUE_ID` (GitHub tracker) / `LINEAR_ISSUE_ID` (Linear tracker) are injected
-  **per session** by the Cursor integration — do **not** add them here.
-- `BKIT_GH_TOKEN` PAT permissions (fine-grained for one owner, classic across owners) are documented in `.bkit/cloud.md`
-  § `BKIT_GH_TOKEN` — token permissions (identical scope to the Claude side).
-- Secrets are encrypted at rest and in transit and scoped to the environment.
+With that file selected, the dashboard's build settings are read-only. To change the setup, commit
+a change to the file.
 
-## 3 · Toolchain (in-repo — nothing to paste)
-
-The base image bakes the **same tools at the same versions as the Claude setup
-script** — vale 3.26.0, gh, jq, python3, corepack-pinned pnpm — so both clouds run an
-identical bkit toolchain:
-
-- `.cursor/Dockerfile` — image build, your copy of the template (keep its
-  `bkit toolchain` section as shipped; set Node major / Playwright / extra apt deps
-  outside it).
-- `.cursor/environment.json` — per-snapshot `install` (`pnpm install
-  --frozen-lockfile` + `vale sync` + `pnpm exec bkit context provision`), the analogue
-  of Claude's `.claude/hooks/bkit-cloud-bootstrap.sh`. (`install` / `start` / `terminals` are the
-  environment.json fields Cursor runs.)
-
-After changing either, run `pnpm bkit install` and commit — the first session
-rebuilds the image; later sessions reuse cached layers.
-
-## 4 · Network access
+## 3 · Network access
 
 @@CURSOR_NETWORK@@
 @@CURSOR_CONTEXT_FETCH@@
-## 5 · Verify (first session)
+## 4 · Secrets
 
-```bash
-vale --version && gh --version && jq --version && pnpm -v && python3 --version
-```
+1. On https://cursor.com/dashboard/cloud-agents, select **Secrets**, then **New secret**.
+2. Paste the whole block into the **Name** field. Cursor splits it into one secret per line.
+3. Keep the type **Runtime secret**. Programs read it as an environment variable, and Cursor hides
+   its value from logs.
+4. Under **Apply to**, choose this repo. The default, **All repositories**, gives these keys to the
+   agents of every repo.
+5. Select **Save secrets**. Cursor never shows the values again.
 
-Your `/bkit-*` commands and bkit subagents load automatically from the committed
-`.cursor/` mirror — nothing to configure for those.
+@@CLOUD_ENV_VARS@@
+
+### Notes
+
+@@CLOUD_ENV_NOTES@@
+
+- The **Secrets** tab lists each secret's name and the repos that get it. Check there that every
+  name in the block is listed for this repo.
+- Do not use the type **HTTP secret** for these keys. Programs on the machine see only a
+  placeholder for it, so `gh auth login --with-token` fails.
+- Cursor sets `GITHUB_ISSUE_ID` (GitHub tracker) or `LINEAR_ISSUE_ID` (Linear tracker) itself in
+  each session. Do not add them here.
+- The permissions that `BKIT_GH_TOKEN` needs are in `.bkit/cloud.md` § `BKIT_GH_TOKEN` — token
+  permissions.
+
+## 5 · Wait for a good Build
+
+1. Open the environment and find **Builds** on its page. Changing a secret starts another Build, so look at the
+   newest one.
+2. Wait until that Build has succeeded and is the active Build. Agents start from the active
+   Build. Until the first one succeeds, they start on a machine without this setup.
+3. If the Build failed, open it, read its log, fix the cause, then select **Trigger build**.
+
+## 6 · Check the environment
+
+Start a Cloud Agent on this repo's default branch.
+
+@@CLOUD_FINAL_CHECK@@
+
+The machine also has Python: `python3 --version` prints a version.
+
+The `/bkit-*` commands and bkit's subagents load from the committed `.cursor/` folder and
+need no setup.
+
+## 7 · Environment ID
+
+Open the environment in the dashboard. The ID is the last part of the address:
+`https://cursor.com/dashboard/cloud-agents/environments/{ID}`.
+
+Record the ID as `bkit.cloud.environments.cursor` in `package.json`, the one place for it in this
+repo. The ID is not a secret.
+
+## 8 · Update the environment
+
+After a `bkit upgrade` that changes this file, or a change to one of the two files in § 1:
+
+1. Commit and push the changed files to the default branch.
+2. Change the secrets and the network list that differ.
+3. Select **Trigger build** on the environment's page, and wait as in § 5.
 
 ---
 
-Tracker dispatch (GitHub PR-label automation / Linear `@cursor` mention), the
-`BKIT_GH_TOKEN` PAT permission table, and the one-environment-per-repo rationale all
-live in `.bkit/cloud.md` § Cursor Cloud Agents.
+Starting an agent from the tracker (a GitHub label, or `@cursor` in Linear) and sharing keys across
+repos are in `.bkit/cloud.md` § Cursor Cloud Agents.

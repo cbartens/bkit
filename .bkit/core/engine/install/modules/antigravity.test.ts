@@ -315,6 +315,24 @@ describe("runAntigravityModule", () => {
     expect(ctx.advisories.some((a) => a.id === "antigravity-setup")).toBe(true);
   });
 
+  it("writes the cloud setup doc at 0600, and its own sweeps leave it there", () => {
+    const doc = path.join(tmpDir, ANTIGRAVITY_PLUGIN_DIR, "bkit-cloud.md");
+    const ctx = makeCtx();
+    runAntigravityModule(ctx);
+    expect(fs.statSync(doc).mode & 0o777).toBe(0o600);
+    // Untracked: its values are this machine's own.
+    expect(ctx.ws.writes.map((w) => w.path)).not.toContain(
+      path.join(ANTIGRAVITY_PLUGIN_DIR, "bkit-cloud.md"),
+    );
+    renderAntigravityAgentsSkills(makeCtx());
+    expect(fs.existsSync(doc)).toBe(true);
+  });
+
+  it("a dry run writes no secrets", () => {
+    runAntigravityModule(makeCtx({ dryRun: true }));
+    expect(fs.existsSync(path.join(tmpDir, ANTIGRAVITY_PLUGIN_DIR, "bkit-cloud.md"))).toBe(false);
+  });
+
   it("warns when Codex is also installed (skill-overlap advisory)", () => {
     const ctx = makeCtx({ installedModules: new Set(["core", "codex", "antigravity"]) });
     runAntigravityModule(ctx);

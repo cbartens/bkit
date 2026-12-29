@@ -350,7 +350,7 @@ flowchart LR
     n_bkit_core_engine_checks["checks<br/>374 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
     n_bkit_core_engine_commands["commands<br/>3016 symbols · 68 files"]
-    n_bkit_core_engine_install["install<br/>532 symbols · 22 files"]
+    n_bkit_core_engine_install["install<br/>544 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>306 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>89 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>332 symbols · 15 files<br/>1 open finding"]
@@ -359,8 +359,8 @@ flowchart LR
   nscripts_harvest["scripts/harvest<br/>178 symbols · 4 files"]
   n_bkit_core_engine_commands -->|688| n_bkit_core_engine_ledgers
   n_bkit_core_engine_commands -->|607| n_bkit_core_engine_shared
-  n_bkit_core_engine_commands -->|257| n_bkit_core_engine_install
-  n_bkit_core_engine_install -->|211| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|261| n_bkit_core_engine_install
+  n_bkit_core_engine_install -->|215| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|171| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|100| n_bkit_core_engine_checks
   n_bkit_core_engine_checks -->|99| n_bkit_core_engine_install
@@ -368,8 +368,8 @@ flowchart LR
   n_bkit_core_engine_commands -->|75| n_bkit_core_engine_render
   n_bkit_core_engine_cli -->|35| n_bkit_core_engine_commands
   n_bkit_core_engine_ledgers -->|24| n_bkit_core_engine_shared
+  n_bkit_core_engine_install -->|22| n_bkit_core_engine_checks
   nscripts_harvest -->|20| n_bkit_core_engine_commands
-  n_bkit_core_engine_install -->|19| n_bkit_core_engine_checks
   nscripts_harvest -->|19| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|18| n_bkit_core_engine_commands
   n_bkit_core_engine_shared -->|16| n_bkit_core_engine_install

@@ -38,7 +38,7 @@ import { detectInstalledHostModules } from "../../install/hosts.js";
 import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
-import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
+import { ANTIGRAVITY_CLOUD_RELPATH, CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeAntigravityCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
 import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
 import { formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
@@ -491,15 +491,16 @@ export async function runUpgradeCommand(upgradeFlags) {
             else if (ent.isFile()) {
                 // Single shared dotfile remap (gitignore → .gitignore, npmignore → .npmignore).
                 const relPath = remapTemplateDest(entRel);
-                // `.claude/` + `.cursor/` + `.codex/bkit-cloud.md` are GENERATED output files
-                // (writeClaudeCloudDoc / writeCursorCloudDoc / writeCodexCloudDoc), not payload
-                // files to reconcile: install/upgrade regenerate them with resolved secret values,
+                // Each cloud host's `bkit-cloud.md` is a GENERATED output file (the write*CloudDoc
+                // functions of install/cloud-env.ts), not a payload
+                // file to reconcile: install/upgrade regenerate them with resolved secret values,
                 // so the raw source is never a byte-match and the walk must never drift-flag or
                 // overwrite them. Regenerated explicitly in the runUpgrade block below
                 // (host-gated, non-dry-run).
                 if (relPath === CLAUDE_CLOUD_RELPATH ||
                     relPath === CURSOR_CLOUD_RELPATH ||
-                    relPath === CODEX_CLOUD_RELPATH) {
+                    relPath === CODEX_CLOUD_RELPATH ||
+                    relPath === ANTIGRAVITY_CLOUD_RELPATH) {
                     continue;
                 }
                 if (relPath === MCP_ROOT_RELPATH || relPath === CURSOR_MCP_RELPATH)
@@ -774,9 +775,8 @@ export async function runUpgradeCommand(upgradeFlags) {
             console.log(`${LOG_PREFIX} upgrade: .claude/bkit-cloud.md (regenerated — gitignored, holds resolved secrets)`);
         }
     }
-    // Same for `.cursor/bkit-cloud.md` and `.codex/bkit-cloud.md` — host-gated twins (see
-    // writeCursorCloudDoc / writeCodexCloudDoc); excluded from the payload walk above for
-    // the same reason as the Claude doc.
+    // Same for the Cursor, Codex and Antigravity docs — host-gated twins, excluded from the
+    // payload walk above for the same reason as the Claude doc.
     if (!upgradeFlags.dryRun && renderModules.has("cursor") && tokens) {
         if (writeCursorCloudDoc(process.cwd(), tokens)) {
             console.log(`${LOG_PREFIX} upgrade: .cursor/bkit-cloud.md (regenerated — gitignored, holds resolved secrets)`);
@@ -785,6 +785,11 @@ export async function runUpgradeCommand(upgradeFlags) {
     if (!upgradeFlags.dryRun && renderModules.has("codex") && tokens) {
         if (writeCodexCloudDoc(process.cwd(), tokens)) {
             console.log(`${LOG_PREFIX} upgrade: .codex/bkit-cloud.md (regenerated — gitignored, holds resolved secrets)`);
+        }
+    }
+    if (!upgradeFlags.dryRun && renderModules.has("antigravity") && tokens) {
+        if (writeAntigravityCloudDoc(process.cwd(), tokens)) {
+            console.log(`${LOG_PREFIX} upgrade: ${ANTIGRAVITY_CLOUD_RELPATH} (regenerated — gitignored, holds resolved secrets)`);
         }
     }
     // Network allowlist + MCP allows — OpenCode from renderOpencodeJson; Claude enrich
