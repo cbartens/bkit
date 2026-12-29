@@ -147,7 +147,12 @@ describe("bkit runtime detect — the table", () => {
     fs.mkdirSync(path.join(cwd, ".bkit"));
     fs.writeFileSync(path.join(bin, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     expect((await detect()).json.runtime).toBe("LOCAL");
-    const ran = spawnSync("bash", ["-c", install], { cwd, encoding: "utf-8" });
+    // The command puts /usr/local/bin first on PATH, so it is pointed at the stub's folder.
+    expect(install, "no /usr/local/bin to point at the pnpm stub").toContain("/usr/local/bin");
+    const ran = spawnSync("bash", ["-c", install.replaceAll("/usr/local/bin", bin)], {
+      cwd,
+      encoding: "utf-8",
+    });
     expect(ran.status, ran.stderr).toBe(0);
     expect((await detect()).json.runtime).toBe("CLOUD_CURSOR");
   });
