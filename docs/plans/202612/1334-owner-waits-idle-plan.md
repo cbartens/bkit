@@ -109,7 +109,7 @@ None. No row type or field is added or renamed.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Close an owner wait on the answer row the engine writes
+- [x] **TASK 1:** Close an owner wait on the answer row the engine writes
   - **UPDATE:** `ownerStops` in `.bkit/core/engine/commands/workflow/time-split.ts`: an open pause also ends at a `decision-answer` with `by` `owner` or `manager` and `why` other than `rerun`; its doc comment names both ways a stop ends
   - **UPDATE:** `.bkit/core/engine/commands/workflow/time-split.test.ts`: the two planned unit tests
   - **UPDATE:** `scripts/harvest/bkit-harvest.test.mjs`: cover a run whose pause ends in a `decision-answer`
@@ -136,7 +136,7 @@ None. No row type or field is added or renamed.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Have the manager record the wait when it relays a worker's question: in the step **Ask in rounds**, before asking the owner a question that holds a worker, write `bkit status row --file={STATUS} --workflow={WORKFLOW} --type=owner-pause --field=reason=decision`, unless that file already has an open `owner-pause`
+- [x] **TASK 2:** Have the manager record the wait when it relays a worker's question: in the step **Ask in rounds**, before asking the owner a question that holds a worker, write `bkit status row --file={STATUS} --workflow={WORKFLOW} --type=owner-pause --field=reason=decision`, unless that file already has an open `owner-pause`
   - **UPDATE:** `.claude/commands/manage.md`: add the instruction
   - **UPDATE:** `.cursor/commands/manage.md`: the same instruction
   - **UPDATE:** `.opencode/commands/manage.md`: the same instruction
