@@ -71,6 +71,7 @@ None open.
 - **Why the extra setting:** tested with pnpm 10.34.9 on 2026-12-27. With a raised `engines.node` alone, `pnpm run` and `pnpm install` print `Unsupported engine` as a warning and carry on. With `engineStrict: true`, both stop.
 - **Decided (owner, 2026-12-29, `Q8 A`, [comment](https://github.com/cbartens/bkit/issues/1320#issuecomment-8187181569)):** the plan is accepted as the issue describes it, with three corrections. The `.bkit/core/.bkit/cloud.md` edit is dropped, because the two lines it names no longer exist. `CONTRIBUTING.md` is added. The floor number in the comment in `.bkit/shared/.claude/bkit-cloud.md`, `.bkit/templates/.cursor/Dockerfile` and `.cursor/Dockerfile` becomes 24.22.0, and nothing else in those three files changes.
 - **Decided (owner, 2026-12-29, `Q13 A` and `Q14 A`, [comment](https://github.com/cbartens/bkit/issues/1320#issuecomment-8190102340)):** Cursor's `install` command puts `/usr/local/bin` first on `PATH` (task 3). `.nvmrc` becomes 24.24.0, and the supported minimum stays `>=24.22.0` (task 4). `Q14 A` replaces the `.nvmrc` value of `Q8 A`.
+- **Decided (manager of run #1147, 2026-12-29, [question](https://github.com/cbartens/bkit/issues/1320#issuecomment-8200405062)):** an existing test that the approved edits break may change as far as the edit needs, with every assertion kept. This covers the one test in `runtime.test.ts` (task 3).
 - **Assumption:** no dependency's own `engines.node` excludes Node 24.22 → `pnpm install --frozen-lockfile` fails once `engineStrict` is on. [check this first]
 - **Assumption:** each machine that runs this repo's pnpm scripts has, or switches to, Node 24.22.0 or newer → pnpm refuses its gates and pushes after this lands (the owner's computer also has 24.16.0 installed). [check this first]
 
@@ -175,6 +176,7 @@ None open.
   - **UPDATE:** `.bkit/templates/.cursor/environment.json`: `install` starts with `export PATH="/usr/local/bin:$PATH" && ` (the quotes escaped for JSON); the rest of the command stays the same
   - **UPDATE:** `.cursor/environment.json`: the same edit, so it stays identical to the template
   - **UPDATE:** `.bkit/core/engine/audits/templates/templates-content.test.ts`: add the test under `TEST FIRST`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/runtime.test.ts`: only the test `the Cursor template's install command turns LOCAL into CLOUD_CURSOR`: before it runs the command, it replaces `/usr/local/bin` in the command text with its own stand-in folder, and it fails loudly when that text is missing. Every assertion stays as it is (approved by the manager, 2026-12-29)
   - **DONE WHEN:** the `install` command in both files starts with `export PATH="/usr/local/bin:$PATH" && `, the rest of the command is unchanged, the two files are identical, and pnpm starts on the pinned Node when another Node comes first on `PATH`
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/templates/templates-content.test.ts` `the Cursor install command runs pnpm on the pinned Node when another Node comes first on PATH` fails on the command setting no `PATH`, so a stub Node placed first is the one pnpm starts on
