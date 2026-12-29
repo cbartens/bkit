@@ -118,7 +118,7 @@ None open.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Raise the floor to 24.22.0 and make pnpm refuse below it
+- [x] **TASK 1:** Raise the floor to 24.22.0 and make pnpm refuse below it
   - **UPDATE:** `package.json`: `engines.node` becomes `>=24.22.0`
   - **UPDATE:** `.nvmrc`: `24.22.0`
   - **UPDATE:** `pnpm-workspace.yaml`: add `engineStrict: true`
@@ -137,7 +137,7 @@ None open.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** State the new floor in the docs and close the ledger row
+- [x] **TASK 2:** State the new floor in the docs and close the ledger row
   - **UPDATE:** `.bkit/core/.bkit/README.md`: the `Node` row says `>= 24.22.0`
   - **UPDATE:** `.bkit/README.md`: the installed copy, re-rendered with `pnpm tsx .bkit/core/engine/cli.ts upgrade`, never edited by hand
   - **UPDATE:** `README.md`: the Node badge and the requirements line say 24.22.0
