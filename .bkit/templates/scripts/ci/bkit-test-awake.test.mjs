@@ -2205,10 +2205,12 @@ test(
           fs.writeFileSync(${JSON.stringify(file("finished"))}, String(interrupts));
           process.exit(0);
         }
+        if (!fs.existsSync(${JSON.stringify(dir)})) process.exit(1);
       }, 20);
     `,
     );
-    // The runner exits 300 ms after its Ctrl-C and leaves its worker cleaning up.
+    // The runner exits 300 ms after its Ctrl-C and leaves its worker cleaning up. Both hold this
+    // test's own output, so each ends once `dir` is gone: a failed test must not block its caller.
     const runner = file("runner.cjs");
     writeFileSync(
       runner,
@@ -2216,7 +2218,9 @@ test(
       const { spawn } = require("node:child_process");
       spawn(process.execPath, [${JSON.stringify(worker)}], { stdio: "inherit" });
       process.on("SIGINT", () => setTimeout(() => process.exit(130), 300));
-      setInterval(() => {}, 1000);
+      setInterval(() => {
+        if (!require("node:fs").existsSync(${JSON.stringify(dir)})) process.exit(1);
+      }, 100);
     `,
     );
     const done = runAwake(
