@@ -26,8 +26,10 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 
 **Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
 
-**Scope:** Every sub-issue under the parent or milestone, except the parent itself and standing trackers. Write no feature code: delegate every edit, § Unstick by hand included, to a worker or helper.
+**Scope:** Every issue below the parent, at every level: its sub-issues, their sub-issues, and so on down to issues that have none. Leave out the parent itself and standing trackers. Write no feature code: delegate every edit, § Unstick by hand included, to a worker or helper.
 
+- Look up the sub-issues of every issue you find, because the tracker lists only one level at a time.
+- **If** the parent is a milestone, or an issue that stands for one → the scope is every issue in that milestone and everything below them, except issues set to another milestone.
 - `Until: ship` (`ship` mode) runs every phase. `Until: plan` (`plan` mode) limits the run to the work in § Route and start workers, step 4.
 - `Landing: local` runs workflows with `publish=false` and lands builds on local `dev` (§ Review and land).
 - `Landing: pr` runs builds with `publish=true`, and is the owner's yes for every build branch push and PR under the parent.
@@ -43,7 +45,12 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Host tools:** Take every host action from § Host tools. An action marked `(probe)` is untested: try it on a throwaway worker before you rely on it.
 - **Plain English:** Lead with the answer, name each term once, and keep paths, commands, keys and numbers exact.
 - **Do it yourself first:** Run every check that `direnv`, a local CLI or an MCP server can reach, with repo credentials for read-only checks. Leave the owner only what needs their sign-in, portal or approval.
-- **Big reads:** Hand each read over 200 lines (a log, diff, transcript, comment thread or file) to a read-only subagent with one question, and keep only its answer.
+- **Subagents:** Keep this chat free for coordination. Hand work that would fill it to a helper (a subagent of your own), and keep only the result:
+  - **Reading:** anything over 200 lines, such as a log, diff, transcript, comment thread or file.
+  - **Research:** sweeping issues, checking plans, tracing a change through the files that depend on it, and gathering evidence for a question or a pause.
+  - **Debugging:** a failed push, pre-push hook, CI run or check on `dev`, with the fixes you are allowed to make.
+  - **Small edits on `dev`:** wording, docs and leftover fixes.
+  - Pushes, landings, approvals and owner questions stay with you.
 - **Reused agents:** Where a step has a worker run a bkit agent (`@bkit-…`), append exact Read / Create paths to its call. **If** the agent reports a missing input or stalls → have the worker do that job from the same paths, and log a friction row.
 - **Failed host tool:** Log it with `bkit ledgers append --ledger=friction --rows={FILE}`, use a permitted fallback and tell the owner which capability is unavailable.
 
@@ -55,7 +62,10 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 - **Commits:** Approve routine local step commits and `bkit steps finish --post`. Fix and commit lint or format failures on `dev` with the repo's own scripts.
 - **Follow-up issues:** This prompt is the run-start `manage-permission` grant for up to five follow-up issues under the parent. Search open issues before filing one.
 - **One manager:** Keep this chat and its model for the whole run, including after compaction.
-- **Parent:** `{PARENT}` = the issue or milestone that the owner names with the command. **If** none is named → ask for it before anything else.
+- **Parent:** `{PARENT}` = the one issue or milestone this run works on, taken from whatever the owner gives with the command.
+  - A comment link → the issue the comment is on.
+  - A list of issues → the closest parent they all share, else their milestone. Only the listed issues and everything below them are in scope.
+  - **If** none fits, or more than one still does → ask before anything else.
 - **Run settings:** The header holds the defaults.
   - A setting that the owner gives with the command (e.g. `landing=local local=2 cloud=4`) or later in this chat wins over the header.
   - Open your first message with every setting and its value, mark the defaults, and say that the owner can change any of them by replying. Carry on without waiting for an answer.
@@ -167,7 +177,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
 1. Send one preflight summary: your surface (the owner can correct it), keep-awake, mains power, logins, watcher health, competing locks, missing setup, `bkit check` and tips results, the quota reading, and where owner alerts arrive. Say plainly when no alert can reach the owner.
 2. **If** another manager, a competing lock holder or foreign `dev` edits conflict with delivery → recommend `Until: plan`.
 3. Propose related scope additions or postponements with one plain line each, and change scope ONLY on the owner's yes.
-4. Sweep unblocked issues and issues blocked only by active work, with one cheap read-only helper per 10 issues. Each helper reads every issue's description and all its comments, and the newest text wins. For the rest, read only priority, size and blockers. Report both counts.
+4. Sweep the description and all comments of unblocked issues and of issues blocked only by active work, with one cheap read-only helper per 10 issues. The newest text wins. For the rest, read only priority, size and blockers. Report both counts.
 5. Verify each swept issue's `next:*` label against `dev`, and explain any departure:
    - `next:design` → whether up to three owner answers can send it straight to plan.
    - `next:plan` → whether a tight `change`-shape spec suffices without `/bkit-plan`.
@@ -322,7 +332,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
    - Give each worker and reviewer its branch and absolute checkout path once they exist, and verify both on start, resume and handoff.
    - Follow the workflow's lookup rules there. **If** the language server's target or isolation is uncertain → search the worktree by explicit path. Never switch a shared server to inspect another worker's code.
    - Once the worktree exists, have the worker run `git merge dev --no-edit` before its next step. **If** it conflicts → abort and report.
-   - In each build brief, ask for the same merge right before the Build Challenge step, so that the last reviews and the full test run cover the code that lands.
+   - In each build brief, ask for the same merge right before the Build Challenge step, so that the last reviews and the test run cover the code that lands.
 9. List pre-existing edits from `git status --short` (ledgers included), set the issue to `In progress` and read it back.
 10. Send a brief naming:
     - Issue link and title, workflow with `#{N} publish={false|true}` per `Landing`, model and return address.
@@ -332,6 +342,7 @@ description: "Manage — Run one parent issue or milestone to completion, only w
     - `.agents/rules.md`, naming its managed-run worker rules (§ Orchestrator Rules, `Workflows & Process`).
     - The worker lines in § Workarounds and any brief lines in § Host tools, copied from `{RUN_DIR}/prompt.md`, not from memory.
     - Under `publish=false`, the stop before remote close (`bkit branches land` for design and plan) and the final branch SHA request.
+    - Under `Landing: local`, for a build: add `--changed-since=feature-base` to the `tests run` command in Step 12 — Run Tests and change nothing else, because the push runs the full suite. Never skip the step, because a build with no test run can still reach landing.
 11. Replace a worker without asking in these cases: a host safeguard stopped it, it is superseded or blocked on the owner for several hours, or it has compacted 3 times and is between steps.
     - Record its open decisions, unfinished helper work and current commit.
     - Close it, and ignore its late messages.
@@ -517,7 +528,7 @@ Check scope and effort against `.agents/rules.md` (`Smallest change`, `End-state
 
 ## Push
 
-1. In `ship` mode, push after roughly five local landings or at wave end. Reserve one test slot and 15-20 minutes for pre-push, start with no test running, and suspend landings and main-checkout edits until the hook exits.
+1. In `ship` mode, push after three local landings or at wave end. Reserve one test slot and 15-20 minutes for pre-push, start with no test running, and suspend landings and main-checkout edits until the hook exits.
 2. Right before the push, inspect `git log origin/dev..dev`. **If** a commit is neither a landing from this run nor the run's own records → stop, list it and ask the owner.
 3. Check `bkit ci skip-token --ref=HEAD`. **If** code sits under a trailing docs-only `[skip ci]` commit → add a bare `chore: trigger CI` commit.
 4. Push the checked commit by SHA (`git push origin {SHA}:refs/heads/dev`), because other chats can commit on `dev` while the pre-push hook runs.
@@ -557,7 +568,7 @@ Each item routes around a current engine gap:
 - **Verify-limit `decisions check` exit 6:** When `decisions counts` builds a Stop-only loop question on a decision file carrying items, drop the items, record `Try again` alone, and let the gap-fix round carry the fixes and takeovers.
 - **All-ignored changed-files lint gate:** When a changed-files lint gate exits non-zero with zero findings because every changed file is linter-ignored (such as after rebasing a bkit install commit), treat it as a tool false-red, and leave the gate config alone.
 - **Takeover task missing verifier reason:** When an engine-created takeover task says only that a test changed, supply the verifier's exact gap text and refused diff to the takeover tests writer.
-- **Local-only sync and gate scope:** Use `bkit branches sync --merge --target=refs/heads/dev` for local-only bases, and remove reintroduced harvested friction rows or duplicate roadmap-refresh lines before committing. `bkit:gate:changed` omits `bkit:slop:delta`.
+- **Local-only sync:** Use `bkit branches sync --merge --target=refs/heads/dev` for local-only bases, and remove reintroduced harvested friction rows or duplicate roadmap-refresh lines before committing.
 - **Empty tests-only brief:** **If** `bkit context brief --tests-only` returns no tests **and** `bkit tasks takeover --pending` returns `null` for an unticked task → stop repeating the brief, because only a refused code edit creates a takeover, and run § Convergence check.
 - **Early effort raise:** **If** you answer a worker's fix-loop pause with `Try again` (trend `stuck` or `worse`, the same gap reported again, or an attempt limit the owner extended) → raise that worker one step first, as in § Unsticking a worker, step 3. Restore `medium` once the check passes, and otherwise carry the raise into that section.
 - **Worker lines:** Send a changed line to every running worker.
@@ -609,7 +620,7 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
    - **If** a push is refused twice **or** GitHub holds a commit you lack → stop.
    - At `PLAN_REVIEW`, check that `Sensitive-file changes` lists every protected edit, because the convert step tends to write `None`. Then push the plan and end your turn without recording an answer.
    - At every stop, post an issue comment titled `Cloud build stopped` with the reason and each question word for word, because the manager sees your pushes and comments, not that you went idle.
-   - Stop after the Build Challenge step, before the full test run, because bkit closes a cloud build by opening a PR. Push, and title the last comment `Cloud build handed to the owner's computer`.
+   - Stop after the Build Challenge step, before Step 12 — Run Tests, because bkit closes a cloud build by opening a PR. Push, and title the last comment `Cloud build handed to the owner's computer`.
 5. Record each answer on this computer, because a cloud session may refuse one that you only pass on:
    - Fast-forward `.worktrees/{FID}` to the pushed SHA, and compare the pause with what the owner approved.
    - Run `bkit decisions apply` there, commit the answer and push only that branch.
@@ -621,7 +632,7 @@ Run only `/bkit-build` in the cloud. **If** `Landing` is not `local`, § Host to
 7. Finish every cloud build on this computer, in a `Local builds` slot:
    - **If** a check fails only because of the cloud machine → bring the build back at once, with no repair round.
    - Tell the session to push and stop, and check that it is idle before a local worker starts, so that the branch has one writer.
-   - Have the local worker revert the hook commit, merge `dev`, regenerate the generated files and resume the workflow with `publish=false`, full test run included. Then follow § Review and land, and have the landing reviewer cover the `dev` merge too.
+   - Have the local worker revert the hook commit, merge `dev`, regenerate the generated files and resume the workflow with `publish=false` and the Step 12 line from § Route and start workers, step 10. Then follow § Review and land, and have the landing reviewer cover the `dev` merge too.
    - At § Review and land, step 10, leave `--branch` out of the command, because it also deletes the branch on GitHub, the only copy outside this computer until `dev` is pushed. Once `origin/dev` contains the landing, run the command again with `--branch`.
 8. At § Stand down, tell each session to push and stop, and record its ID, SHA and resume step.
 
