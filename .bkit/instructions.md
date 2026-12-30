@@ -1489,7 +1489,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-annotations`, `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:690`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:691`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -1733,7 +1733,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:690`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:691`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -6403,6 +6403,15 @@ After the owner replies, record the answer (`"{BKIT}" status row --file="{STATUS
 **Else** → post `comment` (when non-null) → step {{step}}.
 ```
 
+### workflow-handover-local-dev
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+Add a non-null `localDev.line`.
+```
+
 ### workflow-record-not-pushed
 
 - retired: yes
@@ -7576,6 +7585,15 @@ Final return: display `{FINAL_RETURN}` verbatim as the final message to the user
 ```retired
 Final return: Display `{{summary}}` content verbatim as final message to user; do not summarise or trim; do not auto-invoke.
 Final return: Display `{{summary}}` content verbatim as final message to user; do NOT summarise or trim; do NOT auto-invoke.
+```
+
+### workflow-final-local-dev
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+End with `{LOCAL_DEV_LINE}` when held.
 ```
 
 ### workflow-final-warning
@@ -11121,6 +11139,7 @@ Every command has a `🤖 Failure Path` section before Step 1. Any step, tool or
    - **Feature branch:** `git add -A` minus the `bkit.workflows.worktrees.copy` entries (`.env` never lands) → commit `docs({FID}): {phase} aborted bkit [skip ci]` (handover or not) → push `--mode=abort`. With an open PR it exits 9 and does not push, because a `[skip ci]` head empties the PR's check rollup. The record stays committed locally. `gh` cannot answer → exit 80, no push → probe via `list_pull_requests`, re-run with `--open-pr=<n>|none`.
    - **`dev` / `main` / detached** (debug adopting `dev` / `main`): nothing staged, committed or pushed from the checkout; half-done code never reaches a shared branch. Only the run's own record is carried into a throwaway `origin/dev` checkout: the `.md` logs it wrote in its log folder, that folder's `.jsonl` lines `HEAD` lacks, and the uncommitted rows of that workflow at or after the run's `workflow-started` in `docs/*.jsonl` / `.bkit/*.jsonl` (not `.bkit/issues.jsonl` or the stats script's `chat` / `run` rows; no start row → none) → one `chore({FID}): {phase} FAILED bkit [skip ci]` commit, as ship's flush. Refused / out of retries → exit 10; fetch / checkout failure → exit 11; record stays in the checkout. A run in place on `dev` also keeps its own commits on local `dev` unpushed (the Failure Path never pushes them), and the hand-back never resets or removes a path its shared-checkout record lists, nor carries the record's foreign ledger rows; the record is removed once the hand-back has run. Landed → hand-back removes from the checkout only what was carried, so a later `dev` fast-forward does not stop on it: a carried log identical to the landed copy → removed (untracked) or restored to `HEAD` (tracked); a carried ledger loses exactly the carried lines (equal to `HEAD` → restored; untracked and empty → removed). Staged paths, or a log changed since it landed, stay, logged.
    - Prints the `### Workflow Handover` `comment` (null without a handover): blob link at the pushed ref (none if nothing pushed) + verbatim body; the orchestrator posts it.
+   - Reports `localDev`; the orchestrator adds a non-null `line` to the final message.
 
 5. **STOP** — no downstream steps.
 
@@ -11671,7 +11690,7 @@ Require `outcome: checked` in this generation.
 **If** CI is selected **and** `REPRO` = true **and** `CI_REPRODUCED` != true → Step 5 once for this generation, including a CI evidence FAIL.
 **If** exit 11 → the selected workflow is still running; poll this exact-head gate once per turn for at most six turns with the same workflow ID and path. Exhaustion → **Failure Path**.
 **Else** (red, skipped, cancelled, absent or unavailable) → **Failure Path**, naming original and verifying evidence. A green configured workflow does not resolve a different selected workflow.
-Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Original failure: {CI_RUN_URL} (run {CI_RUN_ID}). Verification: {VERIFY_RUN_URL} (run {VERIFY_RUN_ID}).` after the successful pushed-head checks. Do not auto-invoke.
+Final return: display `{FINAL_RETURN}` verbatim, then `{LOCAL_DEV_LINE}` when held, unless already shown there. With selected CI, append `Original failure: {CI_RUN_URL} (run {CI_RUN_ID}). Verification: {VERIFY_RUN_URL} (run {VERIFY_RUN_ID}).` after the successful pushed-head checks. Do not auto-invoke.
 **Scope:** Fix the feature's failures, and push the fixes to its branch.
 **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or on an open run that spent its fix limit. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
@@ -12048,8 +12067,6 @@ PR merge attempted (`prs merge`)
 The merge options:
 Wait and reply recorded (`status row`)
 Used-up limit given one more allowance only on `Try again` (`counters grant`)
-Fast-forward local `dev` to `origin/dev`, then finish:
-Local `dev` synced (`branches sync-dev`)
 Assert that the capstone passed at the squash commit. The block reads the squash commit, waits until its CI run has finished, and records the squash-merge CI verdict (`ship-merge-ci`) before routing; it writes no row while the run is missing or still running:
 **If** exit 12 → the squash commit's CI is red. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
 **If** `CLOSE_VIA` = close-pr-open → drop `--ref`, and gate with `--file="{STATUS}"`.

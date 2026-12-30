@@ -390,7 +390,7 @@ describe("computeMandatoryForPath", () => {
     expect(mandatory.has("ship-conflict-resolve")).toBe(false);
     expect(mandatory.has("ship-deferred-sweep")).toBe(false);
     expect(mandatory.has("ship-merge-pr")).toBe(false);
-    expect(mandatory.has("ship-switch-to-dev")).toBe(true);
+    expect(mandatory.has("ship-switch-to-dev")).toBe(false);
     expect(mandatory.has("ship-close-workflow")).toBe(true);
   });
 
@@ -796,7 +796,7 @@ describe("step conditionality", () => {
     plan: [8],
     build: [6, 9, 13, 14, 15, 16],
     debug: [4, 5, 6, 7, 8, 9, 10, 11],
-    ship: [4, 11],
+    ship: [4],
   } as const;
 
   it("classifies a step conditional only under the column-0 marker rule", () => {

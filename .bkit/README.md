@@ -53,7 +53,7 @@ Plans are sized by `bkit.workflows.plan.tasks` in `package.json`. Each group hol
 | Plan | `/bkit-plan` | 8 | `docs/plans/{YYYYMM}/{FID}-plan.md` | Yes — review before build |
 | Build | `/bkit-build` | 16 | PR to `dev` | No — CI continues |
 | Debug | `/bkit-debug` | 11 | Remediation commit on feature branch | No |
-| Ship | `/bkit-ship` | 12 | Squash-merged PR, issue `In Review` + `bkit:merged` (plans stay canonical at `docs/plans/{YYYYMM}/`) | Yes |
+| Ship | `/bkit-ship` | 11 | Squash-merged PR, issue `In Review` + `bkit:merged` (plans stay canonical at `docs/plans/{YYYYMM}/`) | Yes |
 
 **Where an issue starts.** The issue body and its comments are every workflow's first input. Issue shapes and machine-read lines are in `.bkit/trackers.md` § Issue shapes, the opt-in filing guide is in `.bkit/trackers.md` § Set up the tracker, and the shipped `Feature`, `Task` and `Bug` forms are in `.bkit/templates.md` § Issue forms.
 

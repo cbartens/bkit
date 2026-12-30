@@ -99,8 +99,8 @@ function expectedProgressStep(position: { step?: string; number: number }): numb
 describe("workflow progress", () => {
   it("workflow progress runProgress flat workflow", () => {
     expect(runProgress({ workflow: "ship", step: "ship-merge-pr" })).toMatchObject({
-      percent: 83,
-      progressLine: "Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR",
+      percent: 91,
+      progressLine: "Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR",
     });
   });
 
@@ -156,7 +156,7 @@ describe("workflow progress", () => {
   });
 
   it("workflow progress runProgress all workflow numbers", () => {
-    const totals = { design: 12, plan: 8, build: 16, debug: 11, ship: 12 };
+    const totals = { design: 12, plan: 8, build: 16, debug: 11, ship: 11 };
     for (const workflow of Object.keys(totals) as ResumableWorkflow[]) {
       for (const position of WORKFLOW_STEPS[workflow]) {
         const result = runProgress({ workflow, step: position.step, number: position.number });
@@ -168,17 +168,17 @@ describe("workflow progress", () => {
       }
     }
     expect(runProgress({ workflow: "ship", number: 3 }).progressLine).toBe(
-      "Progress: ███░░░░░░░ 25% · Step 3/12 Base Check",
+      "Progress: ███░░░░░░░ 27% · Step 3/11 Base Check",
     );
     expect(
       runProgress({ workflow: "ship", step: "ship-regression-guard", number: 3 }).progressLine,
-    ).toBe("Progress: ███░░░░░░░ 25% · Step 3/12 Base Check");
+    ).toBe("Progress: ███░░░░░░░ 27% · Step 3/11 Base Check");
     expect(runProgress({ workflow: "ship", number: 9 }).progressLine).toBe(
-      "Progress: ████████░░ 75% · Step 9/12 Re-validate",
+      "Progress: ████████░░ 82% · Step 9/11 Re-validate",
     );
     expect(
       runProgress({ workflow: "ship", step: "ship-bookkeeping-push", number: 9 }).progressLine,
-    ).toBe("Progress: ████████░░ 75% · Step 9/12 Re-validate");
+    ).toBe("Progress: ████████░░ 82% · Step 9/11 Re-validate");
     expect(runProgress({ workflow: "build", step: "build-plan-tests" }).percent).toBe(
       runProgress({ workflow: "build", step: "build-plan-tasks" }).percent,
     );
@@ -201,12 +201,12 @@ describe("workflow progress", () => {
   it("workflow progress runProgress attempt suffix", () => {
     expect(
       runProgress({ workflow: "ship", step: "ship-merge-pr", attempt: 1, max: 3 }).progressLine,
-    ).toBe("Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR");
+    ).toBe("Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR");
     expect(
       runProgress({ workflow: "ship", step: "ship-merge-pr", attempt: 2, max: 3 }).progressLine,
-    ).toBe("Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR · Attempt 2 of 3");
+    ).toBe("Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR · Attempt 2 of 3");
     expect(runProgress({ workflow: "ship", step: "ship-merge-pr", attempt: 2 }).progressLine).toBe(
-      "Progress: ████████░░ 83% · Step 10/12 Merge Gate + Merge PR · Attempt 2",
+      "Progress: █████████░ 91% · Step 10/11 Merge Gate + Merge PR · Attempt 2",
     );
   });
 

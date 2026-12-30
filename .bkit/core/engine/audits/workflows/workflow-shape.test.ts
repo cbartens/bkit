@@ -2370,7 +2370,7 @@ describe("diff per reader", () => {
 describe("ship", () => {
   const ship = workflow("ship");
 
-  it("ship has no Failure Diagnose or Failure Remediate step and runs Steps 1-12", () => {
+  it("ship has no Failure Diagnose or Failure Remediate step and runs Steps 1-11", () => {
     expect(ship).not.toContain("Failure Diagnose");
     expect(ship).not.toContain("Failure Remediate");
     expect(ship).not.toContain("ship-failure");
@@ -2378,27 +2378,26 @@ describe("ship", () => {
       .split("\n")
       .filter((l) => /^## \S+ Step \d+ — /.test(l))
       .map((l) => Number(/Step (\d+) —/.exec(l)![1]));
-    expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    expect(section(ship, /Step 12 — /)).toContain("Close Workflow");
-    expect(section(ship, /Step 11 — /)).toContain("Update Local Dev");
+    expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(section(ship, /Step 11 — /)).toContain("Close Workflow");
   });
 
   it("post-merge check reads the capstone job alone, at the squash commit", () => {
-    const close = section(ship, /Step 12 — Close Workflow/);
+    const close = section(ship, /Step 11 — Close Workflow/);
     expect(close).toContain(
       '"{BKIT}" runs gate --squash-of="{PR_NUMBER}" --repo="{OWNER_REPO}" --capstone-only --record="{STATUS}" --wait',
     );
   });
 
   it("the post-merge gate does its own wait: one command, no separate probe or wait", () => {
-    const close = section(ship, /Step 12 — Close Workflow/);
+    const close = section(ship, /Step 11 — Close Workflow/);
     expect(close.match(/"\{BKIT\}" runs gate /g)).toHaveLength(1);
     expect(close).not.toContain("runs wait");
     expect(close).not.toContain("prs probe");
   });
 
   it("the close removes the worktree and deletes the branch through the command, then leaves it", () => {
-    const close = section(ship, /Step 12 — Close Workflow/);
+    const close = section(ship, /Step 11 — Close Workflow/);
     expect(close).toContain('--branch="{SHIP_BRANCH}"');
     expect(close).toContain('cd "{REPO_ROOT}"; exit $rc');
     expect(ship).not.toContain('"{BKIT}" worktrees remove');
@@ -2407,10 +2406,11 @@ describe("ship", () => {
     expect(ship).not.toContain("push origin --delete");
   });
 
-  it("brings local dev level through `branches sync-dev`, never a checkout", () => {
-    const step11 = section(ship, /Step 11 — Update Local Dev/);
-    expect(step11).toContain('"{BKIT}" branches sync-dev || exit 1');
-    expect(step11).not.toContain('cd "{REPO_ROOT}"');
+  it("brings local dev level through the close, never a checkout", () => {
+    const close = section(ship, /Step 11 — Close Workflow/);
+    expect(close).toContain('"{BKIT}" workflows close --workflow=ship');
+    expect(ship).not.toContain("branches sync-dev");
+    expect(ship).not.toMatch(/git (?:checkout|switch) dev\b/);
   });
 
   it("skill prune warns and carries on rather than stopping the ship", () => {
@@ -2432,7 +2432,7 @@ describe("ship", () => {
   });
 
   it("closes through `workflows close --flush`", () => {
-    const close = section(ship, /Step 12 — Close Workflow/);
+    const close = section(ship, /Step 11 — Close Workflow/);
     expect(close).toContain('"{BKIT}" workflows close --workflow=ship');
     expect(close).toContain('--flush --token="{LOCK_TOKEN}"');
     expect(close).not.toContain("gh pr create");
