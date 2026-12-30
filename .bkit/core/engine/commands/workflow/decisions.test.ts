@@ -15,6 +15,7 @@ import {
   EXIT_BAD_DECISION,
   EXIT_HARD_BLOCKERS,
   EXIT_OWNER_ONLY,
+  namesGuardFile,
 } from "./decisions";
 import { EXIT_ROW_REFUSED } from "./ledgers";
 import {
@@ -10067,6 +10068,22 @@ describe("bkit decisions apply --by=manager", () => {
     const r = await fixGuard(p);
     expect(r.code, said(r)).toBe(0);
     expect(answerRows(p.file)).toEqual([expect.objectContaining({ q: 1, by: "manager" })]);
+  });
+
+  it("namesGuardFile finds a guard file named by a glob or brace pattern", () => {
+    for (const text of [
+      ".bkit/core/hooks/guardrails-*.js",
+      ".bkit/core/hooks/guardrails-{cmd,tiers}.js",
+      ".bkit/core/hooks/guardrails-[ct]*.js",
+      ".bkit/core/hooks/guardrails-*",
+      ".bkit/core/hooks/*.js",
+      ".claude/hooks/bkit-*.cjs",
+    ]) {
+      expect(namesGuardFile(text), text).toBe(true);
+    }
+    for (const text of [".husky/pre-push", "src/hooks/useThing.ts", "the guardrails-only note"]) {
+      expect(namesGuardFile(text), text).toBe(false);
+    }
   });
 
   it("apply --by=manager refuses a guard fix with no must-block cases to compare", async () => {

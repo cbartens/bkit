@@ -293,8 +293,11 @@ function shownWorking(flags) {
         throw new CommandError(EXIT.USAGE, "--ruled-out names one option twice");
     return { runnerUp, overturns, ...(ruledOut.length === 0 ? {} : { ruledOut }) };
 }
-/** The files that decide what the guard refuses: the shell permissions, the guard hooks and their installed copies. */
-const GUARD_FILE = /\b(?:shell-permissions\.ts|guardrails-[\w-]+\.js|bkit-guardrails)\b/;
+/**
+ * The files that decide what the guard refuses: the shell permissions, the guard hooks and their
+ * installed copies, each named outright or by a glob or brace pattern over the hooks.
+ */
+const GUARD_FILE = /\b(?:shell-permissions\.ts\b|guardrails-[\w-]+\.js\b|bkit-guardrails\b|guardrails-[\w-]*[*?{[]|guardrails[*?][\w-]*\.c?js\b)|(?:\bcore|\.(?:claude|codex|cursor))[/\\]+hooks[/\\]+(?:bkit-)?[*{]/;
 /** Whether one of `texts` names a guard file. */
 export const namesGuardFile = (...texts) => texts.some((t) => typeof t === "string" && GUARD_FILE.test(t));
 const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
@@ -1408,7 +1411,7 @@ export const decisionsCommand = {
             output: { recorded: "the number of rows appended" },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl is missing or has a malformed line; nothing written",
-                [EXIT_OWNER_ONLY]: "a manager approval only the owner may give: a CI workflow, environment or secrets file, a choice that overturns a decision, or a guard file whose must-block cases changed, went or cannot be compared; nothing written",
+                [EXIT_OWNER_ONLY]: "a manager approval only the owner may give: a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, a choice that overturns a decision, or a guard file whose must-block cases changed, went or cannot be compared; nothing written",
             },
             run: (ctx) => {
                 const f = ctx.flags;
@@ -1459,7 +1462,7 @@ export const decisionsCommand = {
                         OWNER_ONLY_PROTECTED_PATH.test(reason) ||
                         (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(artifact))) {
                         ctx.emit({ recorded: 0, refused: [{ point: "workflow:debug.sensitive-file" }] });
-                        ctx.log("only the owner may approve a CI workflow, environment or secrets file (workflow:debug.sensitive-file)");
+                        ctx.log("only the owner may approve a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file (workflow:debug.sensitive-file)");
                         return EXIT_OWNER_ONLY;
                     }
                     if (bareName(chose.trim()) !== "Approve")

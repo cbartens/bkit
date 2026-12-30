@@ -1416,8 +1416,31 @@ export interface WhoMayAnswer {
 }
 
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
-export const OWNER_ONLY_PROTECTED_PATH =
-  /\.github[/\\]+(?:\.[/\\]+)*workflows(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])\.env(?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])scripts[/\\]+(?:\.[/\\]+)*secrets(?=$|[^A-Za-z0-9_-])|(?:^|[^A-Za-z0-9$])\.(?:claude|cursor|codex|agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*bkit)[/\\]+(?:\.[/\\]+)*bkit-cloud\.md(?=$|[^A-Za-z0-9_-])/i;
+/**
+ * Paths only the owner may approve a change to: CI workflows, secrets, environment files,
+ * releases, deployment, infrastructure, repository access and branch protection.
+ */
+export const OWNER_ONLY_PROTECTED_PATH = new RegExp(
+  [
+    String.raw`\.github[/\\]+(?:\.[/\\]+)*(?:workflows|actions|rulesets)(?=$|[^A-Za-z0-9_-])`,
+    String.raw`(?:^|[^A-Za-z0-9$])\.env(?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?(?=$|[^A-Za-z0-9_-])`,
+    String.raw`(?:^|[^A-Za-z0-9$])scripts[/\\]+(?:\.[/\\]+)*secrets(?=$|[^A-Za-z0-9_-])`,
+    String.raw`(?:^|[^A-Za-z0-9$])\.(?:claude|cursor|codex|agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*bkit)[/\\]+(?:\.[/\\]+)*bkit-cloud\.md(?=$|[^A-Za-z0-9_-])`,
+    // Releases.
+    String.raw`\.github[/\\]+release(?:-drafter)?\.ya?ml\b`,
+    String.raw`(?:^|[^A-Za-z0-9_-])(?:\.releaserc(?![A-Za-z0-9_-])|release\.config\.[cm]?[jt]s\b|\.goreleaser\.ya?ml\b|\.changeset[/\\]+config\.json\b|\.npmrc(?![A-Za-z0-9_-]))`,
+    // Deployment and infrastructure.
+    String.raw`(?:^|[^A-Za-z0-9$_-])scripts[/\\]+(?:[\w.-]+[/\\]+)*(?:deploy|release)[\w-]*\.(?:sh|[cm]?[jt]s|py)\b`,
+    String.raw`(?:^|[^A-Za-z0-9_.-])(?:infra|infrastructure|terraform|k8s|helm)[/\\]+[\w.*{-]`,
+    String.raw`[\w*-]\.tf(?:vars)?(?![A-Za-z0-9_])`,
+    String.raw`(?:^|[^A-Za-z0-9_-])(?:vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|fly\.toml|(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|Dockerfile)(?![A-Za-z0-9_])`,
+    // Repository access and branch protection.
+    String.raw`(?:^|[^A-Za-z0-9_-])CODEOWNERS(?![A-Za-z0-9_-])`,
+    String.raw`\.github[/\\]+settings\.ya?ml\b`,
+    String.raw`branch-protection[\w-]*\.(?:json|ya?ml|sh|[cm]?[jt]s)\b`,
+  ].join("|"),
+  "i",
+);
 const SENSITIVE_FILE_REF = /\bSensitive files?\b|\bsensitive-file\b|\bprotected files?\b/i;
 const OTHER_HARD_BLOCKER =
   /\b(?:forbids it|No downgrades|Fix code not gates|test exception|no-test-first|test-first-malformed|test-first-unread|exception-refused|test-loosened|architectural\s+(?:decision|finding|redesign|blocker|hard blocker))\b|\bFixable(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?false\b|\bClass(?:\*\*|`)?:(?:\*\*|`)?\s*(?:\*\*|`)?architectural\b/i;
@@ -1916,14 +1939,14 @@ export function planUntickedSensitiveChanges(
 
 /**
  * Who may answer `option` of `item` in the pause `rel`, by the managed-run authority table: a plan
- * review (with listed sensitive-file changes, only its `Accept`, and none that names a CI workflow,
- * environment or secrets file), the loop question and every fix, stop or retry
+ * review (with listed sensitive-file changes, only its `Accept`, and none that names a path in
+ * `OWNER_ONLY_PROTECTED_PATH`), the loop question and every fix, stop or retry
  * on a verify, holistic, tests or challenge pause go to the manager; an `UNPROVEN` `Accept` backed
  * by a live hash-matched `history-equivalent` proof goes to the manager under
  * `workflow:build.test-proof-equivalent`; accepting a gap, a hard blocker, an owner-only pause
  * question, an unknown question and a challenge finding the manager may not accept go to the owner.
  * A `Fix now` on a `Sensitive files` item or a review finding held only by a protected file goes to
- * the manager unless the item names a CI workflow, environment or secrets file; `carriedOut` (the
+ * the manager unless the item names a path in `OWNER_ONLY_PROTECTED_PATH`; `carriedOut` (the
  * owner's words and decision link) never moves such a file to the manager.
  */
 export function whoMayAnswer(
@@ -2081,7 +2104,7 @@ export function hasOwnerPlanReview(
 /**
  * Returns the verified approved `Sensitive-file changes` text from a `PLAN_REVIEW` decision file
  * when `Q1` has a folded `Accept` recorded by `owner` (`!assumed`) or `manager` (`Accept (assumed)`,
- * and no listed path names a CI workflow, environment or secrets file), neither rejected nor
+ * and no listed path is in `OWNER_ONLY_PROTECTED_PATH`), neither rejected nor
  * deferred, and its question text explicitly lists non-empty `Sensitive-file changes` covering the
  * whole plan list, which it returns. Returns `null` for non-`PLAN_REVIEW` files, `by: worker`,
  * rejected/deferred/Stop answers, or generic reviews omitting the list.

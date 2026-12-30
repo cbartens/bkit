@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   approvedPlanReviewSensitiveChanges,
+  OWNER_ONLY_PROTECTED_PATH,
   PROVENANCE_VERSION,
   checkProblem,
   decisionHeader,
@@ -1683,6 +1684,39 @@ describe("whoMayAnswer", () => {
       by: "owner",
       point: "workflow:build.hard-blocker-accept",
     });
+  });
+
+  it("release, deployment, infrastructure and repository-access files stay with the owner", () => {
+    const outside = [
+      ".github/release.yml",
+      ".releaserc.json",
+      ".npmrc",
+      "scripts/deploy.sh",
+      "infra/main.tf",
+      "vercel.json",
+      "Dockerfile",
+      ".github/CODEOWNERS",
+      ".github/rulesets/main.json",
+    ];
+    for (const file of outside) {
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("owner");
+      const review = listingReview(`\`${file}\` — change it`);
+      expect(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by, file).toBe(
+        "owner",
+      );
+    }
+    for (const file of [
+      "scripts/gate/bkit-text-ceiling.mjs",
+      ".bkit/core/engine/audits/repo/release-workflow.test.ts",
+      "docs/deployments.md",
+    ]) {
+      expect(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
   });
 
   it("an unknown pause question is the owner's and reads unclassified", () => {
