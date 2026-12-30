@@ -1,0 +1,12 @@
+{"type":"workflow-started","workflow":"build","at":"2026-12-30T00:30:44Z","parentSha":"cbde27b05bb235ffe3a353cdac971dfd338262c2","decisionLayout":"rows","progress":"770f69b784310dcb21bb96c85df2f47962a99f41645728e010e8061ff0353d9b","limits":{"build.plan":{"ask":true},"build.verify":{"ask":false,"max":3},"build.holistic":{"ask":false,"max":3},"build.challenge":{"ask":false,"max":3},"build.tests":{"ask":false,"max":3},"build.escalate":{"ask":true,"maxEscalate":3}}}
+{"type":"session","workflow":"build","at":"2026-12-30T00:30:44Z","platform":"claude-code","session":"fp:a5367d3de96d"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:44Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"build","at":"2026-12-30T00:30:44Z","runtime":"CLOUD_CLAUDE","runtimeWorktrees":false,"runtimeDevPushes":false,"runtimeGithubCli":false,"runtimeGithubCliExit":1,"runtimeGithubCliErr":"  - The token in GH_TOKEN is invalid.","baseSha":""}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:45Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:45Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:49Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:49Z","noun":"steps","verb":"done","flags":["workflow","step","file","commit"]}
+{"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2026-12-30T00:30:49Z","parentSha":"cbde27b05bb235ffe3a353cdac971dfd338262c2","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:49Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"65e83ed4090b7853f2747e120c1e6ba0672fa5829cb4e90767d3c388a375b18b","ref":"https://github.com/cbartens/bkit/issues/1316#issuecomment-8204818625","at":"2026-12-30T00:30:51Z"}
+{"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2026-12-30T00:30:51Z","parentSha":"cbde27b05bb235ffe3a353cdac971dfd338262c2","artifacts":["docs/plans/202612/logs/1316-build-takeover-gaps/build-input-1.md"]}
