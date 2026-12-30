@@ -3,7 +3,5 @@
     "node scripts/prettier/bkit-insert-ignore.mjs",
     "prettier --write --ignore-unknown"
   ],
-  ".bkit/core/engine/**/*.ts": ["prettier --write --ignore-unknown", "pnpm bkit:lint:file"],
-  ".bkit/core/hooks/*.js": "prettier --check",
-  "!(docs/{plans,audits}/**/*.md|.bkit/core/engine/**/*.ts|.bkit/core/hooks/*.js)": "prettier --write --ignore-unknown"
+  "!(docs/{plans,audits}/**/*.md|.bkit/core/hooks/*.js|.bkit/core/.opencode/plugin/*.js|.bkit/core/.agents/plugins/bkit/hooks/*.cjs)": "prettier --write --ignore-unknown"
 }

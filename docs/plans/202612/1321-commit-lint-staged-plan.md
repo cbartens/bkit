@@ -48,6 +48,7 @@ The fix is in `.lintstagedrc.json`, the file that says what `bkit:gate:format` d
 | refuses a badly formatted host hook driver and leaves it unchanged | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 5 |
 | passes a clean staged test while an unstaged engine file makes its import async | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 6 |
 | checks only the content of a commit that names its files | Integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 4 |
+| Take over lintstagedrc.example.json from TASK 1 | Unit | `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` | 8 |
 
 ## Breaking Changes & Naming Review
 
@@ -233,3 +234,19 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 <!-- bkit:task 7 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Planned tests the build took over
+
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** Take over `lintstagedrc.example.json` from TASK 1
+  - **DEPENDS ON:** 7
+  - **DONE WHEN:** `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` `lintstagedrc.example.json` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` `lintstagedrc.example.json` fails until TASK 7's code exists: build-plan-tasks in group 3 changed the recorded planned test from TASK 1 at blob a8614a827237a6b489150dd561741842c48762ed
+
+<!-- bkit:task 8 end -->
+
+<!-- bkit:group 4 end -->
