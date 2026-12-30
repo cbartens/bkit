@@ -114,7 +114,8 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | A process already started without the two powers starts another through the script | It starts (checked on this machine: nested `setpriv` exits 0) |
 | macOS, Windows or a non-`root` user | The command starts unchanged |
 | A `PATH` folder may not be entered | The run and its exit code are the same as without that folder (TASK 6) |
-| Ctrl-C at a terminal while a helper runs in its own session | The helper gets `SIGINT` from the wrapper, and the wrapper waits only for processes that got a signal (TASK 6) |
+| Ctrl-C at a terminal while a helper runs in its own session | The helper gets one `SIGTERM` from the wrapper once its parent has ended, and `SIGINT` when it is a live shell's own child (TASK 6) |
+| A nested script starts a job with `&` and then replaces itself with `exec` | The job's parent is a program by then, so the wrapper waits for the job after a Ctrl-C at a terminal, as the manager's rule says (TASK 6) |
 
 ## Derived Test Matrix
 

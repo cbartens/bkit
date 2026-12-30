@@ -139,3 +139,5 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T01:43:23Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","plan","green","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-verify/2/1/comment","hash":"f61a192f08c5da9fd3f47df5128dacbfe761a0562a02ebd9f8e8bd4140d28ee9","ref":"https://github.com/cbartens/bkit/issues/1399#issuecomment-8206433623","at":"2026-12-30T01:43:23Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-verify","status":"DONE","at":"2026-12-30T01:43:23Z","parentSha":"c0e2b64446683410532013dca0dc73ccab80760e","artifacts":["docs/plans/202612/logs/1399-cloud-code-push/build-plan-verify-2-1.md"],"verdict":"FAIL","attempt":1,"group":2,"failures":2,"loosened":"none"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T01:43:26Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"workflow":"build","at":"2026-12-30T01:43:55Z","file":"docs/plans/202612/logs/1399-cloud-code-push/build-decision-1-2.md","type":"decision-counts","sourceChanged":false,"provenance":2}
