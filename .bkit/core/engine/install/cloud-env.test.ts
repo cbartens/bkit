@@ -1938,13 +1938,13 @@ describe("writeCursorCliPermissionsArtifact — .cursor/cli.json writer", () => 
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nsentry\n<!-- mcp-servers:end -->\n",
     );
-    expect(permissions("github").allow.toSorted()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
-    expect(permissions("jira").allow.toSorted()).toEqual([
+    expect([...permissions("github").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
+    expect([...permissions("jira").allow].sort()).toEqual([
       "Mcp(github:*)",
       "Mcp(jira:*)",
       "Mcp(sentry:*)",
     ]);
-    expect(permissions("none").allow.toSorted()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
+    expect([...permissions("none").allow].sort()).toEqual(["Mcp(github:*)", "Mcp(sentry:*)"]);
   });
 });
 
