@@ -170,6 +170,7 @@ Workflows read an issue's body and comments (`bkit issues text`), never its titl
 **Change shape syntax** (the plan keeps it word for word):
 
 - Success Criteria: <=5 bullets, each an observable outcome.
+- Open Questions & Assumptions: record an owner's decision as `**Decided (owner, {YYYY-MM-DD}):** {decision}`. A plan converted at build start keeps each such line.
 - Edge Cases: `| Scenario | Expected Behavior |`.
 - Derived Test Matrix: `| Test description | Type | Target file |` in the issue; the plan form is the four columns `Test description | Type | Target file | Task`, with `Task` last. Type = the lowest tier that exercises the test, named as in `docs/testing.md`. Exactly one task covers each row.
 - Tasks, in build order, as task group and task blocks (`docs/templates/bkit-plan.md` § Agent Execution Runbook), sized by `package.json` `bkit.workflows.plan.tasks`:

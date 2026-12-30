@@ -75,6 +75,7 @@ autoCompactWindow: 400000
    - **Else** → create the plan with `# {title} Implementation Plan`, `## Context` (1-3 lines), `## Narrative`, `## Success Criteria`, `## Out of Scope` (verbatim from inputs), `## Breaking Changes & Naming Review` (`**Sensitive-file changes:** None`), `## Alternative Approaches & Recommendations`, `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
    - **If** an input carries `Smallest fix`, `How it was found` or an owner choice missing from the first `Alternative Approaches & Recommendations` entry → copy it verbatim as a suggestion. Keep the issue as written unless an owner choice picked it, keeping every safeguard, test and observability part.
    - Carry over every input end state and test in order. You may tighten them, never weaken them.
+   - Copy each Success Criteria line and `Decided (owner …)` line word for word, quoting one a newer comment replaced under `### Dropped` with its link.
    - Mark up to two risky assumptions, names or revision `Dropped` items inline with `[check this first]`, and omit missing sections.
 4. Split the work into tasks, each one a testable change, and group the tasks in build order:
    - Keep each group within the Context plan caps (`bkit.workflows.plan.tasks`: tasks and total `TEST FIRST` tests).

@@ -32,12 +32,12 @@ import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
 import { CONFIG_DEFAULTS, readBkitConfig, taskCaps } from "../../shared/settings.js";
 import { FILE_FLAG, GROUP_FLAG, WORKFLOW_FLAG, positiveInt, readStatusRows, readRuns, statusFile, str, } from "./status.js";
-import { CODE_SPAN, NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, isEngineAppendedGroupTitle, parsePlanBlocks, reuseInventory, spanValue, supersessionInventory, } from "./plan-blocks.js";
+import { CODE_SPAN, NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, isEngineAppendedGroupTitle, nextFence, parsePlanBlocks, reuseInventory, spanValue, supersessionInventory, } from "./plan-blocks.js";
 import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
 import { scrubSecrets } from "./scrub-secrets.js";
 import { RED_PROVEN, RED_STEP, baselineDiff, blobText, blockHash, isGitObjectSha, isNamedCase, judgeGreen, judgeRed, lineDiff, redKey, resolveContainedPath, sameTestName, testBlock, testSpan, } from "./test-identity.js";
 import { activeRunStart } from "./counters.js";
-import { resolveGroupStartSha } from "./open-decision.js";
+import { planTakeovers, resolveGroupStartSha } from "./open-decision.js";
 import { BKIT_LOAD_CHECKED, FAILED_TESTS_CAP, REPORT_ENV, caseLabel, checkoutRelPath, failedTestsField, fileHash, inventoryJunitReports, reportFailures, publishTargetProblem, resolveLoadBudgetS, resolvePreservingLeaf, resolveSpanTestMs, appendTestSpan, runGateUnderLock, runTestFile, runToLog, testsLockStatus, waitForRoom, } from "./junit.js";
 import { clampFile } from "./context.js";
 import { minPushPathspecs } from "../ci/ci.js";
@@ -540,7 +540,7 @@ export function redEntries(file, workflow, group, isLiveProof) {
     }
     return out;
 }
-export { runPlanPath } from "./open-decision.js";
+export { planTakeovers, runPlanPath } from "./open-decision.js";
 /**
  * The lock's baseline per planned test, from the status rows in order: every `build-tests-red`
  * entry (a proven red is never replaced by an unproven result for the same lines); the latest
@@ -910,39 +910,58 @@ function ledgerRowProblems(root, text) {
         },
     ];
 }
+/** A line without its list marker and bold marks, its spaces collapsed. */
+const conditionText = (line) => line
+    .replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/, "")
+    .replace(/\*\*|__/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+/**
+ * The accepted conditions of a build input file: each line of its last `Success Criteria`
+ * section, and each line anywhere in it that starts with `Decided (owner`.
+ */
+function acceptedConditions(input) {
+    let criteria = [];
+    const decided = [];
+    /** The heading level of the open `Success Criteria` section; 0 outside one. */
+    let level = 0;
+    let fence = null;
+    for (const line of input.split(/\r?\n/)) {
+        const fenced = fence !== null;
+        fence = nextFence(line, fence);
+        const heading = fenced || fence !== null ? null : /^(#{1,6})\s+(.*)$/.exec(line);
+        if (heading !== null) {
+            if (/^\**Success Criteria\**:?$/i.test(heading[2].trim())) {
+                level = heading[1].length;
+                criteria = [];
+            }
+            else if (heading[1].length <= level)
+                level = 0;
+            continue;
+        }
+        const text = conditionText(line);
+        if (text === "" || text.startsWith("<!--"))
+            continue;
+        if (text.startsWith("Decided (owner"))
+            decided.push(text);
+        else if (level > 0)
+            criteria.push(text);
+    }
+    return [...new Set([...criteria, ...decided])];
+}
+/** One plan-check problem for each accepted condition of the input that no plan line holds. */
+function acceptedProblems(input, plan) {
+    const held = plan.split(/\r?\n/).map(conditionText);
+    return acceptedConditions(input)
+        .filter((condition) => !held.some((line) => line.includes(condition)))
+        .map((condition) => ({
+        line: 1,
+        kind: "accepted",
+        message: `the plan lost an accepted condition of the input — copy it word for word: ${condition}`,
+    }));
+}
 /** The caps as the plan-check report and help state them. */
 export const capsText = (c) => `${c.maxPerGroup} tasks and ${c.maxTestsPerGroup} TEST FIRST tests per group; ${c.maxTestsPerTask} tests across ${c.maxTestFilesPerTask} test files per task`;
-/**
- * Every planned test a later task names that an earlier task (plan order, done tasks
- * included) also names in the same file: the later task takes the test over. `from` is
- * the nearest earlier task naming it. Paths compare posix-normalized; names compare per
- * `sameTestName`.
- */
-export function planTakeovers(text) {
-    const seen = [];
-    const out = [];
-    for (const t of parsePlanBlocks(text).tasks) {
-        const mine = t.testFirst?.tests ?? [];
-        for (const x of mine) {
-            const test = path.posix.normalize(x.test);
-            const owner = [...seen]
-                .reverse()
-                .find((s) => s.test === test && sameTestName(s.name, x.name));
-            if (owner !== undefined)
-                out.push({
-                    task: t.task,
-                    from: owner.task,
-                    test,
-                    name: x.name,
-                    line: x.line,
-                    sameGroup: owner.group === t.group,
-                });
-        }
-        for (const x of mine)
-            seen.push({ task: t.task, group: t.group, test: path.posix.normalize(x.test), name: x.name });
-    }
-    return out;
-}
 /**
  * Planned tests of open tasks whose name a test in their file already carries: the tests
  * step cannot write a new test under that name, so it either updates the existing one or
@@ -3412,6 +3431,11 @@ export const testsCommand = {
                     help: "also refuse a plan whose `**Ledger rows:**` line is absent, unfilled or names a key with no docs/decisions.jsonl or docs/deferrals.jsonl row (the `ledgers check` test)",
                 },
                 {
+                    name: "input",
+                    type: "string",
+                    help: "the build input file: also refuse a converted plan that lost a line of its last Success Criteria section or a line starting `Decided (owner`, comparing without list markers, bold marks or extra spaces",
+                },
+                {
                     name: "no-packing",
                     type: "boolean",
                     help: "skip the adjacent-group packing check (mid-build checks)",
@@ -3421,7 +3445,7 @@ export const testsCommand = {
                 plan: "the plan file checked (as given)",
                 groups: "[{group, title, tasks, tests, kb}]: each group's tasks, planned TEST FIRST tests and size",
                 tasks: "[{task, group, tests, files}]: each task's planned tests and distinct test files",
-                problems: "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) — each refuses the plan",
+                problems: "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) | accepted (--input only) — each refuses the plan",
                 existence: "[{line, task, message}]: READ / UPDATE / DELETE files or symbols not found; refuses only with --existence=refuse",
                 existing: "[{line, task, test, name}]: planned tests of open tasks whose name a test in their file already carries, takeovers left out; reported only, never refuses",
                 takeovers: "[{task, from, test, name, line, sameGroup}]: planned tests a later task names that an earlier task (`from`, the nearest) also names; reported only, never refuses",
@@ -3445,6 +3469,13 @@ export const testsCommand = {
                 });
                 if (ctx.flags.ledgerRows === true)
                     problems.push(...ledgerRowProblems(toplevel(ctx.cwd), text));
+                const input = str(ctx.flags.input);
+                if (input !== undefined) {
+                    const inputAbs = path.resolve(ctx.cwd, input);
+                    if (!fs.statSync(inputAbs, { throwIfNoEntry: false })?.isFile())
+                        throw new CommandError(EXIT.USAGE, `--input ${input} does not exist`);
+                    problems.push(...acceptedProblems(fs.readFileSync(inputAbs, "utf-8"), text));
+                }
                 const existence = planExistence(text, toplevel(ctx.cwd));
                 const existing = existingTestNames(text, toplevel(ctx.cwd));
                 const takeovers = planTakeovers(text);

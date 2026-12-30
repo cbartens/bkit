@@ -71,6 +71,7 @@ import {
   derivedTestMatrix,
   fenceNeverClosed,
   isEngineAppendedGroupTitle,
+  nextFence,
   parsePlanBlocks,
   reuseInventory,
   spanValue,
@@ -100,7 +101,7 @@ import {
   type RedTest,
 } from "./test-identity.js";
 import { activeRunStart } from "./counters.js";
-import { resolveGroupStartSha } from "./open-decision.js";
+import { planTakeovers, resolveGroupStartSha } from "./open-decision.js";
 import {
   BKIT_LOAD_CHECKED,
   FAILED_TESTS_CAP,
@@ -785,7 +786,7 @@ export function redEntries(
   return out;
 }
 
-export { runPlanPath } from "./open-decision.js";
+export { planTakeovers, runPlanPath, type Takeover } from "./open-decision.js";
 
 /** A planned test that differs from how the group's tests step left it. */
 export interface TouchedTest {
@@ -1240,56 +1241,58 @@ function ledgerRowProblems(root: string, text: string): PlanProblem[] {
   ];
 }
 
+/** A line without its list marker and bold marks, its spaces collapsed. */
+const conditionText = (line: string) =>
+  line
+    .replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/, "")
+    .replace(/\*\*|__/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * The accepted conditions of a build input file: each line of its last `Success Criteria`
+ * section, and each line anywhere in it that starts with `Decided (owner`.
+ */
+function acceptedConditions(input: string): string[] {
+  let criteria: string[] = [];
+  const decided: string[] = [];
+  /** The heading level of the open `Success Criteria` section; 0 outside one. */
+  let level = 0;
+  let fence: string | null = null;
+  for (const line of input.split(/\r?\n/)) {
+    const fenced = fence !== null;
+    fence = nextFence(line, fence);
+    const heading = fenced || fence !== null ? null : /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading !== null) {
+      if (/^\**Success Criteria\**:?$/i.test(heading[2]!.trim())) {
+        level = heading[1]!.length;
+        criteria = [];
+      } else if (heading[1]!.length <= level) level = 0;
+      continue;
+    }
+    const text = conditionText(line);
+    if (text === "" || text.startsWith("<!--")) continue;
+    if (text.startsWith("Decided (owner")) decided.push(text);
+    else if (level > 0) criteria.push(text);
+  }
+  return [...new Set([...criteria, ...decided])];
+}
+
+/** One plan-check problem for each accepted condition of the input that no plan line holds. */
+function acceptedProblems(input: string, plan: string): PlanProblem[] {
+  const held = plan.split(/\r?\n/).map(conditionText);
+  return acceptedConditions(input)
+    .filter((condition) => !held.some((line) => line.includes(condition)))
+    .map((condition) => ({
+      line: 1,
+      kind: "accepted",
+      message: `the plan lost an accepted condition of the input — copy it word for word: ${condition}`,
+    }));
+}
+
 /** The caps as the plan-check report and help state them. */
 export const capsText = (c: TaskCaps) =>
   `${c.maxPerGroup} tasks and ${c.maxTestsPerGroup} TEST FIRST tests per group; ${c.maxTestsPerTask} tests across ${c.maxTestFilesPerTask} test files per task`;
-
-/** A later task's planned test that an earlier task of the plan also names. */
-export interface Takeover {
-  /** The later task, whose TEST FIRST names the test. */
-  task: number;
-  /** The nearest earlier task (plan order) naming the same test. */
-  from: number;
-  test: string;
-  /** The name as the later task writes it. */
-  name: string;
-  /** 1-based plan line of the later task's TEST FIRST entry. */
-  line: number;
-  /** True when both tasks sit in one group. */
-  sameGroup: boolean;
-}
-
-/**
- * Every planned test a later task names that an earlier task (plan order, done tasks
- * included) also names in the same file: the later task takes the test over. `from` is
- * the nearest earlier task naming it. Paths compare posix-normalized; names compare per
- * `sameTestName`.
- */
-export function planTakeovers(text: string): Takeover[] {
-  const seen: Array<{ task: number; group: number; test: string; name: string }> = [];
-  const out: Takeover[] = [];
-  for (const t of parsePlanBlocks(text).tasks) {
-    const mine = t.testFirst?.tests ?? [];
-    for (const x of mine) {
-      const test = path.posix.normalize(x.test);
-      const owner = [...seen]
-        .reverse()
-        .find((s) => s.test === test && sameTestName(s.name, x.name));
-      if (owner !== undefined)
-        out.push({
-          task: t.task,
-          from: owner.task,
-          test,
-          name: x.name,
-          line: x.line,
-          sameGroup: owner.group === t.group,
-        });
-    }
-    for (const x of mine)
-      seen.push({ task: t.task, group: t.group, test: path.posix.normalize(x.test), name: x.name });
-  }
-  return out;
-}
 
 /**
  * Planned tests of open tasks whose name a test in their file already carries: the tests
@@ -1385,7 +1388,8 @@ export interface PlanProblem {
     | "matrix"
     | "supersession"
     | "markers"
-    | "ledger";
+    | "ledger"
+    | "accepted";
   message: string;
 }
 
@@ -4275,6 +4279,11 @@ export const testsCommand: CommandSpec = {
           help: "also refuse a plan whose `**Ledger rows:**` line is absent, unfilled or names a key with no docs/decisions.jsonl or docs/deferrals.jsonl row (the `ledgers check` test)",
         },
         {
+          name: "input",
+          type: "string",
+          help: "the build input file: also refuse a converted plan that lost a line of its last Success Criteria section or a line starting `Decided (owner`, comparing without list markers, bold marks or extra spaces",
+        },
+        {
           name: "no-packing",
           type: "boolean",
           help: "skip the adjacent-group packing check (mid-build checks)",
@@ -4286,7 +4295,7 @@ export const testsCommand: CommandSpec = {
           "[{group, title, tasks, tests, kb}]: each group's tasks, planned TEST FIRST tests and size",
         tasks: "[{task, group, tests, files}]: each task's planned tests and distinct test files",
         problems:
-          "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) — each refuses the plan",
+          "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) | accepted (--input only) — each refuses the plan",
         existence:
           "[{line, task, message}]: READ / UPDATE / DELETE files or symbols not found; refuses only with --existence=refuse",
         existing:
@@ -4315,6 +4324,13 @@ export const testsCommand: CommandSpec = {
         });
         if (ctx.flags.ledgerRows === true)
           problems.push(...ledgerRowProblems(toplevel(ctx.cwd), text));
+        const input = str(ctx.flags.input);
+        if (input !== undefined) {
+          const inputAbs = path.resolve(ctx.cwd, input);
+          if (!fs.statSync(inputAbs, { throwIfNoEntry: false })?.isFile())
+            throw new CommandError(EXIT.USAGE, `--input ${input} does not exist`);
+          problems.push(...acceptedProblems(fs.readFileSync(inputAbs, "utf-8"), text));
+        }
         const existence = planExistence(text, toplevel(ctx.cwd));
         const existing = existingTestNames(text, toplevel(ctx.cwd));
         const takeovers = planTakeovers(text);

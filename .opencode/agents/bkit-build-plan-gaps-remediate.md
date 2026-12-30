@@ -94,7 +94,7 @@ tools:
    - **Else** → read group briefs, plan gaps and logs. Each supplied group gate failure is a gap.
    - Resume at the first gap that is not `DONE`.
    - **If** Context `Scope` = `fixable only` → skip each gap logged `— Fixable: false`, and write no log line for it.
-   - Skip each gap logged `test-loosened`, and write no log line for it: the tests step restores that test, because a code step never edits a planned test.
+   - Skip each gap logged `test-loosened` or `test-wrong`, without a log line: the tests step fixes that test, as code steps never edit planned tests.
 5. Update **Create** after each gap: append `DONE|BLOCKED` at EOF with Bash `echo {log entry} >> {output}`.
 6. Separate first attempts from retries:
    - For each gap in `Repeat tests` or attempted in an earlier remediation log:

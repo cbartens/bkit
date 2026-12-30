@@ -18,7 +18,7 @@ import { activeRunRows, normalizeLocation, snapshotFindings, } from "./review-fi
 import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { MANAGER_ANSWER_POINTS, MANAGER_CONDITIONAL_POINTS, OWNER_ONLY_QUESTIONS, } from "../../shared/settings.js";
 import { headlessRun } from "./runtime.js";
-import { blockHash, redKey, safeRelative } from "./test-identity.js";
+import { blockHash, redKey, safeRelative, sameTestName } from "./test-identity.js";
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
 export const EXIT_NO_STATUS = 3;
 /** The deciding step of a recommendation reason: `step {n}: {why}` or `step {n} (goal: {goal}): {why}`. */
@@ -958,16 +958,54 @@ export function openChallengeTasks(text, round) {
         .map((t) => t.task);
 }
 const TASK_BOX = /^(\s*)- \[([ xX])\] \*\*TASK (\d+):\*\*/;
-/** The `build-takeover` rows' task numbers and the `build-tests-red` entry keys of a status file. */
-function takeoverState(statusPath) {
+/**
+ * Every planned test a later task names that an earlier task (plan order, done tasks
+ * included) also names in the same file: the later task takes the test over. `from` is
+ * the nearest earlier task naming it. Paths compare posix-normalized; names compare per
+ * `sameTestName`.
+ */
+export function planTakeovers(text) {
+    const seen = [];
+    const out = [];
+    for (const t of parsePlanBlocks(text).tasks) {
+        const mine = t.testFirst?.tests ?? [];
+        for (const x of mine) {
+            const test = path.posix.normalize(x.test);
+            const owner = [...seen]
+                .reverse()
+                .find((s) => s.test === test && sameTestName(s.name, x.name));
+            if (owner !== undefined)
+                out.push({
+                    task: t.task,
+                    from: owner.task,
+                    test,
+                    name: x.name,
+                    line: x.line,
+                    sameGroup: owner.group === t.group,
+                });
+        }
+        for (const x of mine)
+            seen.push({ task: t.task, group: t.group, test: path.posix.normalize(x.test), name: x.name });
+    }
+    return out;
+}
+/**
+ * The open takeover tasks of a status file and its `build-tests-red` entry keys. A takeover task is
+ * an unticked task that a `build-takeover` row names, or one that `planTakeovers` lists whose group
+ * holds a task a build `decision-answer` row names as `fixTask`.
+ */
+function takeoverState(text, statusPath) {
     const named = new Set();
+    const fixes = new Set();
     const reds = new Set();
-    if (!fs.existsSync(statusPath))
-        return { named, reds };
-    const parsed = parseStatusLines(fs.readFileSync(statusPath, "utf-8"), statusPath);
+    const parsed = fs.existsSync(statusPath)
+        ? parseStatusLines(fs.readFileSync(statusPath, "utf-8"), statusPath)
+        : { rows: [] };
     if ("line" in parsed)
-        return { named, reds };
+        return { open: [], reds };
     for (const r of parsed.rows) {
+        if (r.type === "decision-answer" && r.workflow === "build" && typeof r.fixTask === "number")
+            fixes.add(r.fixTask);
         if (r.type !== "step-done" || r.workflow !== "build")
             continue;
         if (r.step === "build-takeover" && typeof r.task === "number")
@@ -976,15 +1014,18 @@ function takeoverState(statusPath) {
             for (const t of r.tests)
                 reds.add(JSON.stringify([t.task, t.test, t.testName]));
     }
-    return { named, reds };
+    const { tasks } = parsePlanBlocks(text);
+    const fixGroups = new Set(tasks.filter((t) => fixes.has(t.task)).map((t) => t.group));
+    const takesOver = new Set(planTakeovers(text).map((k) => k.task));
+    const open = tasks.filter((t) => !t.done && (named.has(t.task) || (fixGroups.has(t.group) && takesOver.has(t.task))));
+    return { open, reds };
 }
 /**
- * All takeover groups whose tests half has not run: the plan's unticked tasks a `build-takeover`
- * row names, in ascending group order, holding a planned test with no `build-tests-red` entry.
+ * All takeover groups whose tests half has not run: the groups of the open takeover tasks
+ * (`takeoverState`), in ascending order, holding a planned test with no `build-tests-red` entry.
  */
 export function pendingTakeoverGroups(text, statusPath) {
-    const { named, reds } = takeoverState(statusPath);
-    const open = parsePlanBlocks(text).tasks.filter((t) => !t.done && named.has(t.task));
+    const { open, reds } = takeoverState(text, statusPath);
     const out = [];
     for (const group of [...new Set(open.map((t) => t.group))].sort((a, b) => a - b)) {
         const mine = open.filter((t) => t.group === group);
@@ -1022,14 +1063,11 @@ export function readRunPlan(statusFile) {
     const file = runPlanFile(statusFile);
     return file === null ? null : { file, text: fs.readFileSync(file, "utf-8") };
 }
-/** Groups holding an unticked takeover task named by a `build-takeover` row. */
+/** Groups holding an open takeover task (`takeoverState`). */
 export function openTakeoverGroups(text, statusPath) {
-    const { named } = takeoverState(statusPath);
-    return new Set(parsePlanBlocks(text)
-        .tasks.filter((t) => !t.done && named.has(t.task))
-        .map((t) => t.group));
+    return new Set(takeoverState(text, statusPath).open.map((t) => t.group));
 }
-/** Whether any takeover task a `build-takeover` row names is still unticked. */
+/** Whether any takeover task (`takeoverState`) is still unticked. */
 export function hasOpenTakeover(text, statusPath) {
     return openTakeoverGroups(text, statusPath).size > 0;
 }

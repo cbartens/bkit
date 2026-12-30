@@ -11299,7 +11299,7 @@ For either `VERIFY_GAPS` list:
 Title each item `Task {N}` from its `TASK {N}` gap line, so a decision tick finds the task. A gap with no task number gets its description as the title.
 A fixable gap → options `Accept` and `Fix now`, with a recommendation per item.
 `forbids it` gap: hard blocker; title it with its one file and rule; `Fix now` adds opt-out.
-Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
+Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, `test-wrong`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 A group-gate failure is never an item: the loop question carries it.
 **If** `PAUSE_QUESTION` = `CHALLENGE`:
 **If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per listed location.
@@ -11396,6 +11396,7 @@ Input file written (`workflows input`)
 Merge `origin/dev` when the feature branch's `docs/` is behind it. The command resolves conflicts itself: ledgers by union, and other `docs/` files on `dev`'s side:
 Docs synced (`branches sync`)
 Check that the plan is in task-block form and within the group caps:
+**If** `CONVERTED` is held → add `--input="docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md"`.
 **If** exit 0 **and** `CONVERTED` is not held **and** `NEWER_COMMENTS` = 0 → sub-step 4.
 **If** `CONVERTED` is not held **and** (exit 0 with `NEWER_COMMENTS` > 0, **or** exit 2 with no `docs/plans/{YYYYMM}/{FID}-plan.md`, **or** exit 1 with `markers`, `packing`, `matrix` or `supersession` problems) → sub-step 2.
 **If** exit 1 **and** `CONVERTED` is held **and** `CONVERT_RETRY` is not held → `CONVERT_RETRY` = the printed `problems` → sub-step 2.
@@ -11593,7 +11594,7 @@ Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` a
 **If** `LOOP_NEXT` = continue → Step 7 without asking.
 **If** `LOOP_NEXT` = fix → set `LOOP` = verify → Step 9.
 **If** `LOOP_NEXT` = pause → **Decision Pause**.
-**If** `LOOP` = verify **and** `VERIFY_LOOSENED` != `none` → restore the loosened tests with the sub-steps below; no fixer runs this round. The tests step removed or loosened an expectation of an existing test (each `test-loosened` gap of the verify report, `Fixable: true`). The tests step restores it, because no code step may rewrite a planned test:
+**If** `LOOP` = verify **and** `VERIFY_LOOSENED` != `none` → restore these tests with sub-steps below; no fixer runs this round. Each is a `test-loosened` (lost an expectation) or `test-wrong` (looks in the wrong place) gap, `Fixable: true`, and no code step rewrites a planned test:
 Finish for verify:
 Route the completed fix:
 **If** `LOOP_NEXT` = continue → Step 8 for verify, Step 7 for holistic.
@@ -12307,6 +12308,7 @@ Write **Create** in the Output format.
 Read `docs/templates/bkit-plan.md` § `Agent Execution Runbook` for the shape of a group and of a task block, and fill them by the clauses above.
 Set up the plan file:
 Carry over every input end state and test in order. You may tighten them, never weaken them.
+Copy each Success Criteria line and `Decided (owner …)` line word for word, quoting one a newer comment replaced under `### Dropped` with its link.
 Split the work into tasks, each one a testable change, and group the tasks in build order:
 Keep each group within the Context plan caps (`bkit.workflows.plan.tasks`: tasks and total `TEST FIRST` tests).
 In each group, `DEPENDS ON` names only earlier or same-group tasks.
@@ -12397,7 +12399,7 @@ In `Holistic` mode, read the `Skills to read` paths of the gap's group brief (`b
 **Else** → read group briefs, plan gaps and logs. Each supplied group gate failure is a gap.
 Resume at the first gap that is not `DONE`.
 **If** Context `Scope` = `fixable only` → skip each gap logged `— Fixable: false`, and write no log line for it.
-Skip each gap logged `test-loosened`, and write no log line for it: the tests step restores that test, because a code step never edits a planned test.
+Skip each gap logged `test-loosened` or `test-wrong`, without a log line: the tests step fixes that test, as code steps never edit planned tests.
 Fix the gaps in `priority` order. For each gap:
 **If** the gap suggests missing tests → implement them before the fix.
 Apply a targeted fix by editing or creating source.
@@ -12428,8 +12430,9 @@ Its task blocks' `TEST FIRST` entries are the work, in order; the rest of each b
 Its `Derived Test Matrix rows` say what each test asserts.
 **If** the log already holds `WROTE` or `PASSES` for a test → skip that test.
 **If** a red report is supplied → it names the tests whose red the engine could not prove, each with the state it found (`vacuous`, `missing`, `no-report`, `lint`). Rewrite only those tests, as the state says: a `vacuous` test passed with nothing to test, so make it reach the planned behaviour; a `missing` or `no-report` test is not at the file and name the entry gives; a `lint` test fails `bkit:lint:file`.
-**If** the caller asks you to restore tests instead of supplying a brief (verify logged each one `test-loosened`) → for each test named:
-Read its `Updated tests` or `Changed by a code step` entry in the supplied green report; its diff compares the test's baseline lines to now.
+**If** the caller asks you to restore tests instead of supplying a brief (verify logged each `test-loosened` or `test-wrong`) → for each test named:
+**If** `test-wrong` → fix only what its gap names, keep its matrix row's behaviour, and never loosen an expectation.
+**Else** → read its `Updated tests` or `Changed by a code step` entry in the supplied green report; its diff compares the test's baseline lines to now.
 **If** `Updated tests` → restore every expectation the update removed or loosened from `base` (`git show {base}:{file}`).
 **Else** (a `Changed by a code step` entry) → remove added lines that disable or loosen the test, keeping all baseline lines and other additions.
 Keep the expectations the update added.
@@ -12492,6 +12495,8 @@ After an interruption, resume the pending full review within the existing attemp
 `delete-still-referenced` → read each hit:
 **If** the hit is a different thing with the same name → no gap.
 **Else** → `Fixable: true`.
+`not-green` gap whose code meets `DONE WHEN` and the matrix row, but whose test looks in the wrong place → append ``TASK {N}: `{file}` `{name}` — test-wrong: {what it reads, what it should} — Fixable: true`` and name it on the `Loosened` line.
+**If** an earlier group verify report logged `test-wrong` for it → log `Fixable: false` instead, so the owner decides.
 `Unproven` section → list each test in `Notes`. No gap: the owner answers it once, at the end of the build.
 `Updated tests` section → an existing test the tests step changed. Read its line diff since `base`, or the supplied group diff when its lines could not be read:
 **If** it only adds expectations → no gap, unless an added line disables or overrides an earlier expectation (a skip, an early return, a reassignment).
@@ -12518,7 +12523,7 @@ Set `Failures` = the count of unresolved gaps.
 Set `Fixable`:
 **If** any of those gaps is `Fixable: true` → `true`.
 **Else** → `false`.
-Set `Loosened` = the tests logged `test-loosened` at `Fixable: true`, formatted as the header line shows.
+Set `Loosened` = tests logged `test-loosened` or `test-wrong` at `Fixable: true`, as the header line shows.
 Set `Verdict` from the `Fixable` values you decided, never from the report's `null`. First match wins:
 **If** any unresolved gap is `Fixable: false` → `FAIL`.
 **If** any unresolved gap is `Fixable: true` → `CONCERNS`.

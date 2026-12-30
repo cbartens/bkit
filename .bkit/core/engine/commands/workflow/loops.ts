@@ -1,13 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CommandError, EXIT, runGit, type CommandSpec } from "../lib.js";
-import { repeatTests } from "../../ledgers/status.js";
+import { repeatTests, type StatusRow } from "../../ledgers/status.js";
 import { limitOf, loopProgress, usedFixRounds } from "./counters.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
 import {
   checkoutOf,
   decisionHeader,
   gateRerunAtCounts,
+  readRunPlan,
   resolveGroupStartSha,
   runPlanPath,
   SOURCE_PATHS,
@@ -16,6 +17,8 @@ import { resolveBkitBinary } from "./repo.js";
 import { stepBase } from "./step-base.js";
 import { WORKFLOW_STEPS } from "./step-table.js";
 import { FILE_FLAG, GROUP_FLAG, readStatusRows, positiveInt } from "./status.js";
+import { parsePlanBlocks } from "./plan-blocks.js";
+import { sameTestName } from "./test-identity.js";
 
 export {
   LOOPS,
@@ -29,6 +32,29 @@ export {
 } from "./loop-defs.js";
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+/**
+ * Whether a red gate's `test-run` row names failing tests (`{file} > {name}`), the list is whole,
+ * and an unticked task of a group after `group` names each one in TEST FIRST.
+ */
+function redOnLaterTestsOnly(gate: StatusRow, statusPath: string, group: number): boolean {
+  const { failedTests } = gate;
+  if (!Array.isArray(failedTests) || failedTests.length === 0) return false;
+  if (gate.failedTestsTruncated === true) return false;
+  const plan = readRunPlan(statusPath);
+  if (plan === null) return false;
+  const later = parsePlanBlocks(plan.text)
+    .tasks.filter((t) => !t.done && t.group > group)
+    .flatMap((t) => t.testFirst?.tests ?? []);
+  return failedTests.every((label) => {
+    const [file, ...name] = String(label).split(" > ");
+    return later.some(
+      (t) =>
+        path.posix.normalize(t.test) === path.posix.normalize(file!) &&
+        sameTestName(t.name, name.join(" > ")),
+    );
+  });
+}
 
 export const loopsCommand: CommandSpec = {
   noun: "loops",
@@ -198,9 +224,9 @@ export const loopsCommand: CommandSpec = {
               }),
           );
         const known = ["PASS", "CONCERNS", "FAIL"].includes(String(check.verdict));
-        const clean =
-          (check.verdict === "PASS" || (check.verdict === "CONCERNS" && check.failures === 0)) &&
-          gateVerdict !== "FAIL";
+        const checkClean =
+          check.verdict === "PASS" || (check.verdict === "CONCERNS" && check.failures === 0);
+        const clean = checkClean && gateVerdict !== "FAIL";
         const progress = loopProgress(
           file,
           root,
@@ -244,7 +270,14 @@ export const loopsCommand: CommandSpec = {
               fixed = decisionHeader(fs.readFileSync(target, "utf8")).Fixed;
           }
           next = fixed !== "0" && changed ? "continue" : "pause";
-        } else if (gateRerun && gateVerdict === "PASS") next = "continue";
+        } else if (
+          name === "verify" &&
+          gate?.verdict === "FAIL" &&
+          checkClean &&
+          redOnLaterTestsOnly(gate, file, group!)
+        )
+          next = "continue";
+        else if (gateRerun && gateVerdict === "PASS") next = "continue";
         else if (gateRerun) next = exhausted ? "pause" : "fix";
         else if (clean) next = "continue";
         else if (
