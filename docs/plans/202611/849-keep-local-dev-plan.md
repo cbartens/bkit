@@ -746,7 +746,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Drop `git pull --rebase` from the own-commit replay log, reword the four "publish `dev`" advice sites, and close deferral `849-publish-dev-advice-stays-with-842`
+- [x] **TASK 4:** Drop `git pull --rebase` from the own-commit replay log, reword the four "publish `dev`" advice sites, and close deferral `849-publish-dev-advice-stays-with-842`
   - **UPDATE:** `pushOwnCommits` in `.bkit/core/engine/commands/workflow/branches.ts`: the `landed` replay log (`:1382`) says local `dev` still holds the originals and that the `localDev` line reports what to do; no `git pull --rebase`
   - **UPDATE:** `unpushedDevCause` in `.bkit/core/engine/commands/workflow/branches.ts`: drop `publish ${DEV} (git push ${REMOTE} ${DEV})` (`:3304`) and point at `git log --oneline origin/dev..dev` and bringing local `dev` level with `origin/dev` by hand (publish or drop them) before `${then}`
   - **UPDATE:** `assertShipEligible` in `.bkit/core/engine/commands/workflow/worktrees.ts`: drop `Publish ${DEV} separately (git push origin ${DEV})` (`:391`) and advise inspecting them with `git log --oneline origin/dev..dev` and bringing local `dev` level with `origin/dev` by hand (publish or drop them) before re-running ship
