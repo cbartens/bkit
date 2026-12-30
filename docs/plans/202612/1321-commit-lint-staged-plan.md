@@ -1,0 +1,151 @@
+# Run the mirror check and the full lint before a local commit Implementation Plan
+
+## Context
+
+[#1321](https://github.com/cbartens/bkit/issues/1321): the commit hook checks formatting and little else, so hook-mirror drift and lint errors reach local `dev` unseen. The fix is in `.lintstagedrc.json`: lint staged engine files, and check hook sources without rewriting them.
+The four added lines in `.husky/pre-push` on this branch are the owner's trial setting ([Q18 A](https://github.com/cbartens/bkit/issues/1383#issuecomment-8200351870)). This plan does not touch them.
+
+## Narrative
+
+The commit hook checks formatting and little else, so two kinds of breakage reach local `dev` unseen.
+
+1. **The formatter changes a hook source after its mirrors were rendered.** `.husky/pre-commit` runs `pnpm bkit:gate:format` (`:16`) and no mirror render or `bkit check`. The rendered mirrors (`.claude/`, `.cursor/`, `.codex/`, `.agents/plugins/bkit/`) are listed in `.prettierignore`, so when the formatter rewraps a long line, only the source changes. The commit then leaves `bkit check` reporting drift.
+2. **Commits on local `dev` meet no full lint.** Besides the format gate, `pre-commit` runs only a `dist` check for engine sources (`:23`) and a disk prune (`:29`). With work landing on local `dev` without a push, lint first runs much later.
+
+The fix is in `.lintstagedrc.json`, the file that says what `bkit:gate:format` does with each staged file. Staged engine files are linted as well as formatted. Staged hook sources are only checked for formatting and never rewritten, so a commit can no longer change a source after its mirrors were made.
+
+## Success Criteria
+
+- A commit with a lint error in a staged engine file is refused, and the message names the file.
+- A commit with a badly formatted hook source is refused, and the source stays as it was, so the author formats it and renders the mirrors again.
+- A lint error in a file that is not staged does not block a commit.
+- `.husky/pre-commit` and its shipped template are unchanged.
+
+## Edge Cases
+
+<!-- prettier-ignore -->
+| Scenario | Expected Behavior |
+| --- | --- |
+| Another agent has an unfinished engine file in the same checkout | It is not staged, so it does not block the commit |
+| A staged file could match two entries | Each staged file matches exactly one entry, because lint-staged runs the entries at the same time |
+| The commit only deletes engine files | Nothing to lint; the commit goes on |
+| A test file under `.bkit/core/engine/` is staged | Formatted and linted like any other engine file |
+
+## Derived Test Matrix
+
+<!-- prettier-ignore -->
+| Test description | Type | Target file | Task |
+| --- | --- | --- | --- |
+| A lint error in a staged engine file refuses the commit | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 1 |
+| A badly formatted hook source is refused and left unchanged | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 1 |
+| An unstaged lint error does not block the commit | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 1 |
+| `.lintstagedrc.json` equals the template plus the listed bkit-only edits | unit | `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` | 1 |
+
+## Breaking Changes & Naming Review
+
+None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates do not change.
+
+**Sensitive-file changes:**
+
+- `.lintstagedrc.json`: add the entry `.bkit/core/engine/**/*.ts`, which runs `prettier --write --ignore-unknown` and then `pnpm bkit:lint:file`; add the entry `.bkit/core/hooks/*.js`, which runs `prettier --check`; change the catch-all entry to `!(docs/{plans,audits}/**/*.md|.bkit/core/engine/**/*.ts|.bkit/core/hooks/*.js)`, with its command unchanged; keep the `docs/{plans,audits}/**/*.md` entry as it is
+- `.bkit/core/engine/audits/repo/dogfood-templates.test.ts`: replace the empty `edits` list of `lintstagedrc.example.json` with `bkit-only` edits that record exactly those differences from the shipped template; no other entry or assertion changes
+
+### Human Confirmation
+
+- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
+
+## Open Questions & Assumptions
+
+- **Q31 — Accept the plan and its protected files ([asked on #1321](https://github.com/cbartens/bkit/issues/1321), 30 December 2026):** the plan edits `.lintstagedrc.json` and `.bkit/core/engine/audits/repo/dogfood-templates.test.ts`, and both change what a check does. Not confirmed yet: the issue records an approval of the first on 27 December, but no decision record of it exists. → The owner answers in the manager's chat.
+  - A) Accept the plan and both protected edits. If the plan goes beyond the question, the manager asks again.
+  - B) Do not build this now.
+  - Recommended: A) Accept — step 4, goal `Checks over instructions`: the check runs when the fault is made.
+  - Default if unanswered: the plan waits at the plan review, and nothing is built before the answer is on the branch.
+- **Assumption [check this first]:** "a lint error" means an error under the repo's lint rules as they are. `.oxlintrc.json` turns `correctness` off and enables rules only for `**/*.test.ts`, so a floating promise or `debugger` in a non-test engine file passes `pnpm bkit:lint:file`, as it passes `pnpm lint`. → If the owner expects rules on non-test engine files, this plan does not add them, and the lint fixtures of TASK 1 must be `*.test.ts` files.
+- **Decided (owner, 2026-12-27): check staged files only.** Several agents share one checkout, and a full lint would let one agent's unfinished file block everyone's commits.
+- **Speed did not decide it.** Measured on 2026-12-27: two files lint in 0.9 s, and the full lint takes 1.5 s.
+- **Accepted limit:** an error that a commit causes in a file outside the commit is still found later, at the push.
+
+### Human Confirmation
+
+- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+
+## Alternative Approaches & Recommendations
+
+- **Smallest approach (taken):** two new entries in `.lintstagedrc.json` that lint staged engine files and check, but never rewrite, staged hook sources. It leaves out a mirror render and a full lint at commit time. It gives up catching an error in a file outside the commit, or a hook source committed without rendering its mirrors, before the push. Decided at step 4, goal `Checks over instructions`, and by the owner's answer below (step 7).
+  - **Owner decision, 27 December 2026:** check staged files only. Several agents share one checkout, so a full lint would let one agent's unfinished file block everyone's commits. Speed did not decide it: two files lint in 0.9 s and the full lint takes 1.5 s.
+  - **Changed from the earlier "smallest fix":** the commit hook does not render the mirrors again. It refuses a badly formatted hook source instead of rewriting it, so the source can no longer change after its mirrors were made. A hook source committed without rendering its mirrors is still found by `bkit check` before a push.
+  - **How it was found:** Seen on real commits; raised by the 202612 failures audit.
+- **Full lint at commit (rejected):** the owner chose staged files only, because of the shared checkout.
+- **Render the mirrors in the commit hook (rejected):** refusing the badly formatted source removes the cause, and `.husky/pre-commit` stays unchanged.
+
+## Out of Scope
+
+- A hook source committed without rendering its mirrors at all. `bkit check` at the start of the pre-push hook finds that.
+- Linting at commit time in consumer repos. Each repo owns its copy of the lint-staged config.
+- Rendered markdown sources (`.bkit/core/workflows/`, `.bkit/core/prompts/`). The failure was seen on hook sources only.
+
+## Documentation Consultation
+
+<!-- prettier-ignore -->
+| Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
+| --- | --- | --- | --- | --- | --- |
+| Architecture | `docs/architecture.md` | yes | `docs/architecture.md` § File placement | covered | None. Root configs and git hooks keep the tool's native name, and no file moves. |
+| Technology | `docs/technology.md` | yes | `docs/technology.md` § Stack | covered | None. Husky, lint-staged, Prettier and Oxlint are already in the stack. |
+| Security | `docs/security.md` | no — no new input, secret, permission or Actions change; protected files follow `.agents/rules.md` § Sensitive files | `docs/security.md` § Trust boundaries | none | None. |
+| Testing | `docs/testing.md` | yes | `docs/testing.md` § Tiers this project has, § Where tests live, § Key test files | covered | The new test has no row in § Key test files; TASK 2 adds it. |
+| Deployments | `docs/deployments.md` | yes | `docs/deployments.md` § Pre-push checklist (the `Pre-commit:` line), § `dist/` commit policy | partial | The line names formatting only; TASK 2 updates it. |
+| Setup | `docs/setup.md` | no — no prerequisite or local setup step changes | `docs/setup.md` § First-time setup | none | None. |
+| Data schema | `docs/data-schema.md` | no — no database | none | none | None. |
+| Design | `docs/design.md` | no — no UI | none | none | None. |
+| Observability | `docs/observability.md` | no — no logging change | none | none | None. |
+| Noise | `docs/noise.md` | no — no signal is downgraded | none | none | None. |
+
+## Reuse Inventory
+
+<!-- prettier-ignore -->
+| Capability | File | Search performed | Existing candidates | Decision | Justification |
+| --- | --- | --- | --- | --- | --- |
+| Lint staged engine files at commit | `.lintstagedrc.json` | Read `.lintstagedrc.json` and `.husky/pre-commit`; `grep` of `package.json` for `bkit:lint:file`; built-in: a lint-staged entry takes a list of commands run in order | `bkit:lint:file` in `package.json`, and the catch-all lint-staged entry, which formats but does not lint | EXTEND | A new entry formats, then runs the existing script. |
+| Refuse a badly formatted hook source without rewriting it | `.lintstagedrc.json` | Read `.lintstagedrc.json` and `.prettierignore`; built-in: `prettier --check` | The catch-all entry, which rewrites hook sources | EXTEND | A new entry runs `prettier --check`, and the catch-all excludes the path. |
+| Pin the bkit-only difference from the shipped template | `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` | `grep -n lintstaged` in the test; read its edit operations | The `lintstagedrc.example.json` entry, with no edits today | EXTEND | A `bkit-only` `fill` edit records the new entries. |
+| Prove the commit checks with this repo's config | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | `grep -rn "lint-staged"` over `.bkit/core/engine` test files; `ls` of `audits/repo/` | None runs this repo's `.lintstagedrc.json`. `template-copies.integration.test.ts` runs lint-staged with its own one-entry config, to check installed template copies | NEW | Reason (a): no test exercises this repo's config. Its way of running lint-staged from the repo's `.bin` is reused. |
+
+## Agent Execution Runbook
+
+<!-- bkit:group 1 start -->
+
+### TASK GROUP 1: Check staged sources at commit time
+
+<!-- bkit:task 1 start -->
+
+- [ ] **TASK 1:** Lint staged engine files and stop rewriting staged hook sources
+  - **UPDATE:** `.lintstagedrc.json`: for `.bkit/core/engine/**/*.ts`, run `prettier --write --ignore-unknown`, then `pnpm bkit:lint:file`; for `.bkit/core/hooks/*.js`, run `prettier --check`; exclude both from the catch-all entry, which becomes `!(docs/{plans,audits}/**/*.md|.bkit/core/engine/**/*.ts|.bkit/core/hooks/*.js)`; the `docs/{plans,audits}` entry stays
+  - **UPDATE:** `.bkit/core/engine/audits/repo/dogfood-templates.test.ts`: record the new entries as `bkit-only` edits of `lintstagedrc.example.json`
+  - **CREATE:** `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts`: run lint-staged with this repo's config in a scratch git repo
+  - **READ:** `package.json`: the `bkit:lint:file` and `bkit:gate:format` scripts
+  - **READ:** `.oxlintrc.json`: lint rules are enabled for `**/*.test.ts` only, so the lint-error fixtures are `*.test.ts` files
+  - **READ:** `repoBinOnPath` in `.bkit/core/engine/install/template-copies.integration.test.ts`: how a test runs the repo's lint-staged in a scratch git repo
+  - **READ:** `.bkit/core/engine/audits/repo/no-node-modules-symlink.test.ts`: a test must not symlink `node_modules` into a scratch folder
+  - **DONE WHEN:** the four tests pass; the refusal of a lint error names the file; each path under `.bkit/core/engine/`, `.bkit/core/hooks/`, `docs/plans/` and `docs/audits/` matches exactly one entry; the new test runs lint-staged only in a scratch git repo, never in this clone, with every `GIT_*` variable cleared and no `node_modules` symlink; `.husky/pre-commit`, its template and `.bkit/templates/lintstagedrc.example.json` are unchanged
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `refuses a staged engine file with a lint error` fails on the run exiting 0
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `refuses a badly formatted hook source and leaves it unchanged` fails on the source being rewritten
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `ignores a lint error in an unstaged file` fails on the config having no lint entry that names the staged files
+    - `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` `lintstagedrc.example.json` fails on the listed bkit-only edits missing from `.lintstagedrc.json`
+
+<!-- bkit:task 1 end -->
+
+<!-- bkit:task 2 start -->
+
+- [ ] **TASK 2:** Document the commit checks and close the ledger rows
+  - **UPDATE:** `docs/deployments.md`: the `Pre-commit:` line names the staged lint, and what to do when a hook source is refused: format it, run `pnpm tsx .bkit/core/engine/cli.ts upgrade`, then stage the source and its mirrors
+  - **UPDATE:** `docs/testing.md`: add one row for the new integration test to § Key test files, and change no other line
+  - **UPDATE:** `docs/failures.jsonl`: close `commit-format-hook-rewraps-hook-source-after-mirror-render-leaving-check-drift` and `local-dev-commits-skip-full-lint` with `bkit ledgers append`
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** both ledger rows are `CLOSED`, and the docs describe what the commit hook checks
+  - **TEST FIRST:** n/a — docs
+
+<!-- bkit:task 2 end -->
+
+<!-- bkit:group 1 end -->
