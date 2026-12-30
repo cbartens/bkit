@@ -87,7 +87,7 @@ import {
   ledgerKeys,
   parseAuditReport,
 } from "./audit-report.js";
-import { FID_PATTERNS, issueIdOf } from "./fids.js";
+import { FID_PATTERNS, issueIdOf, issueRefs, issueScope, readIssueTracker } from "./fids.js";
 import { readStatusRows, str } from "./status.js";
 import {
   NO_MARKERS_REASON,
@@ -2960,21 +2960,27 @@ const OPEN_STATUSES: ReadonlySet<string> = new Set(["OPEN", "TRIAGED", "ACTIVE"]
 
 /**
  * The open rows that name the feature or its issue in `key` or `references`, or name in
- * `references` or `remediation` one of `files` or a folder above one. Issue rows come first,
- * then exact files, then folders from nearest to farthest, newest first within each.
+ * `references` or `remediation` one of `files` or a folder above one. A reference also names
+ * the issue as `ISSUE-N` or by its URL in the tracker configured at `cwd`. Issue rows come
+ * first, then exact files, then folders from nearest to farthest, newest first within each.
  */
 export function rowsNamingPlan(
   rows: Array<Record<string, unknown>>,
-  { fid, files }: { fid: string; files: string[] },
+  { fid, files, cwd }: { fid: string; files: string[]; cwd: string },
 ): Array<Record<string, unknown>> {
   const feature = fid.toLowerCase();
   const issue = (issueIdOf(fid, "any") ?? "").toLowerCase();
   const changed = files.map((f) => path.posix.normalize(f));
+  const tracker = readIssueTracker(cwd);
+  const scope = issueScope(cwd, tracker);
+  const namesIssue = (ref: string) =>
+    issueRefs(ref, tracker, scope).explicit.some((h) => h.value.toLowerCase() === issue);
   /** 0 for the issue, 1 for a changed file, 1 + n for a folder n levels above one. */
   const rank = (row: Record<string, unknown>): number => {
     const refs = [typeof row["key"] === "string" ? row["key"] : "", ...rowRefs(row)];
     if (refs.some((r) => r !== "" && namesFeature(r.toLowerCase(), feature, issue))) return 0;
-    const named = namedPaths(row).map((p) => p.replace(/\/+$/, ""));
+    if (rowRefs(row).some(namesIssue)) return 0;
+    const named = namedPaths(row, (t) => t.replace(/#.*$/, "")).map((p) => p.replace(/\/+$/, ""));
     return Math.min(
       ...changed.flatMap((f) =>
         named
@@ -3007,8 +3013,14 @@ function pathToken(token: string): string | null {
   return path.posix.normalize(t);
 }
 
-/** The repo paths a row names: backticked spans and bare words of its `remediation`, plus its `references`. */
-function namedPaths(row: Record<string, unknown>): string[] {
+/**
+ * The repo paths a row names: backticked spans and bare words of its `remediation`, plus its
+ * `references`. `cut` trims each token before it is read as a path.
+ */
+function namedPaths(
+  row: Record<string, unknown>,
+  cut: (token: string) => string = (token) => token,
+): string[] {
   const texts = [
     ...(typeof row["remediation"] === "string" ? [row["remediation"]] : []),
     ...rowRefs(row),
@@ -3019,7 +3031,9 @@ function namedPaths(row: Record<string, unknown>): string[] {
   ]);
   return [
     ...new Set(
-      tokens.map(pathToken).filter((p): p is string => p !== null && p !== "." && p !== ".."),
+      tokens
+        .map((t) => pathToken(cut(t)))
+        .filter((p): p is string => p !== null && p !== "." && p !== ".."),
     ),
   ];
 }

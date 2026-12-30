@@ -3209,7 +3209,7 @@ export const contextCommand: CommandSpec = {
             ? []
             : rowsNamingPlan(
                 queryLedger(source).rows.map((row): Record<string, unknown> => ({ ...row })),
-                plan,
+                { ...plan, cwd: ctx.cwd },
               );
         const artifact = String(ctx.flags.artifact);
         const out = path.resolve(ctx.cwd, artifact);

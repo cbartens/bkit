@@ -2626,7 +2626,7 @@ export const contextCommand = {
                     ctx.log(`${sourceFlag}: line ${d.line}: ${d.reason}`);
                 const naming = plan === undefined
                     ? []
-                    : rowsNamingPlan(queryLedger(source).rows.map((row) => ({ ...row })), plan);
+                    : rowsNamingPlan(queryLedger(source).rows.map((row) => ({ ...row })), { ...plan, cwd: ctx.cwd });
                 const artifact = String(ctx.flags.artifact);
                 const out = path.resolve(ctx.cwd, artifact);
                 fs.mkdirSync(path.dirname(out), { recursive: true });
