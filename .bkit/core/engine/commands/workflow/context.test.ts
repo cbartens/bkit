@@ -21,6 +21,7 @@ import {
   type ClampRecord,
 } from "./context";
 import { parseContextFetchStart } from "../../checks/before/context-fetch";
+import { gitEnv } from "../../ledgers/telemetry";
 
 const FOOTER_2 = "> Dropped content was NOT read. Its absence is not evidence.";
 
@@ -1047,6 +1048,92 @@ describe("bkit context ledger-scan (#427 T3)", () => {
     ]);
     expect(out.split("\n").filter(Boolean).sort()).toEqual([good, badTime].sort());
     for (const line of [2, 3, 4]) expect(err).toMatch(new RegExp(`(?:line |:)${line}\\b`));
+  });
+
+  /** A repo whose origin is `o/r`, set to one tracker, so a tracker URL can be told apart. */
+  async function trackerScan(
+    tracker: Record<string, unknown>,
+    fid: string,
+    srcLines: string[],
+  ): Promise<string> {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "ledger-tracker-"));
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", "https://github.com/o/r.git"],
+    ]) {
+      expect(spawnSync("git", args, { cwd: dir, env: gitEnv() }).status).toBe(0);
+    }
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ bkit: { tracker } }));
+    fs.writeFileSync(path.join(dir, "src.jsonl"), `${srcLines.join("\n")}\n`);
+    fs.writeFileSync(path.join(dir, "plan.md"), PLAN);
+    const r = await run(
+      [
+        "ledger-scan",
+        `--terms=${RUN_WORDS}`,
+        "--source=src.jsonl",
+        "--artifact=related.md",
+        "--plan=plan.md",
+        `--fid=${fid}`,
+        "--log=clamp.jsonl",
+      ],
+      dir,
+    );
+    expect(r.code).toBe(0);
+    return read(path.join(dir, "related.md"));
+  }
+
+  it("ledger-scan --plan lists the open rows that name the issue as ISSUE-N or by its tracker URL", async () => {
+    const github = await trackerScan({ default: "github" }, FID, [
+      deferral("named-as-issue-n", 1, { references: ["ISSUE-1156"] }),
+      deferral("named-by-github-url", 2, { references: ["https://github.com/o/r/issues/1156"] }),
+      deferral("longer-issue-n", 3, { references: ["ISSUE-11560"] }),
+      deferral("longer-url-number", 4, { references: ["https://github.com/o/r/issues/11560"] }),
+      deferral("other-repo-url", 5, {
+        references: ["https://github.com/other/repo/issues/1156"],
+      }),
+    ]);
+    expect(linesWith(github, "named-as-issue-n")).toHaveLength(1);
+    expect(linesWith(github, "named-by-github-url")).toHaveLength(1);
+    for (const key of ["longer-issue-n", "longer-url-number", "other-repo-url"]) {
+      expect(github).not.toContain(key);
+    }
+
+    const linear = await trackerScan(
+      { default: "linear", linear: { team: "ENG" } },
+      "eng-123-slug",
+      [
+        deferral("named-by-linear-url", 1, {
+          references: ["https://linear.app/acme/issue/ENG-123/title"],
+        }),
+        deferral("longer-linear-url", 2, {
+          references: ["https://linear.app/acme/issue/ENG-1234/title"],
+        }),
+      ],
+    );
+    expect(linesWith(linear, "named-by-linear-url")).toHaveLength(1);
+    expect(linear).not.toContain("longer-linear-url");
+  });
+
+  it("ledger-scan --plan lists a row that names a symbol or heading of a changed file after a #", async () => {
+    const { out, json } = await planScan([
+      deferral("names-heading", 1, { references: [`${CHANGED}#Step 4`] }),
+      deferral("names-symbol", 2, {
+        remediation: "Fix `src/engine/new-search.ts#searchRows` too.",
+      }),
+      deferral("names-folder-above", 100, { references: [".bkit/core/workflows/"] }),
+      deferral("names-read-file-heading", 101, { references: ["docs/security.md#Input"] }),
+    ]);
+    const at = (key: string) => {
+      const found = linesWith(out, key);
+      expect(found, `${key} is listed once`).toHaveLength(1);
+      return out.indexOf(found[0]!);
+    };
+    // Named as the exact file, so both come before the newer row that names only a folder.
+    expect(Math.max(at("names-heading"), at("names-symbol"))).toBeLessThan(
+      at("names-folder-above"),
+    );
+    expect(out).not.toContain("names-read-file-heading");
+    expect(json).toMatchObject({ named: 3 });
   });
 });
 

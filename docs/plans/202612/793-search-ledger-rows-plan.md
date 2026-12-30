@@ -167,6 +167,8 @@ The design's Key Edge Cases cover the merge, links, brain update and context loa
 | Both reviewer prompts forbid reading a whole ledger and allow a text search by key or word | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 4 |
 | Step 5 names a missing or unreadable `related-knowledge.md` in the reviewer's Context | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 4 |
 | The shipped `/bkit-plan` Step 4 lines, run through the built CLI, write the four related files | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 4 |
+| ledger-scan --plan lists the open rows that name the issue as ISSUE-N or by its tracker URL | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 6 |
+| ledger-scan --plan lists a row that names a symbol or heading of a changed file after a # | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 7 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -575,6 +577,30 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** A plan for an issue misses the open deferrals that name it as `ISSUE-N` or by its URL, so reviewers never see work already deferred to that issue
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2976` · **Round:** 1
+  - **DONE WHEN:** `rowsNamingPlan` ranks a row as an issue row when a `references` entry names the issue as `N`, `#N`, `ISSUE-N`, the Linear or Jira key, or the issue's tracker URL (`issueRefs` in `fids.ts` already reads `ISSUE-N` and the three trackers' URLs); a longer number and a URL to another repository's issue still do not match; `featureDeferrals` and `bkit ledgers triage` behave as before; and `dist/` is rebuilt
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan lists the open rows that name the issue as ISSUE-N or by its tracker URL` fails on the rows with `ISSUE-1156`, `https://github.com/o/r/issues/1156` and, for `eng-123-slug`, `https://linear.app/acme/issue/ENG-123/title` being absent from the list
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** A plan that changes a file misses the open deferrals that name it as `file#symbol`, so known open problems in that file stay hidden from reviewers
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2977` · **Round:** 1
+  - **DONE WHEN:** `rowsNamingPlan` cuts a `#…` suffix from a row's path before it compares it, so such a row is listed as naming the exact file; `pathToken` and `bkit ledgers triage` behave as before; and `dist/` is rebuilt
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan lists a row that names a symbol or heading of a changed file after a #` fails on the row with the reference `.bkit/core/workflows/bkit-plan.md#Step 4` being absent from the list
+
+<!-- bkit:task 7 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
