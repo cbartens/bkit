@@ -1054,7 +1054,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 <!-- bkit:task 16 end -->
 <!-- bkit:task 17 start -->
 
-- [ ] **TASK 17:** A dependency install that hangs or outlives the host's command limit stops `workflows close --flush` after `ship DONE` is on `dev`, so the ship comment and the final message never appear
+- [x] **TASK 17:** A dependency install that hangs or outlives the host's command limit stops `workflows close --flush` after `ship DONE` is on `dev`, so the ship comment and the final message never appear
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/local-dev.ts:88` · **Round:** 1
   - **DONE WHEN:** The install of the sync ends after a named `TIMEOUTS` bound and is then reported as `installed: false` with the existing re-run line and an unchanged exit code. `workflows close --flush --post` posts its comment before the sync starts, and `finalReturn` still carries the `Local dev:` line.
   - **TEST FIRST:**
