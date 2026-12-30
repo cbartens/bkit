@@ -86,6 +86,7 @@ import {
   loopItemOf,
   newPauseProblem,
   openChallengeTasks,
+  NETWORK_ALLOWLIST,
   OWNER_ONLY_PROTECTED_PATH,
   PROVENANCE_VERSION,
   pauseProblem,
@@ -2554,6 +2555,14 @@ export const decisionsCommand: CommandSpec = {
                 EXIT.USAGE,
                 "--words and --evidence apply only when answering Fix now on a Sensitive files item",
               );
+            }
+            // A reason that names the network allowlist approves a new host there.
+            if (NETWORK_ALLOWLIST.test(reason) && [...picked.values()].some((o) => o !== "Stop")) {
+              const problem =
+                "--reason names the network allowlist (.bkit/allowlist.json or allowed-domains)";
+              ctx.emit({ status: statusNow(), refused: [{ reason: problem }] });
+              ctx.log(`only the owner may approve this: ${problem}`);
+              return EXIT_OWNER_ONLY;
             }
             // The guard files each approved question names, kept on its row for the summary.
             const guardFilesByQ = new Map<number, string[]>();

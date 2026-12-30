@@ -8654,6 +8654,51 @@ describe("bkit decisions apply --by=manager", () => {
     expect(answerRows(file)).toEqual([]);
   });
 
+  it("apply --by=manager refuses a reason that names the network allowlist", async () => {
+    const answer = async (option: string, reason: string) => {
+      const { root, logs } = checkout();
+      bind(root);
+      const file = pauseFile(
+        logs,
+        ["Question: VERIFY_GAPS", "From: verify", "Group: 1"],
+        gap(
+          1,
+          "Task 2 gap in `.agents/context.md`",
+          "A) Accept — step 5: the caller already caps it",
+          ["C) Stop — the run ends here with a handover"],
+        ),
+      );
+      const r = await manager(
+        root,
+        file,
+        `--answer=Q1=${option}`,
+        "--step=5",
+        `--reason=${reason}`,
+      );
+      return { code: r.code, said: said(r), rows: answerRows(file) };
+    };
+
+    for (const reason of [
+      "adds a host to .bkit/allowlist.json",
+      "adds a host to allowed-domains",
+    ]) {
+      const denied = await answer("B", reason);
+      expect.soft(denied.code, `${reason}: ${denied.said}`).toBe(EXIT_OWNER_ONLY);
+      expect.soft(denied.said, reason).toContain("network allowlist");
+      expect.soft(denied.rows, reason).toEqual([]);
+    }
+
+    // The controls: `Stop` approves nothing, and another owner-only name in the reason is only a mention.
+    for (const [option, reason] of [
+      ["C", "the fix would add a host to allowed-domains"],
+      ["B", "the retry cap leaves .claude/settings.json as it is"],
+    ] as const) {
+      const ok = await answer(option, reason);
+      expect.soft(ok.code, `${option} ${reason}: ${ok.said}`).toBe(0);
+      expect.soft(ok.rows, `${option} ${reason}`).toHaveLength(1);
+    }
+  });
+
   it("apply --by=manager run from the main checkout takes a MEDIUM challenge Accept on a worktree pause", async () => {
     const { main, wt, logs } = linkedWorktree();
     bind(main);

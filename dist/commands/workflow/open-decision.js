@@ -1210,6 +1210,12 @@ export const BARE_COUNT_QUESTIONS = [
     "PLAN_REVIEW",
 ];
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
+/** The network allowlist: its file, and the block in `.agents/context.md` that declares hosts. */
+const NETWORK_ALLOWLIST_SOURCES = [
+    String.raw `(?<![A-Za-z0-9$])\.bkit[/\\]+(?:\.[/\\]+)*allowlist\.json\b`,
+    String.raw `allowed-domains`,
+];
+export const NETWORK_ALLOWLIST = new RegExp(NETWORK_ALLOWLIST_SOURCES.join("|"), "i");
 /**
  * Paths only the owner may approve a change to: CI workflows, secrets, environment files,
  * releases, deployment, infrastructure, repository access, branch protection, host permission
@@ -1242,9 +1248,7 @@ export const OWNER_ONLY_PROTECTED_PATH = new RegExp([
     String.raw `(?<![A-Za-z0-9$])\.codex[/\\]+(?:\.[/\\]+)*(?:hooks\.json\b|config\.toml\b|rules[/\\]+(?:\.[/\\]+)*[\w*-]+\.rules\b)`,
     String.raw `(?<![A-Za-z0-9$])\.opencode[/\\]+(?:\.[/\\]+)*opencode\.jsonc?\b`,
     String.raw `(?<![A-Za-z0-9$])\.agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*[\w*-]+[/\\]+(?:\.[/\\]+)*hooks\.json\b`,
-    // The network allowlist: its file, and the block in `.agents/context.md` that declares hosts.
-    String.raw `(?<![A-Za-z0-9$])\.bkit[/\\]+(?:\.[/\\]+)*allowlist\.json\b`,
-    String.raw `allowed-domains`,
+    ...NETWORK_ALLOWLIST_SOURCES,
     // CI files of other providers.
     String.raw `(?:\.travis|\.drone)\.ya?ml\b`,
     String.raw `\.buildkite(?![A-Za-z0-9_-])`,
