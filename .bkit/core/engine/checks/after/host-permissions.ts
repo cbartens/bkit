@@ -320,7 +320,7 @@ function alignmentFindings(
       !definesCodexProfile(text, defaultPermissions)
     ) {
       push(
-        "default-permissions",
+        "permissions-selector",
         `default_permissions = "${oneLine(defaultPermissions)}" names a profile this file never defines, so projects without that profile cannot load it.`,
         `Set default_permissions = ":workspace" in ${file}. A project that needs a profile selects it in its own .codex/config.toml. bkit does not write ${file}.`,
       );
@@ -362,7 +362,7 @@ function alignmentFindings(
       const missing = ANTIGRAVITY_DENY_GRANTS.filter((grant) => !granted.has(grant));
       if (missing.length > 0) {
         push(
-          "antigravity-deny-grants",
+          "permission-grants",
           `the native Deny list lacks ${missing.join(", ")}.`,
           `Add each missing Deny grant in **Tool Permissions → Terminal Commands**. Matching is by literal command prefix (no \`*\`). Grants in a per-project file, ~/.gemini/config/projects/<uuid>.json, also count, though this check reads only ${file}. bkit does not write this file.`,
         );
