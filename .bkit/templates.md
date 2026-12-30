@@ -150,7 +150,7 @@ Placeholders: each one sits on a commented assignment line or an env default in 
 | `dev`, `bkit-ci.yml` | `bkit-github.md` `context=diff` (`BASELINE_BRANCH`, `BASELINE_WORKFLOW`) | trunk branch, CI workflow file |
 | `apps/mobile` | `bkit-expo.md`, both blocks (`EXPO_APP_DIR`) | the EAS-linked app folder |
 | `serena-agent==1.7.0` | `bkit-serena.md` | the Serena version you run locally |
-| `graphifyy[sql]==0.9.127` | `bkit-graphify.md` (`GRAPHIFY_SPEC`) | `GRAPHIFY_SPEC` from your `scripts/graphify/bkit-graphify.sh` |
+| the `GRAPHIFY_SPEC` value | `bkit-graphify.md` | the `GRAPHIFY_SPEC` value in your `scripts/graphify/bkit-graphify.sh` |
 
 Adopt:
 
@@ -821,7 +821,8 @@ export GRAPHIFY_OUT=docs/graphify-out
 graphify-out/
 ```
 
-- For cloud sessions, copy the provision block from `.bkit/templates/context/bkit-graphify.md` into `.agents/context.md` (§ Context-fetch blocks). It installs the same release for a root or a non-root setup user. When you bump `GRAPHIFY_SPEC` in the script, bump it in the block in the same change.
+- For cloud sessions, copy the provision block from `.bkit/templates/context/bkit-graphify.md` into `.agents/context.md` (§ Context-fetch blocks).
+  - **If** `GRAPHIFY_SPEC` in the script changes → change it in the block in the same change. Renovate bumps only the script.
 - Copy `scripts/graphify/bkit-graph-pre-push.sh`. The `.husky/pre-push` template runs it above the gates, so a stale register blocks in ~30s, not after the full gate. It is skipped while the script is absent, and on a min push.
   - **If** your hook lacks the `Capability register` block → paste it from the template, above the gates.
   - It checks wherever CI's `Check Capability Register` would fail: a push to dev, and a push of a branch that has an open PR into dev (`gh pr list --head <branch> --base dev --state open`). It runs `check-at` on the pushed commit in a throwaway checkout, and blocks the push on a mismatch. Uncommitted edits, a concurrent session's included, cannot change the answer.

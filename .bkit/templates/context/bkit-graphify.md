@@ -7,8 +7,8 @@ Use this template after adopting the graphify scripts in `.bkit/templates.md` §
 
 - Secret: none.
 - CLI: `uv`, which is pre-installed on the Claude cloud image. When `uv` is absent on another cloud image, the block prints `graphify unavailable: uv not installed` to stderr and exits 1, so setup records the gap in `.bkit/.unavailable`.
-- User: where the setup script runs as root (Claude cloud), the block pins uv's tool venv and bin dir to world-readable paths, because the session user could not run a binary under root's `$HOME` (mode 0700). Where it runs as the session user (Codex cloud), uv's default paths under `$HOME` work, and the system paths would fail with `Permission denied`.
-- Pin: keep `GRAPHIFY_SPEC` in the block equal to `GRAPHIFY_SPEC` in your `scripts/graphify/bkit-graphify.sh`, and change both together. Another release draws a different register, so the pre-push check refuses it. The block cannot read the script, because the Claude setup script runs before the repo is cloned.
+- User: the setup script runs as root on Claude cloud and as the session user on Codex cloud. The block installs into system paths only as root, because any other user gets `Permission denied` there.
+- Pin: set `GRAPHIFY_SPEC` in the block to the value in your `scripts/graphify/bkit-graphify.sh`, because the pre-push check refuses any other release. The block cannot read the script, because the Claude setup script runs before the repo is cloned.
 - Domains: none to declare, because PyPI comes with the cloud allowlist's default package-manager list.
 
 Copy the block below into `.agents/context.md`, below `<!-- bkit:end -->`.

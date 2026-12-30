@@ -580,7 +580,7 @@ export function detectContextFetchProvisionRootOnly(cwd) {
         id: "context-fetch-provision-root-only",
         severity: "advisory",
         detect: `\`.agents/context.md\` has \`context-fetch:provision\` recipes that install with uv into system directories for every user: ${names.join(", ")}. Only root can write there. Codex cloud runs the setup script as a non-root user, so the install fails with \`Permission denied\` and the tool is missing in the session.`,
-        action: `In each named recipe, keep the system directories for root only: \`if [ "$(id -u)" -eq 0 ]; then UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install <spec> && chmod -R a+rX /opt/uv-tools; else uv tool install <spec>; fi\`. Keep your own version pin and any other change you made; bkit does not rewrite these recipes. \`.bkit/templates/context/bkit-graphify.md\` and \`bkit-serena.md\` hold complete examples. Then run \`bkit install\` and paste the new setup script from \`bkit-cloud.md\` into each cloud environment.`,
+        action: `In each named recipe, keep the system directories for root only: \`if [ "$(id -u)" -eq 0 ]; then UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install <spec> && chmod -R a+rX /opt/uv-tools; else uv tool install <spec>; fi\`. Keep your own version pin and any other change you made; bkit does not rewrite these recipes. \`.bkit/templates/context/bkit-graphify.md\` and \`bkit-serena.md\` hold complete examples. Then run \`bkit install\` and paste the new setup script from \`bkit-cloud.md\` into each Claude, Codex or Antigravity cloud environment. Cursor runs the recipes itself and needs no paste.`,
     };
 }
 /**
