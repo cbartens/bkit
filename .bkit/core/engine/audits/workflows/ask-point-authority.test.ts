@@ -1459,6 +1459,18 @@ describe("managed-run ask-point authority", () => {
     }
   });
 
+  it("the sensitive-file rows name host permission and hook registration files", () => {
+    for (const doc of [CORE_WORKFLOWS_DOC, RENDERED_WORKFLOWS_DOC]) {
+      const { rows } = parseAuthorityTable(readRepo(doc), doc);
+      const byPoint = new Map(rows.map((r) => [r.point, r]));
+      for (const point of ["workflow:build.sensitive-file", "workflow:debug.sensitive-file"]) {
+        expect
+          .soft(byPoint.get(point)?.why, `${doc}: ${point}`)
+          .toContain("host permission and hook registration files");
+      }
+    }
+  });
+
   it("plan review is owner-only only when saved ask is enabled", () => {
     const core = parseAuthorityTable(readRepo(CORE_WORKFLOWS_DOC), CORE_WORKFLOWS_DOC);
     const rendered = parseAuthorityTable(readRepo(RENDERED_WORKFLOWS_DOC), RENDERED_WORKFLOWS_DOC);

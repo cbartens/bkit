@@ -10763,6 +10763,34 @@ describe("bkit decisions record --workflow=debug --by=manager", () => {
     expect(answerRows(status)).toHaveLength(1);
   });
 
+  it("record --by=manager names host permission and hook registration files in its refusal", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    bindManagedRun(root);
+    const named = "host permission and hook registration files";
+
+    const denied = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=debug",
+        "--by=manager",
+        "--question=Q1 — Sensitive file: .claude/settings.json",
+        "--chose=A) Approve",
+        "--step=5",
+        "--reason=the edit is inside the approved issue",
+      ],
+      root,
+    );
+    expect(denied.code, denied.err).toBe(EXIT_OWNER_ONLY);
+    expect.soft(denied.err).toContain(named);
+
+    const help = await runAsGiven(["decisions", "record", "--help"], root);
+    expect(help.code, help.err).toBe(0);
+    expect.soft(help.json.exitCodes[String(EXIT_OWNER_ONLY)]).toContain(named);
+  });
+
   it("decisions record and apply --by=manager bind managedRunFor and evidence lookup to the target file checkout and refuse cross-repo, outside-checkout, and worktree-superseded owner decisions", async () => {
     const words = "Split is right";
     const urlEvidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762";

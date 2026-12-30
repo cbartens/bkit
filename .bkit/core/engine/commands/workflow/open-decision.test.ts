@@ -1893,6 +1893,58 @@ describe("whoMayAnswer", () => {
     }
   });
 
+  it("code expressions such as ctx.env and row.key do not send a question to the owner", () => {
+    for (const expression of [
+      "Deno.env.get",
+      "Bun.env",
+      "ctx.env",
+      "options.env",
+      "event.key",
+      "row.key",
+      "x.key ===",
+    ]) {
+      const sentence = `Should the handler still read ${expression} before the call returns?`;
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(expression), expression).toBe(false);
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(sentence), sentence).toBe(false);
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [
+          protectedItem(2, "scripts/gate/bkit-text-ceiling.mjs").replace(
+            "something to decide. Accept it?",
+            sentence,
+          ),
+        ],
+      });
+      expect.soft(d.item(2).text, expression).toContain(sentence);
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, sentence).toBe("manager");
+    }
+
+    expectOwnerOnly([
+      // Environment and key files, on both slash styles where they have a folder.
+      "config/prod.env",
+      "config\\prod.env",
+      "prod.env",
+      "master.key",
+      "server.key",
+      "certs/x.key",
+      "certs\\x.key",
+      "*.key",
+      "*.pem",
+      // One backslash path for each folder pattern.
+      ".aws\\credentials",
+      ".claude\\settings.json",
+      ".cursor\\hooks.json",
+      ".codex\\hooks.json",
+      ".opencode\\opencode.json",
+      ".agents\\plugins\\bkit\\hooks.json",
+      ".buildkite\\pipeline.yml",
+      "bin\\deploy",
+      "charts\\app\\values.yaml",
+      "config\\deploy.yml",
+    ]);
+  });
+
   it("an unknown pause question is the owner's and reads unclassified", () => {
     const d = whoPause({
       question: "SOMETHING_NEW",
