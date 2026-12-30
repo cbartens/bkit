@@ -119,7 +119,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Lint staged engine files and stop rewriting staged hook sources
+- [x] **TASK 1:** Lint staged engine files and stop rewriting staged hook sources
   - **UPDATE:** `.lintstagedrc.json`: for `.bkit/core/engine/**/*.ts`, run `prettier --write --ignore-unknown`, then `pnpm bkit:lint:file`; for `.bkit/core/hooks/*.js`, run `prettier --check`; exclude both from the catch-all entry, which becomes `!(docs/{plans,audits}/**/*.md|.bkit/core/engine/**/*.ts|.bkit/core/hooks/*.js)`; the `docs/{plans,audits}` entry stays
   - **UPDATE:** `.bkit/core/engine/audits/repo/dogfood-templates.test.ts`: record the new entries as `bkit-only` edits of `lintstagedrc.example.json`
   - **CREATE:** `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts`: run lint-staged with this repo's config in a scratch git repo
@@ -138,7 +138,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Document the commit checks and close the ledger rows
+- [x] **TASK 2:** Document the commit checks and close the ledger rows
   - **UPDATE:** `docs/deployments.md`: the `Pre-commit:` line names the staged lint, and what to do when a hook source is refused: format it, run `pnpm tsx .bkit/core/engine/cli.ts upgrade`, then stage the source and its mirrors
   - **UPDATE:** `docs/testing.md`: add one row for the new integration test to § Key test files, and change no other line
   - **UPDATE:** `docs/failures.jsonl`: close `commit-format-hook-rewraps-hook-source-after-mirror-render-leaving-check-drift` and `local-dev-commits-skip-full-lint` with `bkit ledgers append`
