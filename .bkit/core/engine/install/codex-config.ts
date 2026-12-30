@@ -36,13 +36,9 @@ const entry = (
 const PROFILE = ["permissions", "bkit"];
 const FILESYSTEM = [...PROFILE, "filesystem"];
 const WORKSPACE_ROOTS = [...FILESYSTEM, ":workspace_roots"];
-const CODEX_APP_TOOLS = [
-  "plugins",
-  "codex-app-tools@openai-bundled",
-  "mcp_servers",
-  "codex_app",
-  "tools",
-];
+const EXTENDS = [...PROFILE, "extends"];
+const CODEX_APP_SERVER = ["plugins", "codex-app-tools@openai-bundled", "mcp_servers", "codex_app"];
+const CODEX_APP_TOOLS = [...CODEX_APP_SERVER, "tools"];
 const READ_ONLY = ["read", "deny", "none"];
 
 const MANAGED: readonly ManagedEntry[] = [
@@ -118,20 +114,58 @@ export function tomlPaths(toml: string): string[][] {
   return [...headers.flatMap((h) => (h.path ? [h.path] : [])), ...assignments.map((a) => a.path)];
 }
 
+/** The folders filesystem keys name: `"."` adds none to its table's, `":root"` and `"/"` are the top. */
+const folders = (keys: readonly string[]): string[] =>
+  keys.flatMap((k) => k.split("/")).filter((s) => !["", ".", ":root"].includes(s));
+
+/**
+ * Whether a stricter consumer setting covers the entry at `full`. The merge adds no covered
+ * entry, and the strip removes none, because the merge could not have added it.
+ */
+function isCovered(doc: CodexDocument, full: readonly string[]): boolean {
+  const others = doc.assignments.filter((a) => !samePath(a.path, full));
+  const valueAt = (key: readonly string[]): string | undefined =>
+    others.find((a) => samePath(a.path, key))?.value;
+
+  if (startsWith(full, CODEX_APP_TOOLS)) {
+    const mode = valueAt([...CODEX_APP_SERVER, "default_tools_approval_mode"]);
+    return mode !== undefined && plainValue(mode) !== "approve";
+  }
+  if (!startsWith(full, PROFILE) || samePath(full, EXTENDS)) return false;
+  const base = parseTomlStringLiteral(valueAt(EXTENDS) ?? "")?.value;
+  if (base === ":read-only" || base?.startsWith(":") === false) return true;
+  if (!startsWith(full, FILESYSTEM)) return false;
+
+  // The nearest consumer key above the path decides; workspace paths have their own keys.
+  const target = folders(full.slice(FILESYSTEM.length));
+  const above = others
+    .filter((a) => startsWith(a.path, FILESYSTEM))
+    .map((a) => ({ folder: folders(a.path.slice(FILESYSTEM.length)), value: plainValue(a.value) }))
+    .filter(
+      ({ folder }) =>
+        startsWith(target, folder) &&
+        (target[0] !== ":workspace_roots" || folder[0] === ":workspace_roots"),
+    );
+  const nearest = Math.max(...above.map((a) => a.folder.length));
+  return above.some((a) => a.folder.length === nearest && READ_ONLY.includes(a.value));
+}
+
 /** A value as compared with the managed ones: a string's content, else the text itself. */
 function plainValue(value: string): string {
   const literal = parseTomlStringLiteral(value);
   return literal ? literal.value : value;
 }
 
-/** Whether `value` is bkit's own, written as the same TOML type. */
+/** Whether `value` is bkit's own, written as the same TOML type in either quote style. */
 function isManagedValue(value: string, managed: string): boolean {
   return (
-    value.startsWith('"') === managed.startsWith('"') &&
-    value.startsWith("'") === false &&
+    (parseTomlStringLiteral(value) !== null) === managed.startsWith('"') &&
     plainValue(value) === plainValue(managed)
   );
 }
+
+/** A line that selects or extends the `bkit` profile, at any depth. */
+const NAMES_PROFILE = /\b(?:extends|default_permissions)["']?\s*=\s*(["'])bkit\1/;
 
 const tomlKey = (segments: readonly string[]): string =>
   segments.map((s) => (/^[A-Za-z0-9_-]+$/.test(s) ? s : JSON.stringify(s))).join(".");
@@ -216,7 +250,7 @@ function applyEntry(lines: string[], managed: ManagedEntry): void {
   const taken =
     doc.assignments.some((a) => startsWith(full, a.path) || startsWith(a.path, full)) ||
     doc.headers.some((h) => h.path !== null && startsWith(h.path, full));
-  if (!taken) addEntry(lines, doc, managed);
+  if (!taken && !isCovered(doc, full)) addEntry(lines, doc, managed);
 }
 
 const lineEnding = (text: string): string => (text.includes("\r\n") ? "\r\n" : "\n");
@@ -241,8 +275,9 @@ export function mergeCodexConfigToml(existing: string | null): string {
 }
 
 /**
- * `existing` without the entries that still hold bkit's value, and without the table headers
- * that leaves empty. Null when nothing else remains.
+ * `existing` without the entries the merge can add that still hold bkit's value, and without the
+ * table headers that leaves empty. The `bkit` profile stays while a remaining line names it.
+ * Null when nothing else remains.
  */
 export function stripCodexConfigToml(existing: string): string | null {
   if (existing.startsWith(BOM)) {
@@ -252,11 +287,17 @@ export function stripCodexConfigToml(existing: string): string | null {
   const lines = existing.split(/\r?\n/);
   const doc = parseDocument(lines);
   if (doc.open) return existing;
-  const owned = doc.assignments.filter((a) =>
-    MANAGED.some(
-      (m) => samePath(a.path, [...m.table, ...m.key]) && isManagedValue(a.value, m.value),
-    ),
+  let owned = doc.assignments.filter(
+    (a) =>
+      MANAGED.some(
+        (m) => samePath(a.path, [...m.table, ...m.key]) && isManagedValue(a.value, m.value),
+      ) && !isCovered(doc, a.path),
   );
+  const ownedLines = new Set(owned.map((a) => a.start));
+  const named = scanTomlStatements(lines).statements.some(
+    (s) => !ownedLines.has(s.start) && NAMES_PROFILE.test(s.text),
+  );
+  if (named) owned = owned.filter((a) => !startsWith(a.path, PROFILE));
   if (owned.length === 0) return existing;
 
   const drop = new Set<number>();

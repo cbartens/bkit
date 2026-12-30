@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseJson, readTextFile } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
-import { tomlPaths } from "../../install/codex-config.js";
+import { CODEX_CONFIG_RELPATH, tomlPaths } from "../../install/codex-config.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 /** Longest an ask rule may be when shown in a finding, in characters. */
 const ASK_ENTRY_MAX = 200;
@@ -234,12 +234,32 @@ function askFinding(id, where, entries, local) {
 function idFor(prefix, where) {
     return `${prefix}-${where.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.slice(0, 120);
 }
+/** A legacy `sandbox_mode` in the project Codex config that overrides its permission profile. */
+function projectSandboxFindings(cwd) {
+    const text = readText(path.join(cwd, CODEX_CONFIG_RELPATH));
+    const top = codexTopLevel(text ?? "");
+    const sandboxMode = codexValue(top, "sandbox_mode");
+    if (sandboxMode === null || codexValue(top, "default_permissions") === null)
+        return [];
+    const file = ".codex/config.toml";
+    return [
+        {
+            id: idFor("host-local-sandbox-override", file),
+            severity: "advisory",
+            detect: `${file}: sandbox_mode = "${oneLine(sandboxMode)}" silently overrides default_permissions, so the permission profile does not take effect.`,
+            action: `Remove legacy sandbox_mode and any [sandbox_workspace_write] table from ${file}.`,
+        },
+    ];
+}
 /**
  * Ask rules in the repo-local host files (`.claude/settings.local.json`, Codex rules,
- * `opencode.json`, Cursor).
+ * `opencode.json`, Cursor), and a `sandbox_mode` override in the project Codex config.
  */
 export function detectHostPermissionAsks(cwd) {
-    return [...readLocalAsks(cwd)].map(([file, entries]) => askFinding(idFor("host-local-ask", file), file, entries, true));
+    return [
+        ...[...readLocalAsks(cwd)].map(([file, entries]) => askFinding(idFor("host-local-ask", file), file, entries, true)),
+        ...projectSandboxFindings(cwd),
+    ];
 }
 function codexTopLevel(text) {
     return text.split(/^\s*\[/m)[0] ?? "";

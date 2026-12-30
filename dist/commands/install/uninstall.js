@@ -31,6 +31,7 @@ import { getInstallManifest, ISSUE_TRACKERS, } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { CODEX_CONFIG_RELPATH, isLinkedCodexConfig, stripCodexConfigToml, } from "../../install/codex-config.js";
+import { detectInstalledHostModules } from "../../install/hosts.js";
 import { parseJson } from "../../shared/json.js";
 import { hashFile, isConsumerModified, mergeCanonicalHashes, readBkitVersion, writeBkitVersion, } from "../../install/version-file.js";
 import { getBkitDocsRoot, isBkitOwnRepo, findTemplateSource, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
@@ -325,6 +326,16 @@ export function buildDecisionTable(modules, ctx) {
         }
         // Co-owned with the consumer: only bkit's entries leave, whatever the file's hash says.
         if (entry.path === CODEX_CONFIG_RELPATH) {
+            // Without the Codex module, bkit never merged into the file: every line is the consumer's.
+            if (!detectInstalledHostModules(ctx.cwd).has("codex")) {
+                table.push({
+                    file: entry.path,
+                    decision: "preserve",
+                    reason: "codex config — the Codex module is not installed",
+                    format: entry.format,
+                });
+                continue;
+            }
             const content = fs.readFileSync(absPath, "utf-8");
             const stripped = stripCodexConfigToml(content);
             table.push({
