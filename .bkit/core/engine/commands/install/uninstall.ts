@@ -37,7 +37,11 @@ import {
 } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
-import { CODEX_CONFIG_RELPATH, stripCodexConfigToml } from "../../install/codex-config.js";
+import {
+  CODEX_CONFIG_RELPATH,
+  isLinkedCodexConfig,
+  stripCodexConfigToml,
+} from "../../install/codex-config.js";
 import { parseJson } from "../../shared/json.js";
 import {
   hashFile,
@@ -427,6 +431,17 @@ export function buildDecisionTable(
     const key = entry.path;
     if (seen.has(key)) continue; // deduplicate (a path listed by more than one module)
     seen.add(key);
+
+    // A link leads to a file that is not this project's, so --nuke leaves it too.
+    if (entry.path === CODEX_CONFIG_RELPATH && isLinkedCodexConfig(ctx.cwd)) {
+      table.push({
+        file: entry.path,
+        decision: "preserve",
+        reason: "codex config — symbolic link, left unchanged",
+        format: entry.format,
+      });
+      continue;
+    }
 
     if (!fs.existsSync(absPath)) {
       table.push({

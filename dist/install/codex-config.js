@@ -18,9 +18,9 @@ const CODEX_APP_TOOLS = [
 ];
 const READ_ONLY = ["read", "deny", "none"];
 const MANAGED = [
-    entry([], ["default_permissions"], '"bkit"', [":read-only"]),
+    { ...entry([], ["default_permissions"], '"bkit"', [":read-only"]), keepsOwnName: true },
     entry([], ["approval_policy"], '"on-request"', ["untrusted"]),
-    entry(PROFILE, ["extends"], '":workspace"', [":read-only"]),
+    { ...entry(PROFILE, ["extends"], '":workspace"', [":read-only"]), keepsOwnName: true },
     entry(PROFILE, ["network", "enabled"], "true", ["false"]),
     entry(FILESYSTEM, ["~/.cache/bkit"], '"write"', READ_ONLY),
     entry(FILESYSTEM, ["~/.local/share/direnv/allow"], '"write"', READ_ONLY),
@@ -93,6 +93,8 @@ function addEntry(lines, doc, managed) {
     // A table a dotted key already created takes more keys only from that same section.
     for (let depth = parent.length; depth > 0; depth -= 1) {
         const table = parent.slice(0, depth);
+        if (hasHeader(table))
+            break;
         const dotted = doc.assignments.find((a) => a.section.length < depth && a.path.length > depth && startsWith(a.path, table));
         if (dotted)
             return write(dotted.section);
@@ -127,7 +129,9 @@ function applyEntry(lines, managed) {
     const found = doc.assignments.find((a) => samePath(a.path, full));
     if (found) {
         const value = plainValue(found.value);
-        const kept = value === plainValue(managed.value) || managed.stricter.includes(value);
+        const ownName = managed.keepsOwnName === true &&
+            parseTomlStringLiteral(found.value)?.value.startsWith(":") === false;
+        const kept = value === plainValue(managed.value) || managed.stricter.includes(value) || ownName;
         // An inline table (a granular approval policy) is the consumer's own choice.
         if (!kept && !found.value.startsWith("{"))
             replaceValue(lines, found, managed.value);
@@ -141,11 +145,15 @@ function applyEntry(lines, managed) {
         addEntry(lines, doc, managed);
 }
 const lineEnding = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
+/** A byte order mark: it stays at the very start, outside what the merge and strip edit. */
+const BOM = "\uFEFF";
 /**
  * `existing` with every managed entry present: root keys above the first `[table]`, missing
  * entries added, looser values replaced. A file that already holds them comes back unchanged.
  */
 export function mergeCodexConfigToml(existing) {
+    if (existing?.startsWith(BOM))
+        return `${BOM}${mergeCodexConfigToml(existing.slice(1))}`;
     const text = existing ?? "";
     const lines = text.split(/\r?\n/);
     if (lines.at(-1) === "")
@@ -163,6 +171,10 @@ export function mergeCodexConfigToml(existing) {
  * that leaves empty. Null when nothing else remains.
  */
 export function stripCodexConfigToml(existing) {
+    if (existing.startsWith(BOM)) {
+        const stripped = stripCodexConfigToml(existing.slice(1));
+        return stripped === null ? null : `${BOM}${stripped}`;
+    }
     const lines = existing.split(/\r?\n/);
     const doc = parseDocument(lines);
     if (doc.open)
@@ -194,11 +206,24 @@ export function stripCodexConfigToml(existing) {
     const eol = lineEnding(existing);
     return `${left.join(eol)}${eol}`;
 }
+/** Whether `cwd`'s `.codex` or its `config.toml` is a symbolic link, which bkit leaves alone. */
+export function isLinkedCodexConfig(cwd) {
+    return [path.dirname(CODEX_CONFIG_RELPATH), CODEX_CONFIG_RELPATH].some((rel) => fs.lstatSync(path.join(cwd, rel), { throwIfNoEntry: false })?.isSymbolicLink() === true);
+}
+/** Projects already warned about a link: one command reads the config more than once. */
+const warnedLinks = new Set();
 /**
  * Merge the managed entries into `cwd`'s `.codex/config.toml`. `wrote` is whether the on-disk
  * bytes differ from the merged text; under `dryRun` nothing is written.
  */
 export function writeCodexConfigToml(cwd, dryRun) {
+    if (isLinkedCodexConfig(cwd)) {
+        if (!warnedLinks.has(cwd)) {
+            console.warn(`${CODEX_CONFIG_RELPATH}: the file or its folder is a symbolic link — left unchanged; replace the link with a real one, then run \`bkit upgrade\`.`);
+        }
+        warnedLinks.add(cwd);
+        return { path: CODEX_CONFIG_RELPATH, wrote: false };
+    }
     const abs = path.join(cwd, CODEX_CONFIG_RELPATH);
     const prev = fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
     if (prev !== null && parseDocument(prev.split(/\r?\n/)).open) {
