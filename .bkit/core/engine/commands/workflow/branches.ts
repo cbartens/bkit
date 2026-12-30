@@ -3196,6 +3196,10 @@ export function restoreBranchRows(dir: string, branch: string): void {
   }
 }
 
+/** The subject of a design / plan landing on dev: the direct close's commit and the PR merge. */
+const landSubject = (o: { workflow: string; fid: string }) =>
+  `docs(${o.fid}): ${o.workflow} DONE bkit [skip ci]`;
+
 /**
  * Build the close in `dir`, a detached origin/dev checkout: squash `branch` with
  * -X ours, put back ledger rows the squash dropped, check only docs came and the
@@ -3251,7 +3255,7 @@ function buildClose(
       scope: "core",
       mode: "commit-allow-empty",
       squashOf: o.branch,
-      message: `docs(${o.fid}): ${o.workflow} DONE bkit [skip ci]`,
+      message: landSubject(o),
     },
     ctx.log,
   );
@@ -3300,6 +3304,58 @@ async function landDirect(
         `dev moved before each of ${res.attempts} pushes — nothing landed; ${o.branch} and its worktree kept; re-run the land`,
       );
   }
+}
+
+/**
+ * True when `branch` names no commit here. A git failure reads false: it is no
+ * proof that the branch is gone.
+ */
+function branchGone(root: string, branch: string): boolean {
+  if (branch === "") return false;
+  const res = runGit(root, ["rev-parse", "-q", "--verify", `${branch}^{commit}`]);
+  return !res.ok && res.stderr === "";
+}
+
+/**
+ * The newest landing of this `workflow` and `fid` on a freshly fetched origin/dev
+ * whose tree holds the canonical doc; null when there is none. An unfetched or
+ * unreadable origin/dev stops the run, as neither answers whether it landed.
+ */
+function earlierLanding(
+  root: string,
+  o: { workflow: string; fid: string; month: string; branch: string },
+): Landed | null {
+  if (!fetchDev(root).ok)
+    throw new Stop(
+      EXIT_FETCH_FAILED,
+      `git fetch ${REMOTE} ${DEV} failed — ${o.branch} is gone and whether it landed cannot be told; nothing pushed; re-run the land`,
+    );
+  const subject = landSubject(o);
+  const found = runGit(root, [
+    "log",
+    UPSTREAM,
+    "--topo-order",
+    "--fixed-strings",
+    `--grep=${subject}`,
+    "--format=%H %s",
+  ]);
+  if (!found.ok)
+    throw new Stop(
+      EXIT_LAND_STOPPED,
+      `cannot read the history of ${UPSTREAM} — ${o.branch} is gone and whether it landed cannot be told; nothing pushed: ${found.stderr}`,
+    );
+  const doc = `docs/plans/${o.month}/${o.fid}-${o.workflow}.md`;
+  const sha = found.stdout
+    .split("\n")
+    .map((line) => ({
+      sha: line.slice(0, line.indexOf(" ")),
+      subject: line.slice(line.indexOf(" ") + 1),
+    }))
+    .find(
+      (c) => c.subject === subject && runGit(root, ["cat-file", "-e", `${c.sha}:${doc}`]).ok,
+    )?.sha;
+  if (sha === undefined) return null;
+  return { shape: "local", transport: "git", sha, prNumber: null, pushAttempts: 0 };
 }
 
 /**
@@ -3413,7 +3469,7 @@ async function landPr(
       throw new Stop(EXIT_LAND_STOPPED, `could not open or reuse a PR for ${o.branch} to dev`);
     prNumber = String(opened.out.number);
   }
-  const subject = `docs(${o.fid}): ${o.workflow} DONE bkit [skip ci]`;
+  const subject = landSubject(o);
   let sha = o.mergedSha ?? "";
   let transport: Landed["transport"] = o.mergedSha === undefined ? "gh" : "mcp";
   if (o.mergedSha === undefined) {
@@ -3536,8 +3592,18 @@ async function landVerb(ctx: RunContext): Promise<number> {
     const resolvedWt = resolveFeatureWorktree(root, fid, branch);
     const wtLabel = worktreeLabel(root, fid, resolvedWt);
     const pr = str(ctx.flags.pr);
-    if (devPushes && pr === undefined) strayCheck(root, month, fid, branch, resolvedWt);
+    // A run stopped after its landing has no branch left to squash.
+    const earlier =
+      pr === undefined && branchGone(root, branch)
+        ? earlierLanding(root, { workflow, fid, month, branch })
+        : null;
+    if (earlier)
+      ctx.log(
+        `${fid} ${workflow} already landed on ${UPSTREAM} as ${earlier.sha} and ${branch} is gone — nothing to push`,
+      );
+    else if (devPushes && pr === undefined) strayCheck(root, month, fid, branch, resolvedWt);
     const landed =
+      earlier ??
       (pr === undefined ? await landDirect(ctx, root, { workflow, fid, month, branch }) : null) ??
       (await landPr(ctx, root, {
         workflow,
@@ -3586,7 +3652,8 @@ async function landVerb(ctx: RunContext): Promise<number> {
         EXIT_LANDED_UNVERIFIED,
         `canonical ${workflow} missing on ${UPSTREAM}: ${missing.join(", ")}`,
       );
-    const notLanded = notOnDev(root, branch);
+    // A branch that is gone has no content to compare.
+    const notLanded = earlier ? [] : notOnDev(root, branch);
     if (notLanded.length) {
       const inherited = localDevCopies(root, notLanded, (p) => `${branch}:${p}`);
       throw new Stop(
@@ -3604,7 +3671,9 @@ async function landVerb(ctx: RunContext): Promise<number> {
       worktree = { removed: false, reason: "uncommitted", files: left };
     } else if (devPushes) {
       try {
-        worktree = { ...removeWorktree(root, fid, branch, ctx.log) };
+        // With the branch and the worktree both gone, only git's worktree entry is left to prune.
+        const doomed = earlier && !fs.existsSync(resolvedWt) ? undefined : branch;
+        worktree = { ...removeWorktree(root, fid, doomed, ctx.log) };
       } catch (err) {
         // The close landed; a leftover worktree is a human's to remove.
         ctx.log(`worktree removal failed — remove ${wtLabel} by hand: ${(err as Error).message}`);
@@ -4214,7 +4283,7 @@ export const branchesCommand: CommandSpec = {
     },
     land: {
       summary:
-        "Design / plan close: squash the branch onto origin/dev in a throwaway worktree and push it as dev (retrying with backoff when dev moved), else the PR squash-merge; then audit it, fast-forward local dev on a laptop and release the lock.",
+        "Design / plan close: squash the branch onto origin/dev in a throwaway worktree and push it as dev (retrying with backoff when dev moved), else the PR squash-merge; then audit it, fast-forward local dev on a laptop and release the lock. A re-run whose branch is gone and whose landing is on origin/dev pushes nothing: it audits and reports that landing.",
       use: "workflow",
       flags: [
         { name: "workflow", type: "string", required: true, help: "design | plan" },
@@ -4249,7 +4318,8 @@ export const branchesCommand: CommandSpec = {
         prNumber: "the PR (pr shape), else null",
         canonicalRef: "origin/dev — where the canonical docs were verified",
         scanResult: "the landed commit body's scan: clean",
-        pushAttempts: "dev pushes the direct close took (0 for a PR close)",
+        pushAttempts:
+          "dev pushes the direct close took (0 for a PR close and for an earlier landing, which also reports shape local, transport git, prNumber null)",
         localDev:
           "what happened to local dev: {state: equal | fast-forwarded | ahead | divergent | blocked | unavailable | not-applicable, reason, ahead, behind, from, to, target, installed, line}; line is the one-sentence report",
         worktree: "the worktree removal result (runtime pushes dev), else null",
