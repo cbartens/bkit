@@ -87,7 +87,7 @@ When an operator or orchestrator finishes a workflow run and inspects its `compl
 | --- | --- |
 | Checkout is on `feat/{FID}`, `{FID}`'s own `status.jsonl` is `DONE` or absent, and another feature's `status.jsonl` is `IN_PROGRESS` | `resolveActiveRun` returns `undefined` and never attributes calls to the other feature's log |
 | Checkout is on a nested or non-slug `feat/*` branch such as `feat/1-x/nested` while another feature's `status.jsonl` is `IN_PROGRESS` | `resolveActiveRun` rejects the invalid `feat/` suffix and returns `undefined` immediately without constructing a nested log path or falling back to the other feature's log |
-| Linked worktree or main checkout runs on an adopted non-`feat/*` branch (such as `claude/fix-x` or `dev`) with one active main-checkout `.lock` alongside unlocked or expired (`>1800`s) `IN_PROGRESS` logs | `resolveActiveRun` selects the single actively locked `IN_PROGRESS` run and sets `bookRoot` to the worktree holding `status.jsonl` |
+| Linked worktree or main checkout runs on an adopted non-`feat/*` branch (such as `claude/fix-x` or `dev`) with one active main-checkout `.lock` alongside unlocked or expired (`>1800`s) `IN_PROGRESS` logs | `resolveActiveRun` selects the single actively locked `IN_PROGRESS` run and sets `bookRoot` to the worktree holding `status.jsonl`, except a run whose `feat/{FID}` branch another worktree has checked out (TASK 11) |
 | Two non-stale workflow `.lock` files match `IN_PROGRESS` logs in the same checkout on a non-`feat/*` branch with no `--file` or `--fid` | `resolveActiveRun` treats the checkout as ambiguous and returns `undefined` |
 | Unlocked non-`feat/*` branch has one `IN_PROGRESS` `status.jsonl` modified or branch-committed since trunk merge-base alongside stale committed `IN_PROGRESS` logs | `resolveActiveRun` selects the single checkout-changed `IN_PROGRESS` run (and returns `undefined` when two changed `IN_PROGRESS` logs exist) |
 | Standalone `build-group-gate` visit runs after `build-decision` **Gate rerun** and skips `tests run` | `status-holes.ts` flags an `evidenceHole` on `build-group-gate` for missing `tests run` (and does not list `build-plan-verify` calls) |
@@ -134,6 +134,7 @@ When an operator or orchestrator finishes a workflow run and inspects its `compl
 | reports the verify calls of a holistic gate rerun when the run restarted after a fix step | Unit | `.bkit/core/engine/checks/status-holes.test.ts` | 7 |
 | selects the checkout-changed run when local dev is behind origin/dev and an unfinished log landed in between | Unit | `.bkit/core/engine/commands/lib.test.ts` | 9 |
 | selects the checkout-changed run when dev and origin/dev have diverged and both are in the branch | Unit | `.bkit/core/engine/commands/lib.test.ts` | 10 |
+| returns undefined in the main checkout on dev when the locked run lives in its own feat/FID worktree | Unit | `.bkit/core/engine/commands/lib.test.ts` | 11 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -540,6 +541,21 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 10 end -->
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 3 findings
+
+<!-- bkit:task 11 start -->
+
+- [ ] **TASK 11:** A ship has merged and synced local `dev` but is still open in its feature worktree, a second session starts a workflow in the main checkout, and that session's `bkit` calls are written into the ship's log on `dev`, which then blocks the fast-forward of local `dev`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/lib.ts:630` · **Round:** 3
+  - **DONE WHEN:** a live workflow lock selects a run only in the checkout that runs it: when another worktree of the repository has `feat/{FID}` checked out, the lock route skips that run everywhere else, so with a second unfinished log `resolveActiveRun` returns `undefined` in the main checkout and no row is written there. A run that works in the main checkout itself, and a run in a linked worktree on an adopted branch, are still found by their lock, and the existing lock test still passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/lib.test.ts` `returns undefined in the main checkout on dev when the locked run lives in its own feat/FID worktree` fails on `resolveActiveRun` returning the main checkout's copy of the locked run
+
+<!-- bkit:task 11 end -->
+<!-- bkit:group 5 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

@@ -16,6 +16,7 @@ Plan: `docs/plans/202612/1015-completeness-audit-flags-plan.md`. Caps: 5 tasks a
 | 2 | Verify Round Owed Again After a Code or Fix Step | 1 | 4 | 3.1 |
 | 3 | Challenge round 1 findings | 2 | 3 | 2.1 |
 | 4 | Challenge round 2 findings | 1 | 1 | 1.0 |
+| 5 | Challenge round 3 findings | 1 | 1 | 1.3 |
 
 ## Tasks
 
@@ -30,6 +31,7 @@ Plan: `docs/plans/202612/1015-completeness-audit-flags-plan.md`. Caps: 5 tasks a
 | 7 | 3 | 2 | 1 |
 | 9 | 3 | 1 | 1 |
 | 10 | 4 | 1 | 1 |
+| 11 | 5 | 1 | 1 |
 
 ## Problems
 
