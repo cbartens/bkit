@@ -1698,8 +1698,29 @@ describe("branches land", { timeout: GIT_TIMEOUT }, () => {
       '"type":"close-transport"',
     );
     expect(r.err).toContain("close-transport row not written");
+    expect(r.err).toContain("Local dev:");
     expect(fs.existsSync(path.join(repo, ".worktrees", `_land-${FID}`))).toBe(false);
     expect(git(repo, "rev-parse", "-q", "--verify", `refs/heads/feat/${FID}`).ok).toBe(false);
+  });
+
+  it("a failed fetch after the landing keeps exit 0 and reports localDev unavailable: fetch-failed", async () => {
+    const { repo, remote } = fixture();
+    git(repo, "checkout", "-q", "dev");
+    const before = sha(repo, "dev");
+    // Every fetch fails once the close is pushed.
+    const pushed = path.join(tmp("fetch-after"), "pushed");
+    const bin = stubBin({
+      git: [
+        `[ "$1" = fetch ] && [ -f "${pushed}" ] && exit 1`,
+        `case "$*" in *"push origin HEAD:dev"*) "${REAL_GIT}" "$@" && : > "${pushed}"; exit ;; esac`,
+        `exec "${REAL_GIT}" "$@"`,
+      ].join("\n"),
+    });
+    const r = await land(repo, { BKIT_RUNTIME: "LOCAL", PATH: withBin(bin) });
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ localDev: { state: "unavailable", reason: "fetch-failed" } });
+    expect(git(remote, "log", "-1", "--format=%s", "dev").out).toBe(DONE);
+    expect(sha(repo, "dev")).toBe(before);
   });
 
   it("fast-forwards local dev to the fetched origin/dev tip and emits localDev", async () => {

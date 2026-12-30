@@ -230,6 +230,7 @@ async function bringLevel(
     return report(o, "equal", { ...seen, ahead: 0, behind: 0, to });
   const holder = onDev ? null : branchTree(root, DEV);
   if (holder !== null) return report(o, "blocked", { ...seen, to, reason: "occupied" }, holder);
+  log(`warning: local ${DEV} sync: git refused the fast-forward: ${moved.stderr}`);
   const reason = onDev && editsInTheWay(root, from, target) ? "edited-files" : "git-refused";
   return report(o, "blocked", { ...seen, to, reason });
 }
