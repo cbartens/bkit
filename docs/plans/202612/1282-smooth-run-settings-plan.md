@@ -104,6 +104,15 @@ The winning settings per host and role, which this change ships, checks or docum
 | keeps a profile name the consumer chose in default_permissions and extends through merge and strip | unit | `.bkit/core/engine/install/codex-config.test.ts` | 7 |
 | leaves a linked config file or .codex folder unchanged with one warning | unit | `.bkit/core/engine/install/codex-config.test.ts` | 7 |
 | install and uninstall leave a linked project Codex config and its target unchanged | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 7 |
+| a bare uninstall preserves a Codex config when the Codex module was never installed | Unit | `.bkit/core/engine/commands/install/uninstall.test.ts` | 8 |
+| flags a legacy sandbox_mode in the project Codex config | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 9 |
+| adds no codex_app tool approval under a stricter server-wide approval mode | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 10 |
+| strips a single-quoted bkit selector together with the profile it names | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 11 |
+| keeps the bkit profile while a consumer profile extends it | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 11 |
+| adds no network or write grant to a bkit profile that extends read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 12 |
+| adds no write grant below a folder the consumer denied or made read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 12 |
+| adds no per-tool approval under a stricter codex_app server default | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 12 |
+| flags an Antigravity Deny list that lacks the other hard-deny commands | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 13 |
 
 ## Out of Scope
 
@@ -371,3 +380,72 @@ Found while planning:
 
 <!-- bkit:task 7 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** A repo that never installed the Codex module runs a bare `bkit uninstall`, and bkit deletes or edits the consumer's own `.codex/config.toml`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/install/uninstall.ts:468` · **Round:** 1
+  - **DONE WHEN:** when `detectInstalledHostModules(cwd)` has no `codex`, the decision for `.codex/config.toml` is `preserve` and its bytes stay the same, while an installed Codex module is still stripped as today
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/install/uninstall.test.ts` `a bare uninstall preserves a Codex config when the Codex module was never installed` fails on `buildDecisionTable` returning `delete` for a file holding only `approval_policy = "on-request"` in a project with no `.codex/agents`
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [ ] **TASK 9:** A project `.codex/config.toml` that still sets `sandbox_mode` gets the `bkit` profile written beside it, Codex silently ignores the profile, and `bkit check` reports nothing
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/after/host-permissions.ts:301` · **Round:** 1
+  - **DONE WHEN:** `bkit check` raises one advisory that names the project `.codex/config.toml` when it sets `sandbox_mode`, in either quote style, and says to remove it with `[sandbox_workspace_write]`; the merge still leaves the consumer's key as written
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/after/host-permissions.test.ts` `flags a legacy sandbox_mode in the project Codex config` fails on no finding being raised for a project file that holds both `sandbox_mode` and `default_permissions = "bkit"`
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [ ] **TASK 10:** A consumer makes every `codex_app` tool prompt with a server-wide `default_tools_approval_mode = "prompt"`, and `bkit upgrade` approves four of those tools without a word
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:55` · **Round:** 1
+  - **DONE WHEN:** when the consumer's `codex_app` table sets `default_tools_approval_mode` to one of the stricter values in `MANAGED` (`"prompt"`, `"writes"`, `"auto"`), the merge adds no per-tool approval, and `bkit check` reports no drift for it
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no codex_app tool approval under a stricter server-wide approval mode` fails on the merged text holding `create_thread.approval_mode = "approve"`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [ ] **TASK 11:** `bkit uninstall --codex` removes `[permissions.bkit]` but keeps a line that still selects it, so the project config names a profile that no longer exists
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:131` · **Round:** 1
+  - **DONE WHEN:** after a strip, no remaining `default_permissions` or `extends` value names `bkit` unless `[permissions.bkit]` is still defined: a single-quoted `'bkit'` selector is removed as bkit's own, and the `bkit` profile tables stay while a consumer profile extends them
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/codex-config.test.ts` `strips a single-quoted bkit selector together with the profile it names` fails on the strip returning `default_permissions = 'bkit'` instead of `null`
+    - `.bkit/core/engine/install/codex-config.test.ts` `keeps the bkit profile while a consumer profile extends it` fails on the stripped text holding `extends = "bkit"` and no `[permissions.bkit]` table
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [ ] **TASK 12:** `bkit upgrade` opens the network and writable `.git` and home folders in a profile the consumer had set to read-only, because the merge compares strictness only on the exact same key
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:209` · **Round:** 1
+  - **DONE WHEN:** the merge adds no looser entry under a stricter consumer setting that already covers it: no network, `.git` or home write grant in a `[permissions.bkit]` that extends `":read-only"`; no write key below a consumer filesystem key set to `"read"`, `"deny"` or `"none"`; no per-tool approval under a `codex_app` server default stricter than `"approve"`. A second merge changes nothing, `bkit check` reports no drift for these files, and `dist/` is rebuilt
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no network or write grant to a bkit profile that extends read-only` fails on `network.enabled = true` and the three `"write"` entries being added beside `extends = ":read-only"`
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no write grant below a folder the consumer denied or made read-only` fails on `"~/.cache/bkit" = "write"` being added beside `"~/.cache" = "deny"`
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no per-tool approval under a stricter codex_app server default` fails on `create_thread.approval_mode = "approve"` being added under `default_tools_approval_mode = "prompt"`
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 13 start -->
+
+- [ ] **TASK 13:** An Antigravity `/swarm` worker under Turbo can delete a repository, publish a package or skip git hooks with nothing to stop it, while `bkit check` reports the `Deny` list as complete
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/after/host-permissions.ts:273` · **Round:** 1
+  - **DONE WHEN:** the advisory lists every hard-deny row of `SHELL_DENY_TABLE` that a literal command prefix can state without refusing safe commands, and § Permissions / auto-approve and § Smooth managed runs of `providers.md` name the rows that a prefix cannot state as not stopped for a `/swarm` worker. The owner approved exactly eight grants on 2026-12-20, so the longer list has the owner's recorded approval as a sensitive-file change. The planned test `lists missing Antigravity Deny grants only when the project installs Antigravity` carries the longer list through a takeover task, and `dist/` and the mirrors are rebuilt
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/after/host-permissions.test.ts` `flags an Antigravity Deny list that lacks the other hard-deny commands` fails on a file with only today's eight grants yielding no finding that names `gh repo delete`, `npm publish`, `doas` and `git commit --no-verify`
+
+<!-- bkit:task 13 end -->
+<!-- bkit:group 5 end -->
