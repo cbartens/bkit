@@ -634,23 +634,21 @@ function lockedRuns(top: string, root: string): ActiveRun[] {
 }
 
 /**
- * The `status.jsonl` files the checkout `top` changed: commits since the merge base nearest
- * `HEAD` among the trunk branches that exist, the working tree and untracked files.
+ * The `status.jsonl` files the checkout `top` changed: those whose working tree differs from
+ * the merge base with every trunk branch that exists (from `HEAD` when none does), plus
+ * untracked files.
  */
 function changedLogs(top: string): string[] {
   const spec = ":(glob)docs/plans/*/logs/*/status.jsonl";
-  let base = "HEAD";
-  let ahead = Infinity;
-  for (const trunk of [DEV, `origin/${DEV}`, MAIN, `origin/${MAIN}`]) {
-    const found = git(top, ["merge-base", "HEAD", trunk]);
-    if (!found) continue;
-    const count = Number(git(top, ["rev-list", "--count", `${found}..HEAD`]));
-    if (count < ahead) [base, ahead] = [found, count];
-  }
-  const listed = [
-    git(top, ["diff", "--name-only", base, "--", spec]),
-    git(top, ["ls-files", "--others", "--exclude-standard", "--", spec]),
-  ].flatMap((out) => (out ?? "").split("\n").filter((line) => line !== ""));
+  const bases = [DEV, `origin/${DEV}`, MAIN, `origin/${MAIN}`].flatMap(
+    (trunk) => git(top, ["merge-base", "HEAD", trunk]) || [],
+  );
+  const [first = new Set<string>(), ...others] = (bases.length > 0 ? bases : ["HEAD"]).map(
+    (base) => new Set((git(top, ["diff", "--name-only", base, "--", spec]) ?? "").split("\n")),
+  );
+  const changed = [...first].filter((rel) => others.every((differs) => differs.has(rel)));
+  const untracked = git(top, ["ls-files", "--others", "--exclude-standard", "--", spec]) ?? "";
+  const listed = [...changed, ...untracked.split("\n")].filter((rel) => rel !== "");
   return [...new Set(listed)].map((rel) => path.join(top, rel));
 }
 
