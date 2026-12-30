@@ -1,0 +1,11 @@
+{"type":"workflow-started","workflow":"plan","at":"2026-12-30T02:10:23Z","parentSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994","progress":"48aec6298854e474a3d0d09a0dec8465f84907c44edf579f550d649194978093","limits":{"plan.escalate":{"ask":true,"maxEscalate":3}}}
+{"type":"session","workflow":"plan","at":"2026-12-30T02:10:23Z","platform":"claude-code","session":"fp:a9f96bd57bfe"}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:24Z","noun":"runtime","verb":"row","flags":["workflow","base-sha","file"]}
+{"type":"runtime-resolved","workflow":"plan","at":"2026-12-30T02:10:24Z","runtime":"CLOUD_CLAUDE","runtimeWorktrees":false,"runtimeDevPushes":false,"runtimeGithubCli":false,"runtimeGithubCliExit":1,"runtimeGithubCliErr":"  - Token scopes: none","baseSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994"}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:24Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:29Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file"]}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:29Z","noun":"steps","verb":"done","flags":["file","workflow","step","commit"]}
+{"type":"step-done","workflow":"plan","step":"plan-start-workflow","status":"DONE","at":"2026-12-30T02:10:29Z","parentSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:30Z","noun":"steps","verb":"finish","flags":["file","workflow","step","required-derived-artifact","message","number","post","title","link-ref"]}
+{"type":"engine-action","action":"comment","key":"plan/1/plan-worktree-setup/-/-/comment","hash":"73000b5b5f470854a89fa67858613dd0975bfbb6e278a20dd01a2e0f4c5488f5","ref":"https://github.com/cbartens/bkit/issues/1296#issuecomment-8207004422","at":"2026-12-30T02:10:31Z"}
+{"type":"step-done","workflow":"plan","step":"plan-worktree-setup","status":"DONE","at":"2026-12-30T02:10:31Z","parentSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994","artifacts":["docs/plans/202612/logs/1296-rerecord-red-baseline/plan-input-1.md"]}
