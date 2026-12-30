@@ -159,7 +159,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Scale the time limits of the three lint-staged tests with `localLimit`
+- [x] **TASK 3:** Scale the time limits of the three lint-staged tests with `localLimit`
   - **UPDATE:** `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts`: change `{ timeout: 120_000 }` to `{ timeout: localLimit(120_000) }` in the three `it(...)` calls, and import `localLimit` from `../../../../../vitest.timeout-budget`; the names, bodies and assertions of the tests stay, and so does the `timeout: 90_000` of the `spawnSync` call, which the rule does not name
   - **UPDATE:** `docs/failures.jsonl`: close `lint-staged-test-sets-bare-test-limits` with `bkit ledgers append`
   - **READ:** `.bkit/core/engine/audits/repo/vitest-timeout-budget.test.ts`: the rule `no test file sets a bare numeric test or hook limit`; it does not change
