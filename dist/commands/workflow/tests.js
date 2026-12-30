@@ -910,86 +910,56 @@ function ledgerRowProblems(root, text) {
         },
     ];
 }
-/** True when a line ends the paragraph or list item above it. */
-function endsParagraph(raw) {
-    const line = raw.replace(/^(?:\s*>)+ ?/, "");
-    return (line.trim() === "" ||
-        /^#{1,6}\s/.test(line) ||
-        THEMATIC_BREAK.test(line) ||
-        LIST_MARKER.test(line) ||
-        line.trimStart().startsWith("|") ||
-        nextFence(line, null) !== null ||
-        plainText(line).startsWith("Decided (owner"));
+/** A line with its tabs as spaces up to the next Markdown tab stop. */
+function expandTabs(line) {
+    let out = "";
+    for (const char of line)
+        out += char === "\t" ? " ".repeat(4 - (out.length % 4)) : char;
+    return out;
 }
-/** True when a `-->` follows line `i` before its paragraph or list item ends. */
-function closesInParagraph(lines, i) {
-    for (let j = i + 1; j < lines.length && !endsParagraph(lines[j]); j++) {
-        if (lines[j].includes("-->"))
-            return true;
+/** The start of a quote or a list item, with the spaces before its content. */
+const CONTAINER_START = /^ {0,3}(?:(>) ?|(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?=\S)| |$))/;
+/** A blank line, heading, fence, thematic break or comment: none of them continues a paragraph. */
+const ENDS_PARAGRAPH = /^ {0,3}(?:#{1,6}(?: |$)|`{3}|~{3}|<!--|([-*_])(?: *\1){2,} *$)|^ *$/;
+/** A line's text inside the open containers, and how many of them it continues. */
+function insideContainers(line, containers) {
+    let rest = line;
+    let depth = 0;
+    for (const prefix of containers) {
+        const m = prefix.exec(rest);
+        if (m === null)
+            break;
+        rest = rest.slice(m[0].length);
+        depth++;
     }
-    return false;
+    return { rest, depth };
 }
 /**
- * The lines of a Markdown text without its HTML comments. A comment that starts its line may run
- * over any later lines; one that opens after text or a list marker must close in the same
- * paragraph. A comment marker inside a fence or a code span stays, and so does a comment that is
- * never closed.
+ * The last line of a comment block opened at line `at`, and the text after its `-->`. Null when
+ * its containers end, or another comment opens on a later line, before a `-->`.
  */
-function withoutComments(text) {
-    const lines = text.split(/\r?\n/);
-    let lastClose = -1;
-    lines.forEach((line, i) => {
-        if (line.includes("-->"))
-            lastClose = i;
-    });
-    let fence = null;
-    /** The open comment: `inline` leaves no blank line behind, so its paragraph stays whole. */
-    let open = null;
-    return lines.flatMap((line, i) => {
-        let rest = line;
-        let kept = "";
-        if (open !== null) {
-            const inline = open === "inline";
-            const end = rest.indexOf("-->");
-            if (end < 0)
-                return inline ? [] : "";
-            open = null;
-            rest = rest.slice(end + 3);
-            if (inline && rest.trim() === "")
-                return [];
-        }
-        else {
-            const fenced = fence !== null;
-            fence = nextFence(line, fence);
-            if (fenced || fence !== null)
-                return line;
-        }
-        for (;;) {
-            const mark = /(`+)[^`]*\1|<!--/.exec(rest);
-            if (mark === null)
-                return kept + rest;
-            const after = mark.index + mark[0].length;
-            const end = mark[1] === undefined ? rest.indexOf("-->", after) : -1;
-            const before = kept + rest.slice(0, mark.index);
-            if (end >= 0) {
-                kept = before;
-                rest = rest.slice(end + 3);
-            }
-            else if (mark[1] === undefined && before.trim() === "" && lastClose > i) {
-                open = "block";
-                return before;
-            }
-            else if (mark[1] === undefined && closesInParagraph(lines, i)) {
-                open = "inline";
-                return before;
-            }
-            else {
-                kept += rest.slice(0, after);
-                rest = rest.slice(after);
-            }
-        }
-    });
+function commentEnd(lines, at, containers) {
+    const opener = lines[at];
+    const same = opener.indexOf("-->", opener.indexOf("<!--") + 2);
+    if (same >= 0)
+        return { last: at, tail: opener.slice(same + 3) };
+    for (let i = at + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (insideContainers(line, containers).depth < containers.length)
+            return null;
+        const mark = /<!--|-->/.exec(line);
+        if (mark?.[0] === "<!--")
+            return null;
+        if (mark !== null)
+            return { last: i, tail: line.slice(mark.index + 3) };
+    }
+    return null;
 }
+/**
+ * A paragraph or heading without its HTML comments. A marker in a code span stays, and so does
+ * one that no `-->` follows before the next `<!--`.
+ */
+const withoutComments = (text) => text.replace(/(`+)[^`]*\1|<!--(?:-?>|(?:(?!<!--)[\s\S])*?-->)/g, (m) => m.startsWith("`") ? m : "");
 const EMPHASIS = /(?<![\p{L}\p{N}\\*_])(\*{1,3}|_{1,3})(?!\s)(.*?)(?<![\s\\])\1(?![\p{L}\p{N}*_])/gu;
 /** A condition without emphasis marks, link brackets and escapes outside code spans, its spaces collapsed. */
 function plainText(text) {
@@ -1018,7 +988,9 @@ const THEMATIC_BREAK = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 /**
  * The headings and items of a Markdown text in order. An item is a list item or a paragraph with
  * its wrapped lines, one table row or one fenced line; a `Decided (owner` line starts its own.
- * Quote marks and HTML comments are left out.
+ * Quote marks and HTML comments are left out. A comment that starts its line, list item or quote
+ * may run over any lines inside it; one that opens after text ends with its paragraph. A comment
+ * that is never closed stays as text.
  */
 function markdownBlocks(text) {
     const blocks = [];
@@ -1027,12 +999,63 @@ function markdownBlocks(text) {
         if (value !== "")
             blocks.push({ item: value });
     };
+    const isRow = (line) => line.trimStart().startsWith("|");
     const close = () => {
-        add(plainText(item.join(" ")));
+        let part = [];
+        const flush = () => {
+            add(plainText(part.join(" ")));
+            part = [];
+        };
+        for (const line of withoutComments(item.join("\n")).split("\n")) {
+            if (isRow(line)) {
+                flush();
+                add(plainText(tableRow(line)));
+                continue;
+            }
+            if (plainText(line).startsWith("Decided (owner"))
+                flush();
+            part.push(line);
+        }
+        flush();
         item = [];
     };
+    const lines = text.split(/\r?\n/).map(expandTabs);
+    /** The prefix that continues each open quote and list item, outermost first. */
+    let containers = [];
     let fence = null;
-    for (const raw of withoutComments(text)) {
+    for (let i = 0; i < lines.length; i++) {
+        const raw = lines[i];
+        if (fence === null) {
+            let { rest, depth } = insideContainers(raw, containers);
+            const inner = containers.slice(0, depth);
+            while (!THEMATIC_BREAK.test(rest)) {
+                const start = CONTAINER_START.exec(rest);
+                if (start === null)
+                    break;
+                const width = Math.max(start[0].length, start[0].trimEnd().length + 1);
+                inner.push(start[1] === undefined ? new RegExp(`^(?: {${width}}| *$)`) : /^ {0,3}> ?/);
+                rest = rest.slice(start[0].length);
+            }
+            if (inner.length > depth)
+                close();
+            // A plain line below an open paragraph continues it, whatever its indentation.
+            const lazy = inner.length === depth && item.join("").trim() !== "" && !ENDS_PARAGRAPH.test(rest);
+            if (!lazy)
+                containers = inner;
+            if (/^ {0,3}<!--/.test(rest)) {
+                close();
+                const end = commentEnd(lines, i, containers);
+                if (end === null) {
+                    add(plainText(rest));
+                }
+                else {
+                    if (end.tail.trim() !== "")
+                        item.push(end.tail);
+                    i = end.last;
+                }
+                continue;
+            }
+        }
         const line = raw.replace(/^(?:\s*>)+ ?/, "");
         const fenced = fence !== null;
         const next = nextFence(line, fence);
@@ -1047,18 +1070,15 @@ function markdownBlocks(text) {
         const heading = /^(#{1,6})\s+(.*)$/.exec(line);
         if (heading !== null) {
             close();
-            blocks.push({ level: heading[1].length, title: heading[2].trim() });
+            blocks.push({ level: heading[1].length, title: withoutComments(heading[2]).trim() });
         }
         else if (line.trim() === "" || THEMATIC_BREAK.test(line)) {
             close();
         }
-        else if (line.trimStart().startsWith("|")) {
-            close();
-            add(plainText(tableRow(line)));
-        }
         else {
             const bare = line.replace(LIST_MARKER, "");
-            if (bare !== line || plainText(line).startsWith("Decided (owner"))
+            // A comment never runs from one table row into the next.
+            if (bare !== line || isRow(item[0] ?? ""))
                 close();
             item.push(bare);
         }

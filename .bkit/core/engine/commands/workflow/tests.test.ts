@@ -3645,6 +3645,70 @@ describe("bkit tests plan-check", () => {
     });
   });
 
+  it("plan-check ignores a comment block in every container and hides no condition after it", async () => {
+    /** The lines before a comment block, its opening prefix and the prefix of its later lines. */
+    const forms: Array<[string[], string, string]> = [
+      [["- A b c.", ""], "", ""],
+      [["- A b c.", ""], " ", ""],
+      [["- A b c."], "- ", "  "],
+      [["- A b c."], "-\t", "\t"],
+      [["- A b c."], "10. ", "    "],
+      [["- A b c."], "  ", "  "],
+      [["- A b c."], "  - ", "    "],
+      [["- A b c.", ""], "> ", "> "],
+      [["- A b c.", ""], "> - ", ">   "],
+      [["- A b c."], "- > ", "  > "],
+    ];
+    for (const [before, open, next] of forms) {
+      for (const inner of ["", "- x y", "```", "## Notes", "| x |", DECIDED]) {
+        converted("## Success Criteria", "", "- A b c.", "- D e f.");
+        const comment = [`${open}<!-- hint`, next + inner, `${next}hint -->`];
+        writeInput([...before, ...comment, "- D e f."], []);
+        expect(await compared(), JSON.stringify(comment)).toEqual(HELD);
+
+        // The text after the closing marker still counts.
+        const tail = [...comment.slice(0, 2), `${next}hint --> G h i.`];
+        writeInput([...before, ...tail, "- D e f."], []);
+        expect(await compared(), JSON.stringify(tail)).toEqual(lostOnly(": G h i."));
+      }
+
+      // A marker with no `-->` of its own hides neither the next item nor a later comment's text.
+      converted("## Success Criteria", "", "- A b c.", `${open}<!-- hint`, "");
+      writeInput([...before, `${open}<!-- hint`, "", "- D e f.", "", "<!-- note -->"], []);
+      expect(await compared(), JSON.stringify(open)).toEqual(lostOnly(": D e f."));
+    }
+
+    // A list item ends its comment, whatever follows further down.
+    converted("## Success Criteria", "", "- A b c.", "- <!-- hint");
+    writeInput(["- A b c.", "- <!-- hint", "- D e f. --> G"], []);
+    expect(await compared()).toEqual(lostOnly("D e f."));
+  });
+
+  it("plan-check ends a comment inside a paragraph with that paragraph", async () => {
+    converted("## Success Criteria", "", "- A b c. Then d.");
+    for (const lines of [
+      ["- A b c. <!-- hint", "| x |", "  hint --> Then d."],
+      ["- A b c. <!-- hint", `  ${DECIDED.slice(2)}`, "  --> Then d."],
+      ["- [ ] A b c. <!-- hint", "hint --> Then <!-- x --> d."],
+      ["> A b c. <!-- hint", "> hint --> Then d."],
+    ]) {
+      writeInput(lines, []);
+      expect(await compared(), JSON.stringify(lines)).toEqual(HELD);
+    }
+
+    for (const rest of [
+      ["", "  hint -->"],
+      ["  - x y", "  hint -->"],
+      ["  ```", "  hint -->", "  ```"],
+      ["> hint -->"],
+      ["  x y <!-- z -->"],
+    ]) {
+      converted("## Success Criteria", "", "- A b c. <!-- hint", ...rest);
+      writeInput(["- A b c. <!-- hint", ...rest, "- D e f."], []);
+      expect(await compared(), JSON.stringify(rest)).toEqual(lostOnly(": D e f."));
+    }
+  });
+
   it("plan-check refuses a condition with words added before or after it", async () => {
     const condition = "The refusal lifts for every host";
     writeInput([`- ${condition}`], []);
