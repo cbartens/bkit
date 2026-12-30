@@ -10,3 +10,6 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:49Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"65e83ed4090b7853f2747e120c1e6ba0672fa5829cb4e90767d3c388a375b18b","ref":"https://github.com/cbartens/bkit/issues/1316#issuecomment-8204818625","at":"2026-12-30T00:30:51Z"}
 {"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2026-12-30T00:30:51Z","parentSha":"cbde27b05bb235ffe3a353cdac971dfd338262c2","artifacts":["docs/plans/202612/logs/1316-build-takeover-gaps/build-input-1.md"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:30:58Z","noun":"steps","verb":"finish","flags":["workflow","step","file","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-branch-sync/-/-/comment","hash":"1ddc06fd12713b3b1ed0feff400a33c6dead67b7425a4aa83105be9a90ba04fb","ref":"https://github.com/cbartens/bkit/issues/1316#issuecomment-8204822831","at":"2026-12-30T00:30:59Z"}
+{"type":"step-done","workflow":"build","step":"build-branch-sync","status":"DONE","at":"2026-12-30T00:30:59Z","parentSha":"a9856682c72d169529d9697f6912e0e825abec37","artifacts":[]}
