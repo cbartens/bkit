@@ -46,7 +46,7 @@ const EXPECTED_HEADERS = [
 const VALID_GROUPS = new Set(["1", "2", "3", "4"]);
 
 /** Canonical Group 4 completeness invariants enforced on shipped authority tables. */
-const EXPECTED_GROUP4_COUNT = 28;
+const EXPECTED_GROUP4_COUNT = 24;
 const ASK_POINT_EXPECTED_GROUP: Readonly<Record<string, string>> = Object.fromEntries(
   ASK_POINTS.map((point) => [point, "2"]),
 );
@@ -55,7 +55,6 @@ const REQUIRED_GROUP4_POINTS = [
   "rule:smallest-change",
   "rule:scope-discipline",
   "rule:major-changes",
-  "rule:sensitive-files",
   "rule:plan-revisions",
   "rule:tracker-context-cut",
   "rule:pushes",
@@ -68,16 +67,13 @@ const REQUIRED_GROUP4_POINTS = [
   "workflow:failure.escalate",
   "workflow:build.test-exception",
   "workflow:build.hard-blocker-accept",
-  "workflow:build.sensitive-file",
   "workflow:build.check-harm",
   "workflow:plan.check-harm",
   "workflow:design.check-harm",
   "workflow:build.unsettled",
-  "workflow:debug.sensitive-file",
   "workflow:post-summary.open-questions",
   "prompt:plan-confirmation-boxes",
   "prompt:owner-decision-immutability",
-  "prompt:sensitive-file-blocked",
   "prompt:sensitive-file-fix-now",
 ] as const;
 
@@ -136,8 +132,8 @@ const GROUP4_DELEGATION_RE =
 /** Approved Group 4 `TEST EXCEPTION` phrase permitted alongside owner-only enforcement. */
 const PERMITTED_TEST_EXCEPTION_PHRASE = "build orchestrator after the owner approves it";
 
-/** Points where the exact carried-out-decision manager exception is permitted alongside owner-only enforcement. */
-const CARRIED_OUT_DECISION_POINTS = new Set([
+/** Points where the exact protected-file manager approval is permitted on a scanned surface. */
+const MANAGER_APPROVAL_POINTS = new Set([
   "rule:sensitive-files",
   "prompt:sensitive-file-blocked",
   "prompt:sensitive-file-fix-now",
@@ -145,17 +141,16 @@ const CARRIED_OUT_DECISION_POINTS = new Set([
   "workflow:debug.sensitive-file",
 ]);
 
-/** Exact literal phrases carrying the single carried-out-decision exception on protected-file surfaces. */
-const PERMITTED_CARRIED_OUT_DECISION_PHRASES = [
-  "— or, in an active managed run, a manager approval naming the owner's words and decision link for an edit that only carries out an earlier owner decision (never CI workflows, secrets, environment files, releases, deployment, infrastructure, repository access, branch protection, or a guard/check loosening)",
-  "— or by `manager` with both `words` and `evidence` naming the carried-out owner decision —",
-  "In an active managed run, the manager may answer `Fix now` with `--words` and `--evidence` only when the edit carries out an earlier owner decision (never CI workflows or environment files).",
-  "recorded owner or manager carried-out-decision answer",
-  "(or by `manager` with `words` and `evidence` carrying out an earlier owner decision)",
-  "(from the owner, or in an active managed run from the manager naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows or environment files)",
-  "(from the manager in an active managed run naming the owner's words and decision link for an edit that carries out an earlier owner decision; never CI workflows, environment or secrets files)",
-  "\"\{BKIT\}\" decisions record --file=\"\{STATUS\}\" --workflow=debug --by=manager --question='Q1 — Sensitive file: \{file\}' --chose=\"A) Approve\" --step=2 --reason='\{reason\}' --words='\{words\}' --evidence='\{evidence\}'",
-  "(from the owner, or in an active managed run from the manager naming the owner's words and decision link for an edit that carries out an earlier owner decision, recorded via Step 6 sub-step 5's `decisions record --by=manager` command; never CI workflows, environment or secrets files)",
+/** Exact literal phrases carrying the manager's limited approval on protected-file surfaces. */
+const PERMITTED_MANAGER_APPROVAL_PHRASES = [
+  "— or, in an active managed run, a recorded manager approval for work inside an issue the owner approved (never CI workflows, secrets, environment files, releases, deployment, infrastructure, repository access, branch protection, or a guard/check loosening)",
+  "Proceed only when `bkit decisions answers` on a Read decision file lists a `Fix now` by `owner` or `manager` with your own `fixTask`, titled with that exact file and rule, matching the change approved in its question and `Owner:` lines, or a `PLAN_REVIEW` `Accept` by `owner` or `manager` (`approvedSensitive` listing it).",
+  "In an active managed run, the manager may answer `Fix now` (never for CI workflows, secrets, environment files, releases, deployment, infrastructure, repository access, branch protection or a looser guard or check).",
+  "recorded owner or manager answer",
+  "any `PLAN_REVIEW` `approvedSensitive` and any `Fix now` `Sensitive files` entry, each answered by `owner` or `manager`",
+  "(from the manager in an active managed run; never for CI workflows, secrets, environment files, releases, deployment, infrastructure, repository access, branch protection or a looser guard or check)",
+  "\"\{BKIT\}\" decisions record --file=\"\{STATUS\}\" --workflow=debug --by=manager --question='Q1 — Sensitive file: \{file\}' --chose=\"A) Approve\" --step=\{step\} --reason='\{reason\}' --runner-up='B) Stop: \{why it lost\}' --overturns='\{overturns\}'",
+  "(from the owner, or in an active managed run from the manager, recorded via Step 6 sub-step 5's `decisions record --by=manager` command; never for CI workflows, secrets, environment files, releases, deployment, infrastructure, repository access, branch protection or a looser guard or check)",
 ];
 
 interface AuthorityRow {
@@ -699,8 +694,8 @@ function findGroup4DelegationViolations(
     let scrubbed = entry.permitTestException
       ? entry.text.replaceAll(PERMITTED_TEST_EXCEPTION_PHRASE, "")
       : entry.text;
-    if (CARRIED_OUT_DECISION_POINTS.has(entry.point)) {
-      for (const phrase of PERMITTED_CARRIED_OUT_DECISION_PHRASES) {
+    if (MANAGER_APPROVAL_POINTS.has(entry.point)) {
+      for (const phrase of PERMITTED_MANAGER_APPROVAL_PHRASES) {
         scrubbed = scrubbed.replaceAll(phrase, "");
       }
     }
@@ -728,13 +723,13 @@ function rulesById(rulesMd: string): Map<string, string> {
 }
 
 function hasBuildSensitiveFileRow(rows: readonly AuthorityRow[]): boolean {
-  return rows.some((r) => r.point === "workflow:build.sensitive-file" && r.group === "4");
+  return rows.some((r) => r.point === "workflow:build.sensitive-file" && r.group === "2");
 }
 
 function hasSensitiveFilePromptRow(rows: readonly AuthorityRow[]): boolean {
   const byPoint = new Map(rows.map((r) => [r.point, r]));
   return (
-    byPoint.get("prompt:sensitive-file-blocked")?.group === "4" &&
+    byPoint.get("prompt:sensitive-file-blocked")?.group === "2" &&
     byPoint.get("prompt:sensitive-file-fix-now")?.group === "4"
   );
 }
@@ -814,7 +809,11 @@ function withRowGroup(rows: readonly AuthorityRow[], point: string, group: strin
 
 function group4PromptCoverageText(rows: readonly AuthorityRow[]): string {
   return rows
-    .filter((r) => r.group === "4" && r.point.startsWith("prompt:"))
+    .filter(
+      (r) =>
+        (r.group === "4" && r.point.startsWith("prompt:")) ||
+        r.point === "prompt:sensitive-file-blocked",
+    )
     .map((r) => `${r.location} ${r.trigger}`)
     .join("\n");
 }
@@ -1224,13 +1223,13 @@ describe("managed-run ask-point authority", () => {
     };
 
     expect(byGroup["1"]).toHaveLength(8);
-    expect(byGroup["2"]).toHaveLength(20);
+    expect(byGroup["2"]).toHaveLength(24);
     expect(byGroup["3"]).toHaveLength(1);
     expect(byGroup["4"]).toHaveLength(EXPECTED_GROUP4_COUNT);
 
     const byPoint = new Map(rows.map((r) => [r.point, r]));
     expect(byPoint.has("rule:ci-edits")).toBe(false);
-    expect(byPoint.get("rule:sensitive-files")?.group).toBe("4");
+    expect(byPoint.get("rule:sensitive-files")?.group).toBe("2");
     expect(byPoint.get("rule:commits")?.attribution).toBe("—");
 
     // Verify escaped pipe and literal em-dash preservation plus structured diagnostics on malformed rows.
@@ -1291,12 +1290,12 @@ describe("managed-run ask-point authority", () => {
     expect(byPoint.get("workflow:build.test-exception")?.group).toBe("4");
     expect(byPoint.get("workflow:build.hard-blocker-accept")?.group).toBe("4");
     expect(byPoint.get("workflow:post-summary.open-questions")?.group).toBe("4");
-    expect(byPoint.get("workflow:debug.sensitive-file")?.group).toBe("4");
+    expect(byPoint.get("workflow:debug.sensitive-file")?.group).toBe("2");
 
-    // Verify landed build sensitive-file, CHECK_HARM, UNSETTLED, and sensitive-file prompt clauses are classified Group 4.
+    // Verify landed build sensitive-file, CHECK_HARM, UNSETTLED, and sensitive-file prompt clauses are classified.
     expect(
       hasBuildSensitiveFileRow(rows),
-      "bkit-build.md Sensitive files Decision Pause items must have a Group 4 row",
+      "bkit-build.md Sensitive files Decision Pause items must have a Group 2 row",
     ).toBe(true);
     expect(
       byPoint.get("workflow:build.check-harm")?.group === "4",
@@ -1308,7 +1307,7 @@ describe("managed-run ask-point authority", () => {
     ).toBe(true);
     expect(
       hasSensitiveFilePromptRow(rows),
-      "sensitive-file prompt clauses must have Group 4 row(s)",
+      "sensitive-file prompt clauses must have their row(s)",
     ).toBe(true);
 
     // Scan live workflow files to ensure every wait/pause site corresponds to the mapped rows above.
@@ -1376,7 +1375,7 @@ describe("managed-run ask-point authority", () => {
     expect(byPoint.get(SYNTHETIC_RULE_KEY)?.group).toBe("4");
     expect(entryIds.has(SYNTHETIC_RULE_KEY.slice("rule:".length))).toBe(false);
     expect(byPoint.get("rule:commit-only-your-files")?.group).toBe("2");
-    expect(byPoint.get("rule:sensitive-files")?.group).toBe("4");
+    expect(byPoint.get("rule:sensitive-files")?.group).toBe("2");
 
     expect(findInvalidRuleRows(rows, entryIds)).toEqual([]);
 
@@ -1457,11 +1456,7 @@ describe("managed-run ask-point authority", () => {
       expect(prose).toMatch(/unsure|escalat|no recommended option|cannot classify/i);
       expect(prose).not.toMatch(/only the owner answers/i);
       // Safety rows stay owner-only.
-      for (const point of [
-        "workflow:build.sensitive-file",
-        "workflow:build.test-exception",
-        "workflow:build.hard-blocker-accept",
-      ]) {
+      for (const point of ["workflow:build.test-exception", "workflow:build.hard-blocker-accept"]) {
         const safety = rows.find((r) => r.point === point);
         expect(safety, `missing ${point} row`).toBeDefined();
         expect(safety!.group, `${point} left Group 4`).toBe("4");
@@ -1586,7 +1581,7 @@ describe("managed-run ask-point authority", () => {
 
     const group4RuleRows = group4RuleRowsFrom(renderedParsed.rows);
     expect(group4RuleRows.length).toBeGreaterThanOrEqual(10);
-    expect(group4RuleRows.map((r) => r.point)).toContain("rule:sensitive-files");
+    expect(group4RuleRows.map((r) => r.point)).not.toContain("rule:sensitive-files");
 
     const renderedRules = rulesById(readRepo(RENDERED_RULES_DOC));
     const surfaces: {
@@ -1804,7 +1799,7 @@ describe("managed-run ask-point authority", () => {
     expect(byPoint.get("prompt:decision-answers-override")?.group).toBe("2");
     expect(byPoint.get("prompt:plan-confirmation-boxes")?.group).toBe("4");
     expect(byPoint.get("prompt:owner-decision-immutability")?.group).toBe("4");
-    expect(byPoint.get("prompt:sensitive-file-blocked")?.group).toBe("4");
+    expect(byPoint.get("prompt:sensitive-file-blocked")?.group).toBe("2");
     expect(byPoint.get("prompt:sensitive-file-fix-now")?.group).toBe("4");
 
     const swappedRows = withRowGroup(rows, "prompt:sensitive-file-fix-now", "2");
@@ -2006,12 +2001,10 @@ describe("managed-run ask-point authority", () => {
 
     const byPoint = new Map(rows.map((r) => [r.point, r]));
     const requiredGroup4Points = [
-      "workflow:build.sensitive-file",
       "workflow:build.check-harm",
       "workflow:build.unsettled",
       "prompt:plan-confirmation-boxes",
       "prompt:owner-decision-immutability",
-      "prompt:sensitive-file-blocked",
       "prompt:sensitive-file-fix-now",
     ] as const;
 
@@ -2184,7 +2177,7 @@ describe("managed-run ask-point authority", () => {
       ).toMatch(/Fix code not gates/i);
 
       const sensitiveRow = parsed.rows.find((r) => r.point === "rule:sensitive-files");
-      expect(sensitiveRow?.group, `${docPath} rule:sensitive-files must be Group 4`).toBe("4");
+      expect(sensitiveRow?.group, `${docPath} rule:sensitive-files must be Group 2`).toBe("2");
       expect(
         sensitiveRow?.trigger,
         `${docPath} rule:sensitive-files trigger must cover checked files`,
@@ -2365,7 +2358,7 @@ describe("managed-run ask-point authority", () => {
 
       const parsed = parseAuthorityTable(swappedMd, CORE_WORKFLOWS_DOC);
       expect(parsed.rows.filter((r) => r.group === "1")).toHaveLength(8);
-      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(20);
+      expect(parsed.rows.filter((r) => r.group === "2")).toHaveLength(24);
       expect(parsed.rows.filter((r) => r.group === "3")).toHaveLength(1);
       expect(parsed.rows.filter((r) => r.group === "4")).toHaveLength(EXPECTED_GROUP4_COUNT);
 
@@ -2738,27 +2731,27 @@ describe("who-may-answer points", () => {
   const rowText = (row: AuthorityRow | undefined): string =>
     `${row?.trigger ?? ""} ${row?.attribution ?? ""} ${row?.why ?? ""}`;
 
-  it("protected-file rows name the carried-out-decision exception and no other delegation", () => {
+  it("protected-file rows name the manager's limit and no other delegation", () => {
     const coreMd = readRepo(CORE_WORKFLOWS_DOC);
     const { rows, diagnostics } = parseAuthorityTable(coreMd, CORE_WORKFLOWS_DOC);
     expect(diagnostics, JSON.stringify(diagnostics, null, 2)).toEqual([]);
     const byPoint = new Map(rows.map((r) => [r.point, r]));
 
     const protectedPoints = [
-      "rule:sensitive-files",
-      "workflow:build.sensitive-file",
-      "workflow:debug.sensitive-file",
-      "prompt:sensitive-file-fix-now",
+      ["rule:sensitive-files", "2"],
+      ["workflow:build.sensitive-file", "2"],
+      ["workflow:debug.sensitive-file", "2"],
+      ["prompt:sensitive-file-fix-now", "4"],
     ] as const;
 
-    for (const point of protectedPoints) {
+    for (const [point, group] of protectedPoints) {
       const row = byPoint.get(point);
       expect(row, `missing ${point} row`).toBeDefined();
-      expect(row?.group, `${point} must stay in Group 4`).toBe("4");
+      expect(row?.group, `${point} group`).toBe(group);
       const text = rowText(row);
-      expect(text, `${point} must name the manager exception`).toMatch(/\bmanager\b/i);
-      expect(text, `${point} must scope the exception to carrying out an owner decision`).toMatch(
-        /(?:carries out|carried-out)[^.]*owner decision|owner decision/i,
+      expect(text, `${point} must name the manager`).toMatch(/\bmanager\b/i);
+      expect(text, `${point} must limit the manager's approval`).toMatch(
+        /inside an issue the owner approved|only the owner approves|the engine allowed/i,
       );
     }
 
@@ -2797,7 +2790,7 @@ describe("who-may-answer points", () => {
       expect(
         rows.filter((r) => r.group === "2"),
         `${docPath} Group 2 count`,
-      ).toHaveLength(20);
+      ).toHaveLength(24);
       expect(
         rows.filter((r) => r.group === "4"),
         `${docPath} Group 4 count`,

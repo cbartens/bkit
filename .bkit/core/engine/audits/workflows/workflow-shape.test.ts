@@ -239,7 +239,7 @@ it("Steps 8, 9, 10 and 12 route fix loops through bkit loops next without re-dec
   expect(failureFix).toContain("Hold as `APPROVED_SENSITIVE`");
   expect(failureFix).toContain("`Breaking Changes confirmed` is ticked");
   expect(failureFix).toContain(
-    "`Fix now` `Sensitive files` entries answered by `owner` (or by `manager` with `words` and `evidence` carrying out an earlier owner decision)",
+    "`Fix now` `Sensitive files` entry, each answered by `owner` or `manager`",
   );
   expect(failureFix).toContain("build-decision-*.md");
   expect(failureFix).toContain("`Approved sensitive files`: `{APPROVED_SENSITIVE}`");

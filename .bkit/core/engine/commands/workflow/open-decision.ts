@@ -1426,15 +1426,24 @@ export const OWNER_ONLY_PROTECTED_PATH = new RegExp(
     String.raw`(?:^|[^A-Za-z0-9$])\.env(?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?(?=$|[^A-Za-z0-9_-])`,
     String.raw`(?:^|[^A-Za-z0-9$])scripts[/\\]+(?:\.[/\\]+)*secrets(?=$|[^A-Za-z0-9_-])`,
     String.raw`(?:^|[^A-Za-z0-9$])\.(?:claude|cursor|codex|agents[/\\]+(?:\.[/\\]+)*plugins[/\\]+(?:\.[/\\]+)*bkit)[/\\]+(?:\.[/\\]+)*bkit-cloud\.md(?=$|[^A-Za-z0-9_-])`,
+    // `.github` named as a folder or by a glob over it.
+    String.raw`\.github[/\\]+(?:\.[/\\]+)*(?![A-Za-z0-9_./\\-])`,
+    // CI files outside `.github`.
+    String.raw`(?:^|[^A-Za-z0-9_-])(?:\.gitlab-ci[\w.-]*\.ya?ml|\.circleci(?![A-Za-z0-9_-])|Jenkinsfile(?![A-Za-z0-9_-])|azure-pipelines[\w.-]*\.ya?ml)`,
+    // Secrets.
+    String.raw`(?:^|[^A-Za-z0-9_-])(?:(?:secrets|credentials)(?:\.[\w-]+)?\.(?:json|ya?ml|toml|enc)\b|secrets[/\\]+[\w.*{-]|\.dev\.vars(?![A-Za-z0-9_]))`,
     // Releases.
+    String.raw`(?:^|[^A-Za-z0-9])release-please[\w.-]*\.(?:json|ya?ml)\b`,
     String.raw`\.github[/\\]+release(?:-drafter)?\.ya?ml\b`,
     String.raw`(?:^|[^A-Za-z0-9_-])(?:\.releaserc(?![A-Za-z0-9_-])|release\.config\.[cm]?[jt]s\b|\.goreleaser\.ya?ml\b|\.changeset[/\\]+config\.json\b|\.npmrc(?![A-Za-z0-9_-]))`,
     // Deployment and infrastructure.
-    String.raw`(?:^|[^A-Za-z0-9$_-])scripts[/\\]+(?:[\w.-]+[/\\]+)*(?:deploy|release|publish)`,
-    String.raw`(?:^|[^A-Za-z0-9_.-])(?:release|deploy|deployment)[/\\]`,
-    String.raw`(?:^|[^A-Za-z0-9_.-])(?:infra|infrastructure|terraform|k8s|helm)[/\\]+[\w.*{-]`,
+    String.raw`(?:^|[^A-Za-z0-9$_-])scripts[/\\]+(?:[\w.*-]+[/\\]+)*[\w.*{,-]*(?:deploy|release|publish)`,
+    String.raw`(?:^|[^A-Za-z0-9_.-])(?:release|deploy|deployment|deployments)[/\\]`,
+    // `releases/` in a GitHub releases-page link names a web page, not a folder.
+    String.raw`(?<!github\.com/[\w.-]+/[\w.-]+/)(?<![A-Za-z0-9_.-])releases[/\\]`,
+    String.raw`(?:^|[^A-Za-z0-9_.-])(?:infra|infrastructure|terraform|k8s|kubernetes|helm)[/\\]`,
     String.raw`[\w*-]\.tf(?:vars)?(?![A-Za-z0-9_])`,
-    String.raw`(?:^|[^A-Za-z0-9_-])(?:vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|fly\.toml|(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|Dockerfile)(?![A-Za-z0-9_])`,
+    String.raw`(?:^|[^A-Za-z0-9_-])(?:vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|fly(?:\.[\w-]+)?\.toml|serverless(?:\.[\w-]+)?\.(?:ya?ml|json|[cm]?[jt]s)|(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml|Dockerfile)(?![A-Za-z0-9_])`,
     // Repository access and branch protection.
     String.raw`(?:^|[^A-Za-z0-9_-])CODEOWNERS(?![A-Za-z0-9_-])`,
     String.raw`\.github[/\\]+settings\.ya?ml\b`,

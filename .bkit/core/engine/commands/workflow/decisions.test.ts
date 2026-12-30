@@ -8793,7 +8793,7 @@ describe("bkit decisions apply --by=manager", () => {
     expect(String(answers.json.items[0].answer)).toMatch(/^Fix now/);
   });
 
-  it("apply --by=manager refuses a protected edit without the owner's words or the link", async () => {
+  it("apply --by=manager takes a protected edit with both the owner's words and the link or neither", async () => {
     const { root, logs } = checkout();
     bind(root);
     const file = pauseFile(

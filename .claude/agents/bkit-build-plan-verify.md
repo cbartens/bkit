@@ -108,7 +108,7 @@ autoCompactWindow: 400000
    - A gap you leave `Fixable: false` is a `FAIL`.
 9. For each task, check that the codebase satisfies its `DONE WHEN` and that the task has no test-first audit gap:
    - `BLOCKED` log lines, `docs/deferrals.jsonl` rows and out-of-scope notes never satisfy it.
-   - A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`. Owner `PLAN_REVIEW` `Accept` (`approvedSensitive` listing that edit), or a `Fix now` by `owner` — or by `manager` with both `words` and `evidence` naming the carried-out owner decision — titled with that file and matching the change approved in its question, authorises sensitive-file changes; reject unlisted, widened, generic or other claims.
+   - A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`. A `PLAN_REVIEW` `Accept` by `owner` or `manager` (`approvedSensitive` listing that edit), or a `Fix now` by `owner` or `manager` titled with that file and matching the change approved in its question, authorises sensitive-file changes; reject unlisted, widened, generic or other claims.
    - **If** it shows `assumed: true` → add `assumed, not the owner's acceptance` to that note.
    - An adversarial-only spelling that needs deliberate guard bypass goes to `Notes`, not a gap, unless `DONE WHEN` or `TEST FIRST` explicitly names it; an explicitly named requirement left unmet is a gap.
    - Check `bkit-text-ceiling.json` changes:

@@ -228,7 +228,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
      - Title each item `Task {N}` from its `TASK {N}` gap line, so a decision tick finds the task. A gap with no task number gets its description as the title.
      - A fixable gap → options `Accept` and `Fix now`, with a recommendation per item.
      - `forbids it` gap: hard blocker; title it with its one file and rule; `Fix now` adds opt-out.
-     - A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → write a hard blocker titled `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when untasked. State `{change}` on `{file}` in plain English, with options `Accept` and `Fix now` (where `Fix now` approves that change) and `Recommended: none — only you can approve a sensitive-file change`. In an active managed run, the manager may answer `Fix now` with `--words` and `--evidence` only when the edit carries out an earlier owner decision (never CI workflows or environment files).
+     - A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → write a hard blocker titled `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when untasked. State `{change}` on `{file}` in plain English, with options `Accept` and `Fix now` (where `Fix now` approves that change) and `Recommended: none — only you can approve a sensitive-file change`. In an active managed run, the manager may answer `Fix now` (never for CI workflows, secrets, environment files, releases, deployment, infrastructure, repository access, branch protection or a looser guard or check).
      - Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - A group-gate failure is never an item: the loop question carries it.
    - **If** `PAUSE_QUESTION` = `CHALLENGE`:
@@ -326,7 +326,7 @@ A resume reads `verificationRecovery` before this section applies or asks; a non
        - Rewrite its rows in the `Derived Test Matrix` to match the new `TEST FIRST`.
        - Keep the task's number, title, group and meta line, `**Fixable:** false` included.
        - Keep it open; Step 7 builds it.
-     - **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task; Step 14 reads the recorded owner or manager carried-out-decision answer directly.
+     - **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task; Step 14 reads the recorded owner or manager answer directly.
      - **If** the item is a `Sensitive files` gap on an unticked `TASK {N}` without `DONE — TASK {N}` in `build-plan-tasks-{GROUP}-log.md` → keep `TASK {N}`, apply any owner direction, and record `--fix-task=Q{n}={N}` instead of a new task.
      - **Else** → write a new task block:
        - Use the task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), numbered one above the plan's highest task.
@@ -750,7 +750,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT` (already proved reds omitted). **If** `WRITE_LEFT` = 0 → step 7.
 4. **Subagent:** Invoke `/bkit-build-plan-tests` using `subagent` tool:
    Context: You are a subagent in the Build phase. Write the planned tests of group `{GROUP}` from the brief `{WRITE_BRIEF}`; append to the existing log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `RED_REPORT` is held → add `Your tests were run: read '{RED_REPORT}' and rewrite only the tests it lists as vacuous, missing, no-report or lint.`
-   Read: `{WRITE_BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider its findings; do not revise plan), `{RED_REPORT}` (if held), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any owner `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
+   Read: `{WRITE_BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider its findings; do not revise plan), `{RED_REPORT}` (if held), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
    Update: Test files only.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md`.
 5. Finish:
@@ -778,7 +778,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 7. **Subagent:** Invoke `/bkit-build-plan-tasks` using `subagent` tool:
    Context: Build phase. Execute group `{GROUP}`, tasks `{GROUP_TASKS}`, from `{BRIEF}`, appending to its log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there. Plan caps (`bkit.workflows.plan.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. Pass the recorded red tests without editing them.
    With configured fallback, add Helper identity: `{HELPER_WHO}`.
-   Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any owner `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
+   Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md`.
 8. Finish:
@@ -937,7 +937,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
       - **Else** → **Failure Path**.
 3. **Subagent:** Invoke `/bkit-build-plan-gaps-remediate` (or, when `FIX_TIER` = raised, `/bkit-build-plan-gaps-remediate-raised`) using `subagent` tool:
    Context: Build phase. For verify, Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. For holistic, `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. Include nonempty `{REPEAT_LINE}` and `Scope`: `{SCOPE}`. With `GATE_VERDICT` = FAIL, supply `{GATE_COMMAND}` as `Group gate` for verify or `Holistic gate` for holistic. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
-   Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any owner `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
+   Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md` (latest plus any `PLAN_REVIEW` or sensitive-file `Fix now`, if present).
    For verify:
    Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`.
    For holistic:
@@ -1219,7 +1219,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `attempt` as `TEST_ATTEMPT`. This resume-only read does not route.
 2. Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
-3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` when `Breaking Changes confirmed` is ticked, any owner `PLAN_REVIEW` `approvedSensitive` (`decisions answers`), and any `Fix now` `Sensitive files` entries answered by `owner` (or by `manager` with `words` and `evidence` carrying out an earlier owner decision) in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md`, or empty when none.
+3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` when `Breaking Changes confirmed` is ticked, any `PLAN_REVIEW` `approvedSensitive` and any `Fix now` `Sensitive files` entry, each answered by `owner` or `manager` (`decisions answers`), in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md`, or empty when none.
 4. **Subagent:** Invoke `/bkit-debug-failure-remediate` using `subagent` tool:
    Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Invocation: `{INVOCATION}`. **If** `APPROVED_SENSITIVE` is set → add `Approved sensitive files`: `{APPROVED_SENSITIVE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Use only text search there.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, latest `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-*.md`.

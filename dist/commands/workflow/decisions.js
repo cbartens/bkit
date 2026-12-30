@@ -294,14 +294,16 @@ function shownWorking(flags) {
     return { runnerUp, overturns, ...(ruledOut.length === 0 ? {} : { ruledOut }) };
 }
 /**
- * The files that decide what the guard refuses: the shell permissions, the guard hooks and their
- * installed copies, each named outright or by a glob or brace pattern over the hooks.
+ * The files that decide what the guard refuses, and the must-block cases that check it: the shell
+ * permissions, the guard hooks and their installed copies, each named outright, by its folder or by
+ * a glob or brace pattern over the hooks.
  */
-const GUARD_FILE = /\b(?:shell-permissions\.ts\b|guardrails-[\w-]+\.js\b|bkit-guardrails\b|guardrails-[\w-]*[*?{[]|guardrails[*?][\w-]*\.c?js\b)|(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:bkit-)?[*{]/;
+const GUARD_FILE = /\b(?:shell-permissions(?:\.test)?\.ts\b|guardrails-[\w-]+(?:\.js|\.test\.ts)\b|bkit-guardrails\b|guardrails-[\w-]*[*?{[]|guardrails[*?][\w-]*\.c?js\b)|\btests[/\\]+fixtures[/\\]+guard-tiers(?![\w-])|(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:(?:bkit-)?[*{]|(?![\w*{/\\-]|\.\w))/;
 /** Whether one of `texts` names a guard file. */
 export const namesGuardFile = (...texts) => texts.some((t) => typeof t === "string" && GUARD_FILE.test(t));
 const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
-const CASE_TEST = /^\.bkit\/core\/engine\/audits\/hooks\/guardrails-[^/]*\.test\.ts$/;
+const SHELL_CASE_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
+const CASE_TEST = /^\.bkit\/core\/engine\/(?:audits\/hooks\/guardrails-[^/]*|install\/shell-permissions)\.test\.ts$/;
 /** A value as JSON with its object keys sorted, so equal data compares equal. */
 const canonical = (value) => JSON.stringify(value, (_key, v) => v !== null && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
@@ -357,6 +359,7 @@ export function mustBlockProblem(top) {
         "--",
         "tests/fixtures/guard-tiers",
         ".bkit/core/engine/audits/hooks",
+        SHELL_CASE_TEST,
     ]);
     const files = (listed ?? "").split("\n").filter((f) => CASE_DATA.test(f) || CASE_TEST.test(f));
     if (files.length === 0)

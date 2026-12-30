@@ -146,7 +146,7 @@ The outbox holds the progress source cache and the session folders, whose names 
 
 ## Word ceiling update
 
-The owner approves each raise of a word ceiling, with one exception: in an active managed run, the manager may approve a raise when all the added wording carries out an earlier owner decision, and `--reason` names that decision. The first `pnpm bkit:text:ceiling update` writes nothing and prints the old and new counts. The agent shows them to the approver, and runs the printed command, which carries the approved counts, only after the approval. The script refuses when the counts have changed since. It cannot check for the approval itself, so it is not a boundary.
+The owner approves each raise of a word ceiling, with two exceptions in an active managed run. The manager may approve a raise when all the added wording carries out an earlier owner decision, and `--reason` names that decision; such a raise has no cap. The manager may also approve a raise for an issue's in-scope wording, up to 250 words per issue, with `--manager-issue <N>`, and the script keeps the count per issue. The first `pnpm bkit:text:ceiling update` writes nothing and prints the old and new counts. The agent shows them to the approver, and runs the printed command, which carries the approved counts, only after the approval. The script refuses when the counts have changed since. It cannot check for the approval itself, so it is not a boundary.
 
 ## Secrets
 

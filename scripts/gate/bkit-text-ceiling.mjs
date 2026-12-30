@@ -665,6 +665,11 @@ function main(argv) {
     writeRecord(recordPath, next(ctx, undefined));
     console.log("[bkit:text:ceiling] ceilings lowered to the current totals");
   } else if (command === "update") {
+    if (argv.some((arg) => arg.startsWith("--manager-issue="))) {
+      throw new CeilingError(
+        "update refused: write the issue number as its own argument, --manager-issue <N>.",
+      );
+    }
     const shown = updateCeilings({
       root,
       record: recordPath,
