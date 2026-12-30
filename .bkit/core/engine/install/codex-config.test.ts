@@ -47,6 +47,12 @@ const MANAGED: Record<string, string> = {
 const without = (...keys: string[]): Record<string, string> =>
   Object.fromEntries(Object.entries(MANAGED).filter(([key]) => !keys.includes(key)));
 
+/** The entries of `toml` that do not hold bkit's value, which is all the strip may leave. */
+const notBkits = (toml: string): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(entries(toml)).filter(([key, value]) => MANAGED[key] !== value),
+  );
+
 /** Whether a project holding `toml` drifts: the merge, run without writing, would change it. */
 function drifts(toml: string): boolean {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-codex-drift-"));
@@ -490,16 +496,12 @@ describe("codex config merge", () => {
       expect(drifts(merged), consumer).toBe(false);
     }
 
-    // The consumer's own approval of one of the four is not bkit's, so uninstall keeps it.
-    const ownTool = text(
-      serverHeader,
-      'default_tools_approval_mode = "prompt"',
-      "",
-      PLUGIN_HEADER,
-      'create_thread.approval_mode = "approve"',
-    );
+    // The consumer's own line that equals bkit's approval leaves on uninstall too, which only
+    // makes the config stricter.
+    const serverMode = text(serverHeader, 'default_tools_approval_mode = "prompt"');
+    const ownTool = text(serverMode, PLUGIN_HEADER, 'create_thread.approval_mode = "approve"');
     const stripped = stripCodexConfigToml(mergeCodexConfigToml(ownTool));
-    expect(entries(String(stripped))).toEqual(entries(ownTool));
+    expect(entries(String(stripped))).toEqual(entries(serverMode));
 
     // A server-wide "approve" is not stricter.
     const approving = text(serverHeader, 'default_tools_approval_mode = "approve"');
@@ -572,8 +574,8 @@ describe("codex config merge", () => {
       expect(entries(merged), consumer).toEqual({ ...outsideProfile, ...entries(consumer) });
       expect(mergeCodexConfigToml(merged), consumer).toBe(merged);
       expect(drifts(merged), consumer).toBe(false);
-      // Uninstall keeps what bkit could not have written there.
-      expect(entries(String(stripCodexConfigToml(merged))), consumer).toEqual(entries(consumer));
+      // Uninstall removes every entry with bkit's value, the consumer's own included.
+      expect(entries(String(stripCodexConfigToml(merged))), consumer).toEqual(notBkits(consumer));
     }
   });
 
@@ -596,13 +598,70 @@ describe("codex config merge", () => {
       },
       // A name that only starts the same way is not a folder above the path.
       { consumer: filesystem('"~/.ca" = "deny"'), covered: [] },
-      // The consumer's own grant below the closed folder is not bkit's.
+      // The consumer's own grant below the closed folder stays through the merge.
       {
         consumer: filesystem('"~/.cache" = "deny"', '"~/.cache/bkit" = "write"'),
         covered: [],
       },
       { consumer: workspace('".git" = "deny"'), covered: [hooks] },
       { consumer: workspace('".git" = "read"'), covered: [hooks] },
+    ];
+
+    for (const { consumer, covered } of cases) {
+      const merged = mergeCodexConfigToml(consumer);
+
+      expect(entries(merged), consumer).toEqual({ ...without(...covered), ...entries(consumer) });
+      expect(mergeCodexConfigToml(merged), consumer).toBe(merged);
+      expect(drifts(merged), consumer).toBe(false);
+      expect(entries(String(stripCodexConfigToml(merged))), consumer).toEqual(notBkits(consumer));
+    }
+  });
+
+  it("strips every entry that holds bkit's value after the consumer tightened a setting", () => {
+    const merged = mergeCodexConfigToml(null);
+    const serverMode = text(
+      `[plugins."${PLUGIN}".mcp_servers.codex_app]`,
+      'default_tools_approval_mode = "prompt"',
+    );
+    const filesystem = "[permissions.bkit.filesystem]\n";
+    const cases = [
+      {
+        tightened: `${merged}\n${serverMode}`,
+        left: entries(serverMode),
+      },
+      {
+        tightened: merged.replace(filesystem, `${filesystem}"~/.cache" = "deny"\n`),
+        left: { [at("permissions", "bkit", "filesystem", "~/.cache")]: "deny" },
+      },
+      {
+        tightened: merged.replace('extends = ":workspace"', 'extends = ":read-only"'),
+        left: { [at("permissions", "bkit", "extends")]: ":read-only" },
+      },
+    ];
+
+    for (const { tightened, left } of cases) {
+      // The tightening is in the file, beside every entry bkit wrote.
+      expect(entries(tightened)).toEqual({ ...MANAGED, ...left });
+
+      expect(entries(String(stripCodexConfigToml(tightened))), tightened).toEqual(left);
+    }
+  });
+
+  it("adds no write grant below a folder closed in an inline table or by an unknown value", () => {
+    const filesystem = (...lines: string[]): string =>
+      text("[permissions.bkit.filesystem]", ...lines);
+    const cases = [
+      { consumer: filesystem('"~/.cache" = { "." = "deny" }'), covered: [CACHE_GRANT] },
+      { consumer: filesystem('"~" = { "." = "deny" }'), covered: [CACHE_GRANT, DIRENV_GRANT] },
+      // Any value other than "write" counts, known to bkit or not.
+      { consumer: filesystem('"~/.cache" = "some-later-mode"'), covered: [CACHE_GRANT] },
+      { consumer: filesystem('"~" = "some-later-mode"'), covered: [CACHE_GRANT, DIRENV_GRANT] },
+      // "write" on the nearest key still lets bkit add its entry.
+      { consumer: filesystem('"~/.cache" = "write"'), covered: [] },
+      {
+        consumer: filesystem('"~" = { "." = "deny" }', '"~/.cache" = "write"'),
+        covered: [DIRENV_GRANT],
+      },
     ];
 
     for (const { consumer, covered } of cases) {

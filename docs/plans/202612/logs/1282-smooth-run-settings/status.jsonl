@@ -297,3 +297,13 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T08:37:12Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","artifact","field","number","post","title","comment-body","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-decision/-/4/comment","hash":"da2e0e6c0059006e8ccfd6714bb9c64811a977987e9b1c60c46d626b74b7fd28","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8215204953","at":"2026-12-30T08:37:13Z"}
 {"type":"step-done","workflow":"build","step":"build-decision","status":"DONE","at":"2026-12-30T08:37:13Z","parentSha":"83ee39b5cb51f80afd40c8f8db506ea0c262495e","artifacts":["docs/plans/202612/logs/1282-smooth-run-settings/build-decision-1-4.md"],"attempt":4,"route":"fix"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:37:16Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:37:17Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:37:17Z","noun":"ledgers","verb":"commit","flags":["root","month","fid","mode","path","message"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:37:17Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:37:17Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T08:37:17Z","parentSha":"7fafe0b0e5e7aec8b6f2254572e7ba6e9c65a13e","artifacts":[],"group":5,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:37:18Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T08:40:38Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/5/1/comment","hash":"160988644da34294c05ebca24cd2998fc013eb7cadc99b51d49c3ec9e9c5fdb8","ref":"https://github.com/cbartens/bkit/issues/1282#issuecomment-8215285262","at":"2026-12-30T08:40:39Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T08:40:39Z","parentSha":"7fafe0b0e5e7aec8b6f2254572e7ba6e9c65a13e","artifacts":["docs/plans/202612/logs/1282-smooth-run-settings/build-plan-tests-5-log.md"],"verdict":"PASS","attempt":1,"group":5}
