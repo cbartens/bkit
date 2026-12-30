@@ -1007,7 +1007,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 14 start -->
 
-- [ ] **TASK 14:** Keep what lands on `dev` while a run makes its own commit
+- [x] **TASK 14:** Keep what lands on `dev` while a run makes its own commit
   - **UPDATE:** `commitOwnSet` in `.bkit/core/engine/commands/workflow/ledgers.ts`: a commit made here has exactly the commit as its parent whose files were read into the index. Today the path for ledger rows or an empty set reads `HEAD` into a temporary index and commits later, so a sync that fast-forwards the checked-out `dev` in between makes the commit delete what landed. First choice: hold the checkout's own `index.lock` from before `read-tree` until after `git commit`, because the sync answers `blocked` while it is held; check that the commit hooks work with it and that every way out removes it. If that does not work, take another way that keeps the invariant and say why in the log. A check after the commit that only warns is not enough. Hooks still run, and foreign staged entries stay staged. `retriggerCommit` gets the same through `commitOwnSet`
   - **DEPENDS ON:** 7
   - **DONE WHEN:** no commit of `commitOwnSet` has a parent other than the commit it was built from; no `index.lock` stays behind after a success, a refused hook or an error; the 2 tests below and the rest of `ledgers.test.ts` pass; `pnpm typecheck` passes; `pnpm build` has rebuilt `dist/`
