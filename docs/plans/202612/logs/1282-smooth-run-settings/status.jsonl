@@ -285,3 +285,5 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T08:08:45Z","noun":"counters","verb":"max","flags":["point","file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T08:11:07Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T08:11:07Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-30T08:29:45Z","file":"docs/plans/202612/logs/1282-smooth-run-settings/build-decision-1-4.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner"}
+{"workflow":"build","at":"2026-12-30T08:29:45Z","file":"docs/plans/202612/logs/1282-smooth-run-settings/build-decision-1-4.md","type":"decision-answer","q":2,"answer":"Accept — the owner's choice (owner, 2026-12-30)","by":"owner"}
