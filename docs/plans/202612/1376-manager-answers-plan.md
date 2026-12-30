@@ -479,7 +479,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 11 start -->
 
-- [ ] **TASK 11:** A manager approves a guard fix, the fix drops a "must be blocked" case, the summary reads `FAIL`, and starting the build again makes that `FAIL` disappear
+- [x] **TASK 11:** A manager approves a guard fix, the fix drops a "must be blocked" case, the summary reads `FAIL`, and starting the build again makes that `FAIL` disappear
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:864` · **Round:** 1
   - **UPDATE:** `summaryVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: hand `summary.ts` the earlier runs' rows in one new field. Change nothing else there, and nothing else that reads the active run's rows (the manager's answer, 30 December 2026)
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: use that field only to find manager-approved guard fixes. The comparison stays here
