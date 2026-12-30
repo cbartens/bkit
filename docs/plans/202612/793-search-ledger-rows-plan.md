@@ -55,11 +55,13 @@ I also replayed the recorded search words of 43 December plan runs on today's le
 - #791 — Load only the ledger rows that touch the task's files (open) — https://github.com/cbartens/bkit/issues/791
 - #794 — Add an optional qmd template for search by meaning over brain rows (open) — https://github.com/cbartens/bkit/issues/794
 - #795 — Merge the four ledgers into docs/brain.jsonl with a migration (open) — https://github.com/cbartens/bkit/issues/795
+- #849 — Keep local dev synchronized after workflow close (open) — https://github.com/cbartens/bkit/issues/849
 - #1024 — Ledger query: filter the knowledge ledger, do not print it all (closed) — https://github.com/cbartens/bkit/issues/1024
 - #1147 — Manage: v7 milestone (open) — https://github.com/cbartens/bkit/issues/1147
 - #1156 — Update step: engine judges whether each review finding was applied (open) — https://github.com/cbartens/bkit/issues/1156
 - #1180 — Rules: one decision order for all agents, Project Goals break ties (closed) — https://github.com/cbartens/bkit/issues/1180
 - #1372 — Feature: Decide when each workflow searches for related context (open) — https://github.com/cbartens/bkit/issues/1372
+- #1374 — Put a failed run's handover into the next run's input file (open) — https://github.com/cbartens/bkit/issues/1374
 - #1379 — Make .agents/context.md the list of every context source (open) — https://github.com/cbartens/bkit/issues/1379
 - #1380 — Add a context research agent that runs every context search (open) — https://github.com/cbartens/bkit/issues/1380
 - #1381 — Run context research in design, plan, build and debug (open) — https://github.com/cbartens/bkit/issues/1381
@@ -118,7 +120,7 @@ The design's Key Edge Cases cover the merge, links, brain update and context loa
 | Scenario | Expected Behavior |
 | --- | --- |
 | More than 40 rows match by words | The 40 strongest are kept, and the notice gives the total and says the rest was not read. |
-| The 40 rows exceed 50 KB | The existing artifact cut applies with its own notice, as today. |
+| The 40 rows exceed 50 KB | The existing artifact cut applies with its own notice, as today. The search notice follows it, and gives the number of rows left in the file and the total that matched. |
 | A key's older version matches and its current row is `SUPERSEDED`, with `--status=ACTIVE` | The key is left out. No older version is returned. |
 | A row matches by words and also names the plan's issue | It appears once, whole. |
 | The word matches exceed 50 KB and other rows name the issue or files | The word matches are cut. The list of naming rows is added after the cut, so it stays complete. |
@@ -155,14 +157,14 @@ The design's Key Edge Cases cover the merge, links, brain update and context loa
 | A feature id from Linear or Jira finds the rows that name its issue | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
 | A plan draft with a format error still supplies the files of its readable tasks | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
 | The list of naming rows is cut with a notice, issue rows first | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
-| The list of naming rows is still whole when the word matches exceed the 50 KB cut | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
+| When the word matches exceed the 50 KB cut, the list of naming rows is still whole and the notice gives the real total of matches | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
 | A row that matches by words and also names the issue is written once, whole | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
 | A missing plan file is refused and nothing is written | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
 | `--plan` without `--fid` exits 2, writes nothing and keeps the clamp log | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
 | A malformed line is reported and never written; a row with a bad timestamp is reported and still written | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 3 |
 | The shipped `/bkit-ship` pending-items line, run through the built CLI, writes each deferral of the feature once | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 3 |
-| Reviewers still get the decisions file, now from the search | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 4 |
-| Both reviewer prompts forbid reading a whole ledger and allow looking up one listed key | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 4 |
+| Reviewers still get the active decisions as a required file, now from the search in Step 4 and not from a query in Step 5 | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 4 |
+| Both reviewer prompts forbid reading a whole ledger and allow a text search by key or word | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 4 |
 | Step 5 names a missing or unreadable `related-knowledge.md` in the reviewer's Context | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 4 |
 | The shipped `/bkit-plan` Step 4 lines, run through the built CLI, write the four related files | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 4 |
 
@@ -189,18 +191,28 @@ The design's Key Edge Cases cover the merge, links, brain update and context loa
 - `bkit context ledger-scan` writes each key once, as its current row. Today it writes every matching raw line, replaced versions included.
 - `ledger-scan` no longer writes a line that is not a JSON object. It reports the line number instead.
 - `related-knowledge.md` and `related-decisions.md` change from one YAML-like listing of every active row to the JSON lines that match. `/bkit-plan` writes them in Step 4 instead of Step 5.
+- `related-decisions.md` goes from every active decision to the word matches only, so a reviewer can miss a decision that bears on the plan.
+  - Over 43 replayed plans, the median is 21 matches. Two plans get none, and five, those two included, get fewer than three.
+  - With the search words of this plan's own run, `546-brain-design-14` and `546-ledger-rows-carry-supersedes-and-dependson-links` are both missing. The second critical finding of review 1 rested on them.
+  - Adding `--plan` to the decision search does not cure this. In the manager's check it adds a median of 206 rows (56 KB), and those two keys are still missing.
+  - Both reviewer prompts therefore allow a text search of a ledger by key or word (`Workflows and Prompts`).
 - The one re-review after a `FAIL` reads the related files Step 4 matched against the first draft. Today Step 5 saves the knowledge and decisions files again in each round. Files and decisions that the first review adds to the plan are therefore not searched for. The overview on #1372 plans the same for the later design: "Later review rounds use the same summary."
 
 **Sensitive-file changes:**
 
-- `scripts/gate/bkit-text-ceiling.json` (Task 4): `pnpm bkit:text:ceiling lower --worktree` reduces `workflows.ceiling` from 59,159 to the new word count of the workflows. The check fails when the count is below the limit too, so a shorter `/bkit-plan` needs this. No limit is raised, and the `prompts` and `rules` limits stay. NOT YET APPROVED
-- `.bkit/core/engine/audits/workflows/question-option-format.test.ts` (Task 4): in the test `decision context reaches design and plan readers on every dispatch`, the plan half expects `context ledger-scan` with `--source=docs/decisions.jsonl` to write `related-decisions.md`, and drops its paging expectation. It gains two expectations: Step 5 names an unreadable `related-knowledge.md`, and both reviewer prompts forbid a whole ledger but allow looking up one listed key. The design half and every other test stay. NOT YET APPROVED
+- `scripts/gate/bkit-text-ceiling.json` (Task 4): `pnpm bkit:text:ceiling lower --worktree` reduces `workflows.ceiling` from the value on `dev` at build time to the new word count of the workflows. The check fails when the count is below the limit too, so a shorter `/bkit-plan` needs this. No limit is raised, and the `prompts` and `rules` limits stay. NOT YET APPROVED
+- `.bkit/core/engine/audits/workflows/question-option-format.test.ts` (Task 4): in the test `decision context reaches design and plan readers on every dispatch`, only the plan half changes. The design half and every other test stay. NOT YET APPROVED
+  - Replaced: the plan's decisions line is `context ledger-scan` with `--source=docs/decisions.jsonl` and `--status=ACTIVE`, and writes `related-decisions.md`.
+  - Dropped: the plan's paging expectation. In its place, Step 5 holds no `ledgers query`, and the `steps finish` of Step 4 requires `related-decisions.md`.
+  - Kept: `bkit-plan-review-1` reads `related-decisions.md`, and Step 5 names an unreadable one.
+  - Added: Step 5 names an unreadable `related-knowledge.md`, and both reviewer prompts forbid a whole ledger but allow a text search by key or word.
+- `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` (Tasks 3 and 4): two tests are added, one for the shipped pending-items line and one for the plan's Step 4 searches. No existing test changes. NOT YET APPROVED
 - `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt` (Task 5): regenerated from the changed `/bkit-plan`, as the baseline its render check compares. NOT YET APPROVED
 - `.bkit/instructions.md` (Task 5): the store its check compares gets these edits, by hand where `pnpm instructions:sync` cannot make them. No clause text changes. NOT YET APPROVED
   - Under `#### bkit-plan`, delete the entry `Save the active knowledge rows and decisions for the reviewers, who have no shell:`.
   - Under `#### bkit-plan`, delete the entry that starts ``**If** a saved output's `nextCursor` is not null``.
   - Under `#### bkit-plan`, replace the entry that starts ``Scan `docs/deferrals.jsonl` and `docs/failures.jsonl` for `QUERY` overlaps`` with the new Step 4 line, and keep its tags.
-  - Under `#### bkit-plan-review-1`, replace the entry that starts `The engine has folded the ledgers and you have no shell` with the new line.
+  - Under `#### bkit-plan-review-1`, replace the entry that starts `The engine has folded the ledgers and you have no shell` with the new line: ``Read `related-knowledge.md` and `related-decisions.md`, never a whole ledger; then search it for a key or word, highest `ts` wins.``
 
 I checked every other file of the plan. `telemetry.ts`, `ledgers.ts` and `context.ts` hold ledger reads and artifact writes; the edits touch no gate, guard or verdict in them. No CI workflow, hook, permission, secret, release or `package.json` file changes.
 
@@ -218,13 +230,13 @@ I checked every other file of the plan. `telemetry.ts`, `ledgers.ts` and `contex
 
 - **Assumption:** [check this first] the ledger name is the kind filter, because each of the four ledgers holds one kind of row → if one call must search several ledgers at once, `ledgers query` needs a list of ledgers and a mixed ranking.
 - **Assumption:** [check this first] the plan draft at Step 4 names its changed files in task blocks the engine can read → if not, only rows naming the issue are added. All 43 replayed drafts had readable tasks, 3 of them with format errors elsewhere.
-- **Assumption:** the other builds of run #1147 land first and leave Steps 4 and 5 of `/bkit-plan` as they are → if they change those steps, Task 4 needs a fresh read of both.
-- **Q1 — Match older versions of a row:** Should a search also find an entry through words that only an older version of it holds? An earlier recorded decision says the search reads current rows only, and holds unless a measurement shows a gap. The replay of 43 recent plans shows one: 13 matches would vanish from the files even with today's tie order. → The owner or the manager confirms.
+- **Assumption:** the other builds of run #1147 land first and leave Steps 4 and 5 of `/bkit-plan` as they are. #1374 and #849 also edit `bkit-plan.md`, outside those two steps → if they change those steps, Task 4 needs a fresh read of both.
+- **Q1 — Match older versions of a row:** Should a search also find an entry through words that only an older version of it holds? An earlier recorded decision says the search reads current rows only, and holds unless a measurement shows a gap. The replay of 43 recent plans shows one: 13 matches would vanish from the files even with today's tie order. → The owner confirms, because the answer departs from the recorded decision `546-brain-design-15`.
   - A) Match every version, and return only the current row — keeps every row the files hold today; a few results show no search word in the text returned.
   - B) Match current rows only — follows the recorded decision as written and saves a few lines of code; drops those matches, against criterion 3.
   - Recommended: A) Match every version, and return only the current row — `Decision order` step 6: more reliable, at the same speed. It refines `546-brain-design-15` and is recorded as `793-search-matches-every-version-writes-current-row`.
   - Default if unanswered: the plan assumes A
-- **Q2 — Knowledge rows that name the plan's files:** Should the reviewers' knowledge file also list lessons that name a file the plan changes, or a folder above it, when the search words miss them? With words alone, the file is empty for 22 of 43 recent plans, and today reviewers get every lesson. Criterion 2 says the file holds "only the rows that match the plan's query". → The owner or the manager confirms that "the plan's query" covers the plan's files.
+- **Q2 — Knowledge rows that name the plan's files:** Should the reviewers' knowledge file also list lessons that name a file the plan changes, or a folder above it, when the search words miss them? With words alone, the file is empty for 22 of 43 recent plans, and today reviewers get every lesson. Criterion 2 says the file holds "only the rows that match the plan's query". → The owner confirms that "the plan's query" covers the plan's files, because this stretches a success criterion.
   - A) List them too, one line each — a median of 31 rows and 7 KB more, and past lessons still reach the reviewers; stretches criterion 2, because these rows match no search word.
   - B) Search words only — the smallest file, and criterion 2 as written; half of all plans are reviewed with no lessons at all.
   - Recommended: A) List them too, one line each — `Decision order` step 4, goal `Quality code out`: a reviewer who sees no lesson cannot flag a repeated mistake.
@@ -232,6 +244,7 @@ I checked every other file of the plan. `telemetry.ts`, `ledgers.ts` and `contex
 - **Q3 — The ship sweep of unfinished work:** Before a merge, one ship agent checks for unfinished work and is told to read the whole deferrals ledger, 1.6 MB. Should this change give it only the rows of the run? The issue asks the question but has no criterion for it. → The owner decides, because it widens the scope.
   - A) Leave it, and file a follow-up — this change stays at the five files the issue names; each ship keeps the long read until then.
   - B) Change it here — saves the read now; adds a prompt and workflow change to the step that can block a merge.
+  - C) Run the existing scan earlier — ship already writes the run's pending items to a file after this check; it would write that file before the check and hand it over. It reuses what is there, but still changes the step that can block a merge, and the file holds at most 40 rows.
   - Recommended: A) Leave it, and file a follow-up — `Decision order` step 9, `Scope discipline`: no success criterion covers it. The engine already picks the run's rows in `bkit ledgers triage`, so the follow-up is small. The deferral row `793-oos-ship-sweep-reads-whole-deferrals` holds the item until that issue is filed.
   - Default if unanswered: the plan assumes A
 
@@ -268,7 +281,7 @@ The issue has no `Out of Scope` section. The first three rows are its `Constrain
 | No search by meaning. | `Exempt`: keyword search meets the outcome. Row `793-oos-search-by-meaning`. | [#794 — Add an optional qmd template for search by meaning over brain rows](https://github.com/cbartens/bkit/issues/794) |
 | No binary database in git. Any index is built locally from the JSONL and gitignored. | `Exempt`: the measurement shows no index is needed. Row `546-fts5-until-measured-ranking-gap`. | A later issue, once a recorded lookup shows a ranking gap |
 | The `related-decisions.md` that `/bkit-design` saves | `Exempt`: the criteria name the plan's query and the plan and ship files. Design has no search words at that step. Row `793-oos-design-related-decisions-reader`. | [#1381 — Run context research in design, plan, build and debug](https://github.com/cbartens/bkit/issues/1381), which replaces the file |
-| The ship sweep's read of the whole deferrals ledger (#793 § Open questions) | `Exempt`: no success criterion covers it, and Q3 assumes it stays out. If the owner picks Q3 option B, it joins the plan. Row `793-oos-ship-sweep-reads-whole-deferrals`. | A follow-up issue, filed once Q3 is answered |
+| The ship sweep's read of the whole deferrals ledger (#793 § Open questions) | `Exempt`: no success criterion covers it, and Q3 assumes it stays out. If the owner picks Q3 option B or C, it joins the plan. Row `793-oos-ship-sweep-reads-whole-deferrals`. | A follow-up issue, filed once Q3 is answered |
 
 ## Suggested Scope Expansion
 
@@ -298,7 +311,7 @@ No other row applies: there is no route, table, role, redirect, webhook, secret 
 - [ ] **User Context:** every file the plan names was opened. No user detail is missing.
 - [ ] **Project Context:** decisions `546-brain-design-14`, `546-brain-design-15`, `546-brain-design-16`, `546-ledger-rows-carry-supersedes-and-dependson-links`, `546-jsonl-ledgers-stay-the-store-memory-tools-index-only` and `1024-ledger-query-one-line-default-full-flag` are read. So are the knowledge rows `agent-text-ceiling-requires-word-neutral-workflow-and-prompt-edits-in-unstaged-subagent-steps`, `instructions-store-clause-text-and-local-entries-need-hand-edits`, `renumbering-a-workflow-leaves-instructions-md-local-entries-stale` and `workflow-ledgers-importing-tests-closes-a-steps-cycle`.
 - [ ] **Project Documents:** assessed in `Documentation Consultation`. The test tiers match `docs/testing.md`.
-- [ ] **Prerequisite Plans:** None. The builds of run #1147 that change `.bkit/core/workflows/bkit-build.md`, `.bkit/core/engine/commands/workflow/` and the `manage` prompts land first. They share no function with this plan, so rebase and rebuild `dist/`.
+- [ ] **Prerequisite Plans:** None. The builds of run #1147 that change `.bkit/core/workflows/bkit-build.md`, `.bkit/core/engine/commands/workflow/` and the `manage` prompts land first. They share no function with this plan, so rebase and rebuild `dist/`. Two builds also edit `.bkit/core/workflows/bkit-plan.md`, outside its Steps 4 and 5: [#1374 — Put a failed run's handover into the next run's input file](https://github.com/cbartens/bkit/issues/1374), which also raises the workflow word limit, and [#849 — Keep local dev synchronized after workflow close](https://github.com/cbartens/bkit/issues/849).
 
 ### Conditional
 
@@ -396,7 +409,9 @@ None. No ledger file is rewritten, and no upgrade migration is needed: agents re
 - `ledgerScan` takes its rows from `queryLedger` and writes each as one JSON line. `LEDGER_SCAN_KEEP` gives way to `SEARCH_KEEP`.
 - `ledger-scan` gains `--status`, and `--plan`, which needs `--fid`. The files are those the plan's tasks create, update or delete.
 - `--plan` and `--fid` are checked first, before `--reset-log` empties the clamp log, so a refused call changes nothing on disk.
-- Order of work: write the word matches, apply `clampFile`, then append the naming rows under a heading that says how to read one whole: search the ledger for its key, and take the row with the highest `ts`. This keeps the 50 KB cut from dropping them. They have their own limit of 200 lines and 51,200 bytes, with a notice. A row already written whole is not listed again. With no word match, the list stands alone; with neither, the file says `None.`
+- Order of work: write the word matches, apply `clampFile`, append the search notice when rows were cut, then append the naming rows. `clampFile` keeps the first lines of the file, so whatever is written before it can be dropped.
+- The search notice comes from `cutNotice(kept, total)`. `kept` is the number of rows left in the file after `clampFile`, and `total` is the number of rows that matched. Without a 50 KB cut it reads "kept 40 of N", as today. In the replay, all 16 decision searches with more than 40 matches also pass 50 KB, so both cuts together are the normal case there.
+- The naming rows stand under a heading that says how to read one whole: search the ledger for its key, and take the row with the highest `ts`. They have their own limit of 200 lines and 51,200 bytes, with a notice. A row already written whole is not listed again. With no word match, the list stands alone; with neither, the file says `None.`
 - The recorded source command includes the new flags. Every line `queryLedger` reports is logged by number. A line that is not a JSON object is never written. A row with a bad timestamp or no key is still searched and written.
 
 ### Workflows and Prompts
@@ -412,10 +427,11 @@ None. No ledger file is rewritten, and no upgrade migration is needed: agents re
 #### [MODIFY] `.bkit/core/prompts/bkit-plan-review-1.md` and `.bkit/core/prompts/bkit-plan-review-2.md`
 
 - **Existence Check:** both files exist, with a line that forbids reading the ledger file.
-- The line forbids reading a whole ledger instead, so a reviewer can look up one listed key with its text search. The word count stays the same.
-- `bkit-plan-review-1`: ``Read `related-knowledge.md` and `related-decisions.md`, never a whole ledger; look up one listed key by text search, highest `ts` wins.``
-- `bkit-plan-review-2`: the line keeps its start, which already says that the highest `ts` wins. It ends: ``the engine did the fold, so read its output in `related-knowledge.md`, never a whole ledger; look up one listed key by search.``
-- `bkit-plan-scope-check` does not change. No line of it forbids the ledger files, so it can look up a key too, and the heading above the list in `related-deferrals.md` says how.
+- The line forbids reading a whole ledger instead, so a reviewer can search a ledger by key or word for a row the related files miss. The word count stays the same: 19 words in the first line, and 22 in the changed end of the second.
+- A trial of both lines in a scratch copy, with the matching `.bkit/instructions.md` entry, passed `instructions.test.ts`, `instructions-coverage.test.ts` and the word limit check.
+- `bkit-plan-review-1`: ``Read `related-knowledge.md` and `related-decisions.md`, never a whole ledger; then search it for a key or word, highest `ts` wins.``
+- `bkit-plan-review-2`: the line keeps its start, which already says that the highest `ts` wins. It ends: ``the engine did the fold, so read its output in `related-knowledge.md`, never a whole ledger; search it for a key or word.``
+- `bkit-plan-scope-check` does not change. No line of it forbids the ledger files, so it can search them too, and the heading above the list in `related-deferrals.md` says how.
 
 ### Cron Jobs & Scheduled Tasks
 
@@ -442,7 +458,7 @@ No file is replaced. These parts inside kept files go:
 | `.bkit/core/.bkit/cli.md` | The `query` and `ledger-scan` rows, written by `pnpm cli:sync` |
 | `.bkit/core/.bkit/jsonl.md` | § Read Idiom: a word search bullet beside `Filters` and `Brief listing` |
 | `.bkit/core/.bkit/workflows.md` | The tracker note on `{QUERY}`, the ledger scan bullet, the clamp table row for `plan-fetch-context`, the `/bkit-plan` step table and the query route |
-| `.bkit/core/.bkit/prompts.md` | The rows for `bkit-plan-review-1` and `bkit-plan-review-2`: they read the search output, and may look up one listed key in a ledger |
+| `.bkit/core/.bkit/prompts.md` | The rows for `bkit-plan-review-1` and `bkit-plan-review-2`: they read the search output, and may search a ledger by key or word |
 | `.bkit/core/.bkit/pipeline.md` | The fetch step of the `/bkit-plan` outline: it searches all four ledgers and adds the rows that name the issue or a changed file |
 
 ## Rollback Strategy
@@ -499,18 +515,18 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
   - **READ:** `parsePlanBlocks` in `.bkit/core/engine/commands/workflow/plan-blocks.ts`: the files each task creates, updates or deletes
   - **UPDATE:** `featureDeferrals` in `.bkit/core/engine/commands/workflow/ledgers.ts`: unchanged itself; `rowsNamingPlan` is added and exported beside it
   - **UPDATE:** `ledgerScan` in `.bkit/core/engine/commands/workflow/context.ts`: read through `queryLedger` with an optional status; drop `LEDGER_SCAN_KEEP`
-  - **UPDATE:** `contextCommand` in `.bkit/core/engine/commands/workflow/context.ts`: `--status` and `--plan` on `ledger-scan`, checked before the clamp log is emptied, the list appended after the cut, the `named` output, and unreadable lines logged
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/context.test.ts`: fixture rows become valid ledger rows with `kind` and `ts`; the literal-tab test goes; the nine tests below are added. The plan draft of the #1156 fixture holds a format error outside its readable tasks
+  - **UPDATE:** `contextCommand` in `.bkit/core/engine/commands/workflow/context.ts`: `--status` and `--plan` on `ledger-scan`, checked before the clamp log is emptied, the search notice and then the list appended after `clampFile`, the `named` output, and unreadable lines logged
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/context.test.ts`: fixture rows become valid ledger rows with `schema`, `kind` and `ts`, because `normalize` in `telemetry.ts` rebuilds a row without `schema` and the exact-text expectations would fail; the literal-tab test goes; the nine tests below are added. The plan draft of the #1156 fixture holds a format error outside its readable tasks
   - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts`: the pending-items test below
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** `ledger-scan` writes each matching key once as its current row, `--plan` lists the three #1156 rows of the fixture although no search word matches them and its plan draft holds a format error, a refused `--plan` call leaves the artifact and the clamp log untouched, a call without the new flags still writes `None.` when nothing matches, the clamp record keeps its shape, `dist/` is rebuilt, and `node dist/cli.js help` exits 0
+  - **DONE WHEN:** `ledger-scan` writes each matching key once as its current row, `--plan` lists the three #1156 rows of the fixture although no search word matches them and its plan draft holds a format error, a refused `--plan` call leaves the artifact and the clamp log untouched, the search notice gives the real total of matching rows when the 50 KB cut applies too, a call without the new flags still writes `None.` when nothing matches, the clamp record keeps its shape, `dist/` is rebuilt, and `node dist/cli.js help` exits 0
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/context.test.ts` `writes every matching key once as its current row, words in an older version included` fails on replaced versions filling the list of 40
     - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --status=ACTIVE leaves out a key whose current row is replaced` fails on the flag being refused as unknown
     - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan lists the open deferrals that name the plan's issue or a file its tasks change` fails on the three rows of the #1156 fixture being absent, with the row that names only a folder above a changed file, and the `ENG-123` row for the feature id `eng-123-slug`
     - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan leaves out closed rows and rows naming only a file a task reads` fails on no list being written
     - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan cuts its list with a notice and keeps the issue's rows first` fails on no list and no notice being written
-    - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan keeps its whole list when the word matches exceed the 50 KB cut` fails on no list following the cut notice
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan keeps its whole list when the word matches exceed the 50 KB cut` fails on no list following the cut notice; its fixture has more than 40 matches, and it also expects the notice to give the rows left in the file and the real total of matches
     - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan writes a row that also matches by words once, whole` fails on the flag being refused, so the row is not written at all
     - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan refuses a missing plan file or a missing --fid and writes nothing` fails on the message naming an unknown flag, not the missing plan or the missing `--fid`
     - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan reports a malformed matching line and does not write it, and still writes a row with a bad timestamp` fails on the malformed line being written to the file
@@ -524,15 +540,15 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
   - **READ:** `docs/testing.md`: the tier of a workflow line run through the built CLI
   - **READ:** `.bkit/core/engine/tools/instructions.test.ts`: the test `prompt and workflow ledger reads use brief with key or state why whole rows are needed`, which expects sub-step 3 of Step 4 to hold `context ledger-scan`, the word "whole" or "full", and a named reader
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: Step 4 runs the four searches in sub-step 3, each but the last ending with `|| exit $?`, and requires the four files; Step 5 loses the save and its paging instruction, and names a missing or unreadable file in the reader's Context, with the wording in `Workflows and Prompts`
-  - **UPDATE:** `.bkit/core/prompts/bkit-plan-review-1.md`: forbid reading a whole ledger, so one listed key can be looked up, highest `ts` first
+  - **UPDATE:** `.bkit/core/prompts/bkit-plan-review-1.md`: forbid reading a whole ledger and allow a text search by key or word, with the line in `Workflows and Prompts`
   - **UPDATE:** `.bkit/core/prompts/bkit-plan-review-2.md`: the same change on its knowledge line
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/question-option-format.test.ts`: the plan half of the decision-context test, with the two new expectations in `Sensitive-file changes`
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/question-option-format.test.ts`: the plan half of the decision-context test, with every replaced, kept and added expectation in `Sensitive-file changes`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts`: the plan test below
-  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: lowered by `pnpm bkit:text:ceiling lower --worktree`, which counts unstaged edits, only after the owner approved it
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: lowered from the value on `dev` at build time by `pnpm bkit:text:ceiling lower --worktree`, which counts unstaged edits, only after the owner approved it
   - **DEPENDS ON:** 3
   - **DONE WHEN:** Step 5 of `/bkit-plan` holds no `ledgers query` call, Step 4 names each of the four files as a search output and as a required artifact, the reviewers' `Read:` lines are unchanged, the prompts' word count is unchanged, `pnpm bkit:text:ceiling check` passes, the audit tests under `.bkit/core/engine/audits/` pass, and so does the `instructions.test.ts` test under `READ`
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/question-option-format.test.ts` `decision context reaches design and plan readers on every dispatch` fails on the plan still saving every active decision with a query, Step 5 not naming an unreadable `related-knowledge.md`, and the reviewer prompts not allowing a lookup of one listed key
+    - `.bkit/core/engine/audits/workflows/question-option-format.test.ts` `decision context reaches design and plan readers on every dispatch` fails on the plan still saving every active decision with a query, Step 5 not naming an unreadable `related-knowledge.md`, and the reviewer prompts not allowing a text search by key or word
     - `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` `the shipped plan Step 4 searches write the four related files with only matching rows` fails on Step 4 holding no search for the knowledge and decisions files
 
 <!-- bkit:task 4 end -->
@@ -550,7 +566,7 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
   - **UPDATE:** `.bkit/instructions.md`: the two deletions and two replacements in `Sensitive-file changes`, by hand, then `pnpm instructions:sync`, after its report shows only the expected sentences; the clause `workflow-related-decisions-unreadable` stays as it is
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt`: regenerated
   - **DEPENDS ON:** 2, 4
-  - **DONE WHEN:** `jsonl.md` § Read Idiom shows `--terms`; `workflows.md` no longer describes the `awk` scan, and its `plan-fetch-context` row names the four related files; `cli.md` lists the new flags; `pipeline.md` names the four ledgers in the fetch step; the two reviewer rows of `prompts.md` name the lookup of one key; the `docs/testing.md` rows name the search, `--plan` and the plan Step 4 lines; a second `pnpm instructions:sync` prints nothing; `instructions.test.ts` and `instructions-coverage.test.ts` pass; `pnpm bkit:generate` leaves no further change; the installed copies of the changed workflow, prompts and catalogs match their sources; `pnpm bkit:text:ceiling check` and `pnpm bkit:lint:prose` pass; and from the packed tarball, installed in an empty folder outside the repository, `bkit install`, `bkit upgrade` and `bkit check` pass and `bkit ledgers query --terms` finds a row
+  - **DONE WHEN:** `jsonl.md` § Read Idiom shows `--terms`; `workflows.md` no longer describes the `awk` scan, and its `plan-fetch-context` row names the four related files; `cli.md` lists the new flags; `pipeline.md` names the four ledgers in the fetch step; the two reviewer rows of `prompts.md` name the search by key or word; the `docs/testing.md` rows name the search, `--plan` and the plan Step 4 lines; a second `pnpm instructions:sync` prints nothing; `instructions.test.ts` and `instructions-coverage.test.ts` pass; `pnpm bkit:generate` leaves no further change; the installed copies of the changed workflow, prompts and catalogs match their sources; `pnpm bkit:text:ceiling check` and `pnpm bkit:lint:prose` pass; and from the packed tarball, installed in an empty folder outside the repository, `bkit install`, `bkit upgrade` and `bkit check` pass and `bkit ledgers query --terms` finds a row
   - **TEST FIRST:** n/a — docs, generated copies and a packaging check, with no behaviour change
 
 <!-- bkit:task 5 end -->
