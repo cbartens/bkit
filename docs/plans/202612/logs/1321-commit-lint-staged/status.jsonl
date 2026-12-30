@@ -1,0 +1,12 @@
+{"type":"workflow-started","workflow":"build","at":"2026-12-30T00:52:49Z","parentSha":"726feefb7c0af82d10fc4839d184f2e8fd7a7b9e","decisionLayout":"rows","progress":"ed566d9a2f7c3fa0b4e67ee30b7f8c5f4d21de17ce20a0525756691a80ae996b","limits":{"build.plan":{"ask":true},"build.verify":{"ask":false,"max":3},"build.holistic":{"ask":false,"max":3},"build.challenge":{"ask":false,"max":3},"build.tests":{"ask":false,"max":3},"build.escalate":{"ask":true,"maxEscalate":3}}}
+{"type":"session","workflow":"build","at":"2026-12-30T00:52:49Z","platform":"claude-code","session":"fp:60ee69002a46"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:52:49Z","noun":"runtime","verb":"row","flags":["workflow","file"]}
+{"type":"runtime-resolved","workflow":"build","at":"2026-12-30T00:52:49Z","runtime":"CLOUD_CLAUDE","runtimeWorktrees":false,"runtimeDevPushes":false,"runtimeGithubCli":false,"runtimeGithubCliExit":1,"runtimeGithubCliErr":"  - Token scopes: none","baseSha":""}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:52:49Z","noun":"runtime","verb":"assert","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:52:50Z","noun":"status","verb":"route","flags":["workflow","file","prompt-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:52:54Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","plan"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:52:54Z","noun":"steps","verb":"done","flags":["workflow","step","file","commit"]}
+{"type":"step-done","workflow":"build","step":"build-start-workflow","status":"DONE","at":"2026-12-30T00:52:54Z","parentSha":"726feefb7c0af82d10fc4839d184f2e8fd7a7b9e","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:52:54Z","noun":"steps","verb":"finish","flags":["workflow","step","file","required-derived-artifact","number","post","title","tree","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-worktree-setup/-/-/comment","hash":"42048732debbd5b016132b6b8665df2c061b8b65d56345c7ce6bf38272ddc09d","ref":"https://github.com/cbartens/bkit/issues/1321#issuecomment-8205337881","at":"2026-12-30T00:52:55Z"}
+{"type":"step-done","workflow":"build","step":"build-worktree-setup","status":"DONE","at":"2026-12-30T00:52:55Z","parentSha":"726feefb7c0af82d10fc4839d184f2e8fd7a7b9e","artifacts":["docs/plans/202612/logs/1321-commit-lint-staged/build-input-1.md"]}
