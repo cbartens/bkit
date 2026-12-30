@@ -614,6 +614,11 @@ Every transformation step writes one versioned file in `docs/plans/{YYYYMM}/logs
 
 **Naming:** `logs/{FID}/{workflow}-v{N}-{action}.md`, with an incrementing `N` and `action` naming the producer. The directory conveys the FID, so do not prefix the filename with it.
 
+**After an issue is finished:** `bkit plans prune` deletes the run files in `logs/{FID}/` and commits the deletions.
+
+- These stay: `{FID}-plan.md`, `{FID}-design.md`, `status.jsonl`, each `{workflow}-decision-{RUN}-{N}.md` and `build-install-skills.md`.
+- An untracked or changed file stays too, so Git can bring back every deleted file.
+
 **Step output classification** (each step picks exactly one):
 
 <!-- prettier-ignore -->

@@ -314,7 +314,7 @@ export function detectInvalidEscalateSettings(cwd: string): PreflightFinding | n
 const PLAN_FILE = /^(.+)-plan\.md$/;
 
 /** The FID's `docs/plans/{month}/logs/{FID}/status.jsonl` holds a ship `workflow-done` row. */
-function fidShipped(monthDir: string, fid: string): boolean {
+export function fidShipped(monthDir: string, fid: string): boolean {
   const file = path.join(monthDir, "logs", fid, "status.jsonl");
   if (!fs.existsSync(file)) return false;
   return fs
