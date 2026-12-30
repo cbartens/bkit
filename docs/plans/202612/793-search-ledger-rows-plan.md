@@ -169,6 +169,7 @@ The design's Key Edge Cases cover the merge, links, brain update and context loa
 | The shipped `/bkit-plan` Step 4 lines, run through the built CLI, write the four related files | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 4 |
 | ledger-scan --plan lists the open rows that name the issue as ISSUE-N or by its tracker URL | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 6 |
 | ledger-scan --plan lists a row that names a symbol or heading of a changed file after a # | Unit | `.bkit/core/engine/commands/workflow/context.test.ts` | 7 |
+| query --terms counts the rows of earlier pages in the notice of a later page | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 8 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -584,7 +585,7 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** A plan for an issue misses the open deferrals that name it as `ISSUE-N` or by its URL, so reviewers never see work already deferred to that issue
+- [x] **TASK 6:** A plan for an issue misses the open deferrals that name it as `ISSUE-N` or by its URL, so reviewers never see work already deferred to that issue
       **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2976` · **Round:** 1
   - **DONE WHEN:** `rowsNamingPlan` ranks a row as an issue row when a `references` entry names the issue as `N`, `#N`, `ISSUE-N`, the Linear or Jira key, or the issue's tracker URL (`issueRefs` in `fids.ts` already reads `ISSUE-N` and the three trackers' URLs); a longer number and a URL to another repository's issue still do not match; `featureDeferrals` and `bkit ledgers triage` behave as before; and `dist/` is rebuilt
   - **TEST FIRST:**
@@ -593,7 +594,7 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
 <!-- bkit:task 6 end -->
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** A plan that changes a file misses the open deferrals that name it as `file#symbol`, so known open problems in that file stay hidden from reviewers
+- [x] **TASK 7:** A plan that changes a file misses the open deferrals that name it as `file#symbol`, so known open problems in that file stay hidden from reviewers
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2977` · **Round:** 1
   - **DONE WHEN:** `rowsNamingPlan` cuts a `#…` suffix from a row's path before it compares it, so such a row is listed as naming the exact file; `pathToken` and `bkit ledgers triage` behave as before; and `dist/` is rebuilt
   - **TEST FIRST:**
@@ -601,6 +602,27 @@ Code-only — `git revert` sufficient. No ledger row or stored field changes sha
 
 <!-- bkit:task 7 end -->
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Landing review of the first group
+
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** Count every row given so far in the search notice, and pin the link forms, the listed row the 50 KB cut drops, and the best-version rank
+      **Source:** the manager's landing review of `012f15e77..b51f0dc87` (one MEDIUM, two LOW). TASK 6 already lists link-only issue references, so this task adds only their missing cases.
+  - **UPDATE:** `query` in `.bkit/core/engine/commands/workflow/ledgers.ts`: the `notice` of `bkit ledgers query --terms` counts the rows of this page and of every page before it
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/context.test.ts`: add the first two pinning tests below
+  - **UPDATE:** `.bkit/core/engine/ledgers/telemetry.test.ts`: add the third pinning test below
+  - **DONE WHEN:** page 2 of a search says how many rows all pages so far gave, page 1 and the last page read as before, and `dist/` is rebuilt. Three new tests also pass. They pin behaviour that already works, so they cannot fail first and are not in `TEST FIRST`: the code step writes them, and shows that each fails while the line it protects is broken for a moment, then restores that line:
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan reads an issue link with text after the number`: `/issues/1156#issuecomment-1` and `/issues/1156/` are listed, `/issues/11560` is not
+    - `.bkit/core/engine/commands/workflow/context.test.ts` `ledger-scan --plan lists a word match that names the issue when the 50 KB cut drops it`: the row is listed once, below the cut notice
+    - `.bkit/core/engine/ledgers/telemetry.test.ts` `ranks a key by its best version, not its current one`: a strong old version under a weaker new one still ranks above a key with a middling match
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `query --terms counts the rows of earlier pages in the notice of a later page` fails on page 2 of three saying `kept 20 of 48` where 40 rows were given
+
+<!-- bkit:task 8 end -->
+<!-- bkit:group 3 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
