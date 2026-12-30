@@ -24,3 +24,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T00:56:54Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T00:57:03Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T00:57:03Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-30T01:59:56Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-30)","by":"owner","questionHash":"ba7d14984a70c868388d28aed88bc697c1c5954c5259466c48d248bc27d3ecd5"}
