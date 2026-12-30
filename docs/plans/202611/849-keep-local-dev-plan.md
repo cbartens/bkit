@@ -1019,7 +1019,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 15 start -->
 
-- [ ] **TASK 15:** Report one local `dev` result for a debug run in place on `dev`
+- [x] **TASK 15:** Report one local `dev` result for a debug run in place on `dev`
   - **UPDATE:** `closeLocalDev` in `.bkit/core/engine/commands/workflow/workflows.ts`: when the run is in place on `dev` (its own shared-checkout record exists and names `dev`), do no sync and return `null`; the run's own `branches push --mode=dev` follows the close and reports. A debug run in its own worktree or on a feature branch keeps the line of Task 6
   - **UPDATE:** `pushes` in `.bkit/core/engine/audits/repo/local-dev-reachability.test.ts`: add `gitRaw` to the git runners it knows, because a push made through it would be missed
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: in the route after `branches push --mode=dev`, remove the bullet "**If** exit 0 → hold `localDev.line` as `LOCAL_DEV_LINE`.", because an agent that takes the first true bullet never reaches the two narrower `exit 0` bullets, and put the plain sentence "Hold a non-null `localDev.line` as `LOCAL_DEV_LINE`." above `Route:`. Bring the quoted line in `.bkit/instructions.md`, the render snapshot and the installed copies in step
