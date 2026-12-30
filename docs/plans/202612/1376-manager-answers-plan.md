@@ -657,7 +657,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 25 end -->
 <!-- bkit:task 27 start -->
 
-- [ ] **TASK 27:** A manager approves an edit of the network allowlist by mistake, and the shell guard then lets a command send a secret to a host it refused before
+- [x] **TASK 27:** A manager approves an edit of the network allowlist by mistake, and the shell guard then lets a command send a secret to a host it refused before
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1424` · **Round:** 2
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: it also matches `.bkit/allowlist.json` and the text `allowed-domains`
   - **UPDATE:** `dist/cli.js`: run the repo's own build. No word count changes
