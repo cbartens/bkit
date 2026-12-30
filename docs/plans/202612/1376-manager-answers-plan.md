@@ -146,6 +146,9 @@ If any of them is false, or the manager is unsure, the owner decides.
 | record --by=manager refuses an edit of the network allowlist | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 31 |
 | record --by=manager refuses an edit of the mcp-servers block | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 31 |
 | apply --by=manager refuses a question or a reason that names .agents/context.md | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 31 |
+| Take over a manager-approved guard fix that changed a must-block case gives FAIL from TASK 4 | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 32 |
+| Take over a guard fix that names only a case file or the hook folder gives FAIL when a case went from TASK 10 | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 33 |
+| Take over an earlier manager answer whose reason alone names a guard file does not fail the next summary from TASK 24 | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 34 |
 
 ## Out of Scope
 
@@ -737,3 +740,39 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 31 end -->
 <!-- bkit:group 10 end -->
+
+<!-- bkit:group 11 start -->
+
+### TASK GROUP 11: Planned tests the build took over
+
+<!-- bkit:task 32 start -->
+
+- [ ] **TASK 32:** Take over `a manager-approved guard fix that changed a must-block case gives FAIL` from TASK 4
+  - **DEPENDS ON:** 31
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `a manager-approved guard fix that changed a must-block case gives FAIL` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `a manager-approved guard fix that changed a must-block case gives FAIL` fails until TASK 31's code exists: build-plan-tasks in group 10 changed the recorded planned test from TASK 4 at blob 04af1eb0bca99d46fb63843e6400736239733457
+
+<!-- bkit:task 32 end -->
+
+<!-- bkit:task 33 start -->
+
+- [ ] **TASK 33:** Take over `a guard fix that names only a case file or the hook folder gives FAIL when a case went` from TASK 10
+  - **DEPENDS ON:** 31
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `a guard fix that names only a case file or the hook folder gives FAIL when a case went` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `a guard fix that names only a case file or the hook folder gives FAIL when a case went` fails until TASK 31's code exists: build-plan-tasks in group 10 changed the recorded planned test from TASK 10 at blob 1d2184659c5f41d127f35529f4bcedc82d1319a9
+
+<!-- bkit:task 33 end -->
+
+<!-- bkit:task 34 start -->
+
+- [ ] **TASK 34:** Take over `an earlier manager answer whose reason alone names a guard file does not fail the next summary` from TASK 24
+  - **DEPENDS ON:** 31
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `an earlier manager answer whose reason alone names a guard file does not fail the next summary` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `an earlier manager answer whose reason alone names a guard file does not fail the next summary` fails until TASK 31's code exists: build-plan-tasks in group 10 changed the recorded planned test from TASK 24 at blob f541a6f01588285b6a584caa8798182b59e99af9
+
+<!-- bkit:task 34 end -->
+
+<!-- bkit:group 11 end -->
