@@ -22,7 +22,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { lexer, type Token, type Tokens } from "marked";
+import { Lexer, lexer, type Token } from "marked";
 
 import {
   BKIT_GATE_CHANGED_SCRIPT,
@@ -1245,9 +1245,16 @@ function ledgerRowProblems(root: string, text: string): PlanProblem[] {
 /** An HTML comment, up to the first `-->` that no other `<!--` precedes. */
 const COMMENT = /<!--(?:-?>|(?:(?!<!--)[\s\S])*?-->)/g;
 
+/** A line with only the words `Success Criteria` and marks, and one that starts an owner decision. */
+const CRITERIA_LINE = /^[^\p{L}\p{N}]*Success\s+Criteria[^\p{L}\p{N}]*$/iu;
+const DECIDED_LINE = /^(?:[^\p{L}\p{N}]|\d+[.)]|\[[xX]\])*Decided\s+\(owner/u;
+/** A fenced code block that has its own closing marks. */
+const CLOSED_CODE = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))[\s\S]*\n {0,3}\1[`~]*\s*$/;
+
 /**
  * Inline Markdown as its visible text: no comments, emphasis marks or escapes. Code spans and
- * other marks stay as written, and so does a link whose address differs from its text.
+ * other marks stay as written. A link keeps its address and title, unless its text is the address
+ * and it has no title.
  */
 function inlineText(tokens: Token[]): string {
   const parts = tokens.map((token) => {
@@ -1257,14 +1264,17 @@ function inlineText(tokens: Token[]): string {
     if (token.type === "escape") return token.text;
     const inner = "tokens" in token ? inlineText(token.tokens ?? []) : "";
     if (token.type === "strong" || token.type === "em") return inner;
-    if (token.type === "link" && (inner === token.href || !token.raw.startsWith("["))) return inner;
+    if (token.type === "link") {
+      if (!token.raw.startsWith("[") || (inner === token.href && !token.title)) return inner;
+      return `[${inner}](${token.href}${token.title ? ` "${token.title}"` : ""})`;
+    }
     if (inner === "" || !("text" in token)) return token.raw;
     return token.raw.replace(token.text, () => inner);
   });
   return parts.join("");
 }
 
-type MarkdownBlock = { level: number; title: string } | { item: string };
+type MarkdownBlock = { level: number; title: string } | { item: string; closed: boolean };
 
 /**
  * The headings and items of a Markdown text in order. An item is a paragraph, table row or code
@@ -1273,10 +1283,10 @@ type MarkdownBlock = { level: number; title: string } | { item: string };
  * closed stays as text.
  */
 function markdownBlocks(tokens: Token[], nested = false): MarkdownBlock[] {
-  const items = (lines: string[]): MarkdownBlock[] =>
-    lines.map((line) => ({ item: line.replace(/\s+/g, " ").trim() })).filter((b) => b.item !== "");
-  const row = (cells: Tokens.TableCell[]) =>
-    `| ${cells.map((cell) => inlineText(cell.tokens).replaceAll("|", "\\|")).join(" | ")} |`;
+  const items = (lines: string[], closed = false): MarkdownBlock[] =>
+    lines.flatMap((line) =>
+      line.trim() ? [{ item: line.trim().replace(/\s+/g, " "), closed }] : [],
+    );
   return tokens.flatMap((token): MarkdownBlock[] => {
     if (["space", "hr", "checkbox"].includes(token.type)) return [];
     if (token.type === "heading" && !nested && /^ *#/.test(token.raw))
@@ -1286,8 +1296,18 @@ function markdownBlocks(tokens: Token[], nested = false): MarkdownBlock[] {
     if (token.type === "list") return markdownBlocks(token.items, true);
     if (token.type === "blockquote" || token.type === "list_item")
       return markdownBlocks(token.tokens ?? [], true);
-    if (token.type === "table") return items([token.header, ...token.rows].map(row));
-    if (token.type === "code") return items(token.text.split("\n"));
+    if (token.type === "table") {
+      // Read from the raw lines, because the token drops the cells beyond the header.
+      const cell = (raw: string) =>
+        inlineText(Lexer.lexInline(raw.replaceAll("\\|", "|").trim())).replaceAll("|", "\\|");
+      const row = (line: string) => {
+        const cells = line.split(/(?<!\\)\|/).map(cell);
+        return cells.join(" | ").replace(/^ \| |[ |]+$/g, "");
+      };
+      const lines = token.raw.trim().split("\n");
+      return items([lines[0]!, ...lines.slice(2)].map(row));
+    }
+    if (token.type === "code") return items(token.text.split("\n"), CLOSED_CODE.test(token.raw));
     if (token.type === "html" && /^ *<!--/.test(token.raw)) {
       const rest = token.raw.replace(COMMENT, "").replaceAll("<!--", "\\<!--");
       return markdownBlocks(lexer(rest), nested);
@@ -1299,23 +1319,47 @@ function markdownBlocks(tokens: Token[], nested = false): MarkdownBlock[] {
 
 /**
  * The accepted conditions of a build input file: each item of its last `Success Criteria`
- * section, and each item anywhere in it that starts with `Decided (owner`.
+ * section, and each item anywhere in it that starts with `Decided (owner`. `read` counts those
+ * items and the `Success Criteria` lines read as a heading, a criterion or closed code.
  */
-function acceptedConditions(input: string): string[] {
+function acceptedConditions(input: string): { conditions: string[]; read: number } {
   let criteria: string[] = [];
   const decided: string[] = [];
+  let read = 0;
   /** The heading level of the open `Success Criteria` section; 0 outside one. */
   let level = 0;
   for (const block of markdownBlocks(lexer(input))) {
     if ("title" in block) {
-      if (/^\**Success Criteria\**:?$/i.test(block.title)) {
+      if (CRITERIA_LINE.test(block.title)) {
+        read++;
         level = block.level;
         criteria = [];
       } else if (block.level <= level) level = 0;
-    } else if (block.item.startsWith("Decided (owner")) decided.push(block.item);
-    else if (level > 0) criteria.push(block.item);
+    } else if (block.item.startsWith("Decided (owner")) {
+      read++;
+      decided.push(block.item);
+    } else {
+      if (CRITERIA_LINE.test(block.item) && (level > 0 || block.closed)) read++;
+      if (level > 0) criteria.push(block.item);
+    }
   }
-  return [...new Set([...criteria, ...decided])];
+  return { conditions: [...new Set([...criteria, ...decided])], read };
+}
+
+/**
+ * The number of the first input line outside a comment that looks like a `Success Criteria`
+ * heading or an owner decision but that the reader misses: the reader's count stays the same
+ * when the line's words are changed.
+ */
+function unreadLine(input: string, read: number): number | undefined {
+  const lines = input.split(/\r\n|\r|\n/);
+  const shown = lines.join("\n").replace(COMMENT, (c) => c.replace(/[^\n]/g, ""));
+  const at = shown.split("\n").findIndex((line, i) => {
+    if (!CRITERIA_LINE.test(line) && !DECIDED_LINE.test(line)) return false;
+    const changed = lines.map((l, j) => (j === i ? l.replace(/Success|Decided/gi, "x") : l));
+    return acceptedConditions(changed.join("\n")).read === read;
+  });
+  return at < 0 ? undefined : at + 1;
 }
 
 /** The text a `### Dropped` item may add after its condition: a link to the replacing comment. */
@@ -1323,10 +1367,21 @@ const REPLACEMENT_LINK =
   /^[\s(—–:-]*(?:(?:replaced|superseded|dropped)\s+(?:by|in)\s*:?\s*)?(?:\[[^\]]*\]\()?https?:\/\/[^\s)]+[).]*$/i;
 
 /**
- * One plan-check problem for each accepted condition of the input that no whole plan item holds.
- * An item under `Dropped` may add a link to the replacing comment.
+ * One plan-check problem for each accepted condition of the input that no whole plan item holds,
+ * or only one for an input the reader misses a line of. An item under `Dropped` may add a link to
+ * the replacing comment.
  */
 function acceptedProblems(input: string, plan: string): PlanProblem[] {
+  const { conditions, read } = acceptedConditions(input);
+  const unread = unreadLine(input, read);
+  if (unread !== undefined)
+    return [
+      {
+        line: 1,
+        kind: "accepted",
+        message: `could not read the input: its line ${unread} looks like a Success Criteria heading or an owner decision, but Markdown does not read it as one — correct that line or the lines above it in the input`,
+      },
+    ];
   const held = new Set<string>();
   const dropped: string[] = [];
   let level = 0;
@@ -1339,7 +1394,7 @@ function acceptedProblems(input: string, plan: string): PlanProblem[] {
     held.add(block.item);
     if (level > 0) dropped.push(block.item);
   }
-  return acceptedConditions(input)
+  return conditions
     .filter(
       (condition) =>
         !held.has(condition) &&
@@ -4346,7 +4401,7 @@ export const testsCommand: CommandSpec = {
         {
           name: "input",
           type: "string",
-          help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link",
+          help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. An input is refused as unreadable, with the line number, when a line that looks like either one is not read as such",
         },
         {
           name: "no-packing",
@@ -4360,7 +4415,7 @@ export const testsCommand: CommandSpec = {
           "[{group, title, tasks, tests, kb}]: each group's tasks, planned TEST FIRST tests and size",
         tasks: "[{task, group, tests, files}]: each task's planned tests and distinct test files",
         problems:
-          "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) | accepted (--input only) — each refuses the plan",
+          "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) | accepted (--input only: a lost condition, or an input line the check could not read) — each refuses the plan",
         existence:
           "[{line, task, message}]: READ / UPDATE / DELETE files or symbols not found; refuses only with --existence=refuse",
         existing:
