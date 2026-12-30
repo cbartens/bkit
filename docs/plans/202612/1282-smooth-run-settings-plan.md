@@ -60,7 +60,8 @@ The winning settings per host and role, which this change ships, checks or docum
 | The `codex_app` server sets `default_tools_approval_mode` to anything but `"approve"` | Merger adds no per-tool approval |
 | A remaining line still selects or extends `bkit` after the strip | The `[permissions.bkit]` tables stay whole |
 | Bare `bkit uninstall` in a repo without the Codex module | `.codex/config.toml` is `preserve` |
-| Project `.codex/config.toml` sets both `sandbox_mode` and `default_permissions` | One advisory names the project file; the merge leaves the key as written |
+| Project `.codex/config.toml` sets both `sandbox_mode` and `default_permissions` | Codex uses `default_permissions`. One advisory names the project file and says how to keep either; the merge leaves `sandbox_mode` as written |
+| Project `.codex/config.toml` uses `sandbox_mode` or `[sandbox_workspace_write]` and sets no `default_permissions` | The merge adds no `bkit` profile, so the project's own setting stays in force; one advisory says so |
 | `.codex/config.toml` or the `.codex` folder is a symbolic link | Install, upgrade and uninstall leave `config.toml` unchanged, in the project and at the link's target; bkit's other `.codex` files still go through a linked folder; install and upgrade print one warning, and uninstall lists the file as `preserve` |
 | `XDG_CACHE_HOME` is set, so bkit's cache lives outside `~/.cache/bkit` | bkit writes only `~/.cache/bkit`; `providers.md` tells the consumer to add a key for their cache folder, which the merger then keeps |
 | `bkit uninstall --codex` on a file holding only bkit entries vs one with consumer entries | Deletes `.codex/config.toml` when nothing else remains; otherwise keeps the consumer entries intact |
@@ -125,8 +126,9 @@ The winning settings per host and role, which this change ships, checks or docum
 | adds no write grant below a folder the consumer denied or made read-only | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 13 |
 | a bare uninstall preserves a Codex config beside the project's own Codex agents | Unit | `.bkit/core/engine/commands/install/uninstall.test.ts` | 14 |
 | upgrade leaves a Codex config alone when .codex/agents holds only the project's own agents | Integration | `.bkit/core/engine/commands/install/upgrade.integration.test.ts` | 14 |
-| never advises removing a read-only sandbox_mode from a Codex config | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 15 |
-| adds no network entry while the consumer's legacy sandbox table turns the network off | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 16 |
+| says that Codex ignores sandbox_mode beside default_permissions and how to keep either | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 15 |
+| says that bkit left a project's older Codex sandbox settings alone | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 15 |
+| adds no bkit profile while a project uses Codex's older sandbox settings | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 16 |
 
 ## Out of Scope
 
@@ -487,20 +489,23 @@ Found while planning:
 <!-- bkit:task 14 end -->
 <!-- bkit:task 15 start -->
 
-- [ ] **TASK 15:** A consumer keeps Codex read-only with `sandbox_mode = "read-only"`, `bkit upgrade` writes the `bkit` profile beside it, and the new advisory then says to remove the read-only line, without saying that this turns on network, `.git` and home folder writes
+- [ ] **TASK 15:** `bkit check` and `providers.md` say that `sandbox_mode` overrides `default_permissions`, but Codex 0.179.0 does the opposite inside one file, so the advice can cost a consumer a stricter setting
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/after/host-permissions.ts:259` · **Round:** 2
-  - **DONE WHEN:** with `sandbox_mode = "read-only"`, in either quote style, no `bkit check` finding for the project or the home Codex file advises removing it; if a finding is still raised, it says that read-only is stricter than the `bkit` profile and stays. `"workspace-write"` and `"danger-full-access"` keep today's advisory. `.bkit/core/.bkit/providers.md:86` names the same exception. The changed text has the owner's recorded approval as a sensitive-file change, and `dist/` and the mirrors are rebuilt
+  - **APPROVED by the owner on 2026-12-30 ("Q69 A", https://github.com/cbartens/bkit/issues/1282#issuecomment-8216617295):** the change of `.bkit/core/engine/checks/after/host-permissions.ts` in the first two points of DONE WHEN, and no more.
+  - **DONE WHEN:** (1) A project or home Codex file that holds both `sandbox_mode` and `default_permissions` gets one advisory. It says that Codex uses `default_permissions` and ignores `sandbox_mode`, how to keep either one, and that the `bkit` profile lets commands use the network and write to `.git`, `~/.cache/bkit` and `~/.local/share/direnv/allow`. (2) A project file that holds `sandbox_mode` or `[sandbox_workspace_write]` and no `default_permissions` gets one new advisory: bkit left these settings alone and added no profile, feature worktrees need write access to `.git`, and removing them and running `bkit upgrade` adds the `bkit` profile, with the same list of what it allows. (3) `.bkit/core/.bkit/providers.md` says the same: no sentence there claims that `sandbox_mode` overrides `default_permissions`. `dist/` and the mirrors are rebuilt
   - **TEST FIRST:**
-    - `.bkit/core/engine/checks/after/host-permissions.test.ts` `never advises removing a read-only sandbox_mode from a Codex config` fails on the action "Remove legacy sandbox_mode" being returned for a project file, and for a home file, that holds `sandbox_mode = "read-only"` and `default_permissions`
+    - `.bkit/core/engine/checks/after/host-permissions.test.ts` `says that Codex ignores sandbox_mode beside default_permissions and how to keep either` fails on the text "silently overrides default_permissions" for a project file and for a home file
+    - `.bkit/core/engine/checks/after/host-permissions.test.ts` `says that bkit left a project's older Codex sandbox settings alone` fails on no finding for a project file with only `sandbox_mode = "read-only"`, and for one with only `[sandbox_workspace_write]`
 
 <!-- bkit:task 15 end -->
 <!-- bkit:task 16 start -->
 
-- [ ] **TASK 16:** A consumer turns Codex's network off with `[sandbox_workspace_write] network_access = false`, and `bkit upgrade` adds a selected profile with `network.enabled = true` that takes its place, with no warning
-      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/install/codex-config.ts:48` · **Round:** 2
-  - **DONE WHEN:** no agent can settle this, because the owner's answer Q66 B limits `codex-config.ts` to its last round: a further gap in that file is reported, not fixed. The owner decides: A) the merge adds no `network.enabled` while the consumer's file holds `network_access = false`, or B) the file stays as it is, and `bkit check` and `providers.md` say that the `bkit` profile opens the network although `network_access = false` is set
+- [ ] **TASK 16:** A project keeps Codex read-only or offline with its older settings, and `bkit upgrade` switches them off by selecting the `bkit` profile, with no warning
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/install/codex-config.ts:48` · **Round:** 2
+  - **Decided by the owner on 2026-12-30 ("Q69 A", https://github.com/cbartens/bkit/issues/1282#issuecomment-8216617295):** one more round on `codex-config.ts`, for this rule only. It replaces the limit of "Q66 B" for this task.
+  - **DONE WHEN:** when the file uses `sandbox_mode` or `sandbox_workspace_write` at its root, in any TOML form, and sets no `default_permissions`, the merge adds neither `default_permissions` nor any entry under `[permissions.bkit]`. It still adds `approval_policy` and the four `codex_app` approvals. A file that sets `default_permissions`, or uses none of the older settings, merges as before. `sandbox_mode` inside another table, a comment or a string does not count
   - **TEST FIRST:**
-    - `.bkit/core/engine/install/codex-config.test.ts` `adds no network entry while the consumer's legacy sandbox table turns the network off` fails on `network.enabled = true` in the merged text of a file that holds `[sandbox_workspace_write]` with `network_access = false`
+    - `.bkit/core/engine/install/codex-config.test.ts` `adds no bkit profile while a project uses Codex's older sandbox settings` fails on `default_permissions = "bkit"` in the merged text of a file with `sandbox_mode = "read-only"`, of one with `sandbox_mode = "danger-full-access"` and of one with only `[sandbox_workspace_write]` and `network_access = false`
 
 <!-- bkit:task 16 end -->
 <!-- bkit:group 6 end -->
