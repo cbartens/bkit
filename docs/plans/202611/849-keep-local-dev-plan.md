@@ -1044,7 +1044,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 16 start -->
 
-- [ ] **TASK 16:** The owner (or a debug run in place on `dev`) deletes or moves a tracked file without staging it, another close lands a change to that file, and the sync silently puts the file back and reports `synced`
+- [x] **TASK 16:** The owner (or a debug run in place on `dev`) deletes or moves a tracked file without staging it, another close lands a change to that file, and the sync silently puts the file back and reports `synced`
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/local-dev.ts:227` · **Round:** 1
   - **DONE WHEN:** When the main checkout is on `dev` and an unstaged deletion touches a file the update changes, the sync moves nothing and reports `blocked: edited-files` with the file named in the log. An unrelated deletion still fast-forwards and stays deleted. The staged check stays as it is.
   - **TEST FIRST:**
@@ -1064,7 +1064,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 <!-- bkit:task 17 end -->
 <!-- bkit:task 18 start -->
 
-- [ ] **TASK 18:** The run's own commit gives up after 5 seconds beside a slow merge, and can move `dev` behind somebody else's commit when the reflog misses the last move
+- [x] **TASK 18:** The run's own commit gives up after 5 seconds beside a slow merge, and can move `dev` behind somebody else's commit when the reflog misses the last move
       **Severity:** LOW · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:752` · **Round:** 1
   - **UPDATE:** `commitOwnSet` in `.bkit/core/engine/commands/workflow/ledgers.ts`: the three LOW points of the landing review of Group 7. 1) Wait 30 seconds for a foreign `index.lock` instead of 5, as a named entry of `TIMEOUTS`. 2) In `commitFromHead`, use the reflog answer of `headBefore` only when it is one of `parents` or equals `base`, else `parents[0]`
   - **UPDATE:** `commitOwnSet` in `.bkit/core/engine/commands/workflow/ledgers.test.ts`: add the regression test `commitOwnSet > a foreign index.lock stays in place and nothing is committed`, with the wait mocked to a short time. It passes on today's code, so it is not a `TEST FIRST` test
