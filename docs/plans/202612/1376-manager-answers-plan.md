@@ -103,6 +103,20 @@ If any of them is false, or the manager is unsure, the owner decides.
 | A manager answer on a guard file is refused when a line of `shell-permissions.test.ts` went | unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 10 |
 | The summary reads `FAIL` when the approved guard fix names only a case file or the hook folder and a case went | unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 10 |
 | The word-limit update refuses `--manager-issue=<N>` and names the correct form | unit | `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` | 9 |
+| workflows summary keeps the guard FAIL after the build is started again | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 11 |
+| apply --by=manager compares the cases when the question names shell-lex.js or a host deny list | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| apply --by=manager refuses a consumer's own hook when there are no must-block cases | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 13 |
+| the owner keeps named env files, key files and the other CI and deployment files | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 14 |
+| apply --by=manager compares the cases when the question names the shell lexer | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 15 |
+| a guard fix that names the shell lexer gives FAIL when a case went | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 15 |
+| host permission and hook registration files stay with the owner | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 16 |
+| record --by=manager refuses a host permission or hook registration file | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 16 |
+| CI, deployment and secret files of other common hosts stay with the owner | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 17 |
+| apply --by=manager refuses an edit guard fix when a line of its test went | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 18 |
+| an edit guard fix gives FAIL when a line of its test went | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 18 |
+| the owner keeps the CI, secret and script files that the landing review of group 2 listed | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 19 |
+| the sensitive-file Fix now row is the manager's and the pause rows say what the engine cannot recognise | Unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 19 |
+| a failed word check names the manager's share of a raise | Unit | `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` | 19 |
 
 ## Out of Scope
 
@@ -161,6 +175,9 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **Assumption:** a raise counts the sum of the word ceilings that rise, and a ceiling that falls does not offset it → a different count would change which raises pass 250.
 - **The word limits of this build need the owner's yes:** the build stops and posts the exact old and new counts for `rules`, `prompts` and `workflows`. No unrelated text is trimmed to make room.
 - **Landing review of group 1** (the manager's `Fix now`, 30 December 2026; `Decision order` step 2): the last task of group 2 closes its two findings, and the task before it takes the small fix in the word-limit script, because a task holds at most three test files. Both stay inside the files that Q24 A and Q26 A approved, and the must-block cases are only read.
+- **Host permission files go to the owner** (`Decision order` step 2): one challenge finding wanted the must-block comparison for `.claude/settings.json` and `.codex/rules/bkit.rules`, another wanted them owner-only. The must-block cases test the hook scripts and not these files, so a comparison would not notice a dropped deny rule.
+- **Landing review of group 2** (the manager's order, 30 December 2026; `Decision order` step 6): its three LOW points are one task beside the challenge findings that change the same pattern.
+- **Open: `workflows.ts` for Task 11.** The summary gets only the current run's rows from its caller, `.bkit/core/engine/commands/workflow/workflows.ts`, which is not on the approved file list → Task 11 waits until the manager allows that file.
 
 ## Alternative Approaches & Recommendations
 
@@ -394,3 +411,116 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 <!-- bkit:task 10 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings: files that stay with the owner
+
+<!-- bkit:task 14 start -->
+
+- [ ] **TASK 14:** A manager approves a change to `config/prod.env`, `.aws/credentials` or `.travis.yml` by mistake, and the engine records it instead of sending it to the owner
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1423` · **Round:** 1
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `config/prod.env`, `.aws/credentials`, `.travis.yml`, `bitbucket-pipelines.yml`, `deploy.sh`, `.buildkite/pipeline.yml`, `cloudbuild.yaml`, `config/master.key`, `certs/server.pem`, `id_rsa`, `service-account.json`, `bin/deploy`, `Procfile`, `render.yaml` and `Pulumi.yaml`. Keep every path that the existing tests leave with the manager, `process.env`, `import.meta.env` and the plan's five excluded paths out of the pattern
+  - **DONE WHEN:** `whoMayAnswer` gives the owner every path named in this task for a `Fix now` and for a plan-review `Accept`, while `process.env`, `import.meta.env` and `docs/deployments.md` still do not match
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `the owner keeps named env files, key files and the other CI and deployment files` fails on `config/prod.env` going to the manager
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 16 start -->
+
+- [ ] **TASK 16:** A manager approves a change to a host permission or hook-registration file that drops a deny rule or unhooks the guard, and no engine check sends it to the owner
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1423` · **Round:** 1
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match the files that hold a host's permissions or register its hooks: `settings.json` of `.claude/`, `hooks.json` and `cli.json` of `.cursor/`, `hooks.json` and `rules/bkit.rules` of `.codex/`, `opencode.json` of `.opencode/` and `hooks.json` of `.agents/plugins/bkit/`, each as the installed copy and as the source under `.bkit/shared/`. The hook scripts themselves are not in this task: the must-block comparison covers them
+  - **READ:** `.bkit/core/hooks/guardrails-tiers.js`: its list of live hook and permission files. Do not change it
+  - **DONE WHEN:** a manager's `Fix now`, `Accept` of a plan review and debug `Approve` that name one of these source or installed files are refused with exit 7 and go to the owner
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `host permission and hook registration files stay with the owner` fails on a `Fix now` for `.bkit/shared/.claude/settings.json` returning by manager
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `record --by=manager refuses a host permission or hook registration file` fails on the debug approval being recorded
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [ ] **TASK 17:** In a consumer repo a manager approves an edit to a CI, deployment or secret file with a common name that the owner-only pattern does not list
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:1423` · **Round:** 1
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `.drone.yml`, `buildspec.yml`, `railway.json`, `firebase.json`, `cdk.json`, `charts/app/values.yaml`, `config/deploy.yml`, `tools/deploy.sh`, `config/secret.json` and `.sops.yaml`, besides the names of Task 14. Keep every path that the existing tests leave with the manager, `process.env`, `import.meta.env` and the plan's five excluded paths out of the pattern
+  - **DONE WHEN:** each file named in this task and in Task 14 goes to the owner for `Fix now`, a plan review `Accept` and a debug `Approve`, the paths the plan excludes still do not match, and no old match over `git ls-files` is lost
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `CI, deployment and secret files of other common hosts stay with the owner` fails on a `Fix now` for `bitbucket-pipelines.yml` returning by manager
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 19 start -->
+
+- [ ] **TASK 19:** Close the three LOW points of the landing review of group 2
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `.travis.yml`, `bitbucket-pipelines.yml`, `.buildkite/`, `.drone.yml`, `secret.json`, `config/secret.yml`, `.secrets`, `*.pem`, `*.key`, `id_rsa`, `id_ed25519`, `deploy.sh`, `bin/deploy.sh`, `release.sh` and `bin/release.sh`. The files that the tests keep with the manager today stay there: `src/publish.ts`, `docs/releases.md`, `docs/deployments.md`, `docs/security.md`, `release-workflow.test.ts` and the others. If an ordinary source, test or doc file of this repo matches, narrow the pattern
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: rows `workflow:build.sensitive-file` and `workflow:debug.sensitive-file` say that the engine refuses the files it recognises by name, and the manager asks the owner about any other file of these kinds
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: row `prompt:sensitive-file-fix-now` gets the group and the record of the row `prompt:sensitive-file-blocked` (Group 2, `decision-answer` with `by: manager`, `step`, and `goal`). Keep its last column
+  - **UPDATE:** `.claude/commands/manage.md`: with the other four `manage` prompts that Task 8 names, change text only where it states that the engine's refusal is the only sign to ask the owner, with the same text in all five
+  - **UPDATE:** `RAISE` in `scripts/gate/bkit-text-ceiling.mjs`: name the manager's share too, as the `update` output does. Keep the words `Only the owner approves a raise`, which four assertions in `agent-text-ceiling.test.ts` expect; that file is not one whose assertions may change
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts`: the assertions that keep `prompt:sensitive-file-fix-now` in Group 4, and the row counts. Log each as `REWRITTEN TEST`
+  - **UPDATE:** `dist/cli.js`: with the installed copies, the render snapshots and `.bkit/version`, run the repo's own commands. The word counts stay at or below `rules` 6095, `prompts` 89731 and `workflows` 59146. If a counted prompt would grow, leave it and say so in the log
+  - **DEPENDS ON:** 14, 16, 17
+  - **DONE WHEN:** the three tests pass, no old match of `OWNER_ONLY_PROTECTED_PATH` at `ad9f99c2b` over `git ls-files` is lost, and the task log lists every file of this repo that only the new pattern matches, with no ordinary source, test or doc file among them
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `the owner keeps the CI, secret and script files that the landing review of group 2 listed` fails on `.travis.yml` going to the manager
+    - `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` `the sensitive-file Fix now row is the manager's and the pause rows say what the engine cannot recognise` fails on `prompt:sensitive-file-fix-now` standing in Group 4
+    - `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` `a failed word check names the manager's share of a raise` fails on the message naming only the owner
+
+<!-- bkit:task 19 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings: guard fixes
+
+<!-- bkit:task 11 start -->
+
+- [ ] **TASK 11:** A manager approves a guard fix, the fix drops a "must be blocked" case, the summary reads `FAIL`, and starting the build again makes that `FAIL` disappear
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:864` · **Round:** 1
+  - **DONE WHEN:** the build and debug summaries compare the "must be blocked" cases when any run in `status.jsonl` holds a manager approval of a guard file, not only the current run, unless a newer owner answer covers the same question
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `workflows summary keeps the guard FAIL after the build is started again` fails on the second run's summary not naming the removed case
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [ ] **TASK 12:** A manager approves a change to `shell-lex.js`, the part of the guard that splits shell commands, and the answer is recorded although a "must be blocked" case is already gone
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:453` · **Round:** 1
+  - **UPDATE:** `GUARD_FILE` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match `shell-lex.js` and `antigravity-hook.js`. The files that hold a host's deny list go to the owner through Task 16, so they need no comparison
+  - **DONE WHEN:** `namesGuardFile` is true for every source the guard is built from (`shell-lex.js` and `antigravity-hook.js` included) and stays false for `src/hooks/useThing.ts`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager compares the cases when the question names shell-lex.js or a host deny list` fails on the answer being recorded with a case removed
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [ ] **TASK 13:** In a consumer's repo a manager approves a change to the consumer's own hook, `.claude/hooks/block-prod.cjs`, and the engine records it although there are no cases to compare
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:454` · **Round:** 1
+  - **DONE WHEN:** a manager's `Fix now` on a named file in a host's hook or plugin folder is refused with exit 7 when the repo has no cases to compare, and nothing is written
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a consumer's own hook when there are no must-block cases` fails on the answer being recorded
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 15 start -->
+
+- [ ] **TASK 15:** A manager approves a fix to the guard's shell lexer after a must-block case was removed, because the comparison does not know that file
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:453` · **Round:** 1
+  - **DONE WHEN:** a manager answer whose question names `.bkit/core/hooks/shell-lex.js` starts the must-block comparison in `decisions apply`, `decisions record` and the summary, and the `namesGuardFile` cases that must stay false still return false
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager compares the cases when the question names the shell lexer` fails on the answer being accepted with a must-block case removed
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `a guard fix that names the shell lexer gives FAIL when a case went` fails on the verdict reading CONCERNS instead of FAIL
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 18 start -->
+
+- [ ] **TASK 18:** A manager approves a fix to the edit guard whose own must-block test was weakened, because the comparison reads only the shell guard's tests
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:462` · **Round:** 1
+  - **UPDATE:** `GUARD_FILE` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match the edit guard (`gateguard-engine.js` and its installed copies)
+  - **UPDATE:** `CASE_TEST` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match the `gateguard-*` tests under `.bkit/core/engine/audits/hooks/`
+  - **READ:** `.bkit/core/engine/audits/hooks/gateguard-parity.integration.test.ts`: the must-block test. Do not change it
+  - **DONE WHEN:** a manager answer that names the edit guard's source or an installed copy starts the comparison, and a changed or removed line in a `gateguard-*` test under `.bkit/core/engine/audits/hooks/` refuses the answer and makes the summary read `FAIL`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses an edit guard fix when a line of its test went` fails on the answer being accepted with the line removed
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `an edit guard fix gives FAIL when a line of its test went` fails on the verdict reading CONCERNS instead of FAIL
+
+<!-- bkit:task 18 end -->
+<!-- bkit:group 4 end -->
