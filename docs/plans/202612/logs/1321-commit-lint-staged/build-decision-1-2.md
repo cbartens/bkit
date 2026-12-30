@@ -38,3 +38,6 @@ B) Fix now — one more fix round runs before the build moves on, and the fix of
 C) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — it follows your answer to Q1
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2026-12-30):
+> Q49 A
