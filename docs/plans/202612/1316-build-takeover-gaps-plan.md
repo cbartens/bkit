@@ -258,7 +258,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** A group gate that is red on a later group's test and also on a stage that writes no report (`prose`, `slop`, `instructions`, `mirror`, `graph`, `tables`) prints `continue`, so the build leaves the group with its own red unfixed
+- [x] **TASK 6:** A group gate that is red on a later group's test and also on a stage that writes no report (`prose`, `slop`, `instructions`, `mirror`, `graph`, `tables`) prints `continue`, so the build leaves the group with its own red unfixed
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/loops.ts:40` · **Round:** 1
   - **DONE WHEN:** a group gate that failed for any reason besides a later group's planned test starts a fix round. The owner decided how ("Q50 A", `docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-2.md` Q1 and Q2): in both gate scripts, every failed stage that has no report of its own writes a JUnit case that names the stage. What passes and what fails does not change. One sentence in `.bkit/core/.bkit/workflows.md` § Group gate says that a project's own check must report every failed stage. A stage that wrote its own failing case gets no second one, because an extra failure would start a fix round for a later group's test. In the template, a stage that a consumer adds reports its failure without further code
   - **TEST FIRST:**
@@ -268,7 +268,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 <!-- bkit:task 6 end -->
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** A regression in `other suite > gate assertion` goes on without a fix round, because a later task plans the bare name `gate assertion` in the same file
+- [x] **TASK 7:** A regression in `other suite > gate assertion` goes on without a fix round, because a later task plans the bare name `gate assertion` in the same file
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/loops.ts:54` · **Round:** 1
   - **DONE WHEN:** one planned test covers at most one failing test. When a bare planned name fits several failing tests of its file, `loops next` prints `fix`.
   - **TEST FIRST:**
@@ -289,7 +289,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 <!-- bkit:task 8 end -->
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** A converter that keeps a condition's words but adds an exception to them passes the check, so the build drops part of what the owner accepted
+- [x] **TASK 9:** A converter that keeps a condition's words but adds an exception to them passes the check, so the build drops part of what the owner accepted
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1285` · **Round:** 1
   - **DONE WHEN:** outside `### Dropped`, a condition counts only when a whole plan item equals it after the formatting differences of Task 8 are removed. Under `### Dropped`, a link to the replacing comment may follow it. Tasks 8 and 9 change the same comparison, so build them together.
   - **TEST FIRST:**
