@@ -1,0 +1,11 @@
+{"type":"workflow-started","workflow":"plan","at":"2026-12-30T02:10:00Z","parentSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994","progress":"8f7da5c059f022e5168d5175b1d1c0700a7b87c405a473e70bab560a83480c80","limits":{"plan.escalate":{"ask":true,"maxEscalate":3}}}
+{"type":"session","workflow":"plan","at":"2026-12-30T02:10:00Z","platform":"claude-code","session":"fp:0e74dafaf218"}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:00Z","noun":"runtime","verb":"row","flags":["workflow","base-sha","file"]}
+{"type":"runtime-resolved","workflow":"plan","at":"2026-12-30T02:10:00Z","runtime":"CLOUD_CLAUDE","runtimeWorktrees":false,"runtimeDevPushes":false,"runtimeGithubCli":false,"runtimeGithubCliExit":1,"runtimeGithubCliErr":"  - Token scopes: none","baseSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994"}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:01Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:07Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file","design"]}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:07Z","noun":"steps","verb":"done","flags":["file","workflow","step","commit"]}
+{"type":"step-done","workflow":"plan","step":"plan-start-workflow","status":"DONE","at":"2026-12-30T02:10:07Z","parentSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"plan","at":"2026-12-30T02:10:08Z","noun":"steps","verb":"finish","flags":["file","workflow","step","required-derived-artifact","message","number","post","title","link-ref"]}
+{"type":"engine-action","action":"comment","key":"plan/1/plan-worktree-setup/-/-/comment","hash":"6118713b18d8090163732be004488a47999a96717b131d249fdd8a3760b4f68a","ref":"https://github.com/cbartens/bkit/issues/793#issuecomment-8206996437","at":"2026-12-30T02:10:09Z"}
+{"type":"step-done","workflow":"plan","step":"plan-worktree-setup","status":"DONE","at":"2026-12-30T02:10:09Z","parentSha":"703c1a6c38e861fd87c0e4dc33b0fb27f070c994","artifacts":["docs/plans/202612/logs/793-search-ledger-rows/plan-input-1.md"]}
