@@ -1024,3 +1024,128 @@ process.exit(1);
     expect(sectionOf(md)).toContain("Built from a plan you haven't reviewed");
   });
 });
+
+/**
+ * The shipped ledger searches, run through the built CLI in a scratch checkout: the pending-items
+ * line of `bkit-ship.md` Step 6 and the Step 4 block of `bkit-plan.md`.
+ */
+describe("shipped ledger search lines (built CLI)", () => {
+  const PLAN_MD = path.join(REPO_ROOT, ".bkit", "core", "workflows", "bkit-plan.md");
+  const LOGDIR = `docs/plans/202612/logs/${FID}`;
+
+  const ledgerRow = (kind: string, key: string, ts: number, fields: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schema: 3,
+      ts,
+      kind,
+      key,
+      repo: "o/r",
+      bkit: { version: "6.0.0" },
+      by: { workflow: "build", step: "manual" },
+      summary: `Summary of ${key}.`,
+      ...fields,
+    });
+
+  const put = (rel: string, lines: string[]) => {
+    const file = path.join(worktree, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${lines.join("\n")}\n`);
+  };
+
+  /** Run `script` in the checkout with the placeholders filled. */
+  function runShipped(script: string) {
+    expect(fs.existsSync(BKIT_BIN), "dist/cli.js missing — run the build").toBe(true);
+    expect(spawnSync("git", ["init", "-q", worktree]).status).toBe(0);
+    const filled = script
+      .replaceAll("{BKIT}", realBkit())
+      .replaceAll("{WORKTREE_PATH}", worktree)
+      .replaceAll("{OUTBOX}", path.join(tmpDir, "outbox"))
+      .replaceAll("{QUERY}", "zebra walrus")
+      .replaceAll("{YYYYMM}", "202612")
+      .replaceAll("{FID}", FID);
+    const res = spawnSync("bash", ["-c", filled], { cwd: worktree, encoding: "utf-8" });
+    expect(res.status, res.stderr).toBe(0);
+  }
+
+  it("the shipped pending-items line writes each deferral of the feature once, as its current row", () => {
+    const deferral = (key: string, ts: number, fields: Record<string, unknown>) =>
+      ledgerRow("deferral", key, ts, fields);
+    const current = deferral("twice-written", 1003, { references: [FID], status: "TRIAGED" });
+    const single = deferral("once-written", 1002, { references: [FID], status: "OPEN" });
+    put("docs/deferrals.jsonl", [
+      deferral("twice-written", 1001, { references: [FID], status: "OPEN" }),
+      single,
+      current,
+      deferral("another-feature", 1004, { references: ["999-other"], status: "OPEN" }),
+    ]);
+
+    runShipped(extractStepLine(/^## .*Step 6 —/m, 'cd "{WORKTREE_PATH}" && "{BKIT}" context '));
+
+    const written = fs
+      .readFileSync(path.join(tmpDir, "outbox", "ship-pending-items.md"), "utf-8")
+      .split("\n")
+      .filter(Boolean);
+    expect(written.sort()).toEqual([current, single].sort());
+  });
+
+  it("the shipped plan Step 4 searches write the four related files with only matching rows", () => {
+    const hit = { summary: "zebra walrus" };
+    put("docs/deferrals.jsonl", [
+      ledgerRow("deferral", "deferral-word-hit", 1001, hit),
+      ledgerRow("deferral", "deferral-names-issue", 1002, { references: ["#412"] }),
+      ledgerRow("deferral", "deferral-miss", 1003),
+    ]);
+    put("docs/failures.jsonl", [
+      ledgerRow("failure", "failure-word-hit", 1001, hit),
+      ledgerRow("failure", "failure-miss", 1002),
+    ]);
+    put("docs/knowledge.jsonl", [
+      ledgerRow("knowledge", "lesson-word-hit", 1001, hit),
+      ledgerRow("knowledge", "lesson-names-changed-file", 1002, { references: ["src/export.ts"] }),
+      ledgerRow("knowledge", "lesson-retired", 1003, hit),
+      ledgerRow("knowledge", "lesson-miss", 1004),
+      ledgerRow("knowledge", "lesson-retired", 1005, { status: "SUPERSEDED" }),
+    ]);
+    put("docs/decisions.jsonl", [
+      ledgerRow("decision", "decision-word-hit", 1001, hit),
+      ledgerRow("decision", "decision-retired", 1002, hit),
+      ledgerRow("decision", "decision-miss", 1003),
+      ledgerRow("decision", "decision-retired", 1004, { status: "SUPERSEDED" }),
+    ]);
+    put(`${LOGDIR}/plan-v1-draft.md`, [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Export",
+      "",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Export the rows",
+      "  - **UPDATE:** `src/export.ts`: the export",
+      "<!-- bkit:task 1 end -->",
+      "",
+      "<!-- bkit:group 1 end -->",
+    ]);
+
+    const content = fs.readFileSync(PLAN_MD, "utf-8");
+    const step4 = content.slice(content.search(/^## .*Step 4 —/m));
+    const block = [...step4.slice(0, step4.indexOf("\n### ")).matchAll(/```bash\n([\s\S]*?)```/g)]
+      .map((m) => m[1]!)
+      .find((b) => b.includes("context ledger-scan"));
+    expect(block, "Step 4 ledger search block not found").toBeDefined();
+    runShipped(block!);
+
+    const expected = {
+      "related-knowledge.md": ["lesson-word-hit", "lesson-names-changed-file"],
+      "related-decisions.md": ["decision-word-hit"],
+      "related-deferrals.md": ["deferral-word-hit", "deferral-names-issue"],
+      "related-failures.md": ["failure-word-hit"],
+    };
+    for (const [name, keys] of Object.entries(expected)) {
+      const file = path.join(worktree, LOGDIR, name);
+      expect(fs.existsSync(file), `Step 4 writes ${name}`).toBe(true);
+      const text = fs.readFileSync(file, "utf-8");
+      for (const key of keys) expect(text, name).toContain(key);
+      expect(text, name).not.toMatch(/(?:deferral|failure|lesson|decision)-(?:miss|retired)/);
+    }
+  });
+});

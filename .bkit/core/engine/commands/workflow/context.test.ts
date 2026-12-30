@@ -655,7 +655,15 @@ describe("humanBytes", () => {
 // ---------------------------------------------------------------------------
 
 describe("bkit context ledger-scan (#427 T3)", () => {
-  const row = (n: number, text: string) => JSON.stringify({ key: `DE-${n}`, note: text });
+  const row = (n: number, text: string, fields: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schema: 3,
+      ts: 1000 + n,
+      kind: "deferral",
+      key: `DE-${n}`,
+      note: text,
+      ...fields,
+    });
 
   async function scan(terms: string, srcLines: string[] | null, ...extra: string[]) {
     const dir = fs.mkdtempSync(path.join(tmpDir, "ledger-"));
@@ -707,13 +715,6 @@ describe("bkit context ledger-scan (#427 T3)", () => {
     const { out } = await scan("clamp artifact", rows);
     expect(out).not.toContain("TRUNCATED");
     expect(out.split("\n").filter(Boolean)).toEqual([rows[2], rows[0]]);
-  });
-
-  it("keeps a literal tab inside a matching JSONL line intact", async () => {
-    const tabbed = '{"key":"DE-9","note":"clamp\tartifact\tsplit"}';
-    expect((await scan("clamp artifact", [tabbed])).out.split("\n").filter(Boolean)).toEqual([
-      tabbed,
-    ]);
   });
 
   it("writes None. when nothing matches and when the ledger is absent", async () => {
@@ -793,6 +794,259 @@ describe("bkit context ledger-scan (#427 T3)", () => {
     expect(help).toMatch(/\bwhole\b/i);
     expect(help).toContain("--brief");
     expect(help).toMatch(/reader|subagent|downstream|field|full|omit/i);
+  });
+
+  const FID = "1156-update-step-engine";
+  /** The six compound words of the #1156 plan run: no fixture row below holds two of them. */
+  const RUN_WORDS =
+    "finding-results verdict update-results apply-review review-findings steps-finish";
+  const CHANGED = ".bkit/core/workflows/bkit-plan.md";
+  /** Changes, creates and deletes one file each, reads another, and ends in a stray marker. */
+  const PLAN = [
+    "# Plan",
+    "",
+    "## Agent Execution Runbook",
+    "",
+    "<!-- bkit:group 1 start -->",
+    "### TASK GROUP 1: Judge findings",
+    "",
+    "<!-- bkit:task 1 start -->",
+    "- [ ] **TASK 1:** Judge each finding",
+    "  - **CREATE:** `src/engine/new-search.ts`: the search",
+    `  - **UPDATE:** \`Step 4\` in \`${CHANGED}\`: the searches`,
+    "  - **DELETE:** `src/engine/old-search.ts`: the old search",
+    "  - **READ:** `docs/security.md`: input checks",
+    "<!-- bkit:task 1 end -->",
+    "",
+    "<!-- bkit:group 1 end -->",
+    "",
+    "<!-- bkit:task 9 end -->",
+    "",
+  ].join("\n");
+
+  const deferral = (key: string, ts: number, fields: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      schema: 3,
+      ts,
+      kind: "deferral",
+      key,
+      summary: `Summary of ${key}.`,
+      description: "Long description that a one-line entry leaves out.",
+      status: "OPEN",
+      ...fields,
+    });
+
+  const planScan = (srcLines: string[], terms = RUN_WORDS, fid = FID) =>
+    scan(
+      terms,
+      srcLines,
+      `--plan=${write("plans/plan.md", PLAN)}`,
+      `--fid=${fid}`,
+      "--log=clamp.jsonl",
+    );
+  const linesWith = (out: string, text: string) => out.split("\n").filter((l) => l.includes(text));
+
+  it("writes every matching key once as its current row, words in an older version included", async () => {
+    const versions = Array.from({ length: 45 }, (_, i) =>
+      row(1, `clamp artifact version ${i}`, { ts: 2000 + i }),
+    );
+    const single = row(3, "clamp artifact single");
+    const renamed = row(2, "renamed since", { ts: 3000 });
+    const { out, json } = await scan("clamp artifact", [
+      single,
+      row(2, "clamp artifact before the rename"),
+      ...versions,
+      renamed,
+    ]);
+    expect(out).toBe(`${versions[44]}\n${renamed}\n${single}\n`);
+    expect(json).toMatchObject({ total: 3, kept: 3 });
+  });
+
+  it("ledger-scan --status=ACTIVE leaves out a key whose current row is replaced", async () => {
+    const decision = (n: number, text: string, fields: Record<string, unknown> = {}) =>
+      row(n, text, { kind: "decision", ...fields });
+    const active = decision(2, "clamp artifact kept", { status: "ACTIVE" });
+    const unmarked = decision(3, "clamp artifact with no status");
+    const { out } = await scan(
+      "clamp artifact",
+      [
+        decision(1, "clamp artifact first", { status: "ACTIVE" }),
+        active,
+        unmarked,
+        decision(1, "clamp artifact replaced", { status: "SUPERSEDED", ts: 2000 }),
+      ],
+      "--status=ACTIVE",
+    );
+    expect(out).toBe(`${unmarked}\n${active}\n`);
+  });
+
+  it("ledger-scan --plan lists the open deferrals that name the plan's issue or a file its tasks change", async () => {
+    const issueKeys = [
+      "883-oos-update-steps-applied-check",
+      "1156-oos-build-fix-loop-update-check",
+      "1156-oos-owner-answer-rounds-engine-verdict",
+    ];
+    const fileKeys = ["names-changed-file", "names-created-file", "names-deleted-file"];
+    const { out, json } = await planScan([
+      deferral(issueKeys[0]!, 1, {
+        status: "TRIAGED",
+        references: ["883", "1156", "#1156 — Update step"],
+      }),
+      deferral(issueKeys[1]!, 2, { references: ["#1156 § Constraints and non-goals", "#1000"] }),
+      deferral(issueKeys[2]!, 3, { references: ["#1156", CHANGED] }),
+      deferral(fileKeys[0]!, 4, { remediation: `Update \`${CHANGED}:402\` with it.` }),
+      deferral(fileKeys[1]!, 5, { references: ["src/engine/new-search.ts"] }),
+      deferral(fileKeys[2]!, 6, { remediation: "Remove `src/engine/old-search.ts`." }),
+      deferral("names-folder-above", 100, { references: [".bkit/core/workflows/"] }),
+      deferral("names-another-issue", 101, { references: ["#11560", "docs/other.md"] }),
+    ]);
+
+    const at = (key: string) => {
+      const found = linesWith(out, key);
+      expect(found, `${key} is listed once`).toHaveLength(1);
+      return out.indexOf(found[0]!);
+    };
+    for (const key of [...issueKeys, ...fileKeys, "names-folder-above"]) {
+      expect(linesWith(out, key)[0], key).toContain(`Summary of ${key}.`);
+    }
+    expect(linesWith(out, issueKeys[0]!)[0]).toContain("TRIAGED");
+    expect(Math.max(...issueKeys.map(at))).toBeLessThan(Math.min(...fileKeys.map(at)));
+    expect(Math.max(...fileKeys.map(at))).toBeLessThan(at("names-folder-above"));
+    expect(out).not.toContain("names-another-issue");
+    expect(out).not.toContain("Long description");
+    expect(json).toMatchObject({ total: 0, named: 7 });
+
+    const keyed = await planScan(
+      [
+        deferral("upper-case-reference", 1, { references: ["ENG-123"] }),
+        deferral("lower-case-reference", 2, { references: ["eng-123"] }),
+        deferral("longer-issue-reference", 3, { references: ["ENG-1234"] }),
+      ],
+      RUN_WORDS,
+      "eng-123-slug",
+    );
+    expect(keyed.out).toContain("upper-case-reference");
+    expect(keyed.out).toContain("lower-case-reference");
+    expect(keyed.out).not.toContain("longer-issue-reference");
+  });
+
+  it("ledger-scan --plan leaves out closed rows and rows naming only a file a task reads", async () => {
+    const { out, json } = await planScan([
+      deferral("closed-issue-row", 1, { status: "CLOSED", references: ["#1156"] }),
+      deferral("closed-file-row", 2, { status: "CLOSED", references: [CHANGED] }),
+      deferral("read-file-row", 3, { references: ["docs/security.md"] }),
+      deferral("closed-later-row", 4, { references: ["#1156"] }),
+      deferral("open-issue-row", 5, { references: ["#1156"] }),
+      deferral("no-status-row", 6, { status: undefined, references: ["#1156"] }),
+      deferral("closed-later-row", 7, { status: "CLOSED", references: ["#1156"] }),
+    ]);
+    expect(out).toContain("open-issue-row");
+    expect(out).toContain("no-status-row");
+    for (const key of [
+      "closed-issue-row",
+      "closed-file-row",
+      "read-file-row",
+      "closed-later-row",
+    ]) {
+      expect(out).not.toContain(key);
+    }
+    expect(json).toMatchObject({ total: 0, named: 2 });
+  });
+
+  it("ledger-scan --plan cuts its list with a notice and keeps the issue's rows first", async () => {
+    // The issue's rows are the oldest, so a list ordered by age alone would drop them.
+    const { out, json } = await planScan([
+      ...[1, 2, 3].map((n) => deferral(`issue-row-${n}`, n, { references: ["#1156"] })),
+      ...Array.from({ length: 250 }, (_, i) =>
+        deferral(`file-row-${String(i).padStart(3, "0")}`, 100 + i, { references: [CHANGED] }),
+      ),
+    ]);
+    const entries = linesWith(out, "-row-");
+    expect(entries.length).toBeGreaterThan(3);
+    expect(entries.length).toBeLessThanOrEqual(200);
+    expect(entries.slice(0, 3).every((l) => l.includes("issue-row-"))).toBe(true);
+    expect(Buffer.byteLength(out)).toBeLessThan(52_000);
+    expect(out).toMatch(/\[bkit\][^\n]*\b253\b/);
+    expect(json).toMatchObject({ named: entries.length });
+  });
+
+  it("ledger-scan --plan keeps its whole list when the word matches exceed the 50 KB cut", async () => {
+    const issueKeys = ["issue-row-1", "issue-row-2", "issue-row-3"];
+    const { out, json } = await planScan(
+      [
+        ...issueKeys.map((key, i) => deferral(key, i + 1, { references: ["#1156"] })),
+        ...Array.from({ length: 45 }, (_, i) =>
+          deferral(`match-${i}`, 100 + i, {
+            summary: "clamp artifact",
+            description: "x".repeat(2000),
+          }),
+        ),
+      ],
+      "clamp artifact",
+    );
+    const whole = out.split("\n").filter((l) => l.startsWith("{"));
+    expect(whole.length).toBeGreaterThan(0);
+    expect(whole.length).toBeLessThan(40);
+    const notice = out.indexOf(`kept ${whole.length} of 45 matching lines`);
+    expect(notice).toBeGreaterThan(-1);
+    for (const key of issueKeys) expect(out.indexOf(key)).toBeGreaterThan(notice);
+    expect(json).toMatchObject({ total: 45, named: 3 });
+  });
+
+  it("ledger-scan --plan writes a row that also matches by words once, whole", async () => {
+    const both = deferral("words-and-issue-row", 1, {
+      summary: "clamp artifact",
+      references: ["#1156"],
+    });
+    const { out, json } = await planScan(
+      [both, deferral("issue-only-row", 2, { references: ["#1156"] })],
+      "clamp artifact",
+    );
+    expect(linesWith(out, "words-and-issue-row")).toEqual([both]);
+    expect(linesWith(out, "issue-only-row")).toHaveLength(1);
+    expect(json).toMatchObject({ total: 1, named: 1 });
+  });
+
+  it("ledger-scan --plan refuses a missing plan file or a missing --fid and writes nothing", async () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "ledger-refused-"));
+    fs.writeFileSync(path.join(dir, "src.jsonl"), `${row(1, "clamp artifact")}\n`);
+    fs.writeFileSync(path.join(dir, "related.md"), "previous\n");
+    fs.writeFileSync(path.join(dir, "clamp.jsonl"), '{"stale":true}\n');
+    fs.writeFileSync(path.join(dir, "plan.md"), PLAN);
+    const refused = async (...flags: string[]) => {
+      const r = await run(
+        [
+          "ledger-scan",
+          "--terms=clamp artifact",
+          "--source=src.jsonl",
+          "--artifact=related.md",
+          "--log=clamp.jsonl",
+          "--reset-log",
+          ...flags,
+        ],
+        dir,
+      );
+      expect(r.code).toBe(2);
+      expect(r.err).not.toContain("unknown flag");
+      expect(read(path.join(dir, "related.md"))).toBe("previous\n");
+      expect(read(path.join(dir, "clamp.jsonl"))).toBe('{"stale":true}\n');
+      return r.err;
+    };
+    expect(await refused("--plan=missing-plan.md", `--fid=${FID}`)).toContain("missing-plan.md");
+    expect(await refused("--plan=plan.md")).toContain("--fid");
+  });
+
+  it("ledger-scan reports a malformed matching line and does not write it, and still writes a row with a bad timestamp", async () => {
+    const good = row(1, "clamp artifact");
+    const badTime = row(4, "clamp artifact", { ts: "yesterday" });
+    const { out, err } = await scan("clamp artifact", [
+      good,
+      '{"key":"DE-9","note":"clamp\tartifact\tsplit"}',
+      '["clamp artifact"]',
+      badTime,
+    ]);
+    expect(out.split("\n").filter(Boolean).sort()).toEqual([good, badTime].sort());
+    for (const line of [2, 3, 4]) expect(err).toMatch(new RegExp(`(?:line |:)${line}\\b`));
   });
 });
 

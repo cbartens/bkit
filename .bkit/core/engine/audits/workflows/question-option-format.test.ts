@@ -1279,17 +1279,43 @@ describe("question option format: recommendations name their deciding step", () 
     }
     // One review step serves both rounds (REVIEW_PLAN), so the one Read line reaches both.
     expect(readLineAfter(plan, "Invoke `@bkit-plan-review-1`")).toContain(RELATED);
-    // The file is saved from the decisions ledger and holds every row, never a truncated page.
-    for (const [name, text] of [
-      ["design", design],
-      ["plan", plan],
-    ] as const) {
-      expect(text, `${name} saves the file`).toMatch(
-        /ledgers query --ledger=decisions[^\n]*> "docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md"/,
+    // Design saves the file from the decisions ledger and holds every row, never a truncated page.
+    expect(design, "design saves the file").toMatch(
+      /ledgers query --ledger=decisions[^\n]*> "docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md"/,
+    );
+    expect(design, "design follows pagination").toMatch(/nextCursor[^\n]*null/);
+    expect(design, "design handles unreadable evidence").toMatch(
+      /(?:unreadable|incomplete)[^\n]*related-decisions\.md|related-decisions\.md[^\n]*(?:unreadable|incomplete)/,
+    );
+    // Plan writes the file in Step 4 from a search for the active decisions that match the plan.
+    const fetchStep = section(plan, /Step 4 —/);
+    const reviewStep = section(plan, /Step 5 —/);
+    const decisionSearch = fetchStep
+      .split("\n")
+      .filter((l) => l.includes("context ledger-scan"))
+      .filter((l) => l.includes("--source=docs/decisions.jsonl"))
+      .join("\n");
+    expect(decisionSearch, "plan searches the decisions ledger").toContain("--status=ACTIVE");
+    expect(decisionSearch, "plan writes the file").toContain(
+      `--artifact=docs/plans/{YYYYMM}/logs/{FID}/${RELATED}`,
+    );
+    expect(fetchStep, "Step 4 requires the file").toMatch(
+      /steps finish[^\n]*--required-derived-artifact=docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md/,
+    );
+    expect(reviewStep, "Step 5 is found").not.toBe("");
+    expect(reviewStep, "Step 5 saves no ledger").not.toContain("ledgers query");
+    for (const file of [RELATED, "related-knowledge.md"]) {
+      const name = file.replace(".", "\\.");
+      expect(reviewStep, `Step 5 names an unreadable ${file}`).toMatch(
+        new RegExp(
+          `(?:unreadable|incomplete)[^\\n]*${name}|${name}[^\\n]*(?:unreadable|incomplete)`,
+        ),
       );
-      expect(text, `${name} follows pagination`).toMatch(/nextCursor[^\n]*null/);
-      expect(text, `${name} handles unreadable evidence`).toMatch(
-        /(?:unreadable|incomplete)[^\n]*related-decisions\.md|related-decisions\.md[^\n]*(?:unreadable|incomplete)/,
+    }
+    // A reviewer never reads a whole ledger, and may search one for a row the files miss.
+    for (const prompt of ["bkit-plan-review-1", "bkit-plan-review-2"]) {
+      expect(src(`${PROMPTS}/${prompt}.md`), `${prompt} allows a search`).toMatch(
+        /never a whole ledger;[^\n]*search it for a key or word/,
       );
     }
     // A settled owner answer that new evidence contradicts is asked again.

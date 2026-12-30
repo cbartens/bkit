@@ -3274,6 +3274,62 @@ describe("queryLedger — canonical winners before filtering", () => {
   });
 });
 
+describe("queryLedger — word search over current rows", () => {
+  const line = (key: string, ts: number, summary: string, status?: string) =>
+    JSON.stringify(decisionEvent(key, { ts, summary, ...(status ? { status } : {}) }));
+  const keysOf = (raw: string, filter: { terms: string; status?: string }) =>
+    queryLedger(raw, filter).rows.map((r) => r.key);
+
+  it("ranks current rows by how many search words they hold, newest first on a tie", () => {
+    const raw = [
+      line("two-old", 1000, "zebra walrus"),
+      line("none", 2000, "unrelated"),
+      line("three", 3000, "zebra walrus otter"),
+      line("two-new", 4000, "walrus otter"),
+      line("one", 5000, "zebra only"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus otter" })).toEqual(["three", "two-new", "two-old"]);
+  });
+
+  it("needs two of several search words, or the sole word", () => {
+    const raw = [
+      line("one-of-three", 1000, "zebra only"),
+      line("two-of-three", 2000, "Zebra and Walrus"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus otter" })).toEqual(["two-of-three"]);
+    expect(keysOf(raw, { terms: "ZEBRA" })).toEqual(["two-of-three", "one-of-three"]);
+    // A repeated word is one word, so it still matches on its own.
+    expect(keysOf(raw, { terms: "zebra zebra" })).toEqual(["two-of-three", "one-of-three"]);
+  });
+
+  it("finds a key by the words of an older version and returns only its current row", () => {
+    const raw = [
+      line("renamed", 1000, "zebra walrus"),
+      line("other", 2000, "unrelated"),
+      line("renamed", 3000, "a later wording"),
+    ].join("\n");
+
+    const found = queryLedger(raw, { terms: "zebra walrus" });
+    expect(found.rows).toHaveLength(1);
+    expect(found.rows[0]).toMatchObject({ key: "renamed", ts: 3000, summary: "a later wording" });
+  });
+
+  it("judges status on the current row of a matched key", () => {
+    const raw = [
+      line("retired", 1000, "zebra walrus", "ACTIVE"),
+      line("revived", 2000, "zebra walrus", "SUPERSEDED"),
+      line("unmatched", 3000, "unrelated", "ACTIVE"),
+      line("retired", 4000, "a later wording", "SUPERSEDED"),
+      line("revived", 5000, "a later wording", "ACTIVE"),
+    ].join("\n");
+
+    expect(keysOf(raw, { terms: "zebra walrus", status: "ACTIVE" })).toEqual(["revived"]);
+    expect(keysOf(raw, { terms: "zebra walrus", status: "SUPERSEDED" })).toEqual(["retired"]);
+  });
+});
+
 describe("queryLedger — status default for rows with no status", () => {
   it("a friction, deferral or failure winner with no status matches the OPEN filter", () => {
     const row = (kind: string, key: string, extra: Row = {}) =>
