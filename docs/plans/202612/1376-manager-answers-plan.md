@@ -301,7 +301,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Put the test in the rules, the authority table and the docs
+- [x] **TASK 6:** Put the test in the rules, the authority table and the docs
   - **UPDATE:** `.bkit/core/.agents/rules.md`: put the three-part test in `Owner-only questions` and `Other questions`, and align `Sensitive files`
   - **UPDATE:** `.bkit/instructions.md`: sync the shared wording into it and into the prompts that carry it, with `pnpm instructions:sync` after its dry run
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: in § Managed-run ask-point authority, move `workflow:build.sensitive-file`, `workflow:debug.sensitive-file`, `rule:sensitive-files` and `prompt:sensitive-file-blocked` as the table says, and reword `prompt:sensitive-file-fix-now` to match
