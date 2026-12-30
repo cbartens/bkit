@@ -74,3 +74,9 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T00:13:11Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","agent","artifact","tier","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-plan-gaps-remediate/1/1/comment","hash":"e1a6cbe6260fede2e4b93b2b4372dbf967997e5f55cb220f364f4a3bc809e4d8","ref":"https://github.com/cbartens/bkit/issues/1334#issuecomment-8204417192","at":"2026-12-30T00:14:22Z"}
 {"type":"step-done","workflow":"build","step":"build-plan-gaps-remediate","status":"DONE","at":"2026-12-30T00:14:22Z","parentSha":"5cd809bc089f435d4fe9c48888ba422ef7d0aa37","artifacts":["docs/plans/202612/logs/1334-owner-waits-idle/build-plan-gaps-remediate-1-1-log.md"],"verdict":"FAIL","attempt":1,"group":1,"tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:14:25Z","noun":"loops","verb":"next","flags":["file","workflow","loop","group","outbox","bkit"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:14:31Z","noun":"counters","verb":"derive","flags":["file","workflow","step","position"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:14:31Z","noun":"tests","verb":"base","flags":["log","file","workflow","out","diagnose"]}
+{"type":"test-span","workflow":"build","step":"tests-base","at":"2026-12-30T00:15:22Z","startedAt":"2026-12-30T00:14:32.005Z","endedAt":"2026-12-30T00:15:22.647Z","testMs":50642,"lockWaitMs":0,"outcome":"acquired","slots":null}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:15:38Z","noun":"status","verb":"resume","flags":["workflow","file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T00:16:06Z","noun":"locks","verb":"release","flags":["kind","workflow","fid","month","token"]}
