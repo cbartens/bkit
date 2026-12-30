@@ -1,0 +1,72 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:519` — No task delivers the word-limit raise that Tasks 1, 2, 3 and 5 need. The raise is only a sentence of runbook prose ("The orchestrator runs … after the code step"); no task holds an `UPDATE` line for `scripts/gate/bkit-text-ceiling.json`, and no step of `bkit-build.md` does it.
+  - **Status:** open
+- **P1-2** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:191` — Q1 recommends a departure from an owner decision without naming it. The active decision `1199-neon-defaults-preserve-explicit-pins` says "Use Neon by default on Antigravity, honor explicit model pins, and keep Carbon opt-in", and its description says the owner chose that scope.
+  - **Status:** open
+- **P1-3** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:414` — The new sentence in the five `manage` prompts gives a command that cannot run. It names only `--budget-ms=1200000`, but `bkit tests progress` also requires `--who`, `--checkout`, `--invocation` and `--snapshot`.
+  - **Status:** open
+- **P1-4** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:99` — Four behaviours in the plan's own Edge Cases have no matrix row and no test. They are: a load-wait note that goes stale after 30 seconds, a note that cannot be written or read, a checkout that is not a Git repository, and an Antigravity model list that cannot be read.
+  - **Status:** open
+- **P1-5** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:164` — The claim that the group gate runs right after the code helper is wrong. Verify runs first, and the last group gets no group gate at all: a one-group plan such as this one meets its first gate in Step 10, after the holistic verify.
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:589` — Task 3 leaves out one existing assertion that its edit breaks. Dropping the code helper's `GATE_CALLERS` row takes the filtered list from 4 to 3, but `every prompt that runs bkit tests changed routes exit 81 to a re-run of the command` expects `toHaveLength(4)`.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:188` — After Task 3 the timer sees none of the code helper's own runs. Named test files take no tests lock, and a direct `bkit:test:file` call writes no load-wait note, so neither the `running` state nor the load credit of Task 2 reaches that helper.
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:434` — A test run that hangs while it holds the lock restores the budget for ever. Today that time is charged and the helper expires.
+  - **Status:** open
+- **P1-9** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:664` — The integration test must also set the runtime. `waitForRoom` skips its check off the `LOCAL` runtime, so clearing `BKIT_LOAD_CHECKED` and `CI` is not enough on a cloud machine.
+  - **Status:** open
+- **P1-10** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:38` — Related Issues leaves out the issue this plan extends. #1052 brought in `tests progress` and the lock-wait credit, and the supplied related-issues file shows it closed.
+  - **Status:** open
+- **P1-11** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:565` — One existing test name stops matching what it checks. Task 2 takes `running` out of `helper budget charges held places running work and unknown observations`.
+  - **Status:** open
+- **P1-12** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:574` — Three `TEST FIRST` entries name existing tests that pass today, and the tests step may not rewrite them as planned. Task 2 names `helper budget excludes only the same continuously verified waiter`, and Task 5 names `currency matches a task on a moved symbol` and `currency emits no hunk outside the matched set`.
+  - **Status:** open
+- **P1-13** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:421` — The load-wait note repeats a known fault: a status file written in place while another process reads it. The plan says `waitForRoom` "writes the note, refreshes it at each poll", and never says how.
+  - **Status:** open
+- **P1-14** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:99` — No matrix row covers a stale load-wait note or a note that cannot be written. Both are stated edge cases.
+  - **Status:** open
+- **P1-15** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:126` — The only reader of the changed `tasks currency` output has no test. Task 5 removes `tasks[].hunks` and changes `bkit-build-plan-current.md`, but every Task 5 row tests the command alone.
+  - **Status:** open
+- **P1-16** [OPTIONAL] `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts:445` — Task 3 breaks a count in `local-gate-audit.test.ts` that it does not name. `every prompt that runs bkit tests changed routes exit 81 to a re-run of the command` expects 4 callers, and dropping the code helper's `GATE_CALLERS` row leaves 3.
+  - **Status:** open
+- **P1-17** [OPTIONAL] `plan-v1-draft.md:414` — The new `manage` sentence names one of five required flags. It gives only `--budget-ms=1200000`, while `tests progress` also requires `--who`, `--checkout`, `--invocation` and `--snapshot`.
+  - **Status:** open
+- **P1-18** [OPTIONAL] `plan-v1-draft.md:434` — A hung test run can keep a helper alive without limit. The state `running` restores the whole budget at each check, so a run that holds the tests lock and never ends keeps the helper from expiring; today that time is charged.
+  - **Status:** open
+- **P1-19** [OPTIONAL] `plan-v1-draft.md:331` — The note's checkout must match the resolved path that `tests progress` compares. The verb resolves links with `realpathSync`, and `observeHelper` compares the text exactly.
+  - **Status:** open
+- **P1-20** [OPTIONAL] `plan-v1-draft.md:432` — A killed waiter and its retry count as two live waiters for up to 30 seconds. Both notes are fresh and carry the same name, so the state is `ambiguous` and the time is charged.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `.bkit/core/engine/commands/workflow/junit.test.ts:821` — Existing tests may write notes into the developer's real cache folder. `cacheDir` reads `process.env`, while `waitForRoom` takes its environment as an argument.
+  - **Status:** open
+- **P1-22** [OPTIONAL] `plan-v1-draft.md:102` — Three more stated edge cases have no matrix row. These are a schema 1 snapshot that expires under schema 2, a checkout that is not a Git repository, and an unreadable Antigravity model list.
+  - **Status:** open
+- **P1-23** [OPTIONAL] `plan-v1-draft.md:609` — The second Antigravity test needs a phrase that only the new text holds. Under the default answer C it checks for a reported model and a role left pending, and the current text already says both for an unavailable `swarm` route.
+  - **Status:** open
+- **P1-24** [OPTIONAL] `.bkit/core/.bkit/templates.md:210` — One catalogue line may go stale after Task 3. It says that, without `bkit:gate:changed`, agents run the whole `bkit:gate:static` or `bkit:gate:static-unit`.
+  - **Status:** open
+- **P1-25** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:519` — The word-limit raise has no runbook task. The plan needs `scripts/gate/bkit-text-ceiling.json` raised, but it hands the edit to the orchestrator in a prose paragraph, with no task, no `DONE WHEN` and no build-workflow step that performs it.
+  - **Status:** open
+- **P1-26** [CRITICAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:112` — New error and boundary behaviours have no test row and no planned test. `Edge Cases` and Task 4's `DONE WHEN` promise behaviours that no `Derived Test Matrix` row names: a load-wait note that goes stale after 30 seconds, a note that cannot be written or read, a checkout that is not a Git repository, and an Antigravity model list that cannot be read.
+  - **Status:** open
+- **P1-27** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:570` — Three planned test names already exist in their files. The plan check lists them as "reported only" and counts 0 problems, so they are not blocking.
+  - **Status:** open
+- **P1-28** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:188` — The code helper's own checks can still use up its budget. The assumption covers one run of a single test file, but the new step runs every task test file, lint and a whole-project typecheck in a row, takes no lock and changes no file.
+  - **Status:** open
+- **P1-29** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:448` — The code helper's checks will skip the machine-load wait. Today `bkit tests changed` waits for room before it starts.
+  - **Status:** open
+- **P1-30** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:584` — Task 3 does not update the helper's verdict rules. The new step says all tests, lint and types must pass, but the prompt's `PASS` and `FAIL` lines name only lint and typecheck.
+  - **Status:** open
+- **P1-31** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:434` — The plan does not say whether an expired budget can come back. Activity moves all charged time to `extendedMs`, so a changed file seen after `remainingMs` reached 0 could revive the helper.
+  - **Status:** open
+- **P1-32** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:186` — A hung test that holds the lock keeps restoring the budget. The assumptions mention only a helper that edits in circles.
+  - **Status:** open
+- **P1-33** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:421` — Notes left by killed processes are never removed. A stale note earns no credit, but its file stays in `load-wait/`.
+  - **Status:** open
+- **P1-34** [OPTIONAL] `docs/plans/202612/logs/1401-helpers-stall-recover/plan-v1-draft.md:195` — The case where the fallback model is missing too has no edge-case row. Q1's recommendation says the step then stops and names both models.
+  - **Status:** open
