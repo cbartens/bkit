@@ -37,7 +37,8 @@ const MANAGED: Record<string, string> = {
 
 /** A line without its comment; a `#` inside a quoted string is not one. */
 function uncomment(line: string): string {
-  return (/^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^#"'])*/.exec(line)?.[0] ?? "").trim();
+  const code = /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^#"'])*/.exec(line)?.[0] ?? "";
+  return code.trim();
 }
 
 function keySegments(key: string): string[] {

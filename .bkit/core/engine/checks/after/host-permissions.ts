@@ -8,6 +8,8 @@ import * as path from "node:path";
 import type { PreflightFinding } from "../before/index.js";
 import { parseJson, readTextFile } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
+import { tomlPaths } from "../../install/codex-config.js";
+import { detectInstalledHostModules } from "../../install/hosts.js";
 
 /** Longest an ask rule may be when shown in a finding, in characters. */
 const ASK_ENTRY_MAX = 200;
@@ -256,13 +258,36 @@ function codexTopLevel(text: string): string {
   return text.split(/^\s*\[/m)[0] ?? "";
 }
 
+/** A root string value, written in either TOML quote style. */
 function codexValue(top: string, key: string): string | null {
-  const hit = new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, "m").exec(top);
-  return hit?.[1] ?? null;
+  const hit = new RegExp(`^\\s*${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "m").exec(top);
+  return hit?.[1] ?? hit?.[2] ?? null;
 }
 
+/** Whether the TOML text defines `[permissions.<name>]`, itself or through a sub-table or key. */
+function definesCodexProfile(text: string, name: string): boolean {
+  return tomlPaths(text).some(([table, profile]) => table === "permissions" && profile === name);
+}
+
+/** The literal command prefixes Antigravity's native `Deny` list needs. */
+const ANTIGRAVITY_DENY_GRANTS = [
+  "command(git push --force)",
+  "command(git push -f)",
+  "command(git push origin main)",
+  "command(git stash drop)",
+  "command(git stash clear)",
+  "command(bkit manage end)",
+  "command(./node_modules/.bin/bkit manage end)",
+  "command(sudo)",
+];
+
 // OpenCode has no separate global permission-mode preset; jsonAsks checks its permission rules.
-function alignmentFindings(host: Host, file: string, text: string): PreflightFinding[] {
+function alignmentFindings(
+  host: Host,
+  file: string,
+  text: string,
+  cwd: string,
+): PreflightFinding[] {
   const out: PreflightFinding[] = [];
   const push = (key: string, detect: string, action: string): void =>
     void out.push({
@@ -273,35 +298,31 @@ function alignmentFindings(host: Host, file: string, text: string): PreflightFin
     });
   if (host === "codex") {
     const top = codexTopLevel(text);
-    const policy = codexValue(top, "approval_policy");
-    if (policy !== null && policy !== "never" && policy !== "on-failure") {
-      push(
-        "approval-policy",
-        `approval_policy = "${policy}" makes Codex prompt for commands the guard refuses once.`,
-        `Set approval_policy to "never" or "on-failure" in ${file}, or run Codex with that setting per project. bkit does not write this file.`,
-      );
-    }
-    const reviewer = codexValue(top, "approvals_reviewer");
-    if (reviewer === "user") {
-      push(
-        "approvals-reviewer",
-        `approvals_reviewer = "user" routes every approval to a person.`,
-        `Remove approvals_reviewer or set it to "auto_review" in ${file}. bkit does not write this file.`,
-      );
-    }
     const sandboxMode = codexValue(top, "sandbox_mode");
     const defaultPermissions = codexValue(top, "default_permissions");
+    const sandboxFix = `Remove legacy sandbox_mode and any [sandbox_workspace_write] table from ${file}. Let the project .codex/config.toml that bkit writes supply the \`bkit\` profile, and pick the **\`bkit\`** item in the Codex Desktop picker. bkit does not write ${file}.`;
     if (sandboxMode !== null && defaultPermissions !== null) {
       push(
         "sandbox-override",
         `sandbox_mode = "${sandboxMode}" silently overrides default_permissions = "${defaultPermissions}", so the permission profile does not take effect.`,
-        `Remove legacy sandbox_mode (and any [sandbox_workspace_write] table) from ${file} so default_permissions = "${defaultPermissions}" (for example [permissions.bkit] with extends = ":workspace", ".git" = "write", ".git/hooks" = "read", and network.enabled = true) takes effect. Warning: setting default_permissions = "bkit" with network.enabled = true in ~/.codex/config.toml applies workstation-wide across all Codex repositories. To opt in per repository, configure .codex/config.toml. To opt in per session, put default_permissions = "bkit" and [permissions.bkit] in ~/.codex/bkit.config.toml and run codex --profile bkit, or keep default_permissions = ":workspace" with [permissions.bkit] in ~/.codex/config.toml and run codex -c default_permissions=bkit (never omit default_permissions in ~/.codex/config.toml when defining [permissions.bkit]). Note: .git/config stays writable so Git can update branch tracking config, so setting .git/hooks read-only does not stop Git config directives. bkit-guardrails.cjs catches git config core.hooksPath only in trusted .codex/ repos and does not block direct .git/config edits or core.fsmonitor, core.sshCommand, credential.helper, or diff.external. Use [permissions.bkit] only on trusted repositories. bkit does not write this file.`,
+        sandboxFix,
       );
     } else if (sandboxMode === "workspace-write") {
       push(
         "sandbox-mode",
         `sandbox_mode = "workspace-write" keeps .git read-only, which blocks git worktree add during bkit worktrees setup.`,
-        `Remove legacy sandbox_mode (and any [sandbox_workspace_write] table) from ${file} and add default_permissions = "bkit" with [permissions.bkit] (extends = ":workspace", network.enabled = true) and [permissions.bkit.filesystem.":workspace_roots"] (".git" = "write", ".git/hooks" = "read"). Warning: setting default_permissions = "bkit" with network.enabled = true in ~/.codex/config.toml applies workstation-wide across all Codex repositories. To opt in per repository, configure .codex/config.toml. To opt in per session, put default_permissions = "bkit" and [permissions.bkit] in ~/.codex/bkit.config.toml and run codex --profile bkit, or keep default_permissions = ":workspace" with [permissions.bkit] in ~/.codex/config.toml and run codex -c default_permissions=bkit (never omit default_permissions in ~/.codex/config.toml when defining [permissions.bkit]). Note: .git/config stays writable so Git can update branch tracking config, so setting .git/hooks read-only does not stop Git config directives. bkit-guardrails.cjs catches git config core.hooksPath only in trusted .codex/ repos and does not block direct .git/config edits or core.fsmonitor, core.sshCommand, credential.helper, or diff.external. Use [permissions.bkit] only on trusted repositories. bkit does not write this file.`,
+        sandboxFix,
+      );
+    }
+    if (
+      defaultPermissions !== null &&
+      !defaultPermissions.startsWith(":") &&
+      !definesCodexProfile(text, defaultPermissions)
+    ) {
+      push(
+        "default-permissions",
+        `default_permissions = "${oneLine(defaultPermissions)}" names a profile this file never defines, so projects without that profile cannot load it.`,
+        `Set default_permissions = ":workspace" in ${file}. A project that needs a profile selects it in its own .codex/config.toml. bkit does not write ${file}.`,
       );
     }
     return out;
@@ -310,32 +331,52 @@ function alignmentFindings(host: Host, file: string, text: string): PreflightFin
   if (doc === null) return out;
   if (host === "claude") {
     const mode = asObject(doc["permissions"])?.["defaultMode"];
-    if (mode === "default" || mode === "plan") {
+    if (mode === "manual" || mode === "default" || mode === "plan") {
       push(
         "permission-mode",
-        `permissions.defaultMode = "${String(mode)}" prompts for edits and commands in every session.`,
-        `Set permissions.defaultMode to "acceptEdits" in ${file}. bkit does not write this file.`,
+        `permissions.defaultMode = "${mode}" prompts for edits and commands in every session.`,
+        `For chats, set permissions.defaultMode to "acceptEdits" in ${file}. For a manager chat, enable **Allow bypass permissions mode** in Settings > Code, then pick **Bypass permissions** in the chat's Permission mode. bkit does not write this file.`,
       );
     }
   }
   if (host === "antigravity") {
+    const userSettings = asObject(doc["userSettings"]);
     const preset =
-      asObject(doc["userSettings"])?.["permissionPreset"] ??
+      userSettings?.["permissionPreset"] ??
       doc["permissionPreset"] ??
       asObject(doc["permissions"])?.["preset"];
-    if (typeof preset === "string" && /ask|review|manual|strict|secure/i.test(preset)) {
+    const requestReview = preset === "AGENT_PERMISSION_PRESET_DEFAULT";
+    if (
+      typeof preset === "string" &&
+      (requestReview || /ask|review|manual|strict|secure/i.test(preset))
+    ) {
       push(
         "permission-preset",
-        `the permission preset "${preset}" prompts for commands the guard refuses once.`,
-        `Switch the Antigravity permission preset to Turbo in ${file} or the app settings. bkit does not write this file.`,
+        `${requestReview ? `the **Request Review** permission preset (${preset})` : `the permission preset "${preset}"`} prompts for commands the guard refuses once.`,
+        `Set the Antigravity permission preset to **Auto** (AGENT_PERMISSION_PRESET_AUTO) for chats, or **Turbo** (AGENT_PERMISSION_PRESET_TURBO) for a manager chat, in ${file} or the app settings. bkit does not write this file.`,
       );
+    }
+    if (detectInstalledHostModules(cwd).has("antigravity")) {
+      const deny = asObject(userSettings?.["globalPermissionGrants"])?.["deny"];
+      const granted = new Set<unknown>(Array.isArray(deny) ? deny : []);
+      const missing = ANTIGRAVITY_DENY_GRANTS.filter((grant) => !granted.has(grant));
+      if (missing.length > 0) {
+        push(
+          "antigravity-deny-grants",
+          `the native Deny list lacks ${missing.join(", ")}.`,
+          `Add each missing Deny grant in **Tool Permissions → Terminal Commands**. Matching is by literal command prefix (no \`*\`). Grants in a per-project file, ~/.gemini/config/projects/<uuid>.json, also count, though this check reads only ${file}. bkit does not write this file.`,
+        );
+      }
     }
   }
   return out;
 }
 
-/** Ask rules and alignment-breaking settings in the user-level host files. Reads only. */
-export function detectUserHostSettings(): PreflightFinding[] {
+/**
+ * Ask rules and alignment-breaking settings in the user-level host files; `cwd` decides which
+ * hosts the project installs. Reads only.
+ */
+export function detectUserHostSettings(cwd: string = process.cwd()): PreflightFinding[] {
   const out: PreflightFinding[] = [];
   for (const spec of USER_FILES) {
     for (const file of userPaths(spec)) {
@@ -349,7 +390,7 @@ export function detectUserHostSettings(): PreflightFinding[] {
         asks = doc === null ? [] : jsonAsks(doc);
       }
       if (asks.length > 0) out.push(askFinding(idFor("host-user-ask", file), file, asks, false));
-      out.push(...alignmentFindings(spec.host, file, text));
+      out.push(...alignmentFindings(spec.host, file, text, cwd));
     }
   }
   return out;

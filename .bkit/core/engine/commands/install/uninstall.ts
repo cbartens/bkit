@@ -37,6 +37,7 @@ import {
 } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
+import { CODEX_CONFIG_RELPATH, stripCodexConfigToml } from "../../install/codex-config.js";
 import { parseJson } from "../../shared/json.js";
 import {
   hashFile,
@@ -448,6 +449,24 @@ export function buildDecisionTable(
       continue;
     }
 
+    // Co-owned with the consumer: only bkit's entries leave, whatever the file's hash says.
+    if (entry.path === CODEX_CONFIG_RELPATH) {
+      const content = fs.readFileSync(absPath, "utf-8");
+      const stripped = stripCodexConfigToml(content);
+      table.push({
+        file: entry.path,
+        decision: stripped === null ? "delete" : stripped === content ? "preserve" : "strip-block",
+        reason:
+          stripped === null
+            ? "codex config — holds only bkit entries"
+            : stripped === content
+              ? "codex config — no bkit entry to strip"
+              : "codex config — strip bkit entries, preserve consumer lines",
+        format: entry.format,
+      });
+      continue;
+    }
+
     // Single dispatch on entry.format
     switch (entry.format) {
       case "json": {
@@ -736,7 +755,12 @@ export async function runUninstall(
       case "strip-block": {
         if (!ctx.dryRun) {
           try {
-            if (summary.format === "json") {
+            if (summary.file === CODEX_CONFIG_RELPATH) {
+              const stripped = stripCodexConfigToml(fs.readFileSync(absPath, "utf-8"));
+              if (stripped !== null) fs.writeFileSync(absPath, stripped, "utf-8");
+              result.stripped.push(summary.file);
+              console.log(`${ctx.logPrefix} strip-codex-entries: ${summary.file}`);
+            } else if (summary.format === "json") {
               // JSON deep-containment: strip bkit-owned scope, preserve consumer keys
               const templatePath = findTemplateSource(summary.file);
               if (templatePath === null || !fs.existsSync(templatePath)) {

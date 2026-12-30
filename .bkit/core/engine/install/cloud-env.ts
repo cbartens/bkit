@@ -823,16 +823,19 @@ export const CURSOR_CLI_PERMISSIONS_RELPATH = path.join(".cursor", "cli.json");
 
 /**
  * Write `.cursor/cli.json` — the project-level Cursor CLI / cloud-agent permissions —
- * with one `Mcp(<server>:*)` allow per {@link extractMcpServers} entry and the `Shell(...)`
- * deny list from {@link buildCursorShellDeny}. bkit-owned and regenerated whole, like
- * `.bkit/allowlist.json`: hand edits do not survive, the `mcp-servers` block and the
- * hard-deny table are the sources. Call only when the cursor module is installed.
+ * with one `Mcp(<server>:*)` allow per {@link extractMcpServers} entry and for the configured
+ * issue tracker (unless `none`), and the `Shell(...)` deny list from
+ * {@link buildCursorShellDeny}. bkit-owned and regenerated whole, like `.bkit/allowlist.json`:
+ * hand edits do not survive; the `mcp-servers` block, `bkit.tracker` and the hard-deny table are
+ * the sources. Call only when the cursor module is installed.
  */
 export function writeCursorCliPermissionsArtifact(
   cwd: string,
   dryRun: boolean,
 ): { path: string; wrote: boolean } {
-  const allow = extractMcpServers(cwd).map((s) => `Mcp(${s}:*)`);
+  const tracker = readBkitConfig(cwd).issueTracker;
+  const servers = new Set([...extractMcpServers(cwd), ...(tracker === "none" ? [] : [tracker])]);
+  const allow = [...servers].map((s) => `Mcp(${s}:*)`);
   const rel = CURSOR_CLI_PERMISSIONS_RELPATH;
   const doc = { permissions: { allow, deny: buildCursorShellDeny() } };
   return { path: rel, wrote: writeGeneratedJson(cwd, rel, doc, dryRun) };

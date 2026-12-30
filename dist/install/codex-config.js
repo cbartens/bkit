@@ -1,0 +1,216 @@
+// install/codex-config.ts — the non-destructive merge and strip of the project
+// `.codex/config.toml`. bkit owns only the entries in MANAGED; every other line stays as written.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { parseTomlDottedKey, parseTomlStringLiteral, scanTomlStatements, } from "../checks/tips/detect.js";
+/** Consumer-relative path of the co-owned project Codex config. */
+export const CODEX_CONFIG_RELPATH = path.join(".codex", "config.toml");
+const entry = (table, key, value, stricter) => ({ table, key, value, stricter });
+const PROFILE = ["permissions", "bkit"];
+const FILESYSTEM = [...PROFILE, "filesystem"];
+const WORKSPACE_ROOTS = [...FILESYSTEM, ":workspace_roots"];
+const CODEX_APP_TOOLS = [
+    "plugins",
+    "codex-app-tools@openai-bundled",
+    "mcp_servers",
+    "codex_app",
+    "tools",
+];
+const READ_ONLY = ["read", "deny", "none"];
+const MANAGED = [
+    entry([], ["default_permissions"], '"bkit"', [":read-only"]),
+    entry([], ["approval_policy"], '"on-request"', ["untrusted"]),
+    entry(PROFILE, ["extends"], '":workspace"', [":read-only"]),
+    entry(PROFILE, ["network", "enabled"], "true", ["false"]),
+    entry(FILESYSTEM, ["~/.cache/bkit"], '"write"', READ_ONLY),
+    entry(FILESYSTEM, ["~/.local/share/direnv/allow"], '"write"', READ_ONLY),
+    entry(WORKSPACE_ROOTS, [".git"], '"write"', READ_ONLY),
+    entry(WORKSPACE_ROOTS, [".git/hooks"], '"read"', ["deny", "none"]),
+    ...["create_thread", "send_message_to_thread", "attach_worktree", "set_thread_archived"].map((tool) => entry(CODEX_APP_TOOLS, [tool, "approval_mode"], '"approve"', ["prompt", "writes", "auto"])),
+];
+function parseDocument(lines) {
+    const { statements, open } = scanTomlStatements(lines);
+    const headers = [];
+    const assignments = [];
+    let section = [];
+    for (const statement of statements) {
+        const { text } = statement;
+        if (text.startsWith("[")) {
+            const parsed = text.startsWith("[[") ? null : parseTomlDottedKey(text.slice(1, -1));
+            section = parsed?.keys ?? null;
+            headers.push({ ...statement, path: section });
+            continue;
+        }
+        const lhs = parseTomlDottedKey(text);
+        const rest = lhs?.rest.trimStart();
+        if (section === null || !lhs || !rest?.startsWith("="))
+            continue;
+        assignments.push({
+            ...statement,
+            section,
+            path: [...section, ...lhs.keys],
+            value: rest.slice(1).trim(),
+        });
+    }
+    return { headers, assignments, open };
+}
+const startsWith = (full, prefix) => prefix.length <= full.length && prefix.every((segment, i) => full[i] === segment);
+const samePath = (a, b) => a.length === b.length && startsWith(a, b);
+/** Every table header path and key path the TOML text defines. */
+export function tomlPaths(toml) {
+    const { headers, assignments } = parseDocument(toml.split(/\r?\n/));
+    return [...headers.flatMap((h) => (h.path ? [h.path] : [])), ...assignments.map((a) => a.path)];
+}
+/** A value as compared with the managed ones: a string's content, else the text itself. */
+function plainValue(value) {
+    const literal = parseTomlStringLiteral(value);
+    return literal ? literal.value : value;
+}
+/** Whether `value` is bkit's own, written as the same TOML type. */
+function isManagedValue(value, managed) {
+    return (value.startsWith('"') === managed.startsWith('"') &&
+        value.startsWith("'") === false &&
+        plainValue(value) === plainValue(managed));
+}
+const tomlKey = (segments) => segments.map((s) => (/^[A-Za-z0-9_-]+$/.test(s) ? s : JSON.stringify(s))).join(".");
+/** Append `line` after the last statement of the section headed by `header` (null: the root). */
+function insertInSection(lines, doc, header, line) {
+    const own = doc.assignments.filter((a) => samePath(a.section, header));
+    const head = doc.headers.find((h) => h.path !== null && samePath(h.path, header));
+    const after = own.at(-1) ?? head;
+    if (after)
+        lines.splice(after.end + 1, 0, line);
+    else
+        lines.splice(0, 0, line, ...(lines[0]?.trim() ? [""] : []));
+}
+function addEntry(lines, doc, managed) {
+    const full = [...managed.table, ...managed.key];
+    const parent = full.slice(0, -1);
+    const hasHeader = (table) => table.length === 0 || doc.headers.some((h) => h.path !== null && samePath(h.path, table));
+    const write = (section) => insertInSection(lines, doc, section, `${tomlKey(full.slice(section.length))} = ${managed.value}`);
+    if (hasHeader(parent))
+        return write(parent);
+    // A table a dotted key already created takes more keys only from that same section.
+    for (let depth = parent.length; depth > 0; depth -= 1) {
+        const table = parent.slice(0, depth);
+        const dotted = doc.assignments.find((a) => a.section.length < depth && a.path.length > depth && startsWith(a.path, table));
+        if (dotted)
+            return write(dotted.section);
+    }
+    const impliedByHeader = doc.headers.some((h) => h.path !== null && startsWith(h.path, parent));
+    const table = managed.key.length > 1 && impliedByHeader ? parent : managed.table;
+    if (hasHeader(table))
+        return write(table);
+    while (lines.length > 0 && lines.at(-1)?.trim() === "")
+        lines.pop();
+    if (lines.length > 0)
+        lines.push("");
+    lines.push(`[${tomlKey(table)}]`, `${tomlKey(full.slice(table.length))} = ${managed.value}`);
+}
+/** Replace the value of `found` with `value`, keeping the line's key, spacing and comment. */
+function replaceValue(lines, found, value) {
+    const first = lines[found.start] ?? "";
+    if (found.start === found.end) {
+        const at = first.indexOf(found.value, first.indexOf("="));
+        lines[found.start] = first.slice(0, at) + value + first.slice(at + found.value.length);
+        return;
+    }
+    const replaced = `${first.slice(0, first.indexOf("=")).trimEnd()} = ${value}`;
+    lines.splice(found.start, found.end - found.start + 1, replaced);
+}
+/** Bring one managed entry into `lines`; a no-op when it is there or the consumer's own wins. */
+function applyEntry(lines, managed) {
+    const doc = parseDocument(lines);
+    if (doc.open)
+        return;
+    const full = [...managed.table, ...managed.key];
+    const found = doc.assignments.find((a) => samePath(a.path, full));
+    if (found) {
+        const value = plainValue(found.value);
+        const kept = value === plainValue(managed.value) || managed.stricter.includes(value);
+        // An inline table (a granular approval policy) is the consumer's own choice.
+        if (!kept && !found.value.startsWith("{"))
+            replaceValue(lines, found, managed.value);
+        return;
+    }
+    // The path, or a table on the way to it, is already a value or a table: adding it would
+    // define that name twice.
+    const taken = doc.assignments.some((a) => startsWith(full, a.path) || startsWith(a.path, full)) ||
+        doc.headers.some((h) => h.path !== null && startsWith(h.path, full));
+    if (!taken)
+        addEntry(lines, doc, managed);
+}
+const lineEnding = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
+/**
+ * `existing` with every managed entry present: root keys above the first `[table]`, missing
+ * entries added, looser values replaced. A file that already holds them comes back unchanged.
+ */
+export function mergeCodexConfigToml(existing) {
+    const text = existing ?? "";
+    const lines = text.split(/\r?\n/);
+    if (lines.at(-1) === "")
+        lines.pop();
+    const before = lines.join("\n");
+    for (const managed of MANAGED)
+        applyEntry(lines, managed);
+    if (lines.join("\n") === before)
+        return text;
+    const eol = lineEnding(text);
+    return `${lines.join(eol)}${eol}`;
+}
+/**
+ * `existing` without the entries that still hold bkit's value, and without the table headers
+ * that leaves empty. Null when nothing else remains.
+ */
+export function stripCodexConfigToml(existing) {
+    const lines = existing.split(/\r?\n/);
+    const doc = parseDocument(lines);
+    if (doc.open)
+        return existing;
+    const owned = doc.assignments.filter((a) => MANAGED.some((m) => samePath(a.path, [...m.table, ...m.key]) && isManagedValue(a.value, m.value)));
+    if (owned.length === 0)
+        return existing;
+    const drop = new Set();
+    for (const { start, end } of owned) {
+        for (let i = start; i <= end; i += 1)
+            drop.add(i);
+    }
+    for (const [index, header] of doc.headers.entries()) {
+        const next = doc.headers[index + 1]?.start ?? lines.length;
+        const body = doc.assignments.filter((a) => a.start > header.start && a.start < next);
+        if (body.length === 0 || !body.every((a) => owned.includes(a)))
+            continue;
+        drop.add(header.start);
+        for (let i = header.start - 1; i >= 0 && lines[i]?.trim() === ""; i -= 1)
+            drop.add(i);
+    }
+    const left = lines.filter((_, i) => !drop.has(i));
+    while (left.length > 0 && left[0]?.trim() === "")
+        left.shift();
+    while (left.length > 0 && left.at(-1)?.trim() === "")
+        left.pop();
+    if (left.length === 0)
+        return null;
+    const eol = lineEnding(existing);
+    return `${left.join(eol)}${eol}`;
+}
+/**
+ * Merge the managed entries into `cwd`'s `.codex/config.toml`. `wrote` is whether the on-disk
+ * bytes differ from the merged text; under `dryRun` nothing is written.
+ */
+export function writeCodexConfigToml(cwd, dryRun) {
+    const abs = path.join(cwd, CODEX_CONFIG_RELPATH);
+    const prev = fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+    if (prev !== null && parseDocument(prev.split(/\r?\n/)).open) {
+        console.warn(`${CODEX_CONFIG_RELPATH}: a string or bracket never closes — left unchanged; fix the file, then run \`bkit upgrade\`.`);
+        return { path: CODEX_CONFIG_RELPATH, wrote: false };
+    }
+    const body = mergeCodexConfigToml(prev);
+    if (prev === body)
+        return { path: CODEX_CONFIG_RELPATH, wrote: false };
+    if (!dryRun) {
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, body, "utf-8");
+    }
+    return { path: CODEX_CONFIG_RELPATH, wrote: true };
+}

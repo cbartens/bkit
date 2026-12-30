@@ -308,19 +308,10 @@ describe("host-permissions", () => {
     expect(all).not.toContain("bkit upgrade");
   });
 
-  it("detectUserHostSettings › reports alignment-breaking user settings with the fix", () => {
-    writeUser(
-      "BKIT_CODEX_USER_CONFIG",
-      'approval_policy = "untrusted"\napprovals_reviewer = "user"\n',
-    );
+  it("detectUserHostSettings › raises no advisory for a Codex approvals_reviewer of user", () => {
+    writeUser("BKIT_CODEX_USER_CONFIG", 'approvals_reviewer = "user"\n');
 
-    const findings = detectUserHostSettings();
-
-    const policy = findings.find((f) => f.detect.includes("approval_policy"));
-    expect(policy).toBeDefined();
-    expect(policy?.detect).toContain(process.env["BKIT_CODEX_USER_CONFIG"]);
-    expect(policy?.action.trim().length).toBeGreaterThan(0);
-    expect(policy?.action).toContain("approval_policy");
+    expect(detectUserHostSettings()).toEqual([]);
   });
 
   it("detectUserHostSettings › user-level findings are advisories, never blockers", () => {
@@ -383,11 +374,6 @@ describe("host-permissions", () => {
     expect(finding?.severity).toBe("advisory");
     expect(finding?.detect).toContain(file);
     expect(finding?.detect).toContain("workspace-write");
-    expect(finding?.action).toContain('default_permissions = "bkit"');
-    expect(finding?.action).toContain('extends = ":workspace"');
-    expect(finding?.action).toContain('".git" = "write"');
-    expect(finding?.action).toContain('".git/hooks" = "read"');
-    expect(finding?.action).toContain("network.enabled = true");
     expect(finding?.action).toContain("sandbox_mode");
   });
 
@@ -418,7 +404,6 @@ describe("host-permissions", () => {
     expect(finding?.detect).toContain(file);
     expect(finding?.detect).toContain("sandbox_mode");
     expect(finding?.action).toContain("sandbox_mode");
-    expect(finding?.action).toContain("[permissions.bkit]");
   });
 
   it('emits no sandbox advisory when Codex config uses default_permissions with ".git" = "write" and no sandbox_mode', () => {
@@ -451,57 +436,43 @@ describe("host-permissions", () => {
     expect(detectUserHostSettings()).toEqual([]);
   });
 
-  it("advisory for Codex workspace-write keeps .git/config writable and notes the .git/config caveat", () => {
-    writeUser(
-      "BKIT_CODEX_USER_CONFIG",
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
-    );
+  it("advisory for Codex workspace-write names no Git exception for the home file", () => {
+    writeUser("BKIT_CODEX_USER_CONFIG", 'sandbox_mode = "workspace-write"\n');
 
     const findings = detectUserHostSettings();
     const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
 
     expect(finding).toBeDefined();
-    expect(finding?.action).toContain('".git" = "write"');
     expect(finding?.action).not.toContain('".git/config" = "read"');
-    expect(finding?.action).toContain(".git/config");
   });
 
-  it("advisory for Codex sandbox keeps network.enabled = true while warning about workstation-wide scope and noting per-project or profile opt-in", () => {
-    writeUser(
-      "BKIT_CODEX_USER_CONFIG",
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
-    );
+  it("advisory for Codex sandbox points at the project .codex/config.toml", () => {
+    writeUser("BKIT_CODEX_USER_CONFIG", 'sandbox_mode = "workspace-write"\n');
 
     const findings = detectUserHostSettings();
     const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
 
     expect(finding).toBeDefined();
-    expect(finding?.action).toContain("network.enabled = true");
-    expect(finding?.action).toMatch(/all.*repos|every.*repo|workstation-wide|across all/i);
     expect(finding?.action).toContain(".codex/config.toml");
-    expect(finding?.action).toContain("--profile");
   });
 
-  it("advisory for Codex sandbox names ~/.codex/bkit.config.toml or -c default_permissions=bkit for per-session opt-in", () => {
+  it("advisory for Codex sandbox fires with and without a home default_permissions", () => {
     for (const content of [
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+      'sandbox_mode = "workspace-write"\n',
+      'sandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
     ]) {
       writeUser("BKIT_CODEX_USER_CONFIG", content);
       const findings = detectUserHostSettings();
       const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
 
       expect(finding).toBeDefined();
-      expect(finding?.action).toMatch(
-        /~\/\.codex\/bkit\.config\.toml|-c\s+default_permissions=bkit/,
-      );
     }
   });
 
-  it("advisory for Codex sandbox states the guardrail limit on .git/config without claiming bkit guardrails protect it", () => {
+  it("advisory for Codex sandbox claims no protection from bkit guardrails", () => {
     for (const content of [
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+      'sandbox_mode = "workspace-write"\n',
+      'sandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
     ]) {
       writeUser("BKIT_CODEX_USER_CONFIG", content);
       const findings = detectUserHostSettings();
@@ -509,29 +480,20 @@ describe("host-permissions", () => {
 
       expect(finding).toBeDefined();
       expect(finding?.action).not.toMatch(/rely on bkit(?:-guardrails| guardrails)/i);
-      expect(finding?.action).toMatch(/trusted repo/i);
-      expect(finding?.action).toMatch(/(?:does not|do not|cannot|won't)\s+block/i);
-      expect(finding?.action).toMatch(
-        /direct\s+`?\.git\/config`?|core\.fsmonitor|core\.sshCommand|credential\.helper|diff\.external/i,
-      );
     }
   });
 
-  it("advisory for Codex sandbox names ~/.codex/bkit.config.toml for --profile bkit opt-in", () => {
+  it("advisory for Codex sandbox gives the same project-file fix for both home selectors", () => {
     for (const content of [
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\n',
-      'approval_policy = "never"\nsandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
+      'sandbox_mode = "workspace-write"\n',
+      'sandbox_mode = "workspace-write"\ndefault_permissions = "bkit"\n',
     ]) {
       writeUser("BKIT_CODEX_USER_CONFIG", content);
       const findings = detectUserHostSettings();
       const finding = findings.find((f) => f.detect.includes("sandbox_mode"));
 
       expect(finding).toBeDefined();
-      expect(finding?.action).toContain("network.enabled = true");
       expect(finding?.action).toContain(".codex/config.toml");
-      expect(finding?.action).toContain("~/.codex/bkit.config.toml");
-      expect(finding?.action).toContain("codex --profile bkit");
-      expect(finding?.action).toMatch(/~\/\.codex\/bkit\.config\.toml.*codex --profile bkit/);
     }
   });
 

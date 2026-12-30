@@ -692,7 +692,8 @@ describe("#489 — managed-version marker on every file bkit writes", () => {
   // JSON (an object or array document) has no comment syntax, so it carries no marker.
   const isJson = (text: string): boolean => /^\s*[{[]/.test(text);
 
-  // Every non-JSON, non-template file the install left for git to track.
+  // Every non-JSON, non-template file the install left for git to track, without the co-owned
+  // `.codex/config.toml`, which carries no marker.
   function writtenFiles(): string[] {
     const r = spawnSync("git", ["ls-files", "--others", "--exclude-standard"], {
       cwd: tmpDir,
@@ -704,6 +705,7 @@ describe("#489 — managed-version marker on every file bkit writes", () => {
       .map((rel) => path.normalize(rel))
       .filter((rel) => !rel.startsWith(path.join(".bkit", "templates") + path.sep))
       .filter((rel) => rel !== path.join("docs", "areas.md"))
+      .filter((rel) => rel !== path.join(".codex", "config.toml"))
       .filter((rel) => !isJson(fs.readFileSync(path.join(tmpDir, rel), "utf-8")))
       .sort();
   }
