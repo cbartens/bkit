@@ -23,3 +23,7 @@ B) Fix now — one more fix round runs before the build moves on, and `codex-con
 C) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — you limited this file to one last round, so only you can open it again
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2026-12-30):
+
+> Q69 A
