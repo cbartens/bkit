@@ -167,7 +167,7 @@ After this change the owner sees no difference in a run that starts cleanly. The
 - **Removed flags:** `--fid`, `--month`, `--file`, `--lock-held`, `--token`, `--branch`. `start` finds these values itself. Tests that open a run call the exported helper `openRun` instead.
 - **Removed output keys:** `lock` (now `lockToken`), `row`, `lastDoneStep` (now `resume.after`).
 - **Changed exit codes:** `3` now means a setup failure (it meant an invalid `status.jsonl`, which is one of those failures). `6` (lock not held), `8` (lock busy) and `15` (wrong branch) are gone: a lost or busy lock is `route: "stop"`, and `start` sets up the branch itself.
-- **Removed command:** `bkit worktrees serena-check`. Its only callers are the five workflows, and `workflows start` prints its answer as `languageServer`. The function behind it, `serenaWorktreeCheck`, stays.
+- **Removed command:** `bkit worktrees serena-check`. Its only callers are the five workflows, and `workflows start` prints its answer as `languageServer`. The function behind it, `serenaWorktreeCheck`, stays. So do Serena, its setup and the switch itself: only the separate call goes.
 - **Moved row:** `design-start-workflow`, `plan-start-workflow`, `build-start-workflow` and `debug-start-workflow` are recorded at the end of Step 1, as `ship-start-workflow` already is.
 - **Renamed Step 2:** the title, the `status.jsonl` step name and the commit subject all change together (owner, 28 December):
   - Design, plan, build and debug: `Worktree Setup` → `Prepare Input`, and `<name>-worktree-setup` → `<name>-prepare-input`. The commit subject ends in `prepare-input` instead of `worktree-setup`.
