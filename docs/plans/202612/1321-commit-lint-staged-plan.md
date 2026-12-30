@@ -40,6 +40,9 @@ The fix is in `.lintstagedrc.json`, the file that says what `bkit:gate:format` d
 | A badly formatted hook source is refused and left unchanged | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 1 |
 | An unstaged lint error does not block the commit | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 1 |
 | `.lintstagedrc.json` equals the template plus the listed bkit-only edits | unit | `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` | 1 |
+| refuses a staged engine file with a lint error | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 3 |
+| refuses a badly formatted hook source and leaves it unchanged | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 3 |
+| ignores a lint error in an unstaged file | integration | `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` | 3 |
 
 ## Breaking Changes & Naming Review
 
@@ -149,3 +152,24 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 <!-- bkit:task 2 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Scale the new test's time limits
+
+<!-- bkit:task 3 start -->
+
+- [ ] **TASK 3:** Scale the time limits of the three lint-staged tests with `localLimit`
+  - **UPDATE:** `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts`: change `{ timeout: 120_000 }` to `{ timeout: localLimit(120_000) }` in the three `it(...)` calls, and import `localLimit` from `../../../../../vitest.timeout-budget`; the names, bodies and assertions of the tests stay, and so does the `timeout: 90_000` of the `spawnSync` call, which the rule does not name
+  - **UPDATE:** `docs/failures.jsonl`: close `lint-staged-test-sets-bare-test-limits` with `bkit ledgers append`
+  - **READ:** `.bkit/core/engine/audits/repo/vitest-timeout-budget.test.ts`: the rule `no test file sets a bare numeric test or hook limit`; it does not change
+  - **DEPENDS ON:** 1
+  - **DONE WHEN:** the three tests pass; `no test file sets a bare numeric test or hook limit` passes; the only changes to the test file are the three limits and the import; the ledger row is `CLOSED`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `refuses a staged engine file with a lint error` fails on the repo's rule against bare time limits, not on its own assertions — TASK 1's test, taken over because this task changes its limit
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `refuses a badly formatted hook source and leaves it unchanged` fails on the repo's rule against bare time limits, not on its own assertions — TASK 1's test, taken over because this task changes its limit
+    - `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts` `ignores a lint error in an unstaged file` fails on the repo's rule against bare time limits, not on its own assertions — TASK 1's test, taken over because this task changes its limit
+
+<!-- bkit:task 3 end -->
+
+<!-- bkit:group 2 end -->
