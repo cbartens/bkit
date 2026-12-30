@@ -51,6 +51,10 @@ The winning settings per host and role, which this change ships, checks or docum
 | Consumer root key `model_auto_compact_token_limit = 300000` sits above `[mcp_servers.github]` | Stays above the first `[table]` header, untouched across install, upgrade and uninstall |
 | Consumer `[permissions.bkit.filesystem]` already holds package-cache keys (for example `"~/.npm" = "write"`) | Merger adds only the two missing bkit keys and keeps every consumer key and value; uninstall removes only bkit's two keys, and the table only when it is then empty |
 | Consumer sets one of bkit's filesystem keys to `"read"` | Stricter consumer value wins; no drift is reported for it |
+| A root dotted key such as `permissions.bkit.extends` sits beside a `[permissions.bkit.filesystem]` or `[permissions.bkit]` table | The nearest table header wins over the dotted key, so no table is defined twice and the file stays valid TOML |
+| `.codex/config.toml` starts with a byte order mark (U+FEFF) | The mark stays at the very start through merge and strip; a merge that changes nothing returns the file byte for byte |
+| `default_permissions` or `[permissions.bkit] extends` names a profile the consumer chose (a string that does not start with `:`) | Merge and strip keep it, because bkit cannot rank it, and `bkit check` reports nothing for it. Built-in names are handled as before: `":read-only"` stays, any other is replaced |
+| `.codex/config.toml` or the `.codex` folder is a symbolic link | Install, upgrade and uninstall leave the file and the link's target unchanged; install and upgrade print one warning, and uninstall lists the file as `preserve` |
 | `XDG_CACHE_HOME` is set, so bkit's cache lives outside `~/.cache/bkit` | bkit writes only `~/.cache/bkit`; `providers.md` tells the consumer to add a key for their cache folder, which the merger then keeps |
 | `bkit uninstall --codex` on a file holding only bkit entries vs one with consumer entries | Deletes `.codex/config.toml` when nothing else remains; otherwise keeps the consumer entries intact |
 | Project config sets `approval_policy = "never"` | `bkit check` reports drift. Install and upgrade set `"on-request"` and keep the profile, consumer settings and MCP tables. A second run changes nothing |
@@ -95,6 +99,11 @@ The winning settings per host and role, which this change ships, checks or docum
 | All five hosts ship matching hard-deny rules, the `.codex/config.toml` profile, and no `ask` row | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 4 |
 | Every host's user-level config fixture (`BKIT_CLAUDE_USER_CONFIG`, `BKIT_CODEX_USER_CONFIG`, `BKIT_OPENCODE_USER_CONFIG`, `BKIT_CURSOR_USER_CONFIG`, `BKIT_ANTIGRAVITY_USER_CONFIG`) stays byte-identical through `install`, `upgrade`, `check` and `uninstall` | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 4 |
 | cursor cli.json pre-approves the configured tracker once and skips tracker none | unit | `.bkit/core/engine/install/cloud-env.test.ts` | 6 |
+| merges beside root dotted keys and existing tables without defining a table twice | unit | `.bkit/core/engine/install/codex-config.test.ts` | 7 |
+| keeps a leading byte order mark at the start through merge, second merge and strip | unit | `.bkit/core/engine/install/codex-config.test.ts` | 7 |
+| keeps a profile name the consumer chose in default_permissions and extends through merge and strip | unit | `.bkit/core/engine/install/codex-config.test.ts` | 7 |
+| leaves a linked config file or .codex folder unchanged with one warning | unit | `.bkit/core/engine/install/codex-config.test.ts` | 7 |
+| install and uninstall leave a linked project Codex config and its target unchanged | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 7 |
 
 ## Out of Scope
 
@@ -336,3 +345,29 @@ Found while planning:
 
 <!-- bkit:task 6 end -->
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Keep a consumer's Codex config valid, stricter and unlinked
+
+<!-- bkit:task 7 start -->
+
+- [ ] **TASK 7:** Close the landing review's findings in the Codex config merge, strip and write
+  - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: in the depth loop of `addEntry`, right after `const table = parent.slice(0, depth);`, add `if (hasHeader(table)) break;`, so that a header on the path beats a dotted key further up
+  - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: take a leading U+FEFF off before the merge and before the strip, and put it back at the very start; a merge that changes nothing still returns the file byte for byte, and a strip that leaves nothing still returns `null`
+  - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: for `default_permissions` and `[permissions.bkit] extends` only, keep every string value that does not start with `:`. Built-in names are handled as today. Add no `bkit check` finding for it
+  - **UPDATE:** `.bkit/core/engine/install/codex-config.ts`: `writeCodexConfigToml` leaves a linked `.codex/config.toml` (a link whose target is missing included) or a linked `.codex` folder unchanged and returns `wrote: false`, with one warning in the style of the existing "left unchanged" one
+  - **UPDATE:** `.bkit/core/engine/commands/install/uninstall.ts`: a linked `.codex/config.toml`, or one inside a linked `.codex` folder, gets the decision `preserve`, `--nuke` included, through the same link check
+  - **UPDATE:** `.bkit/core/.bkit/providers.md`: § Codex sandbox profile for worktrees: extend the bullet "bkit merges only its own entries": bkit also keeps a profile name of your own in `default_permissions` or `extends`, and then the `bkit` profile applies only when you select it. Change no other line
+  - **UPDATE:** `dist/cli.js`: rebuild `dist/` with `pnpm build`, then refresh the mirrors with `pnpm tsx .bkit/core/engine/cli.ts upgrade`
+  - **DEPENDS ON:** 1, 2, 5
+  - **DONE WHEN:** (1) every test below and every earlier test of both files passes, with no assertion of an earlier test changed. (2) With the stricter list of `approval_policy` emptied, and separately with the `if (!taken)` guard in `applyEntry` removed, at least one test of `codex-config.test.ts` fails; both trial edits are undone, and the log records each failing test. (3) `pnpm typecheck`, `pnpm bkit:lint:prose` and `pnpm bkit:text:ceiling check` exit 0. (4) `dist/` matches a fresh build, the mirrors are refreshed, this repo's tracked `.codex/config.toml` is unchanged, and `bkit check` exits 0
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/codex-config.test.ts` `merges beside root dotted keys and existing tables without defining a table twice` fails on `permissions.bkit.extends = ":workspace"` at the root with `[permissions.bkit.filesystem]`, and on `permissions.mine.extends = ":workspace"` at the root with `[permissions.bkit]`, each compared with the exact expected text. It also holds one case for the `if (!taken)` guard: a table bkit needs that is already written as a value (`network = { enabled = false }` under `[permissions.bkit]`) gets no second definition
+    - `.bkit/core/engine/install/codex-config.test.ts` `keeps a leading byte order mark at the start through merge, second merge and strip` fails on a file that starts with U+FEFF and has a `[table]` on its first line: the root keys land in front of the mark
+    - `.bkit/core/engine/install/codex-config.test.ts` `keeps a profile name the consumer chose in default_permissions and extends through merge and strip` fails on `default_permissions = "locked"` and on `[permissions.bkit] extends = "locked"` being replaced. It also holds one case for the stricter list of `approval_policy`: `"untrusted"` stays through merge and strip
+    - `.bkit/core/engine/install/codex-config.test.ts` `leaves a linked config file or .codex folder unchanged with one warning` fails on `writeCodexConfigToml` writing through a linked file, a linked folder or a link whose target is missing, with every target inside the test's own temp folder
+    - `.bkit/core/engine/install/modules/index.integration.test.ts` `install and uninstall leave a linked project Codex config and its target unchanged` fails on the real CLI's install or uninstall changing the target of a linked file or a linked folder, with every target inside the test's own temp folder
+
+<!-- bkit:task 7 end -->
+<!-- bkit:group 3 end -->
