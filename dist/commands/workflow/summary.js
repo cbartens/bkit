@@ -2,7 +2,7 @@
 // verdict, reasons and the recommended next command, from the run's status rows,
 // its log files, the plan and the ledger rows it added. Pure: the caller reads the
 // disk and passes `read` for the log files.
-import { guardFilesIn, mustBlockProblem, namesGuardFile } from "./decisions.js";
+import { mustBlockProblem } from "./decisions.js";
 import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionHeader, decisionItems, decisionRows, gateRerunAtCounts, hasOwnerPlanReview, isPlanReviewHeader, settledPause, suppressedPlanReviewFiles, unwrittenPause, } from "./open-decision.js";
@@ -422,6 +422,8 @@ function choiceLine(row, workflow, read, planReview) {
             : "Not confirmed: ship reports it and defers it.";
     return `${base} ${state}${tail}`;
 }
+/** The guard files an answer's row keeps: those its question named when it was recorded. */
+const guardFilesOf = (row) => row.guardFiles ?? [];
 /**
  * Whether an earlier run holds a manager's approval of a guard file that no newer owner answer
  * covers. An owner answer covers it when it answers the same file and question number, or a
@@ -434,7 +436,6 @@ function earlierGuardFix(earlier, current, read) {
             ? decisionItems(read, file).find((d) => d.n === r.q)
             : undefined;
         return {
-            item,
             place: file !== undefined && typeof r.q === "number" ? `${file}\0${r.q}` : undefined,
             title: (str(r.question) ?? item?.title)?.replace(/^Q\d+\s*—\s*/, ""),
         };
@@ -449,11 +450,7 @@ function earlierGuardFix(earlier, current, read) {
         if (/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? str(r.answer) ?? ""))
             return false;
         const { place, title } = questionOf(r);
-        // A row with a place comes from `decisions apply`, which records the guard files its question
-        // names; the question's text moves away with its decision file.
-        const approved = place === undefined
-            ? guardFilesIn(r.question, r.chose, r.reason, r.artifact)
-            : (r.guardFiles ?? []);
+        const approved = guardFilesOf(r);
         if (approved.length === 0)
             return false;
         return !answers.slice(k + 1).some((o) => {
@@ -464,7 +461,7 @@ function earlierGuardFix(earlier, current, read) {
                 return true;
             if (title === undefined || owned.title !== title)
                 return false;
-            const asked = new Set(guardFilesIn(o.question, o.artifact, owned.item?.title, owned.item?.text));
+            const asked = new Set(guardFilesOf(o));
             return approved.every((file) => asked.has(file));
         });
     });
@@ -729,8 +726,10 @@ export function buildSummary(input) {
         const answers = decisionRows(read, rel, "build").filter((r) => r.type === "decision-answer" && r.by === "manager");
         for (const i of decisionItems(read, rel, "build").filter((d) => d.by === "manager")) {
             managerConcerned.add(`${rel}\0${i.n}`);
-            const row = answers.filter((r) => Number(r.q) === i.n).at(-1);
-            guardFix ||= !/^Stop\b/.test(i.decision ?? "") && namesGuardFile(i.title, i.text);
+            const rows = answers.filter((r) => Number(r.q) === i.n);
+            const row = rows.at(-1);
+            guardFix ||=
+                !/^Stop\b/.test(i.decision ?? "") && rows.some((r) => guardFilesOf(r).length > 0);
             concerns.push(`Q${i.n} in ${rel} answered by the manager, not the owner: ${i.title}${shownWorkingOf(row)}`);
         }
     }
@@ -748,8 +747,7 @@ export function buildSummary(input) {
                 continue;
         }
         guardFix ||=
-            !/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? "") &&
-                namesGuardFile(r.question, r.chose, r.reason, r.artifact, item?.title, item?.text);
+            !/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? "") && guardFilesOf(r).length > 0;
         if (r.point === "build.sensitive-file" ||
             r.point === "debug.sensitive-file" ||
             str(r.words) !== undefined ||

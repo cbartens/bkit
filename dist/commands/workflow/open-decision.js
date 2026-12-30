@@ -1210,9 +1210,13 @@ export const BARE_COUNT_QUESTIONS = [
     "PLAN_REVIEW",
 ];
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
-/** The network allowlist: its file, and the block in `.agents/context.md` that declares hosts. */
+/**
+ * The network allowlist: its file, `.agents/context.md`, which declares the hosts and the MCP
+ * servers, and the name of its hosts block.
+ */
 const NETWORK_ALLOWLIST_SOURCES = [
     String.raw `(?<![A-Za-z0-9$])\.bkit[/\\]+(?:\.[/\\]+)*allowlist\.json\b`,
+    String.raw `(?<![A-Za-z0-9$])\.agents[/\\]+(?:\.[/\\]+)*context\.md\b`,
     String.raw `allowed-domains`,
 ];
 export const NETWORK_ALLOWLIST = new RegExp(NETWORK_ALLOWLIST_SOURCES.join("|"), "i");

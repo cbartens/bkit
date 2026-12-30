@@ -41,6 +41,7 @@ import { featureBase } from "./feature-base.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loop-defs.js";
 import { approvedPlanReviewSensitiveChanges, bareName, checkProblem, checkoutOf, decisionFileHeader, decisionItems, decisionRouted, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, isAutomaticStop, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, NETWORK_ALLOWLIST, OWNER_ONLY_PROTECTED_PATH, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, planReviewSensitiveChanges, planUntickedSensitiveChanges, questionHashField, readRunPlan, routeProblem, readContainedText, runPlanPath, skipProblem, splitReason, suppressedPlanReviewFiles, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, unprovenProofMetadata, whoMayAnswer, } from "./open-decision.js";
+import { parsePlanBlocks } from "./plan-blocks.js";
 import { resolveBkitBinary } from "./repo.js";
 import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
@@ -293,43 +294,73 @@ function shownWorking(flags) {
         throw new CommandError(EXIT.USAGE, "--ruled-out names one option twice");
     return { runnerUp, overturns, ...(ruledOut.length === 0 ? {} : { ruledOut }) };
 }
+/** The folder whose every file is a guard hook. */
+const HOOK_DIR = ".bkit/core/hooks";
 /** The folder whose every `*.test.ts` holds must-block cases. */
 const HOOK_CASE_DIR = ".bkit/core/engine/audits/hooks";
 /** `HOOK_CASE_DIR` as a pattern that accepts both slash directions. */
 const HOOK_CASE_PATH = HOOK_CASE_DIR.replace(/\./g, "\\.").replace(/\//g, "[/\\\\]+");
 /**
  * The files that decide what the guards refuse, and the must-block cases that check them: the shell
- * permissions, the shell and edit guard hooks and their installed copies, each named outright, by
- * its folder or by a glob or brace pattern over the hooks, the hook test folder with its test files,
- * and any file named in a host's hook or plugin folder.
+ * permissions, the shell and edit guard hooks and their installed copies, by folder or by a glob
+ * or brace pattern over the hooks, the hook test folder with its test files, and any file named in
+ * a hook or plugin folder. `answerGuardFiles` adds the file names of the two hook folders.
  */
 const GUARD_FILE = new RegExp([
-    String.raw `\b(?:shell-permissions(?:\.test)?\.ts|(?:guardrails|gateguard)-[\w-]+(?:\.js|(?:\.integration)?\.test\.ts)|(?:shell-lex|antigravity-hook)\.js|bkit-(?:guardrails|gateguard))\b`,
+    String.raw `\b(?:shell-permissions(?:\.test)?\.ts|bkit-(?:guardrails|gateguard))\b`,
     String.raw `\b(?:(?:guardrails|gateguard)-[\w-]*[*?{[]|(?:guardrails|gateguard)[*?][\w-]*\.c?js\b)`,
     String.raw `\btests[/\\]+fixtures[/\\]+guard-tiers(?![\w-])`,
     String.raw `(?:(?:\bcore|\.(?:claude|codex|cursor|[*{][\w.,*}-]*)|\bplugins[/\\]+bkit)[/\\]+hooks|\.opencode[/\\]+plugin)[/\\]+(?:(?:bkit-)?[*{]|(?![\w*{/\\-]|\.\w))`,
     // The hook test folder itself, a test file in it, or a pattern over its names.
     String.raw `${HOOK_CASE_PATH}(?:(?![\w-]|\.\w|[/\\]+(?:\.?[\w-]|[*?{\[]))|[/\\]+(?:[^/\\\s\x60'"()<>;]*\.test\.ts(?![\w-])|[\w.-]*[*?{[]))`,
-    // A file named in a host's hook or plugin folder.
-    String.raw `(?:\.(?:claude|codex|cursor)[/\\]+hooks|\.opencode[/\\]+plugins?|\.agents[/\\]+plugins[/\\]+[\w.-]+[/\\]+hooks)[/\\]+\.?[\w-]`,
+    // A file named in the hook source folder or in a host's hook or plugin folder.
+    String.raw `(?:(?:\.(?:claude|codex|cursor)|\.bkit[/\\]+core)[/\\]+hooks|\.opencode[/\\]+plugins?|\.agents[/\\]+plugins[/\\]+[\w.-]+[/\\]+hooks)[/\\]+\.?[\w-]`,
 ].join("|"));
 /** Whether one of `texts` names a guard file. */
 export const namesGuardFile = (...texts) => texts.some((t) => typeof t === "string" && GUARD_FILE.test(t));
-/**
- * The guard files that `texts` name, each once and as written, without the sentence punctuation,
- * line number or question heading's `:**` at its end where the name still reads as one without
- * them. Empty only when `namesGuardFile` is false for every text: no `GUARD_FILE` match spans a
- * character that splits the words here.
- */
-export const guardFilesIn = (...texts) => [
+/** The words of `texts` that match, each once, less trailing punctuation or a line number. */
+const wordsMatching = (pattern, texts) => [
     ...new Set(texts
         .flatMap((t) => (typeof t === "string" ? t.split(/[\s`'"()<>;]+/) : []))
         .map((word) => {
         const bare = word.replace(/(?::\d+|:\*\*|[.,:!?])+$/, "");
-        return namesGuardFile(bare) ? bare : word;
+        return pattern.test(bare) ? bare : word;
     })
-        .filter((word) => namesGuardFile(word))),
+        .filter((word) => pattern.test(word))),
 ];
+/** The words of `texts` that `GUARD_FILE` matches; none of its matches spans two words. */
+export const guardFilesIn = (...texts) => wordsMatching(GUARD_FILE, texts);
+/** The names of the hook files and hook tests in the base commit and the checkout `top`. */
+function hookFileNames(top) {
+    const dirs = [HOOK_DIR, HOOK_CASE_DIR];
+    const atBase = git(top, ["ls-tree", "-r", "--name-only", featureBase(top), "--", ...dirs]);
+    const inCheckout = dirs.flatMap((dir) => fs.existsSync(path.join(top, dir))
+        ? fs
+            .readdirSync(path.join(top, dir), { withFileTypes: true })
+            .flatMap((entry) => (entry.isDirectory() ? [] : [`${dir}/${entry.name}`]))
+        : []);
+    return [...(atBase ?? "").split("\n"), ...inCheckout]
+        .filter((file) => {
+        const dir = path.posix.dirname(file);
+        return dir === HOOK_DIR || (dir === HOOK_CASE_DIR && file.endsWith(".test.ts"));
+    })
+        .map((file) => path.posix.basename(file));
+}
+/**
+ * The guard files an answer's row stores: what `GUARD_FILE` or a name of `hookFileNames` matches in
+ * `texts` and in the plan's text of each `Task {N}` they name. `logFile` is in the run's log folder.
+ */
+function answerGuardFiles(top, logFile, ...texts) {
+    const named = [...texts.join("\n").matchAll(/\b(?:Task|TASK) (\d+)\b/g)].map((m) => Number(m[1]));
+    const plan = named.length === 0 ? null : readRunPlan(logFile);
+    const tasks = parsePlanBlocks(plan?.text ?? "").tasks.filter((t) => named.includes(t.task));
+    const names = hookFileNames(top).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const inFolders = names.length === 0 ? "" : `|\\b(?:${names.join("|")})\\b`;
+    const pattern = new RegExp(`${GUARD_FILE.source}${inFolders}`);
+    return wordsMatching(pattern, [...texts, ...tasks.map((t) => t.text)]);
+}
+/** The row field that keeps the guard files an answer names; absent when it names none. */
+const guardFilesField = (files) => (files.length > 0 ? { guardFiles: files } : {});
 const CASE_DATA = /^tests\/fixtures\/guard-tiers\/[^/]+\.json$/;
 const SHELL_CASE_TEST = ".bkit/core/engine/install/shell-permissions.test.ts";
 const CASE_TEST = new RegExp(String.raw `^(?:${HOOK_CASE_PATH}[/\\]+[^/]*\.test\.ts|\.bkit/core/engine/install/shell-permissions\.test\.ts)$`);
@@ -1510,7 +1541,8 @@ export const decisionsCommand = {
                     if ((stepInfo.step <= DECISION_STEP.facts && ruled.length === 0) ||
                         ruled.includes(picked ?? ""))
                         throw new CommandError(EXIT.USAGE, `step ${stepInfo.step} needs --ruled-out={letter}={step} for every option but the chosen one`);
-                    if (namesGuardFile(question, chose, reason, artifact)) {
+                    const guardFiles = answerGuardFiles(targetTop, status, question, chose, reason, artifact);
+                    if (guardFiles.length > 0) {
                         const problem = mustBlockProblem(targetTop);
                         if (problem !== null) {
                             ctx.emit({ recorded: 0, refused: [{ guard: problem }] });
@@ -1538,6 +1570,7 @@ export const decisionsCommand = {
                         ...(artifact === undefined ? {} : { artifact }),
                         ...stepInfo,
                         ...shown,
+                        ...guardFilesField(guardFiles),
                     };
                     appendStatusRows(status, (existing) => hasOpenOwnerPause(existing, "debug")
                         ? [row, { type: "owner-answer", workflow: "debug", at, by: "manager" }]
@@ -1765,6 +1798,7 @@ export const decisionsCommand = {
                 const readAt = readAtCheckout(file, ctx.cwd);
                 const pause = pauseOf(file, readAt);
                 const statusNow = () => pauseStatus(readAt, file);
+                const ownerGuardFiles = (it) => guardFilesField(answerGuardFiles(checkoutOf(file, ctx.cwd), file, it?.title, it?.text));
                 if (by !== "manager")
                     for (const name of [
                         "step",
@@ -2063,7 +2097,7 @@ export const decisionsCommand = {
                         }
                         // A reason that names the network allowlist approves a new host there.
                         if (NETWORK_ALLOWLIST.test(reason) && [...picked.values()].some((o) => o !== "Stop")) {
-                            const problem = "--reason names the network allowlist (.bkit/allowlist.json or allowed-domains)";
+                            const problem = "--reason names the network allowlist (.bkit/allowlist.json, .agents/context.md or allowed-domains)";
                             ctx.emit({ status: statusNow(), refused: [{ reason: problem }] });
                             ctx.log(`only the owner may approve this: ${problem}`);
                             return EXIT_OWNER_ONLY;
@@ -2072,7 +2106,7 @@ export const decisionsCommand = {
                         const guardFilesByQ = new Map();
                         for (const [q, option] of picked) {
                             const it = pause.items.find((i) => i.n === q);
-                            const files = option === "Stop" ? [] : guardFilesIn(it.title, it.text);
+                            const files = option === "Stop" ? [] : answerGuardFiles(top, file, it.title, it.text);
                             if (files.length > 0)
                                 guardFilesByQ.set(q, files);
                         }
@@ -2085,7 +2119,7 @@ export const decisionsCommand = {
                         const runtime = classifyAt(ctx.cwd);
                         for (const [q, option] of picked) {
                             const it = pause.items.find((i) => i.n === q);
-                            const guardFiles = guardFilesByQ.get(q);
+                            const guardFiles = guardFilesByQ.get(q) ?? [];
                             const verifiedProof = verifiedProofs.get(q);
                             if (verifiedProof !== undefined) {
                                 answerRow(file, ctx.cwd, q, `Accept (verified) \u2014 ${reason} (manager, ${runtime}, ${today()})`, "manager", {
@@ -2100,7 +2134,7 @@ export const decisionsCommand = {
                                     verified: true,
                                     assumed: false,
                                     proofRef: verifiedProof.proofId,
-                                    ...(guardFiles === undefined ? {} : { guardFiles }),
+                                    ...guardFilesField(guardFiles),
                                     ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                                 });
                                 continue;
@@ -2123,7 +2157,7 @@ export const decisionsCommand = {
                                     ? { words: carriedOut.words, evidence: carriedOut.evidence }
                                     : {}),
                                 ...(accepted ? { assumed: true } : {}),
-                                ...(guardFiles === undefined ? {} : { guardFiles }),
+                                ...guardFilesField(guardFiles),
                                 ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                             });
                         }
@@ -2134,6 +2168,7 @@ export const decisionsCommand = {
                         const prev = pause.items.find((i) => i.n === q);
                         const rejectedAssumed = prev?.assumed === true && !/^(?:Accept|Fix now)(?:$|[ \t]+—)/.test(option);
                         answerRow(file, ctx.cwd, q, `${option} \u2014 the owner's choice (owner, ${today()})`, "owner", {
+                            ...ownerGuardFiles(prev),
                             ...(tasks.has(q) ? { fixTask: tasks.get(q) } : {}),
                             ...(rejectedAssumed ? { assumed: true, rejected: true } : {}),
                         });
@@ -2185,7 +2220,7 @@ export const decisionsCommand = {
                         decidedBy: "owner",
                     });
                     decisionKey = String(row.key);
-                    answerRow(file, ctx.cwd, n, `Accept \u2014 confirmed by the owner at ship (owner, ${today()})`, "owner", { workflow: "ship" });
+                    answerRow(file, ctx.cwd, n, `Accept \u2014 confirmed by the owner at ship (owner, ${today()})`, "owner", { workflow: "ship", ...ownerGuardFiles(it) });
                 }
                 else {
                     const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
@@ -2194,6 +2229,7 @@ export const decisionsCommand = {
                         assumed: true,
                         rejected: true,
                         reasonFile: path.relative(top, reasonPath),
+                        ...ownerGuardFiles(it),
                     });
                 }
                 ctx.emit({ status: statusNow(), decisionKey });
