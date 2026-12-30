@@ -203,7 +203,7 @@ Found while planning:
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Build the non-destructive TOML helper for project `.codex/config.toml`
+- [x] **TASK 1:** Build the non-destructive TOML helper for project `.codex/config.toml`
   - **CREATE:** `.bkit/core/engine/install/codex-config.ts`: pure `mergeCodexConfigToml(existing: string | null): string`, `stripCodexConfigToml(existing: string): string | null`, and `writeCodexConfigToml(cwd: string, dryRun: boolean): { path: string; wrote: boolean }`. They manage root keys `default_permissions = "bkit"` and `approval_policy = "on-request"`, always above the first `[table]` header; `[permissions.bkit]` (`extends = ":workspace"`, `network.enabled = true`); `[permissions.bkit.filesystem.":workspace_roots"]` (`".git" = "write"`, `".git/hooks" = "read"`); `[permissions.bkit.filesystem]` (`"~/.cache/bkit" = "write"`, `"~/.local/share/direnv/allow" = "write"`), merged per key so a consumer key or a stricter consumer value wins; the four `codex_app` per-tool approvals under `[plugins."codex-app-tools@openai-bundled".mcp_servers.codex_app.tools]` (`create_thread`, `send_message_to_thread`, `attach_worktree`, `set_thread_archived`, each `approval_mode = "approve"`), per tool and never server-wide, a stricter consumer value winning; every consumer root key and `[table]` section kept verbatim
   - **CREATE:** `.bkit/core/engine/install/codex-config.test.ts`: unit tests for fresh create, merge with `[mcp_servers.*]` at line 1, consumer root keys (`model_auto_compact_token_limit`), idempotency, drift correction (`approval_policy = "never"` → `"on-request"`), strip returning `null` vs the consumer remainder, consumer `approvals_reviewer` and plugin tables, the quoted dotted plugin header counted as a table, the four `codex_app` entries, and the per-key filesystem merge
   - **READ:** `.codex/config.toml`: this repo's file writes managed entries as dotted keys and holds a multi-line array
@@ -221,7 +221,7 @@ Found while planning:
 <!-- bkit:task 1 end -->
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Wire `.codex/config.toml` into install, upgrade, check and uninstall, and align the Codex home advisories with it
+- [x] **TASK 2:** Wire `.codex/config.toml` into install, upgrade, check and uninstall, and align the Codex home advisories with it
   - **READ:** `runCodexModule` in `.bkit/core/engine/install/modules/codex.ts`: calls `writeCodexRulesArtifact`
   - **READ:** `CODEX_MANIFEST` in `.bkit/core/engine/install/manifest.ts`: the entry list and the comment above it
   - **READ:** `.bkit/core/engine/commands/install/upgrade.ts`: the `writeCodexRulesArtifact` call
@@ -254,7 +254,7 @@ Found while planning:
 <!-- bkit:task 2 end -->
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Align the Claude and Antigravity advisories with the measured winners, add the Antigravity grants advisory, and extend the Codex tracker tip
+- [x] **TASK 3:** Align the Claude and Antigravity advisories with the measured winners, add the Antigravity grants advisory, and extend the Codex tracker tip
   - **READ:** `alignmentFindings` in `.bkit/core/engine/checks/after/host-permissions.ts`: the Claude and Antigravity branches
   - **READ:** `detectInstalledHostModules` in `.bkit/core/engine/install/hosts.ts`: whether the project installs Antigravity
   - **READ:** `codexUnapprovedMcpServers` in `.bkit/core/engine/checks/tips/detect.ts`: its early returns and table filter
