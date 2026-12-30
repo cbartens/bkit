@@ -588,7 +588,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 22 start -->
 
-- [ ] **TASK 22:** After a restart, a manager-approved guard fix that dropped a "must be blocked" case no longer gives `FAIL`, because the question's text moved away with its decision file
+- [x] **TASK 22:** After a restart, a manager-approved guard fix that dropped a "must be blocked" case no longer gives `FAIL`, because the question's text moved away with its decision file
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: `decisions apply --by=manager` writes `guardFiles`, the guard files that the question's title and text name, onto its answer row when the option is not `Stop`. It writes no field when they name none. Both row shapes of that command carry it, and a later `--fix-task` row keeps it. `guardFilesIn` moves here from `summary.ts`, beside `namesGuardFile`
   - **UPDATE:** `earlierGuardFix` in `.bkit/core/engine/commands/workflow/summary.ts`: a manager's row that names a decision file and a question number is judged by its `guardFiles` alone, so its title, text, choice and reason are no longer read for this. A row without them, from `decisions record`, keeps `question`, `chose`, `reason` and `artifact`. How an owner's answer ends the check stays as it is
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: `decisions record --by=manager` tests `--artifact` as a path (`./` before the relative path), so `x.key` and `options.env` go to the owner. The question, choice and reason are tested as today
