@@ -657,7 +657,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Create `syncLocalDev` with its states, counts, fast-forward move and lines
+- [x] **TASK 1:** Create `syncLocalDev` with its states, counts, fast-forward move and lines
   - **CREATE:** `.bkit/core/engine/commands/workflow/local-dev.ts`: `LocalDevState`, `LocalDevReason`, `LocalDevSync`, `syncLocalDev(root, o, log)` steps 1-6 of `Architecture & Component Changes` (refused moves report `blocked: git-refused` until Task 2), and the `line` wordings for `equal`, `fast-forwarded`, `ahead`, `divergent`, `pending`, `unavailable: fetch-failed` and `not-applicable`, with the "Your work landed on origin/dev (…)" prefix
   - **CREATE:** `.bkit/core/engine/commands/workflow/local-dev.test.ts`: Unit (boundary: real temp git repo) fixture with a bare `origin`, a main checkout and a second clone that advances `origin/dev`
   - **UPDATE:** `TIMEOUTS` in `.bkit/core/engine/shared/timeouts.ts`: add `LOCAL_DEV_FETCH_ATTEMPTS: 3`
@@ -684,7 +684,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Read `blocked` reasons from git state, report install failure, never throw, and pin the routine wordings
+- [x] **TASK 2:** Read `blocked` reasons from git state, report install failure, never throw, and pin the routine wordings
   - **UPDATE:** `syncLocalDev` in `.bkit/core/engine/commands/workflow/local-dev.ts`: on a refused move re-read local `dev` once, then `occupied` → `edited-files` → `git-refused` from git state; `installed: false` with the re-run line; the catch-all → `unavailable: internal` with a warn-level stack log; the `replayedOwn` debug wording and the `routine: "failure-handover"` wording
   - **UPDATE:** `branchTree` in `.bkit/core/engine/commands/workflow/branches.ts`: move into `.bkit/core/engine/commands/workflow/worktrees.ts` as an export beside `worktreeHolding` (`:1674`), preserving the throw-vs-null distinction (`worktreeHolding` throws `CommandError(EXIT_REMOVE)` on git failure for destructive branch deletion; `branchTree` returns `null` for non-destructive checks / `syncLocalDev`; both may share the porcelain parser helper); `branches.ts` imports `branchTree`
   - **READ:** `worktreeHolding` in `.bkit/core/engine/commands/workflow/worktrees.ts`: existing porcelain worktree lookup (`:1674`) whose fail-closed throw contract stays distinct from `branchTree`'s fail-open `null`
