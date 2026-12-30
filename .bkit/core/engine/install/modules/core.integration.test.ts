@@ -1277,7 +1277,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         ciGenerated: [],
       },
       workflows: {
-        worktrees: { minFreeGb: 40, copy: [".env", ".env.local"], install: true },
+        worktrees: { minFreeGb: 20, copy: [".env", ".env.local"], install: true },
         plan: {
           tasks: {
             maxPerGroup: 5,
@@ -1305,7 +1305,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
   it("seedBkitDefaults (via seedCorePackageJsonScripts) writes defaults where a key has one and an empty value only for a choice not made", () => {
     expect(SEEDED_BKIT_DEFAULTS).toMatchObject({
       testing: { maxLoadPerCore: 3 },
-      workflows: { worktrees: { minFreeGb: 40 } },
+      workflows: { worktrees: { minFreeGb: 20 } },
     });
     seed({});
     run();
@@ -1446,7 +1446,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     expect(bkit.testing.minPushPaths).toEqual(["notes/**"]);
     expect(bkit.workflows.worktrees).toEqual({
       comments: expect.any(String),
-      minFreeGb: 40,
+      minFreeGb: 20,
       copy: [],
       install: true,
     });
@@ -1801,7 +1801,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
       capstoneJob: "gate",
       minPushPaths: ["docs/**"],
       shipGateRequiredLanes: ["e2e"],
-      disk: { minFreeGb: 20 },
+      disk: { minFreeGb: 25 },
       worktree: { install: false },
       tasks: { maxPerGroup: 4 },
       roadmapNext: 10,
@@ -1820,7 +1820,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
         ciRequired: ["e2e"],
       },
       workflows: {
-        worktrees: { minFreeGb: 20, install: false },
+        worktrees: { minFreeGb: 25, install: false },
         plan: { tasks: { maxPerGroup: 4 } },
       },
       prompts: { roadmapNext: 10 },
@@ -1844,7 +1844,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
       autoCompactWindow: 250000,
       providers: { opencode: { default: "openrouter" } },
       workflows: {
-        minFreeGb: 20,
+        minFreeGb: 25,
         maxLoadPerCore: 3,
         worktree: { copy: ["apps/web/.env.local"], install: false },
         tasks: { maxPerGroup: 4 },
@@ -1855,7 +1855,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     expect(bkitKey()).toEqual({
       providers: { autoCompactWindow: 250000, opencode: { default: "openrouter" } },
       workflows: {
-        worktrees: { minFreeGb: 20, copy: ["apps/web/.env.local"], install: false },
+        worktrees: { minFreeGb: 25, copy: ["apps/web/.env.local"], install: false },
         plan: { tasks: { maxPerGroup: 4 }, escalate: { ask: false, maxEscalate: 0 } },
       },
       testing: { maxLoadPerCore: 3 },
@@ -1908,7 +1908,7 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
   });
 
   it("leaves a config already in the new layout alone", () => {
-    seed({ tracker: { default: "github" }, workflows: { worktrees: { minFreeGb: 40 } } });
+    seed({ tracker: { default: "github" }, workflows: { worktrees: { minFreeGb: 20 } } });
     const before = read();
     expect(touched(run())).toBe(false);
     expect(read()).toBe(before);

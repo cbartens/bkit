@@ -986,7 +986,7 @@ describe("bkit.providers.autoCompactWindow — check drift summary and upgrade s
       pkg.bkit = {
         autoCompactWindow: 250000,
         workflows: {
-          minFreeGb: 20,
+          minFreeGb: 25,
           maxLoadPerCore: 3,
           worktree: { copy: ["apps/web/.env.local"], install: false },
           tasks: { maxPerGroup: 4 },
@@ -1001,7 +1001,7 @@ describe("bkit.providers.autoCompactWindow — check drift summary and upgrade s
       expect(bkit).toMatchObject({
         providers: { autoCompactWindow: 250000 },
         workflows: {
-          worktrees: { minFreeGb: 20, copy: ["apps/web/.env.local"], install: false },
+          worktrees: { minFreeGb: 25, copy: ["apps/web/.env.local"], install: false },
           plan: { tasks: { maxPerGroup: 4 } },
         },
         testing: { maxLoadPerCore: 3 },

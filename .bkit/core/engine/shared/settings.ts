@@ -270,7 +270,7 @@ export const CONFIG_DEFAULTS: Readonly<BkitConfig> = {
   capstoneJob: "bkit-tests-check",
   worktreeCopy: [".env", ".env.local"],
   worktreeInstall: true,
-  diskMinFreeGb: 40,
+  diskMinFreeGb: 20,
   maxLoadPerCore: 3,
   issueTracker: DEFAULT_ISSUE_TRACKER,
   // The Status options of GitHub's Kanban and Team planning board templates.

@@ -167,7 +167,7 @@
       "comments": "Settings per workflow, in run order; ask points and limits are fixed when a run starts. worktrees: the checkout a run works in. Read .bkit/workflows.md § Ask points.",
       "worktrees": {
         "comments": "Separate checkout per run. minFreeGb: free disk (GB) below which cleanup runs before a worktree is made, and hourly instead of daily in the background. copy: paths copied from the main checkout. install: install dependencies. Read .bkit/workflows.md § Worktree Model, .bkit/templates.md § Disk prune.",
-        "minFreeGb": 40,
+        "minFreeGb": 20,
         "copy": [
           ".env",
           ".env.local"

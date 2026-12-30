@@ -1039,7 +1039,7 @@ cp .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs ~/.config/bkit/di
   - **If** the block is missing → paste it at the end of yours.
 - `--auto`: runs detached, and always exits 0.
   - Each mode runs at most once a day: the machine file's steps once per machine, the repo file's steps once per checkout, so another repo's sweep never uses up this checkout's day.
-  - `max` runs at most hourly while free disk < `bkit.workflows.worktrees.minFreeGb` (`package.json`, GB, default 40), on the same split.
+  - `max` runs at most hourly while free disk < `bkit.workflows.worktrees.minFreeGb` (`package.json`, GB, default 20), on the same split.
   - Log: `~/.cache/bkit/disk-prune.log` (`$XDG_CACHE_HOME/bkit/` when set).
 - Worktrees:
   - **If** `bkit worktrees setup` creates or resumes a worktree under `bkit.workflows.worktrees.minFreeGb` → it runs the `max` steps and waits.
