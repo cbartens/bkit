@@ -79,3 +79,4 @@
 {"workflow":"build","at":"2026-12-30T03:19:53Z","file":"docs/plans/202612/logs/793-search-ledger-rows/build-decision-1-1.md","type":"decision-counts","provenance":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T03:20:08Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T03:20:08Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-30T03:23:29Z","file":"docs/plans/202612/logs/793-search-ledger-rows/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-30)","by":"owner","questionHash":"40c457ca878466f94829f66384f38e5947412e00b359d392010427c0091c3347"}
