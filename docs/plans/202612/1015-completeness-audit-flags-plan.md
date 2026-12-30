@@ -548,7 +548,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 11 start -->
 
-- [ ] **TASK 11:** A ship has merged and synced local `dev` but is still open in its feature worktree, a second session starts a workflow in the main checkout, and that session's `bkit` calls are written into the ship's log on `dev`, which then blocks the fast-forward of local `dev`
+- [x] **TASK 11:** A ship has merged and synced local `dev` but is still open in its feature worktree, a second session starts a workflow in the main checkout, and that session's `bkit` calls are written into the ship's log on `dev`, which then blocks the fast-forward of local `dev`
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/lib.ts:630` · **Round:** 3
   - **DONE WHEN:** a live workflow lock selects a run only in the checkout that runs it: when another worktree of the repository has `feat/{FID}` checked out, the lock route skips that run everywhere else, so with a second unfinished log `resolveActiveRun` returns `undefined` in the main checkout and no row is written there. A run that works in the main checkout itself, and a run in a linked worktree on an adopted branch, are still found by their lock, and the existing lock test still passes
   - **TEST FIRST:**
