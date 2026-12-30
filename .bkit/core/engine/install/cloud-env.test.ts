@@ -906,6 +906,9 @@ describe("cloud docs — the parts every host shares", () => {
     return fs.readFileSync(path.join(tmpDir, rel), "utf-8");
   };
 
+  const networkSection = (doc: string): string =>
+    doc.split(/^## \d+ · Network access$/m)[1]!.split("\n## ")[0]!;
+
   /** The guide and the keys file that one render writes. */
   const renderedPair = (
     host: (typeof docs)[number][0],
@@ -1077,20 +1080,25 @@ describe("cloud docs — the parts every host shares", () => {
       writeCodexCloudDoc,
       "turn **Allow unrestricted internet access** on",
     ],
-  ] as const)("%s: opens the network and asks for no domain list", (host, rel, render, step) => {
+  ] as const)("%s: opens the network and asks for no domain list", (_host, rel, render, step) => {
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nnew-app.example\n<!-- allowed-domains:end -->\n",
     );
-    const doc = rendered(rel, render);
-    const network = doc.split(/^## \d+ · Network access$/m)[1]!.split("\n## ")[0]!;
+    const network = networkSection(rendered(rel, render));
     expect(network).toContain(step);
-    // Codex Cloud does not run the guard that reads the list.
-    if (host !== "codex") expect(network).toContain("`.bkit/allowlist.json`");
     expect(network).not.toContain("```");
     expect(network).not.toMatch(
       /\*\*(Limited|Defaults \+ my allowlist|Additional allowed domains)\*\*/,
     );
+  });
+
+  // Codex Cloud does not run the guard that reads the list.
+  it.each([
+    ["claude", CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc],
+    ["cursor", CURSOR_CLOUD_RELPATH, writeCursorCloudDoc],
+  ] as const)("%s: names the list that the guard reads", (_host, rel, render) => {
+    expect(networkSection(rendered(rel, render))).toContain("`.bkit/allowlist.json`");
   });
 
   it.each(docs)("%s: carries no stamp of a pasted list", (_host, rel, render) => {
