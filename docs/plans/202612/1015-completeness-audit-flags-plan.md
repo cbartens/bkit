@@ -506,7 +506,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** A fix step changes code, the session dies, the restarted run goes straight to the gate, and the skipped verify round is reported `CLEAN`
+- [x] **TASK 7:** A fix step changes code, the session dies, the restarted run goes straight to the gate, and the skipped verify round is reported `CLEAN`
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/status-holes.ts:930` · **Round:** 1
   - **DONE WHEN:** a code or fix row after the last verify row makes the verify calls owed again unless a `build-decision` row follows it, so a restart alone never clears it; these orders stay free of holes: fix, pause, gate; fix, restart, pause, gate; fix, pause, restart, gate; verify, restart, gate; and `docs/testing.md` § Tier-3 fail-open advisory channel states the corrected rule
   - **TEST FIRST:**
@@ -516,7 +516,7 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 7 end -->
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** A developer's local `dev` is behind `origin/dev`, an unfinished log landed in between, and a run on an adopted `claude/*` branch loses every `bkit` call made without `--file`
+- [x] **TASK 9:** A developer's local `dev` is behind `origin/dev`, an unfinished log landed in between, and a run on an adopted `claude/*` branch loses every `bkit` call made without `--file`
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/lib.ts:643` · **Round:** 1
   - **DONE WHEN:** `changedLogs` measures from the merge base nearest `HEAD` among the trunk branches that exist, so a log that is already on `dev` or `origin/dev` never counts as changed by the checkout, and the existing changed-log test still passes
   - **TEST FIRST:**
