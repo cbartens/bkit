@@ -1,0 +1,68 @@
+# Open Review Findings (plan-review, round 1)
+
+## Open Findings
+
+- **P1-1** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:497` — TASK 5 breaks three existing tests that it does not name. The Step 7 and prompt wording it adds is refused by checks already in the repo, so the group cannot end green, although TASK 5 says the existing workflow audits already cover the command and § Supersession Inventory says no test becomes obsolete.
+  - **Status:** open
+- **P1-2** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:370` — A correction is always refused while § Pending takeovers records a takeover group's tests. That section runs Step 7 sub-steps 3-6 only, and sub-step 2 is the one place that writes the group's start commit.
+  - **Status:** open
+- **P1-3** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:182` — A repaired helper that is not committed blocks the new tests step, and the re-ask tells the agent to undo the repair. The correction needs a new tests step before the new red run.
+  - **Status:** open
+- **P1-4** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:180` — The group-wide refusal fails the first success criterion for a task added after the group's first code step. The criterion is about one task: its record can be marked invalid "before that task has any code".
+  - **Status:** open
+- **P1-5** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:511` — TASK 5 depends on an owner's yes that a build step cannot get. Its `DONE WHEN` needs `pnpm bkit:text:ceiling check` to pass, which needs raised word ceilings, and the raise needs approval of counts that exist only after the edit.
+  - **Status:** open
+- **P1-6** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:320` — Three readers of the red rows are not accounted for. The session prompt asks for every reader to be looked at.
+  - **Status:** open
+- **P1-7** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:71` — An old `PASSES` line can accept the new run. The writer's log is append-only, and `bkit tests red` accepts a passing test when any `PASSES` line in it names that test.
+  - **Status:** open
+- **P1-8** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:375` — The test writer's skip rule works against the new state. Prompt step 4 skips a test whose log already holds `WROTE` or `PASSES`, which every set-aside test does.
+  - **Status:** open
+- **P1-9** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:95` — A gap after a correction may not go back to the test writer. Step 7 sends gaps back once per group.
+  - **Status:** open
+- **P1-10** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:367` — Only a sentence stops repeated corrections. "Set a task aside again only for a new cause" is workflow text, so an unattended run could repeat correction and red run with no limit.
+  - **Status:** open
+- **P1-11** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:367` — The new route names only exits 0 and 1. The command also exits 2 on a usage error.
+  - **Status:** open
+- **P1-12** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:513` — TASK 5's `DONE WHEN` cannot pass, because its Step 7 text breaks existing audits that no task updates. It requires the audits in `.bkit/core/engine/audits/workflows/` to pass, but one forbids `--task=` anywhere in Step 7 and another fixes the number of fenced `tests red` / `tests green` commands at 5, which the new command makes 6.
+  - **Status:** open
+- **P1-13** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:514` — No `Derived Test Matrix` row covers the workflow and prompt changes, so the correction's only caller is untested. TASK 5 has `TEST FIRST: n/a` because "the existing workflow audits check the command's flags and steps", but no audit knows `--set-aside`: dropping the **Wrong red** bullet, or the check before `WRITE_LEFT` = 0 routes to the code, would fail nothing.
+  - **Status:** open
+- **P1-14** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:370` — Every correction made inside § Pending takeovers is refused, although the plan says that section needs no edit. It runs Step 7 sub-steps 3-6 only, while sub-step 2 is the only writer of `build-group-start`, so a new takeover group has no start commit and `groupCodeSign` refuses it.
+  - **Status:** open
+- **P1-15** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:224` — Two known failures on touched surfaces are not acknowledged. `Suggested Scope Expansion` lists two of the four supplied failures and omits `build-verify-no-route-for-wrong-planned-test` (#1316) and `takeover-cannot-rename-earlier-planned-test` (#1162).
+  - **Status:** open
+- **P1-16** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:433` — The replay test can pass before the change if its later run is a proven red. A new proven red already replaces the old one today, so the test in TASK 1 fails first only when the run after the correction is unproven (for example, `vacuous`).
+  - **Status:** open
+- **P1-17** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:342` — A test named by two tasks is set aside for only one of them. `lockBaselines` carries the new state to every task that names the test, but `redEntries` is keyed by task, so the sibling task keeps the wrong red as its proof.
+  - **Status:** open
+- **P1-18** [OPTIONAL] `.bkit/core/engine/commands/workflow/tasks.ts:393` — `addTakeoverTasks` still counts a set-aside test as recorded. It checks only that an entry exists, while TASK 3 makes `takeoverState` ignore set-aside entries, so the two readers would disagree.
+  - **Status:** open
+- **P1-19** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:367` — The correction's report can hide gaps the writer still has to fix. When one red run has both gaps and a wrong red, holding the correction's log as `RED_REPORT` replaces the report that lists the gaps.
+  - **Status:** open
+- **P1-20** [OPTIONAL] `.bkit/core/prompts/bkit-build-plan-tests.md:82` — The writer is told both to skip and to re-check a set-aside test. Prompt step 4 skips any test already logged `WROTE`, and sub-step 4 says "rewrite only the tests it lists", while the plan wants the lines left alone when the cause is gone.
+  - **Status:** open
+- **P1-21** [OPTIONAL] `.bkit/core/engine/commands/workflow/tests.ts:3819` — An old `PASSES` line can turn a passing test into an accepted one. `tests red` takes the first matching `PASSES` line of the writer's log, and that log is kept across reruns, so a pass after a correction could be recorded as accepted instead of as a gap.
+  - **Status:** open
+- **P1-22** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:342` — The set-aside entry's blob must be stored in git. `tests green` and `steps finish` read a recorded blob back later, so the entry needs `git hash-object -w`, as the red run uses.
+  - **Status:** open
+- **P1-23** [OPTIONAL] `.bkit/core/engine/commands/workflow/run-facts.ts:733` — A correction is counted as a red run in the run facts. The plan says the run facts need no change, but `redTests` counts every `build-tests-red` row, as do telemetry and the harvest script.
+  - **Status:** open
+- **P1-24** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:252` — The rebase note misses other planned work on the same code. #927's approved plan also changes `RedState`, `RED_PROVEN` and `tests red`, and #1413 and #1316 plan changes to `tests red`, `tests green` and Step 7.
+  - **Status:** open
+- **P1-25** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:452` — Test fixtures need distinct times. Status rows have one-second timestamps and identical rows are merged when folded, so two corrections or runs written in the same second could collapse into one.
+  - **Status:** open
+- **P1-26** [CRITICAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:370` — A correction is always refused while a takeover group's tests are recorded, and no task covers that route. The plan says § Pending takeovers "runs sub-steps 3-6, so it needs no edit".
+  - **Status:** open
+- **P1-27** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:466` — One reader of the red rows is left out, and it will disagree with `takeoverState`. `addTakeoverTasks` reuses an open later owner only while its test has no entry in `redEntries`, whatever the entry's state.
+  - **Status:** open
+- **P1-28** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:72` — The plan does not say that the Step 15 replay can clear a set-aside test with no new red run. The third success criterion says the tests stay unproven until a new `bkit tests red` run, and the Process Sketch says the owner is asked about them.
+  - **Status:** open
+- **P1-29** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:125` — Two refusal causes have no test. `groupCodeSign` refuses on the code agent's log and on a failed git comparison, but the matrix covers only a changed file, a started code step and a missing group start.
+  - **Status:** open
+- **P1-30** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:342` — The correction mode drops the active-run check without replacing it. `requireOpenPlanTestsStep` proves both that a tests step is open and that it belongs to the active run.
+  - **Status:** open
+- **P1-31** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:497` — TASK 5 does not list every file it changes. Its `DONE WHEN` runs `pnpm build` and `upgrade`, which rewrite `dist/` and the installed copies, but no `UPDATE` line names them.
+  - **Status:** open
+- **P1-32** [OPTIONAL] `docs/plans/202612/logs/1296-rerecord-red-baseline/plan-v1-draft.md:32` — Two open issues that overlap this work are missing from the plan. #1413 changes the same `bkit tests red` check and covers red gates caused by the environment, and #1316 covers takeover and verify gaps.
+  - **Status:** open
