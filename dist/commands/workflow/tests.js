@@ -1046,16 +1046,18 @@ function withoutComments(text) {
 /**
  * The number of the first input line outside the parser's comments that looks like a
  * `Success Criteria` heading or an owner decision but that the reader misses: the reader's count
- * stays the same when the line's words are changed. A line also counts when it looks like one
- * without the comment marks that the parser reads as text, such as those in a code block.
+ * stays the same when the line's words are changed. Only a line with a `#` looks like a heading. A
+ * line also counts when it looks like one without the comment marks that the parser reads as text,
+ * such as those in a code block.
  */
 function unreadLine(input, read) {
     const lines = input.split(/\r\n|\r|\n/);
     const text = lines.join("\n");
     const bare = text.replace(COMMENT, (c) => c.replace(/./g, ""));
     const shown = [withoutComments(text), bare].map((t) => t.split("\n"));
+    const looks = (l) => (l.includes("#") && CRITERIA_LINE.test(l)) || DECIDED_LINE.test(l);
     const at = lines.findIndex((_, i) => {
-        if (!shown.some((s) => CRITERIA_LINE.test(s[i]) || DECIDED_LINE.test(s[i])))
+        if (!shown.some((s) => looks(s[i])))
             return false;
         const changed = lines.map((l, j) => (j === i ? l.replace(/Success|Decided/gi, "x") : l));
         return acceptedConditions(changed.join("\n")).read === read;
@@ -3577,7 +3579,7 @@ export const testsCommand = {
                 {
                     name: "input",
                     type: "string",
-                    help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. An input is refused as unreadable, with the line number, when a line that looks like either one is not read as such",
+                    help: "the build input file: also refuse a converted plan that lost or changed an item of its last Success Criteria section or a `Decided (owner` line, comparing whole items without list or emphasis marks, line wraps, link brackets, table padding or HTML comments; an item under Dropped may add its replacing link. An input is refused as unreadable, with the line number, when a `Success Criteria` line with a `#` or a `Decided (owner` line is not read as such",
                 },
                 {
                     name: "no-packing",
