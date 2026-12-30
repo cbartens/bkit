@@ -1017,6 +1017,31 @@ describe("resolveActiveRun", () => {
     });
   });
 
+  it("selects the checkout-changed run when dev and origin/dev have diverged and both are in the branch", () => {
+    const root = repoWithRuns("902-y");
+    // `origin/dev` gains another feature's unfinished log that local `dev` does not have.
+    sh(root, "checkout", "-q", "-b", "upstream");
+    seedRun(root, "903-z");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "log landed on origin/dev");
+    sh(root, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    // Local `dev` holds an unpushed commit with one more unfinished log.
+    sh(root, "checkout", "-q", "dev");
+    seedRun(root, "904-w");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "unpushed log on local dev");
+    sh(root, "checkout", "-q", "-b", "claude/topic");
+    sh(root, "merge", "-q", "--no-edit", "refs/remotes/origin/dev");
+    const own = seedRun(root, "901-x");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "own run");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: own,
+      bookRoot: root,
+    });
+  });
+
   it("journals a --file-less command into the active feat/FID run when three stale IN_PROGRESS logs exist", async () => {
     const root = repoWithRuns("901-x", "902-y", "903-z", "904-w");
     sh(root, "checkout", "-q", "-b", "feat/901-x");

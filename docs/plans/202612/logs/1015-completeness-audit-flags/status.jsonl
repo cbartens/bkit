@@ -333,3 +333,12 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:18:49Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:18:49Z","noun":"ledgers","verb":"append","flags":["ledger","rows","operation"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:18:49Z","noun":"tests","verb":"plan-check","flags":["plan","existence","no-packing","log"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:18:51Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:18:52Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:18:52Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T02:18:52Z","parentSha":"c94a9484aa0eee5631fc3c807b5dd256dc65640f","artifacts":[],"group":4,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:18:52Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:19:13Z","noun":"ledgers","verb":"query","flags":["ledger","status","brief"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:19:37Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","tier","trend","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/4/1/comment","hash":"1f6f002f4b128a959612196889b7caf4a4dfa2a877e5ff62c9a6837761a5c06f","ref":"https://github.com/cbartens/bkit/issues/1015#issuecomment-8207211256","at":"2026-12-30T02:20:05Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T02:20:05Z","parentSha":"c94a9484aa0eee5631fc3c807b5dd256dc65640f","artifacts":["docs/plans/202612/logs/1015-completeness-audit-flags/build-plan-tests-4-log.md"],"verdict":"PASS","attempt":1,"group":4,"trend":"closing","tier":"normal","model":"claude-sonnet-5-6","effort":"medium"}
