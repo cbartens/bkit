@@ -1136,6 +1136,29 @@ describe("bkit context ledger-scan (#427 T3)", () => {
     expect(json).toMatchObject({ named: 3 });
   });
 
+  it("ledger-scan --plan lists a row that names a changed file only in its source field", async () => {
+    const { out, json } = await planScan([
+      deferral("source-line", 1, { severity: "LOW", source: `${CHANGED}:402` }),
+      deferral("source-heading", 2, {
+        severity: "HIGH",
+        source: "src/engine/new-search.ts#Search rows",
+      }),
+      deferral("names-folder-above", 100, { references: [".bkit/core/workflows/"] }),
+      deferral("source-read-file", 101, { source: "docs/security.md:12" }),
+    ]);
+    const at = (key: string) => {
+      const found = linesWith(out, key);
+      expect(found, `${key} is listed once`).toHaveLength(1);
+      return out.indexOf(found[0]!);
+    };
+    // Named as the exact file, so both come before the newer row that names only a folder.
+    expect(Math.max(at("source-line"), at("source-heading"))).toBeLessThan(
+      at("names-folder-above"),
+    );
+    expect(out).not.toContain("source-read-file");
+    expect(json).toMatchObject({ named: 3 });
+  });
+
   it("ledger-scan --plan reads an issue link with text after the number", async () => {
     const url = "https://github.com/o/r/issues";
     const out = await trackerScan({ default: "github" }, FID, [
