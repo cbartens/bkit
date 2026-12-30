@@ -136,7 +136,7 @@ flowchart LR
   end
   subgraph gnscripts["scripts"]
     nscripts_ci["ci<br/>53 symbols · 7 files"]
-    nscripts_gate["gate<br/>89 symbols · 3 files"]
+    nscripts_gate["gate<br/>96 symbols · 4 files"]
     nscripts_harvest["harvest<br/>178 symbols · 4 files"]
   end
   n_bkit_core_engine_commands -->|678| n_bkit_core_engine_ledgers
@@ -374,7 +374,7 @@ flowchart LR
     end
   end
   nscripts_ci["scripts/ci<br/>41 symbols · 6 files"]
-  nscripts_gate["scripts/gate<br/>89 symbols · 3 files"]
+  nscripts_gate["scripts/gate<br/>96 symbols · 4 files"]
   nscripts_harvest["scripts/harvest<br/>177 symbols · 3 files"]
   n_bkit_core_engine_commands_workflow_branches -->|134| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_workflows -->|111| n_bkit_core_engine_commands_lib

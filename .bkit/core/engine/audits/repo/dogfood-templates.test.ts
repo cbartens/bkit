@@ -336,7 +336,18 @@ const ADOPTED: Record<string, Entry> = {
       },
     ],
   },
-  "lintstagedrc.example.json": { status: "adopted", copyAs: ".lintstagedrc.json", edits: [] },
+  "lintstagedrc.example.json": {
+    status: "adopted",
+    copyAs: ".lintstagedrc.json",
+    edits: [
+      {
+        kind: "bkit-only",
+        what: "the catch-all leaves hook sources out: the staged check of bkit:gate:format only checks them, so their rendered mirrors cannot drift",
+        fill: '"!(docs/{plans,audits}/**/*.md)"',
+        with: '"!(docs/{plans,audits}/**/*.md|.bkit/core/hooks/*.js|.bkit/core/.opencode/plugin/*.js|.bkit/core/.agents/plugins/bkit/hooks/*.cjs)"',
+      },
+    ],
+  },
   ".oxlintrc.json": {
     status: "adopted",
     edits: [
