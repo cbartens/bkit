@@ -1,4 +1,4 @@
-Problems: 1
+Problems: 0
 Existence: 0
 
 <!-- verdict:end -->
@@ -43,7 +43,7 @@ Plan: `docs/plans/202611/849-keep-local-dev-plan.md`. Caps: 5 tasks and 25 TEST 
 
 ## Problems
 
-- `docs/plans/202611/849-keep-local-dev-plan.md:1025` `format` — TASK 15: UPDATE is neither `symbol` in `file`: what nor `file`: what
+None.
 
 ## Existence (reported only)
 
