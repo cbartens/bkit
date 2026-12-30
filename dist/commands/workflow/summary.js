@@ -422,10 +422,15 @@ function choiceLine(row, workflow, read, planReview) {
             : "Not confirmed: ship reports it and defers it.";
     return `${base} ${state}${tail}`;
 }
+/** The guard files that `texts` name, each as written, without sentence punctuation or a line number. */
+const guardFilesIn = (...texts) => texts
+    .flatMap((t) => (typeof t === "string" ? t.split(/[\s`'"()<>;]+/) : []))
+    .map((word) => word.replace(/(?::\d+|[.,:!?])+$/, ""))
+    .filter((word) => namesGuardFile(word));
 /**
  * Whether an earlier run holds a manager's approval of a guard file that no newer owner answer
  * covers. An owner answer covers it when it answers the same file and question number, or a
- * question with the same title.
+ * question with the same title that names every guard file the approval names.
  */
 function earlierGuardFix(earlier, current, read) {
     const questionOf = (r) => {
@@ -449,14 +454,20 @@ function earlierGuardFix(earlier, current, read) {
         if (/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? str(r.answer) ?? ""))
             return false;
         const { item, place, title } = questionOf(r);
-        if (!namesGuardFile(r.question, r.chose, r.reason, r.artifact, item?.title, item?.text))
+        const texts = [r.question, r.chose, r.reason, r.artifact, item?.title, item?.text];
+        if (!namesGuardFile(...texts))
             return false;
+        const approved = guardFilesIn(...texts);
         return !answers.slice(k + 1).some((o) => {
             if (o.by !== "owner" || o.why === "rerun")
                 return false;
             const owned = questionOf(o);
-            return ((place !== undefined && owned.place === place) ||
-                (title !== undefined && owned.title === title));
+            if (place !== undefined && owned.place === place)
+                return true;
+            if (title === undefined || owned.title !== title || approved.length === 0)
+                return false;
+            const asked = new Set(guardFilesIn(o.question, o.artifact, owned.item?.title, owned.item?.text));
+            return approved.every((file) => asked.has(file));
         });
     });
 }

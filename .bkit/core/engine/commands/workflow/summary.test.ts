@@ -3525,6 +3525,78 @@ describe("buildSummary", () => {
     }
   });
 
+  it("an owner answer to a different question with the same title keeps the guard check of an earlier run", async () => {
+    const guard = ".bkit/core/hooks/guardrails-tiers.js";
+    const status = `${LOG}/status.jsonl`;
+    const repo = guardRepo({
+      [guard]: "// guard\n",
+      [HARD_CASES]: denied(["sudo ls", "git stash clear"]),
+    });
+    const line = (r: object) => `${JSON.stringify(r)}\n`;
+    /** A verify pause titled `Task 4` whose question is about `subject`. */
+    const taskPause = (subject: string) =>
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "Verify attempt: 1",
+        "",
+        `**Q1 — Task 4:** ${subject}`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: none — only you can decide",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n");
+    /** The owner's `Stop` to a new pause about `subject`, then the summary after it. */
+    const ownerAnswers = async (n: number, subject: string) => {
+      const file = `${LOG}/build-decision-1-${n}.md`;
+      repo.write(file, taskPause(subject));
+      fs.appendFileSync(
+        path.join(repo.root, status),
+        line({
+          type: "decision-answer",
+          workflow: "build",
+          at: `2026-12-30T00:0${n}:00Z`,
+          file,
+          q: 1,
+          answer: "Stop — the owner's choice (owner, 2026-12-30)",
+          by: "owner",
+        }),
+      );
+      return summaryOf(repo, "build");
+    };
+    try {
+      repo.commit({ [guard]: "// guard, fixed\n", [HARD_CASES]: denied(["sudo ls"]) });
+      repo.write("package.json", JSON.stringify({ bkit: { tracker: { default: "none" } } }));
+      repo.write("docs/plans/202611/412-export-csv-plan.md", donePlan);
+      const { statusText } = managerFix(
+        guard,
+        managerRow(guard, { question: "Task 4", at: "2026-12-29T00:02:00Z" }),
+      );
+      repo.write(DEC, taskPause(`Fix \`${guard}\`, which misses a case.`));
+      const restarted = {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-30T00:00:00Z",
+        decisionLayout: "rows",
+      };
+      repo.write(status, `${statusText}\n${line(restarted)}`);
+
+      const unrelated = await ownerAnswers(2, "The export misses its header row.");
+      expect(unrelated.markdown).toContain("git stash clear");
+      expect(unrelated.verdict).toBe("FAIL");
+
+      const otherGuard = await ownerAnswers(3, "Fix `.bkit/core/hooks/shell-lex.js`.");
+      expect(otherGuard.markdown).toContain("git stash clear");
+
+      const sameGuard = await ownerAnswers(4, `Keep the change to \`${guard}\`?`);
+      expect(sameGuard.markdown).not.toContain("git stash clear");
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
   it("a guard fix that names the shell lexer gives FAIL when a case went", () => {
     const lexer = ".bkit/core/hooks/shell-lex.js";
     const repo = guardRepo({
