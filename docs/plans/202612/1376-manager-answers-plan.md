@@ -98,6 +98,11 @@ If any of them is false, or the manager is unsure, the owner decides.
 | The word-limit refusal names the manager's 250-word cap per issue | unit | `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` | 5 |
 | The authority table matches the engine for every moved point | unit | `.bkit/core/engine/audits/workflows/ask-point-authority.test.ts` | 6 |
 | Build and debug accept a manager approval that meets the test, and refuse the owner's files | unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 7 |
+| Every release, deployment, infrastructure, CI and secret file that the landing review listed goes to the owner | unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 10 |
+| A manager answer that names only a case file or the hook folder is refused when a "must be blocked" case went | unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 10 |
+| A manager answer on a guard file is refused when a line of `shell-permissions.test.ts` went | unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 10 |
+| The summary reads `FAIL` when the approved guard fix names only a case file or the hook folder and a case went | unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 10 |
+| The word-limit update refuses `--manager-issue=<N>` and names the correct form | unit | `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` | 9 |
 
 ## Out of Scope
 
@@ -155,6 +160,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **Assumption:** `decisions record` has no decision file, so its only other option is the debug question's `B) Stop`. A step 1, 2 or 3 there needs `--ruled-out=B={step}` → a second option added to that question would not be checked.
 - **Assumption:** a raise counts the sum of the word ceilings that rise, and a ceiling that falls does not offset it → a different count would change which raises pass 250.
 - **The word limits of this build need the owner's yes:** the build stops and posts the exact old and new counts for `rules`, `prompts` and `workflows`. No unrelated text is trimmed to make room.
+- **Landing review of group 1** (the manager's `Fix now`, 30 December 2026; `Decision order` step 2): the last task of group 2 closes its two findings, and the task before it takes the small fix in the word-limit script, because a task holds at most three test files. Both stay inside the files that Q24 A and Q26 A approved, and the must-block cases are only read.
 
 ## Alternative Approaches & Recommendations
 
@@ -243,7 +249,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 - [x] **TASK 3:** Refuse a guard fix that changed a must-block case
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: before it records a manager answer on a guard file, compare the cases with the merge base with the integration branch. Refuse with exit 7 when one changed or went, or when there are none, and name the case
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: compare `tests/fixtures/guard-tiers/*.json` as data, where every old entry must still be there unchanged. In `.bkit/core/engine/audits/hooks/guardrails-*.test.ts`, refuse on any changed or removed line
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: compare `tests/fixtures/guard-tiers/*.json` as data, where every old entry must still be there unchanged. In `.bkit/core/engine/audits/hooks/guardrails-*.test.ts` and `.bkit/core/engine/install/shell-permissions.test.ts`, refuse on any changed or removed line. The comparison also starts when the question names one of these case files, or the bare folder `.bkit/core/hooks/` (Task 10)
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: export the comparison, so that Task 4 reuses it
   - **READ:** `featureBase` in `.bkit/core/engine/commands/workflow/feature-base.ts`: the commit the work started from
   - **READ:** `.bkit/core/engine/install/shell-permissions.ts`: with `.bkit/core/hooks/guardrails-*.js` and the installed `bkit-guardrails` copies, these are the guard files
@@ -358,10 +364,33 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerate from `render/trackers.test.ts`
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-debug.none.txt`: regenerate from `render/trackers.test.ts`
   - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: only through `pnpm bkit:text:ceiling`. Post the exact old and new counts for `rules`, `prompts` and `workflows`, and wait for the owner's approval
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.mjs`: refuse `--manager-issue=<N>` with a message that names the form `--manager-issue <N>`, and write nothing
   - **DEPENDS ON:** 6, 7, 8
-  - **DONE WHEN:** `bkit check` reports no drift and `pnpm bkit:text:ceiling check` passes
-  - **TEST FIRST:** n/a — docs and config, generated files
+  - **DONE WHEN:** `bkit check` reports no drift and `pnpm bkit:text:ceiling check` passes, and the `agent-text-ceiling.test.ts` row of the matrix for this task passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` `update refuses the manager-issue flag with an equals sign` fails on the raise going on uncounted
 
 <!-- bkit:task 9 end -->
+
+<!-- bkit:task 10 start -->
+
+- [ ] **TASK 10:** Close the two gaps that the landing review of group 1 found
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: also match `deployments/prod.yaml`, `releases/v1.yml`, `kubernetes/x.yaml`, `infra/`, `terraform/`, `.github/`, `.github/*`, `.github/**`, `scripts/bkit-release.mjs`, `scripts/prod-deploy.sh`, `scripts/npm-publish.mjs`, `.gitlab-ci.yml`, `.circleci/config.yml`, `Jenkinsfile`, `azure-pipelines.yml`, `config/secrets.yml`, `credentials.json`, `.dev.vars`, `fly.production.toml`, `serverless.yml`, `.github/release-please.yml` and `release-please-config.json`. When a real file is unclear, it goes to the owner
+  - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: do not match `.github/ISSUE_TEMPLATE/bug.md`, `docs/releases.md`, `docs/deployments.md`, `docs/security.md` or `.bkit/core/engine/commands/workflow/decisions.ts`
+  - **UPDATE:** `namesGuardFile` in `.bkit/core/engine/commands/workflow/decisions.ts`: also match `tests/fixtures/guard-tiers/` files, `.bkit/core/engine/audits/hooks/guardrails-*.test.ts`, `.bkit/core/engine/install/shell-permissions.test.ts` and the bare folder `.bkit/core/hooks/`
+  - **UPDATE:** `mustBlockProblem` in `.bkit/core/engine/commands/workflow/decisions.ts`: `CASE_TEST` also takes `.bkit/core/engine/install/shell-permissions.test.ts`, and the listing of the start commit includes that file
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: rename `apply --by=manager refuses a protected edit without the owner's words or the link` so that its name fits the new rule, and keep its assertions
+  - **UPDATE:** `dist/cli.js`: run `pnpm build` again; the caller stages `dist/`
+  - **READ:** `tests/fixtures/guard-tiers/hard.json`: the must-block cases. Do not change them
+  - **READ:** `.bkit/core/engine/install/shell-permissions.test.ts`: the same
+  - **DEPENDS ON:** 2, 3, 4
+  - **DONE WHEN:** the four rows of the matrix pass, and the old pattern of `OWNER_ONLY_PROTECTED_PATH` at `028c32365` matches nothing over `git ls-files` and the `Sensitive-file changes` texts in `docs/plans/` that the new one misses. The task log lists every file of this repo that only the new pattern matches
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `the owner keeps every release, deployment, infrastructure, CI and secret file the landing review listed` fails on a listed path not matching the owner-only pattern
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager compares the cases when the question names only a case file or the hook folder` fails on the answer being accepted with a case removed
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `apply --by=manager refuses a guard fix when a line of shell-permissions.test.ts went` fails on the answer being accepted with the line removed
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `a guard fix that names only a case file or the hook folder gives FAIL when a case went` fails on the verdict reading CONCERNS instead of FAIL
+
+<!-- bkit:task 10 end -->
 
 <!-- bkit:group 2 end -->
