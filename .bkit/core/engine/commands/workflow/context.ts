@@ -50,7 +50,14 @@ import {
   type FlagSpec,
   type RunContext,
 } from "../lib.js";
-import { gitEnv, resolveRepoSlug } from "../../ledgers/telemetry.js";
+import {
+  SEARCH_KEEP,
+  cutNotice,
+  gitEnv,
+  queryLedger,
+  resolveRepoSlug,
+  type LineDiagnostic,
+} from "../../ledgers/telemetry.js";
 import { parseJson, readTextFile } from "../../shared/json.js";
 import { checkedTable, oneLine } from "../../shared/text.js";
 import { defaultRange } from "./feature-base.js";
@@ -58,6 +65,7 @@ import { scrubSecrets } from "./scrub-secrets.js";
 
 export { defaultRange, featureBase } from "./feature-base.js";
 import { buildComment } from "./issues.js";
+import { briefRow, rowsNamingPlan } from "./ledgers.js";
 import {
   codeSpan,
   derivedTestMatrix,
@@ -2168,53 +2176,56 @@ function warnNoRaw(ctx: RunContext, record: ClampRecord, keep: Provenance) {
 }
 
 // ---------------------------------------------------------------------------
-// Ledger scan — plan Step 4's related deferrals / failures
+// Ledger scan — plan Step 4's related ledger files and ship's pending items
 // ---------------------------------------------------------------------------
 
-export const LEDGER_SCAN_KEEP = 40;
-
 export interface LedgerScan {
+  /** Every matching current row, one JSON line each, strongest first; at most {@link SEARCH_KEEP}. */
+  rows: string[];
   total: number;
-  kept: number;
-  content: string;
+  diagnostics: LineDiagnostic[];
 }
 
 /**
- * Whole JSONL lines of `source` sharing query terms, strongest overlap first,
- * ties newest first; top 40 kept and the total footered. Writes whole rows
- * rather than `--brief` so downstream readers inspect full row fields. A line
- * matches when it holds >= 2 distinct terms, or the sole term when only one was
- * given. Case-insensitive substrings, lines kept verbatim.
+ * The current rows of the ledger text `source` that match `terms` ({@link queryLedger}),
+ * written whole rather than `--brief` so downstream readers inspect full row fields.
  */
-export function ledgerScan(source: string | undefined, terms: string): LedgerScan {
-  const words = [
-    ...new Set(
-      terms
-        .toLowerCase()
-        .split(/ +/)
-        .filter((t) => t !== ""),
-    ),
-  ];
-  const min = words.length >= 2 ? 2 : 1;
-  if (source === undefined || words.length === 0) return { total: 0, kept: 0, content: "None.\n" };
-  const lines = source === "" ? [] : source.replace(/\n$/, "").split("\n");
-  const hits = lines
-    .map((line, i) => ({
-      line,
-      nr: i + 1,
-      c: words.filter((w) => line.toLowerCase().includes(w)).length,
-    }))
-    .filter((h) => h.c >= min)
-    .sort((a, b) => b.c - a.c || b.nr - a.nr);
-  if (hits.length === 0) return { total: 0, kept: 0, content: "None.\n" };
-  const kept = hits.slice(0, LEDGER_SCAN_KEEP);
-  let content = kept.map((h) => `${h.line}\n`).join("");
-  if (hits.length > LEDGER_SCAN_KEEP) {
+export function ledgerScan(source: string, terms: string, status?: string): LedgerScan {
+  const found = queryLedger(source, { terms, status });
+  return {
+    rows: found.rows.slice(0, SEARCH_KEEP).map((row) => JSON.stringify(row)),
+    total: found.rows.length,
+    diagnostics: found.diagnostics,
+  };
+}
+
+/** The files the plan's readable tasks create, update or delete. */
+function changedFiles(plan: string): string[] {
+  return parsePlanBlocks(plan).tasks.flatMap((t) =>
+    [...t.create, ...t.update, ...t.delete].map((ref) => ref.file),
+  );
+}
+
+/** The one-line entries of `rows`, cut to the ledger profile's lines and bytes, with a notice. */
+function namedList(rows: Array<Record<string, unknown>>, source: string) {
+  const entries: string[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    const entry = `- ${JSON.stringify(briefRow(row))}\n`;
+    bytes += Buffer.byteLength(entry);
+    if (entries.length >= LEDGER.maxLines || bytes > LEDGER.maxBytes) break;
+    entries.push(entry);
+  }
+  let content =
+    "## Rows that name the plan's issue or files\n\n" +
+    `To read one whole, search \`${source}\` for its key and take the row with the highest \`ts\`.\n\n` +
+    entries.join("");
+  if (entries.length < rows.length) {
     content +=
-      `> [bkit] TRUNCATED — kept ${LEDGER_SCAN_KEEP} of ${hits.length} matching lines, strongest term-overlap first.\n` +
+      `> [bkit] TRUNCATED — listed ${entries.length} of ${rows.length} rows that name the plan's issue or files, issue rows first.\n` +
       "> Dropped content was NOT read. Its absence is not evidence.\n";
   }
-  return { total: hits.length, kept: kept.length, content };
+  return { listed: entries.length, content };
 }
 
 // ---------------------------------------------------------------------------
@@ -3132,7 +3143,7 @@ export const contextCommand: CommandSpec = {
     },
     "ledger-scan": {
       summary:
-        "Write whole ledger lines matching query terms (not --brief, so downstream readers inspect full fields), strongest first, then clamp (ledger profile).",
+        "Write the whole current rows matching query terms (not --brief, so downstream readers inspect full fields), strongest first, then clamp (ledger profile).",
       use: "workflow",
       flags: [
         { name: "terms", type: "string", required: true, help: "space-separated query terms" },
@@ -3143,6 +3154,16 @@ export const contextCommand: CommandSpec = {
           help: "ledger to scan, e.g. docs/deferrals.jsonl",
         },
         { name: "artifact", type: "string", required: true, help: "file to write" },
+        {
+          name: "status",
+          type: "string",
+          help: "only keys whose current row has this status (e.g. ACTIVE)",
+        },
+        {
+          name: "plan",
+          type: "string",
+          help: "also list the open rows that name the issue of --fid or a file this plan's tasks change (needs --fid)",
+        },
         ...LOG_FLAGS,
         {
           name: "reset-log",
@@ -3151,13 +3172,24 @@ export const contextCommand: CommandSpec = {
         },
       ],
       output: {
-        total: "matching lines",
-        kept: "lines written (at most 40)",
+        total: "matching rows",
+        kept: `rows written whole (at most ${SEARCH_KEEP})`,
+        named: "rows listed because they name the plan's issue or files",
         clamp: "the clamp record",
       },
       textOmit: ["clamp"],
       exitCodes: { [EXIT_ARTIFACT]: "artifact could not be written or replaced" },
       run: (ctx) => {
+        const fid = str(ctx.flags.fid);
+        const planFlag = str(ctx.flags.plan);
+        let plan: { fid: string; files: string[] } | undefined;
+        if (planFlag !== undefined) {
+          if (!fid) throw new CommandError(EXIT.USAGE, "--plan needs --fid");
+          const read = readable(path.resolve(ctx.cwd, planFlag));
+          if (!read.ok)
+            throw new CommandError(EXIT.USAGE, `cannot read --plan ${planFlag}: ${read.problem}`);
+          plan = { fid, files: changedFiles(read.buf.toString("utf-8")) };
+        }
         const log = logPath(ctx);
         if (ctx.flags.resetLog === true) {
           if (log === undefined)
@@ -3165,23 +3197,45 @@ export const contextCommand: CommandSpec = {
           fs.mkdirSync(path.dirname(log), { recursive: true });
           fs.writeFileSync(log, "");
         }
-        const sourceFile = path.resolve(ctx.cwd, String(ctx.flags.source));
-        const source = fs.existsSync(sourceFile) ? fs.readFileSync(sourceFile, "utf-8") : undefined;
+        const sourceFlag = String(ctx.flags.source);
+        const sourceFile = path.resolve(ctx.cwd, sourceFlag);
+        const source = fs.existsSync(sourceFile) ? fs.readFileSync(sourceFile, "utf-8") : "";
         const terms = String(ctx.flags.terms);
-        const scan = ledgerScan(source, terms);
+        const status = str(ctx.flags.status);
+        const scan = ledgerScan(source, terms, status);
+        for (const d of scan.diagnostics) ctx.log(`${sourceFlag}: line ${d.line}: ${d.reason}`);
+        const naming =
+          plan === undefined
+            ? []
+            : rowsNamingPlan(
+                queryLedger(source).rows.map((row): Record<string, unknown> => ({ ...row })),
+                plan,
+              );
         const artifact = String(ctx.flags.artifact);
         const out = path.resolve(ctx.cwd, artifact);
         fs.mkdirSync(path.dirname(out), { recursive: true });
-        fs.writeFileSync(out, scan.content);
+        const none = scan.total === 0 && naming.length === 0;
+        fs.writeFileSync(out, none ? "None.\n" : scan.rows.map((row) => `${row}\n`).join(""));
         const keep: Provenance = {
-          rawDir: rawDirFor(ctx.cwd, str(ctx.flags.fid)),
-          source: `bkit context ledger-scan --source=${String(ctx.flags.source)} --terms="${terms}"`,
+          rawDir: rawDirFor(ctx.cwd, fid),
+          source:
+            `bkit context ledger-scan --source=${sourceFlag} --terms="${terms}"` +
+            (status === undefined ? "" : ` --status=${status}`) +
+            (plan === undefined ? "" : ` --plan=${planFlag} --fid=${plan.fid}`),
         };
         const clamp = clampFile(out, "ledger", artifact, keep);
+        const kept = clamp.clamped ? clamp.keptLines : scan.rows.length;
+        if (kept < scan.total) fs.appendFileSync(out, cutNotice(kept, scan.total));
+        // A row the cut dropped from the whole rows can still be listed.
+        const whole = new Set(scan.rows.slice(0, kept));
+        const unwritten = naming.filter((row) => !whole.has(JSON.stringify(row)));
+        const list = unwritten.length === 0 ? null : namedList(unwritten, sourceFlag);
+        if (list !== null) fs.appendFileSync(out, list.content);
+        const named = list?.listed ?? 0;
         warnNoRaw(ctx, clamp, keep);
         if (log !== undefined) appendRecord(log, clamp);
-        ctx.log(`${artifact}: ${scan.total} matching line(s), ${scan.kept} kept`);
-        ctx.emit({ total: scan.total, kept: scan.kept, clamp });
+        ctx.log(`${artifact}: ${scan.total} matching row(s), ${kept} kept, ${named} named`);
+        ctx.emit({ total: scan.total, kept, named, clamp });
         return EXIT.OK;
       },
     },

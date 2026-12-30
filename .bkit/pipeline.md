@@ -63,9 +63,10 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
 /bkit-plan ───── output: detailed plan ───────────────────────────────────────
   1. generate plan       (task groups within bkit.workflows.plan.tasks caps, in build order;
                          engine plan-check right after, one fix retry)
-  2. fetch context       (tracker: related issues; ledgers: prior deferrals,
-                         prior failures, strongest term-overlap first, top 40
-                         → feeds all three reviewers below)
+  2. fetch context       (tracker: related issues; a word search of deferrals,
+                         failures, knowledge and decisions, strongest first,
+                         top 40, plus open deferrals and active lessons that
+                         name the issue or a changed file → feeds the reviewers)
   3. review x 2 + scope-check (parallel, one round, distinct lenses)
      • plan text: tightness, dependency order  • code: regression risk
      • scope check: template, criteria, verification

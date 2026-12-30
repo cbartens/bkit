@@ -2661,10 +2661,26 @@ export interface LineDiagnostic {
 export interface LedgerQuery {
   key?: string;
   status?: string;
+  /** Words split on spaces; see {@link queryLedger}. */
+  terms?: string;
+}
+
+/** Rows one word search keeps. */
+export const SEARCH_KEEP = 40;
+
+/** The notice of a search that kept `kept` of its `total` matching rows. */
+export function cutNotice(kept: number, total: number): string {
+  return (
+    `> [bkit] TRUNCATED — kept ${kept} of ${total} matching lines, strongest term-overlap first.\n` +
+    "> Dropped content was NOT read. Its absence is not evidence.\n"
+  );
 }
 
 export interface LedgerQueryResult {
-  /** The fold winners that pass the filter, oldest `ts` first, equal `ts` by identity. */
+  /**
+   * The fold winners that pass the filter, oldest `ts` first, equal `ts` by identity; with
+   * `terms`, most words first, then by the best matching line, latest first.
+   */
   rows: TelemetryEvent[];
   diagnostics: LineDiagnostic[];
   /** Non-blank lines read. */
@@ -2677,11 +2693,22 @@ export interface LedgerQueryResult {
  * The canonical ledger read: parse every line (reporting each unreadable one with its line
  * number), fold with {@link fold}, and only then apply `filter` to the winners, so an older
  * row a newer winner superseded is never resurrected. Pure and read-only.
+ *
+ * With `terms`, an entry matches when one of its lines, in any version, holds two distinct
+ * words, or the sole word when only one is given, as case-insensitive plain text. The row
+ * returned is still its winner.
  */
 export function queryLedger(raw: string, filter: LedgerQuery = {}): LedgerQueryResult {
   const diagnostics: LineDiagnostic[] = [];
   const events: TelemetryEvent[] = [];
   let lines = 0;
+  const words =
+    filter.terms === undefined
+      ? undefined
+      : [...new Set(filter.terms.toLowerCase().split(/ +/).filter(Boolean))];
+  const min = words !== undefined && words.length >= 2 ? 2 : 1;
+  /** Per identity, its matching line with the most words; the later line on a tie. */
+  const hits = new Map<string, { count: number; line: number }>();
   raw.split("\n").forEach((text, i) => {
     const trimmed = text.trim();
     if (trimmed === "") return;
@@ -2701,12 +2728,28 @@ export function queryLedger(raw: string, filter: LedgerQuery = {}): LedgerQueryR
       )
         diagnostics.push({ line: i + 1, reason: "invalid-identity" });
       events.push(obj.value as TelemetryEvent);
+      if (words === undefined) return;
+      const lower = trimmed.toLowerCase();
+      const count = words.filter((w) => lower.includes(w)).length;
+      if (count < min) return;
+      const id = identity(normalizeEvent(row));
+      if (count >= (hits.get(id)?.count ?? 0)) hits.set(id, { count, line: i });
     }
   });
   const winners = [...fold(events).entries()].sort(
     ([ia, a], [ib, b]) => compareTs(a, b) || (ia < ib ? -1 : ia > ib ? 1 : 0),
   );
-  const rows = winners
+  const ranked =
+    words === undefined
+      ? winners
+      : winners
+          .flatMap((w) => {
+            const hit = hits.get(w[0]);
+            return hit === undefined ? [] : [{ w, hit }];
+          })
+          .sort((a, b) => b.hit.count - a.hit.count || b.hit.line - a.hit.line)
+          .map(({ w }) => w);
+  const rows = ranked
     .map(([, e]) => e)
     .filter((e) => {
       if (filter.key !== undefined && resolvedRowKey(e) !== filter.key) return false;

@@ -11911,7 +11911,7 @@ Check the draft's groups and task blocks, that every symbol it names exists, and
 [local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-generate` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md' names; edit only those lines. Invocation id: {INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` → re-run this sub-step.
 Draft check passed or only formatting findings carried to review (`tests plan-check`)
 `QUERY` = 3-6 space-separated keywords from `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` (touched surfaces and nouns, no stopwords). Keep only letters, digits, `_`, `.` and `-` per keyword, because sub-step 3 quotes `QUERY` in shell.
-[deferred-work; discovered-bugs] Scan `docs/deferrals.jsonl` and `docs/failures.jsonl` for `QUERY` overlaps → write whole matching rows to `related-deferrals.md` and `related-failures.md` so shell-less reviewers inspect full row fields. The first writer resets the clamp log:
+[deferred-work; discovered-bugs] Search the four ledgers for `QUERY` → write whole matching rows to `related-deferrals.md`, `related-failures.md`, `related-knowledge.md` and `related-decisions.md` so shell-less reviewers inspect full row fields. The first writer resets the clamp log:
 Apply **Interrupted review** recovery, then finish — `verdict` = worst of the three (`FAIL > CONCERNS > PASS`), `failures` = their sum:
 Subagents invoked (`@bkit-plan-review-1`, `@bkit-plan-review-2`, `@bkit-plan-scope-check`, no inline work)
 **If** any of `plan-review-1.md`, `plan-review-2.md`, `plan-scope-check.md` is missing from `docs/plans/{YYYYMM}/logs/{FID}/` → Step 5.
@@ -11938,8 +11938,6 @@ Apply round counted (`counters derive`)
 Check that the latest review did not fail:
 **If** `verdict` = FAIL → Step 5. Step 6 applied that review, so the applied plan gets its one re-review.
 Latest review checked (`status route`)
-Save the active knowledge rows and decisions for the reviewers, who have no shell:
-**If** a saved output's `nextCursor` is not null → re-run that query with `--limit` set to the `total` it printed, so the file holds every row and never a truncated page.
 ```
 
 #### bkit-ship
@@ -12975,7 +12973,7 @@ Each design section maps to a plan task or an out-of-scope note, its `Out of Sco
 [scope-discipline; no-speculative-scope] Expansion: a plan task with no source justification → `CRITICAL`.
 Drift: a plan task that contradicts its source design → `CRITICAL`.
 [check-gotchas-first] Cross-check the plan against the architecture docs, the knowledge rows and `docs/decisions.jsonl`:
-The engine has folded the ledgers and you have no shell: read `related-knowledge.md` and `related-decisions.md`, never the ledger files.
+Read `related-knowledge.md` and `related-decisions.md`, never a whole ledger; then search it for a key or word, highest `ts` wins.
 A departure naming its `key` is not itself a finding; one naming none → `CRITICAL`.
 An owner, architecture, technology or recorded-decision departure needs an open question unless approved.
 Generate alternatives, and identify risks, edge cases and missing considerations.

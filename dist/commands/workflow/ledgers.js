@@ -16,13 +16,13 @@ import * as path from "node:path";
 import { readBkitVersion } from "../../install/version-file.js";
 import { DECISION_STEP, isDecisionStep, LAST_DECISION_STEP } from "../../shared/decision-order.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { APPEND_LEDGERS, COMPOSITE_KEY_KINDS, SCHEMA, UNJUSTIFIED_REASON, gitEnv, normalize, parse, queryLedger, resolvedRowKey, mintTs, resolveRepoSlug, decidedByWriter, defaultStatus, validate, withLineage, writerProblem, } from "../../ledgers/telemetry.js";
+import { APPEND_LEDGERS, COMPOSITE_KEY_KINDS, SCHEMA, SEARCH_KEEP, UNJUSTIFIED_REASON, compareTs, cutNotice, gitEnv, normalize, parse, queryLedger, resolvedRowKey, mintTs, resolveRepoSlug, decidedByWriter, defaultStatus, validate, withLineage, writerProblem, } from "../../ledgers/telemetry.js";
 import { COMPACT_LEDGERS, compactLedgers } from "../../ledgers/compact.js";
 import { CORRECTION_REJECTED_ROW, CORRECTION_SUCCEEDED_ROW, DECISION_LEDGER_APPEND_ROW, actionHash, appendHeld, appendLine, correctionScope, ledgerEffect, ledgerIntent, ledgerOperation, ledgerOperationsFile, pendingLedgerIntentsFor, recordLedgerIntent, recordLedgerOperation, statusTimestamp, withTargetLock, writePrepared, } from "../../ledgers/status.js";
 import { CommandError, CorrectionExhausted, EXIT, INVOCATION_FLAG, invocationDir, isIgnoredPath, isSharedBranch, NoWriteRejection, parseJson, UncertainEffect, wholeNumber, } from "../lib.js";
 import { CORRECTION_LIMIT, spendCorrection } from "./counters.js";
 import { auditLedgerRows, auditTotals, checkPriorKeys, ledgerKeys, parseAuditReport, } from "./audit-report.js";
-import { FID_PATTERNS } from "./fids.js";
+import { FID_PATTERNS, issueIdOf } from "./fids.js";
 import { readStatusRows, str } from "./status.js";
 import { NO_MARKERS_REASON, outOfScope, parsePlanBlocks, rawSpans, reuseInventory, } from "./plan-blocks.js";
 /** Root is not a directory or repo, git is too old, or a ref does not resolve. */
@@ -851,6 +851,11 @@ export const ledgersCommand = {
                 },
                 { name: "status", type: "string", help: "only winners whose status is this (e.g. ACTIVE)" },
                 {
+                    name: "terms",
+                    type: "string",
+                    help: "space-separated search words: only keys with a version holding two of them (or the sole word), most words first",
+                },
+                {
                     name: "brief",
                     type: "boolean",
                     help: "print each row as its key, status and summary only, on any ledger; a row with no summary lists the start of its description or a synthesized stats summary; read one whole row with --key",
@@ -858,7 +863,7 @@ export const ledgersCommand = {
                 {
                     name: "limit",
                     type: "string",
-                    help: `rows per page (default ${QUERY_PAGE}, at least 1)`,
+                    help: `rows per page (default ${QUERY_PAGE}, ${SEARCH_KEEP} with --terms, at least 1)`,
                 },
                 {
                     name: "cursor",
@@ -869,10 +874,11 @@ export const ledgersCommand = {
             output: {
                 ledger: "the ledger read",
                 file: "its path, relative to --root",
-                rows: "this page of fold winners, oldest ts first (equal ts by identity); with --brief each row holds only the key, status and summary it carries, the summary being the first 200 characters of the description where the row has none",
+                rows: "this page of fold winners, oldest ts first (equal ts by identity), or with --terms the strongest match first; with --brief each row holds only the key, status and summary it carries, the summary being the first 200 characters of the description where the row has none",
                 nextCursor: "pass as --cursor for the next page, or null on the last page",
                 snapshot: "digest of the bytes read; every page of one scan shares it",
                 total: "winners that pass the filter, across all pages",
+                notice: "with --terms, present only when matching rows remain after this page",
                 diagnostics: "each unreadable line: {line, reason}; on every page",
                 coverage: "{status: clean|incomplete|partial|missing|unreadable, clean, malformedLines, lines}; clean is true only for a finished scan (nextCursor null) with no unreadable line, so a page with a nextCursor is incomplete",
             },
@@ -1999,7 +2005,7 @@ function statsFallbackSummary(norm) {
 }
 /** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole.
  * A row with no summary lists the start of its description (or a fallback summary on older stats rows). */
-function briefRow(row) {
+export function briefRow(row) {
     const stored = plainObj(row);
     const norm = normalize(stored);
     const brief = {};
@@ -2036,9 +2042,17 @@ function query(ctx) {
         throw new CommandError(EXIT.USAGE, `--ledger must be one of ${Object.keys(QUERY_LEDGERS).join(", ")} (got '${ledger}')`);
     }
     const { file } = QUERY_LEDGERS[ledger];
-    const filter = { key: str(ctx.flags.key), status: str(ctx.flags.status) };
-    const limit = wholeNumber(ctx.flags.limit, "limit", QUERY_PAGE, 1);
-    const filterId = JSON.stringify([filter.key ?? null, filter.status ?? null]);
+    const terms = str(ctx.flags.terms);
+    if (terms !== undefined && terms.trim() === "")
+        throw new CommandError(EXIT.USAGE, "--terms needs at least one word");
+    const filter = { key: str(ctx.flags.key), status: str(ctx.flags.status), terms };
+    const page1 = terms === undefined ? QUERY_PAGE : SEARCH_KEEP;
+    const limit = wholeNumber(ctx.flags.limit, "limit", page1, 1);
+    const filterId = JSON.stringify([
+        filter.key ?? null,
+        filter.status ?? null,
+        ...(terms === undefined ? [] : [terms]),
+    ]);
     const cursorText = str(ctx.flags.cursor);
     const cursor = cursorText === undefined ? null : decodeCursor(cursorText);
     if (cursorText !== undefined && cursor === null)
@@ -2071,6 +2085,9 @@ function query(ctx) {
         nextCursor: next === null ? null : encodeCursor({ s: snapshot, f: filterId, o: next }),
         snapshot,
         total: result.rows.length,
+        ...(terms !== undefined && next !== null
+            ? { notice: cutNotice(whole.length, result.rows.length) }
+            : {}),
         diagnostics: result.diagnostics,
         coverage: {
             status,
@@ -2381,6 +2398,36 @@ export function featureDeferrals(rows, fid) {
         kept.push(row);
     }
     return kept;
+}
+const OPEN_STATUSES = new Set(["OPEN", "TRIAGED", "ACTIVE"]);
+/**
+ * The open rows that name the feature or its issue in `key` or `references`, or name in
+ * `references` or `remediation` one of `files` or a folder above one. Issue rows come first,
+ * then exact files, then folders from nearest to farthest, newest first within each.
+ */
+export function rowsNamingPlan(rows, { fid, files }) {
+    const feature = fid.toLowerCase();
+    const issue = (issueIdOf(fid, "any") ?? "").toLowerCase();
+    const changed = files.map((f) => path.posix.normalize(f));
+    /** 0 for the issue, 1 for a changed file, 1 + n for a folder n levels above one. */
+    const rank = (row) => {
+        const refs = [typeof row["key"] === "string" ? row["key"] : "", ...rowRefs(row)];
+        if (refs.some((r) => r !== "" && namesFeature(r.toLowerCase(), feature, issue)))
+            return 0;
+        const named = namedPaths(row).map((p) => p.replace(/\/+$/, ""));
+        return Math.min(...changed.flatMap((f) => named
+            .filter((p) => within(f, p))
+            .map((p) => 1 + Math.max(0, f.split("/").length - p.split("/").length))));
+    };
+    return rows
+        .filter((row) => {
+        const status = row["status"] ?? defaultStatus(String(row["kind"]));
+        return typeof status === "string" && OPEN_STATUSES.has(status);
+    })
+        .map((row) => ({ row, rank: rank(row) }))
+        .filter((x) => Number.isFinite(x.rank))
+        .sort((a, b) => a.rank - b.rank || compareTs({ ts: b.row["ts"] }, { ts: a.row["ts"] }))
+        .map((x) => x.row);
 }
 /** A repo path a token names, with any `:line` suffix cut; null when the token is no path. */
 function pathToken(token) {
