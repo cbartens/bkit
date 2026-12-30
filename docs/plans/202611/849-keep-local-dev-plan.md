@@ -924,7 +924,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Show `localDev.line` in the workflows' final messages and Failure Paths
+- [x] **TASK 9:** Show `localDev.line` in the workflows' final messages and Failure Paths
   - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: hold `branches land`'s `localDev.line` as `LOCAL_DEV_LINE` (`:587`); the final-return step (`:608`) displays `{FINAL_RETURN}` then `{LOCAL_DEV_LINE}` when set; the Failure Path STOP (`:104`, `:109`) ends with the handover's `localDev.line` when not null
   - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: the same three changes as `bkit-design.md` (`:496`, `:517`, `:104`, `:109`)
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the in-place `branches push --mode=dev` (`:799`) holds `LOCAL_DEV_LINE`; a re-triggering in-place `runs dispatch` (`:864`) replaces it with its non-null `localDev.line`; the final return (`:935`) displays it after `{FINAL_RETURN}`; Failure Path (`:129`, `:134`) and Loop Question Stop (`:187`, `:194`, which delegates routing to Failure Path step 5) end with the handover's `localDev.line` when not null
@@ -983,7 +983,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 11 start -->
 
-- [ ] **TASK 11:** Update `docs/testing.md`, rebuild `dist/`, refresh mirrors and snapshots, and run the static gates
+- [x] **TASK 11:** Update `docs/testing.md`, rebuild `dist/`, refresh mirrors and snapshots, and run the static gates
   - **UPDATE:** `docs/testing.md`: rows for `local-dev.test.ts` and `local-dev-reachability.test.ts`; the `ship-invariants.test.ts` (`:852`, `:864`), `workflows.test.ts` (`:970`), `branches.test.ts` (`:973`), `runs.test.ts` (`:978`) and `workflow-shape.test.ts` (`:989`) text, per `Documentation Updates`
   - **UPDATE:** `.bkit/workflows.md`: mirror refreshed by `pnpm instructions:sync`, then `pnpm tsx .bkit/core/engine/cli.ts upgrade` once, which also refreshes the host workflow copies
   - **UPDATE:** `.agents/skills/bkit-ship/SKILL.md`: refreshed by the same `upgrade` (it names `ship-switch-to-dev` today)
