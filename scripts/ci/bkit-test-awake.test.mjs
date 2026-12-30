@@ -2256,6 +2256,136 @@ test(
   },
 );
 
+test(
+  "a Ctrl-C ends the wrapper when the program that started it dies at once and the shell takes the terminal back",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    // `python3` gives a real pseudo-terminal on Linux and macOS alike.
+    if (rawSpawnSync("python3", ["-c", "import pty"]).status !== 0) {
+      t.skip(`no pseudo-terminal: python3 with pty is missing on ${process.platform}`);
+      return;
+    }
+    const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.ok(realPs, "the fixture needs a ps to slow down");
+    const base = resolve("tmp");
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, "awake-tty-"));
+    const file = (name) => join(dir, name);
+    const pidOf = (name) =>
+      existsSync(file(`pid-${name}`)) ? Number(readFileSync(file(`pid-${name}`), "utf8")) : 0;
+    let terminal;
+    let closed;
+    t.after(async () => {
+      for (const name of ["wrapper", "shell", "job", "fg", "parent", "leader"]) {
+        const pid = pidOf(name);
+        if (!pid) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+      if (terminal) {
+        terminal.kill("SIGKILL");
+        await closed;
+      }
+      // A slowed `ps` that the wrapper had started ends by itself.
+      await delay(500);
+      rmSync(dir, { recursive: true, force: true });
+    });
+    // Plays an interactive shell: it puts the program it starts in the terminal's foreground
+    // group, takes the terminal back as soon as that program has died, and stays, so the terminal
+    // is not hung up. Ctrl-C is typed once a byte arrives on stdin.
+    writeFileSync(
+      file("terminal.py"),
+      `
+import os, pty, select, signal, subprocess, sys, time
+
+def receipt(name, pid):
+    with open("pid-" + name, "w") as out:
+        out.write(str(pid))
+
+def foreground():
+    os.setpgrp()
+    os.tcsetpgrp(0, os.getpgrp())
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+
+# Like \`git push\` while its hook runs: it keeps the default INT action and waits for its child.
+PARENT = """
+import signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+sys.exit(subprocess.Popen(sys.argv[1:]).wait())
+"""
+
+pid, terminal = pty.fork()
+if pid == 0:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    parent = subprocess.Popen([sys.executable, "-c", PARENT] + sys.argv[1:], preexec_fn=foreground)
+    receipt("parent", parent.pid)
+    parent.wait()
+    os.tcsetpgrp(0, os.getpgrp())
+    time.sleep(30)
+    os._exit(0)
+receipt("leader", pid)
+watched = [0, terminal]
+while True:
+    ready = select.select(watched, [], [], 0.02)[0]
+    if 0 in ready:
+        if os.read(0, 1):
+            os.write(terminal, bytes([3]))
+        else:
+            watched.remove(0)
+    if terminal in ready:
+        try:
+            output = os.read(terminal, 4096)
+        except OSError:
+            output = b""
+        if not output:
+            watched.remove(terminal)
+    if os.waitpid(pid, os.WNOHANG)[0]:
+        sys.exit(0)
+`,
+    );
+    // A slow \`ps\`, so that the terminal is always back before the wrapper can ask who has it.
+    const bin = file("bin");
+    mkdirSync(bin);
+    writeFileSync(file("bin/ps"), `#!/bin/sh\nsleep 0.2\nexec ${quote(realPs)} "$@"\n`, {
+      mode: 0o755,
+    });
+    const chain = [
+      "echo $PPID > pid-wrapper; echo $$ > pid-shell",
+      "sleep 25 & echo $! > pid-job; sh -c 'echo $$ > pid-fg; exec sleep 60'",
+    ].join("\n");
+    terminal = spawn("python3", [file("terminal.py"), process.execPath, script, "--shell", chain], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    let errors = "";
+    terminal.stderr.on("data", (chunk) => (errors = (errors + chunk).slice(-4096)));
+    closed = once(terminal, "close");
+    await until(() => pidOf("job") > 0 && pidOf("fg") > 0, "both sleeps");
+    const wrapperPid = pidOf("wrapper");
+    assert.equal(isRunning(wrapperPid), true, errors);
+    // Time for the wrapper to reach its wait before the Ctrl-C.
+    await delay(1500);
+
+    const pressed = Date.now();
+    terminal.stdin.write("c");
+    while (isRunning(wrapperPid) && Date.now() < pressed + 8000) await delay(20);
+
+    assert.equal(
+      isRunning(wrapperPid),
+      false,
+      `the wrapper still waits for \`sleep 25\` 8 seconds after the Ctrl-C\n${errors}`,
+    );
+  },
+);
+
 test("--hold-s and --grace-s need whole numbers", () => {
   for (const args of [
     ["--hold-s", "abc", "--", "true"],
@@ -2334,7 +2464,7 @@ test(
     child.kill("SIGTERM");
     const [code] = await closed;
     assert.equal(code, 143);
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(isRunning(pid), false);
   },
 );
 
@@ -2354,7 +2484,7 @@ test(
     assert.equal(result.status, 0, result.stderr);
     const { pid, command, owner } = JSON.parse(result.stdout);
     assert.match(command, new RegExp("caffeinate -is -w " + owner));
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(isRunning(pid), false);
   },
 );
 

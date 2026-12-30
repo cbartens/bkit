@@ -60,6 +60,7 @@ function mechanicalGateFixture(t, { graphify = true } = {}) {
     "scripts/gate/bkit-gate-changed.mjs",
     "scripts/ci/bkit-test-file.mjs",
     "scripts/ci/bkit-test-limits.mjs",
+    "scripts/ci/bkit-test-powers.mjs",
     "vitest.timeout-budget.ts",
     "scripts/prettier/bkit-insert-ignore.mjs",
   ]) {

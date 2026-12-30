@@ -165,11 +165,10 @@ STANDIN
 @test "refresh --worktree cleans up its scratch index and prints its error when snapshotting fails" {
   local snap_tmp="$WORK/snap-tmp"
   mkdir -p "$snap_tmp"
-  echo unreadable > unreadable.txt
-  chmod 000 unreadable.txt
+  # Git refuses to add a repository without a commit, for root too.
+  git init -q nested
   local rc=0
   TMPDIR="$snap_tmp" bash "$GRAPHIFY" refresh --worktree >"$WORK/stdout.txt" 2>"$WORK/stderr.txt" || rc=$?
-  chmod 644 unreadable.txt
   [ "$rc" -ne 0 ]
   grep -q 'could not snapshot the working tree' "$WORK/stderr.txt"
   local remaining

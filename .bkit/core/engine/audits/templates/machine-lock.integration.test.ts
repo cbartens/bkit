@@ -2537,14 +2537,11 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
 
 // ---- run stops a command that holds its lock past LOCAL_STACK_LOCK_HOLD_S ----
 
+/** Whether `pid` still runs; a finished process the machine has not cleared (state Z) counts as stopped. */
 function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
-    throw error;
-  }
+  return /^[^Z]/.test(
+    spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf-8" }).stdout.trim(),
+  );
 }
 
 function readPid(file: string): number {

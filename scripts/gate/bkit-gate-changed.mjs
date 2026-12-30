@@ -30,6 +30,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { kindOf, runnerCommand } from "../ci/bkit-test-file.mjs";
+import { startCommand } from "../ci/bkit-test-powers.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const bin = (name) => path.join(ROOT, "node_modules", ".bin", name);
@@ -330,7 +331,8 @@ export function namedCeilingTarget(plan, reportError = console.error) {
 
 function run(stage, cmd, args, env = process.env) {
   console.log(`\n[bkit:gate:changed] ${stage}: ${[path.basename(cmd), ...args].join(" ")}`);
-  const res = spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", env });
+  const start = cmd === bin("vitest") ? startCommand(cmd, args) : { cmd, args };
+  const res = spawnSync(start.cmd, start.args, { cwd: ROOT, stdio: "inherit", env });
   if (res.error) {
     console.error(`[bkit:gate:changed] ${stage}: ${cmd} could not run — ${res.error.message}`);
     return 1;
