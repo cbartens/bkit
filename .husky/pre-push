@@ -69,7 +69,7 @@ fi
 # (`KEY=v`, `KEY = v`, `KEY: v`, optional `export `).
 for gate_key in BKIT_GH_TOKEN BKIT_LINEAR_API_KEY BKIT_JIRA_API_KEY BKIT_ANTHROPIC_API_KEY \
   BKIT_CURSOR_API_KEY BKIT_OPENCODE_API_KEY BKIT_OPENROUTER_API_KEY BKIT_OLLAMA_API_KEY \
-  BKIT_OPENAI_API_KEY; do
+  BKIT_OPENAI_API_KEY BKIT_GOOGLE_API_KEY; do
   unset "$gate_key"
 done
 if [ -f .bkit/.env ]; then

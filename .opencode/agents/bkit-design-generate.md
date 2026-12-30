@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-design-generate
 description: Senior architect generating a unified design doc from parallel exploration brainstorms.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: high
 tools:
   read: true

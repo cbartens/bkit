@@ -1374,6 +1374,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     "BKIT_OPENROUTER_API_KEY",
     "BKIT_OLLAMA_API_KEY",
     "BKIT_OPENAI_API_KEY",
+    "BKIT_GOOGLE_API_KEY",
   ];
   let tmp: string;
 
@@ -1389,6 +1390,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     script: string,
     env: Record<string, string>,
     agent?: string | null,
+    provider?: string,
   ): { stdout: string; outputs: Record<string, string> } {
     const outputFile = path.join(tmp, "github-output");
     fs.writeFileSync(outputFile, "");
@@ -1396,6 +1398,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     fs.mkdirSync(cwd, { recursive: true });
     const bkit: Record<string, unknown> = {};
     if (agent !== undefined && agent !== null) bkit.cloud = { agent };
+    if (provider !== undefined) bkit.providers = { opencode: { default: provider } };
     fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ name: "c", bkit }));
     const base = Object.fromEntries(
       Object.entries(process.env).filter(([k]) => !CREDENTIAL_VARS.includes(k)),
@@ -1418,8 +1421,8 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     return runScript(GATE_SCRIPT, env);
   }
 
-  function runSelect(agent: string | null, env: Record<string, string>) {
-    return runScript(SELECT_SCRIPT, env, agent);
+  function runSelect(agent: string | null, env: Record<string, string>, provider?: string) {
+    return runScript(SELECT_SCRIPT, env, agent, provider);
   }
 
   function selectedJobs(outputs: Record<string, string>): string[] {
@@ -1462,6 +1465,7 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
     ["BKIT_OPENROUTER_API_KEY"],
     ["BKIT_OLLAMA_API_KEY"],
     ["BKIT_OPENAI_API_KEY"],
+    ["BKIT_GOOGLE_API_KEY"],
   ])("%s alone sets enabled true", (name) => {
     expect(runGate({ [name]: "k" }).outputs.enabled).toBe("true");
   });
@@ -1512,6 +1516,31 @@ describe.skipIf(!hasBash)("bkit-cloud.yml gate step — per-job credential detec
       expect(outputs.ignored).toContain("claude");
     },
   );
+
+  it.each([
+    ["anthropic", "BKIT_ANTHROPIC_API_KEY"],
+    ["openai", "BKIT_OPENAI_API_KEY"],
+    ["google", "BKIT_GOOGLE_API_KEY"],
+  ])("recorded opencode on %s starts on %s and on no other key", (provider, key) => {
+    const { outputs } = runSelect("opencode", { [key]: "k" }, provider);
+    expect(selectedJobs(outputs)).toEqual(["opencode"]);
+
+    const others = Object.fromEntries(
+      CREDENTIAL_VARS.filter((name) => name !== key).map((name) => [name, "k"]),
+    );
+    const wrong = runSelect("opencode", others, provider);
+    expect(selectedJobs(wrong.outputs)).toEqual([]);
+    expect(wrong.stdout).toContain(`missing ${key}`);
+  });
+
+  it("recorded opencode on openrouter does not start on another vendor's key", () => {
+    const { outputs } = runSelect(
+      "opencode",
+      { BKIT_ANTHROPIC_API_KEY: "k", BKIT_OPENAI_API_KEY: "k", BKIT_GOOGLE_API_KEY: "k" },
+      "openrouter",
+    );
+    expect(selectedJobs(outputs)).toEqual([]);
+  });
 
   it("recorded codex selects only codex while BKIT_ANTHROPIC_API_KEY is also set", () => {
     const { outputs } = runSelect("codex", {

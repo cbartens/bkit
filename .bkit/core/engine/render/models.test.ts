@@ -158,6 +158,27 @@ it("parseRaisedSubagents resolves gaps-remediate and diagnose raised pins from p
       gapsEffort: "high",
       diagnoseEffort: "high",
     },
+    {
+      program: "opencode",
+      provider: "anthropic",
+      column: "Anthropic",
+      gapsEffort: "medium",
+      diagnoseEffort: "xhigh",
+    },
+    {
+      program: "opencode",
+      provider: "openai",
+      column: "OpenAI",
+      gapsEffort: "medium",
+      diagnoseEffort: "xhigh",
+    },
+    {
+      program: "opencode",
+      provider: "google",
+      column: "Google",
+      gapsEffort: "high",
+      diagnoseEffort: "xhigh",
+    },
   ].map((host) => ({ gapsPin: unchangedModel, diagnosePin: unchangedModel, ...host }));
   for (const host of cases) {
     const sourceModels = parseModelLookupForColumn(prompts, host.column);
@@ -316,6 +337,7 @@ it("extendLookupsWithRaised resolves effort and clamping against direct raised M
         "| `bkit-debug-failure-diagnose-raised` | Google | `gemini-4-neon` |",
         "| `bkit-build-plan-gaps-remediate-raised` | OpenRouter | `openai/gpt-6.2-sol` |",
         "| `bkit-debug-failure-diagnose-raised` | OpenRouter | `openai/gpt-6.2-sol` |",
+        "| `bkit-debug-failure-diagnose-raised` | anthropic | `claude-sonnet-5-6` |",
         "",
       ].join("\n"),
       "utf-8",
@@ -360,6 +382,19 @@ it("extendLookupsWithRaised resolves effort and clamping against direct raised M
       "openai/gpt-6.2-sol",
     );
     expect(openrouterResolved.effortLookup.get("bkit-debug-failure-diagnose-raised")).toBe("xhigh");
+
+    // 3. An `anthropic` row reaches OpenCode on the direct provider, and never the Claude host,
+    // whose pins are prompt frontmatter.
+    const anthropicRaised = (program: string) =>
+      extendLookupsWithRaised(prompts, {
+        program,
+        provider: "anthropic",
+        modelLookup: parseModelLookupForColumn(prompts, "Anthropic"),
+        effortLookup: new Map(sourceEfforts),
+        overridesPath,
+      }).modelLookup.get("bkit-debug-failure-diagnose-raised");
+    expect(anthropicRaised("opencode")).toBe("claude-sonnet-5-6");
+    expect(anthropicRaised("claude")).toBe("claude-opus-5-6");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -452,7 +487,7 @@ describe("parseEffortMap", () => {
 
   // A gateway key reaching this function throws; no fallback ladder.
   it("a gateway key is rejected — the axes must not be mixed", () => {
-    for (const gateway of ["openrouter", "ollama", "opencode-zen", "opencode-go"]) {
+    for (const gateway of OPENCODE_PROVIDERS) {
       expect(() => effortColumnForProgram(gateway)).toThrow(/no prompts.md effort column/);
       expect(() => lookupEffort(effortMap, gateway, "high")).toThrow();
     }
@@ -598,9 +633,19 @@ describe("buildOpencodeModelLookup — per-provider model resolution", () => {
     }
   });
 
-  it("openai (the Codex gateway) ships a column even though it is not an opencode provider", () => {
-    const lookup = buildOpencodeModelLookup(path.join(getBkitDocsRoot(), "prompts.md"), "openai");
-    expect(lookup.size).toBeGreaterThan(0);
+  it("anthropic, openai and google are allowlisted and pin their own vendor's models", () => {
+    for (const [provider, family] of [
+      ["anthropic", /^claude-/],
+      ["openai", /^gpt-/],
+      ["google", /^gemini-/],
+    ] as const) {
+      expect(OPENCODE_PROVIDERS).toContain(provider);
+      const lookup = buildOpencodeModelLookup(path.join(getBkitDocsRoot(), "prompts.md"), provider);
+      for (const model of lookup.values()) {
+        expect(model).toMatch(family);
+        expect(formatModelPin("opencode", provider, model)).toBe(`${provider}/${model}`);
+      }
+    }
   });
 
   it("unknown provider throws — no column, no substitute", () => {

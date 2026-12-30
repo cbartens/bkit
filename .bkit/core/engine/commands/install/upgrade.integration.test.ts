@@ -1508,6 +1508,8 @@ describe("#281 Task 3 — upgrade re-renders all installed provider blocks", () 
       provider?: Record<string, Record<string, unknown>>;
     };
     delete drifted.provider!["ollama"]!["npm"];
+    // The active block carries a driver that is not the template's.
+    drifted.provider!["openrouter"]!["npm"] = "@ai-sdk/openai-compatible";
     fs.writeFileSync(opencodePath, JSON.stringify(drifted, null, 2) + "\n", "utf-8");
 
     // Confirm the npm field is gone before upgrade
@@ -1531,8 +1533,8 @@ describe("#281 Task 3 — upgrade re-renders all installed provider blocks", () 
     // The reconverged ollama block must carry the template-rendered `npm` field
     expect(afterUpgrade.provider!["ollama"]!["npm"]).toBe("@ai-sdk/openai-compatible");
 
-    // The openrouter (active) block must also be intact (handled by the candidates walk)
-    expect(afterUpgrade.provider!["openrouter"]!["npm"]).toBe("@ai-sdk/openai-compatible");
+    // The openrouter (active) block gets the template's driver (handled by the candidates walk)
+    expect(afterUpgrade.provider!["openrouter"]!["npm"]).toBe("@openrouter/ai-sdk-provider");
   });
 });
 

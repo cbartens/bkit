@@ -89,8 +89,8 @@ export function antigravityToolsBlock(toolsBlock: string | null): string {
 
 /**
  * Thinking-effort values each model exposes on each variant-carrying opencode gateway
- * (`reasoning_options` effort values in models.dev, read 2026-10-28; models.dev provider
- * `opencode` = bkit key `opencode-zen`). One model can differ per gateway — `deepseek-v4.1-flash`
+ * (`reasoning_options` effort values in models.dev, read 2026-10-28, and 2026-12-30 for the
+ * direct vendors; models.dev provider `opencode` = bkit key `opencode-zen`). One model can differ per gateway — `deepseek-v4.1-flash`
  * has `none` on OpenRouter only — and OpenCode hard-errors on a `variant:` the model does not
  * expose there. An empty list = `toggle`-only or no reasoning options: no effort variant at all.
  * ollama has no entry: it carries no variant on any model (applyOpencodeAgent skips it). An
@@ -130,6 +130,22 @@ const OPENCODE_VARIANT_LEVELS: Record<
     "gemini-4-argon": ["low", "medium", "high"],
     "mimo-v2.6-pro": [],
     "kimi-k3": ["max"],
+  },
+  anthropic: {
+    "claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"],
+    "claude-sonnet-5-6": ["low", "medium", "high", "xhigh", "max"],
+    "claude-haiku-5-5": ["low", "medium", "high", "xhigh", "max"],
+  },
+  openai: {
+    "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max"],
+    "gpt-6-luna": ["none", "low", "medium", "high", "xhigh", "max"],
+  },
+  google: {
+    "gemini-4-argon": ["low", "medium", "high"],
+    "gemini-4-carbon": ["low", "medium", "high"],
+    "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+    "gemini-4-neon": ["low", "medium", "high", "xhigh"],
   },
 };
 

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-plan-tests
 description: Senior test engineer writing one task group's planned tests before any of its code exists.
-model: openrouter/anthropic/claude-sonnet-5.6
+model: anthropic/claude-sonnet-5-6
 variant: medium
 tools:
   read: true

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-utility-update-decisions
 description: Senior editor correcting decisions the docs or codebase have since contradicted.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: medium
 tools:
   read: true

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-plan-current
 description: Senior reviewer judging whether changes landed since the plan was written leave it executable.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: xhigh
 tools:
   read: true

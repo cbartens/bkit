@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-utility-update-roadmap
 description: Senior PM ranking next best items to work on from board and ledgers.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: medium
 tools:
   read: true

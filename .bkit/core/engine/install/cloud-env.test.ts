@@ -2046,6 +2046,8 @@ describe("egress registry — completeness, invariants and the anti-widening gat
     const { hosts } = deriveEgressEntries(BKIT_EGRESS_SOURCES);
     expect(hosts).toContain("api.tavily.com");
     expect(hosts).toContain("api.githubcopilot.com");
+    for (const host of ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"])
+      expect(hosts).toContain(host);
   });
 
   // T7 — the rejection CHANNEL, not merely the outcome: nothing throws, everything returns "".

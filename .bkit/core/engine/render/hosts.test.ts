@@ -1609,6 +1609,9 @@ describe("clampOpencodeVariant — the variant a model actually exposes on its g
     expect(clampOpencodeVariant("openrouter", "google/gemini-4-carbon", "max")).toBe("high");
     expect(clampOpencodeVariant("openrouter", "google/gemini-4-neon", "max")).toBe("xhigh");
     expect(clampOpencodeVariant("opencode-zen", "gemini-4-hydrogen", "max")).toBe("xhigh");
+    expect(clampOpencodeVariant("google", "gemini-4-neon", "max")).toBe("xhigh");
+    expect(clampOpencodeVariant("google", "gemini-4-carbon", "max")).toBe("high");
+    expect(clampOpencodeVariant("anthropic", "claude-opus-5-6", "max")).toBe("max");
     expect(clampOpencodeVariant("openrouter", "z-ai/glm-5.3-flash", "max")).toBe("max");
     expect(clampOpencodeVariant("openrouter", "xiaomi/mimo-v2.6-pro-ultraspeed", "max")).toBeNull();
   });
@@ -1672,6 +1675,11 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
       ["openrouter", "anthropic/claude-sonnet-5.6"],
       ["opencode-zen", "claude-opus-5-6"],
       ["opencode-zen", "claude-sonnet-5-6"],
+      ["anthropic", "claude-opus-5-6"],
+      ["anthropic", "claude-sonnet-5-6"],
+      ["openai", "gpt-6.3-astra"],
+      ["openai", "gpt-6.2-sol"],
+      ["google", "gemini-4-neon"],
     ]) {
       const lookup = new Map([["judge", model]]);
       expect(applyOpencodeAgent(agentAt("high"), lookup, effortMap, provider)).toContain(

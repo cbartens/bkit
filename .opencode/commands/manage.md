@@ -87,7 +87,7 @@ $ARGUMENTS
 
 **Surface:** No reliable sign. Your tools are the same on desktop and CLI, so ask the owner only when an owner-side step depends on it.
 
-**Models:** Manager, worker and landing reviewer on the installed provider's `deepseek-v4.1-flash` ID (`.bkit/prompts.md` § Orchestrators), manager at `high`, worker at `medium`. The landing reviewer is a fresh worker.
+**Models:** Manager, worker and landing reviewer on the installed provider's `Manager` cell (`.bkit/prompts.md` § Orchestrators), manager at `high`, worker at `medium`. The landing reviewer is a fresh worker.
 
 **Owner answers:** Run `bkit decisions apply --by=owner {other flags}` straight away after the owner replies in this chat. Then read what was saved with `bkit decisions answers --file={FILE}` and echo one chat line showing the owner's words beside the recorded option and any fix task (for example `Q156 B.1 → Fix now, task 10`).
 

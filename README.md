@@ -46,7 +46,7 @@ pnpm bkit tips
 
 Replace `--claude` with `--codex`, `--antigravity`, `--cursor` or `--opencode=<provider>`. You can install for more than one tool. See the [installation guide](.bkit/install.md) for providers and setup options.
 
-OpenCode providers: `openrouter`, `ollama`, `opencode-zen` or `opencode-go`.
+OpenCode providers: `openrouter`, `ollama`, `opencode-zen`, `opencode-go`, `anthropic`, `openai` or `google`.
 
 `pnpm bkit check` verifies installed files against the pinned version. `pnpm bkit tips` lists setup recommendations, most useful first.
 

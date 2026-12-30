@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-utility-update-failures
 description: Senior editor closing failures the codebase has already resolved.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: medium
 tools:
   read: true

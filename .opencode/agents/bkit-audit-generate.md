@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-audit-generate
 description: Senior auditor running one audit template into a report.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: high
 tools:
   read: true

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-utility-compress-markdown
 description: Senior technical editor compressing markdown without changing meaning, cadence, or load-bearing tokens.
-model: openrouter/anthropic/claude-sonnet-5.6
+model: anthropic/claude-sonnet-5-6
 variant: medium
 tools:
   read: true

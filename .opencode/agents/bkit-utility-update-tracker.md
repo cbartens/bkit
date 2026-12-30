@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-utility-update-tracker
 description: Senior PM bringing open tracker issues in line with tracker rules.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: medium
 tools:
   read: true

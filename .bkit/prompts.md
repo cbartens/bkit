@@ -71,7 +71,7 @@ Pinning `model:` locks an agent's model, whatever model the orchestrator session
 **OpenCode `variant:` is per model per gateway, not per host.** The ladder above is what bkit asks for. The renderer (`clampOpencodeVariant`) clamps it to what the pinned model exposes on that gateway (`reasoning_options` in models.dev), because OpenCode 2.0 hard-errors on a variant the model does not carry there. On the current pins:
 
 - `deepseek-v4.1-flash` takes `max`. It exposes `none/low/high/max` on `openrouter` and `low/high/max` on Zen and Go, so a `low` agent clamps `none` → `low` there.
-- `gpt-6.2-sol` exposes `low…max`, so it keeps the agent's own `high` / `medium`.
+- `claude-opus-5-6`, `claude-sonnet-5-6`, `gpt-6.3-astra` and `gpt-6.2-sol` expose `low…max`, so they keep the agent's own effort.
 - `gemini-4-neon` and `gemini-4-hydrogen` expose `low/medium/high/xhigh`, and clamp `max` → `xhigh`.
 - `gemini-4-carbon` and `gemini-4-argon` expose `low/medium/high`, and clamp `xhigh`/`max` → `high`.
 - `ollama` gets no variant on any model.
@@ -159,7 +159,7 @@ The `maxTurns` tiers are S=50 / M=100 / L=200 / XL=400, assigned per agent in §
 
 ## Models
 
-Canonical per-agent metadata, and the single source of truth for each agent's model. The table is keyed on provider, not host, because a model ID belongs to the gateway serving it, so a shared provider is one column, never two, and the table never grows as hosts x providers. The columns, subscription providers first: `Anthropic` (Claude's pinned provider, with a locked ID that does not depend on the session), `OpenAI` (Codex), `Google` (Antigravity), then `Cursor` (Cursor's pinned provider, for cross-family diversity), then one per OpenCode provider (`OpenRouter`, `Ollama`, `OpenCode Zen`, `OpenCode Go`). `bkit install --opencode=<provider>` reads the matching column, and every allowlisted provider ships one.
+Canonical per-agent metadata, and the single source of truth for each agent's model. The table is keyed on provider, not host, because a model ID belongs to the gateway serving it, so a shared provider is one column, never two, and the table never grows as hosts x providers. The columns, subscription providers first: `Anthropic` (Claude's pinned provider, with a locked ID that does not depend on the session), `OpenAI` (Codex), `Google` (Antigravity), then `Cursor` (Cursor's pinned provider, for cross-family diversity), then one per gateway that only OpenCode uses (`OpenRouter`, `Ollama`, `OpenCode Zen`, `OpenCode Go`). `bkit install --opencode=<provider>` reads the column named for its provider.
 
 **Cells = bare provider-scoped model ID** (`deepseek-v4.1-flash`, `moonshotai/kimi-k3`), never with a provider prefix. `formatModelPin` adds the host-format prefixes at render, and also maps the key `opencode-zen` → OpenCode's own id `opencode`. A prefixed cell (`opencode/deepseek-v4.1-flash`) gets a double prefix.
 
@@ -173,7 +173,7 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 
 > **Context-window note:** Claude `model:` is the API ID. `claude-opus-5-6` and `claude-sonnet-5-6` are 1M context. Haiku pins `claude-haiku-5-5` (1M context).
 >
-> **OpenCode model IDs:** one column per provider. Each cell holds the bare model ID that provider serves (e.g. `moonshotai/kimi-k3`, `deepseek-v4.1-flash:1214`). `bkit install --opencode=<provider>` reads the column and adds the OpenCode provider prefix (`formatModelPin`), so `moonshotai/kimi-k3` is written as `openrouter/moonshotai/kimi-k3`. Allowlisted: `openrouter`, `ollama`, `opencode-zen` + `opencode-go` (both `BKIT_OPENCODE_API_KEY`). All four ship curated columns below. Zen's models.dev id is `opencode/<id>`, and Go's is `opencode-go/<id>`. Both gateways are built-ins (apiKey only). The `/zen/v1/models` REST probe cannot see Go-only models, so models.dev is the source of truth. See `.bkit/providers.md` § Provider models.
+> **OpenCode model IDs:** one column per provider. Each cell holds the bare model ID that provider serves (e.g. `moonshotai/kimi-k3`, `deepseek-v4.1-flash:1214`). `bkit install --opencode=<provider>` reads the column and adds the OpenCode provider prefix (`formatModelPin`), so `moonshotai/kimi-k3` is written as `openrouter/moonshotai/kimi-k3`. Zen's models.dev id is `opencode/<id>`, and Go's is `opencode-go/<id>`. Both gateways are built-ins (`BKIT_OPENCODE_API_KEY` only). The `/zen/v1/models` REST probe cannot see Go-only models, so models.dev is the source of truth. See `.bkit/providers.md` § Provider models.
 >
 > **Model selection.** OpenCode uses the closest affordable model to each Claude tier (`providers.md` § Selecting pins). Codex matches the Claude tiers above. Anthropic and Google use the models selected for their respective subscriptions.
 >
@@ -257,9 +257,9 @@ Fix loops raise only the fixer or diagnosis twin on stalled, worsening, or repea
 <!-- prettier-ignore -->
 | Provider | `gaps-remediate` normal → raised | `diagnose` normal → raised |
 | --- | --- | --- |
-| Anthropic (Claude) | `claude-sonnet-5-6` `medium` → `claude-opus-5-6` `medium` | `claude-opus-5-6` `high` → `claude-opus-5-6` `xhigh` |
-| OpenAI (Codex) | `gpt-6.2-sol` `medium` → `gpt-6.3-astra` `medium` | `gpt-6.3-astra` `high` → `gpt-6.3-astra` `xhigh` |
-| Google (Antigravity) | `gemini-4-neon` `medium` → `gemini-4-neon` `high` | `gemini-4-neon` `high` → `gemini-4-neon` `xhigh` |
+| Anthropic (Claude, OpenCode) | `claude-sonnet-5-6` `medium` → `claude-opus-5-6` `medium` | `claude-opus-5-6` `high` → `claude-opus-5-6` `xhigh` |
+| OpenAI (Codex, OpenCode) | `gpt-6.2-sol` `medium` → `gpt-6.3-astra` `medium` | `gpt-6.3-astra` `high` → `gpt-6.3-astra` `xhigh` |
+| Google (Antigravity, OpenCode) | `gemini-4-neon` `medium` → `gemini-4-neon` `high` | `gemini-4-neon` `high` → `gemini-4-neon` `xhigh` |
 | Cursor | `composer-2.5` `medium` → `grok-4.7-medium` `medium` | `grok-4.7-high` `high` → `grok-4.7-xhigh` `xhigh` |
 | OpenRouter | `deepseek/deepseek-v4.1-flash-1214` `max` → `openai/gpt-6.2-sol` `medium` | `openai/gpt-6.2-sol` `high` → `openai/gpt-6.2-sol` `xhigh` |
 | Ollama | `deepseek-v4.1-flash:1214` (no `variant:`) → `deepseek-v4.1-flash:1214` (no `variant:`) | `deepseek-v4.1-flash:1214` (no `variant:`) → `deepseek-v4.1-flash:1214` (no `variant:`) |
@@ -372,7 +372,7 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 <!-- prettier-ignore -->
 | Goal | How |
 | --- | --- |
-| Workflow model | Pick the installed provider's cell above, prefixed with the provider: `openrouter/deepseek/deepseek-v4.1-flash-1214`, `ollama/deepseek-v4.1-flash:1214`, `opencode/deepseek-v4.1-flash` (Zen) or `opencode-go/deepseek-v4.1-flash` (Go). Select it in the OpenCode TUI model picker, or set it as the top-level `model` in `.opencode/opencode.json`, before `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. |
+| Workflow model | Pick the installed provider's cell above, prefixed with the provider: `openrouter/deepseek/deepseek-v4.1-flash-1214`, `ollama/deepseek-v4.1-flash:1214`, `opencode/deepseek-v4.1-flash` (Zen), `opencode-go/deepseek-v4.1-flash` (Go) or `anthropic/claude-opus-5-6`. Select it in the OpenCode TUI model picker, or set it as the top-level `model` in `.opencode/opencode.json`, before `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. |
 | Manager | The same model, because the OpenCode columns pin one model for every row. |
 | One headless run | `opencode run -m <provider>/<model> "<message>"`. The interactive `opencode` command has no model flag. |
 
@@ -735,49 +735,49 @@ OpenRouter IDs: `gpt-6.2-sol` = `openai/gpt-6.2-sol`, `deepseek-v4.1-flash-1214`
 
 ## Model Overrides
 
-> Add rows below to override bkit's default models, one per agent — `| bkit-plan-review-2 | openrouter | openai/gpt-6.2-sol |`. Override wins; re-run `bkit install --opencode=<provider>` after editing. Preset blocks to copy live in § Model Presets above. Claude Code pins are prompt frontmatter and are not overridable here.
+> Add rows below to override bkit's default models, one per agent — `| bkit-plan-review-2 | openrouter | openai/gpt-6.2-sol |`. Override wins; re-run `bkit install --opencode=<provider>` after editing. Preset blocks to copy live in § Model Presets above. An `openai` or `google` row applies to Codex or Antigravity, and to OpenCode on that provider. An `anthropic` row applies only to OpenCode.
 
 <!-- prettier-ignore -->
 | Prompt | Provider | Model |
 | --- | --- | --- |
-| bkit-design-brainstorm-ideate-1 | openrouter | anthropic/claude-opus-5.6 |
-| bkit-design-brainstorm-ideate-2 | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-design-brainstorm-ideate-3 | openrouter | anthropic/claude-opus-5.6 |
-| bkit-design-generate | openrouter | anthropic/claude-opus-5.6 |
-| bkit-design-review-1 | openrouter | anthropic/claude-opus-5.6 |
-| bkit-design-review-2 | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-design-spike | openrouter | anthropic/claude-opus-5.6 |
-| bkit-design-update | openrouter | anthropic/claude-opus-5.6 |
-| bkit-design-organise | openrouter | anthropic/claude-opus-5.6 |
-| bkit-plan-generate | openrouter | anthropic/claude-opus-5.6 |
-| bkit-plan-review-1 | openrouter | anthropic/claude-opus-5.6 |
-| bkit-plan-review-2 | openrouter | anthropic/claude-opus-5.6 |
-| bkit-plan-scope-check | openrouter | anthropic/claude-opus-5.6 |
-| bkit-plan-update | openrouter | anthropic/claude-opus-5.6 |
-| bkit-build-plan-convert | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-build-plan-current | openrouter | anthropic/claude-opus-5.6 |
-| bkit-build-install-skills | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-build-plan-tests | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-build-plan-tasks | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-build-plan-verify | openrouter | anthropic/claude-opus-5.6 |
-| bkit-build-plan-gaps-remediate | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-build-challenge-1 | openrouter | anthropic/claude-opus-5.6 |
-| bkit-build-challenge-2 | openrouter | anthropic/claude-opus-5.6 |
-| bkit-build-test-proof | openrouter | anthropic/claude-opus-5.6 |
-| bkit-debug-failure-reproduce | openrouter | anthropic/claude-opus-5.6 |
-| bkit-debug-failure-diagnose | openrouter | anthropic/claude-opus-5.6 |
-| bkit-debug-failure-remediate | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-debug-failure-soak | openrouter | anthropic/claude-opus-5.6 |
-| bkit-debug-abort-handover | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-ship-conflict-resolve | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-ship-deferred-sweep | openrouter | anthropic/claude-opus-5.6 |
-| bkit-ship-update-docs | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-audit-generate | openrouter | anthropic/claude-opus-5.6 |
-| bkit-utility-update-deferrals | openrouter | anthropic/claude-opus-5.6 |
-| bkit-utility-update-failures | openrouter | anthropic/claude-opus-5.6 |
-| bkit-utility-update-decisions | openrouter | anthropic/claude-opus-5.6 |
-| bkit-utility-update-knowledge | openrouter | anthropic/claude-opus-5.6 |
-| bkit-utility-update-roadmap | openrouter | anthropic/claude-opus-5.6 |
-| bkit-utility-update-tracker | openrouter | anthropic/claude-opus-5.6 |
-| bkit-utility-compress-markdown | openrouter | anthropic/claude-sonnet-5.6 |
-| bkit-utility-update-documentation | openrouter | anthropic/claude-sonnet-5.6 |
+| bkit-design-brainstorm-ideate-1 | anthropic | claude-opus-5-6 |
+| bkit-design-brainstorm-ideate-2 | anthropic | claude-sonnet-5-6 |
+| bkit-design-brainstorm-ideate-3 | anthropic | claude-opus-5-6 |
+| bkit-design-generate | anthropic | claude-opus-5-6 |
+| bkit-design-review-1 | anthropic | claude-opus-5-6 |
+| bkit-design-review-2 | anthropic | claude-sonnet-5-6 |
+| bkit-design-spike | anthropic | claude-opus-5-6 |
+| bkit-design-update | anthropic | claude-opus-5-6 |
+| bkit-design-organise | anthropic | claude-opus-5-6 |
+| bkit-plan-generate | anthropic | claude-opus-5-6 |
+| bkit-plan-review-1 | anthropic | claude-opus-5-6 |
+| bkit-plan-review-2 | anthropic | claude-opus-5-6 |
+| bkit-plan-scope-check | anthropic | claude-opus-5-6 |
+| bkit-plan-update | anthropic | claude-opus-5-6 |
+| bkit-build-plan-convert | anthropic | claude-sonnet-5-6 |
+| bkit-build-plan-current | anthropic | claude-opus-5-6 |
+| bkit-build-install-skills | anthropic | claude-sonnet-5-6 |
+| bkit-build-plan-tests | anthropic | claude-sonnet-5-6 |
+| bkit-build-plan-tasks | anthropic | claude-sonnet-5-6 |
+| bkit-build-plan-verify | anthropic | claude-opus-5-6 |
+| bkit-build-plan-gaps-remediate | anthropic | claude-sonnet-5-6 |
+| bkit-build-challenge-1 | anthropic | claude-opus-5-6 |
+| bkit-build-challenge-2 | anthropic | claude-opus-5-6 |
+| bkit-build-test-proof | anthropic | claude-opus-5-6 |
+| bkit-debug-failure-reproduce | anthropic | claude-opus-5-6 |
+| bkit-debug-failure-diagnose | anthropic | claude-opus-5-6 |
+| bkit-debug-failure-remediate | anthropic | claude-sonnet-5-6 |
+| bkit-debug-failure-soak | anthropic | claude-opus-5-6 |
+| bkit-debug-abort-handover | anthropic | claude-sonnet-5-6 |
+| bkit-ship-conflict-resolve | anthropic | claude-sonnet-5-6 |
+| bkit-ship-deferred-sweep | anthropic | claude-opus-5-6 |
+| bkit-ship-update-docs | anthropic | claude-sonnet-5-6 |
+| bkit-audit-generate | anthropic | claude-opus-5-6 |
+| bkit-utility-update-deferrals | anthropic | claude-opus-5-6 |
+| bkit-utility-update-failures | anthropic | claude-opus-5-6 |
+| bkit-utility-update-decisions | anthropic | claude-opus-5-6 |
+| bkit-utility-update-knowledge | anthropic | claude-opus-5-6 |
+| bkit-utility-update-roadmap | anthropic | claude-opus-5-6 |
+| bkit-utility-update-tracker | anthropic | claude-opus-5-6 |
+| bkit-utility-compress-markdown | anthropic | claude-sonnet-5-6 |
+| bkit-utility-update-documentation | anthropic | claude-sonnet-5-6 |

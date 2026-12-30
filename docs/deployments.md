@@ -711,7 +711,7 @@ The `bkit-cloud.yml` template (`bkit install --auto=…` points at it; copy it t
 | Job | Dispatch | Gated on | LLM credential |
 | --- | --- | --- | --- |
 | `claude` | `claude-code-action` (OIDC via Claude GitHub App) | agent is `claude` and `Select agent job` sets `claude=true`: `BKIT_ANTHROPIC_API_KEY` is non-empty or both `ANTHROPIC_FEDERATION_RULE_ID` + `ANTHROPIC_ORGANIZATION_ID` vars are; absent / one var alone → `::notice::… no-op` | `BKIT_ANTHROPIC_API_KEY` secret, or workload identity federation (vars → OIDC exchange for a short-lived token; set key wins) |
-| `opencode` | `opencode run` CLI (installed in-job, after the repo's dependencies) | agent is `opencode` and one of `BKIT_OPENCODE_API_KEY` / `BKIT_OPENROUTER_API_KEY` / `BKIT_OLLAMA_API_KEY` is non-empty; absent → no-op | the provider's `BKIT_` secret |
+| `opencode` | `opencode run` CLI (installed in-job, after the repo's dependencies) | agent is `opencode` and a key counts (`.bkit/cloud.md` § bkit-cloud.yml — required GitHub repo credentials); absent → no-op | the provider's `BKIT_` secret |
 | `codex` | `openai/codex-action` (`sandbox: danger-full-access`, workspace trusted through codex-home) | agent is `codex` and `BKIT_OPENAI_API_KEY` is non-empty; absent → no-op | `BKIT_OPENAI_API_KEY` secret |
 
 **Rules:**

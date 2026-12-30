@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-plan-gaps-remediate
 description: Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
-model: openrouter/anthropic/claude-sonnet-5.6
+model: anthropic/claude-sonnet-5-6
 variant: medium
 tools:
   read: true

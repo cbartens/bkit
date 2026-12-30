@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-design-review-1
 description: Senior engineer assessing whether designs are buildable with the approved stack.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: xhigh
 tools:
   read: true

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-debug-failure-remediate
 description: Senior engineer applying diagnosis fixes exactly as written, no reinterpretation.
-model: openrouter/anthropic/claude-sonnet-5.6
+model: anthropic/claude-sonnet-5-6
 variant: medium
 tools:
   read: true

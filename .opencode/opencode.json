@@ -140,7 +140,7 @@
   ],
   "provider": {
     "openrouter": {
-      "npm": "@ai-sdk/openai-compatible",
+      "npm": "@openrouter/ai-sdk-provider",
       "name": "OpenRouter",
       "options": {
         "baseURL": "https://openrouter.ai/api/v1",
@@ -150,6 +150,11 @@
     "opencode-go": {
       "options": {
         "apiKey": "{env:BKIT_OPENCODE_API_KEY}"
+      }
+    },
+    "anthropic": {
+      "options": {
+        "apiKey": "{env:BKIT_ANTHROPIC_API_KEY}"
       }
     }
   }

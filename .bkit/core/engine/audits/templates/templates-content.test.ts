@@ -795,6 +795,7 @@ describe(".bkit/.env.example keys are BKIT_-prefixed (direnv isolation)", () => 
       "BKIT_OPENCODE_API_KEY",
       "BKIT_OPENROUTER_API_KEY",
       "BKIT_OLLAMA_API_KEY",
+      "BKIT_GOOGLE_API_KEY",
       "BKIT_TAVILY_API_KEY",
     ]) {
       expect(assigned).toContain(key);

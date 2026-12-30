@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-utility-update-documentation
 description: Senior tech writer syncing project docs with system state after multiple plans.
-model: openrouter/anthropic/claude-sonnet-5.6
+model: anthropic/claude-sonnet-5-6
 variant: high
 tools:
   read: true

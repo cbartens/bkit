@@ -335,6 +335,25 @@ describe("runOpencodeModule — clean install writeset (Task 2.2)", () => {
     expect(advisory!.action).toMatch(/BKIT_OLLAMA_API_KEY/);
   });
 
+  it.each([
+    ["anthropic", "BKIT_ANTHROPIC_API_KEY", "https://console.anthropic.com/settings/keys"],
+    ["openai", "BKIT_OPENAI_API_KEY", "https://platform.openai.com/api-keys"],
+    ["google", "BKIT_GOOGLE_API_KEY", "https://aistudio.google.com/apikey"],
+  ])("%s advisory names its own key and key page, not the gateway's", (provider, key, page) => {
+    const ctx = makeOpencodeCtx({
+      opencodeProvider: provider,
+      opencodeModelLookup: buildOpencodeModelLookup(PROMPTS_MD, provider),
+    });
+    runOpencodeModule(ctx);
+
+    const { action } = ctx.advisories.find((a) => a.id === "opencode-setup")!;
+    expect(action).toContain(key);
+    expect(action).toContain(page);
+    expect(action).toContain(`${provider}/<id>`);
+    expect(action).not.toContain("BKIT_OPENCODE_API_KEY");
+    expect(action).not.toContain("https://opencode.ai/auth");
+  });
+
   it("next-steps NOTE names every distinct ollama and opencode-go pin from § Models", () => {
     const ctx = makeOpencodeCtx({ opencodeProvider: "openrouter" });
     runOpencodeModule(ctx);
@@ -432,7 +451,8 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
     const block = parsed.provider?.openrouter;
     expect(block).toBeTruthy();
-    expect(block.npm).toBe("@ai-sdk/openai-compatible");
+    // The generic openai-compatible driver sends no cache_control, so Claude prompts never cache.
+    expect(block.npm).toBe("@openrouter/ai-sdk-provider");
     expect(block.options.baseURL).toBe("https://openrouter.ai/api/v1");
     expect(block.options.apiKey).toBe("{env:BKIT_OPENROUTER_API_KEY}");
     expect(block.api).toBeUndefined(); // an "api" field makes opencode reject the whole config
@@ -787,6 +807,15 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(block.npm).toBe("@ai-sdk/openai-compatible");
     expect(block.options.baseURL).toBe("https://ollama.com/v1");
     expect(block.options.apiKey).toBe("{env:BKIT_OLLAMA_API_KEY}");
+  });
+
+  it.each([
+    ["anthropic", "BKIT_ANTHROPIC_API_KEY"],
+    ["openai", "BKIT_OPENAI_API_KEY"],
+    ["google", "BKIT_GOOGLE_API_KEY"],
+  ])("%s: direct built-in provider, apiKey only via {env:%s}", (provider, key) => {
+    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", provider));
+    expect(parsed.provider).toEqual({ [provider]: { options: { apiKey: `{env:${key}}` } } });
   });
 
   it("opencode-zen / opencode-go: built-in providers (apiKey only — no npm/baseURL)", () => {

@@ -177,7 +177,9 @@
       "WebFetch(domain:*.yaml.org)",
       "mcp__claude_ai_github__*",
       "mcp__serena__*",
-      "mcp__claude_ai_serena__*"
+      "mcp__claude_ai_serena__*",
+      "WebFetch(domain:generativelanguage.googleapis.com)",
+      "WebFetch(domain:*.generativelanguage.googleapis.com)"
     ],
     "deny": [
       "Bash(git push --force)",

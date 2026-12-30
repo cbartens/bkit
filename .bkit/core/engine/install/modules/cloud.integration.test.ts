@@ -103,6 +103,9 @@ describe("runCloudModule — opt-in cloud agents (post-CI auto-routing)", () => 
       ["ollama", "BKIT_OLLAMA_API_KEY"],
       ["opencode-zen", "BKIT_OPENCODE_API_KEY"],
       ["opencode-go", "BKIT_OPENCODE_API_KEY"],
+      ["anthropic", "BKIT_ANTHROPIC_API_KEY"],
+      ["openai", "BKIT_OPENAI_API_KEY"],
+      ["google", "BKIT_GOOGLE_API_KEY"],
     ] as const;
     for (const [opencodeProvider, key] of providerKeys) {
       const ws = makeWriteSet();
@@ -123,7 +126,6 @@ describe("runCloudModule — opt-in cloud agents (post-CI auto-routing)", () => 
       expect(advisory!.action).toContain(".bkit/templates/.github/workflows/bkit-cloud.yml");
       expect(advisory!.action).toContain(key);
       expect(advisory!.action).not.toContain("OPENCODE_PROVIDER_KEY");
-      expect(advisory!.action).not.toContain("BKIT_ANTHROPIC_API_KEY");
       const otherKeys = [...new Set(providerKeys.map(([, value]) => value))].filter(
         (value) => value !== key,
       );

@@ -61,13 +61,22 @@ describe("bkit-cloud.yml template — GitHub-only content", () => {
   it("opencode dispatch maps each provider BKIT_ secret to its own env name", () => {
     const start = yml.indexOf("- name: Dispatch /bkit-auto on opencode runner");
     expect(start).toBeGreaterThan(-1);
-    const step = yml.slice(start);
+    const step = yml.slice(start, yml.indexOf('opencode run "/bkit-auto', start));
     for (const name of [
       "BKIT_OPENCODE_API_KEY",
       "BKIT_OPENROUTER_API_KEY",
       "BKIT_OLLAMA_API_KEY",
     ]) {
       expect(step).toContain(`${name}: \${{ secrets.${name} }}`);
+    }
+    for (const [vendor, name] of [
+      ["anthropic", "BKIT_ANTHROPIC_API_KEY"],
+      ["openai", "BKIT_OPENAI_API_KEY"],
+      ["google", "BKIT_GOOGLE_API_KEY"],
+    ]) {
+      expect(step).toContain(
+        `${name}: \${{ needs.context.outputs.opencode_vendor == '${vendor}' && secrets.${name} || '' }}`,
+      );
     }
     expect(yml).not.toContain("OPENCODE_PROVIDER_KEY");
   });

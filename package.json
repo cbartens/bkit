@@ -156,10 +156,11 @@
       "comments": "Agent hosts and models. autoCompactWindow: tokens before an agent's chat is summarised (100000-1000000), run `bkit upgrade` after a change. opencode.default: provider OpenCode agents use. opencode.installed: all OpenCode providers set up. Read .bkit/providers.md § Context compaction, § Provider models.",
       "autoCompactWindow": 400000,
       "opencode": {
-        "default": "openrouter",
+        "default": "anthropic",
         "installed": [
           "opencode-go",
-          "openrouter"
+          "openrouter",
+          "anthropic"
         ]
       }
     },

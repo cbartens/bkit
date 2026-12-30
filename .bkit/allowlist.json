@@ -48,6 +48,8 @@
     "*.europa.eu",
     "finops.org",
     "*.finops.org",
+    "generativelanguage.googleapis.com",
+    "*.generativelanguage.googleapis.com",
     "git-scm.com",
     "*.git-scm.com",
     "github.com",

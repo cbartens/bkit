@@ -81,8 +81,8 @@ export function parseModelLookup(subagentsMdPath) {
  * Gateway key → its prompts.md § Models column header.
  *
  * § Models is keyed on GATEWAY, never on program — a gateway shared by two programs is one
- * column, not two. `anthropic` and `cursor` are the pinned gateways of the claude and cursor
- * programs.
+ * column, not two. `anthropic`, `openai`, `google` and `cursor` are the pinned gateways of the
+ * claude, codex, antigravity and cursor programs; opencode can also run on the first three.
  *
  * Cells hold the BARE, gateway-scoped model id. Any prefix a program's config format needs
  * is added at render time by formatModelPin — never stored in the table.
@@ -317,6 +317,8 @@ function clampSteppedEffort(program, provider, model, effort) {
  * When a provider's resolved raised `(model, effort)` equals its normal `(model, effort)`,
  * effort steps up one rung (`low` → `medium` → `high` → `xhigh`, clamped to the model's cap).
  * Providers that write no effort setting (`ollama`) skip the step-up and record `null`.
+ * § Model Overrides rows for a raised twin apply to every program but `claude`, whose pins are
+ * prompt frontmatter.
  */
 export function extendLookupsWithRaised(promptsMdPath, options) {
     const specs = parseRaisedSubagents(promptsMdPath);
@@ -324,7 +326,7 @@ export function extendLookupsWithRaised(promptsMdPath, options) {
     const modelLookup = new Map(options.modelLookup);
     const effortLookup = new Map(options.effortLookup);
     const directRaisedOverrides = new Map();
-    if (options.overridesPath && options.provider.toLowerCase() !== "anthropic") {
+    if (options.overridesPath && options.program !== "claude") {
         const raisedSet = new Set(specs.map((s) => s.raised));
         for (const o of parseModelOverrides(options.overridesPath)) {
             if (o.provider.toLowerCase() === options.provider.toLowerCase() && raisedSet.has(o.prompt)) {

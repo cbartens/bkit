@@ -6,7 +6,7 @@
  * ONLY these — anything else is rejected (no generic/arbitrary-endpoint fallback).
  */
 export const OPENCODE_PROVIDERS = [
-  // OpenAI-compatible npm driver — endpoint + key per provider.
+  // npm driver — endpoint + key per provider.
   "openrouter",
   "ollama",
   // opencode-native gateways — two DISTINCT models.dev providers with separate catalogs.
@@ -14,6 +14,10 @@ export const OPENCODE_PROVIDERS = [
   // opencode-go/<id>. Both auth via BKIT_OPENCODE_API_KEY. See providers.md § Provider models.
   "opencode-zen",
   "opencode-go",
+  // Model vendors called directly, on the vendor's own API key or connected account.
+  "anthropic",
+  "openai",
+  "google",
 ] as const;
 
 export type OpencodeProvider = (typeof OPENCODE_PROVIDERS)[number];
@@ -45,7 +49,7 @@ export interface EgressSource {
 
 // Per-provider provider key name + base URL + env var suggestions.
 // These are sane defaults; consumers tune after install.
-// npmPackage: set for custom OpenAI-compatible providers that use npm-based AI SDK driver.
+// npmPackage: the AI SDK driver of a provider that is not built in.
 export const OPENCODE_PROVIDER_DEFAULTS: Record<
   OpencodeProvider,
   {
@@ -54,6 +58,8 @@ export const OPENCODE_PROVIDER_DEFAULTS: Record<
     apiPlaceholder: string;
     npmPackage?: string;
     displayName?: string;
+    // keyPage: where the owner creates a direct vendor's API key.
+    keyPage?: string;
     // builtin: opencode-native provider that opencode resolves from models.dev — no npm
     // driver and no baseURL. Per-model routing (openai-compatible vs anthropic /messages)
     // stays correct; a forced npm+baseURL causes wrong-URL errors on Qwen/MiniMax.
@@ -67,11 +73,13 @@ export const OPENCODE_PROVIDER_DEFAULTS: Record<
   // opencode custom providers use the npm driver (NOT an "api" field, which is invalid
   // and makes opencode reject the whole config) and read keys via {env:VAR} — never
   // shell ${VAR}. See https://opencode.ai/docs/config + /docs/providers.
+  // The driver is OpenRouter's own: `@ai-sdk/openai-compatible` sends no `cache_control`,
+  // so every Claude request would pay the full input price.
   openrouter: {
     envVar: "BKIT_OPENROUTER_API_KEY",
     baseURL: "https://openrouter.ai/api/v1",
     apiPlaceholder: "{env:BKIT_OPENROUTER_API_KEY}",
-    npmPackage: "@ai-sdk/openai-compatible",
+    npmPackage: "@openrouter/ai-sdk-provider",
     displayName: "OpenRouter",
   },
   // Cloud-hosted Ollama (ollama.com). Matches opencode's own naming where built-in
@@ -103,6 +111,32 @@ export const OPENCODE_PROVIDER_DEFAULTS: Record<
     providerId: "opencode-go",
     displayName: "OpenCode Go",
   },
+  // Direct vendors — built into opencode under the same id, each with its own SDK, so prompt
+  // caching works. An account connected in opencode is used before this key.
+  anthropic: {
+    envVar: "BKIT_ANTHROPIC_API_KEY",
+    baseURL: "",
+    apiPlaceholder: "{env:BKIT_ANTHROPIC_API_KEY}",
+    builtin: true,
+    displayName: "Anthropic",
+    keyPage: "https://console.anthropic.com/settings/keys",
+  },
+  openai: {
+    envVar: "BKIT_OPENAI_API_KEY",
+    baseURL: "",
+    apiPlaceholder: "{env:BKIT_OPENAI_API_KEY}",
+    builtin: true,
+    displayName: "OpenAI",
+    keyPage: "https://platform.openai.com/api-keys",
+  },
+  google: {
+    envVar: "BKIT_GOOGLE_API_KEY",
+    baseURL: "",
+    apiPlaceholder: "{env:BKIT_GOOGLE_API_KEY}",
+    builtin: true,
+    displayName: "Google",
+    keyPage: "https://aistudio.google.com/apikey",
+  },
 };
 
 /**
@@ -117,8 +151,7 @@ export const OPENCODE_PROVIDER_DEFAULTS: Record<
  *   skips exactly "none" and asserts it was the only skip.
  * - `json.schemastore.org`: fetched by the editor JSON language server, never by an
  *   agent tool call.
- * - `kimi.com`: outside the four-provider opencode allowlist
- *   (`opencode-provider-allowlist-cut-to-four`).
+ * - `kimi.com`: not in `OPENCODE_PROVIDERS`.
  */
 export const BKIT_EGRESS_SOURCES: readonly EgressSource[] = [
   {
@@ -141,6 +174,28 @@ export const BKIT_EGRESS_SOURCES: readonly EgressSource[] = [
     hosts: ["opencode.ai", "models.dev"],
     bases: ["opencode.ai", "models.dev"],
     reason: "baseURL is empty (builtin); a distinct registry key, so a distinct row",
+  },
+  {
+    id: "anthropic",
+    kind: "opencode-provider",
+    hosts: ["api.anthropic.com", "models.dev"],
+    bases: ["anthropic.com", "models.dev"],
+    reason: "baseURL is empty (builtin); opencode's Anthropic SDK calls the API host",
+  },
+  {
+    id: "openai",
+    kind: "opencode-provider",
+    hosts: ["api.openai.com", "models.dev"],
+    bases: ["openai.com", "models.dev"],
+    reason: "baseURL is empty (builtin); opencode's OpenAI SDK calls the API host",
+  },
+  {
+    id: "google",
+    kind: "opencode-provider",
+    hosts: ["generativelanguage.googleapis.com", "models.dev"],
+    bases: ["generativelanguage.googleapis.com", "models.dev"],
+    reason:
+      "baseURL is empty (builtin); the base is the exact API host, because googleapis.com is a shared-tenant apex",
   },
   {
     id: "mcp-github",

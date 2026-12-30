@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-test-proof
 description: Independent reviewer verifying pre-fix replay failures and historical test equivalence for unproven planned tests.
-model: openrouter/anthropic/claude-opus-5.6
+model: anthropic/claude-opus-5-6
 variant: xhigh
 tools:
   read: true

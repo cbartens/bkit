@@ -128,6 +128,8 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 | OpenCode + OpenCode Zen | `deepseek-v4.1-flash` · 45.8; `gpt-6.2-sol` · 63.6 for the four key gates | `deepseek-v4.1-flash` · 45.8 |
 | OpenCode + OpenCode Go | `deepseek-v4.1-flash` · 45.8; `gemini-4-argon` · 58.5 for the four key gates | `deepseek-v4.1-flash` · 45.8 |
 
+OpenCode calling Anthropic, OpenAI or Google directly uses the Claude, Codex or Antigravity row.
+
 **Reading the table:**
 
 - **Every score comes from the same benchmark.** The bars every OpenCode pick is measured against are the Claude 5.5 scores on Long Agentic: **72.8** for Opus and **62.5** for Sonnet. LiveBench has not scored Opus 5.6 or Sonnet 5.6 yet.
@@ -358,14 +360,14 @@ flowchart LR
   end
   nscripts_harvest["scripts/harvest<br/>178 symbols · 4 files"]
   n_bkit_core_engine_commands -->|678| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|606| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|607| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|259| n_bkit_core_engine_install
-  n_bkit_core_engine_install -->|211| n_bkit_core_engine_shared
+  n_bkit_core_engine_install -->|212| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|171| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|106| n_bkit_core_engine_checks
   n_bkit_core_engine_checks -->|102| n_bkit_core_engine_install
+  n_bkit_core_engine_commands -->|78| n_bkit_core_engine_render
   n_bkit_core_engine_install -->|78| n_bkit_core_engine_render
-  n_bkit_core_engine_commands -->|75| n_bkit_core_engine_render
   n_bkit_core_engine_cli -->|35| n_bkit_core_engine_commands
   n_bkit_core_engine_ledgers -->|24| n_bkit_core_engine_shared
   n_bkit_core_engine_install -->|22| n_bkit_core_engine_checks
@@ -632,7 +634,7 @@ pnpm bkit tips
 
 Replace `--claude` with `--codex`, `--antigravity`, `--cursor` or `--opencode=<provider>`. You can install for more than one tool. See the [installation guide](.bkit/install.md) for providers and setup options.
 
-OpenCode providers: `openrouter`, `ollama`, `opencode-zen` or `opencode-go`.
+OpenCode providers: `openrouter`, `ollama`, `opencode-zen`, `opencode-go`, `anthropic`, `openai` or `google`.
 
 `pnpm bkit check` verifies installed files against the pinned version. `pnpm bkit tips` lists setup recommendations, most useful first.
 

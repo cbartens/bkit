@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-build-plan-tasks
 description: Senior engineer implementing plan tasks step-by-step against checklists and gates.
-model: openrouter/anthropic/claude-sonnet-5.6
+model: anthropic/claude-sonnet-5-6
 variant: medium
 tools:
   read: true

@@ -2,7 +2,7 @@
 mode: subagent
 name: bkit-debug-abort-handover
 description: Senior incident commander writing failure and stop handovers.
-model: openrouter/anthropic/claude-sonnet-5.6
+model: anthropic/claude-sonnet-5-6
 variant: medium
 tools:
   read: true
