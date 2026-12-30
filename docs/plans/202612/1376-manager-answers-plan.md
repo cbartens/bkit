@@ -611,7 +611,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 23 start -->
 
-- [ ] **TASK 23:** Take over `workflows summary keeps the guard FAIL after the build is started again` from TASK 11
+- [x] **TASK 23:** Take over `workflows summary keeps the guard FAIL after the build is started again` from TASK 11
   - **DEPENDS ON:** 22
   - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `workflows summary keeps the guard FAIL after the build is started again` passes
   - **TEST FIRST:**
@@ -621,7 +621,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 24 start -->
 
-- [ ] **TASK 24:** Take over `an earlier manager answer whose reason alone names a guard file does not fail the next summary` from TASK 21
+- [x] **TASK 24:** Take over `an earlier manager answer whose reason alone names a guard file does not fail the next summary` from TASK 21
   - **DEPENDS ON:** 22
   - **DONE WHEN:** `.bkit/core/engine/commands/workflow/summary.test.ts` `an earlier manager answer whose reason alone names a guard file does not fail the next summary` passes
   - **TEST FIRST:**
