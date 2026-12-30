@@ -1422,7 +1422,7 @@ export const decisionsCommand = {
             output: { recorded: "the number of rows appended" },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl is missing or has a malformed line; nothing written",
-                [EXIT_OWNER_ONLY]: "a manager approval only the owner may give: a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, a choice that overturns a decision, or a guard file whose must-block cases changed, went or cannot be compared; nothing written",
+                [EXIT_OWNER_ONLY]: "a manager approval only the owner may give: a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, host permission and hook registration files, a choice that overturns a decision, or a guard file whose must-block cases changed, went or cannot be compared; nothing written",
             },
             run: (ctx) => {
                 const f = ctx.flags;
@@ -1473,7 +1473,7 @@ export const decisionsCommand = {
                         OWNER_ONLY_PROTECTED_PATH.test(reason) ||
                         (artifact !== undefined && OWNER_ONLY_PROTECTED_PATH.test(artifact))) {
                         ctx.emit({ recorded: 0, refused: [{ point: "workflow:debug.sensitive-file" }] });
-                        ctx.log("only the owner may approve a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file (workflow:debug.sensitive-file)");
+                        ctx.log("only the owner may approve a CI, secrets, environment, release, deployment, infrastructure, repository-access or branch-protection file, or host permission and hook registration files (workflow:debug.sensitive-file)");
                         return EXIT_OWNER_ONLY;
                     }
                     if (bareName(chose.trim()) !== "Approve")

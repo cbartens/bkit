@@ -1212,7 +1212,8 @@ export const BARE_COUNT_QUESTIONS = [
 const HARD_BLOCKER_POINT = "workflow:build.hard-blocker-accept";
 /**
  * Paths only the owner may approve a change to: CI workflows, secrets, environment files,
- * releases, deployment, infrastructure, repository access and branch protection.
+ * releases, deployment, infrastructure, repository access, branch protection, and host
+ * permission and hook registration files.
  */
 export const OWNER_ONLY_PROTECTED_PATH = new RegExp([
     String.raw `\.github[/\\]+(?:\.[/\\]+)*(?:workflows|actions|rulesets)(?=$|[^A-Za-z0-9_-])`,
@@ -1225,14 +1226,15 @@ export const OWNER_ONLY_PROTECTED_PATH = new RegExp([
     String.raw `(?:^|[^A-Za-z0-9_-])(?:\.gitlab-ci[\w.-]*\.ya?ml|\.circleci(?![A-Za-z0-9_-])|Jenkinsfile(?![A-Za-z0-9_-])|azure-pipelines[\w.-]*\.ya?ml)`,
     // Secrets. `guard-tiers/secret.json` is a file of guard test cases.
     String.raw `(?:^|[^A-Za-z0-9_-])(?:(?:secrets|(?<!guard-tiers[/\\])secret|credentials)(?:\.[\w-]+)?\.(?:json|ya?ml|toml|enc)\b|secrets[/\\]+[\w.*{-]|\.dev\.vars(?![A-Za-z0-9_]))`,
-    // Named environment files, such as `prod.env`, apart from the `process.env` and `import.meta.env` expressions.
-    String.raw `[\w*-](?<!\bprocess)(?<!\bimport\.meta)\.env(?![A-Za-z0-9_-])`,
+    // Named environment files, such as `prod.env`, apart from expressions such as `process.env` and `ctx.env`.
+    // A name after a folder or a glob is a file.
+    String.raw `[\w*-](?<!(?<![/\\*-])\bprocess)(?<!(?<![/\\*-])\bimport\.meta)(?<!(?<![\w$*./\\-])(?:Deno|Bun|ctx|options))\.env(?![A-Za-z0-9_-])`,
     String.raw `(?<![A-Za-z0-9_$])\.secrets(?![A-Za-z0-9_-])`,
     String.raw `\.aws[/\\]+(?:\.[/\\]+)*credentials(?![A-Za-z0-9_-])`,
     String.raw `(?<![A-Za-z0-9_-])service-account[\w.-]*\.json\b`,
     String.raw `\.sops\.ya?ml\b`,
-    // Key files.
-    String.raw `[\w*-]\.(?:pem|key)(?![A-Za-z0-9_(\[])`,
+    // Key files, apart from the `event.key`, `row.key` and `x.key` expressions.
+    String.raw `[\w*-](?:\.pem|(?<!(?<![\w$*./\\-])(?:event|row|x))\.key)(?![A-Za-z0-9_(\[])`,
     String.raw `(?<![A-Za-z0-9])id_(?:rsa|ed25519)(?![A-Za-z0-9])`,
     // Host permission and hook registration files.
     String.raw `(?<![A-Za-z0-9$])\.claude[/\\]+(?:\.[/\\]+)*settings(?:\.local)?\.json\b`,
