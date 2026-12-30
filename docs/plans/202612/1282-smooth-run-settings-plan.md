@@ -130,6 +130,7 @@ The winning settings per host and role, which this change ships, checks or docum
 | says that bkit left a project's older Codex sandbox settings alone | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 15 |
 | flags a legacy sandbox_mode in the project Codex config | Unit | `.bkit/core/engine/checks/after/host-permissions.test.ts` | 15 |
 | adds no bkit profile while a project uses Codex's older sandbox settings | Unit | `.bkit/core/engine/install/codex-config.test.ts` | 16 |
+| Take over codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved from TASK 3 | Unit | `.bkit/core/engine/checks/tips/catalogue.test.ts` | 17 |
 
 ## Out of Scope
 
@@ -511,3 +512,19 @@ Found while planning:
 
 <!-- bkit:task 16 end -->
 <!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Planned tests the build took over
+
+<!-- bkit:task 17 start -->
+
+- [ ] **TASK 17:** Take over `codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved` from TASK 3
+  - **DEPENDS ON:** 16
+  - **DONE WHEN:** `.bkit/core/engine/checks/tips/catalogue.test.ts` `codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/catalogue.test.ts` `codex-mcp-approval fires for a missing tracker table and stays quiet once it is approved` fails until TASK 16's code exists: build-plan-tasks in group 6 changed the recorded planned test from TASK 3 at blob 76233725442a9f8a4cbfe2935ac00500c81fbc4a
+
+<!-- bkit:task 17 end -->
+
+<!-- bkit:group 7 end -->

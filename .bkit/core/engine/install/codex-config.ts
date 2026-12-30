@@ -40,6 +40,8 @@ const EXTENDS = [...PROFILE, "extends"];
 const CODEX_APP_SERVER = ["plugins", "codex-app-tools@openai-bundled", "mcp_servers", "codex_app"];
 const CODEX_APP_TOOLS = [...CODEX_APP_SERVER, "tools"];
 const READ_ONLY = ["read", "deny", "none"];
+/** Codex's older sandbox settings, which a selected permission profile would switch off. */
+const OLDER_SANDBOX = ["sandbox_mode", "sandbox_workspace_write"];
 
 const MANAGED: readonly ManagedEntry[] = [
   { ...entry([], ["default_permissions"], '"bkit"', [":read-only"]), keepsOwnName: true },
@@ -108,21 +110,31 @@ const startsWith = (full: readonly string[], prefix: readonly string[]): boolean
 const samePath = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && startsWith(a, b);
 
+/** Every table header path and key path of a parsed document. */
+function pathsOf({ headers, assignments }: CodexDocument): string[][] {
+  return [...headers.flatMap((h) => (h.path ? [h.path] : [])), ...assignments.map((a) => a.path)];
+}
+
 /** Every table header path and key path the TOML text defines. */
 export function tomlPaths(toml: string): string[][] {
-  const { headers, assignments } = parseDocument(toml.split(/\r?\n/));
-  return [...headers.flatMap((h) => (h.path ? [h.path] : [])), ...assignments.map((a) => a.path)];
+  return pathsOf(parseDocument(toml.split(/\r?\n/)));
 }
 
 /** The folders filesystem keys name: `"."` adds none to its table's, `":root"` and `"/"` are the top. */
 const folders = (keys: readonly string[]): string[] =>
   keys.flatMap((k) => k.split("/")).filter((s) => !["", ".", ":root"].includes(s));
 
-/** Whether a stricter consumer setting covers the absent entry at `full`, so the merge skips it. */
+/** Whether a consumer setting covers the absent entry at `full`, so the merge skips it. */
 function isCovered(doc: CodexDocument, full: readonly string[]): boolean {
   const valueAt = (key: readonly string[]): string | undefined =>
     doc.assignments.find((a) => samePath(a.path, key))?.value;
 
+  // Selecting or defining a profile would switch the older settings off.
+  if (full[0] === "default_permissions" || startsWith(full, PROFILE)) {
+    const roots = new Set(pathsOf(doc).map(([root]) => root));
+    if (!roots.has("default_permissions") && OLDER_SANDBOX.some((key) => roots.has(key)))
+      return true;
+  }
   if (startsWith(full, CODEX_APP_TOOLS)) {
     const mode = valueAt([...CODEX_APP_SERVER, "default_tools_approval_mode"]);
     return mode !== undefined && plainValue(mode) !== "approve";

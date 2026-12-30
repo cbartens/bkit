@@ -463,7 +463,7 @@ describe("SETUP_TIPS — detection", () => {
     write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
     expect(tip("serena").fires(cwd)).toBe(false);
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     expect(tip("serena").fires(cwd)).toBe(true);
     write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
     expect(tip("serena").fires(cwd)).toBe(false);
@@ -514,7 +514,7 @@ describe("SETUP_TIPS — detection", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
     write(".serena/project.yml", "project_name: demo\n");
     write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(".opencode/agents/x.md");
     write(".cursor/agents/x.md");
     write(".agents/plugins/bkit/plugin.json", "{}");
@@ -615,7 +615,7 @@ describe("SETUP_TIPS — detection", () => {
   });
 
   it("serena resolve prompts only for .serena/project.yml when every installed host already configures serena", () => {
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
     write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
 
@@ -813,7 +813,7 @@ describe("SETUP_TIPS — detection", () => {
       fs.rmSync(path.join(cwd, "scripts"), { recursive: true, force: true });
       expect(tip("launchd").fires(cwd)).toBe(false);
 
-      write(".codex/agents/x.toml");
+      write(".codex/agents/bkit-x.toml");
       expect(tip("launchd").fires(cwd)).toBe(true);
       write("scripts/launchd/bkit-launchd-env.sh");
       expect(tip("launchd").fires(cwd)).toBe(false);
@@ -960,7 +960,7 @@ describe("SETUP_TIPS — detection", () => {
     );
     expect(approvalTip!.fires(cwd)).toBe(false);
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     expect(approvalTip!.fires(cwd)).toBe(true);
 
     write(".codex/config.toml", '[mcp_servers.stripe]\nurl = "https://mcp.stripe.com"\n');
@@ -996,7 +996,7 @@ describe("SETUP_TIPS — detection", () => {
     const approvalTip = SETUP_TIPS.find((t) => t.id === "codex-mcp-approval");
     expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nserena\n<!-- mcp-servers:end -->\n",
@@ -1039,7 +1039,7 @@ describe("SETUP_TIPS — detection", () => {
     expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();
     expect(approvalTip!.resolve).toBeDefined();
 
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nserena\nsentry\n<!-- mcp-servers:end -->\n",
@@ -1154,7 +1154,7 @@ describe("SETUP_TIPS — detection", () => {
     expect(approvalTip.resolve).toBeDefined();
 
     const crafted = 'bad` "breakout"\u001b[31m';
-    write(".codex/agents/x.toml");
+    write(".codex/agents/bkit-x.toml");
     write(
       ".agents/context.md",
       `<!-- bkit:end -->\n<!-- mcp-servers:start -->\n${crafted}\nmy.server\n<!-- mcp-servers:end -->\n`,

@@ -234,26 +234,43 @@ function askFinding(id, where, entries, local) {
 function idFor(prefix, where) {
     return `${prefix}-${where.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.slice(0, 120);
 }
-/** A legacy `sandbox_mode` in the project Codex config that overrides its permission profile. */
+/** What selecting the `bkit` profile allows. */
+const BKIT_PROFILE_ALLOWS = "The `bkit` profile lets commands use the network and write to `.git`, `~/.cache/bkit` and `~/.local/share/direnv/allow`.";
+/** Which of the two Codex applies when one file sets both. */
+const BOTH_SANDBOX_SETTINGS = "sets both sandbox_mode and default_permissions. Codex uses default_permissions and ignores sandbox_mode.";
+/** How to keep either one when `file` sets both `sandbox_mode` and `default_permissions`. */
+function eitherSandboxFix(file) {
+    return `To keep sandbox_mode, remove default_permissions and the \`[permissions]\` tables it selects from ${file}. To keep the permission profile, remove sandbox_mode and any [sandbox_workspace_write] table from ${file}. ${BKIT_PROFILE_ALLOWS}`;
+}
+/**
+ * Codex's older sandbox settings in the project config: `sandbox_mode` ignored beside
+ * `default_permissions`, or older settings without it, which get no `bkit` profile.
+ */
 function projectSandboxFindings(cwd) {
     const text = readText(path.join(cwd, CODEX_CONFIG_RELPATH));
-    const top = codexTopLevel(text ?? "");
-    const sandboxMode = codexValue(top, "sandbox_mode");
-    if (sandboxMode === null || codexValue(top, "default_permissions") === null)
+    // Root names in any TOML form: a key, a dotted key, an inline table or a table header.
+    const roots = new Set(tomlPaths(text ?? "").map(([root]) => root));
+    const older = ["sandbox_mode", "sandbox_workspace_write"].filter((key) => roots.has(key));
+    const selected = roots.has("default_permissions");
+    if (selected ? !roots.has("sandbox_mode") : older.length === 0)
         return [];
     const file = ".codex/config.toml";
     return [
         {
-            id: idFor("host-local-sandbox-override", file),
+            id: idFor(`host-local-sandbox-${selected ? "override" : "older"}`, file),
             severity: "advisory",
-            detect: `${file}: sandbox_mode = "${oneLine(sandboxMode)}" silently overrides default_permissions, so the permission profile does not take effect.`,
-            action: `Remove legacy sandbox_mode and any [sandbox_workspace_write] table from ${file}.`,
+            detect: selected
+                ? `${file}: ${BOTH_SANDBOX_SETTINGS}`
+                : `${file}: sets ${older.join(" and ")} and no default_permissions, so bkit left these settings alone and added no \`bkit\` profile.`,
+            action: selected
+                ? eitherSandboxFix(file)
+                : `Nothing is to do if these settings are intended. Feature worktrees need write access to \`.git\`: for the \`bkit\` profile, remove sandbox_mode and any [sandbox_workspace_write] table from ${file}, then run \`bkit upgrade\`. ${BKIT_PROFILE_ALLOWS}`,
         },
     ];
 }
 /**
  * Ask rules in the repo-local host files (`.claude/settings.local.json`, Codex rules,
- * `opencode.json`, Cursor), and a `sandbox_mode` override in the project Codex config.
+ * `opencode.json`, Cursor), and Codex's older sandbox settings in the project config.
  */
 export function detectHostPermissionAsks(cwd) {
     return [
@@ -299,7 +316,7 @@ function alignmentFindings(host, file, text, cwd) {
         const defaultPermissions = codexValue(top, "default_permissions");
         const sandboxFix = `Remove legacy sandbox_mode and any [sandbox_workspace_write] table from ${file}. Let the project .codex/config.toml that bkit writes supply the \`bkit\` profile, and pick the **\`bkit\`** item in the Codex Desktop picker. bkit does not write ${file}.`;
         if (sandboxMode !== null && defaultPermissions !== null) {
-            push("sandbox-override", `sandbox_mode = "${sandboxMode}" silently overrides default_permissions = "${defaultPermissions}", so the permission profile does not take effect.`, sandboxFix);
+            push("sandbox-override", BOTH_SANDBOX_SETTINGS, `${eitherSandboxFix(file)} For the \`bkit\` profile, let the project .codex/config.toml that bkit writes supply it, and pick the **\`bkit\`** item in the Codex Desktop picker. bkit does not write ${file}.`);
         }
         else if (sandboxMode === "workspace-write") {
             push("sandbox-mode", `sandbox_mode = "workspace-write" keeps .git read-only, which blocks git worktree add during bkit worktrees setup.`, sandboxFix);

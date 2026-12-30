@@ -555,7 +555,7 @@ describe("missingMcpHosts", () => {
   it("missingMcpHosts reports only installed hosts that lack the server", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
     write(".claude/agents/x.md", "");
-    write(".codex/agents/x.toml", "");
+    write(".codex/agents/bkit-x.toml", "");
     write(".opencode/agents/x.md", "");
     write(".agents/plugins/bkit/plugin.json", JSON.stringify({ name: "bkit" }));
 
@@ -790,7 +790,7 @@ describe("codexUnapprovedMcpServers", () => {
 
   it("tracks TOML multi-line strings in .codex/config.toml so embedded brackets do not drop approval or fabricate servers", () => {
     vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
-    write(".codex/agents/x.toml", "");
+    write(".codex/agents/bkit-x.toml", "");
     writeMcpServersBlock(["serena", "github"]);
 
     write(
