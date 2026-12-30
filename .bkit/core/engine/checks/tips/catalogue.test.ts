@@ -408,6 +408,28 @@ describe("SETUP_TIPS — detection", () => {
     }
   });
 
+  it.each(["claude", "codex", "cursor"])(
+    "cloud tip for %s offers to do the dashboard settings in the browser, from the host's guide",
+    (agent) => {
+      pkg({ cloud: { agent } });
+      const { ask } = collectTips(cwd).tips.find((x) => x.id === "cloud")!;
+      expect(ask).toContain(`.${agent}/bkit-cloud.md`);
+      expect(ask).toMatch(/offer to do the remaining dashboard settings in the browser/);
+      expect(ask).toMatch(/leaving sign-in and the keys to me/);
+      expect(ask).toMatch(/cannot control a browser, tell me which are left/);
+      expect(tip("cloud").ask).toMatch(
+        /offer to do the remaining dashboard settings in the browser/,
+      );
+    },
+  );
+
+  it("cloud tip for opencode names no bkit-cloud.md, which that host does not have", () => {
+    pkg({ cloud: { agent: "opencode" } });
+    const { ask } = collectTips(cwd).tips.find((x) => x.id === "cloud")!;
+    expect(ask).not.toContain("bkit-cloud.md");
+    expect(ask).toMatch(/tell me which dashboard settings are left/);
+  });
+
   it("cloud tip for codex names --codex and BKIT_OPENAI_API_KEY", () => {
     pkg({ cloud: { agent: "codex" } });
     const t = collectTips(cwd).tips.find((x) => x.id === "cloud")!;

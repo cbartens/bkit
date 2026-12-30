@@ -477,21 +477,27 @@ describe("buildCloudDashboardsAdvisory", () => {
     expect(result!.action).not.toContain("Claude Code (web)");
     expect(result!.action).not.toContain("Codex Cloud");
     expect(result!.action).not.toContain("Antigravity");
+    expect(result!.action).not.toMatch(/browser|bkit-cloud\.md/);
   });
 
   it.each([
-    [".claude", "Claude Code (web)", ".claude/bkit-cloud.md"],
-    [".cursor", "Cursor Cloud Agents", ".cursor/bkit-cloud.md"],
-    [".codex", "Codex Cloud", ".codex/bkit-cloud.md"],
-    [".agents/plugins/bkit", "Antigravity Remote Agents", ".agents/plugins/bkit/bkit-cloud.md"],
-  ])("%s/ alone: names that host's dashboard and its generated paste doc", (dir, host, doc) => {
+    [".claude", "Claude Code (web)"],
+    [".cursor", "Cursor Cloud Agents"],
+    [".codex", "Codex Cloud"],
+    [".agents/plugins/bkit", "Antigravity Remote Agents"],
+  ])("%s/ alone: offers the agent route, then that host's dashboard and files", (dir, host) => {
     fs.mkdirSync(path.join(tmpDir, dir), { recursive: true });
     const result = buildCloudDashboardsAdvisory(tmpDir);
     expect(result).not.toBeNull();
     expect(result!.action).toContain(host);
     const line = result!.action.split("\n").find((l) => l.includes(host))!;
-    expect(line).toContain(doc);
-    expect(line).toContain("**Needed** block");
+    expect(line).toContain(`\`${dir}/bkit-cloud.md\``);
+    expect(line).toMatch(/under `# Needed`/);
+    expect(line).toContain(`\`${dir}/.env.bkit-cloud\``);
+    const route = result!.action.indexOf("control a browser");
+    expect(route).toBeGreaterThan(-1);
+    expect(route).toBeLessThan(result!.action.indexOf(host));
+    expect(result!.action).toMatch(/paste the keys yourself/);
     expect(result!.action).not.toContain("gh secret set");
   });
 

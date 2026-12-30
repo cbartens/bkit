@@ -40,7 +40,7 @@ import { applyModelOverrides, buildOpencodeModelLookup, extendLookupsWithRaised,
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { SEEDED_BKIT_DEFAULTS } from "../../install/modules/core.js";
-import { ANTIGRAVITY_CLOUD_RELPATH, CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, } from "../../install/cloud-env.js";
+import { CLOUD_GUIDE_RELPATHS, cloudKeysRelpath } from "../../install/cloud-env.js";
 import { LOG_PREFIX, setLogPrefix } from "../../shared/log-prefix.js";
 import { isOpencodeSubstringFetchKey, redactUrlParts } from "../../checks/before/files.js";
 import { unusedTrackerMcpServers } from "../../checks/before/mcp.js";
@@ -802,16 +802,14 @@ export async function runUninstall(modules, ctx) {
             }
         }
     }
-    // Remove each uninstalled host's generated `bkit-cloud.md` (untracked,
-    // gitignored — holds resolved secrets). Not in the manifest, so the table-driven pass
-    // never sees them; delete explicitly so a live-secrets file is never left behind.
-    // Pushed to result.deleted so a dry-run reports them too.
-    const cloudDocs = [
-        ["claude", CLAUDE_CLOUD_RELPATH],
-        ["cursor", CURSOR_CLOUD_RELPATH],
-        ["codex", CODEX_CLOUD_RELPATH],
-        ["antigravity", ANTIGRAVITY_CLOUD_RELPATH],
-    ];
+    // Remove each uninstalled host's generated guide and keys file (untracked, gitignored).
+    // Not in the manifest, so the table-driven pass never sees them; delete explicitly so a
+    // live-secrets file is never left behind. Pushed to result.deleted so a dry-run reports
+    // them too.
+    const cloudDocs = ["claude", "cursor", "codex", "antigravity"].flatMap((host) => [
+        [host, CLOUD_GUIDE_RELPATHS[host]],
+        [host, cloudKeysRelpath(host)],
+    ]);
     for (const [host, relPath] of cloudDocs) {
         if (!moduleList.includes(host))
             continue;
@@ -821,7 +819,7 @@ export async function runUninstall(modules, ctx) {
         result.deleted.push(relPath);
         if (!ctx.dryRun) {
             fs.rmSync(cloudAbs, { force: true });
-            console.log(`${ctx.logPrefix} delete: ${relPath} (generated cloud setup doc)`);
+            console.log(`${ctx.logPrefix} delete: ${relPath} (generated cloud setup file)`);
         }
     }
     // Full/core uninstall: the consumer's template copies (`.bkit/templates/`) are

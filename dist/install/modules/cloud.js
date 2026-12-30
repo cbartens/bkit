@@ -117,7 +117,7 @@ export function runCloudModule(ctx) {
         codex: {
             detect: "Cloud agents (codex) use the unified cloud workflow and openai/codex-action with the installed Codex host.",
             action: routerSetup +
-                "  - Install the Codex host first: `bkit install --codex`. Copy the environment setup from `.codex/bkit-cloud.md` (gitignored).\n" +
+                "  - Install the Codex host first: `bkit install --codex`. Set up the environment from `.codex/bkit-cloud.md`; paste its keys yourself from `.codex/.env.bkit-cloud` (both gitignored).\n" +
                 "  - Add `BKIT_OPENAI_API_KEY` to repo Actions secrets. The router starts the codex job only when codex is the recorded agent and its credential is set.\n" +
                 trackerLines +
                 "\nVendor-native `@Codex` mentions and Codex for Linear are configured separately; bkit documents them and does not install them.",
@@ -146,7 +146,7 @@ export function runCloudModule(ctx) {
             severity: "advisory",
             detect: `Cloud environment setup combines the repo templates and the ${variant} dashboard.`,
             action: environment +
-                ` Copy-paste-ready values resolved from your .envrc are in .${variant}/bkit-cloud.md (gitignored).\n` +
+                ` The steps are in .${variant}/bkit-cloud.md. The values, resolved from your .envrc, are in .${variant}/.env.bkit-cloud; paste them yourself (both gitignored).\n` +
                 trackerLines,
         });
     }

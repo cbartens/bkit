@@ -1278,7 +1278,7 @@ describe("stripTier2JsonScope", () => {
 });
 
 // ---------------------------------------------------------------------------
-// runUninstall — generated .claude/bkit-cloud.md cleanup (untracked secret-bearing file)
+// runUninstall — generated cloud guide and keys file cleanup (both untracked)
 // ---------------------------------------------------------------------------
 
 describe("runUninstall — .claude/settings.json leaves no grants behind", () => {
@@ -1338,10 +1338,14 @@ describe("runUninstall — .claude/settings.json leaves no grants behind", () =>
 
 describe.each([
   ["claude", ".claude/bkit-cloud.md"],
+  ["claude", ".claude/.env.bkit-cloud"],
   ["cursor", ".cursor/bkit-cloud.md"],
+  ["cursor", ".cursor/.env.bkit-cloud"],
   ["codex", ".codex/bkit-cloud.md"],
+  ["codex", ".codex/.env.bkit-cloud"],
   ["antigravity", ".agents/plugins/bkit/bkit-cloud.md"],
-] as const)("runUninstall — %s: generated cloud setup doc", (host, doc) => {
+  ["antigravity", ".agents/plugins/bkit/.env.bkit-cloud"],
+] as const)("runUninstall — %s: generated cloud file %s", (host, doc) => {
   it(`deletes ${doc} when the ${host} host is uninstalled`, async () => {
     writeFile(doc, "# generated cloud doc\nBKIT_GH_TOKEN=secret\n");
     const result = await runUninstall([host], makeCtx());
@@ -1360,6 +1364,12 @@ describe.each([
     writeFile(doc, "BKIT_GH_TOKEN=secret\n");
     await runUninstall(["core"], makeCtx());
     expect(fileExists(doc)).toBe(true);
+    const others = (["claude", "cursor", "codex", "antigravity"] as const).filter(
+      (h) => h !== host,
+    );
+    const result = await runUninstall([...others], makeCtx());
+    expect(fileExists(doc)).toBe(true);
+    expect(result.deleted).not.toContain(path.normalize(doc));
   });
 });
 

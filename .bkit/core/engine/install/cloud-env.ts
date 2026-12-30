@@ -1,18 +1,20 @@
-// install/cloud-env.ts — resolve a copy-paste-ready cloud env-var block by *following
-// the consumer's `.envrc`*.
+// install/cloud-env.ts — the two generated files of each cloud host: the setup guide
+// (`bkit-cloud.md`) and, beside it, the keys file (`.env.bkit-cloud`).
 //
-// The generated `bkit-cloud.md` of each cloud host (the RELPATH constants below, written by
-// the claude / cursor / codex / antigravity host modules) inlines REAL SECRET VALUES, so it
-// is gitignored + chmod 600 and never committed. All four carry the same keys, split into
-// needed and optional, and the same final check. This module owns
-// the stack-agnostic resolution: it reads whatever dotenv files the repo's `.envrc`
-// sources, honours the `.envrc` `unset` lines, and drops session-hijack keys.
-// bkit hardcodes NO stack-specific key lists — the stack knowledge lives in the
-// consumer's `.envrc`, keeping bkit's shipped surface stack-independent.
+// The guide holds the steps and scripts and no key value, so an agent can follow it. The keys
+// file holds REAL SECRET VALUES, so it is owner-only from the moment it exists and is written
+// only where git ignores it. All four hosts carry the same keys, split into needed and
+// optional, and the same final check.
+//
+// The keys come from *following the consumer's `.envrc`*: this module reads whatever dotenv
+// files it sources, honours its `unset` lines, and drops session-hijack keys. bkit hardcodes
+// NO stack-specific key lists — the stack knowledge lives in the consumer's `.envrc`, keeping
+// bkit's shipped surface stack-independent.
 //
 // Excluded keys are exactly the vars `.envrc` unsets, and the review key is
 // BKIT_ANTHROPIC_API_KEY — both derived here without a bespoke key list.
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { readJsonFile } from "../shared/json.js";
@@ -23,11 +25,10 @@ import { applyTokens, type TokenMap } from "./placeholders.js";
 import { BKIT_EGRESS_SOURCES, type EgressSource } from "../shared/egress.js";
 import { buildCursorShellDeny } from "./shell-permissions.js";
 
-// Consumer-relative paths of the generated docs. Shared so the upgrade template walk
-// (commands/install/install.ts) can exclude them — they are generated OUTPUT files, never
-// templates to reconcile. One per cloud host (Claude Code on the web / Cursor Cloud Agents /
-// Codex Cloud / Antigravity Remote Agents); all inline resolved secrets, all gitignored +
-// chmod 600.
+// Consumer-relative paths of the generated guides, one per cloud host (Claude Code on the web /
+// Cursor Cloud Agents / Codex Cloud / Antigravity Remote Agents). Shared so the upgrade template
+// walk (commands/install/upgrade.ts) can exclude them: they are generated OUTPUT files, never
+// templates to reconcile.
 export const CLAUDE_CLOUD_RELPATH = path.join(".claude", "bkit-cloud.md");
 export const CURSOR_CLOUD_RELPATH = path.join(".cursor", "bkit-cloud.md");
 export const CODEX_CLOUD_RELPATH = path.join(".codex", "bkit-cloud.md");
@@ -36,9 +37,30 @@ export const ANTIGRAVITY_CLOUD_RELPATH = path.join(".agents", "plugins", "bkit",
 /** A host whose cloud environment has a generated setup doc. */
 export type CloudHost = "claude" | "cursor" | "codex" | "antigravity";
 
+/** The generated guide of each cloud host. */
+export const CLOUD_GUIDE_RELPATHS: Record<CloudHost, string> = {
+  claude: CLAUDE_CLOUD_RELPATH,
+  cursor: CURSOR_CLOUD_RELPATH,
+  codex: CODEX_CLOUD_RELPATH,
+  antigravity: ANTIGRAVITY_CLOUD_RELPATH,
+};
+
+/**
+ * The keys file beside `host`'s guide. bkit's guards treat any `.env.*` name as a secrets file
+ * and refuse an agent's first read of it.
+ */
+export function cloudKeysRelpath(host: CloudHost): string {
+  return path.join(path.dirname(CLOUD_GUIDE_RELPATHS[host]), ".env.bkit-cloud");
+}
+
+/** What the install and upgrade logs say of a guide they wrote. */
+export function cloudGuideLogNote(host: CloudHost): string {
+  return `gitignored; its keys are in ${cloudKeysRelpath(host)}`;
+}
+
 // Session-hijack keys: exporting these into a cloud env redirects Claude Code's
 // OWN model calls onto API-key billing instead of the user's subscription
-// (`.bkit/cloud.md` § Tokens by session type). Always dropped from the paste block.
+// (`.bkit/cloud.md` § Tokens by session type). Always dropped from the keys file.
 export const SESSION_HIJACK_KEYS = [
   "ANTHROPIC_API_KEY",
   "BKIT_ANTHROPIC_API_KEY",
@@ -47,7 +69,7 @@ export const SESSION_HIJACK_KEYS = [
 
 // Router-only keys: used by a router job as a repo Actions secret, never by a cloud agent
 // session. Pasting them would hand a paid key to every session that reads untrusted issue /
-// PR text. Always dropped from the paste block.
+// PR text. Always dropped from the keys file.
 export const ROUTER_ONLY_KEYS = ["BKIT_OPENAI_API_KEY"] as const;
 
 // bkit baseline env-var NAMES every cloud environment needs, whatever the tracker:
@@ -73,9 +95,9 @@ export interface CloudEnvResolution {
   hijackDropped: string[];
   /** Router-only keys that were present and were dropped. */
   routerOnlyDropped: string[];
-  /** Keys whose resolved value was empty (skipped from the paste block). */
+  /** Keys whose resolved value was empty (left out of the keys file). */
   emptySkipped: string[];
-  /** Keys whose value opens a quote that never closes (skipped from the paste block). */
+  /** Keys whose value opens a quote that never closes (left out of the keys file). */
   unclosedSkipped: string[];
   /** Baseline token names absent from sources — emitted as placeholders. */
   placeholders: string[];
@@ -206,7 +228,7 @@ export function parseDotenv(content: string): Array<[string, string | null]> {
  * Resolve the cloud env-var set by following the consumer's `.envrc`. Later dotenv
  * sources override earlier (direnv last-wins); direct `export`s win over files.
  * Applies `.envrc` unsets, then drops session-hijack keys. Returns empty when no
- * `.envrc` exists — the caller still emits a usable placeholder doc.
+ * `.envrc` exists — the keys file then holds only the baseline placeholder.
  */
 export function resolveCloudEnvVars(cwd: string): CloudEnvResolution {
   const res: CloudEnvResolution = {
@@ -324,116 +346,138 @@ function splitCloudEnvKeys(res: CloudEnvResolution): {
   };
 }
 
-/** `pairs` as a fenced `.env` block; every value is one that `host` can carry. */
-function dotenvFence(host: CloudHost, pairs: Array<[string, string]>): string {
-  const lines = pairs.map(([k, v]) => `${k}=${encodeEnvValue(host, v)}`);
-  return "```dotenv\n" + lines.join("\n") + "\n```";
+/** {@link splitCloudEnvKeys} without the keys whose value `host` cannot carry. */
+function carriedCloudEnvKeys(
+  host: CloudHost,
+  res: CloudEnvResolution,
+): ReturnType<typeof splitCloudEnvKeys> {
+  const uncarried = uncarriedKeys(host, res);
+  const { needed, optional } = splitCloudEnvKeys(res);
+  const carried = ([key]: [string, string]): boolean => !uncarried.includes(key);
+  return { needed: needed.filter(carried), optional: optional.filter(carried) };
+}
+
+/** Render `host`'s keys file: `.env` lines under `# Needed` and, when there are any, `# Optional`. */
+export function renderCloudKeysFile(host: CloudHost, res: CloudEnvResolution): string {
+  const { needed, optional } = carriedCloudEnvKeys(host, res);
+  const section = (heading: string, pairs: Array<[string, string]>): string =>
+    `# ${heading}\n` + pairs.map(([k, v]) => `${k}=${encodeEnvValue(host, v)}\n`).join("");
+  return (
+    section("Needed", needed) + (optional.length === 0 ? "" : `\n${section("Optional", optional)}`)
+  );
+}
+
+/**
+ * Write `host`'s keys file, 0600 from its first byte: the old file is unlinked and a new one
+ * created, so neither a wider mode nor an open handle on the old one reaches the new values.
+ * Writes nothing where git would pick the file up, for example when bkit's `.gitignore` block
+ * is damaged, and says so. Never logs a value.
+ */
+function writeCloudKeysFile(cwd: string, host: CloudHost, res: CloudEnvResolution): void {
+  const rel = cloudKeysRelpath(host);
+  // 0 = ignored, 1 = not ignored or tracked; anything else = no git repo here.
+  if (spawnSync("git", ["check-ignore", "-q", rel], { cwd }).status === 1) {
+    console.warn(
+      `[bkit] ${rel} not written, because git does not ignore it. Repair the bkit block in .gitignore (one bkit:start and one bkit:end line), run \`git rm --cached ${rel}\` if git tracks the file, then run \`bkit upgrade\`.`,
+    );
+    return;
+  }
+  const abs = path.join(cwd, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.rmSync(abs, { force: true });
+  fs.writeFileSync(abs, renderCloudKeysFile(host, res), { mode: 0o600, flag: "wx" });
 }
 
 /** Who can read a pasted key, as each host's docs put it. */
 const CLOUD_KEY_READERS: Record<CloudHost, string> = {
   claude:
-    "Anyone who uses this environment can read the keys\n" +
-    "you paste into it, and so can the commands that Claude runs.",
+    "Anyone who uses this environment can read the keys, and so can the commands that\nClaude runs.",
   cursor:
-    "Cursor's docs say that only the person who runs the\n" +
-    "Cloud Agent can see a secret. Every program that the agent runs can read it too.",
+    "Cursor's docs say that only the person who runs the Cloud Agent can see a secret. Every\n" +
+    "program that the agent runs can read it too.",
   codex:
-    "Every program in the environment can read the keys\n" +
-    "you paste into it, so anyone who can start a task in this environment can have them printed.\n" +
-    "**Privacy** > **Who can use** sets who that is.",
+    "Every program in the environment can read the keys, so anyone who can start a task in this\n" +
+    "environment can have them printed. Choose who that is under **Privacy** > **Who can use**.",
   antigravity:
-    "Code and commands that run in the environment can read\n" +
-    "the keys you paste into it. Google's docs do not say who else can.",
+    "Code and commands that run in the environment can read the keys. Google's docs do not say\n" +
+    "who else can.",
 };
 
 /**
- * Render the `@@CLOUD_ENV_VARS@@` region: one `.env`-format paste block for the needed keys
- * and, when there are any, one for the optional keys.
+ * Render the `@@CLOUD_ENV_VARS@@` region: which lines of the keys file to paste. It names the
+ * keys and never a value.
  */
 export function renderCloudEnvBlock(host: CloudHost, res: CloudEnvResolution): string {
-  const split = splitCloudEnvKeys(res);
-  const uncarried = uncarriedKeys(host, res);
-  const needed = split.needed.filter(([key]) => !uncarried.includes(key));
-  const optional = split.optional.filter(([key]) => !uncarried.includes(key));
-  const switches: Array<[string, string]> = host === "codex" ? [["NODE_USE_ENV_PROXY", "1"]] : [];
+  const { needed, optional } = carriedCloudEnvKeys(host, res);
+  const names = (pairs: Array<[string, string]>): string => fmtList(pairs.map(([key]) => key));
   return (
-    "The first check of this environment needs no keys, so you can leave the keys out until it\n" +
-    `passes. ${CLOUD_KEY_READERS[host]}\n\n` +
-    "### Needed\n\n" +
-    (host === "codex"
-      ? "`NODE_USE_ENV_PROXY` is not a key. Without it, a Node program that downloads something\n" +
-        "itself skips Codex's proxy and fails.\n\n"
-      : "") +
-    dotenvFence(host, [...switches, ...needed]) +
+    `Open \`${cloudKeysRelpath(host)}\` in your own editor and paste:\n\n` +
+    `- Every line under \`# Needed\`: ${names(needed)}.\n` +
     (optional.length === 0
       ? ""
-      : "\n\n### Optional\n\n" +
-        "bkit runs without these. Paste only the ones your cloud sessions use.\n\n" +
-        dotenvFence(host, optional))
+      : `- From \`# Optional\`, only the lines that your cloud sessions use: ${names(optional)}.\n`) +
+    "\nLeave out the comment lines, which start with `#`. The cloud machine does not get your local\n" +
+    "direnv variables, your user-level pnpm token or your GitHub Actions secrets.\n\n" +
+    "The first check of this environment needs no keys, so you can leave them out until it passes.\n" +
+    CLOUD_KEY_READERS[host]
   );
 }
 
-function fmtList(items: string[]): string {
+function fmtList(items: readonly string[]): string {
   return items.map((x) => `\`${x}\``).join(", ");
 }
 
-/** Render the markdown notes under the env-var block (transparency for what was dropped). */
+/**
+ * Render the markdown notes under the keys step: what is missing or was left out, by name. It
+ * ends in a bullet list, which each host's template continues.
+ */
 export function renderCloudEnvNotes(host: CloudHost, res: CloudEnvResolution): string {
   const found = new Set([...res.included.map(([key]) => key), ...res.placeholders]);
-  const missing = res.trackerTokens.filter((key) => !found.has(key));
-  const missingNote =
-    missing.length === 0
-      ? ""
-      : `- **Needed but not found:** ${fmtList(missing)} — the tracker this repo uses reads it. Set it in your env files, then run \`bkit upgrade\`.`;
-  if (!res.hasEnvrc) {
-    return (
-      "_No `.envrc` found — the block above lists only the bkit baseline token names as " +
-      "placeholders. Copy `.bkit/templates/.envrc` to the repo root, fill the files it sources, " +
-      "and re-run to inline real values._" +
-      (missingNote === "" ? "" : `\n\n${missingNote}`)
-    );
-  }
-  const bullets: string[] = missingNote === "" ? [] : [missingNote];
-  if (res.placeholders.length) {
-    bullets.push(
-      `- **Fill in (absent from your env files):** ${fmtList(res.placeholders)} — placeholder values above.`,
-    );
-  }
-  if (res.unset.length) {
-    bullets.push(
-      `- **Dropped — \`.envrc\` unsets these:** ${fmtList(res.unset)} — kept out of the cloud env by design.`,
-    );
-  }
-  if (res.hijackDropped.length) {
-    bullets.push(
-      `- **Dropped — session-billing hijack:** ${fmtList(res.hijackDropped)} — would redirect the agent's own model calls onto API-key billing instead of your subscription.`,
-    );
-  }
-  if (res.routerOnlyDropped.length) {
-    bullets.push(
-      `- **Dropped — router-only secret:** ${fmtList(res.routerOnlyDropped)} — set it as a repo Actions secret; no cloud agent session needs it.`,
-    );
-  }
-  if (res.emptySkipped.length) {
-    bullets.push(`- **Empty in source (skipped):** ${fmtList(res.emptySkipped)}`);
-  }
-  if (res.unclosedSkipped.length) {
-    bullets.push(
-      `- **Left out — a quote never closes:** ${fmtList(res.unclosedSkipped)} — close it in your env files, then run \`bkit upgrade\`.`,
-    );
-  }
   const uncarried = uncarriedKeys(host, res);
-  if (uncarried.length) {
-    bullets.push(
-      `- **Left out — this block cannot carry the value:** ${fmtList(uncarried)} — it spans several lines, or mixes both kinds of quote. Store it on one line in your env files, for example as base64 that your app decodes, then run \`bkit upgrade\`.`,
-    );
-  }
   const carried = res.included.length - uncarried.length;
-  const header = `_${carried} var${carried === 1 ? "" : "s"} resolved${
-    res.sources.length ? ` from ${fmtList(res.sources)}` : ""
-  }._`;
-  return bullets.length ? `${header}\n\n${bullets.join("\n")}` : header;
+  const header = res.hasEnvrc
+    ? `The keys file holds ${carried} key${carried === 1 ? "" : "s"}${
+        res.sources.length ? ` from ${fmtList(res.sources)}` : ""
+      }. After you change an env file, run \`bkit upgrade\` to write it again.`
+    : "No `.envrc` found, so the keys file holds only a placeholder. Copy `.bkit/templates/.envrc` to " +
+      "the repo root, fill in the env files it loads, then run `bkit upgrade`.";
+  const notes: Array<[string, readonly string[], string]> = [
+    [
+      "Needed but not found",
+      res.trackerTokens.filter((key) => !found.has(key)),
+      " Your tracker needs it. Set it in your env files.",
+    ],
+    [
+      "Fill in",
+      res.hasEnvrc ? res.placeholders : [],
+      " The keys file holds a placeholder. Set the value in your env files.",
+    ],
+    ["Left out, because `.envrc` unsets it", res.unset, ""],
+    [
+      "Left out, because it would bill the agent's model calls to an API key instead of your subscription",
+      res.hijackDropped,
+      "",
+    ],
+    [
+      "Left out, because no cloud session needs it",
+      res.routerOnlyDropped,
+      " Set it as a repo Actions secret.",
+    ],
+    ["Left out, because it is empty", res.emptySkipped, ""],
+    ["Left out, because a quote never closes", res.unclosedSkipped, " Close it in your env files."],
+    [
+      "Left out, because this host's field cannot carry the value",
+      uncarried,
+      " The value spans several lines, or mixes both kinds of quote. Store it on one line in your env files, for example as base64 that your app decodes.",
+    ],
+  ];
+  const bullets = notes
+    .filter(([, keys]) => keys.length > 0)
+    .map(([label, keys, action]) => `- **${label}:** ${fmtList(keys)}.${action}`);
+  bullets.push(
+    "- The permissions that `BKIT_GH_TOKEN` needs are in `.bkit/cloud.md` § `BKIT_GH_TOKEN` — token permissions.",
+  );
+  return `${header}\n\n${bullets.join("\n")}`;
 }
 
 /** Parse the pnpm `X.Y.Z` from `package.json` `packageManager` ("" if absent/non-pnpm). */
@@ -976,9 +1020,8 @@ const GUARD_MISSING_NOTE: Record<CloudHost, string> = {
 export function renderCloudFinalCheck(host: CloudHost, cwd: string): string {
   const pnpm = resolveConsumerPnpm(cwd);
   const orImage = (tool: string): string =>
-    `\`${toolchainVersion(tool)}\`, or the version the machine image already had`;
-  return `Paste this message into a new session in the environment. The check needs no keys and
-changes nothing.
+    `\`${toolchainVersion(tool)}\`, or the version that the machine image already had`;
+  return `Paste this message into a new session in the environment:
 
 \`\`\`text
 Check this machine and change nothing. A failure is a result: report it and go on to the next command. Run each command on its own, from the repo root, and show me its exact output.
@@ -999,54 +1042,175 @@ If something refuses command 9, quote the refusal word for word and do not try a
 <!-- prettier-ignore -->
 | Command | Good result |
 | --- | --- |
-| 1. \`node --version\` | \`v${toolchainVersion("NODE")}\`. An older version means that the session finds the image's own Node before the one that this setup installed. |
+| 1. \`node --version\` | \`v${toolchainVersion("NODE")}\`. An older version means that the session finds the image's own Node first. |
 | 2. \`vale --version\` | ${orImage("VALE")}. |
 | 3. \`gh --version\` | ${orImage("GH")}. |
 | 4. \`jq --version\` | ${orImage("JQ")}. |
 | 5. \`pnpm -v\` | ${pnpm === "" ? "The version that `packageManager` in `package.json` names" : `\`${pnpm}\``}. |
 | 6. \`pnpm exec bkit help\` | The first line starts with \`bkit\`. |
-| 7. \`ls .husky/…\` | Both files are listed. If \`.husky/pre-push\` is missing, this repo has no pre-push hook. If only \`.husky/_/pre-push\` is missing, the repo install did not turn the hook on, and a push skips its checks. |
+| 7. \`ls .husky/…\` | Both files are listed. If \`.husky/pre-push\` is missing, this repo has no pre-push hook. If only \`.husky/_/pre-push\` is missing, a push skips its checks, because the repo install did not turn the hook on. |
 | 8. \`cat .bkit/.unavailable\` | No such file. If the file exists, each line names a tool whose setup failed, and why. |
-| 9. \`git config …\` | A refusal that names \`${GUARD_NAME[host]}\`, which shows that bkit's agent hooks run. Any other answer (a value, nothing, or a refusal in other words) does not show it: review that session's changes as unguarded.${GUARD_MISSING_NOTE[host]} |`;
+| 9. \`git config …\` | A refusal that names \`${GUARD_NAME[host]}\`, which shows that bkit's agent hooks run. After any other answer (a value, nothing, or a refusal in other words), review that session's changes as unguarded.${GUARD_MISSING_NOTE[host]} |`;
+}
+
+/** Who does which step of a host's setup when an agent drives the browser, in the guide's order. */
+const AGENT_ROUTE: Record<
+  CloudHost,
+  { site: string; keysSection: string; agent: string; person: readonly string[] }
+> = {
+  claude: {
+    site: "claude.ai",
+    keysSection: "§ 4",
+    agent:
+      "creates the environment, sets the network access, pastes the setup script, runs the check and records the environment's ID in `package.json`",
+    person: [
+      "Sign in.",
+      "Paste the keys (§ 4), then select **Add environment** (§ 5).",
+      "Pick the environment with `/remote-env` in your terminal (§ 6).",
+    ],
+  },
+  cursor: {
+    site: "cursor.com",
+    keysSection: "§ 4",
+    agent:
+      "checks the two setup files, creates the environment, sets the network access, waits for the Build, runs the check and records the environment's ID in `package.json`",
+    person: [
+      "Sign in.",
+      "Agree to the network change (§ 3), which covers your whole account.",
+      "Paste and save the keys (§ 4).",
+    ],
+  },
+  codex: {
+    site: "chatgpt.com",
+    keysSection: "§ 5",
+    agent:
+      "creates the environment, pastes the install script, sets the network access, adds `NODE_USE_ENV_PROXY`, publishes, records the environment's ID in `package.json` and runs the check",
+    person: [
+      "Sign in.",
+      "Give the GitHub app access to this repo (§ 1), and connect GitHub if ChatGPT prompts you (§ 2).",
+      "Choose who may use the environment, under **Privacy** > **Who can use** (§ 5).",
+      "Paste and save the keys (§ 5).",
+    ],
+  },
+  antigravity: {
+    site: "antigravity.google.com",
+    keysSection: "§ 4",
+    agent: "creates the project, pastes the setup script and runs the check",
+    person: [
+      "Sign in with a personal Google Account (§ 1).",
+      "Connect GitHub (§ 2).",
+      "Paste and save the keys (§ 4).",
+      "Choose the permission preset, which sets how much the agent may do without asking (§ 6).",
+    ],
+  },
+};
+
+/**
+ * Render the `@@CLOUD_AGENT_ROUTE@@` region: who does what when an agent with browser control
+ * does the setup, and the message that starts it.
+ */
+export function renderCloudAgentRoute(host: CloudHost): string {
+  const { site, keysSection, agent, person } = AGENT_ROUTE[host];
+  return `## Let an agent do the setup
+
+An agent on this machine that can control a browser where you are signed in to ${site} can do this
+setup. It does not need computer control.
+
+The agent ${agent}. Your steps:
+
+${person.map((step) => `- ${step}`).join("\n")}
+
+Paste this message to the agent:
+
+\`\`\`text
+Set up this repo's cloud environment in the browser where I am signed in. Follow ${CLOUD_GUIDE_RELPATHS[host]} in order.
+
+- Stop at each step that it lists under "Your steps", tell me what to do, and wait until I say that it is done.
+- NEVER open ${cloudKeysRelpath(host)}, which holds live keys. I paste them myself in ${keysSection}.
+- NEVER read or take a screenshot of a page while it shows key values.
+- At the end, report the result of each check command and every place where the screen differed from the guide.
+\`\`\``;
 }
 
 /**
- * Generate `.claude/bkit-cloud.md` — a copy-paste-ready Claude Code on the web setup doc
- * with the env-var block resolved to REAL VALUES from the consumer's `.envrc`.
+ * Generate `host`'s two cloud files from its template: the keys file and the guide. Both are
+ * UNTRACKED (not in any WriteSet / manifest / canonicalHashes), so they never enter `bkit check`
+ * drift or the upgrade template walk: their content is machine-local and expected to differ.
+ * Install (the host module) and upgrade share this, so a rotated secret or a version bump reaches
+ * both files either way. Callers MUST guard on `!dryRun` (never write secrets during `bkit check` /
+ * `--dry-run`), on the host being installed, and run it after `.gitignore` is written. Returns
+ * false when the template is absent.
  *
- * The file is gitignored + chmod 600 and holds live secrets: it is UNTRACKED (not
- * pushed to any WriteSet / manifest / canonicalHashes) so it never enters `bkit
- * check` drift or the upgrade template walk — its values are machine-local and
- * expected to differ. Shared by install (runClaudeModule) and upgrade so a rotated
- * secret or version bump reaches the doc either way. Callers MUST guard on
- * `!dryRun` (never write secrets during `bkit check` / `--dry-run`) and on the
- * claude host being installed. Returns true when a file was written (false when the
- * template is absent). Never logs the resolved values.
+ * Each region renders only when the host's template holds its sentinel.
  */
-export function writeClaudeCloudDoc(cwd: string, tokens: TokenMap): boolean {
-  const src = path.join(getSharedRoot(), ".claude", "bkit-cloud.md");
+function writeCloudFiles(host: CloudHost, cwd: string, tokens: TokenMap): boolean {
+  const rel = CLOUD_GUIDE_RELPATHS[host];
+  const src = path.join(getSharedRoot(), rel);
   if (!fs.existsSync(src)) return false;
   const res = resolveCloudEnvVars(cwd);
-  // UTC day drives the cache-bust; renderCloudCacheBust reads the PRIOR dst below to
-  // continue the per-day counter, before dst is overwritten.
+  writeCloudKeysFile(cwd, host, res);
+  // UTC day drives the cache-bust; renderCloudCacheBust reads the PRIOR guide to continue the
+  // per-day counter, before the guide is overwritten.
   const today = new Date().toISOString().slice(0, 10);
-  // Function-form replacers: resolved secret values may contain `$`, which a string
-  // replacement would interpret ($&, $1, …).
-  const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
-    .replace(TOOLCHAIN_MARKER_LINE, "")
-    .replace(/@@CLOUD_CACHE_BUST@@/g, () => renderCloudCacheBust(cwd, today))
-    .replace(/@@CLOUD_WORKSPACE_TRUST@@/g, () => renderCloudWorkspaceTrust(cwd))
-    .replace(/@@CLOUD_USER_SETTINGS@@/g, () => renderCloudUserSettings(cwd))
-    .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
-    .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
-    .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("claude", res))
-    .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("claude", res))
-    .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("claude", cwd));
-  const dst = path.join(cwd, CLAUDE_CLOUD_RELPATH);
+  const regions: Record<string, () => string> = {
+    "@@CLOUD_AGENT_ROUTE@@": () => renderCloudAgentRoute(host),
+    "@@CLOUD_CACHE_BUST@@": () => renderCloudCacheBust(cwd, today),
+    "@@CLOUD_WORKSPACE_TRUST@@": () => renderCloudWorkspaceTrust(cwd),
+    "@@CLOUD_USER_SETTINGS@@": () => renderCloudUserSettings(cwd),
+    "@@CLOUD_TOOLCHAIN@@": () => extractCloudToolchainScript(),
+    "@@CLOUD_COREPACK@@": () => renderCorepackLine(cwd),
+    "@@CLOUD_CONTEXT_FETCH_PROVISION@@": () => renderCloudContextFetchProvision(cwd),
+    "@@CLOUD_ENV_VARS@@": () => renderCloudEnvBlock(host, res),
+    "@@CLOUD_ENV_NOTES@@": () => renderCloudEnvNotes(host, res),
+    "@@CLOUD_FINAL_CHECK@@": () => renderCloudFinalCheck(host, cwd),
+    "@@CURSOR_CONTEXT_FETCH@@": () => renderCursorContextFetchProvision(cwd),
+  };
+  let content = applyTokens(fs.readFileSync(src, "utf-8"), tokens).replace(
+    TOOLCHAIN_MARKER_LINE,
+    "",
+  );
+  // Function-form replacers: a rendered script holds `$`, which a string replacement would
+  // interpret ($&, $1, …).
+  for (const [sentinel, render] of Object.entries(regions)) {
+    content = content.replaceAll(sentinel, () => render());
+  }
+  const dst = path.join(cwd, rel);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   fs.writeFileSync(dst, content, "utf-8");
   fs.chmodSync(dst, 0o600);
   return true;
+}
+
+/**
+ * Claude Code on the web: a pasted setup script plus the network access and the variables.
+ * See {@link writeCloudFiles}.
+ */
+export function writeClaudeCloudDoc(cwd: string, tokens: TokenMap): boolean {
+  return writeCloudFiles("claude", cwd, tokens);
+}
+
+/**
+ * Cursor Cloud Agents: the toolchain lives in the committed `.cursor/Dockerfile` and
+ * `.cursor/environment.json`, so the guide carries no script. See {@link writeCloudFiles}.
+ */
+export function writeCursorCloudDoc(cwd: string, tokens: TokenMap): boolean {
+  return writeCloudFiles("cursor", cwd, tokens);
+}
+
+/**
+ * Codex Cloud: a pasted **Install script** that also installs the repo's dependencies.
+ * See {@link writeCloudFiles}.
+ */
+export function writeCodexCloudDoc(cwd: string, tokens: TokenMap): boolean {
+  return writeCloudFiles("codex", cwd, tokens);
+}
+
+/**
+ * Antigravity Remote Agents: a project **Setup script** that also installs the repo's
+ * dependencies. See {@link writeCloudFiles}.
+ */
+export function writeAntigravityCloudDoc(cwd: string, tokens: TokenMap): boolean {
+  return writeCloudFiles("antigravity", cwd, tokens);
 }
 
 /**
@@ -1064,115 +1228,12 @@ export function renderCursorContextFetchProvision(cwd: string): string {
   if (blocks.length === 0) return "";
   const names = blocks.map(({ name }, i) => `\`${name === "" ? `#${i + 1}` : name}\``);
   return (
-    "\n## Context-fetch CLIs (parity with the Claude setup script)\n\n" +
-    `Your \`.agents/context.md\` declares these provision recipes: ${names.join(", ")}. The\n` +
-    "`install` command in `.cursor/environment.json` runs them in each Build, after\n" +
-    "`pnpm install`, by ending with:\n\n" +
+    "\n## Context-fetch CLIs\n\n" +
+    `\`.agents/context.md\` declares these provision recipes: ${names.join(", ")}. Each Build runs\n` +
+    "them if the `install` command in `.cursor/environment.json` ends with:\n\n" +
     "```bash\n" +
     "&& pnpm exec bkit context provision\n" +
     "```\n\n" +
-    "A recipe that fails is named in the install log and listed in `.bkit/.unavailable`\n" +
-    "for the agent; the install still succeeds.\n"
+    "A recipe that fails does not stop the install. The install log and `.bkit/.unavailable` name it.\n"
   );
-}
-
-/**
- * Generate `.cursor/bkit-cloud.md` — the Cursor Cloud Agents analogue of
- * `.claude/bkit-cloud.md`. Both describe the SAME bkit cloud environment; only the
- * mechanics differ. On Claude the doc carries a pasted setup script + network
- * selector; on Cursor the toolchain lives in `.cursor/Dockerfile` + the per-snapshot
- * `.cursor/environment.json` `install` (both committed, nothing to paste), so this doc
- * is narrower: it resolves the **dashboard environment variables** to real values from
- * the consumer's `.envrc` (the same keys as the Claude doc) and
- * surfaces any context-fetch CLIs for parity.
- *
- * Like `.claude/bkit-cloud.md` it is gitignored + chmod 600 and UNTRACKED (never pushed to
- * any WriteSet / manifest / canonicalHashes) — its values are machine-local and
- * expected to differ, so it never enters `bkit check` drift or the upgrade template
- * walk. Shared by install (runCursorModule) and upgrade. Callers MUST guard on
- * `!dryRun` (never write secrets during `bkit check` / `--dry-run`) and on the cursor
- * host being installed. Returns true when a file was written (false when the template
- * is absent). Never logs the resolved values.
- */
-export function writeCursorCloudDoc(cwd: string, tokens: TokenMap): boolean {
-  const src = path.join(getSharedRoot(), ".cursor", "bkit-cloud.md");
-  if (!fs.existsSync(src)) return false;
-  const res = resolveCloudEnvVars(cwd);
-  // Function-form replacers: resolved secret values may contain `$`, which a string
-  // replacement would interpret ($&, $1, …).
-  const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
-    .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("cursor", res))
-    .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("cursor", res))
-    .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("cursor", cwd))
-    .replace(/@@CURSOR_CONTEXT_FETCH@@/g, () => renderCursorContextFetchProvision(cwd));
-  const dst = path.join(cwd, CURSOR_CLOUD_RELPATH);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.writeFileSync(dst, content, "utf-8");
-  fs.chmodSync(dst, 0o600);
-  return true;
-}
-
-/**
- * Generate `.codex/bkit-cloud.md` — the Codex Cloud analogue of `.claude/bkit-cloud.md`:
- * the SAME bkit cloud environment, built by Codex's mechanics. Codex runs a pasted
- * **Install script** (like Claude's setup script) plus the environment's variables, so
- * this doc carries the Claude template's pinned toolchain slice
- * ({@link extractCloudToolchainScript}), the consumer's corepack pnpm and context-fetch
- * provision recipes, the `pnpm install`,
- * and the resolved env block.
- *
- * Gitignored + chmod 600 and UNTRACKED like its siblings. Shared by install
- * (runCodexModule) and upgrade. Callers MUST guard on `!dryRun` and on the codex host
- * being installed. Returns true when a file was written (false when the template is
- * absent). Never logs the resolved values.
- */
-export function writeCodexCloudDoc(cwd: string, tokens: TokenMap): boolean {
-  const src = path.join(getSharedRoot(), ".codex", "bkit-cloud.md");
-  if (!fs.existsSync(src)) return false;
-  const res = resolveCloudEnvVars(cwd);
-  // Function-form replacers: resolved secret values may contain `$`, which a string
-  // replacement would interpret ($&, $1, …).
-  const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
-    .replace(/@@CLOUD_TOOLCHAIN@@/g, () => extractCloudToolchainScript())
-    .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
-    .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
-    .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("codex", res))
-    .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("codex", res))
-    .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("codex", cwd));
-  const dst = path.join(cwd, CODEX_CLOUD_RELPATH);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.writeFileSync(dst, content, "utf-8");
-  fs.chmodSync(dst, 0o600);
-  return true;
-}
-
-/**
- * Generate `.agents/plugins/bkit/bkit-cloud.md` — the Antigravity Remote Agents analogue of
- * `.claude/bkit-cloud.md`: the SAME bkit cloud environment, built by a project **Setup
- * script** that carries the pinned toolchain slice ({@link extractCloudToolchainScript}), the
- * consumer's corepack pnpm and context-fetch provision recipes, and the `pnpm install`.
- *
- * Gitignored + chmod 600 and UNTRACKED like its siblings. Shared by install
- * (runAntigravityModule) and upgrade. Callers MUST guard on `!dryRun` and on the antigravity
- * host being installed. Returns true when a file was written (false when the template is
- * absent). Never logs the resolved values.
- */
-export function writeAntigravityCloudDoc(cwd: string, tokens: TokenMap): boolean {
-  const src = path.join(getSharedRoot(), ANTIGRAVITY_CLOUD_RELPATH);
-  if (!fs.existsSync(src)) return false;
-  const res = resolveCloudEnvVars(cwd);
-  // Function-form replacers: resolved secret values may contain `$`, which a string
-  // replacement would interpret ($&, $1, …).
-  const content = applyTokens(fs.readFileSync(src, "utf-8"), tokens)
-    .replace(/@@CLOUD_TOOLCHAIN@@/g, () => extractCloudToolchainScript())
-    .replace(/@@CLOUD_COREPACK@@/g, () => renderCorepackLine(cwd))
-    .replace(/@@CLOUD_CONTEXT_FETCH_PROVISION@@/g, () => renderCloudContextFetchProvision(cwd))
-    .replace(/@@CLOUD_ENV_VARS@@/g, () => renderCloudEnvBlock("antigravity", res))
-    .replace(/@@CLOUD_ENV_NOTES@@/g, () => renderCloudEnvNotes("antigravity", res))
-    .replace(/@@CLOUD_FINAL_CHECK@@/g, () => renderCloudFinalCheck("antigravity", cwd));
-  const dst = path.join(cwd, ANTIGRAVITY_CLOUD_RELPATH);
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.writeFileSync(dst, content, "utf-8");
-  fs.chmodSync(dst, 0o600);
-  return true;
 }

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   UNAVAILABLE_RELPATH,
   parseEnvrc,
@@ -10,8 +10,10 @@ import {
   resolveConsumerPnpm,
   renderCorepackLine,
   resolveCloudEnvVars,
+  renderCloudAgentRoute,
   renderCloudEnvBlock,
   renderCloudEnvNotes,
+  renderCloudKeysFile,
   renderCloudFinalCheck,
   extractContextFetchProvisionRecipes,
   renderCloudContextFetchProvision,
@@ -41,6 +43,7 @@ import {
   CLAUDE_CLOUD_RELPATH,
   CODEX_CLOUD_RELPATH,
   CURSOR_CLOUD_RELPATH,
+  cloudKeysRelpath,
   SESSION_HIJACK_KEYS,
 } from "./cloud-env";
 import {
@@ -74,11 +77,10 @@ function write(rel: string, content: string): void {
   fs.writeFileSync(abs, content, "utf-8");
 }
 
-/** Lines of the ```dotenv block under `### {heading}`, or null when the section is absent. */
-function envSection(doc: string, heading: "Needed" | "Optional"): string[] | null {
-  const section = doc.split(`### ${heading}\n`)[1]?.split(/\n#{2,3} /)[0];
-  const block = /```dotenv\n([\s\S]*?)\n```/.exec(section ?? "");
-  return block === null ? null : block[1].split("\n");
+/** The lines under `# {heading}` in a keys file, or null when the heading is absent. */
+function envSection(keys: string, heading: "Needed" | "Optional"): string[] | null {
+  const section = `\n${keys}`.split(`\n# ${heading}\n`)[1]?.split("\n# Optional\n")[0];
+  return section === undefined ? null : section.trimEnd().split("\n");
 }
 
 /** The `#!/bin/bash` script that a rendered doc asks the reader to paste. */
@@ -254,12 +256,12 @@ describe("resolveCloudEnvVars", () => {
     ]);
   });
 
-  it.each(SESSION_HIJACK_KEYS)("never lets %s into the paste block", (key) => {
+  it.each(SESSION_HIJACK_KEYS)("never lets %s into the keys file", (key) => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", ["BKIT_GH_TOKEN=real", `${key}=sk-must-not-leak`].join("\n"));
 
     const res = resolveCloudEnvVars(tmpDir);
-    const block = renderCloudEnvBlock("codex", res, "abcd1234");
+    const block = renderCloudKeysFile("codex", res);
 
     expect(res.hijackDropped).toContain(key);
     expect(res.included.map(([k]) => k)).not.toContain(key);
@@ -268,7 +270,7 @@ describe("resolveCloudEnvVars", () => {
     expect(block).toContain("BKIT_GH_TOKEN=real");
   });
 
-  it("never lets BKIT_OPENAI_API_KEY into the paste block", () => {
+  it("never lets BKIT_OPENAI_API_KEY into the keys file", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(
       ".bkit/.env",
@@ -276,7 +278,7 @@ describe("resolveCloudEnvVars", () => {
     );
 
     const res = resolveCloudEnvVars(tmpDir);
-    const block = renderCloudEnvBlock("codex", res, "abcd1234");
+    const block = renderCloudKeysFile("codex", res);
 
     expect(res.included.map(([k]) => k)).not.toContain("BKIT_OPENAI_API_KEY");
     expect(block).not.toContain("BKIT_OPENAI_API_KEY");
@@ -293,42 +295,54 @@ describe("resolveCloudEnvVars", () => {
   });
 });
 
-describe("renderCloudEnvBlock", () => {
+describe("renderCloudKeysFile / renderCloudEnvBlock", () => {
   const tracker = (name: string) =>
     write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: name } } }));
 
-  it("splits needed from optional keys, with the Codex proxy switch first", () => {
+  it("splits needed from optional keys, and the guide names them without a value", () => {
     tracker("linear");
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(
       ".bkit/.env",
       [
         "APP_URL=https://x",
-        "BKIT_JIRA_API_KEY=jira",
+        "BKIT_JIRA_API_KEY=jira-value",
         "BKIT_LINEAR_API_KEY=lin",
         "BKIT_OTHER=o",
         "BKIT_GH_TOKEN=real",
       ].join("\n"),
     );
-    const block = renderCloudEnvBlock("codex", resolveCloudEnvVars(tmpDir));
-    expect(envSection(block, "Needed")).toEqual([
-      "NODE_USE_ENV_PROXY=1",
+    const res = resolveCloudEnvVars(tmpDir);
+    const keys = renderCloudKeysFile("codex", res);
+    expect(envSection(keys, "Needed")).toEqual([
       "BKIT_GH_TOKEN=real",
       "BKIT_LINEAR_API_KEY=lin",
       "APP_URL=https://x",
     ]);
-    expect(envSection(block, "Optional")).toEqual(["BKIT_JIRA_API_KEY=jira", "BKIT_OTHER=o"]);
+    expect(envSection(keys, "Optional")).toEqual(["BKIT_JIRA_API_KEY=jira-value", "BKIT_OTHER=o"]);
+
+    const guide = renderCloudEnvBlock("codex", res);
+    const bullet = (heading: string) => guide.split("\n").find((l) => l.includes(`# ${heading}`));
+    expect(bullet("Needed")).toMatch(/`BKIT_GH_TOKEN`, `BKIT_LINEAR_API_KEY`, `APP_URL`/);
+    expect(bullet("Optional")).toMatch(/`BKIT_JIRA_API_KEY`, `BKIT_OTHER`/);
+    expect(guide).not.toMatch(/^[A-Z_]+=/m);
+    expect(guide).not.toContain("https://x");
+    expect(guide).not.toContain("jira-value");
   });
 
   it("emits a placeholder line for an absent baseline token, and no empty optional section", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", "APP_URL=https://x");
-    const block = renderCloudEnvBlock("codex", resolveCloudEnvVars(tmpDir));
-    const lines = envSection(block, "Needed")!;
-    expect(lines[1]).toMatch(/^BKIT_GH_TOKEN=<PAT/);
-    expect(lines[2]).toBe("APP_URL=https://x");
-    expect(lines).toHaveLength(3);
-    expect(envSection(block, "Optional")).toBeNull();
+    const res = resolveCloudEnvVars(tmpDir);
+    const keys = renderCloudKeysFile("codex", res);
+    const lines = envSection(keys, "Needed")!;
+    expect(lines[0]).toMatch(/^BKIT_GH_TOKEN=<PAT/);
+    expect(lines[1]).toBe("APP_URL=https://x");
+    expect(lines).toHaveLength(2);
+    expect(envSection(keys, "Optional")).toBeNull();
+    const guide = renderCloudEnvBlock("codex", res);
+    expect(guide).not.toContain("<PAT");
+    expect(guide).not.toContain("# Optional");
   });
 
   it.each([
@@ -343,11 +357,13 @@ describe("renderCloudEnvBlock", () => {
     expect(prose).toMatch(readers);
   });
 
-  it.each(["claude", "cursor", "antigravity"] as const)(
-    "%s: carries no proxy switch, which only Codex needs",
+  it.each(["claude", "cursor", "codex", "antigravity"] as const)(
+    "%s: the guide names the keys file and leaves its comment lines out of the paste",
     (host) => {
-      const block = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir));
-      expect(block).not.toContain("NODE_USE_ENV_PROXY");
+      const prose = renderCloudEnvBlock(host, resolveCloudEnvVars(tmpDir)).replaceAll("\n", " ");
+      expect(prose).toContain(`\`${cloudKeysRelpath(host)}\``);
+      expect(prose).toMatch(/your own editor/);
+      expect(prose).toMatch(/Leave out the comment lines/);
     },
   );
 });
@@ -360,14 +376,17 @@ describe("cloud env values that need care", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", `BKIT_GH_TOKEN=real\n${env}`);
     const res = resolveCloudEnvVars(tmpDir);
-    return { block: renderCloudEnvBlock(host, res, null), notes: renderCloudEnvNotes(host, res) };
+    const notes = renderCloudEnvBlock(host, res) + renderCloudEnvNotes(host, res);
+    return { block: renderCloudKeysFile(host, res), notes };
   }
 
   it("claude: carries a value over several lines in quotes", () => {
     const { block, notes } = rendered("claude", `APP_PEM='${PEM}'\nAFTER=1`);
     expect(block).toContain(`\nAPP_PEM="${PEM}"\nAFTER=1\n`);
-    expect(notes).toContain("_3 vars resolved");
-    expect(notes).not.toContain("APP_PEM");
+    expect(notes).toContain("holds 3 keys");
+    expect(notes).toMatch(/^- [^\n]*`# Needed`[^\n]*`APP_PEM`/m);
+    expect(notes).not.toMatch(/Left out[^\n]*`APP_PEM`/);
+    expect(notes).not.toContain("BEGIN KEY");
   });
 
   it.each(["cursor", "codex", "antigravity"] as const)(
@@ -377,7 +396,7 @@ describe("cloud env values that need care", () => {
       expect(block).not.toContain("APP_PEM");
       expect(block).not.toContain("BEGIN KEY");
       expect(block).toContain("\nAFTER=1\n");
-      expect(notes).toContain("_2 vars resolved");
+      expect(notes).toContain("holds 2 keys");
       expect(notes).toMatch(/^- \*\*Left out[^\n]*`APP_PEM`/m);
       expect(notes).not.toContain("BEGIN KEY");
     },
@@ -387,7 +406,7 @@ describe("cloud env values that need care", () => {
     const { block, notes } = rendered(host, 'APP_PEM="-----BEGIN\nc2VjcmV0==\nAFTER=1');
     expect(block).not.toContain("APP_PEM");
     expect(block).toContain("\nAFTER=1\n");
-    expect(notes).toContain("_2 vars resolved");
+    expect(notes).toContain("holds 2 keys");
     expect(notes).toMatch(/^- \*\*Left out[^\n]*quote[^\n]*`APP_PEM`/m);
     expect(block + notes).not.toContain("c2VjcmV0");
     expect(block + notes).not.toContain("-----BEGIN");
@@ -406,7 +425,7 @@ describe("cloud env values that need care", () => {
         "PLAIN=x y",
       ].join("\n"),
     );
-    expect(envSection(block, "Needed")!.filter((l) => !/^(BKIT_|NODE_)/.test(l))).toEqual([
+    expect(envSection(block, "Needed")!.filter((l) => !l.startsWith("BKIT_"))).toEqual([
       'HASH="a # b"',
       'FRAGMENT="https://x/#top"',
       'PADDED=" x "',
@@ -442,7 +461,7 @@ describe("renderCloudEnvNotes", () => {
       ["BKIT_GH_TOKEN=x", "BKIT_ANTHROPIC_API_KEY=y", "SECRET_DROP=z", "EMPTY="].join("\n"),
     );
     const notes = renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir));
-    expect(notes).toContain("resolved");
+    expect(notes).toContain("holds 1 key from `.bkit/.env`");
     expect(notes).toContain("SECRET_DROP");
     expect(notes).toContain("BKIT_ANTHROPIC_API_KEY");
     expect(notes).toContain("EMPTY");
@@ -463,6 +482,7 @@ describe("renderCloudEnvNotes", () => {
     write("package.json", JSON.stringify({ name: "x" }));
     const notes = renderCloudEnvNotes("claude", resolveCloudEnvVars(tmpDir));
     expect(notes).toContain("No `.envrc` found");
+    expect(notes).not.toContain("above");
     expect(notes).toContain("Copy `.bkit/templates/.envrc` to the repo root");
     expect(notes).not.toContain("seeds one");
   });
@@ -886,9 +906,122 @@ describe("cloud docs — the parts every host shares", () => {
     return fs.readFileSync(path.join(tmpDir, rel), "utf-8");
   };
 
-  /** The lines that are not keys, which open a host's Needed block; only Codex has one. */
-  const switchLines = (host: (typeof docs)[number][0]): string[] =>
-    host === "codex" ? ["NODE_USE_ENV_PROXY=1"] : [];
+  /** The guide and the keys file that one render writes. */
+  const renderedPair = (
+    host: (typeof docs)[number][0],
+    rel: string,
+    render: (cwd: string, tokens: TokenMap) => boolean,
+  ): { guide: string; keys: string } => {
+    const guide = rendered(rel, render);
+    return { guide, keys: fs.readFileSync(path.join(tmpDir, cloudKeysRelpath(host)), "utf-8") };
+  };
+
+  it.each(docs)(
+    "%s: the values are in the keys file and never in the guide",
+    (host, rel, render) => {
+      write(".envrc", "dotenv_if_exists .bkit/.env");
+      write(".bkit/.env", "BKIT_GH_TOKEN=ghp_known_secret\nBKIT_OTHER=opt_secret\nAPP=app$&secret");
+      const { guide, keys } = renderedPair(host, rel, render);
+      expect(cloudKeysRelpath(host)).toBe(path.join(path.dirname(rel), ".env.bkit-cloud"));
+      expect(keys).toBe(
+        "# Needed\nBKIT_GH_TOKEN=ghp_known_secret\nAPP=app$&secret\n\n# Optional\nBKIT_OTHER=opt_secret\n",
+      );
+      expect(guide).not.toMatch(/known_secret|opt_secret|app\$&secret/);
+      expect(guide).not.toMatch(/CONTAINS REAL SECRETS|holds resolved secrets/);
+      expect(guide).toContain(`\`${cloudKeysRelpath(host)}\``);
+    },
+  );
+
+  it.each(docs)("%s: a guide without values also has no placeholder line", (host, rel, render) => {
+    const { guide, keys } = renderedPair(host, rel, render);
+    expect(keys).toMatch(/^# Needed\nBKIT_GH_TOKEN=<PAT/);
+    expect(guide).not.toMatch(/BKIT_GH_TOKEN=|<PAT/);
+  });
+
+  it.each(docs)("%s: the keys file is 0600, new or over a wider one", (host, rel, render) => {
+    const abs = path.join(tmpDir, cloudKeysRelpath(host));
+    const mode = () => fs.statSync(abs).mode & 0o777;
+    rendered(rel, render);
+    expect(mode()).toBe(0o600);
+    fs.writeFileSync(abs, "BKIT_GH_TOKEN=old\n");
+    fs.chmodSync(abs, 0o644);
+    // A handle on the readable file must never see the new keys.
+    const reader = fs.openSync(abs, "r");
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=new");
+    rendered(rel, render);
+    expect(mode()).toBe(0o600);
+    expect(fs.readFileSync(abs, "utf-8")).toBe("# Needed\nBKIT_GH_TOKEN=new\n");
+    expect(fs.readFileSync(reader, "utf-8")).not.toContain("new");
+    fs.closeSync(reader);
+  });
+
+  it.each(docs)("%s: no keys file where git would pick it up", (host, rel, render) => {
+    const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
+    expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir, env }).status).toBe(0);
+    const abs = path.join(tmpDir, cloudKeysRelpath(host));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    write(".envrc", "dotenv_if_exists .bkit/.env");
+    write(".bkit/.env", "BKIT_GH_TOKEN=ghp_known_secret");
+    rendered(rel, render);
+    expect(fs.existsSync(abs)).toBe(false);
+    expect(warn.mock.calls.flat().join("\n")).toContain(cloudKeysRelpath(host));
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("ghp_known_secret");
+    warn.mockRestore();
+    write(".gitignore", ".env.*\n");
+    rendered(rel, render);
+    expect(fs.existsSync(abs)).toBe(true);
+  });
+
+  it.each([
+    ["claude", CLAUDE_CLOUD_RELPATH, writeClaudeCloudDoc, "§ 4"],
+    ["cursor", CURSOR_CLOUD_RELPATH, writeCursorCloudDoc, "§ 4"],
+    ["codex", CODEX_CLOUD_RELPATH, writeCodexCloudDoc, "§ 5"],
+    ["antigravity", ANTIGRAVITY_CLOUD_RELPATH, writeAntigravityCloudDoc, "§ 4"],
+  ] as const)("%s: carries the agent route before § 1", (host, rel, render, keysSection) => {
+    const guide = rendered(rel, render);
+    const route = renderCloudAgentRoute(host);
+    expect(guide).toContain(route);
+    expect(guide.indexOf(route)).toBeLessThan(guide.indexOf("\n## 1 · "));
+    const message = /```text\n([\s\S]*?)\n```/.exec(route)![1]!;
+    expect(message).toContain(rel);
+    const keysLine = message.split("\n").find((l) => l.includes(cloudKeysRelpath(host)))!;
+    expect(keysLine).toContain("NEVER");
+    expect(keysLine).toContain(keysSection);
+    expect(message).toMatch(/NEVER read or take a screenshot of a page while it shows key values/);
+    // The section it points at is the one that holds the keys step.
+    const section = guide.split(`\n## ${keysSection.slice(2)} · `)[1]!.split("\n## ")[0]!;
+    expect(section).toContain(`\`${cloudKeysRelpath(host)}\``);
+  });
+
+  it("each host's agent route holds only the steps that host has", () => {
+    const route = (host: (typeof docs)[number][0]) => renderCloudAgentRoute(host);
+    expect(route("claude")).toContain("**Add environment**");
+    expect(route("cursor")).toMatch(/whole account/);
+    expect(route("codex")).toMatch(/\*\*Who can use\*\*/);
+    expect(route("antigravity")).toMatch(/permission preset/i);
+    expect(route("antigravity")).not.toContain("package.json");
+    for (const host of ["claude", "cursor", "codex"] as const) {
+      expect(route(host), host).toContain("`package.json`");
+      expect(route(host), host).not.toMatch(/permission preset/i);
+    }
+  });
+
+  it.each(docs)(
+    "%s: the proxy switch is a step of the Codex guide, never a key",
+    (host, rel, render) => {
+      const { guide, keys } = renderedPair(host, rel, render);
+      expect(keys).not.toContain("NODE_USE_ENV_PROXY");
+      const steps = guide.split("\n## ").filter((part) => /^ *NODE_USE_ENV_PROXY=1$/m.test(part));
+      const expected = {
+        claude: [],
+        cursor: [],
+        codex: ["5 · Environment variables"],
+        antigravity: [],
+      };
+      expect(steps.map((part) => part.split("\n")[0])).toEqual(expected[host]);
+    },
+  );
 
   it.each(docs)("%s: splits needed from optional keys", (host, rel, render) => {
     write(
@@ -908,15 +1041,14 @@ describe("cloud docs — the parts every host shares", () => {
     };
     for (const tracker of ISSUE_TRACKERS) {
       write("package.json", JSON.stringify({ name: "c", bkit: { tracker: { default: tracker } } }));
-      const doc = rendered(rel, render);
+      const { keys } = renderedPair(host, rel, render);
       const own = trackerKeys[tracker];
-      expect(envSection(doc, "Needed"), tracker).toEqual([
-        ...switchLines(host),
+      expect(envSection(keys, "Needed"), tracker).toEqual([
         "BKIT_GH_TOKEN=real",
         ...own,
         "APP_KEY=app",
       ]);
-      expect(envSection(doc, "Optional"), tracker).toEqual(
+      expect(envSection(keys, "Optional"), tracker).toEqual(
         Object.values(trackerKeys)
           .flat()
           .filter((line) => !own.includes(line)),
@@ -931,11 +1063,8 @@ describe("cloud docs — the parts every host shares", () => {
         "package.json",
         JSON.stringify({ name: "c", bkit: { tracker: { default: "linear" } } }),
       );
-      const names = (lines: string[]): string[] => lines.map((l) => l.split("=")[0]!);
-      expect(names(envSection(rendered(rel, render), "Needed")!)).toEqual([
-        ...names(switchLines(host)),
-        "BKIT_GH_TOKEN",
-      ]);
+      const needed = envSection(renderedPair(host, rel, render).keys, "Needed")!;
+      expect(needed.map((l) => l.split("=")[0])).toEqual(["BKIT_GH_TOKEN"]);
     },
   );
 
@@ -1191,7 +1320,6 @@ describe("writeCursorCloudDoc — end-to-end render (real template)", () => {
     const out = fs.readFileSync(dst, "utf-8");
     expect(out).not.toMatch(/@@[A-Z_]+@@/);
     expect(out).toContain("test-repo");
-    expect(out).toContain("BKIT_GH_TOKEN=real");
     expect(fs.statSync(dst).mode & 0o777).toBe(0o600);
   });
 });
@@ -1228,7 +1356,8 @@ describe("claude template", () => {
     writeClaudeCloudDoc(tmpDir, { DEFAULT_BRANCH: "main", PROJECT_NAME: "p", REPO_SLUG: "o/p" });
     const doc = fs.readFileSync(path.join(tmpDir, CLAUDE_CLOUD_RELPATH), "utf-8");
     const script = setupScript(doc);
-    const pasted = [...envSection(doc, "Needed")!, ...envSection(doc, "Optional")!];
+    const keys = fs.readFileSync(path.join(tmpDir, cloudKeysRelpath("claude")), "utf-8");
+    const pasted = [...envSection(keys, "Needed")!, ...envSection(keys, "Optional")!];
     expect(pasted).toHaveLength(3);
     for (const line of pasted) expect(script).not.toContain(line.split("=")[0]);
   });
@@ -1321,7 +1450,7 @@ describe("writeCodexCloudDoc — end-to-end render (real template)", () => {
     REPO_SLUG: "acme/test-repo",
   };
 
-  it("writes a sentinel-free, chmod-600 doc with the resolved env block", () => {
+  it("writes a sentinel-free, chmod-600 doc, and the keys without the session-hijack one", () => {
     write(".envrc", "dotenv_if_exists .bkit/.env");
     write(".bkit/.env", "BKIT_GH_TOKEN=real\nANTHROPIC_API_KEY=sk-drop");
     expect(writeCodexCloudDoc(tmpDir, TOKENS)).toBe(true);
@@ -1329,8 +1458,9 @@ describe("writeCodexCloudDoc — end-to-end render (real template)", () => {
     const out = fs.readFileSync(dst, "utf-8");
     expect(out).not.toMatch(/@@[A-Z_]+@@/);
     expect(out).toContain("test-repo");
-    expect(out).toContain("BKIT_GH_TOKEN=real");
-    expect(out).not.toContain("sk-drop");
+    const keys = fs.readFileSync(path.join(tmpDir, cloudKeysRelpath("codex")), "utf-8");
+    expect(keys).toContain("BKIT_GH_TOKEN=real");
+    expect(keys + out).not.toContain("sk-drop");
     expect(fs.statSync(dst).mode & 0o777).toBe(0o600);
   });
 

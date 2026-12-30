@@ -844,6 +844,58 @@ describe("generated cloud setup docs through install, upgrade, check and uninsta
     },
   );
 
+  it("git ignores every keys file after install, and after an upgrade that adds the lines", () => {
+    const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
+    const git = (...args: string[]) => spawnSync("git", args, { cwd: tmpDir, env });
+    expect(git("init", "-q").status).toBe(0);
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    fs.writeFileSync(path.join(tmpDir, ".envrc"), "dotenv_if_exists .bkit/.env\n");
+    fs.mkdirSync(path.join(tmpDir, ".bkit"));
+    fs.writeFileSync(path.join(tmpDir, ".bkit/.env"), "BKIT_GH_TOKEN=known-secret\n");
+    // The repo's own rules ignore no env file, so only bkit's block can.
+    const ignoreFile = path.join(tmpDir, ".gitignore");
+    fs.writeFileSync(ignoreFile, "node_modules/\n");
+    const dirs = [".claude", ".cursor", ".codex", ".agents/plugins/bkit"];
+    const keysFiles = dirs.map((dir) => `${dir}/.env.bkit-cloud`);
+    const expectWritten = () => {
+      for (const [i, rel] of keysFiles.entries()) {
+        const abs = path.join(tmpDir, rel);
+        expect(fs.readFileSync(abs, "utf-8"), rel).toContain("BKIT_GH_TOKEN=known-secret");
+        expect(fs.statSync(abs).mode & 0o777, rel).toBe(0o600);
+        expect(git("check-ignore", "-q", rel).status, rel).toBe(0);
+        const guide = fs.readFileSync(path.join(tmpDir, dirs[i]!, "bkit-cloud.md"), "utf-8");
+        expect(guide, rel).not.toContain("known-secret");
+      }
+    };
+
+    const hosts = ["--claude", "--cursor", "--codex", "--antigravity"];
+    const install = runCli(["install", ...hosts, "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    expectWritten();
+
+    // The repo as an older bkit left it: no line for the keys file, and the keys in the guide.
+    const lines = fs.readFileSync(ignoreFile, "utf-8").split("\n");
+    const older = lines.filter((line) => !keysFiles.includes(line));
+    expect(older).toHaveLength(lines.length - 4);
+    fs.writeFileSync(ignoreFile, older.join("\n"));
+    for (const [i, rel] of keysFiles.entries()) {
+      fs.rmSync(path.join(tmpDir, rel));
+      expect(git("check-ignore", "-q", rel).status, rel).toBe(1);
+      fs.writeFileSync(
+        path.join(tmpDir, dirs[i]!, "bkit-cloud.md"),
+        "BKIT_GH_TOKEN=known-secret\n",
+      );
+    }
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expectWritten();
+    expect(combinedOutput(install) + combinedOutput(upgrade)).not.toContain("known-secret");
+  });
+
   it("a repo without the Antigravity host gets no Antigravity doc from install or upgrade", () => {
     expect(spawnSync("git", ["init", "-q"], { cwd: tmpDir }).status).toBe(0);
     const pkgPath = path.join(tmpDir, "package.json");

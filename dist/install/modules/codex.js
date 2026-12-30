@@ -8,7 +8,7 @@ import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from ".
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
-import { writeCodexCloudDoc } from "../cloud-env.js";
+import { CODEX_CLOUD_RELPATH, cloudGuideLogNote, writeCodexCloudDoc } from "../cloud-env.js";
 import { writeCodexRulesArtifact } from "../shell-permissions.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
 /**
@@ -226,13 +226,10 @@ export function runCodexModule(ctx) {
             console.log(`${logPrefix} ${tag}codex: ${art.path}`);
         }
     }
-    // Generated copy-paste-ready Codex Cloud setup doc — `.codex/bkit-cloud.md`. Twin of
-    // `.claude/bkit-cloud.md` (runClaudeModule): UNTRACKED + gitignored, inlines REAL secret
-    // values resolved from `.envrc`, never enters ws.writes / canonicalHashes / `bkit check`
-    // drift. Skipped on dry-run (`bkit check`), which never writes secrets. Upgrade
-    // regenerates it via the same helper (see runUpgrade caller).
+    // Generated Codex Cloud setup guide, `.codex/bkit-cloud.md`, and its keys file: twins of the
+    // Claude pair (runClaudeModule), under the same rules.
     if (!dryRun && writeCodexCloudDoc(process.cwd(), ctx.tokens)) {
-        console.log(`${logPrefix} ${tag}codex: .codex/bkit-cloud.md (generated — gitignored, holds resolved secrets)`);
+        console.log(`${logPrefix} ${tag}codex: ${CODEX_CLOUD_RELPATH} (generated — ${cloudGuideLogNote("codex")})`);
     }
     advisories.push({
         id: "codex-setup",

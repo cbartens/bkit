@@ -140,6 +140,7 @@ describe("runCloudModule — opt-in cloud agents (post-CI auto-routing)", () => 
     expect(advisory).toBeDefined();
     expect(advisory!.action).toContain("--codex");
     expect(advisory!.action).toContain(".codex/bkit-cloud.md");
+    expect(advisory!.action).toContain(".codex/.env.bkit-cloud");
     expect(advisory!.action).toContain("BKIT_OPENAI_API_KEY");
     expect(ctx.ws.writes).toEqual([]);
     expect(fs.existsSync(path.join(tmpDir, routerRel))).toBe(false);
@@ -148,6 +149,17 @@ describe("runCloudModule — opt-in cloud agents (post-CI auto-routing)", () => 
     };
     expect(pkg.bkit?.cloud?.agent).toBe("codex");
   });
+
+  it.each(["claude", "cursor"] as const)(
+    "%s: cloud-env-customize points at the keys file for values and the guide for steps",
+    (cloudVariant) => {
+      const ctx = makeCtx({ cloudVariant, issueTracker: "github" });
+      runCloudModule(ctx);
+      const { action } = ctx.advisories.find((a) => a.id === "cloud-env-customize")!;
+      expect(action).toMatch(new RegExp(`values.* are in \\.${cloudVariant}/\\.env\\.bkit-cloud`));
+      expect(action).toContain(`.${cloudVariant}/bkit-cloud.md`);
+    },
+  );
 
   it("%s variant under %s names only that tracker's key", () => {
     const trackerKeys = [

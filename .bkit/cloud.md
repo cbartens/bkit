@@ -3,7 +3,7 @@
 <!-- bkit:managed v6.4.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
-> **Purpose:** The canonical reference for Claude on the web, Codex Cloud, Cursor Cloud Agents, Antigravity Remote Agents and OpenCode cloud runners. Install writes one setup file per installed host, which holds the steps, the scripts and the resolved keys (§ Generated setup files). This file holds what those files leave out. Environments do not depend on the tracker. Claude, OpenCode and Codex runs dispatch from one unified `bkit-cloud.yml` (one agent per run), and Cursor uses its native triggers. You start Codex Cloud and Antigravity sessions by hand (§ Cloud-agent support matrix).
+> **Purpose:** The canonical reference for Claude on the web, Codex Cloud, Cursor Cloud Agents, Antigravity Remote Agents and OpenCode cloud runners. Install writes one setup file per installed host, which holds the steps and the scripts, and one keys file beside it (§ Generated setup files). This file holds what the setup files leave out. Environments do not depend on the tracker. Claude, OpenCode and Codex runs dispatch from one unified `bkit-cloud.yml` (one agent per run), and Cursor uses its native triggers. You start Codex Cloud and Antigravity sessions by hand (§ Cloud-agent support matrix).
 >
 > **Rules:**
 >
@@ -15,18 +15,20 @@
 
 ## Generated setup files
 
-Open the file for your host and follow it from top to bottom. It covers the environment, the setup or install script, network access, the keys, the final check and how to update.
+Open the setup file for your host and follow it from top to bottom. It covers the environment, the setup or install script, network access, the keys, the final check and how to update. An agent that can control a browser where you are signed in can do most of it: each setup file opens with the message to paste to the agent and the steps that stay yours, such as pasting the keys.
 
 <!-- prettier-ignore -->
-| Host | File | Written by |
+| Host | Setup file | Written by |
 | --- | --- | --- |
 | **Claude on the web** | `.claude/bkit-cloud.md` | `bkit install --claude` |
 | **Codex Cloud** | `.codex/bkit-cloud.md` | `bkit install --codex` |
 | **Cursor Cloud Agents** | `.cursor/bkit-cloud.md` | `bkit install --cursor` |
 | **Antigravity Remote Agents** | `.agents/plugins/bkit/bkit-cloud.md` | `bkit install --antigravity` |
 
-- Each file holds real keys, so it is gitignored and chmod 600. NEVER commit it. Every install and upgrade writes it again, and uninstalling the host deletes it.
-- The keys come from the env files that `.envrc` loads (§ Tokens by session type), and the block is the same for every tracker.
+- The setup file holds no key. The keys are in `.env.bkit-cloud` in the same folder, under `# Needed` and `# Optional`. NEVER commit that file, and paste from it yourself, so that no agent reads it.
+- Both files are gitignored and chmod 600. Every install and upgrade writes them again, and uninstalling the host deletes them.
+- **If** git does not ignore the keys file → bkit does not write it, and names the fix.
+- The keys come from the env files that `.envrc` loads (§ Tokens by session type), and they are the same for every tracker.
 - What differs between the hosts is in `.bkit/providers.md` § Runtime environment (cloud agents).
 
 **Environment IDs:** Record each environment's ID in `package.json` as `bkit.cloud.environments.claude`, `.codex` or `.cursor`. All three are optional strings, and an ID is not a secret. The host's setup file says where to find it. Install and upgrade keep them, and uninstalling a host removes its ID. No bkit command reads them.
@@ -149,7 +151,7 @@ Auto mode drops a blanket `Bash(*)` on entry, while narrow rows survive, so clou
 
 ### Environment variables
 
-`BKIT_GH_TOKEN` is the minimum on every host. Tracker keys (`BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY`) join the block whenever `.envrc` resolves them.
+`BKIT_GH_TOKEN` is the minimum on every host. Tracker keys (`BKIT_LINEAR_API_KEY`, `BKIT_JIRA_API_KEY`) join the keys file whenever `.envrc` resolves them.
 
 Context-fetch blocks in `.agents/context.md` can need operator tokens of their own, for example `VERCEL_TOKEN` or `SUPABASE_ACCESS_TOKEN`. Keep those out of `.bkit/.env`, which is for bkit and agent tooling only. Each block's CLI installs from its `context-fetch:provision` sibling.
 
@@ -198,9 +200,9 @@ Token management by session type:
   direnv allow
   ```
 
-- **Cloud sessions** — `.bkit/.env` is absent in cloud machines. Set the same names in the host's settings, from the **Needed** block of its setup file (§ Generated setup files).
+- **Cloud sessions** — `.bkit/.env` is absent in cloud machines. Set the same names in the host's settings, from the lines under `# Needed` in its keys file (§ Generated setup files).
 
-**Beyond bkit tokens:** bkit fills the block from the env files that `.envrc` loads (for example `.bkit/.env`, then the app's `.env.local`):
+**Beyond bkit tokens:** bkit fills the keys file from the env files that `.envrc` loads (for example `.bkit/.env`, then the app's `.env.local`):
 
 - **Every var `.envrc` `unset`s is dropped.** These are kept out of the repo shell on purpose (for example prod cache creds that flip unit tests off the mock branch, or a project ref that mis-names the local stack), and they have no place in the cloud env.
 - **Session-hijacking keys are dropped, notably `BKIT_ANTHROPIC_API_KEY`.** It redirects Claude model calls onto API-key billing instead of the subscription. Do not add any other var that re-points the agent's own auth.

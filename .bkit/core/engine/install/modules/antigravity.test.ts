@@ -315,22 +315,24 @@ describe("runAntigravityModule", () => {
     expect(ctx.advisories.some((a) => a.id === "antigravity-setup")).toBe(true);
   });
 
-  it("writes the cloud setup doc at 0600, and its own sweeps leave it there", () => {
-    const doc = path.join(tmpDir, ANTIGRAVITY_PLUGIN_DIR, "bkit-cloud.md");
+  const CLOUD_FILES = ["bkit-cloud.md", ".env.bkit-cloud"].map((name) =>
+    path.join(ANTIGRAVITY_PLUGIN_DIR, name),
+  );
+
+  it("writes the cloud guide and keys file at 0600, and its own sweeps leave them there", () => {
     const ctx = makeCtx();
     runAntigravityModule(ctx);
-    expect(fs.statSync(doc).mode & 0o777).toBe(0o600);
-    // Untracked: its values are this machine's own.
-    expect(ctx.ws.writes.map((w) => w.path)).not.toContain(
-      path.join(ANTIGRAVITY_PLUGIN_DIR, "bkit-cloud.md"),
-    );
     renderAntigravityAgentsSkills(makeCtx());
-    expect(fs.existsSync(doc)).toBe(true);
+    for (const rel of CLOUD_FILES) {
+      expect(fs.statSync(path.join(tmpDir, rel)).mode & 0o777, rel).toBe(0o600);
+      // Untracked: both are this machine's own.
+      expect(ctx.ws.writes.map((w) => w.path)).not.toContain(rel);
+    }
   });
 
   it("a dry run writes no secrets", () => {
     runAntigravityModule(makeCtx({ dryRun: true }));
-    expect(fs.existsSync(path.join(tmpDir, ANTIGRAVITY_PLUGIN_DIR, "bkit-cloud.md"))).toBe(false);
+    for (const rel of CLOUD_FILES) expect(fs.existsSync(path.join(tmpDir, rel)), rel).toBe(false);
   });
 
   it("warns when Codex is also installed (skill-overlap advisory)", () => {

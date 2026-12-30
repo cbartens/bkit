@@ -40,7 +40,7 @@ import { detectInstalledHostModules } from "../../install/hosts.js";
 import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
-import { ANTIGRAVITY_CLOUD_RELPATH, CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeAntigravityCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
+import { CLOUD_GUIDE_RELPATHS, cloudGuideLogNote, writeClaudeCloudDoc, writeAntigravityCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
 import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
 import { formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
@@ -511,16 +511,11 @@ export async function runUpgradeCommand(upgradeFlags) {
                 const relPath = remapTemplateDest(entRel);
                 // Each cloud host's `bkit-cloud.md` is a GENERATED output file (the write*CloudDoc
                 // functions of install/cloud-env.ts), not a payload
-                // file to reconcile: install/upgrade regenerate them with resolved secret values,
-                // so the raw source is never a byte-match and the walk must never drift-flag or
-                // overwrite them. Regenerated explicitly in the runUpgrade block below
-                // (host-gated, non-dry-run).
-                if (relPath === CLAUDE_CLOUD_RELPATH ||
-                    relPath === CURSOR_CLOUD_RELPATH ||
-                    relPath === CODEX_CLOUD_RELPATH ||
-                    relPath === ANTIGRAVITY_CLOUD_RELPATH) {
+                // file to reconcile: install/upgrade render them for this repo and machine, so the
+                // raw source is never a byte-match and the walk must never drift-flag or overwrite
+                // them. Regenerated explicitly in the runUpgrade block below (host-gated, non-dry-run).
+                if (Object.values(CLOUD_GUIDE_RELPATHS).includes(relPath))
                     continue;
-                }
                 if (relPath === MCP_ROOT_RELPATH || relPath === CURSOR_MCP_RELPATH)
                     continue;
                 const entry = entryByPath.get(relPath);
@@ -780,36 +775,25 @@ export async function runUpgradeCommand(upgradeFlags) {
     for (const w of mcpWs.writes) {
         console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${path.relative(process.cwd(), w.path)} (tracker MCP entry)`);
     }
-    // Regenerate `.claude/bkit-cloud.md` (excluded from the payload walk above — it is a
-    // generated, untracked, secret-bearing OUTPUT file). Claude-host-gated so upgrade
-    // never force-creates it for a non-claude repo; non-dry-run so `bkit check` never
-    // writes resolved secrets. Rotated secrets / version bumps reach the paste doc via
-    // the same helper install uses (runClaudeModule). Untracked → not in canonicalHashes.
+    // Regenerate each cloud host's guide and keys file, the same helpers install uses
+    // (install/cloud-env.ts). After runUpgrade, whose walk wrote the `.gitignore` lines that keep
+    // them out of git. Host-gated so upgrade never force-creates them; non-dry-run so `bkit check`
+    // never writes secrets. Untracked → not in canonicalHashes.
+    if (!upgradeFlags.dryRun && tokens) {
+        for (const [host, writeCloudDoc] of [
+            ["claude", writeClaudeCloudDoc],
+            ["cursor", writeCursorCloudDoc],
+            ["codex", writeCodexCloudDoc],
+            ["antigravity", writeAntigravityCloudDoc],
+        ]) {
+            if (renderModules.has(host) && writeCloudDoc(process.cwd(), tokens)) {
+                console.log(`${LOG_PREFIX} upgrade: ${CLOUD_GUIDE_RELPATHS[host]} (regenerated — ${cloudGuideLogNote(host)})`);
+            }
+        }
+    }
     // What enrich recorded this upgrade, threaded into the one .bkit/version writer.
     // null = not determined (dry run / no settings file) -> keep the prior record.
     let upgradeClaudeAllowDerived = null;
-    if (!upgradeFlags.dryRun && renderModules.has("claude") && tokens) {
-        if (writeClaudeCloudDoc(process.cwd(), tokens)) {
-            console.log(`${LOG_PREFIX} upgrade: .claude/bkit-cloud.md (regenerated — gitignored, holds resolved secrets)`);
-        }
-    }
-    // Same for the Cursor, Codex and Antigravity docs — host-gated twins, excluded from the
-    // payload walk above for the same reason as the Claude doc.
-    if (!upgradeFlags.dryRun && renderModules.has("cursor") && tokens) {
-        if (writeCursorCloudDoc(process.cwd(), tokens)) {
-            console.log(`${LOG_PREFIX} upgrade: .cursor/bkit-cloud.md (regenerated — gitignored, holds resolved secrets)`);
-        }
-    }
-    if (!upgradeFlags.dryRun && renderModules.has("codex") && tokens) {
-        if (writeCodexCloudDoc(process.cwd(), tokens)) {
-            console.log(`${LOG_PREFIX} upgrade: .codex/bkit-cloud.md (regenerated — gitignored, holds resolved secrets)`);
-        }
-    }
-    if (!upgradeFlags.dryRun && renderModules.has("antigravity") && tokens) {
-        if (writeAntigravityCloudDoc(process.cwd(), tokens)) {
-            console.log(`${LOG_PREFIX} upgrade: ${ANTIGRAVITY_CLOUD_RELPATH} (regenerated — gitignored, holds resolved secrets)`);
-        }
-    }
     // Network allowlist + MCP allows — OpenCode from renderOpencodeJson; Claude enrich
     // below; `.bkit/allowlist.json` in renderManagedOutputs above; Cursor
     // `.cursor/cli.json` only when cursor module installed. Written artifacts get their

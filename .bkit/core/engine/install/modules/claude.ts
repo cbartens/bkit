@@ -24,7 +24,12 @@ import {
 } from "../../shared/package-roots.js";
 import { type IssueTracker, DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
-import { writeClaudeCloudDoc, resolveClaudeDerivedAllows } from "../cloud-env.js";
+import {
+  CLAUDE_CLOUD_RELPATH,
+  cloudGuideLogNote,
+  writeClaudeCloudDoc,
+  resolveClaudeDerivedAllows,
+} from "../cloud-env.js";
 import { renderClaudeSettingsJson } from "../shell-permissions.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { CONFIG_DEFAULTS } from "../../shared/settings.js";
@@ -305,16 +310,14 @@ export function runClaudeModule(ctx: ModuleContext): void {
     }
   }
 
-  // Generated copy-paste-ready Claude-on-web setup doc — `.claude/bkit-cloud.md`.
-  // UNTRACKED + gitignored (see the shared payload's gitignore): writeClaudeCloudDoc
-  // inlines REAL secret values resolved from the consumer's `.envrc` (dotenv
-  // sources minus its unsets minus session-hijack keys, per install/cloud-env.ts), so
-  // it is never committed and does NOT enter ws.writes / canonicalHashes / `bkit check`
-  // drift (values are machine-local). Skipped on dry-run (`bkit check`), which never
-  // writes secrets. Upgrade regenerates it via the same helper (see runUpgrade caller).
+  // Generated Claude-on-web setup guide, `.claude/bkit-cloud.md`, and its keys file
+  // (install/cloud-env.ts). Both UNTRACKED + gitignored by the block the core module wrote
+  // first, and never in ws.writes / canonicalHashes / `bkit check` drift (machine-local).
+  // Skipped on dry-run (`bkit check`), which never writes secrets. Upgrade regenerates both
+  // via the same helper (see runUpgrade caller).
   if (!dryRun && writeClaudeCloudDoc(process.cwd(), tokens)) {
     console.log(
-      `${logPrefix} ${tag}claude: .claude/bkit-cloud.md (generated — gitignored, holds resolved secrets)`,
+      `${logPrefix} ${tag}claude: ${CLAUDE_CLOUD_RELPATH} (generated — ${cloudGuideLogNote("claude")})`,
     );
   }
 }

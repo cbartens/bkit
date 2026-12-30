@@ -14,7 +14,12 @@ import {
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 export { CURSOR_HOOK_EVENTS } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
-import { writeCursorCloudDoc, writeCursorCliPermissionsArtifact } from "../cloud-env.js";
+import {
+  CURSOR_CLOUD_RELPATH,
+  cloudGuideLogNote,
+  writeCursorCloudDoc,
+  writeCursorCliPermissionsArtifact,
+} from "../cloud-env.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import type { ModuleContext } from "./index.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
@@ -226,16 +231,11 @@ export function runCursorModule(ctx: ModuleContext): void {
       "then relaunch from Dock.",
   });
 
-  // Generated copy-paste-ready Cursor Background Agents setup doc — `.cursor/bkit-cloud.md`.
-  // Twin of `.claude/bkit-cloud.md` (runClaudeModule): UNTRACKED + gitignored, inlines REAL
-  // secret values resolved from `.envrc` — the same tracker-independent set as the Claude
-  // doc. Never enters ws.writes / canonicalHashes / `bkit check` drift — values are
-  // machine-local and expected to differ. Skipped on dry-run (`bkit check`) so a read-only
-  // check never writes secrets. Upgrade regenerates it via the same helper (see runUpgrade
-  // caller).
+  // Generated Cursor Cloud Agents setup guide, `.cursor/bkit-cloud.md`, and its keys file:
+  // twins of the Claude pair (runClaudeModule), under the same rules.
   if (!dryRun && writeCursorCloudDoc(process.cwd(), tokens)) {
     console.log(
-      `${logPrefix} ${tag}cursor: .cursor/bkit-cloud.md (generated — gitignored, holds resolved secrets)`,
+      `${logPrefix} ${tag}cursor: ${CURSOR_CLOUD_RELPATH} (generated — ${cloudGuideLogNote("cursor")})`,
     );
   }
 }

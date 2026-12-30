@@ -469,7 +469,7 @@ Set `lint` to the value in § Gate tool scripts.
 
 ## direnv — `.envrc`
 
-It loads `.bkit/.env` on `cd`, so local sessions see `BKIT_GH_TOKEN` and the tracker keys. bkit reads your `.envrc` (its `dotenv*` and `unset` lines, never executed) to fill the env block of every generated `bkit-cloud.md` (`.bkit/cloud.md` § Generated setup files). Preflight's direnv advisories key on it. Reference: https://direnv.net/docs/installation.html.
+It loads `.bkit/.env` on `cd`, so local sessions see `BKIT_GH_TOKEN` and the tracker keys. bkit reads your `.envrc` (its `dotenv*` and `unset` lines, never executed) to fill the keys file beside every generated `bkit-cloud.md` (`.bkit/cloud.md` § Generated setup files). Preflight's direnv advisories key on it. Reference: https://direnv.net/docs/installation.html.
 
 ```bash
 brew install direnv     # then add the shell hook from the link
@@ -478,7 +478,7 @@ direnv allow
 
 - Adapt: add one `dotenv_if_exists <path>` line per extra env file.
 - The pre-push hook loads `.envrc` itself on push (§ Git hooks — Husky), so an agent's shell that never loaded it still pushes with it. Run `direnv allow .` once per folder, or the push blocks.
-- `unset` the keys that must stay out of the shell. They are dropped from the cloud env blocks too.
+- `unset` the keys that must stay out of the shell. They are left out of the cloud keys files too.
 
 ## Launchd GUI environment — tokens for Dock-launched apps
 
@@ -530,7 +530,7 @@ These are the editor defaults (`settings.json`: prettier format-on-save, extensi
 
 - `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user and links the pinned Node into `~/.local/bin`, ahead of Cursor's own Node. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
 - `environment.json` `install`: writes `.bkit/.runtime-cursor`, which marks the machine as a Cursor cloud session for `bkit runtime detect`, then runs `pnpm install --frozen-lockfile`, `vale sync` when `.vale.ini` exists, and `bkit context provision`.
-- Dashboard steps and secrets: `.cursor/bkit-cloud.md`.
+- Dashboard steps: `.cursor/bkit-cloud.md`. The secrets are in `.cursor/.env.bkit-cloud`.
 - Traps:
   - The corepack pnpm pin must match `packageManager`.
   - Keep the `bkit toolchain` section as shipped, so the template diff on upgrade stays readable.

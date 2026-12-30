@@ -188,15 +188,17 @@ App / stack credentials do not belong here — runtime keys and `/bkit-debug` ob
 
 Token scopes for GitHub, including Projects and Renovate authorship, are listed in `.bkit/.env.example`. Choose a fine-grained PAT for one owner. The operator guide covers classic tokens for cross-owner use. For Claude federation the repository variables `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` identify the rule and organization. GitHub issues short-lived OIDC credentials for eligible jobs. npm publication also uses OIDC. The package's publishing access requires two-factor authentication and disallows tokens.
 
-### Generated `bkit-cloud.md` files — hold live secrets
+### Generated cloud setup files — `.env.bkit-cloud` holds live secrets
 
-`bkit install` / `upgrade` generate `.claude/bkit-cloud.md` (Claude on the web), `.cursor/bkit-cloud.md` (Cursor Cloud Agents), `.codex/bkit-cloud.md` (Codex Cloud) and `.agents/plugins/bkit/bkit-cloud.md` (Antigravity Remote Agents) with the dashboard env / secret block resolved to real secret values. All four share one resolver (`.bkit/core/engine/install/cloud-env.ts`) and render the same block for every tracker. Rules:
+`bkit install` / `upgrade` generate `.claude/bkit-cloud.md` (Claude on the web), `.cursor/bkit-cloud.md` (Cursor Cloud Agents), `.codex/bkit-cloud.md` (Codex Cloud) and `.agents/plugins/bkit/bkit-cloud.md` (Antigravity Remote Agents). Each guide holds the steps, the scripts and key names, and no key value, so an agent can follow it. The real values are in `.env.bkit-cloud` in the same folder. All four share one resolver (`.bkit/core/engine/install/cloud-env.ts`) and hold the same keys for every tracker. Rules:
 
-- **Gitignored + `chmod 600`. NEVER commit.** Deliberately untracked — absent from WriteSet / manifest / `canonicalHashes` — so no `bkit check` drift or upgrade template walk (machine-local values expected to differ). `bkit uninstall` deletes them when the respective host is removed.
+- **Both files are gitignored + `chmod 600`. NEVER commit the keys file.** Deliberately untracked — absent from WriteSet / manifest / `canonicalHashes` — so no `bkit check` drift or upgrade template walk (machine-local values expected to differ). `bkit uninstall` deletes them when the respective host is removed.
+- **Keys file is private from its first byte:** bkit deletes the old file and creates a new one with mode 0600. bkit writes it only where git ignores it, and otherwise warns with the fix.
+- **The person pastes the keys:** bkit's guards treat any `.env.*` name as a secrets file and refuse an agent's first read of it. Each guide tells its agent to leave the keys file closed.
 - **Resolution follows consumer `.envrc`** — bkit reads sourced dotenv files, honours `unset` lines. No hardcoded stack-specific key list; knowledge stays in consumer `.envrc` (stack-agnostic shipped surface).
-- **Session-hijack keys always dropped** from the block: `ANTHROPIC_API_KEY`, `BKIT_ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, because exporting them redirects the agent's own model calls to API-key billing vs subscription.
-- **Router-only keys always dropped** from the block: `BKIT_OPENAI_API_KEY`. Only the `codex` router job reads it, as a repo Actions secret; no cloud agent session needs it, and every session reads untrusted issue / PR text.
-- **Values that would paste wrong are left out and named in the Notes, never printed:** a value whose quote never closes, on every host, and a value over several lines (a private key), except on Claude, whose docs allow one in quotes.
+- **Session-hijack keys always dropped** from the keys file: `ANTHROPIC_API_KEY`, `BKIT_ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, because exporting them redirects the agent's own model calls to API-key billing vs subscription.
+- **Router-only keys always dropped** from the keys file: `BKIT_OPENAI_API_KEY`. Only the `codex` router job reads it, as a repo Actions secret; no cloud agent session needs it, and every session reads untrusted issue / PR text.
+- **Values that would paste wrong are left out of the keys file and named in the guide's Notes, never printed:** a value whose quote never closes, on every host, and a value over several lines (a private key), except on Claude, whose docs allow one in quotes.
 - Empty-valued keys skipped; absent baseline tokens (`BKIT_GH_TOKEN`) → placeholder, never fabricated.
 - **Codex secret type:** the `.codex/bkit-cloud.md` doc directs every token to **Environment variables**; **HTTP secrets** (placeholder in-process, real value substituted by the proxy for allowed domains) are optional hardening for HTTP-only tokens and break any token a program reads directly (`gh auth login --with-token`).
 - **Cursor secret type:** the `.cursor/bkit-cloud.md` doc directs you to add each as a **Runtime Secret** (loaded as an env var but redacted from the agent's transcript) to the environment in the Cloud Agents dashboard, so tools read the value while the agent transcript never sees it.
@@ -249,7 +251,7 @@ Run `npm audit signatures` in a directory with the package installed (`node_modu
 
 Everything committed is public, including history. NEVER commit:
 
-- Secrets: `.bkit/.env`, `.claude/bkit-cloud.md`, `.cursor/bkit-cloud.md`, `.codex/bkit-cloud.md`, `.agents/plugins/bkit/bkit-cloud.md`, any token or key (§ Secrets).
+- Secrets: `.bkit/.env`, `.claude/.env.bkit-cloud`, `.cursor/.env.bkit-cloud`, `.codex/.env.bkit-cloud`, `.agents/plugins/bkit/.env.bkit-cloud`, any token or key (§ Secrets).
 - Consumer names or consumer data (`harvest/`).
 
 Everything else can be public.
