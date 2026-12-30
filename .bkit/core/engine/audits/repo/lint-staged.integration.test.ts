@@ -20,10 +20,15 @@ const LINT_ERROR_TEST = 'it("asserts nothing", () => {});\n';
 
 let scratch: string;
 
-/** A hook passes `GIT_*` variables on; with them, git would act on this clone. */
+/**
+ * A hook passes `GIT_*` variables on; with them, git would act on this clone. `pnpm -s` passes
+ * `npm_config_reporter=silent` on; with it, the nested `pnpm` prints no script header.
+ */
 function env(): NodeJS.ProcessEnv {
   const clean = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+    Object.entries(process.env).filter(
+      ([key]) => !key.startsWith("GIT_") && key !== "npm_config_reporter",
+    ),
   );
   return { ...clean, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
 }
@@ -61,12 +66,14 @@ function lintStaged(): { status: number | null; output: string } {
 
 beforeEach(() => {
   scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lint-staged-")));
-  const { scripts } = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf-8")) as {
-    scripts: Record<string, string>;
-  };
+  const { packageManager, scripts } = JSON.parse(
+    fs.readFileSync(path.join(repo, "package.json"), "utf-8"),
+  ) as { packageManager: string; scripts: Record<string, string> };
+  // Without the repo's `packageManager`, a Corepack `pnpm` shim picks its own default version and
+  // tries to download it, which test workers refuse.
   write(
     "package.json",
-    `${JSON.stringify({ name: "c", private: true, scripts: { "bkit:lint:file": scripts["bkit:lint:file"] } })}\n`,
+    `${JSON.stringify({ name: "c", private: true, packageManager, scripts: { "bkit:lint:file": scripts["bkit:lint:file"] } })}\n`,
   );
   for (const rel of [".lintstagedrc.json", ".oxlintrc.json", ".prettierrc.json"]) {
     fs.copyFileSync(path.join(repo, rel), path.join(scratch, rel));
