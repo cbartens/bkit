@@ -381,7 +381,7 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 13 start -->
 
-- [ ] **TASK 13:** Text that another process adds to a run file during the prune is lost for good, with exit 0 and no message
+- [x] **TASK 13:** Text that another process adds to a run file during the prune is lost for good, with exit 0 and no message
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:936`
   - **READ:** `.bkit/core/engine/commands/workflow/plans.ts`: `pruneFeature`, `commitDeletions` and `dropHeld`. The method is the manager's decision of 30 December 2026 (`Decision order` step 4, goal `Quality code out`), https://github.com/cbartens/bkit/issues/1383#issuecomment-8206428731
   - **UPDATE:** `.bkit/core/engine/commands/workflow/plans.ts`: in the `prune` verb and its helpers only, a moved file is compared with its state from before the listing
