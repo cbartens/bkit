@@ -95,9 +95,9 @@ The owner accepted these edits on 29 December 2026: ["Q19 A, Q20 A"](https://git
 
 Corrections from the landing review of `6376d83ab` (TASK 6). The manager of run #1147 approved them on 29 December 2026, because they stay in files the owner accepted ("Q19 A, Q20 A", same link) and make the wrapper do what was accepted:
 
-- `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs` (TASK 6), the same bytes: a `PATH` folder that cannot be read counts as not holding `ps`; `readTable` gives `null` on any error; the process list also reads the process group; on a Ctrl-C at a terminal, the recorded processes outside the wrapper's own group get `SIGINT`.
+- `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs` (TASK 6), the same bytes: a `PATH` folder that cannot be read counts as not holding `ps`; `readTable` gives `null` on any error; the process list also reads the process group; on a Ctrl-C at a terminal, a live shell's own children outside the wrapper's group get `SIGINT`, and each recorded process whose parent has ended gets one `SIGTERM` (the manager's answer of 30 December 2026).
 - `scripts/ci/bkit-test-powers.mjs` (TASK 6): it searches for `setpriv` only on Linux as `root`, and a `PATH` folder that cannot be read counts as not holding it.
-- `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs`, `scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-powers.test.mjs` (TASK 6): three new tests. No existing assertion or time limit changes.
+- `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs`, `scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-powers.test.mjs` (TASK 6): new tests for each rule in `DONE WHEN`. No existing assertion or time limit changes.
 
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
@@ -132,6 +132,7 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 6 |
 | a PATH folder that may not be entered changes nothing about a --shell run | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
 | a Ctrl-C at a terminal also stops a recorded process outside the terminal's group | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
+| a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
 | starts the command when a PATH folder may not be entered | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 6 |
 
 ## Open Questions & Assumptions
@@ -303,7 +304,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
 - [ ] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for
   - **UPDATE:** `psBinary` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: a `PATH` folder whose lookup throws counts as not holding `ps` (`statSync` with `throwIfNoEntry: false` still throws `EACCES` and `ELOOP`)
   - **UPDATE:** `readTable` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: resolve `null` on any error, a throw from starting `ps` included
-  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with its call in `forward`, read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to the recorded processes outside the wrapper's own group, and send nothing to those in it. Take a smaller way if one keeps both rules in `DONE WHEN`
+  - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with its call in `forward`, read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to a live shell's own children outside the wrapper's group, and one `SIGTERM` to each tracked process whose parent has ended, the shell's own children included once the shell has ended, never to the shell itself. This is the loop's rule for orphans, and it replaces the separate rule for the shell's `&` jobs
   - **UPDATE:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: the comment above `cancelShell` is true for a Ctrl-C at a terminal and for a passed-on signal
   - **UPDATE:** `scripts/ci/bkit-test-awake.mjs`: the same bytes as the template
   - **UPDATE:** `scripts/ci/bkit-test-awake.test.mjs`: the same bytes as the template's test
@@ -314,12 +315,17 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
     - keeping the record can never end a run or change its result: as a user without `root`'s file powers, `mkdir locked && chmod 000 locked`, then `PATH="$PWD/locked:$PATH" node scripts/ci/bkit-test-awake.mjs --shell "echo start; sleep 1; echo end"` prints both words and exits 0
     - a cancel stops every recorded process, on a Ctrl-C at a terminal as with `kill -TERM`, and the wrapper never waits for a process that got no signal: on a pseudo-terminal, a chain that starts a detached 25-second helper and then runs `sleep 60` ends within 2 seconds of a Ctrl-C with exit 130, and the helper is gone
     - a process in the wrapper's own group still gets the Ctrl-C once, and a normal end still leaves background processes alone
+    - on a pseudo-terminal, a Ctrl-C ends `--shell 'sh nested.sh'` (the script starts `sleep 25 &`, then `sleep 60`) and `sleep 25 & sleep 60` within about a second, and nothing is left running
+    - a foreground command that needs 2 seconds of cleanup after `SIGINT` finishes it and gets no `SIGTERM`: directly in the chain, inside a nested script and through `pnpm run`
+    - each process gets at most one `SIGTERM` from the rule for orphans, and a reused process number gets none
+    - the wrapper's test file has a test for each of the three points above; those that pass before the change guard it and are not in `TEST FIRST`
     - every existing test in both test files passes with its lines and time limits unchanged; both copies of the wrapper and of its test are identical; `pnpm bkit:test:awake` passes
     - `SHIPPED_AWAKE_HASHES` is unchanged, because `6376d83ab` was never released
     - a `ps` that hangs after the chain has ended (a LOW finding) is fixed only if the changes above fix it; otherwise it has one row in `docs/deferrals.jsonl`
   - **TEST FIRST:**
     - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a PATH folder that may not be entered changes nothing about a --shell run` fails on the wrapper ending with exit 1 while its chain goes on (the folders on `PATH` are one with mode 000 and one link to itself, which throws for `root` too)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper getting no signal and the wrapper waiting for it (a real pseudo-terminal; where the system has no tool for one, the skip names the missing tool)
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper, whose parent has ended, not getting one `SIGTERM` (a real pseudo-terminal; where the system has no tool for one, the skip names the missing tool)
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM` fails on the wrapper waiting for a job that ignores `SIGINT` and got no `SIGTERM` (the same pseudo-terminal)
     - `scripts/ci/bkit-test-powers.test.mjs` `starts the command when a PATH folder may not be entered` fails on the script ending with an error instead of starting the command (the same two folders)
     - `.bkit/core/engine/install/modules/core.integration.test.ts` `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once` fails on the unedited 6.4.0 copy being left as it is (taken over from TASK 2 only because its stored copy is now named `.mjs.txt`; TASK 2 already makes it pass, so its failure is shown by the replay against the old code)
 
