@@ -149,3 +149,7 @@
 {"workflow":"build","at":"2026-12-30T03:32:01Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-2.md","type":"decision-answer","q":2,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner"}
 {"workflow":"build","at":"2026-12-30T03:32:01Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-2.md","type":"decision-answer","q":3,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner"}
 {"workflow":"build","at":"2026-12-30T03:32:01Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-2.md","type":"decision-answer","q":4,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner"}
+{"workflow":"build","at":"2026-12-30T03:38:27Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-3.md","type":"decision-counts","provenance":2}
+{"workflow":"build","at":"2026-12-30T03:38:41Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-3.md","type":"decision-counts","provenance":2}
+{"workflow":"build","at":"2026-12-30T03:38:41Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-3.md","type":"decision-answer","q":1,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner","fixTask":4}
+{"workflow":"build","at":"2026-12-30T03:38:41Z","file":"docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-3.md","type":"decision-answer","q":2,"answer":"Fix now — the owner's choice (owner, 2026-12-30)","by":"owner","fixTask":5}
