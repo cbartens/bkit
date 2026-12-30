@@ -3526,6 +3526,25 @@ describe("bkit ledgers query --terms", () => {
     expect(other.json).toBeUndefined();
   });
 
+  it("query --terms counts the rows of earlier pages in the notice of a later page", async () => {
+    const r = decisions();
+    const page = (...flags: string[]) => q(r, "--terms=zebra walrus", "--limit=20", ...flags);
+    const first = await page();
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.notice).toContain("kept 20 of 48 matching lines");
+
+    const second = await page(`--cursor=${first.json.nextCursor}`);
+    expect(second.code, second.err).toBe(0);
+    expect(second.json.rows).toHaveLength(20);
+    expect(second.json.notice).toContain("kept 40 of 48 matching lines");
+
+    const last = await page(`--cursor=${second.json.nextCursor}`);
+    expect(last.code, last.err).toBe(0);
+    expect(last.json.rows).toHaveLength(8);
+    expect(last.json.nextCursor).toBeNull();
+    expect(last.json).not.toHaveProperty("notice");
+  });
+
   it("query --terms without a word says it needs one", async () => {
     const r = decisions();
     const res = await q(r, "--terms=   ");
