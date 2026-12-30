@@ -4,8 +4,8 @@
     "reason": "owner approved the CI rule for skipped runs in chat, 2026-12-29"
   },
   "prompts": {
-    "ceiling": 89857,
-    "reason": "manager-approves-edits-carrying-out-owner-decision (by owner, https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762): the tests and verify prompts accept the same approvals as the other build prompts"
+    "ceiling": 89966,
+    "reason": "Q37 A by the owner, 30 December 2026: the prompts' word limit for #1316, 89857 to 89966"
   },
   "workflows": {
     "ceiling": 59159,
