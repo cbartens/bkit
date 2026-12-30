@@ -22,3 +22,6 @@ WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-chec
 WROTE — TASK 9: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a condition with words added before or after it`
 SOURCE — TASK 13: accepted problem {line, kind, message}, EMPHASIS and plainText from .bkit/core/engine/commands/workflow/tests.ts:1305
 WROTE — TASK 13: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a condition with emphasis marks on part of a word`
+SOURCE — TASK 8: how marked 18.4.4 lexes each rare form (checked with marked.lexer); accepted problem {kind, message} from .bkit/core/engine/commands/workflow/tests.ts:1505
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts rare Markdown forms that change nothing`
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a change inside rare Markdown forms`

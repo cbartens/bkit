@@ -3650,6 +3650,57 @@ describe("bkit tests plan-check", () => {
     expect(await compared()).toEqual(lostOnly("A converted plan that lost a line is refused."));
   });
 
+  it("plan-check accepts rare Markdown forms that change nothing", async () => {
+    /** The criteria lines of the input, then the plan's. */
+    const forms: Array<[string[], string[]]> = [
+      // A bold mark beside an underscore of a name.
+      [["- The **snake**_case_name field is kept."], ["- The snake_case_name field is kept."]],
+      // A wrap before a number, in the plan and in the input.
+      [
+        ["- The gate stops after 30. Then it ends."],
+        ["- The gate stops after", "  30. Then it ends."],
+      ],
+      [
+        ["- The gate stops after", "  30. Then it ends."],
+        ["- The gate stops after 30. Then it ends."],
+      ],
+      // A wrap before a table bar.
+      [["- Run `a | b` to test."], ["- Run `a", "  | b` to test."]],
+      [["- Choose a | b here."], ["- Choose a", "  | b here."]],
+    ];
+    for (const [input, plan] of forms) {
+      writeInput(input, []);
+      converted("## Success Criteria", "", ...plan);
+      expect(await compared(), JSON.stringify([input, plan])).toEqual(HELD);
+    }
+  });
+
+  it("plan-check refuses a change inside rare Markdown forms", async () => {
+    const table = (row: string) => ["| Case | Result |", "|---|---|", row];
+    /** The criteria lines of the input, the changed plan's, and text of the lost condition. */
+    const forms: Array<[string[], string[], string]> = [
+      // A changed number at the start of a wrapped line.
+      [
+        ["- The gate stops after", "  30. Then it ends."],
+        ["- The gate stops after", "  60. Then it ends."],
+        "The gate stops after",
+      ],
+      // Text after an escaped comment marker is visible.
+      [["- Keep \\<!-- a --> here."], ["- Keep \\<!-- b --> here."], "Keep"],
+      // Underscores in two table cells are not one pair of marks.
+      [table("| _a | b_ |"), table("| a | b |"), "_a"],
+      // Marks inside a double-backtick code span are code.
+      [["- Keep ``_a_ ` b`` here."], ["- Keep ``a ` b`` here."], "_a_"],
+      // These asterisks pair with nothing, so Markdown shows them.
+      [["- Pass **kwargs and a*b on."], ["- Pass *kwargs and ab on."], "kwargs"],
+    ];
+    for (const [input, plan, lost] of forms) {
+      writeInput(input, []);
+      converted("## Success Criteria", "", ...plan);
+      expect(await compared(), JSON.stringify([input, plan])).toEqual(lostOnly(lost));
+    }
+  });
+
   it("plan-check ignores a comment that runs on after text or a list marker", async () => {
     converted("## Success Criteria", "", "- A b c. Then d.", "- e");
 
