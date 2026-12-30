@@ -13,7 +13,7 @@ Plan: `docs/plans/202612/1376-manager-answers-plan.md`. Caps: 5 tasks and 25 TES
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
 | 1 | Let the engine check who may decide | 5 | 18 | 10.6 |
-| 2 | Say the same thing everywhere | 4 | 2 | 6.6 |
+| 2 | Say the same thing everywhere | 4 | 2 | 6.7 |
 
 ## Tasks
 

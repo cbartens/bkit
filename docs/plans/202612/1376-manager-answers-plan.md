@@ -149,17 +149,9 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 - **Assumption: the engine cannot judge whether an option is clearly ahead, or whether it overturns an earlier decision.** It makes the manager state both, and refuses what it can recognise. A manager that missed an earlier decision still answers `none`. The `CONCERNS` verdict and the report are how the owner catches a bad call.
 - **The plan-review line may be fixed earlier on its own.** It already contradicts a landed decision. If that happens, Task 8 drops it.
 - **Overlap:** #1366 and #1073 change the `manage` prompts, #1303 changes the printed commands in `decisions.ts`, and #1365 adds a path to `OWNER_ONLY_PROTECTED_PATH` in `open-decision.ts`. None of them has to land first. Whichever lands second merges `dev` and keeps both changes.
-- **Q1 — Existing tests pin the rule this issue replaces** [check this first]: some assertions state that the manager is refused, or that a row is in Group 4. They cannot stay as written → the manager or owner, at the plan review.
-  - A) Rewrite only the assertions that state the replaced rule, keep every other assertion, and name each rewritten test in an issue comment.
-  - B) Stop the build at the first such test.
-  - Recommended: A) — the approved behaviour cannot pass the old assertions.
-  - Default if unanswered: the build stops and reports the first such assertion.
-- **Q2 — `docs/data-schema.md` lists the `decision-answer` fields, and no task in the issue names it** → the manager or owner, at the plan review.
-  - A) Add the three new fields to it in Task 6.
-  - B) Leave it, and file a follow-up.
-  - Recommended: A) — the row is stale once the fields exist.
-  - Default if unanswered: the plan assumes B and changes no file outside the issue's tasks.
-- **Assumption** [check this first]: Task 6 also rewords the `prompt:sensitive-file-fix-now` row, which stays in the table beside the four moved rows and would still require `words` and `evidence` → without this the table and the build prompts disagree.
+- **Q1 — Existing tests that assert the replaced rule** (decided by the owner, Q26 A): rewrite only the assertions that state the old rule, in `open-decision.test.ts`, `decisions.test.ts`, `ask-point-authority.test.ts`, `sensitive-files.test.ts` and `workflow-shape.test.ts`. Keep every other assertion. Do not touch the guard's own must-block cases, or the tests that keep CI workflows, secrets and environment files with the owner. Before the last push, one issue comment lists each rewritten test: file, test name, old expectation, new expectation. If a test outside these five files has to change its assertion, the build stops and asks.
+- **Q2 — `docs/data-schema.md`** (decided by the owner, Q26 A): Task 6 adds the three new `decision-answer` fields to it.
+- **The `prompt:sensitive-file-fix-now` row** (approved by the owner, Q26 A): it is reworded with the four moved rows, because it stays in the table beside the four moved rows and would still require `words` and `evidence` → without this the table and the build prompts disagree.
 - **Assumption:** `decisions record` has no decision file, so its only other option is the debug question's `B) Stop`. A step 1, 2 or 3 there needs `--ruled-out=B={step}` → a second option added to that question would not be checked.
 - **Assumption:** a raise counts the sum of the word ceilings that rise, and a ceiling that falls does not offset it → a different count would change which raises pass 250.
 - **The word limits of this build need the owner's yes:** the build stops and posts the exact old and new counts for `rules`, `prompts` and `workflows`. No unrelated text is trimmed to make room.
@@ -181,7 +173,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 | Technology | `docs/technology.md` | yes | `docs/technology.md` § Stack, § Conventions | covered | None. No new dependency. |
 | Security | `docs/security.md` | yes | `docs/security.md` § Trust boundaries, § Word ceiling update | partial | No manager cap per issue. Task 6 adds it. |
 | Testing | `docs/testing.md` | yes | `docs/testing.md` text-ceiling row and the `sensitive-files`, `ask-point-authority` and `agent-text-ceiling` rows | partial | No manager cap in the text-ceiling row. Task 6 adds it. |
-| Data schema | `docs/data-schema.md` | yes | `docs/data-schema.md` `decision-answer` rows | partial | The three new row fields are missing. See Q2. |
+| Data schema | `docs/data-schema.md` | yes | `docs/data-schema.md` `decision-answer` rows | partial | The three new row fields are missing. Task 6 adds them. |
 | Design | `docs/design.md` | no — no UI | none | none | None |
 | Observability | `docs/observability.md` | no — no logging change | none | none | None |
 | Deployments, noise, setup | `docs/deployments.md`, `docs/noise.md`, `docs/setup.md` | no — no release, CI or setup change | none | none | None |
@@ -309,6 +301,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: in § Managed-run ask-point authority, move `workflow:build.sensitive-file`, `workflow:debug.sensitive-file`, `rule:sensitive-files` and `prompt:sensitive-file-blocked` as the table says, and reword `prompt:sensitive-file-fix-now` to match
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: the new flags
   - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: the new row fields
+  - **UPDATE:** `docs/data-schema.md`: the three new optional fields in the `decision-answer` rows
   - **UPDATE:** `docs/security.md`: § Word ceiling update names the manager's 250 words per issue
   - **UPDATE:** `docs/testing.md`: the text-ceiling row names the same cap
   - **UPDATE:** `docs/decisions.jsonl`: record the new rule through `bkit ledgers append`, and update the decisions it narrows, `manager-approves-edits-carrying-out-owner-decision` and `manager-answers-ask-true-points-escalates-only-when-unsure`

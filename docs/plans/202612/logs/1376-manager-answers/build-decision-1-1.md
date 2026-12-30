@@ -26,3 +26,7 @@ A) Accept — the item is recorded as accepted and the build moves on
 B) Stop — the run stops and hands over; the next run resumes here
 Recommended: none — only you can approve a sensitive-file change
 Default if unanswered: the run waits for you; the run stops when nobody can be asked
+
+Owner (2026-12-29):
+
+> Q26 A
