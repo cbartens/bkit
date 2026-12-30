@@ -20,8 +20,12 @@ const HOOKS = [
 const EXPORTED = [".bkit/core", "scripts", "tests", ":(glob)*"];
 
 function git(cwd, args, options = {}) {
+  // `git --literal-pathspecs commit` hands this to the hook, and it turns `:(glob)` literal.
+  const env = { ...process.env };
+  delete env.GIT_LITERAL_PATHSPECS;
   const result = spawnSync("git", args, {
     cwd,
+    env,
     encoding: "utf-8",
     maxBuffer: 256 * 1024 * 1024,
     ...options,
@@ -61,10 +65,7 @@ function run() {
     git(repo, ["checkout-index", "-z", "--stdin", `--prefix=${copy}/`], { input });
 
     let code = 0;
-    // `--no-ignore`: `.gitignore` lists `tmp/`, so oxlint would skip every file of the copy.
-    if (engine.length > 0 && !passes(copy, "pnpm", ["bkit:lint:file", "--no-ignore", ...engine])) {
-      code = 1;
-    }
+    if (engine.length > 0 && !passes(copy, "pnpm", ["bkit:lint:file", ...engine])) code = 1;
     if (hooks.length > 0 && !passes(copy, "prettier", ["--check", ...hooks])) code = 1;
     return code;
   } finally {

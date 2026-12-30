@@ -114,7 +114,7 @@ beforeEach(() => {
       },
     })}\n`,
   );
-  // `.gitignore` lists `tmp/`, and oxlint skips what it lists, as in this clone.
+  // With `.gitignore`, the check's copy under `tmp/` is git-ignored, as in this clone.
   for (const rel of [
     ".gitignore",
     ".lintstagedrc.json",
@@ -387,6 +387,33 @@ describe("the commit checks of this repo's lint-staged config", () => {
       expect(refused.status, refused.output).not.toBe(0);
       expect(refused.output).toContain("no-floating-promises");
       expect(refused.output).toContain("load.test.ts");
+      expect(leftovers()).toEqual([]);
+    },
+  );
+
+  it(
+    "refuses the commit when the staged files cannot be exported",
+    { timeout: localLimit(120_000) },
+    () => {
+      const rel = ".bkit/core/engine/clean.test.ts";
+      write(rel, CLEAN_TEST);
+      git("add", rel);
+      // Without the staged blob, `git checkout-index` cannot write the file into the copy.
+      const blob = git("rev-parse", `:${rel}`).trim();
+      fs.rmSync(path.join(scratch, ".git", "objects", blob.slice(0, 2), blob.slice(2)), {
+        force: true,
+      });
+
+      // The script alone: lint-staged would fail on the missing blob too.
+      const run = spawnSync("node", ["scripts/gate/bkit-check-staged.mjs"], {
+        cwd: scratch,
+        encoding: "utf-8",
+        timeout: 90_000,
+        env: env(),
+      });
+
+      expect(run.status, run.stderr).toBe(1);
+      expect(run.stderr).toContain("[bkit] git checkout-index:");
       expect(leftovers()).toEqual([]);
     },
   );

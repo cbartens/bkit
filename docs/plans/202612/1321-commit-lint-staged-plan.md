@@ -269,10 +269,10 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 - [ ] **TASK 10:** Drop the needless `--no-ignore` flag of the staged check, and test that a check which cannot run refuses the commit (landing review of `bb5cc1c1d..28376f1d0`, two LOW points)
   - **UPDATE:** `scripts/gate/bkit-check-staged.mjs`: remove `--no-ignore` and its comment; `oxlint` skips git-ignored files only when it walks a folder, and the script passes file names
-  - **UPDATE:** `docs/knowledge.jsonl`: remove the row `oxlint-on-a-private-copy-under-a-gitignored-folder-lints-nothing`, which exists only on this branch and is wrong
+  - **UPDATE:** `docs/knowledge.jsonl`: supersede the wrong row `oxlint-on-a-private-copy-under-a-gitignored-folder-lints-nothing` with a `SUPERSEDED` row of the same key through `bkit ledgers append`; the manager asked for its removal, the edit guard refused that, so removing the line stays with the manager
   - **UPDATE:** `.bkit/core/engine/audits/repo/lint-staged.integration.test.ts`: add one test, `refuses the commit when the staged files cannot be exported`, and change no other test
   - **DEPENDS ON:** 9
-  - **DONE WHEN:** the script passes no `--no-ignore`, and the tests that refuse a bad engine file still pass; the row is gone, and no other text of this branch outside `docs/plans/` repeats it; the new test passes, and fails when the `catch` of the script no longer sets exit code 1
+  - **DONE WHEN:** the script passes no `--no-ignore`, and the tests that refuse a bad engine file still pass; the row reads `SUPERSEDED`, and no other text of this branch outside `docs/plans/` repeats it; the new test passes, and fails when the `catch` of the script no longer sets exit code 1
   - **TEST FIRST:** n/a — the script already refuses in this case, so the new test cannot fail first; the code step shows that it fails without the `catch`
 
 <!-- bkit:task 10 end -->
