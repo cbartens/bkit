@@ -370,7 +370,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** A Ctrl-C on a program that dies at once, as `git push` does while its hook runs, leaves the wrapper waiting in the background for as long as a leftover background job lives, which for a server is forever
+- [x] **TASK 8:** A Ctrl-C on a program that dies at once, as `git push` does while its hook runs, leaves the wrapper waiting in the background for as long as a leftover background job lives, which for a server is forever
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs:364` · **Round:** 1
   - **DONE WHEN:** the recorded owner decision "Q35 A" (Q1 = B in `build-decision-1-2.md`) settles this: after a finding above `LOW`, the wrapper goes back to its state at `723f2aa7f`, and no further rule is added. Both copies of the wrapper hold that text again (hash `4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8`). What only the changed wrapper needed goes with it: its tests in both copies of the test file, the 6.4.0 hash with its fixture and its upgrade test, and the sentences in `docs/testing.md`, `docs/migrations.md` and `.bkit/core/.bkit/templates.md` with its installed copy. The 6.2.0 hash and the two `isRunning` assertions of TASK 4 stay. After a Ctrl-C whose parent dies at once, the wrapper ends within 8 seconds
   - **TEST FIRST:**
