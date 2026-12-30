@@ -235,6 +235,7 @@ The issue's two remaining bullets are a step and a test list, not outcomes: "Shi
 | the ship close posts its comment before the local dev install runs | Unit | `.bkit/core/engine/commands/workflow/workflows-close.test.ts` | 17 |
 | commitOwnSet > a slow fast-forward beside a rows commit lets both end well with a clean tree | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 18 |
 | commitOwnSet > a wrong commit is taken back to its own parent when dev moved without a reflog entry | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 18 |
+| a second run of the land line after its landing reports the landing and exits 0 | Integration | `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` | 19 |
 
 Rows per task: Tasks 3, 4 and 7 each own both new tests and updates of existing tests of the same surface (`close-squash.integration.test.ts` `lands past another session's uncommitted edit …`, `branches.test.ts:2065` and `:4280`, `worktrees.integration.test.ts:796`, `workflows.test.ts` `--push on dev hands the landed record back …`). The new assertions get new test names; the existing tests are `UPDATE` lines, not `TEST FIRST` tests, because they pass on today's code.
 
@@ -1075,6 +1076,21 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 18 end -->
 <!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Challenge round 2 findings
+
+<!-- bkit:task 19 start -->
+
+- [ ] **TASK 19:** A design or plan close is stopped while `branches land` runs the local `dev` install after the landing, a re-run says "nothing landed", and the Failure Path marks a landed plan as failed
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:3634` · **Round:** 2
+  - **DONE WHEN:** A `branches land` whose landing is on `origin/dev` and whose command ended during the sync is still recognised as landed: a re-run for that feature exits 0 with `canonicalRef` and `landedSha`, pushes nothing, and never says "nothing landed". A feature with no branch and no landing on `origin/dev` still exits 17.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/close-squash.integration.test.ts` `a second run of the land line after its landing reports the landing and exits 0` fails on exit 17 and the text "nothing landed"
+
+<!-- bkit:task 19 end -->
+<!-- bkit:group 9 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
