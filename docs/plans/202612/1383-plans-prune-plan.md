@@ -85,6 +85,8 @@ Every workflow run writes its files to `docs/plans/{YYYYMM}/logs/{FID}/`, and no
 | prune names the folder of an earlier killed run and leaves it | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
 | prune prints the command that brings the files back when it cannot restore them | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
 | a hang-up during the commit hook leaves no uncommitted deletion | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 12 |
+| prune keeps and names a file that gets new text between the listing and the move | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 13 |
+| prune keeps and names a file written through an open handle after the move | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 13 |
 
 ## Breaking Changes & Naming Review
 
@@ -372,3 +374,29 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 12 end -->
 <!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Directed fix after the third landing review
+
+<!-- bkit:task 13 start -->
+
+- [ ] **TASK 13:** Text that another process adds to a run file during the prune is lost for good, with exit 0 and no message
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:936`
+  - **READ:** `.bkit/core/engine/commands/workflow/plans.ts`: `pruneFeature`, `commitDeletions` and `dropHeld`. The method is the manager's decision of 30 December 2026 (`Decision order` step 4, goal `Quality code out`), https://github.com/cbartens/bkit/issues/1383#issuecomment-8206428731
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/plans.ts`: in the `prune` verb and its helpers only, a moved file is compared with its state from before the listing
+  - **UPDATE:** `docs/testing.md`: the row of the integration test
+  - **UPDATE:** `dist/cli.js`: rebuild `dist/` with `pnpm build`
+  - **DEPENDS ON:** 11
+  - **DONE WHEN:**
+    - The size and the modification time in nanoseconds of each run file are read before `git status` runs, and are kept with the moved file.
+    - Right before a prune folder is deleted, both are read again from each moved file. If one differs, the folder stays, and the log names the file and the folder, as it does for a path that was taken again. This also holds when `pruneFeature` is called without `held`.
+    - Nothing else is added: no second Git process per file, no lock and no wait. The commit, the exit code and the moving back of files work as before.
+    - One sentence in the `docs/testing.md` row says that a file changed during the prune stays in the folder, and that a write after the last check is still lost.
+    - No existing test loses its name or an assertion.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune keeps and names a file that gets new text between the listing and the move` fails on the prune folder with the new text being gone, or not being named, after a commit that lands
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune keeps and names a file written through an open handle after the move` fails on the prune folder with the new text being gone, or not being named, after a commit that lands
+
+<!-- bkit:task 13 end -->
+<!-- bkit:group 6 end -->
