@@ -24,7 +24,7 @@ export function detectInstalledHostModules(cwd) {
     // A project's own Codex agents alone do not mark the module: a `bkit-` agent does, or an
     // empty folder.
     const codex = path.join(cwd, ".codex", "agents");
-    const codexAgents = fs.existsSync(codex) ? fs.readdirSync(codex) : null;
+    const codexAgents = fs.existsSync(codex) && fs.statSync(codex).isDirectory() ? fs.readdirSync(codex) : null;
     if (codexAgents?.length === 0 || codexAgents?.some((f) => /^bkit-.*\.toml$/.test(f)))
         mods.add("codex");
     if (ANTIGRAVITY_SENTINELS.some((rel) => fs.existsSync(path.join(cwd, rel))))
