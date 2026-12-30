@@ -634,18 +634,18 @@ function lockedRuns(top: string, root: string): ActiveRun[] {
 }
 
 /**
- * The `status.jsonl` files the checkout `top` changed: commits since the merge base with
- * the trunk branch, the working tree and untracked files.
+ * The `status.jsonl` files the checkout `top` changed: commits since the merge base nearest
+ * `HEAD` among the trunk branches that exist, the working tree and untracked files.
  */
 function changedLogs(top: string): string[] {
   const spec = ":(glob)docs/plans/*/logs/*/status.jsonl";
   let base = "HEAD";
+  let ahead = Infinity;
   for (const trunk of [DEV, `origin/${DEV}`, MAIN, `origin/${MAIN}`]) {
     const found = git(top, ["merge-base", "HEAD", trunk]);
-    if (found) {
-      base = found;
-      break;
-    }
+    if (!found) continue;
+    const count = Number(git(top, ["rev-list", "--count", `${found}..HEAD`]));
+    if (count < ahead) [base, ahead] = [found, count];
   }
   const listed = [
     git(top, ["diff", "--name-only", base, "--", spec]),

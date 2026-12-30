@@ -924,19 +924,20 @@ export function check(
     ),
   );
   /**
-   * True when the run paused or restarted after `key`'s last row before item `before`, and since
-   * then no group started and no code or fix step ran after the last pause or restart.
+   * True when the run paused or restarted after `key`'s last row before item `before`, no group
+   * started since that row, and a pause follows each code or fix step run since it. A restart
+   * alone does not clear a code or fix step.
    */
   const resumedSince = (key: string, before: number): boolean => {
     let last = before - 1;
     while (last >= 0 && rowKey(last) !== key) last -= 1;
     if (last < 0) return false;
     const since = items.slice(last + 1, before).map((_, i) => rowKey(last + 1 + i));
-    const resumed = since.map((k) => resumeKeys.has(k)).lastIndexOf(true);
+    const changed = since.map((k) => changeKeys.has(k)).lastIndexOf(true);
     return (
-      resumed !== -1 &&
+      since.some((k) => resumeKeys.has(k)) &&
       !since.includes(`${workflow}-group-start`) &&
-      !since.slice(resumed + 1).some((k) => changeKeys.has(k))
+      (changed === -1 || since.lastIndexOf(`${workflow}-decision`) > changed)
     );
   };
   // Groups whose verify round already journaled `status route`, until the group starts again.
