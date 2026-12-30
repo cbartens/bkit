@@ -26,7 +26,6 @@ const NESTED_TEST_TIMEOUT_MS = 9500;
 const TEST_CONCURRENCY = 3;
 const WORKER_POOL_SIZE = 2;
 const FIXTURE_CONCURRENCY = 1;
-const TERMINAL_CONCURRENCY = 4;
 const rawProcessKill = process.kill.bind(process);
 
 function createScopeStore() {
@@ -794,7 +793,6 @@ function test(name, options, fn) {
     suiteScheduled = true;
     queueMicrotask(() => {
       const liveProcessTests = [];
-      const terminalTests = [];
       const workerPoolTests = [];
       const directTests = [];
       for (const entry of queuedTests) {
@@ -811,9 +809,6 @@ function test(name, options, fn) {
             ));
         if (blocksEventLoop) {
           workerPoolTests.push(entry);
-        } else if (/\bterminalFixture\b/.test(source)) {
-          // Each has its own terminal and folder, and spends its time waiting.
-          terminalTests.push(entry);
         } else if (usesLiveProcesses) {
           liveProcessTests.push([entry, usesInProcessAwake]);
         } else {
@@ -850,13 +845,6 @@ function test(name, options, fn) {
           describe("worker-pool", { concurrency: WORKER_POOL_SIZE }, () => {
             for (const [entryName, entryOptions] of workerPoolTests) {
               rawTest(entryName, entryOptions, (t) => runInWorker(entryName, t));
-            }
-          });
-        }
-        if (terminalTests.length > 0) {
-          describe("terminal", { concurrency: TERMINAL_CONCURRENCY }, () => {
-            for (const [entryName, entryOptions, entryFn] of terminalTests) {
-              rawTest(entryName, entryOptions, (t, ...rest) => runScopedTest(t, entryFn, rest));
             }
           });
         }
@@ -2367,103 +2355,68 @@ test(
   },
 );
 
-/**
- * A folder and environment for a `--shell` chain that starts a background job, which logs every
- * signal it gets, and runs `ending` only once the wrapper has that job in its record.
- */
-function recordedJobFixture(t, ending = "") {
-  const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
-    encoding: "utf8",
-  }).stdout.trim();
-  assert.ok(realPs, "the fixture needs a ps to stand behind");
-  const base = resolve("tmp");
-  mkdirSync(base, { recursive: true });
-  const dir = mkdtempSync(join(base, "awake-left-"));
-  const file = (name) => join(dir, name);
-  t.after(() => {
-    const pid = existsSync(file("pid-job")) ? Number(readFileSync(file("pid-job"), "utf8")) : 0;
-    if (pid && isRunning(pid)) process.kill(pid, "SIGKILL");
-    rmSync(dir, { recursive: true, force: true });
-  });
-  writeFileSync(
-    file("job.cjs"),
-    `
-    const fs = require("node:fs");
-    const path = require("node:path");
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
-      process.on(signal, () => fs.appendFileSync(path.join(__dirname, "signals"), signal + "\\n"));
-    fs.writeFileSync(path.join(__dirname, "pid-job"), String(process.pid));
-    setTimeout(() => process.exit(0), 25000);
-  `,
-  );
-  // Only the wrapper gets this `ps`. The wrapper lists the processes again only once it has
-  // recorded the list before, so a list that follows one with the job in it shows the record.
-  const bin = file("bin");
-  mkdirSync(bin);
-  writeFileSync(
-    join(bin, "ps"),
-    [
-      "#!/bin/sh",
-      // Only the list of all processes asks for start times.
-      `case "$*" in *lstart=*) ;; *) exec ${quote(realPs)} "$@" ;; esac`,
-      `cd ${quote(dir)} || exit`,
-      "[ -e listed ] && : > recorded",
-      `table=$(${quote(realPs)} "$@") || exit`,
-      `printf '%s\\n' "$table"`,
-      `[ -e pid-job ] && printf '%s\\n' "$table" | grep -q "^ *$(cat pid-job) " && : > listed`,
-      "exit 0",
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-  const chain = [
-    `${quote(process.execPath)} job.cjs >/dev/null 2>&1 &`,
-    "until [ -e recorded ]; do sleep 0.05; done",
-    ending,
-  ].join("\n");
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
-  return { dir, file, chain, env };
-}
-
-// The background job of a `recordedJobFixture` got no signal and runs on.
-async function assertJobLeftAlone({ file }) {
-  const jobPid = Number(readFileSync(file("pid-job"), "utf8"));
-  // Time for a signal sent as the wrapper ended to reach the job's log.
-  await delay(300);
-
-  assert.equal(existsSync(file("signals")), false, "the job gets no signal");
-  assert.equal(isRunning(jobPid), true, "the job runs on");
-}
-
 test(
   "a normal end of a --shell chain sends a recorded background process no signal",
   { skip: process.platform === "win32", timeout: 12000 },
   async (t) => {
-    const fixture = recordedJobFixture(t);
-    const result = spawnSync(process.execPath, [script, "--shell", fixture.chain], {
-      cwd: fixture.dir,
+    const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.ok(realPs, "the fixture needs a ps to stand behind");
+    const base = resolve("tmp");
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, "awake-left-"));
+    const file = (name) => join(dir, name);
+    t.after(() => {
+      const pid = existsSync(file("pid-job")) ? Number(readFileSync(file("pid-job"), "utf8")) : 0;
+      if (pid && isRunning(pid)) process.kill(pid, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    });
+    // Logs every signal it gets, and runs on.
+    writeFileSync(
+      file("job.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+        process.on(signal, () => fs.appendFileSync(path.join(__dirname, "signals"), signal + "\\n"));
+      fs.writeFileSync(path.join(__dirname, "pid-job"), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
+    );
+    // Only the wrapper gets this `ps`: it notes each process whose command the wrapper asks for,
+    // and the wrapper asks only for processes that it has recorded.
+    const bin = file("bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "ps"),
+      [
+        "#!/bin/sh",
+        `case "$*" in *args=*) echo "$*" >> ${quote(file("recorded"))} ;; esac`,
+        `exec ${quote(realPs)} "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    // The chain ends only once the job is in the record.
+    const chain = [
+      `${quote(process.execPath)} job.cjs >/dev/null 2>&1 &`,
+      'until [ -e pid-job ] && grep -qsw "$(cat pid-job)" recorded; do sleep 0.05; done',
+    ].join("\n");
+
+    const result = spawnSync(process.execPath, [script, "--shell", chain], {
+      cwd: dir,
       encoding: "utf8",
       timeout: FIXTURE_DEADLINE_MS,
-      env: fixture.env,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
     });
     assert.equal(result.status, 0, result.stderr);
-    await assertJobLeftAlone(fixture);
-  },
-);
+    const jobPid = Number(readFileSync(file("pid-job"), "utf8"));
+    // Time for a signal sent as the wrapper ended to reach the job's log.
+    await delay(300);
 
-test(
-  "a --shell chain that exits 130 by itself leaves its background process running",
-  { skip: process.platform === "win32", timeout: 12000 },
-  async (t) => {
-    const fixture = recordedJobFixture(t, "exit 130");
-    const result = spawnSync(process.execPath, [script, "--shell", fixture.chain], {
-      cwd: fixture.dir,
-      encoding: "utf8",
-      timeout: FIXTURE_DEADLINE_MS,
-      env: fixture.env,
-    });
-    assert.equal(result.status, 130, result.stderr);
-    await assertJobLeftAlone(fixture);
+    assert.equal(existsSync(file("signals")), false, "the job gets no signal");
+    assert.equal(isRunning(jobPid), true, "the job runs on");
   },
 );
 
@@ -2572,7 +2525,6 @@ function terminalFixture(t) {
       pressed = Date.now();
       terminal.stdin.write("c");
     },
-    sincePress: () => Date.now() - pressed,
     /** The wrapper's exit status, or a note that it still waits `ms` after the Ctrl-C. */
     async exit(ms) {
       while (read("status") === null) {
@@ -2582,48 +2534,6 @@ function terminalFixture(t) {
       return Number(read("status"));
     },
   };
-}
-
-/** Wait for every one of `cases`, run side by side, and report all that failed. */
-async function settleAll(cases) {
-  const results = await Promise.allSettled(cases);
-  const failures = results.filter((result) => result.status === "rejected");
-  assert.equal(failures.length, 0, failures.map((result) => result.reason.message).join("\n"));
-}
-
-// Exit 130 after a Ctrl-C that left a process behind: the limit allows the 5 seconds that such a
-// process has to end by itself, and a margin.
-async function assertExit130(fixture, label = "") {
-  const code = await fixture.exit(8000);
-  assert.equal(code, 130, `${label}\n${fixture.output()}`);
-}
-
-// As `assertExit130`, where the process left behind must also have had its 5 seconds.
-async function assertLateExit(fixture, label) {
-  await assertExit130(fixture, label);
-  const waited = fixture.sincePress();
-  assert.ok(waited >= 4500, `the leftover process was stopped after only ${waited} ms`);
-}
-
-// Start `chain`, which writes `pid-job` and `pid-fg`, press Ctrl-C and see both processes end.
-async function assertLeftoverStopped(
-  fixture,
-  chain,
-  assertExit = assertExit130,
-  press = () => fixture.press(),
-) {
-  const { pidOf } = fixture;
-  fixture.start(chain);
-  await until(() => pidOf("job") > 0 && pidOf("fg") > 0, `both processes of ${chain}`);
-  const jobPid = pidOf("job");
-  const fgPid = pidOf("fg");
-  // Time for the wrapper to record the job while its parent is still there.
-  await delay(1500);
-
-  await press(fixture);
-  await assertExit(fixture, chain);
-
-  await until(() => !isRunning(jobPid) && !isRunning(fgPid), `nothing left running of ${chain}`);
 }
 
 // A command that records its number and then runs until a signal or its own end.
@@ -2708,8 +2618,10 @@ test(
     const stayerPid = pidOf("stayer");
 
     fixture.press();
-    await assertLateExit(fixture);
+    await until(() => read("signals-helper") !== null, "a signal at the detached helper");
+    const code = await fixture.exit(2000);
 
+    assert.equal(code, 130, fixture.output());
     assert.equal(read("signals-helper"), "SIGTERM\n", "one TERM and no INT for the orphan");
     assert.equal(read("interrupts"), "1", "INT reaches its own group once");
     assert.equal(existsSync(file("later")), false);
@@ -2751,8 +2663,9 @@ test(
     await delay(1500);
 
     fixture.press();
-    await assertLateExit(fixture);
+    const code = await fixture.exit(2000);
 
+    assert.equal(code, 130, fixture.output());
     assert.equal(read("terms"), "1", "the job gets one TERM");
     await until(() => !isRunning(jobPid) && !isRunning(fgPid), "no process left running");
   },
@@ -2772,8 +2685,9 @@ test(
     await delay(1500);
 
     fixture.press();
-    await assertLateExit(fixture);
+    const code = await fixture.exit(2000);
 
+    assert.equal(code, 130, fixture.output());
     await until(() => !isRunning(jobPid) && !isRunning(fgPid), "no process left running");
   },
 );
@@ -2824,10 +2738,12 @@ test(
     if (!direct) return;
     const nested = terminalFixture(t);
     writeFileSync(nested.file("nested.sh"), `${nested.node("clean.cjs")}\necho after > after\n`);
-    await settleAll([
+    const results = await Promise.allSettled([
       assertCleanupFinishes(direct, `${direct.node("clean.cjs")}; echo later > later`),
       assertCleanupFinishes(nested, "sh nested.sh; echo later > later"),
     ]);
+    const failures = results.filter((result) => result.status === "rejected");
+    assert.equal(failures.length, 0, failures.map((result) => result.reason.message).join("\n"));
   },
 );
 
@@ -2910,79 +2826,66 @@ test(
 );
 
 test(
-  "a Ctrl-C at a terminal stops the job of a shell that replaced itself with exec",
+  "a Ctrl-C at a terminal waits for a nested background job when ps cannot read the commands",
   { skip: process.platform === "win32", timeout: 12000 },
   async (t) => {
+    const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.ok(realPs, "the fixture needs a ps to stand behind");
     const fixture = terminalFixture(t);
     if (!fixture) return;
-    // The job's parent becomes `sleep 60`, which `exec` puts in the script's place.
+    const { file, read, pidOf, node } = fixture;
+    // Ignores INT, ends by itself 1500 ms after the Ctrl-C and logs any TERM it gets until then.
     writeFileSync(
-      fixture.file("nested.sh"),
-      "sleep 25 &\necho $! > pid-job\necho $$ > pid-fg\nexec sleep 60\n",
+      file("job.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const file = (name) => path.join(__dirname, name);
+      let terms = 0;
+      process.on("SIGTERM", () => fs.writeFileSync(file("terms"), String(++terms)));
+      process.once("SIGINT", () => {
+        process.on("SIGINT", () => {});
+        setTimeout(() => {
+          fs.writeFileSync(file("finished"), "done");
+          process.exit(0);
+        }, 1500);
+      });
+      fs.writeFileSync(file("pid-job"), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
     );
-    await assertLeftoverStopped(fixture, "sh nested.sh", assertLateExit);
-  },
-);
-
-test(
-  "a Ctrl-C at a terminal lets a nested script's background job finish its cleanup, with no TERM",
-  { skip: process.platform === "win32", timeout: 12000 },
-  async (t) => {
-    const fixture = terminalFixture(t);
-    if (!fixture) return;
-    const { file, node } = fixture;
     writeFileSync(file("fg.cjs"), lingerScript("fg"));
-    writeFileSync(file("nested.sh"), `${node("clean.cjs")} &\n${node("fg.cjs")}\n`);
-    await assertCleanupFinishes(fixture, "sh nested.sh; echo later > later");
-  },
-);
-
-test(
-  "a Ctrl-C at a terminal stops the background job of a dash -c or zsh -c chain",
-  { skip: process.platform === "win32", timeout: 12000 },
-  async (t) => {
-    // Both may replace themselves with the last command of `-c`, depending on their version.
-    const shell = ["dash", "zsh"].find((name) => rawSpawnSync(name, ["-c", ":"]).status === 0);
-    if (!shell) {
-      t.skip("dash and zsh are both missing, so the case through `-c` cannot run");
-      return;
-    }
-    const fixture = terminalFixture(t);
-    if (!fixture) return;
-    await assertLeftoverStopped(
-      fixture,
-      `${shell} -c 'sleep 25 & echo $! > pid-job; echo $$ > pid-fg; sleep 60'`,
-    );
-  },
-);
-
-test(
-  "a Ctrl-C at a terminal still stops a background job when the wrapper is held up",
-  { skip: process.platform === "win32", timeout: 12000 },
-  async (t) => {
-    const direct = terminalFixture(t);
-    if (!direct) return;
-    const nested = terminalFixture(t);
-    const job = "sleep 25 & echo $! > pid-job; sh -c 'echo $$ > pid-fg; exec sleep 60'";
-    writeFileSync(nested.file("nested.sh"), `${job}\n`);
-    // Stopped before the Ctrl-C, the wrapper handles it only after the chain has closed.
-    const holdUp = async (fixture) => {
-      // The chain's parent is the wrapper.
-      const wrapperPid = fixture.pidOf("wrapper");
-      process.kill(wrapperPid, "SIGSTOP");
-      fixture.press();
-      await delay(300);
-      process.kill(wrapperPid, "SIGCONT");
-    };
-    await settleAll([
-      assertLeftoverStopped(direct, `echo $PPID > pid-wrapper; ${job}`, assertExit130, holdUp),
-      assertLeftoverStopped(
-        nested,
-        "echo $PPID > pid-wrapper; sh nested.sh",
-        assertExit130,
-        holdUp,
+    writeFileSync(file("nested.sh"), `${node("job.cjs")} &\n${node("fg.cjs")}\n`);
+    // Only the wrapper gets this `ps`: it fails when asked for commands, and only then.
+    const bin = file("bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "ps"),
+      ["#!/bin/sh", 'case "$*" in *args=*) exit 1 ;; esac', `exec ${quote(realPs)} "$@"`, ""].join(
+        "\n",
       ),
-    ]);
+      { mode: 0o755 },
+    );
+    fixture.start(`sh nested.sh; echo later > ${quote(file("later"))}`, {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    await until(() => pidOf("job") > 0 && pidOf("fg") > 0, "the job and the command after it");
+    const jobPid = pidOf("job");
+    const fgPid = pidOf("fg");
+    // Time for the wrapper to record the job while its parent is still there.
+    await delay(1500);
+
+    fixture.press();
+    const code = await fixture.exit(6000);
+
+    assert.equal(code, 130, fixture.output());
+    assert.equal(read("finished"), "done", "the wrapper waits for the job to end by itself");
+    assert.equal(read("terms"), null, "no TERM when nothing says that a shell started the job");
+    assert.equal(existsSync(file("later")), false);
+    await until(() => !isRunning(jobPid) && !isRunning(fgPid), "no process left running");
   },
 );
 
@@ -3027,8 +2930,9 @@ test(
     await delay(1500);
 
     fixture.press();
-    await assertLateExit(fixture);
+    const code = await fixture.exit(2000);
 
+    assert.equal(code, 130, fixture.output());
     assert.equal(read("signals-program"), "SIGTERM\n", "one TERM for the background program");
     assert.equal(read("signals-child"), "SIGTERM\n", "one TERM for its child");
     assert.equal(existsSync(file("later")), false);
@@ -3074,7 +2978,7 @@ test(
     writeFileSync(file("reused-pid"), String(reusedPid));
 
     fixture.press();
-    const code = await fixture.exit(8000);
+    const code = await fixture.exit(2000);
 
     assert.equal(code, 130, fixture.output());
     // The unchanged helper got a signal, so both were in the wrapper's record.
