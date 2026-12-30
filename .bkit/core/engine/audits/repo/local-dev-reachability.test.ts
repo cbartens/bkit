@@ -181,7 +181,7 @@ function pushes(node: AstNode): boolean {
     every(node).some(
       (n) =>
         n.type === "CallExpression" &&
-        ["runGit", "git", "spawnSync", "runPush"].includes(nameOf(n.callee) ?? ""),
+        ["runGit", "git", "gitRaw", "spawnSync", "runPush"].includes(nameOf(n.callee) ?? ""),
     )
   );
 }

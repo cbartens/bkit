@@ -127,6 +127,7 @@ import {
   nulList,
   ownPathCommit,
   ownSet,
+  readRecord,
   removeRecord,
   appendLedgerRows,
   runRows,
@@ -3713,14 +3714,16 @@ function finalReturnText(
 
 /**
  * A published build / debug close reads local dev against origin/dev again. Other
- * closes, and a held local-only build, push and fetch nothing: null.
+ * closes, and a held local-only build, push and fetch nothing: null. So does a run
+ * in place on dev, whose own `branches push --mode=dev` reports after the close.
  */
 async function closeLocalDev(ctx: RunContext, input: CloseInput): Promise<LocalDevSync | null> {
   const workflow = workflowName(input.workflow);
   if (workflow !== "build" && workflow !== "debug") return null;
   if (input.publish === false || input.ending === "held") return null;
-  const root = repoRoot(ctx.cwd);
-  const recorded = readStatusRows(whereInTree(ctx.cwd, input).status)
+  const { root, tree, status } = whereInTree(ctx.cwd, input);
+  if (readRecord(tree, input.fid)?.branch === DEV) return null;
+  const recorded = readStatusRows(status)
     .filter((r) => r.type === "runtime-resolved" && r.workflow === workflow)
     .at(-1)?.runtimeDevPushes;
   // With no row, this must answer as `runtime detect` does for `runtimeDevPushes`.

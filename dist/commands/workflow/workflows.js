@@ -42,7 +42,7 @@ import { anchorBkitStatus, maybePruneDisk, pushBranch, readAnchor, restoreBranch
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX, buildComment, issueParts, parseComments, sortOldestFirst, trackerState, transitionLabels, } from "./issues.js";
 import { scrubSecrets } from "./scrub-secrets.js";
 export { scrubSecrets };
-import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, gitRaw, nulList, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
+import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, gitRaw, nulList, ownPathCommit, ownSet, readRecord, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
 import { fidProblem, issueIdOf, logged, namedFid, readIssueTracker } from "./fids.js";
 import { agentContextBlock, buildBlock, chatFingerprint, ciList, chatTimestamps, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, testsLockBlock, timeBlock, undeliveredCompactionAdvice, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
@@ -3037,7 +3037,8 @@ function finalReturnText(ctx, workflow, parts, localDev) {
 }
 /**
  * A published build / debug close reads local dev against origin/dev again. Other
- * closes, and a held local-only build, push and fetch nothing: null.
+ * closes, and a held local-only build, push and fetch nothing: null. So does a run
+ * in place on dev, whose own `branches push --mode=dev` reports after the close.
  */
 async function closeLocalDev(ctx, input) {
     const workflow = workflowName(input.workflow);
@@ -3045,8 +3046,10 @@ async function closeLocalDev(ctx, input) {
         return null;
     if (input.publish === false || input.ending === "held")
         return null;
-    const root = repoRoot(ctx.cwd);
-    const recorded = readStatusRows(whereInTree(ctx.cwd, input).status)
+    const { root, tree, status } = whereInTree(ctx.cwd, input);
+    if (readRecord(tree, input.fid)?.branch === DEV)
+        return null;
+    const recorded = readStatusRows(status)
         .filter((r) => r.type === "runtime-resolved" && r.workflow === workflow)
         .at(-1)?.runtimeDevPushes;
     // With no row, this must answer as `runtime detect` does for `runtimeDevPushes`.

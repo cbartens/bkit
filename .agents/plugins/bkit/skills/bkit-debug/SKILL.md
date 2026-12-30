@@ -841,9 +841,9 @@ Clear `SENSITIVE_APPROVED` on entry.
      ```bash
      "{BKIT}" branches push --mode=dev --require-ci --fid={FID}
      ```
+     Hold a non-null `localDev.line` as `LOCAL_DEV_LINE`.
      Route:
      - **If** exit 81 → end turn, re-run this block.
-     - **If** exit 0 → hold `localDev.line` as `LOCAL_DEV_LINE`.
      - **If** exit 0 **and** `skipped` null → hold `sha` as `DEV_SHA` (never the local HEAD); `BRANCH` = `dev` → `{CLOSE_PARENT}` = `{DEV_SHA}`; `DEV_PUSHED` = true.
      - **If** exit 0 **and** `skipped` = `no-run-commits` → narrate `[bkit-debug] dev push: every run commit is already on origin/dev; nothing pushed, no CI run to gate` → `DEV_PUSHED` = false. With a saved CI selection and no held pushed SHA, take **Failure Path** with the missing verification reference.
      - **If** exit 8 (push failed or refused), exit 10 (fetch failed), exit 11 (replay conflict, the conflicting paths printed) or exit 20 (the run's record is gone, nothing pushed) → **Failure Path**.

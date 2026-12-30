@@ -564,11 +564,110 @@ function restageLedger(top, rel) {
         return;
     gitRaw(top, ["update-index", "--cacheinfo", `100644,${blob.stdout.trim()},${rel}`]);
 }
+/** How long, and how often, a commit waits for another git process to drop `index.lock`. */
+const INDEX_LOCK_WAIT_MS = 5_000;
+const INDEX_LOCK_RETRY_MS = 100;
+const INDEX_LOCK_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
+/**
+ * Create the checkout's own `index.lock`, so that no other git process (a merge,
+ * a fast-forward, a commit) moves this checkout until `release`. A lock somebody
+ * else holds is waited for a short time and never removed. A hangup, interrupt or
+ * terminate signal removes this lock before it ends the process.
+ */
+function lockIndex(top) {
+    const res = gitRaw(top, ["rev-parse", "--git-path", "index.lock"]);
+    if (res.status !== 0)
+        return { ok: false, error: `'git rev-parse' failed: ${res.stderr}` };
+    const file = path.resolve(top, res.stdout.trim());
+    let held = false;
+    const drop = () => {
+        if (held)
+            fs.rmSync(file, { force: true });
+        held = false;
+    };
+    const unlisten = () => {
+        for (const sig of INDEX_LOCK_SIGNALS)
+            process.removeListener(sig, onSignal);
+    };
+    const onSignal = (sig) => {
+        drop();
+        unlisten();
+        // With no other listener, the signal ends the process as it would have.
+        if (process.listenerCount(sig) === 0)
+            process.kill(process.pid, sig);
+    };
+    // A signal that arrives while git runs is delivered on a later turn of the
+    // event loop, so the listeners stay until that turn has passed.
+    const release = () => {
+        drop();
+        setImmediate(() => setImmediate(unlisten));
+    };
+    for (const sig of INDEX_LOCK_SIGNALS)
+        process.on(sig, onSignal);
+    const until = Date.now() + INDEX_LOCK_WAIT_MS;
+    for (;;) {
+        try {
+            fs.closeSync(fs.openSync(file, "wx"));
+            held = true;
+            return { ok: true, release };
+        }
+        catch (err) {
+            const busy = err instanceof Error && "code" in err && err.code === "EEXIST";
+            if (!busy || Date.now() >= until) {
+                release();
+                const why = busy
+                    ? `another git process holds ${file} — nothing committed; let it finish, then re-run (if no git process is running, delete the file yourself)`
+                    : `could not create ${file}: ${err instanceof Error ? err.message : String(err)}`;
+                return { ok: false, error: why };
+            }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, INDEX_LOCK_RETRY_MS);
+        }
+    }
+}
+/**
+ * Commit through the temporary index in `env`: HEAD, plus the plain files named in
+ * `list` and the ledger texts of `set`. The caller holds the checkout's
+ * `index.lock`, so HEAD stays the commit that was read until git has committed.
+ * `sha` is the new HEAD when git committed.
+ */
+function commitFromHead(top, set, list, env, tail, o) {
+    if (gitRaw(top, ["rev-parse", "-q", "--verify", "HEAD"]).status === 0) {
+        const read = gitRaw(top, ["read-tree", "HEAD"], env);
+        if (read.status !== 0)
+            return { ok: false, error: `'git read-tree' failed: ${read.stderr}` };
+    }
+    if (set.plain.length > 0) {
+        const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], env);
+        if (add.status !== 0)
+            return { ok: false, error: `'git add' failed: ${add.stderr}` };
+    }
+    for (const l of set.ledgers) {
+        // `ownSet` built the text on the HEAD of its own time; HEAD may have moved since.
+        const onHead = gitRaw(top, ["show", `HEAD:${l.path}`]);
+        if (onHead.status === 0 && !l.text.startsWith(onHead.stdout)) {
+            return {
+                ok: false,
+                error: `${l.path} changed on HEAD after the run's rows were read — nothing committed; re-run`,
+            };
+        }
+        const blob = gitRaw(top, ["hash-object", "-w", "--stdin"], env, l.text);
+        const upd = gitRaw(top, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${l.path}`], env);
+        if (blob.status !== 0 || upd.status !== 0) {
+            return { ok: false, error: `'git update-index' failed: ${upd.stderr || blob.stderr}` };
+        }
+    }
+    if (o.skipIfEmpty === true && gitRaw(top, ["diff", "--cached", "--quiet"], env).status === 0)
+        return { ok: true, sha: null };
+    const made = gitRaw(top, ["commit", ...(o.allowEmpty === true ? ["--allow-empty"] : []), ...tail], env);
+    return { made, sha: gitRaw(top, ["rev-parse", "HEAD"]).stdout.trim() };
+}
 /**
  * Commit `set` and nothing else: foreign index entries stay staged and foreign
- * files stay out. Plain files go through a pathspec commit; ledger rows, or an
- * empty set, go through a temporary index read from HEAD. With `skipIfEmpty`, no
- * change against HEAD makes no commit (`sha` null). The caller records the SHA.
+ * files stay out. Plain files go through a pathspec commit, for which git itself
+ * holds this checkout's `index.lock`; ledger rows, or an empty set, go through a
+ * temporary index read from HEAD while the lock is held here. No commit replaces
+ * a HEAD its files were not read from. With `skipIfEmpty`, no change against
+ * HEAD makes no commit (`sha` null). The caller records the SHA.
  */
 export function commitOwnSet(cwd, set, message, o = {}) {
     const top = topOf(cwd);
@@ -587,6 +686,7 @@ export function commitOwnSet(cwd, set, message, o = {}) {
         const stagedBefore = new Set(nulList(gitRaw(top, ["diff", "--cached", "--name-only", "-z"]).stdout));
         const tail = ["-m", message];
         let made;
+        let sha = null;
         if (set.ledgers.length === 0 && set.plain.length > 0) {
             const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"]);
             if (add.status !== 0)
@@ -603,27 +703,21 @@ export function commitOwnSet(cwd, set, message, o = {}) {
             ]);
         }
         else {
-            const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
-            if (gitRaw(top, ["rev-parse", "-q", "--verify", "HEAD"]).status === 0) {
-                const read = gitRaw(top, ["read-tree", "HEAD"], env);
-                if (read.status !== 0)
-                    return { ok: false, error: `'git read-tree' failed: ${read.stderr}` };
+            // git takes this lock itself for a pathspec commit; a temporary index needs it taken here.
+            const lock = lockIndex(top);
+            if (!lock.ok)
+                return lock;
+            let from;
+            try {
+                const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
+                from = commitFromHead(top, set, list, env, tail, o);
             }
-            if (set.plain.length > 0) {
-                const add = gitRaw(top, ["add", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], env);
-                if (add.status !== 0)
-                    return { ok: false, error: `'git add' failed: ${add.stderr}` };
+            finally {
+                lock.release();
             }
-            for (const l of set.ledgers) {
-                const blob = gitRaw(top, ["hash-object", "-w", "--stdin"], env, l.text);
-                const upd = gitRaw(top, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${l.path}`], env);
-                if (blob.status !== 0 || upd.status !== 0) {
-                    return { ok: false, error: `'git update-index' failed: ${upd.stderr || blob.stderr}` };
-                }
-            }
-            if (o.skipIfEmpty === true && gitRaw(top, ["diff", "--cached", "--quiet"], env).status === 0)
-                return { ok: true, sha: null };
-            made = gitRaw(top, ["commit", ...(o.allowEmpty === true ? ["--allow-empty"] : []), ...tail], env);
+            if ("ok" in from)
+                return from;
+            ({ made, sha } = from);
             if (made.status === 0 && all.length > 0) {
                 // The real index still holds the pre-commit entries; bring the run's own
                 // (unstaged-by-anyone-else) paths level with the new HEAD.
@@ -646,7 +740,7 @@ export function commitOwnSet(cwd, set, message, o = {}) {
                 gitRaw(top, ["reset", "-q", `--pathspec-from-file=${list}`, "--pathspec-file-nul"]);
             return { ok: false, error: made.stderr || made.stdout.trim() };
         }
-        return { ok: true, sha: gitRaw(top, ["rev-parse", "HEAD"]).stdout.trim() };
+        return { ok: true, sha: sha ?? gitRaw(top, ["rev-parse", "HEAD"]).stdout.trim() };
     }
     finally {
         fs.rmSync(tmp, { recursive: true, force: true });
