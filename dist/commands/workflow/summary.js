@@ -454,7 +454,9 @@ function earlierGuardFix(earlier, current, read) {
         if (/^(?:[A-Z]\)[ \t]*)?Stop\b/.test(str(r.chose) ?? str(r.answer) ?? ""))
             return false;
         const { item, place, title } = questionOf(r);
-        const texts = [r.question, r.chose, r.reason, r.artifact, item?.title, item?.text];
+        // A row with a place comes from `decisions apply`, which checks the question and not the reason.
+        const reason = place === undefined ? r.reason : undefined;
+        const texts = [r.question, r.chose, reason, r.artifact, item?.title, item?.text];
         if (!namesGuardFile(...texts))
             return false;
         const approved = guardFilesIn(...texts);
