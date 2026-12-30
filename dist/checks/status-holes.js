@@ -698,7 +698,13 @@ export function check(rows, contract, options = {}) {
         return item?.kind === "step" ? item.key : "";
     };
     const groupOf = (stepRows) => stepRows.map((r) => r["group"]).find((g) => typeof g === "number");
-    /** True when the run paused or restarted after `key`'s last row before item `before`, and no group started since. */
+    const resumeKeys = new Set([`${workflow}-decision`, `${workflow}-start-workflow`]);
+    // Code and fix steps: their output needs a verify round of its own.
+    const changeKeys = new Set(["plan-tasks", "plan-gaps-remediate", "plan-gaps-remediate-holistic"].map((step) => `${workflow}-${step}`));
+    /**
+     * True when the run paused or restarted after `key`'s last row before item `before`, and since
+     * then no group started and no code or fix step ran after the last pause or restart.
+     */
     const resumedSince = (key, before) => {
         let last = before - 1;
         while (last >= 0 && rowKey(last) !== key)
@@ -706,8 +712,10 @@ export function check(rows, contract, options = {}) {
         if (last < 0)
             return false;
         const since = items.slice(last + 1, before).map((_, i) => rowKey(last + 1 + i));
-        return ((since.includes(`${workflow}-decision`) || since.includes(`${workflow}-start-workflow`)) &&
-            !since.includes(`${workflow}-group-start`));
+        const resumed = since.map((k) => resumeKeys.has(k)).lastIndexOf(true);
+        return (resumed !== -1 &&
+            !since.includes(`${workflow}-group-start`) &&
+            !since.slice(resumed + 1).some((k) => changeKeys.has(k)));
     };
     // Groups whose verify round already journaled `status route`, until the group starts again.
     const routedGroups = new Set();
@@ -774,7 +782,7 @@ export function check(rows, contract, options = {}) {
             v.unit.keys.some((k) => !branchOnly.has(k)) &&
             rowsOf.length > 0 &&
             rowsOf.every((r) => typeof r.step === "string" && branchOnly.has(r.step));
-        // A gate re-run after a pause or restart owes none of the verify step's calls.
+        // A gate re-run after a pause or restart, with no code or fix step since, owes no verify calls.
         const verifyNotOwed = primary !== undefined && primaryRow === undefined && resumedSince(primary, firstRow);
         const required = (c) => {
             if (c.secondary)
