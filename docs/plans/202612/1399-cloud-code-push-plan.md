@@ -21,9 +21,11 @@ The issue numbers its group 1 tasks 1, 2, 6, 7 and 8. This plan numbers them in 
 | TASK 4 | TASK 7 |
 | TASK 5 | TASK 8 |
 
+**The wrapper change is taken out again.** TASKS 2, 6 and 7 changed `bkit-test-awake.mjs`. The Build Challenge found a `MEDIUM` fault in it, and the owner had decided for that case, with ["Q35 A"](https://github.com/cbartens/bkit/issues/1399#issuecomment-8207577156), that the wrapper goes back to its state at `723f2aa7f` and the rest lands without it. TASK 8 does that. Wherever this plan describes the changed wrapper, its 6.4.0 hash and fixture, or the rule of 5 seconds, it describes the state before TASK 8. What stays of those three tasks: the 6.2.0 hash (TASK 2), and the `PATH` lookup in `scripts/ci/bkit-test-powers.mjs` with its test (TASK 6).
+
 ## Success Criteria
 
-- The two open test causes from Codex no longer depend on the machine's speed.
+- The open test cause from Codex in the guard test (TASK 1) no longer depends on the machine's speed. The second one, the wrapper's Ctrl-C test (issue TASK 2, 2 of 80 repeats), is not fixed: it stays open as `awake-cancel-shell-misses-worker-orphaned-before-first-ps` in `docs/failures.jsonl`.
 - The 19 tests that failed on Claude on the web pass there, with no test skipped and no assertion removed. All 20 measured failures pass without the `setpriv` prefix.
 
 The three criteria marked "After TASK GROUP 2" are under `Out of Scope` with that group.
@@ -57,12 +59,12 @@ No task edits these:
 
 No database, route or API contract changes.
 
-**New names:** `scripts/ci/bkit-test-powers.mjs` with its export `startCommand`, `scripts/ci/bkit-test-powers.test.mjs` and the fixture `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`.
+**New names:** `scripts/ci/bkit-test-powers.mjs` with its export `startCommand`, and `scripts/ci/bkit-test-powers.test.mjs`.
 
-**Behaviour that reaches projects (TASK 2):**
+**Behaviour that reaches projects (TASK 2, after TASK 8):**
 
-- The shipped wrapper records the process tree of every `--shell` chain from its start, so it runs `ps` about once a second while the chain runs.
-- `bkit upgrade` replaces an unedited 6.2.0, 6.3.0 or 6.4.0 copy of the wrapper that sits beside the machine-lock script. This extends an existing migration, and rewrites 0 files in this repository through the upgrade (the `scripts/ci/` copy is changed directly).
+- The shipped wrapper is unchanged from 6.4.0.
+- `bkit upgrade` replaces an unedited 6.2.0 copy of the wrapper that sits beside the machine-lock script. This extends an existing migration, and rewrites 0 files in this repository.
 
 **Sensitive-file changes:**
 
@@ -104,6 +106,14 @@ The rule after a Ctrl-C (TASK 7). The owner approved it on 30 December 2026: ["Q
 - `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs` (TASK 7), the same bytes: after a Ctrl-C at a terminal, a leftover process has 5 seconds to end by itself, then each one still there gets one `SIGTERM`. The code that tells shells from programs goes away, with its second `ps` call. When a chain ends through a `SIGINT`, the wrapper waits 50 ms, so that it handles its own `SIGINT` first.
 - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-awake.test.mjs` (TASK 7), the same bytes: new tests, and new expectations for tests that this build added. No test that existed at `723f2aa7f` changes.
 
+The return to `723f2aa7f` (TASK 8). The owner decided it with the same "Q35 A", for a finding above `LOW`, and the manager of run #1147 confirmed on 30 December 2026 that the Build Challenge counts as such a review:
+
+- `.bkit/templates/scripts/ci/bkit-test-awake.mjs` and `scripts/ci/bkit-test-awake.mjs`: the bytes of `723f2aa7f` again.
+- `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` and `scripts/ci/bkit-test-awake.test.mjs`: the tests of TASKS 2, 6 and 7 go. The two `isRunning` assertions of TASK 4 and the test of TASK 8 are the only differences from `723f2aa7f`.
+- `.bkit/core/engine/install/modules/core.ts` with `dist/install/modules/core.js`: the 6.4.0 hash goes, the 6.2.0 hash stays.
+- `.bkit/core/engine/install/modules/core.integration.test.ts` and `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`: the 6.4.0 upgrade test and its fixture go.
+- `.bkit/core/.bkit/templates.md`, with `.bkit/templates.md` and `.bkit/version` as `bkit upgrade` renders them: the sentence on leftover processes goes.
+
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 
 ## Edge Cases
@@ -113,18 +123,13 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| Ctrl-C arrives in the first second of a `--shell` chain | The worker is still found |
 | The wrapper's own process list fails after a signal | As today: report it and wait, with no signal to a process it could not list |
 | `root` on Linux without `setpriv` | The command starts unchanged |
 | A process already started without the two powers starts another through the script | It starts (checked on this machine: nested `setpriv` exits 0) |
 | macOS, Windows or a non-`root` user | The command starts unchanged |
-| A `PATH` folder may not be entered | The run and its exit code are the same as without that folder (TASK 6) |
-| Ctrl-C at a terminal while a helper runs in its own session | The helper gets `SIGINT` when it is a live shell's own child. Once its parent has ended, it gets one `SIGTERM` if it still runs 5 seconds after the Ctrl-C (TASK 7) |
-| A shell starts a job with `&` and then replaces itself, with `exec` or by itself (`dash`, `zsh`) | The job gets one `SIGTERM` like any other leftover process (TASK 7) |
-| The chain ends before the wrapper has handled its own `SIGINT` | The wrapper still stops what is left (TASK 7) |
-| A chain exits 130 by itself, with no Ctrl-C | Its background processes are left alone (TASK 7) |
-| A leftover process needs more than 5 seconds of cleanup after a Ctrl-C | It gets its `SIGTERM` before it has finished; the owner accepted that with "Q35 A" (TASK 7) |
-| A leftover process ignores `SIGTERM` | The wrapper waits for it, as after any other cancellation (TASK 7) |
+| A `PATH` folder may not be entered | `scripts/ci/bkit-test-powers.mjs` starts the command all the same (TASK 6) |
+| Ctrl-C at a terminal while a background job runs | As at `723f2aa7f`: the wrapper ends, and the job keeps running (TASK 8) |
+| Ctrl-C on a program that dies at once and gives the terminal back to the shell | The wrapper ends within 8 seconds (TASK 8) |
 
 ## Derived Test Matrix
 
@@ -132,25 +137,13 @@ The issue's rows all move with TASK GROUP 2. These are the plan's rows for group
 | Test description | Type | Target file | Task |
 | --- | --- | --- | --- |
 | The guard answers with a firm refusal for a 56 KB command that also writes a protected file, whatever the machine's speed | Unit | `.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts` | 1 |
-| After Ctrl-C the wrapper waits for a worker whose parent exits before `ps` answers | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 2 |
-| `bkit upgrade` replaces an unedited copy of the wrapper text that TASK 2 replaces | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 2 |
 | `bkit upgrade` from the packed package replaces an unedited 6.2.0 copy of the wrapper | Manual | none: the packed-package run of TASK 2 | 2 |
 | The hook tests without `direnv` pass when a stand-in for `rm` comes first on `PATH` | Integration | `.bkit/core/engine/audits/templates/husky-pre-push.integration.test.ts` | 3 |
 | A finished process that is not cleared yet counts as stopped | Integration | `.bkit/core/engine/audits/templates/machine-lock.integration.test.ts` | 4 |
 | As `root` on Linux bkit's own test commands start without the two file-permission powers, and for any other user or system the command is unchanged | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 5 |
 | A full check runs the new script's test | Manual | none: the output of `pnpm bkit:test:awake` names both tests | 5 |
-| replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once | Integration | `.bkit/core/engine/install/modules/core.integration.test.ts` | 6 |
-| a PATH folder that may not be entered changes nothing about a --shell run | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
-| a Ctrl-C at a terminal also stops a recorded process outside the terminal's group | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
-| a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
-| a Ctrl-C at a terminal lets a worker finish its cleanup after its runner has exited, with no TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 6 |
-| a Ctrl-C at a terminal also stops a recorded process outside the terminal's group | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
-| a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
-| a Ctrl-C at a terminal stops the chain's own background job and leaves nothing running | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
-| a Ctrl-C at a terminal stops a background program and its child that both ignore INT, with one TERM each | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
-| a Ctrl-C at a terminal stops the job of a shell that replaced itself with exec | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
-| a Ctrl-C at a terminal lets a nested script's background job finish its cleanup, with no TERM | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 7 |
 | starts the command when a PATH folder may not be entered | Unit | `scripts/ci/bkit-test-powers.test.mjs` | 6 |
+| a Ctrl-C ends the wrapper when the program that started it dies at once and the shell takes the terminal back | Unit | `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` | 8 |
 
 ## Open Questions & Assumptions
 
@@ -169,7 +162,7 @@ Found while planning:
 - **Files outside the session's first allowed list:** the owner allowed these three on 29 December 2026 (["Q19 A, Q20 A"](https://github.com/cbartens/bkit/issues/1399#issuecomment-8201310371)).
   - `.bkit/core/engine/audits/repo/package-json.test.ts`: without the fixture change, three `bkit:generate` tests fail on the new start.
   - `tests/fixtures/machine-lock/bkit-test-awake-6.4.0.mjs.txt`: a byte copy of today's template, to prove the new hash.
-  - `docs/migrations.md`: the migration's release range becomes `6.1.0-6.4.x`.
+  - `docs/migrations.md`: the migration's release range becomes `6.1.0-6.4.x` (TASK 8 sets it back to `6.1.0-6.2.x`).
 - **Correction:** the issue names three `process.kill(pid, 0)` checks in the wrapper's test. The one near line 2000 is inside `isRunning`, which already reads `/proc/{pid}/stat` on Linux and counts `Z` as stopped. Two change, near lines 2337 and 2357. They then accept a finished process that is not cleared yet, which is what the task asks.
 - **Limit:** the upgrade reaches the wrapper only where `scripts/ci/bkit-machine-lock.sh` exists.
 - **Out of this build:** no full gate runs `scripts/ci/bkit-test-limits.test.mjs` or `scripts/gate/bkit-gate-changed.test.mjs`. The changed-files gate runs them when a changed file is named in them. The gap is recorded as one row in `docs/failures.jsonl`. The new script's test does run in the full gate, through `bkit:test:awake`.
@@ -235,7 +228,7 @@ Found while planning:
 
 <!-- bkit:task 2 start -->
 
-- [x] **TASK 2:** Make the wrapper find every worker after Ctrl-C (issue TASK 2)
+- [x] **TASK 2:** Make the wrapper find every worker after Ctrl-C (issue TASK 2) — built, then taken out again by TASK 8, except the 6.2.0 hash
   - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: know the process tree before the signal arrives. Add the recorded processes that still run (same pid and start time) to its own list; a record already being taken when the signal arrives counts. When its own list cannot be had, behave as today
   - **UPDATE:** `runAwake` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: record a `--shell` chain's tree from the start of the command, often enough to hold a worker signalled in the first second, and stop recording when the command closes
   - **UPDATE:** `holdLimit` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: share its tracking instead of copying it. Do not send the record's `ps` calls through `spawnSync` (see `lookupFailurePreload` in the test file)
@@ -252,9 +245,7 @@ Found while planning:
     - both copies of the wrapper and of its test are identical; `pnpm bkit:test:file .bkit/core/engine/install/modules/core.integration.test.ts`, `pnpm bkit:test:file .bkit/core/engine/audits/repo/test-file-script.integration.test.ts`, `pnpm bkit:test:awake` and `pnpm bkit:check:dist` pass
     - installed from the packed tarball in an empty folder, after `bkit install`, `bkit upgrade` replaces the fixture's text beside a machine-lock script with the new wrapper, and `bkit check` passes
     - the same packed run replaces an unedited 6.2.0 wrapper too, with the text from `git show v6.2.0:.bkit/templates/scripts/ci/bkit-test-awake.mjs` (hash `4e3f08ea380afcd93d46f194aa637b015cd47254cfc302b30fd18118bf88a202`); no second fixture is added
-  - **TEST FIRST:**
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `waits for a worker whose parent exits before ps answers` fails on the wrapper ending while its worker still cleans up, "the wrapper returned before its worker finished" (only the wrapper under test gets the slowed `ps`; the signal is sent after the record had time to see the worker; no time limit is raised)
-    - `.bkit/core/engine/install/modules/core.integration.test.ts` `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once` fails on the unedited 6.4.0 copy being left as it is
+  - **TEST FIRST:** n/a — taken out again by TASK 8, with both of its tests; `build-tests-red-1-1.md` and `build-tests-green-1-1.md` keep their results
 
 <!-- bkit:task 2 end -->
 
@@ -318,7 +309,7 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
 
 <!-- bkit:task 6 start -->
 
-- [x] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for
+- [x] **TASK 6:** Keep the record of processes from changing a run, and signal every process the wrapper waits for — built, then taken out again by TASK 8, except the change to `scripts/ci/bkit-test-powers.mjs`
   - **UPDATE:** `psBinary` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: a `PATH` folder whose lookup throws counts as not holding `ps` (`statSync` with `throwIfNoEntry: false` still throws `EACCES` and `ELOOP`)
   - **UPDATE:** `readTable` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: resolve `null` on any error, a throw from starting `ps` included
   - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: with its call in `forward`, read the process group in the same `ps` call. On a Ctrl-C at a terminal, send `SIGINT` to a live shell's own children outside the wrapper's group, and never a `SIGTERM` to the chain's own shell. TASK 7 holds the rule for a process whose parent has ended
@@ -340,18 +331,13 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
     - `SHIPPED_AWAKE_HASHES` is unchanged, because `6376d83ab` was never released
     - a `ps` that hangs after the chain has ended (a LOW finding) is fixed only if the changes above fix it; otherwise it has one row in `docs/deferrals.jsonl`
   - **TEST FIRST:**
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a PATH folder that may not be entered changes nothing about a --shell run` fails on the wrapper ending with exit 1 while its chain goes on (the folders on `PATH` are one with mode 000 and one link to itself, which throws for `root` too)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper, whose parent has ended, not getting one `SIGTERM` (a real pseudo-terminal; where the system has no tool for one, the skip names the missing tool)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM` fails on the wrapper waiting for a job that ignores `SIGINT` and got no `SIGTERM` (the same pseudo-terminal)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal lets a worker finish its cleanup after its runner has exited, with no TERM` fails on the worker getting a `SIGTERM` during its cleanup (the same pseudo-terminal)
-    - `scripts/ci/bkit-test-powers.test.mjs` `starts the command when a PATH folder may not be entered` fails on the script ending with an error instead of starting the command (the same two folders)
-    - `.bkit/core/engine/install/modules/core.integration.test.ts` `replaces a shipped 6.4.0 bkit-test-awake.mjs beside the machine-lock copy, the same write in dry run, once` fails on the unedited 6.4.0 copy being left as it is (taken over from TASK 2 only because its stored copy is now named `.mjs.txt`; TASK 2 already makes it pass, so its failure is shown by the replay against the old code)
+    - `scripts/ci/bkit-test-powers.test.mjs` `starts the command when a PATH folder may not be entered` fails on the script ending with an error instead of starting the command (the folders on `PATH` are one with mode 000 and one link to itself, which throws for `root` too)
 
 <!-- bkit:task 6 end -->
 
 <!-- bkit:task 7 start -->
 
-- [x] **TASK 7:** Give leftover processes 5 seconds after a Ctrl-C, then stop each with one `SIGTERM`
+- [x] **TASK 7:** Give leftover processes 5 seconds after a Ctrl-C, then stop each with one `SIGTERM` — built, then taken out again by TASK 8
   - **UPDATE:** `cancelShell` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: after a Ctrl-C at a terminal, a tracked process whose parent has ended, never the chain's own shell, gets one `SIGTERM` once 5 seconds have passed. The 5 seconds are a fixed constant with no setting. The rule no longer asks whether the parent was a shell, which group the process is in, or what its parent got
   - **UPDATE:** `runAwake` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: when a `--shell` chain closes with exit code 130 or by the signal `SIGINT`, wait 50 ms before `await cleanup`, so that the wrapper handles its own `SIGINT` first. The cancel starts only from the signal, never from the exit code
   - **UPDATE:** `recordTree` in `.bkit/templates/scripts/ci/bkit-test-awake.mjs`: record and return only the tree. Take out `noteParents`, `SHELL`, `noteShells` and what only they used, for example a `readPs` left with one caller
@@ -372,14 +358,23 @@ This is this plan's second group. It is not the issue's TASK GROUP 2, which stay
     - both copies of the wrapper and of its test are identical; `pnpm bkit:test:awake` passes; `SHIPPED_AWAKE_HASHES` is unchanged
     - each case ran at least 20 times on Linux, some of them under load, with nothing left running
     - limit accepted by the owner with "Q35 A": no further rule is added. If the manager's review finds anything above LOW, the wrapper goes back to its state at `723f2aa7f`
-  - **TEST FIRST:**
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal also stops a recorded process outside the terminal's group` fails on the detached helper getting its `SIGTERM` at once instead of 5 seconds after the Ctrl-C (taken over from TASK 6)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background job that a nested script started, with one TERM` fails on the job getting its `SIGTERM` at once instead of 5 seconds after the Ctrl-C (taken over from TASK 6)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops the chain's own background job and leaves nothing running` fails on the wrapper ending at once instead of 5 seconds after the Ctrl-C
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops a background program and its child that both ignore INT, with one TERM each` fails on the program getting its `SIGTERM` at once instead of 5 seconds after the Ctrl-C
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal stops the job of a shell that replaced itself with exec` fails on the wrapper still waiting for `sleep 25` 8 seconds after the Ctrl-C (`sleep 25 & exec sleep 60` in a nested script)
-    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C at a terminal lets a nested script's background job finish its cleanup, with no TERM` fails on the job getting a `SIGTERM` during its 2 seconds of cleanup
+  - **TEST FIRST:** n/a — taken out again by TASK 8, with its tests; `build-tests-red-2-4.md` and `build-tests-green-2-3.md` keep their results
 
 <!-- bkit:task 7 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 8 start -->
+
+- [ ] **TASK 8:** A Ctrl-C on a program that dies at once, as `git push` does while its hook runs, leaves the wrapper waiting in the background for as long as a leftover background job lives, which for a server is forever
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/templates/scripts/ci/bkit-test-awake.mjs:364` · **Round:** 1
+  - **DONE WHEN:** the recorded owner decision "Q35 A" (Q1 = B in `build-decision-1-2.md`) settles this: after a finding above `LOW`, the wrapper goes back to its state at `723f2aa7f`, and no further rule is added. Both copies of the wrapper hold that text again (hash `4bc1c11e9f053fe7eda0f3f894b982a885d8491953a09a54e31cee8f7d2e57e8`). What only the changed wrapper needed goes with it: its tests in both copies of the test file, the 6.4.0 hash with its fixture and its upgrade test, and the sentences in `docs/testing.md`, `docs/migrations.md` and `.bkit/core/.bkit/templates.md` with its installed copy. The 6.2.0 hash and the two `isRunning` assertions of TASK 4 stay. After a Ctrl-C whose parent dies at once, the wrapper ends within 8 seconds
+  - **TEST FIRST:**
+    - `.bkit/templates/scripts/ci/bkit-test-awake.test.mjs` `a Ctrl-C ends the wrapper when the program that started it dies at once and the shell takes the terminal back` fails on the wrapper still waiting for `sleep 25` 8 seconds after the Ctrl-C (`sleep 25 & sleep 60` on a pseudo-terminal; the wrapper's parent leads the terminal's foreground group with the default `SIGINT` action, and the session leader takes the terminal back as soon as that parent has died; the test asserts only that the wrapper ends, and stops the job itself)
+
+<!-- bkit:task 8 end -->
+<!-- bkit:group 3 end -->
