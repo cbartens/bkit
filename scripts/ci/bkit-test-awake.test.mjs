@@ -2355,6 +2355,71 @@ test(
   },
 );
 
+test(
+  "a normal end of a --shell chain sends a recorded background process no signal",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.ok(realPs, "the fixture needs a ps to stand behind");
+    const base = resolve("tmp");
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, "awake-left-"));
+    const file = (name) => join(dir, name);
+    t.after(() => {
+      const pid = existsSync(file("pid-job")) ? Number(readFileSync(file("pid-job"), "utf8")) : 0;
+      if (pid && isRunning(pid)) process.kill(pid, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    });
+    // Logs every signal it gets, and runs on.
+    writeFileSync(
+      file("job.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+        process.on(signal, () => fs.appendFileSync(path.join(__dirname, "signals"), signal + "\\n"));
+      fs.writeFileSync(path.join(__dirname, "pid-job"), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
+    );
+    // Only the wrapper gets this `ps`: it notes each process whose command the wrapper asks for,
+    // and the wrapper asks only for processes that it has recorded.
+    const bin = file("bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "ps"),
+      [
+        "#!/bin/sh",
+        `case "$*" in *args=*) echo "$*" >> ${quote(file("recorded"))} ;; esac`,
+        `exec ${quote(realPs)} "$@"`,
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    // The chain ends only once the job is in the record.
+    const chain = [
+      `${quote(process.execPath)} job.cjs >/dev/null 2>&1 &`,
+      'until [ -e pid-job ] && grep -qsw "$(cat pid-job)" recorded; do sleep 0.05; done',
+    ].join("\n");
+
+    const result = spawnSync(process.execPath, [script, "--shell", chain], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: FIXTURE_DEADLINE_MS,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const jobPid = Number(readFileSync(file("pid-job"), "utf8"));
+    // Time for a signal sent as the wrapper ended to reach the job's log.
+    await delay(300);
+
+    assert.equal(existsSync(file("signals")), false, "the job gets no signal");
+    assert.equal(isRunning(jobPid), true, "the job runs on");
+  },
+);
+
 /**
  * A folder for a run of the wrapper on a new terminal, or null after skipping `t` where none can
  * be had. A process that writes its number to `pid-{name}` there is checked and cleaned up by name.
