@@ -36,3 +36,11 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:06:31Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt","artifact","number","post","title","message"]}
 {"type":"engine-action","action":"comment","key":"build/1/build-install-skills/-/1/comment","hash":"89999e27e175ec3408266f8fad1bd1c4051b3617ce7232240a2dfbd1648336a5","ref":"https://github.com/cbartens/bkit/issues/1321#issuecomment-8206918755","at":"2026-12-30T02:06:32Z"}
 {"type":"step-done","workflow":"build","step":"build-install-skills","status":"DONE","at":"2026-12-30T02:06:32Z","parentSha":"1faa85c032eadf10d5b42d213ad63ad4884aba18","artifacts":["docs/plans/202612/logs/1321-commit-lint-staged/build-install-skills.md"],"attempt":1}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:06:35Z","noun":"context","verb":"brief","flags":["plan","next","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:06:35Z","noun":"status","verb":"route","flags":["step","group","file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:06:39Z","noun":"steps","verb":"done","flags":["workflow","step","file","group","commit"]}
+{"type":"step-done","workflow":"build","step":"build-group-start","status":"DONE","at":"2026-12-30T02:06:39Z","parentSha":"09f251d0317dc11b163d35c887c5bdc39ebe444b","artifacts":[],"group":1,"uncommitted":true}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:06:39Z","noun":"context","verb":"brief","flags":["plan","group","tests-only","dir","file","note-file"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T02:09:05Z","noun":"steps","verb":"finish","flags":["workflow","step","file","attempt-of","group","plan","agent","artifact","number","post","title","message"]}
+{"type":"engine-action","action":"comment","key":"build/1/build-plan-tests/1/1/comment","hash":"9310cfa62083d556caa88849341d51b7dd83a489769ffbcb0c95a8b69b85e947","ref":"https://github.com/cbartens/bkit/issues/1321#issuecomment-8206974594","at":"2026-12-30T02:09:07Z"}
+{"type":"step-done","workflow":"build","step":"build-plan-tests","status":"DONE","at":"2026-12-30T02:09:07Z","parentSha":"09f251d0317dc11b163d35c887c5bdc39ebe444b","artifacts":["docs/plans/202612/logs/1321-commit-lint-staged/build-plan-tests-1-log.md"],"verdict":"PASS","attempt":1,"group":1}
