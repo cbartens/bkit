@@ -187,7 +187,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** One agent's commit is refused for a lint error, and lint-staged's revert wipes an edit that another agent wrote to a tracked file in the same checkout during the run
+- [x] **TASK 4:** One agent's commit is refused for a lint error, and lint-staged's revert wipes an edit that another agent wrote to a tracked file in the same checkout during the run
       **Severity:** HIGH · **Class:** architectural · **Fixable:** true · **Location:** `.lintstagedrc.json:6` · **Round:** 1
   - **CREATE:** `scripts/gate/bkit-check-staged.mjs`: the check on a private copy of the staged files
   - **UPDATE:** `package.json`: `bkit:gate:format` runs `node scripts/gate/bkit-check-staged.mjs` first, then `lint-staged` as today
@@ -206,7 +206,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 <!-- bkit:task 4 end -->
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** An agent commits a long line in an OpenCode or Antigravity hook driver after rendering, the commit hook rewraps the source, and the committed mirror no longer matches it
+- [x] **TASK 5:** An agent commits a long line in an OpenCode or Antigravity hook driver after rendering, the commit hook rewraps the source, and the committed mirror no longer matches it
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.lintstagedrc.json:7` · **Round:** 1
   - **DONE WHEN:** staged `.bkit/core/.opencode/plugin/*.js` and `.bkit/core/.agents/plugins/bkit/hooks/*.cjs` files are checked with `prettier --check` by the script of TASK 4 and never rewritten; the catch-all leaves both paths out; the `bkit-only` edits in `dogfood-templates.test.ts` record the change; the `Pre-commit:` line of `docs/deployments.md` names both paths. The owner's "Q49 A" covers both paths (`docs/plans/202612/logs/1321-commit-lint-staged/build-decision-1-3.md` Q2)
   - **DEPENDS ON:** 4
@@ -216,7 +216,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 <!-- bkit:task 5 end -->
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Another agent makes an engine function async in an unstaged file, and a commit of a clean test that calls it is refused
+- [x] **TASK 6:** Another agent makes an engine function async in an unstaged file, and a commit of a clean test that calls it is refused
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** true · **Location:** `.lintstagedrc.json:6` · **Round:** 1
   - **DONE WHEN:** an unstaged change to an imported engine file no longer decides whether a staged file passes, because the script of TASK 4 lints the private copy (owner, "Q49 A"). The first `Edge Cases` row of this plan stays as it is
   - **DEPENDS ON:** 4
@@ -226,7 +226,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 <!-- bkit:task 6 end -->
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** A refused commit silently deletes an edit that another agent saved in the same checkout while the check ran
+- [x] **TASK 7:** A refused commit silently deletes an edit that another agent saved in the same checkout while the check ran
       **Severity:** MEDIUM · **Class:** architectural · **Fixable:** true · **Location:** `.lintstagedrc.json:7` · **Round:** 1
   - **DONE WHEN:** closed by TASK 4 (owner, "Q49 A"): a refused commit leaves every edit saved during the check in the checkout
   - **DEPENDS ON:** 4
