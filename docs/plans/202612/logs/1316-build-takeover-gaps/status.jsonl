@@ -25,3 +25,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T00:36:53Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T00:36:53Z","reason":"decision"}
 {"workflow":"build","at":"2026-12-30T00:44:30Z","file":"docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-1.md","type":"decision-counts","provenance":2}
+{"workflow":"build","at":"2026-12-30T01:59:55Z","file":"docs/plans/202612/logs/1316-build-takeover-gaps/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-30)","by":"owner","questionHash":"a757bdd774c7d33f68604233c63af60455771037d58da2ee3ff6ccd9141122ad"}
