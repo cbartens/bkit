@@ -210,6 +210,15 @@ describe("bkit-text-ceiling check", () => {
     expect(r.out).toContain("yes in chat");
   });
 
+  it("a failed word check names the manager's share of a raise", () => {
+    const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 }, { workflows: 8, prompts: 5 });
+    const r = run(["check"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("Only the owner approves a raise");
+    expect(r.out).toMatch(/the manager may/);
+    expect(r.out).toContain("250 words per issue");
+  });
+
   it("passes when a total equals its ceiling", () => {
     const fx = makeFixture({ "a.md": 10 }, { "p.md": 5 });
     const r = run(["check"], fx);

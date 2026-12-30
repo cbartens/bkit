@@ -1436,6 +1436,30 @@ describe("managed-run ask-point authority", () => {
     }
   });
 
+  it("the sensitive-file Fix now row is the manager's and the pause rows say what the engine cannot recognise", () => {
+    for (const doc of [CORE_WORKFLOWS_DOC, RENDERED_WORKFLOWS_DOC]) {
+      const { rows } = parseAuthorityTable(readRepo(doc), doc);
+      const byPoint = new Map(rows.map((r) => [r.point, r]));
+      const blocked = byPoint.get("prompt:sensitive-file-blocked");
+      const fixNow = byPoint.get("prompt:sensitive-file-fix-now");
+      expect(blocked, `${doc}: missing prompt:sensitive-file-blocked row`).toBeDefined();
+      expect(fixNow, `${doc}: missing prompt:sensitive-file-fix-now row`).toBeDefined();
+      expect.soft(fixNow!.group, `${doc}: Fix now group`).toBe("2");
+      expect.soft(fixNow!.attribution, `${doc}: Fix now record`).toBe(blocked!.attribution);
+      // The last column stays as it was.
+      expect
+        .soft(fixNow!.why, `${doc}: Fix now reason`)
+        .toBe(
+          "The override takes only a recorded answer: the owner's, or a manager's that the engine allowed.",
+        );
+      for (const point of ["workflow:build.sensitive-file", "workflow:debug.sensitive-file"]) {
+        const why = byPoint.get(point)?.why;
+        expect.soft(why, `${doc}: ${point}`).toMatch(/recogni[sz]es by name/);
+        expect.soft(why, `${doc}: ${point}`).toMatch(/asks the owner about any other/);
+      }
+    }
+  });
+
   it("plan review is owner-only only when saved ask is enabled", () => {
     const core = parseAuthorityTable(readRepo(CORE_WORKFLOWS_DOC), CORE_WORKFLOWS_DOC);
     const rendered = parseAuthorityTable(readRepo(RENDERED_WORKFLOWS_DOC), RENDERED_WORKFLOWS_DOC);

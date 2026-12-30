@@ -1783,6 +1783,116 @@ describe("whoMayAnswer", () => {
     }
   });
 
+  /** Expects the owner for each file, both as a `Fix now` and as a plan review's `Accept`. */
+  const expectOwnerOnly = (files: readonly string[]) => {
+    for (const file of files) {
+      const d = whoPause({
+        question: "VERIFY_GAPS",
+        from: "verify",
+        items: [protectedItem(2, file)],
+      });
+      expect.soft(whoMayAnswer(d.read, d.rel, d.item(2), "Fix now").by, file).toBe("owner");
+      const review = listingReview(`\`${file}\` — change it`);
+      expect
+        .soft(whoMayAnswer(review.read, review.rel, review.item(1), "Accept").by, file)
+        .toBe("owner");
+    }
+  };
+
+  it("the owner keeps named env files, key files and the other CI and deployment files", () => {
+    expectOwnerOnly([
+      "config/prod.env",
+      ".aws/credentials",
+      ".travis.yml",
+      "bitbucket-pipelines.yml",
+      "deploy.sh",
+      ".buildkite/pipeline.yml",
+      "cloudbuild.yaml",
+      "config/master.key",
+      "certs/server.pem",
+      "id_rsa",
+      "service-account.json",
+      "bin/deploy",
+      "Procfile",
+      "render.yaml",
+      "Pulumi.yaml",
+    ]);
+    for (const file of ["process.env", "import.meta.env", "docs/deployments.md"]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
+  });
+
+  it("host permission and hook registration files stay with the owner", () => {
+    const hostFiles = [
+      ".claude/settings.json",
+      ".cursor/hooks.json",
+      ".cursor/cli.json",
+      ".codex/hooks.json",
+      ".codex/rules/bkit.rules",
+      ".opencode/opencode.json",
+      ".agents/plugins/bkit/hooks.json",
+    ];
+    expectOwnerOnly([...hostFiles.map((file) => `.bkit/shared/${file}`), ...hostFiles]);
+    expect(OWNER_ONLY_PROTECTED_PATH.test("scripts/gate/bkit-text-ceiling.mjs")).toBe(false);
+  });
+
+  it("CI, deployment and secret files of other common hosts stay with the owner", () => {
+    expectOwnerOnly([
+      "bitbucket-pipelines.yml",
+      ".drone.yml",
+      "buildspec.yml",
+      "railway.json",
+      "firebase.json",
+      "cdk.json",
+      "charts/app/values.yaml",
+      "config/deploy.yml",
+      "tools/deploy.sh",
+      "config/secret.json",
+      ".sops.yaml",
+    ]);
+    for (const file of [
+      "process.env",
+      "import.meta.env",
+      ".github/ISSUE_TEMPLATE/bug.md",
+      "docs/releases.md",
+      "docs/deployments.md",
+      "docs/security.md",
+      ".bkit/core/engine/commands/workflow/decisions.ts",
+    ]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
+  });
+
+  it("the owner keeps the CI, secret and script files that the landing review of group 2 listed", () => {
+    expectOwnerOnly([
+      ".travis.yml",
+      "bitbucket-pipelines.yml",
+      ".buildkite/",
+      ".drone.yml",
+      "secret.json",
+      "config/secret.yml",
+      ".secrets",
+      "certs/server.pem",
+      "config/master.key",
+      "id_rsa",
+      "id_ed25519",
+      "deploy.sh",
+      "bin/deploy.sh",
+      "release.sh",
+      "bin/release.sh",
+    ]);
+    for (const file of [
+      "src/publish.ts",
+      "docs/releases.md",
+      "docs/deployments.md",
+      "docs/security.md",
+      ".bkit/core/engine/audits/repo/release-workflow.test.ts",
+      "scripts/gate/bkit-text-ceiling.mjs",
+    ]) {
+      expect.soft(OWNER_ONLY_PROTECTED_PATH.test(file), file).toBe(false);
+    }
+  });
+
   it("an unknown pause question is the owner's and reads unclassified", () => {
     const d = whoPause({
       question: "SOMETHING_NEW",

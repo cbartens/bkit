@@ -10611,6 +10611,47 @@ describe("bkit decisions record --workflow=debug --by=manager", () => {
     });
   });
 
+  it("record --by=manager refuses a host permission or hook registration file", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    bindManagedRun(root);
+    const approve = (target: string) =>
+      run(
+        [
+          "decisions",
+          "record",
+          `--file=${status}`,
+          "--workflow=debug",
+          "--by=manager",
+          `--question=Q1 — Sensitive file: ${target}`,
+          "--chose=A) Approve",
+          "--step=5",
+          "--reason=the edit is inside the approved issue",
+        ],
+        root,
+      );
+
+    const hostFiles = [
+      ".claude/settings.json",
+      ".cursor/hooks.json",
+      ".cursor/cli.json",
+      ".codex/hooks.json",
+      ".codex/rules/bkit.rules",
+      ".opencode/opencode.json",
+      ".agents/plugins/bkit/hooks.json",
+    ];
+    for (const target of [...hostFiles.map((file) => `.bkit/shared/${file}`), ...hostFiles]) {
+      const denied = await approve(target);
+      expect.soft(denied.code, `${target}: ${denied.err}`).toBe(EXIT_OWNER_ONLY);
+    }
+    expect(answerRows(status)).toEqual([]);
+
+    // The control: the same approval of another protected file is recorded.
+    const ok = await approve("scripts/gate/bkit-text-ceiling.mjs");
+    expect(ok.code, ok.err).toBe(0);
+    expect(answerRows(status)).toHaveLength(1);
+  });
+
   it("decisions record and apply --by=manager bind managedRunFor and evidence lookup to the target file checkout and refuse cross-repo, outside-checkout, and worktree-superseded owner decisions", async () => {
     const words = "Split is right";
     const urlEvidence = "https://github.com/cbartens/bkit/issues/1360#issuecomment-8106575762";
