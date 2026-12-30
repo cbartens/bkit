@@ -43,7 +43,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | A group gate fails and its report names no failing test, or its list of failing tests is cut | A fix round, as today |
 | The gate runs again after a pause and is red only on tests of a later group | The build goes on to that group |
 | The input writes conditions as bare lines, and the plan makes each line a bullet | Refused, because Markdown reads the lines as one paragraph. The converter gets its one retry. |
-| A `Success Criteria` heading follows a code block without its own closing marks in the same part of the input | `plan-check` exits 1, says that it could not read the input and names the line where the block opens |
+| The input holds a `Success Criteria` heading or a `Decided (owner …)` line that the reader misses, such as one after a code block without its own closing marks in the same part, or directly below an HTML line | `plan-check` exits 1, says that it could not read the input and names the first such line |
 
 ## Derived Test Matrix
 
@@ -69,6 +69,9 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 | plan-check ignores a multi-line HTML comment in the criteria | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check accepts rare Markdown forms that change nothing | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check refuses a change inside rare Markdown forms | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
+| plan-check says it could not read an input whose criteria heading the parser misses | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
+| plan-check refuses a change in a wide table row, a link title or a decision below a table | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
+| plan-check accepts a link text with emphasis and an escaped bracket | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 8 |
 | plan-check refuses a condition with words added before or after it | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 9 |
 | plan-check accepts a condition with emphasis marks on part of a word | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 13 |
 | plan-check says it could not read an input whose code block holds a line that leaves its list item | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 14 |
@@ -287,7 +290,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 8:** A converted plan that kept every condition is refused twice over formatting alone, and the build ends in the Failure Path
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1284` · **Round:** 1
-  - **DONE WHEN:** a condition is found when it differs from the plan only in line wraps, emphasis marks, link brackets or table padding, text inside an HTML comment is no condition, and a missing or changed condition is still refused. **How (owner, 2026-12-30, "Q67 A", [Q67](https://github.com/cbartens/bkit/issues/1316#issuecomment-8214780884)):** the Markdown parser `marked` reads both texts, and a short reader over its tokens replaces `markdownBlocks`, `plainText`, `withoutComments`, `EMPHASIS` and every other hand-written Markdown pattern of the plan check. The exceptions of Q63 A no longer apply. **Known limit:** conditions written as bare lines below each other are refused when the plan makes each line a bullet, because Markdown reads such lines as one paragraph
+  - **DONE WHEN:** a condition is found when it differs from the plan only in line wraps, emphasis marks, link brackets or table padding, text inside an HTML comment is no condition, and a missing or changed condition is still refused. **How (owner, 2026-12-30, "Q67 A", [Q67](https://github.com/cbartens/bkit/issues/1316#issuecomment-8214780884)):** the Markdown parser `marked` reads both texts, and a short reader over its tokens replaces `markdownBlocks`, `plainText`, `withoutComments`, `EMPHASIS` and every other hand-written Markdown pattern of the plan check. The exceptions of Q63 A no longer apply. **Known limit:** conditions written as bare lines below each other are refused when the plan makes each line a bullet, because Markdown reads such lines as one paragraph. **Safety rule (manager, 2026-12-30):** the check counts two kinds of lines in the raw input without its comments: lines that look like a `Success Criteria` heading (any marks or spaces around the two words, nothing else on the line), minus those inside a code block that has its own closing marks, and lines that start with `Decided (owner`, any marks before it. When either number differs from what the reader returned, `tests plan-check` exits 1 with "could not read the input" and the number of the first such line. A table row is read from its raw line, so a cell beyond the header still counts. A link keeps its address and its title unless its text equals the address and it has no title. The reader with the rule stays under 90 lines
   - **UPDATE:** `package.json`: `marked` as a runtime dependency with the exact version `18.4.4` (approved by the owner with "Q67 A")
   - **UPDATE:** `pnpm-lock.yaml`: the entries of `marked`, written by pnpm (approved by the owner with "Q67 A")
   - **UPDATE:** `docs/technology.md`: name `marked` and what it reads
@@ -298,6 +301,9 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check ignores a multi-line HTML comment in the criteria` fails on an `accepted` problem for the comment's text
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts rare Markdown forms that change nothing` fails on an `accepted` problem for a bold mark beside an underscore, and for a wrap before a number or a table bar
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a change inside rare Markdown forms` fails on exit 0 for a changed number at a line start, text after an escaped comment marker, underscores in two table cells, marks inside a double-backtick span, and literal asterisks
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose criteria heading the parser misses` fails on exit 0 for a heading directly below `</details>` and for one with a non-breaking space. Control: a `Success Criteria` heading inside a closed code block and one inside a comment are still ignored
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a change in a wide table row, a link title or a decision below a table` fails on exit 0 for each of the three
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a link text with emphasis and an escaped bracket` fails on an `accepted` problem
 
 <!-- bkit:task 8 end -->
 <!-- bkit:task 9 start -->
@@ -350,7 +356,7 @@ A takeover is a later task that rewrites a test an earlier task already wrote. A
 
 - [ ] **TASK 14:** A code block in a list item, with one line or its closing marks not indented like its opening marks, hides every later heading of the same part, so a plan that lost a criterion passes
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:1392`
-  - **DONE WHEN:** one rule serves this task and Tasks 10 and 12. Each part of the input is read on its own, so a code block left open in one part never reaches the next. Inside one part, a `Success Criteria` heading is ignored only in a code block that has its own closing marks. When such a heading follows a code block without them, `tests plan-check` exits 1 and says that it could not read the input, with the line where that block opens. A heading inside a properly closed block is still ignored, and every existing test keeps its name and assertions.
+  - **DONE WHEN:** one rule, the safety rule of Task 8, serves this task and Tasks 10 and 12. Each part of the input is read on its own, so a code block left open in one part never reaches the next. Inside one part, a `Success Criteria` heading is ignored only in a code block that has its own closing marks. When such a heading follows a code block without them, `tests plan-check` exits 1 and says that it could not read the input, with the number of the first line that the reader missed. A heading inside a properly closed block is still ignored, and every existing test keeps its name and assertions.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block holds a line that leaves its list item` fails on exit 0
     - `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose code block closes outside its list item` fails on exit 0
