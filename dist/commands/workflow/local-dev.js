@@ -1,0 +1,168 @@
+// local-dev.ts — bring local `dev` level with `origin/dev` after a landing, when a
+// fast-forward can do it safely, and say in one line what happened. It moves `dev`
+// forward only: local commits, the index, the working tree, the active branch and
+// other worktrees stay as they are.
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { DEV, git, runGit } from "../lib.js";
+import { devRefRace, fetchDev, landBackoffMs, sleep } from "../land.js";
+import { COULD_NOT_RUN_EXIT_CODES, installCommand } from "../../shared/package-manager.js";
+import { TIMEOUTS } from "../../shared/timeouts.js";
+import { branchTree } from "./worktrees.js";
+const UPSTREAM = `origin/${DEV}`;
+const LOCAL_REF = `refs/heads/${DEV}`;
+const UPSTREAM_REF = `refs/remotes/${UPSTREAM}`;
+/** Fetch `origin/dev`, retrying while another git process holds the ref. */
+async function fetched(root) {
+    for (let attempt = 1;; attempt++) {
+        const res = fetchDev(root);
+        if (res.ok)
+            return true;
+        if (attempt >= TIMEOUTS.LOCAL_DEV_FETCH_ATTEMPTS || !devRefRace(res.stderr))
+            return false;
+        await sleep(landBackoffMs(attempt));
+    }
+}
+/** Frozen install in the main checkout: false (logged) when it failed or could not run, null when there is nothing to install. */
+export function install(root, log) {
+    if (!fs.existsSync(path.join(root, "package.json")))
+        return null;
+    const argv = installCommand({ frozen: true });
+    const res = spawnSync(argv[0], argv.slice(1), { cwd: root, stdio: "ignore" });
+    if (res.status === 0)
+        return true;
+    const couldNotRun = res.error !== undefined || COULD_NOT_RUN_EXIT_CODES.has(res.status ?? -1);
+    log(couldNotRun
+        ? `${argv.join(" ")} could not run — dependencies not installed`
+        : `${argv.join(" ")} exited ${String(res.status)} — dependency install failed`);
+    return false;
+}
+const short = (sha) => sha?.slice(0, 7) ?? "";
+/** The one sentence a workflow shows; it names no command that rewrites or publishes history. */
+function lineFor(r, o, holder) {
+    const see = `git log --oneline ${UPSTREAM}..${DEV}`;
+    const level = `bring local ${DEV} level by hand`;
+    const rerun = "bkit branches sync-dev";
+    switch (r.state) {
+        case "equal":
+            return `Local ${DEV}: level with ${UPSTREAM} (${short(r.to)}).`;
+        case "fast-forwarded": {
+            const synced = `Local ${DEV}: synced to ${UPSTREAM} (${short(r.to)})`;
+            return r.installed === false
+                ? `${synced}, but the dependency install failed — run the frozen install by hand: ${installCommand({ frozen: true }).join(" ")}.`
+                : `${synced}.`;
+        }
+        case "ahead":
+            return `Local ${DEV}: not moved — ${r.ahead} ahead of ${UPSTREAM}. See them with ${see}, then ${level}.`;
+        case "divergent":
+            return o.replayedOwn === r.ahead
+                ? `Local ${DEV}: ${r.ahead} ahead / ${r.behind} behind ${UPSTREAM} — the ${r.ahead} are this run's own commits, already on GitHub as copies (expected after a debug run on ${DEV}). See them with ${see}, then ${level}.`
+                : `Local ${DEV}: not moved — ${r.ahead} ahead / ${r.behind} behind ${UPSTREAM} (divergent). See the local-only commits with ${see}, then ${level}.`;
+        case "blocked": {
+            const notMoved = `Local ${DEV}: not moved — ${r.behind} behind;`;
+            if (r.reason === "occupied")
+                return `${notMoved} ${DEV} is checked out in ${holder}. Run ${rerun} there or after it is free.`;
+            if (r.reason !== "edited-files")
+                return `${notMoved} git refused the fast-forward. Run ${rerun} to see why.`;
+            return o.routine === "failure-handover"
+                ? `Local ${DEV}: not moved — the failure record's edits touch files the update changes (expected after a failure handover on ${DEV}). Run ${rerun} once they are committed or moved.`
+                : `${notMoved} an uncommitted edit touches a file the update changes. Commit or move it, then run ${rerun}.`;
+        }
+        case "pending":
+            return `Local ${DEV}: not checked — landing pending on close PR #${o.pendingPr}; run ${rerun} after it merges.`;
+        case "unavailable":
+            return r.reason === "fetch-failed"
+                ? `Local ${DEV}: not checked — fetching ${UPSTREAM} failed; run ${rerun}.`
+                : `Local ${DEV}: not checked — the sync hit an internal error (logged); run ${rerun}.`;
+        case "not-applicable":
+            return r.reason === "no-local-dev"
+                ? `Local ${DEV}: not applicable — this clone has no local ${DEV} branch.`
+                : `Local ${DEV}: not applicable — this runtime does not push ${DEV}.`;
+    }
+}
+function report(o, state, rest = {}, holder) {
+    const r = {
+        state,
+        reason: null,
+        ahead: null,
+        behind: null,
+        from: null,
+        to: null,
+        target: null,
+        installed: null,
+        ...rest,
+    };
+    const prefix = o.landed === undefined ? "" : `Your work landed on ${UPSTREAM} (${short(o.landed)}). `;
+    return { ...r, line: `${prefix}${lineFor(r, o, holder)}` };
+}
+/** True when an uncommitted or untracked file of the main checkout is one the move changes. */
+function editsInTheWay(root, from, target) {
+    const paths = (args) => (git(root, args) ?? "").split("\n").filter((p) => p !== "");
+    const changed = new Set(paths(["diff", "--name-only", "--no-renames", from, target]));
+    return [
+        ...paths(["diff", "--name-only", "--no-renames", "HEAD"]),
+        ...paths(["ls-files", "--others", "--exclude-standard"]),
+    ].some((p) => changed.has(p));
+}
+/** Fetch, count and move local `dev` from `from`. */
+async function bringLevel(root, from, o, log) {
+    const unfetched = () => report(o, "unavailable", { reason: "fetch-failed", from, to: from });
+    if (o.fetched !== true && !(await fetched(root)))
+        return unfetched();
+    const target = git(root, ["rev-parse", "-q", "--verify", UPSTREAM_REF]);
+    if (target === null)
+        return unfetched();
+    const counts = git(root, ["rev-list", "--left-right", "--count", `${from}...${target}`]);
+    if (counts === null) {
+        log(`warning: local ${DEV} sync could not count ${from}...${target}`);
+        return report(o, "unavailable", { reason: "internal", from, to: from, target });
+    }
+    const [ahead, behind] = counts.split(/\s+/).map(Number);
+    const seen = { ahead, behind, from, to: from, target };
+    if (ahead > 0)
+        return report(o, behind > 0 ? "divergent" : "ahead", seen);
+    if (behind === 0)
+        return report(o, "equal", seen);
+    const onDev = git(root, ["symbolic-ref", "-q", "--short", "HEAD"]) === DEV;
+    const moved = onDev
+        ? runGit(root, ["merge", "--ff-only", "-q", target])
+        : runGit(root, ["fetch", "-q", ".", `${target}:${LOCAL_REF}`]);
+    const to = git(root, ["rev-parse", "-q", "--verify", LOCAL_REF]) ?? from;
+    if (moved.ok) {
+        const installed = onDev ? install(root, log) : null;
+        return report(o, "fast-forwarded", { ...seen, to, installed });
+    }
+    // A parallel sync may have moved `dev` to or past the target in the meantime.
+    const isAncestor = (a, b) => runGit(root, ["merge-base", "--is-ancestor", a, b]).ok;
+    if (isAncestor(target, to) && isAncestor(to, UPSTREAM_REF))
+        return report(o, "equal", { ...seen, ahead: 0, behind: 0, to });
+    const holder = onDev ? null : branchTree(root, DEV);
+    if (holder !== null)
+        return report(o, "blocked", { ...seen, to, reason: "occupied" }, holder);
+    const reason = onDev && editsInTheWay(root, from, target) ? "edited-files" : "git-refused";
+    return report(o, "blocked", { ...seen, to, reason });
+}
+/**
+ * Fast-forward local `dev` to the fetched `origin/dev` when it is only behind:
+ * `merge --ff-only` when the main checkout `root` is on `dev`, followed by a
+ * frozen install, else the ref alone. Nothing is checked out or pushed. Every
+ * outcome is a result, so it never changes a caller's exit code.
+ */
+export async function syncLocalDev(root, o, log) {
+    if (o.pendingPr !== undefined)
+        return report(o, "pending", { reason: "close-pr-open" });
+    if (!o.runtimeDevPushes)
+        return report(o, "not-applicable", { reason: "no-dev-push-runtime" });
+    const from = git(root, ["rev-parse", "-q", "--verify", LOCAL_REF]);
+    if (from === null)
+        return report(o, "not-applicable", { reason: "no-local-dev" });
+    try {
+        return await bringLevel(root, from, o, log);
+    }
+    catch (err) {
+        const detail = err instanceof Error ? (err.stack ?? err.message) : String(err);
+        log(`warning: local ${DEV} sync hit an internal error: ${detail}`);
+        return report(o, "unavailable", { reason: "internal", from });
+    }
+}

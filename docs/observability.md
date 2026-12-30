@@ -114,6 +114,13 @@ A `bkit` command that fails before any write prints a structured error with `eff
 
 One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, `[bkit-review]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
 
+### Local dev sync lines
+
+The local `dev` sync (`commands/workflow/local-dev.ts`) logs under the calling command's prefix (`[bkit-branches]`, `[bkit-workflows]`, `[bkit-roadmap]`, `[bkit-runs]`). Canonical grep patterns:
+
+- `Local dev:` — the result sentence, in the output's `localDev.line` and wherever a command logs it.
+- `local dev sync` — `warning: local dev sync hit an internal error: {stack}`, or `warning: local dev sync could not count {from}...{target}`; the command's exit code is unchanged.
+
 ### `[bkit-decisions]` prefix
 
 Decision pause engine (`commands/workflow/decisions.ts`). Canonical stderr grep patterns:

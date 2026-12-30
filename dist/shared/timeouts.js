@@ -17,6 +17,8 @@ export const TIMEOUTS = {
     LAND_BACKOFF_START_S: 2,
     /** Longest single wait between landing retries, in seconds. */
     LAND_BACKOFF_CAP_S: 30,
+    /** Tries at the `origin/dev` fetch of a local `dev` sync while another git process holds the ref. */
+    LOCAL_DEV_FETCH_ATTEMPTS: 3,
     /** Seconds a registry answer for the newest published bkit is reused before asking again. */
     BKIT_LATEST_CACHE_S: 86400,
     /** Seconds a failed registry lookup is remembered, so an offline run does not wait on every call. */

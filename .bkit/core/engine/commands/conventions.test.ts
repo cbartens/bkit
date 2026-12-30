@@ -178,6 +178,8 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "test-blocks.ts"),
   // Cycle-free leaf for test-block identity, hashing, line diffing, and pure red/green classifiers.
   path.join("commands", "workflow", "test-identity.ts"),
+  // The fast-forward of local `dev` after a landing, called by the verbs that push `dev`.
+  path.join("commands", "workflow", "local-dev.ts"),
   // The `tests replay` verb, registered on `bkit tests` in tests.ts.
   path.join("commands", "workflow", "test-proof.ts"),
   // The commit a feature's work starts after and its diff range, read by `context diff`, `challenge`, `branches` and `status`.

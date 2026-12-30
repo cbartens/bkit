@@ -1780,6 +1780,15 @@ function onlyJournalRows(wt, fid, dirty) {
     const journal = journalRowsAppended(wt, statusFile);
     return journal !== null && journal.size === 1 && journal.has(path.relative(wt, statusFile));
 }
+/** The checkout that has `branch` checked out, or null, also when git cannot list them. */
+export function branchTree(root, branch) {
+    for (const block of (git(root, ["worktree", "list", "--porcelain"]) ?? "").split("\n\n")) {
+        const lines = block.split("\n");
+        if (lines.includes(`branch refs/heads/${branch}`))
+            return lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? null;
+    }
+    return null;
+}
 /** The worktree (main checkout included) with `branch` checked out, else null. */
 export function worktreeHolding(root, branch) {
     const result = cleanupRead(root, ["worktree", "list", "--porcelain"]);

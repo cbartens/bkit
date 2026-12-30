@@ -26,6 +26,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
 import { schedule as scheduleDiskPrune } from "./disk.js";
 import { activeRecord, bookPathspecs, checkOnlyBookkeeping, commitBookkeeping, gitRaw, markRecordPushed, nulList, recordOnBranch, } from "./ledgers.js";
+import { install } from "./local-dev.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
 import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import { EXIT_BASE_NOT_DEV, FORCE_BUILD, closeTransportRow, crossCheckRows, mergePr, openPrFor, probePr, } from "./prs.js";
@@ -37,8 +38,8 @@ import { defaultRange } from "./feature-base.js";
 import { branchFid, stepBase } from "./step-base.js";
 import { readRuns, readStatusRows, readStatusRowsAt } from "./status.js";
 import { declaredName, testSource } from "./test-blocks.js";
-import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
-import { COULD_NOT_RUN_EXIT_CODES, LOCKFILE_REGENERATE, installCommand, scriptCommand, } from "../../shared/package-manager.js";
+import { EXIT_REFUSED as EXIT_SHIP_INELIGIBLE, addAllButCopied, assertShipEligible, branchTree, copyExcludes, devBase, droppedLogsDir, hasLeftovers, keepAside, notOnDev, rebaseNoteFile, recordRebase, removeWorktree, resolveFeatureWorktree, worktreeDir, } from "./worktrees.js";
+import { LOCKFILE_REGENERATE, scriptCommand } from "../../shared/package-manager.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { str } from "./status.js";
 const REMOTE = "origin";
@@ -2551,24 +2552,10 @@ function syncDevVerb(ctx) {
     }
     const devLocal = fastForwardDev(root, git(root, ["rev-parse", UPSTREAM]) ?? "", ctx.log);
     const branch = currentBranch(root);
-    const installed = branch === DEV && devLocal === "fast-forwarded" ? install(ctx, root) : null;
+    const installed = branch === DEV && devLocal === "fast-forwarded" ? install(root, ctx.log) : null;
     maybePruneDisk(root, ctx.log);
     ctx.emit({ devLocal, branch, installed });
     return installed === false ? EXIT_INSTALL_FAILED : EXIT.OK;
-}
-/** Frozen install in the main checkout: false (logged) when it failed or could not run, null when there is nothing to install. */
-function install(ctx, root) {
-    if (!fs.existsSync(path.join(root, "package.json")))
-        return null;
-    const argv = installCommand({ frozen: true });
-    const res = spawnSync(argv[0], argv.slice(1), { cwd: root, stdio: "ignore" });
-    if (res.status === 0)
-        return true;
-    const couldNotRun = res.error !== undefined || COULD_NOT_RUN_EXIT_CODES.has(res.status ?? -1);
-    ctx.log(couldNotRun
-        ? `${argv.join(" ")} could not run — dependencies not installed`
-        : `${argv.join(" ")} exited ${String(res.status)} — dependency install failed`);
-    return false;
 }
 // ---------------------------------------------------------------------------
 // land (design / plan close)
@@ -2727,15 +2714,6 @@ async function landDirect(ctx, root, o) {
         case "exhausted":
             throw new Stop(EXIT_PUSH_FAILED, `dev moved before each of ${res.attempts} pushes — nothing landed; ${o.branch} and its worktree kept; re-run the land`);
     }
-}
-/** The checkout that has `branch` checked out, or null. */
-function branchTree(root, branch) {
-    for (const block of (git(root, ["worktree", "list", "--porcelain"]) ?? "").split("\n\n")) {
-        const lines = block.split("\n");
-        if (lines.includes(`branch refs/heads/${branch}`))
-            return lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? null;
-    }
-    return null;
 }
 /**
  * A land retry: merge origin/dev's docs and ledger commits into the PR branch in

@@ -66,6 +66,7 @@ import {
   recordOnBranch,
   type SharedCheckoutRecord,
 } from "./ledgers.js";
+import { install } from "./local-dev.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
 import { appendTestSpan, testsLockStatus, underTestsLock } from "./junit.js";
 import {
@@ -89,6 +90,7 @@ import {
   EXIT_REFUSED as EXIT_SHIP_INELIGIBLE,
   addAllButCopied,
   assertShipEligible,
+  branchTree,
   copyExcludes,
   devBase,
   droppedLogsDir,
@@ -101,12 +103,7 @@ import {
   resolveFeatureWorktree,
   worktreeDir,
 } from "./worktrees.js";
-import {
-  COULD_NOT_RUN_EXIT_CODES,
-  LOCKFILE_REGENERATE,
-  installCommand,
-  scriptCommand,
-} from "../../shared/package-manager.js";
+import { LOCKFILE_REGENERATE, scriptCommand } from "../../shared/package-manager.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { str } from "./status.js";
 
@@ -3045,25 +3042,10 @@ function syncDevVerb(ctx: RunContext): number {
   }
   const devLocal = fastForwardDev(root, git(root, ["rev-parse", UPSTREAM]) ?? "", ctx.log);
   const branch = currentBranch(root);
-  const installed = branch === DEV && devLocal === "fast-forwarded" ? install(ctx, root) : null;
+  const installed = branch === DEV && devLocal === "fast-forwarded" ? install(root, ctx.log) : null;
   maybePruneDisk(root, ctx.log);
   ctx.emit({ devLocal, branch, installed });
   return installed === false ? EXIT_INSTALL_FAILED : EXIT.OK;
-}
-
-/** Frozen install in the main checkout: false (logged) when it failed or could not run, null when there is nothing to install. */
-function install(ctx: RunContext, root: string): boolean | null {
-  if (!fs.existsSync(path.join(root, "package.json"))) return null;
-  const argv = installCommand({ frozen: true });
-  const res = spawnSync(argv[0]!, argv.slice(1), { cwd: root, stdio: "ignore" });
-  if (res.status === 0) return true;
-  const couldNotRun = res.error !== undefined || COULD_NOT_RUN_EXIT_CODES.has(res.status ?? -1);
-  ctx.log(
-    couldNotRun
-      ? `${argv.join(" ")} could not run — dependencies not installed`
-      : `${argv.join(" ")} exited ${String(res.status)} — dependency install failed`,
-  );
-  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3288,16 +3270,6 @@ async function landDirect(
         `dev moved before each of ${res.attempts} pushes — nothing landed; ${o.branch} and its worktree kept; re-run the land`,
       );
   }
-}
-
-/** The checkout that has `branch` checked out, or null. */
-function branchTree(root: string, branch: string): string | null {
-  for (const block of (git(root, ["worktree", "list", "--porcelain"]) ?? "").split("\n\n")) {
-    const lines = block.split("\n");
-    if (lines.includes(`branch refs/heads/${branch}`))
-      return lines.find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? null;
-  }
-  return null;
 }
 
 /**
