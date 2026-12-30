@@ -538,7 +538,7 @@ Nothing changes outside managed runs. Inside a managed run, `bkit decisions appl
 
 <!-- bkit:task 20 start -->
 
-- [ ] **TASK 20:** A question that only quotes code such as `ctx.env` goes to the owner by mistake, and no text says that host permission files are the owner's
+- [x] **TASK 20:** A question that only quotes code such as `ctx.env` goes to the owner by mistake, and no text says that host permission files are the owner's
   - **UPDATE:** `OWNER_ONLY_PROTECTED_PATH` in `.bkit/core/engine/commands/workflow/open-decision.ts`: the named environment files and the key files match file names only, on both slash styles. `config/prod.env`, `prod.env`, `master.key`, `server.key`, `certs/x.key`, `*.key` and `*.pem` still match. `Deno.env.get`, `Bun.env`, `ctx.env`, `options.env`, `event.key`, `row.key` and `x.key ===` do not. Take the smallest rule that does both. A name that could be either goes to the owner. Add no other pattern
   - **UPDATE:** `.bkit/core/engine/commands/workflow/open-decision.ts`: the comment above `OWNER_ONLY_PROTECTED_PATH` also names host permission and hook registration files
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: the two refusal texts of `decisions record` (the exit code's description and the logged line) also name host permission and hook registration files
