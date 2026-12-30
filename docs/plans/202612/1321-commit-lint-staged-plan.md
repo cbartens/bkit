@@ -241,7 +241,7 @@ None. The shipped `lintstagedrc.example.json` and `.husky/pre-commit` templates 
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Take over `lintstagedrc.example.json` from TASK 1
+- [x] **TASK 8:** Take over `lintstagedrc.example.json` from TASK 1
   - **DEPENDS ON:** 7
   - **DONE WHEN:** `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` `lintstagedrc.example.json` passes
   - **TEST FIRST:**
