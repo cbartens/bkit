@@ -1042,6 +1042,35 @@ describe("resolveActiveRun", () => {
     });
   });
 
+  it("returns undefined in the main checkout on dev when the locked run lives in its own feat/FID worktree", () => {
+    const root = repoWithRuns("901-x", "902-y");
+    const worktree = path.join(root, ".worktrees", "901-x");
+    sh(root, "worktree", "add", "-q", "-b", "feat/901-x", worktree);
+    const lockFile = (fid: string) =>
+      path.join(path.dirname(path.join(root, logRel(fid))), ".lock");
+    const lock = (fid: string) => {
+      const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+      fs.writeFileSync(lockFile(fid), `${at} build ${fid} 0a1b2c3d\n`);
+    };
+    lock("901-x");
+    // The locked run works in its worktree, so the main checkout's copy of its log is not it.
+    expect(resolveActiveRun({ cwd: root })).toBeUndefined();
+    // Its own worktree still finds it.
+    expect(resolveActiveRun({ cwd: worktree })).toEqual({
+      workflow: "build",
+      file: path.join(worktree, logRel("901-x")),
+      bookRoot: worktree,
+    });
+    // A locked run working in the main checkout, with no worktree on its branch, is still
+    // found by its lock, beside the skipped one.
+    lock("902-y");
+    expect(resolveActiveRun({ cwd: root })).toEqual({
+      workflow: "build",
+      file: path.join(root, logRel("902-y")),
+      bookRoot: root,
+    });
+  });
+
   it("journals a --file-less command into the active feat/FID run when three stale IN_PROGRESS logs exist", async () => {
     const root = repoWithRuns("901-x", "902-y", "903-z", "904-w");
     sh(root, "checkout", "-q", "-b", "feat/901-x");
