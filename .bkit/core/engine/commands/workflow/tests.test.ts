@@ -3850,6 +3850,90 @@ describe("bkit tests plan-check", () => {
     expect(await compared()).toEqual(unreadAt(at));
   });
 
+  /** An input as `bkit workflow input` writes it: each part under its own heading. */
+  const writeParts = (...parts: Array<[heading: string, ...lines: string[]]>) =>
+    fs.writeFileSync(
+      path.join(cwd, "input.md"),
+      parts.map(([heading, ...lines]) => `## ${heading}\n\n${lines.join("\n")}\n`).join("\n"),
+    );
+  const PROMPT = "Session Prompt — this run's, newer than everything below";
+  const DESCRIPTION = "Issue description — oldest";
+  const FIRST_COMMENT = "Issue comment — posted 2026-12-28T09:00:00Z";
+  const LAST_COMMENT = "Issue comment — posted 2026-12-29T09:00:00Z";
+  const PLAN_PART = "Plan — docs/plans/202612/1316-x-plan.md — last committed 2026-12-29T10:00:00Z";
+  /** A code block that no line of its part closes. */
+  const LEFT_OPEN = ["The log ends here:", "", "```text", "npm test"];
+  const LOST_TEXT = "A converted plan that lost a line is refused.";
+
+  it("plan-check still finds a lost criterion after an unclosed fence in an earlier part", async () => {
+    for (const earlier of [DESCRIPTION, FIRST_COMMENT]) {
+      writeParts(
+        [PROMPT, "Build it."],
+        [earlier, ...LEFT_OPEN],
+        [LAST_COMMENT, "## Success Criteria", "", KEPT, LOST],
+      );
+      converted("## Success Criteria", "", KEPT);
+      expect(await compared(), earlier).toEqual(lostOnly(LOST_TEXT));
+      converted("## Success Criteria", "", KEPT, LOST);
+      expect(await compared(), earlier).toEqual(HELD);
+    }
+  });
+
+  it("plan-check reads the criteria after a session prompt that leaves a code fence open", async () => {
+    writeParts(
+      [PROMPT, ...LEFT_OPEN],
+      [DESCRIPTION, "### Success Criteria", "", KEPT, LOST],
+      // A heading quoted in a closed block of a later part is no heading and no missed one.
+      [LAST_COMMENT, "```md", "## Success Criteria", "- X y z.", "```"],
+    );
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(lostOnly(LOST_TEXT));
+    converted("## Success Criteria", "", KEPT, LOST);
+    expect(await compared()).toEqual(HELD);
+  });
+
+  it("plan-check reads the existing plan's criteria after a comment that leaves a code fence open", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [DESCRIPTION, "### Success Criteria", "", "- A criterion the plan replaced."],
+      [FIRST_COMMENT, ...LEFT_OPEN],
+      [PLAN_PART, "# X Implementation Plan", "", "## Success Criteria", "", KEPT, LOST],
+    );
+    converted("## Success Criteria", "", KEPT);
+    expect(await compared()).toEqual(lostOnly(LOST_TEXT));
+    converted("## Success Criteria", "", KEPT, LOST);
+    expect(await compared()).toEqual(HELD);
+  });
+
+  it("plan-check says it could not read an input whose code block holds a line that leaves its list item", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [
+        DESCRIPTION,
+        ...["1. Run the command:", "   ```bash", "npm test", "   ```", ""],
+        ...["## Success Criteria", "", KEPT, LOST],
+      ],
+    );
+    converted("## Success Criteria", "", KEPT);
+    // The hidden heading is the first missed line, counted from the start of the file.
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
+  it("plan-check says it could not read an input whose code block closes outside its list item", async () => {
+    writeParts(
+      [PROMPT, "Build it."],
+      [
+        DESCRIPTION,
+        ...["- Run the command:", "  ```", "  npm test", "```", ""],
+        ...["## Success Criteria", "", KEPT, LOST],
+      ],
+    );
+    converted("## Success Criteria", "", KEPT);
+    const at = lineOf("input.md", "## Success Criteria");
+    expect(await compared()).toEqual(unreadAt(at));
+  });
+
   it("plan-check ignores a comment that runs on after text or a list marker", async () => {
     converted("## Success Criteria", "", "- A b c. Then d.", "- e");
 
