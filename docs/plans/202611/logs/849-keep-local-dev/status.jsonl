@@ -778,3 +778,7 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-30T22:47:21Z","noun":"ledgers","verb":"append","flags":["ledger","rows","invocation","issue-operation"]}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T22:47:25Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T22:47:25Z","reason":"decision"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T22:52:21Z","noun":"counters","verb":"escalate","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T22:52:22Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
+{"type":"owner-answer","workflow":"build","at":"2026-12-30T22:52:22Z","by":"manager"}
+{"type":"engine-call","workflow":"build","at":"2026-12-30T22:52:22Z","noun":"counters","verb":"progress","flags":["file","workflow","loop","group"]}
