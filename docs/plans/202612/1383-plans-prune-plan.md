@@ -77,6 +77,13 @@ Every workflow run writes its files to `docs/plans/{YYYYMM}/logs/{FID}/`, and no
 | prune leaves every file in place while the index lock is held | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 8 |
 | prune names leftover uncommitted deletions | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 6 |
 | prune --all skips a feature whose lock is taken while the issues are read | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 5 |
+| a stop while the files are put back leaves every file complete | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
+| a failed prune brings back a file with a tab in its name | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
+| a failed prune leaves the status clean under core.autocrlf | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
+| prune changes nothing and says so when the first file cannot be moved | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
+| a file that cannot go back stays in the prune folder and is named with it | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
+| prune names the folder of an earlier killed run and leaves it | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
+| prune prints the command that brings the files back when it cannot restore them | Integration | `.bkit/core/engine/commands/workflow/plans.integration.test.ts` | 11 |
 
 ## Breaking Changes & Naming Review
 
@@ -241,7 +248,7 @@ Owner-run, after the command has landed. Not part of this build.
 
 - [x] **TASK 4:** `plans prune` runs while Git's index lock is held, or meets a folder it cannot remove, and leaves the files deleted, uncommitted and not restored
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:803` · **Round:** 1
-  - **DONE WHEN:** when the run ends, every file it deleted is committed as deleted or back in place; if neither can be done, it exits with an error and prints the exact command that brings the files back. Nothing is deleted while the index lock is held. A failed commit restores the files. A failed restore is retried for a short, limited time before the command is printed. The printed command brings back only missing files and never overwrites an edited file in the same folder. It still works when `HEAD` has moved. Before restoring, the run checks whether its commit landed. If it did, it reports the commit. A folder that cannot be removed does not undo or hide the deletion. `pruneFeature` still commits nothing, and never throws with files deleted that it does not put back, because #1382 calls it directly. The commit still holds only the run's own deletions, and other staged files stay staged. Tried for the choice of method: `git rm` with the pathspec file deletes nothing on a held lock (exit 128) and refuses an edited file (exit 1), and the commit after it holds only its paths. But it exits 0 when one folder is read-only and that file stays on disk, so its exit code cannot give the file count. It also stages the deletions, so another agent's plain `git commit` in the gap takes them along. Unlinking leaves the index alone, and `git -C {root} ls-files -z --deleted -- {folder} | git -C {root} checkout-index -z --stdin` then restored the files with the lock held and kept an edited sibling. `dist/` is rebuilt, and any help or doc sentence that no longer matches is updated.
+  - **DONE WHEN:** when the run ends, every file it deleted is committed as deleted or back in place; if neither can be done, it exits with an error and prints the exact command that brings the files back. Nothing is deleted while the index lock is held. A failed commit restores the files. A file that cannot go back is named with the command (TASK 11 replaces the retries). The printed command brings back only missing files and never overwrites an edited file in the same folder. It still works when `HEAD` has moved. Before restoring, the run checks whether its commit landed. If it did, it reports the commit. A folder that cannot be removed does not undo or hide the deletion. `pruneFeature` still commits nothing, and never throws with files deleted that it does not put back, because #1382 calls it directly. The commit still holds only the run's own deletions, and other staged files stay staged. Tried for the choice of method: `git rm` with the pathspec file deletes nothing on a held lock (exit 128) and refuses an edited file (exit 1), and the commit after it holds only its paths. But it exits 0 when one folder is read-only and that file stays on disk, so its exit code cannot give the file count. It also stages the deletions, so another agent's plain `git commit` in the gap takes them along. Unlinking leaves the index alone, and `git -C {root} ls-files -z --deleted -- {folder} | git -C {root} checkout-index -z --stdin` then restored the files with the lock held and kept an edited sibling. `dist/` is rebuilt, and any help or doc sentence that no longer matches is updated.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune deletes nothing or restores everything while the index lock is held` fails on ` D` lines in `git status` after the run
     - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a failing commit restores the files even when the index lock is left behind` fails on the files staying deleted, with a fake `git` on `PATH` whose `commit` creates `.git/index.lock` and exits 1 (a hook that only exits 1 already restores today, so it cannot be the failing test)
@@ -286,7 +293,7 @@ Owner-run, after the command has landed. Not part of this build.
 
 - [x] **TASK 8:** While another process holds Git's index lock, prune deletes the files and can neither commit nor restore them
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:800` · **Round:** 1
-  - **DONE WHEN:** a held index lock deletes nothing or ends with every file back; the restore reads the commit the files were listed from, not the current `HEAD`, and one missing path does not stop the others; if a file still cannot be restored, the error prints the exact command that brings it back
+  - **DONE WHEN:** a held index lock deletes nothing or ends with every file back; each file comes back with the content it was listed with, not that of a newer or older commit (TASK 11 moves the file itself), and one path that is not free does not stop the others; if a file still cannot be restored, the error prints the exact command that brings it back
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune leaves every file in place while the index lock is held` fails on the run files being gone and uncommitted after the command exits
 
@@ -316,3 +323,36 @@ Owner-run, after the command has landed. Not part of this build.
 
 <!-- bkit:task 10 end -->
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Directed fix after the second landing review
+
+<!-- bkit:task 11 start -->
+
+- [ ] **TASK 11:** Ctrl-C while prune puts files back leaves a file empty, and the prune says that "something else is there now"
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/plans.ts:815`
+  - **READ:** `.bkit/core/engine/commands/ci/ci.ts`: `withCleanup`, which holds SIGINT and SIGTERM. The method is the manager's decision of 30 December 2026 (`Decision order` step 6), https://github.com/cbartens/bkit/issues/1383#issuecomment-8204996886
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/plans.ts`: in the `prune` verb and its helpers only, files are moved, not deleted and rewritten
+  - **UPDATE:** `docs/testing.md`: the row of the integration test, if its sentence no longer matches
+  - **UPDATE:** `dist/cli.js`: rebuild `dist/` with `pnpm build`
+  - **DEPENDS ON:** 4, 5, 6, 7, 8
+  - **DONE WHEN:**
+    - Each file moves with `fs.renameSync` into a new folder `bkit-prune-…` inside the folder that `git rev-parse --absolute-git-dir` prints for the checkout. If the very first move fails, for example because that folder is on another disk, nothing has changed, and the run exits with an error that says so.
+    - The commit is Git's own partial commit, as before: the project's hooks run, and the real index lock protects it. A commit that landed although Git reported an error is still recognised.
+    - Commit landed: the folder is deleted. Commit failed, or a later feature failed before the commit: every file moves back with `fs.renameSync`, only to a path that is free. A file that cannot go back stays in the folder, and the error names it and the folder. The command that brings files back from Git is still printed with it.
+    - The separate index, the retries, `notAsIn`, the scratch folder in the temporary directory and the per-commit `Listed` map are gone, unless something else needs one of them. `plans.ts` ends up clearly smaller, or the log says why not.
+    - Unchanged: every issue is read first, the in-use check runs right before a feature's files move, the free-index check, SIGINT and SIGTERM wait for the end of the stretch, and leftover deletions are named with their command. `pruneFeature` still commits nothing and never leaves files moved after an error, because #1382 calls it directly.
+    - A run that finds a `bkit-prune-…` folder of an earlier, killed run names that folder in one line and leaves it there.
+    - No existing test loses its name or an assertion. Tests whose setup no longer reaches the code get another setup, and the log names each one.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a stop while the files are put back leaves every file complete` fails on a cut-off or empty file, or a status that is not clean, after SIGINT to the CLI's process group once the first of 400 files of 60 KB has come back
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a failed prune brings back a file with a tab in its name` fails on the file being named as left alone although it is back
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a failed prune leaves the status clean under core.autocrlf` fails on files shown as changed after a refused commit, with `core.autocrlf` set after the files were committed
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune changes nothing and says so when the first file cannot be moved` fails on no sentence that says nothing was changed, or a file being gone
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `a file that cannot go back stays in the prune folder and is named with it` fails on the prune folder missing from the error, or the file missing from that folder
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune names the folder of an earlier killed run and leaves it` fails on a `bkit-prune-…` folder in the checkout's Git folder not being named, or being changed
+    - `.bkit/core/engine/commands/workflow/plans.integration.test.ts` `prune prints the command that brings the files back when it cannot restore them` fails on no command in the output, now with the path itself blocked (a file where the log folder was) instead of a fake `git` that refuses to write; every assertion stays
+
+<!-- bkit:task 11 end -->
+<!-- bkit:group 4 end -->
