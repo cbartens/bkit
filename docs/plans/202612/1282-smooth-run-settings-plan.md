@@ -94,6 +94,7 @@ The winning settings per host and role, which this change ships, checks or docum
 | A fresh `install --cursor --tracker=github` writes the tracker pre-approval on its first run | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 4 |
 | All five hosts ship matching hard-deny rules, the `.codex/config.toml` profile, and no `ask` row | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 4 |
 | Every host's user-level config fixture (`BKIT_CLAUDE_USER_CONFIG`, `BKIT_CODEX_USER_CONFIG`, `BKIT_OPENCODE_USER_CONFIG`, `BKIT_CURSOR_USER_CONFIG`, `BKIT_ANTIGRAVITY_USER_CONFIG`) stays byte-identical through `install`, `upgrade`, `check` and `uninstall` | integration | `.bkit/core/engine/install/modules/index.integration.test.ts` | 4 |
+| cursor cli.json pre-approves the configured tracker once and skips tracker none | unit | `.bkit/core/engine/install/cloud-env.test.ts` | 6 |
 
 ## Out of Scope
 
@@ -280,7 +281,7 @@ Found while planning:
 <!-- bkit:task 3 end -->
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Pre-approve the configured tracker for the Cursor CLI, and add the five-host smooth-run parity test and the user-level byte-identical test
+- [x] **TASK 4:** Pre-approve the configured tracker for the Cursor CLI, and add the five-host smooth-run parity test and the user-level byte-identical test — gaps carried by TASK 6
   - **READ:** `extractMcpServers` in `.bkit/core/engine/install/cloud-env.ts`: the servers a project lists under `mcp-servers`
   - **READ:** `readBkitConfig` in `.bkit/core/engine/shared/settings.ts`: its `issueTracker` names the configured tracker
   - **READ:** `.bkit/core/engine/commands/install/install.ts`: `--tracker` is written to `package.json` before the modules run
@@ -319,3 +320,19 @@ Found while planning:
 
 <!-- bkit:task 5 end -->
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Make the Cursor tracker test pass the type check
+
+<!-- bkit:task 6 start -->
+
+- [ ] **TASK 6:** Replace `toSorted()` in the Cursor tracker test, so that `pnpm typecheck` passes
+  - **UPDATE:** `.bkit/core/engine/install/cloud-env.test.ts`: in the test below, the three `<list>.toSorted()` calls become `[...<list>].sort()`; every assertion and expected value stays
+  - **DEPENDS ON:** 4
+  - **DONE WHEN:** `pnpm typecheck` exits 0, and `.bkit/core/engine/install/cloud-env.test.ts` passes with the test's assertions unchanged
+  - **TEST FIRST:**
+    - `.bkit/core/engine/install/cloud-env.test.ts` `cursor cli.json pre-approves the configured tracker once and skips tracker none` fails on `pnpm typecheck` (TS2550: `toSorted` needs a newer `lib` than the ES2022 target); it already passes at runtime
+
+<!-- bkit:task 6 end -->
+<!-- bkit:group 2 end -->
