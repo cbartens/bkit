@@ -134,3 +134,4 @@
 {"workflow":"build","at":"2026-12-30T02:35:50Z","file":"docs/plans/202611/logs/849-keep-local-dev/build-decision-1-1.md","type":"decision-counts","provenance":2}
 {"type":"engine-call","workflow":"build","at":"2026-12-30T02:35:51Z","noun":"status","verb":"row","flags":["file","workflow","type","field"]}
 {"type":"owner-pause","workflow":"build","at":"2026-12-30T02:35:51Z","reason":"decision"}
+{"workflow":"build","at":"2026-12-30T02:43:47Z","file":"docs/plans/202611/logs/849-keep-local-dev/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — the owner's choice (owner, 2026-12-30)","by":"owner","questionHash":"8dd1069dc5ed6dcff046edd59bc953121fa83de827d579fcf9c1f0d5ead7daef"}
