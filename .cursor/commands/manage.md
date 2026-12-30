@@ -17,8 +17,8 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
 **Start:**
 
 - **Desktop:** the Agents Window, on `grok-4.7` at `high`.
-- **CLI:** `grok -m grok-4.7 --effort high`, with the owner's `--permission-mode`, in a trusted folder, because bkit's permission rows load only there.
-- **Phone access:** `/remote`, then Enter on **Remote Control** until it reads `Connected`.
+- **CLI:** `cursor-agent --model grok-4.7-high`, plus the owner's choice of `--auto-review` or `--force`. The effort is part of the model ID.
+- **Phone access:** None is confirmed on the CLI.
 
 **Role:** Sole manager of all work under one parent issue or milestone. Run this in the top-level chat, and lead any agent team or swarm yourself.
 
@@ -71,7 +71,7 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
 
 ## Host tools
 
-**Surface:** `GROK_AGENT=1` in a shell command → CLI (Grok Build: `grok`, `agent` or `cursor-agent`), else desktop `(probe)`. Use only that column.
+**Surface:** `CURSOR_INVOKED_AS` is set in a shell command → CLI (`cursor-agent`), else desktop `(probe)`. Use only that column.
 
 **Models:** Manager `grok-4.7` at `high`, worker `grok-4.7` at `medium`, landing reviewer a fresh worker.
 
@@ -81,12 +81,12 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
 
 | Action | Desktop | CLI |
 | --- | --- | --- |
-| Start worker | `Task`. Manager, worker and helper is the maximum depth `(probe)`. | `Task`. Depth is 5 or 1, so check that `subagents.max_depth` allows a worker's helpers `(probe)`. |
-| Message / return | `Task` with `resume` for an idle worker. Messaging a busy one may fail. Completion wakes you. | `SendToAgent`. Completion wakes you. |
-| Wait | End the turn. No timer is confirmed `(probe)`. | End the turn with one background `sleep` as the timer. Its end wakes you. |
+| Start worker | `Task`. Manager, worker and helper is the maximum depth `(probe)`. | `Task` with `run_in_background`. A worker can start its own helpers. |
+| Message / return | `Task` with `resume` for an idle worker. Messaging a busy one may fail. Completion wakes you. | `Task` with `resume` for an idle worker. Completion wakes you `(probe)`. |
+| Wait | End the turn. No timer is confirmed `(probe)`. | End the turn with one background `sleep` as the timer. Its end wakes you `(probe)`. |
 | Approval prompt | Unknown `(probe)`. | In your chat. |
 | Close worker | The owner's Stop button. No agent tool is confirmed. | The owner's `Ctrl+C` in the worker's view. No agent tool is confirmed. |
-| Read quota | Settings, Plan & Usage (the owner reads it). | `grok usage` |
+| Read quota | Settings, Plan & Usage (the owner reads it). | `/usage` in the chat (the owner types it). |
 | Alerts | System notifications. | Terminal alerts, only while unfocused. |
 
 - **Close check:** Verify every close. Retry once on a busy or hook refusal, and report any that remains.
@@ -95,7 +95,6 @@ Manage — Run one parent issue or milestone to completion, only when the owner 
   - **Start:** `POST /v1/agents` with `repos[0].startingRef` = `feat/{FID}`, `workOnCurrentBranch: true` and `autoCreatePR: false`. Send the brief as its prompt. A refused start means that no cloud place is free.
   - **Message:** `POST /v1/agents/{id}/runs`. It answers `409 agent_busy` while a run is active.
   - **Read:** the state of the run whose ID the start or the last message returned.
-- **CLI message limit:** Agents can send 16 messages to the main chat and 64 per session until the owner writes again. Ask workers for one message per real stop, and warn the owner before the limit stalls the run.
 - **Brief lines:**
   - State every push and destructive-command limit, because bkit's guards miss most shell commands on the CLI, and on desktop they are proven only in the IDE.
   - Desktop only: Never end your turn while a background command of yours is running. Its completion notice will not wake you. Wait for it inside the turn with short bounded checks of its log, then carry on.
