@@ -822,7 +822,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Sync after every push of `dev` in `pushBranch`, and report `localDev` from `branches push` and `branches force-build`
+- [x] **TASK 5:** Sync after every push of `dev` in `pushBranch`, and report `localDev` from `branches push` and `branches force-build`
   - **UPDATE:** `PushOutcome` in `.bkit/core/engine/commands/workflow/branches.ts`: `out.localDev: LocalDevSync | null` (`:973`); `notPushed` defaults it to `null`
   - **UPDATE:** `pushBranch` in `.bkit/core/engine/commands/workflow/branches.ts`: when the branch is `dev` and the route reached `pushOwnCommits` or the shared plain push (`:1018`), set `out.localDev` from `syncLocalDev(…, { runtimeDevPushes: true, landed, replayedOwn }, log)` after the outcome's code is fixed
   - **UPDATE:** `forceBuildVerb` in `.bkit/core/engine/commands/workflow/branches.ts`: emit `localDev: pushed.out.localDev` (`:1876`, `:1944-1952`; always `null` on a feature branch because `isSharedBranch` refuses `dev`/`main` with exit 21 at `:1893-1896`)
@@ -844,7 +844,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Sync in ship's close after `ship DONE`, start the disk clean-up there, re-observe in published build / debug closes (skipping held local-only builds), and fold the line into `finalReturn`
+- [x] **TASK 6:** Sync in ship's close after `ship DONE`, start the disk clean-up there, re-observe in published build / debug closes (skipping held local-only builds), and fold the line into `finalReturn`
   - **UPDATE:** `closePr` in `.bkit/core/engine/commands/workflow/workflows.ts`: return `prNumber: number` alongside `{ ref, via, sha }` (`:1883`, `:1963`), covering both fresh PRs and #1042's reused open PRs after leftover-branch merges
   - **UPDATE:** `shipClose` in `.bkit/core/engine/commands/workflow/workflows.ts`: after `releaseLock` (`:2071`) succeeded, `syncLocalDev(…, { runtimeDevPushes: true, landed })`, where `landed` is the `pushToDev` result's `sha` on a head-push landing and absent for a merged close PR (including #1042's reused open PR, passing `fetched: true` when its `fetchDev(root)` at `:2060` succeeded); an open close PR → `pendingPr: pr.prNumber`; return `localDev` beside the existing output, exit code computed first; then call `maybePruneDisk(root, ctx.log)` whatever the sync's `state` is
   - **UPDATE:** `maybePruneDisk` in `.bkit/core/engine/commands/workflow/branches.ts`: export it, behaviour unchanged
@@ -870,7 +870,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Report `localDev` from failure-record handovers (including #811/#1042 `ship-failed` PRs and #971 debug Stop), `roadmap mirror` and the `runs dispatch` re-trigger
+- [x] **TASK 7:** Report `localDev` from failure-record handovers (including #811/#1042 `ship-failed` PRs and #971 debug Stop), `roadmap mirror` and the `runs dispatch` re-trigger
   - **UPDATE:** `landFailedRecord` in `.bkit/core/engine/commands/workflow/workflows.ts`: return `via` and `prNumber` from #811's `closePr` fallback (`ship-failed/{FID}` at `:967`, including #1042's leftover-branch merge and PR reuse) alongside its direct `pushToDev` result
   - **UPDATE:** `handoverVerb` in `.bkit/core/engine/commands/workflow/workflows.ts`: hoist `landedSha` whenever `r.sha !== undefined` (independent of `r.carried`, because `landFailedRecord` only populates `carried` when `o.shared === true` at `:977-989`, whereas ship's direct-push `--flush` from a feature worktree sets `r.sha` with `carried === undefined` at `:1019`) and keep `handed` strictly for `handBack` (`:1164-1166`); a second `landFailedRecord` (`receipt`, run when posting the comment changed the status log) with `code` 0 and `pushed` true replaces `landedSha`, `via` and `prNumber` with its own; once, after the last `handBack` and `removeRecord` (`:1168`): on direct landing (`landedSha !== undefined`), call `syncLocalDev(…, { runtimeDevPushes: true, landed: landedSha, routine: shared ? "failure-handover" : undefined })` (so ship's `--flush` from a feature worktree gets the plain wordings, and an `IN_PROGRESS` debug Stop on `dev` under #971 leaves pre-Stop fix commits and the parked copy intact); on a merged `ship-failed/{FID}` PR (`r.via === "close-pr"`), call `syncLocalDev(…, { runtimeDevPushes: true })`; on an open `ship-failed/{FID}` PR (`r.via === "close-pr-open"`), call `syncLocalDev(…, { runtimeDevPushes: true, pendingPr: r.prNumber })`; the abort-mode `pushBranch` route (`:1126`) forwards `r.out.localDev`; emit `localDev`
   - **UPDATE:** `mirror` in `.bkit/core/engine/commands/workflow/roadmap.ts`: when `mirrored`, `syncLocalDev(root, { runtimeDevPushes: true, landed })`; else `null`; emit `localDev`
@@ -900,7 +900,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Add the reachability contract test and declare `localDev` in every reached verb's output spec
+- [x] **TASK 8:** Add the reachability contract test and declare `localDev` in every reached verb's output spec
   - **CREATE:** `.bkit/core/engine/audits/repo/local-dev-reachability.test.ts`: parse `.bkit/core/engine/commands/**/*.ts` (tests excluded) with prettier's TypeScript parser; walk callers up from `pushToDev`, `runPush` and every `runGit(…, ["push", …])` call (which reaches `landEmptyOwnCommits` → `runs dispatch` too) to verb specs; assert each reached verb's `output` has `localDev` (`branches force-build` is reached via `pushBranch` at `branches.ts:1943` and passes through `localDev: pushed.out.localDev`, always `null` due to its `isSharedBranch` guard at `:1893-1896`); named exemptions (`pushCurrentBranch` at `runs.ts:797`, `pushPlain` at `branches.ts:1162`, `closePr` at `workflows.ts:1883` pushing `ship-close/*` or `ship-failed/*` only, `deleteBranch` remote-branch delete at `worktrees.ts:1715`), each checked against its guard in source and against still existing
   - **READ:** `.bkit/core/engine/audits/repo/json-parse-owner.test.ts`: the parser setup
   - **UPDATE:** `pushBranch` in `.bkit/core/engine/commands/workflow/branches.ts`: the `push` and `force-build` verb specs that report it gain `output.localDev`
