@@ -3701,6 +3701,82 @@ describe("bkit tests plan-check", () => {
     }
   });
 
+  it("plan-check says it could not read an input whose criteria heading the parser misses", async () => {
+    const criteria = ["", "- A b c.", "- D e f.", ""];
+    converted("## Success Criteria", ...criteria);
+    const writeRaw = (...lines: string[]) =>
+      fs.writeFileSync(path.join(cwd, "input.md"), ["## Session Prompt", "", ...lines].join("\n"));
+
+    for (const [before, heading] of [
+      // The heading is part of the HTML block that `</details>` starts.
+      [["Build it.", "", "</details>"], "## Success Criteria"],
+      // Markdown accepts no non-breaking space after the `##`.
+      [["Build it.", ""], "##\u00a0Success Criteria"],
+    ] as Array<[string[], string]>) {
+      writeRaw(...before, heading, ...criteria);
+      // The missed heading is the only such line of the input.
+      const at = lineOf("input.md", heading);
+      const r = await compared();
+      expect(r.code, JSON.stringify([before, heading])).toBe(1);
+      expect(r.problems).toEqual([
+        expect.objectContaining({ message: expect.stringContaining("could not read the input") }),
+      ]);
+      expect(r.problems[0].message).toMatch(new RegExp(`\\b${at}\\b`));
+    }
+
+    // Control: a heading inside a closed code block or a comment is no heading.
+    writeRaw(
+      ...["```md", "## Success Criteria", "- X y z.", "```", ""],
+      ...["<!--", "## Success Criteria", "- Q r s.", "-->", ""],
+      "## Success Criteria",
+      ...criteria,
+    );
+    expect(await compared()).toEqual(HELD);
+  });
+
+  it("plan-check refuses a change in a wide table row, a link title or a decision below a table", async () => {
+    const table = (row: string) => ["| Case | Result |", "|---|---|", row];
+    const link = (title: string) => [`- See [https://a.b/c](https://a.b/c "${title}").`];
+    const decided = "**Decided (owner, x):** Keep it.";
+    /**
+     * The input's criteria and the lines below its open questions, the plan's unchanged and changed
+     * lines, and text of the lost condition.
+     */
+    const forms: Array<[string[], string[], string[], string[], string]> = [
+      // A `|` in a code span without a backslash makes a cell beyond the header.
+      [
+        table("| x | Run `a | b` then stop |"),
+        [],
+        table("| x | Run `a | b` then stop |"),
+        table("| x | Run `a | b` then go on |"),
+        "then stop",
+      ],
+      // The title of a link whose text equals its address.
+      [link("one"), [], link("one"), link("two"), "https://a.b/c"],
+      // Markdown reads a line directly below a table as one more row. This table is no criterion,
+      // so only the decision counts.
+      [[KEPT], [...table("| c | d |"), decided], [KEPT, "", decided], [KEPT], "Keep it."],
+    ];
+    for (const [criteria, below, same, changed, lost] of forms) {
+      writeInput(criteria, below);
+      converted("## Success Criteria", "", ...same);
+      expect(await compared(), JSON.stringify([criteria, same])).toEqual(HELD);
+      converted("## Success Criteria", "", ...changed);
+      expect(await compared(), JSON.stringify([criteria, changed])).toEqual(lostOnly(lost));
+    }
+  });
+
+  it("plan-check accepts a link text with emphasis and an escaped bracket", async () => {
+    const see = (text: string) => `- See [${text} page](https://a.b/c).`;
+    writeInput([see("the **a** \\[b\\]")], []);
+    converted("## Success Criteria", "", see("the a \\[b\\]"));
+    expect(await compared()).toEqual(HELD);
+
+    // A changed link text is still refused.
+    converted("## Success Criteria", "", see("the a \\[c\\]"));
+    expect(await compared()).toEqual(lostOnly("See"));
+  });
+
   it("plan-check ignores a comment that runs on after text or a list marker", async () => {
     converted("## Success Criteria", "", "- A b c. Then d.", "- e");
 

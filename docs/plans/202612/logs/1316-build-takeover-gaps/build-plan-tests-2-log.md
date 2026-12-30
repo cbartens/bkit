@@ -25,3 +25,8 @@ WROTE — TASK 13: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-che
 SOURCE — TASK 8: how marked 18.4.4 lexes each rare form (checked with marked.lexer); accepted problem {kind, message} from .bkit/core/engine/commands/workflow/tests.ts:1505
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts rare Markdown forms that change nothing`
 WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a change inside rare Markdown forms`
+SOURCE — TASK 8: accepted problem {line, kind, message}, inlineText, markdownBlocks and acceptedConditions from .bkit/core/engine/commands/workflow/tests.ts:1243; how marked 18.4.4 reads each form checked with the plan check of dist/cli.js
+SOURCE — TASK 8: "could not read the input" and the line number of the unread line from the brief's Safety rule (build-brief-tests-2-1.md); no producer exists yet
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check says it could not read an input whose criteria heading the parser misses`
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check refuses a change in a wide table row, a link title or a decision below a table`
+WROTE — TASK 8: `.bkit/core/engine/commands/workflow/tests.test.ts` `plan-check accepts a link text with emphasis and an escaped bracket`
