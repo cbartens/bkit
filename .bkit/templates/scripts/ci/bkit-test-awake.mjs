@@ -57,12 +57,12 @@ function processTable(onFailure = () => {}) {
 }
 
 /**
- * `processTable` without blocking the event loop; resolves null on any error. The `ps` runs in
- * its own process group, so a Ctrl-C at the terminal does not end it.
+ * The output of a `ps` run that does not block the event loop; resolves null on any error. The
+ * `ps` runs in its own process group, so a Ctrl-C at the terminal does not end it.
  */
-function readTable() {
+function readPs(args) {
   return new Promise((resolve) => {
-    const ps = spawn(psBinary(), TABLE_ARGS, {
+    const ps = spawn(psBinary(), args, {
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 1000,
       detached: process.platform !== "win32",
@@ -72,8 +72,52 @@ function readTable() {
     ps.stdout?.setEncoding("utf8");
     ps.stdout?.on("data", (chunk) => (stdout += chunk));
     ps.on("error", () => resolve(null));
-    ps.on("close", (code) => resolve(code === 0 ? parseTable(stdout) : null));
+    ps.on("close", (code) => resolve(code === 0 ? stdout : null));
   }).catch(() => null);
+}
+
+/** `processTable` without blocking the event loop; resolves null on any error. */
+async function readTable() {
+  const stdout = await readPs(TABLE_ARGS);
+  return stdout === null ? null : parseTable(stdout);
+}
+
+/** One process, told apart from a later one with the same pid by its start time. */
+const identity = (pid, entry) => `${pid}:${entry.started}`;
+
+/** Note in `parents` which process started each tracked one, while both are tracked. */
+function noteParents(parents, tracked) {
+  for (const [pid, entry] of tracked) {
+    const parent = tracked.get(entry.parent);
+    // The first answer stays: once the parent exits, another process takes its child over.
+    if (parent && !parents.has(identity(pid, entry)))
+      parents.set(identity(pid, entry), identity(entry.parent, parent));
+  }
+}
+
+const SHELL = /(?:^|\/)-?(?:|ba|da|z|k|a|fi)sh$/;
+
+/**
+ * Note in `shells` which of the `tracked` processes are shells now, by the first word of each
+ * command line; no command line is kept. A failed call leaves none of them known as a shell. A
+ * process that the answer lacks has exited, and keeps what was known of it.
+ */
+async function noteShells(shells, tracked) {
+  if (tracked.size === 0) return;
+  const pids = [...tracked.keys()].join(",");
+  const stdout = await readPs(["-o", "pid=", "-o", "args=", "-p", pids]);
+  const words = new Map();
+  for (const row of (stdout ?? "").split("\n")) {
+    const [, pid, word] = row.match(/^\s*(\d+)\s+(\S+)/) ?? [];
+    // A process on its way out is listed by its name in brackets, which says nothing.
+    if (word && !/^[[(<]/.test(word)) words.set(Number(pid), word);
+  }
+  for (const [pid, entry] of tracked) {
+    const word = words.get(pid);
+    if (stdout !== null && word === undefined) continue;
+    if (word && SHELL.test(word)) shells.add(identity(pid, entry));
+    else shells.delete(identity(pid, entry));
+  }
 }
 
 function collectDescendants(processes, tracked) {
@@ -102,21 +146,26 @@ function updateTree(processes, tracked) {
 
 /**
  * Record `child`'s process tree while it runs, so a process whose parent exits stays known: often
- * in the first second, then once a second. Resolves to the tree once a record in flight is in it.
+ * in the first second, then once a second. Resolves, once a record in flight is in it, to the tree,
+ * to which process started which, and to which of them are shells.
  */
 function recordTree(child) {
   const tree = new Map();
+  const parents = new Map();
+  const shells = new Set();
   const running = () => child.exitCode === null && child.signalCode === null;
   const from = Date.now();
   let pending;
   const record = async () => {
     while (running()) {
-      pending = readTable().then((processes) => {
+      pending = readTable().then(async (processes) => {
         if (!processes) return;
         // The command may have exited since `ps` listed it; its descendants are still recorded.
         if (!tree.has(child.pid) && processes.has(child.pid))
           tree.set(child.pid, processes.get(child.pid));
         updateTree(processes, tree);
+        noteParents(parents, tree);
+        await noteShells(shells, tree);
       });
       await pending;
       await delay(Date.now() - from < 1000 ? 100 : 1000, undefined, { ref: false });
@@ -125,7 +174,7 @@ function recordTree(child) {
   record();
   return async () => {
     await pending;
-    return tree;
+    return { tree, parents, shells };
   };
 }
 
@@ -165,10 +214,14 @@ function inTerminalForeground() {
 /**
  * Cancel a shell chain and wait for its descendants, those `recorded` holds too. `signal` goes to
  * the shell, to its children and to each process whose parent has exited; a command that still runs
- * answers for its own descendants. With `atTerminal`, a Ctrl-C has already reached the wrapper's
- * process group, so `signal` is not sent there, and each process whose parent has exited, in that
- * group or not, gets one TERM instead, never the shell itself. A process that the chain left in the
- * background counts as well, even after its parent has exited: a cancel signals it and waits for it.
+ * answers for its own descendants. A process that the chain left in the background counts as well,
+ * even after its parent has exited.
+ *
+ * With `atTerminal`, a Ctrl-C has already reached the wrapper's process group, so `signal` is not
+ * sent there, and a process whose parent has exited gets one TERM in its place. It is only waited
+ * for, as it may be cleaning up, when it is in that group, its parent was a program and not a shell,
+ * and that parent got no such TERM. A parent not known to be a shell counts as a program. The shell
+ * itself gets no TERM.
  */
 async function cancelShell(child, signal, recorded, atTerminal) {
   const failures = [];
@@ -182,13 +235,18 @@ async function cancelShell(child, signal, recorded, atTerminal) {
   }
   const root = processes?.get(child.pid);
   const tracked = new Map(root ? [[child.pid, root]] : []);
+  let parents = new Map();
+  let shells = new Set();
   if (processes) {
+    const record = await recorded();
+    ({ parents, shells } = record);
     // A recorded process counts while the same pid still has the same start time.
-    for (const [pid, entry] of await recorded()) {
+    for (const [pid, entry] of record.tree) {
       const current = processes.get(pid);
       if (current?.started === entry.started) tracked.set(pid, current);
     }
     collectDescendants(processes, tracked);
+    noteParents(parents, tracked);
   }
   if (tracked.size === 0) {
     if (!processes)
@@ -201,9 +259,9 @@ async function cancelShell(child, signal, recorded, atTerminal) {
   const reached = atTerminal ? processes?.get(process.pid)?.group : undefined;
   const signalled = new Set();
   const signalProcess = (pid, entry, sent = signal) => {
-    const identity = `${pid}:${entry.started}:${sent}`;
-    if (signalled.has(identity)) return;
-    signalled.add(identity);
+    const key = `${identity(pid, entry)}:${sent}`;
+    if (signalled.has(key)) return;
+    signalled.add(key);
     if (sent !== signal || entry.group !== reached) signalPid(pid, sent);
   };
   // Live command owners retain responsibility for their descendants and locks.
@@ -223,12 +281,18 @@ async function cancelShell(child, signal, recorded, atTerminal) {
       continue;
     }
     updateTree(processes, tracked);
+    noteParents(parents, tracked);
     // An exited intermediary can leave a worker behind; cancel that orphan root. After a Ctrl-C
-    // at a terminal it gets a TERM in place of the INT, which a shell's `&` job ignores.
+    // at a terminal it gets a TERM in place of the INT, which a shell's `&` job ignores, and
+    // that setting is inherited by what the job starts.
     for (const [pid, entry] of tracked) {
       const orphan = !tracked.has(entry.parent);
-      if (atTerminal && orphan && pid !== child.pid) signalProcess(pid, entry, "SIGTERM");
-      else if (orphan || entry.parent === child.pid) signalProcess(pid, entry);
+      if (atTerminal && orphan && pid !== child.pid) {
+        const parent = parents.get(identity(pid, entry));
+        const mayBeCleaningUp =
+          entry.group === reached && !shells.has(parent) && !signalled.has(`${parent}:SIGTERM`);
+        if (!mayBeCleaningUp) signalProcess(pid, entry, "SIGTERM");
+      } else if (orphan || entry.parent === child.pid) signalProcess(pid, entry);
     }
   }
 }
@@ -350,7 +414,7 @@ export async function runAwake(
     const forward = (signal) => {
       if (!child?.pid || state.stopping) return;
       // A Ctrl-C at the terminal already reached the command, so it is not sent again; a shell
-      // chain is still waited for, and `cancelShell` signals what the Ctrl-C does not end.
+      // chain is still waited for, and `cancelShell` picks which of its processes get a signal.
       const atTerminal = signal === "SIGINT" && platform !== "win32" && foreground();
       if (shell) {
         cleanup ??= cancelShell(child, signal, recorded, atTerminal);

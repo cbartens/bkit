@@ -690,12 +690,13 @@ Direct test commands and package scripts use `scripts/ci/bkit-test-awake.mjs` as
 
 As `root` on Linux, bkit's own test commands start without the `dac_override` and `dac_read_search` file-permission powers, through `scripts/ci/bkit-test-powers.mjs`, so tests that expect a permission refusal get one. Start Vitest through that script in any new command that runs it.
 
-The wrapper records a `--shell` chain's process tree from the start of the command, often in the first second and then about once a second, so a cancellation also stops and waits for a process whose parent has exited. That includes a process that the chain left in the background on purpose.
+The wrapper records a `--shell` chain's process tree from the start of the command, often in the first second and then about once a second, so a cancellation also waits for a process whose parent has exited. That includes a process that the chain left in the background on purpose.
 
 A cancellation reaches the chain in one of two ways:
 
 - **A signal sent to the wrapper** (such as `kill -TERM`): the wrapper passes it to the shell, to the shell's children and to each recorded process whose parent has exited.
-- **A Ctrl-C at a terminal:** the terminal has already sent `SIGINT` to the wrapper's process group, so the wrapper sends it only to the shell's children outside that group. Each recorded process whose parent has exited, in that group or not, gets one `SIGTERM` instead, because a shell starts a background (`&`) job with `SIGINT` ignored. `pnpm exec` exits at once and sends its command a `SIGTERM` itself, so that command can get a second one from the wrapper.
+- **A Ctrl-C at a terminal:** the terminal has already sent `SIGINT` to the wrapper's process group, so the wrapper sends it only to the shell's children outside that group. A recorded process whose parent has exited gets one `SIGTERM` instead, because a shell starts a background (`&`) job with `SIGINT` ignored, and what the job starts inherits that.
+- **The exception:** the wrapper sends nothing and only waits when the process is in the terminal's group, its parent was a program and not a shell, and the wrapper had not sent that parent a `SIGTERM`. Such a process can still be cleaning up. A parent not known to be a shell counts as a program, for instance when `ps` cannot read the command lines. `pnpm exec` exits at once and sends its command a `SIGTERM` itself; the wrapper sends that command none.
 
 When a shell cancellation's initial process lookup is unavailable, the wrapper retries once after 50 ms if its own shell remains live. Persistent lookup failure retains the shell-only fallback and reports bounded lookup status, signal, error code and stderr details. The cancellation fixture keeps the last 4096 characters of wrapper stderr and reports the wrapper's exit state and worker markers in failed wait assertions and failed cleanup diagnostics, so JUnit failure records retain the evidence.
 

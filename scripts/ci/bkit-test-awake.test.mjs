@@ -2702,6 +2702,180 @@ test(
 );
 
 test(
+  "a Ctrl-C at a terminal lets a worker finish its cleanup after its runner has exited, with no TERM",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    const { file, read, pidOf, node } = fixture;
+    // Needs 2 seconds of cleanup after INT, and logs every signal it gets meanwhile.
+    writeFileSync(
+      file("worker.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const file = (name) => path.join(__dirname, name);
+      let cleaning = false;
+      process.on("SIGTERM", () => fs.appendFileSync(file("signals"), "SIGTERM\\n"));
+      process.on("SIGINT", () => {
+        fs.appendFileSync(file("signals"), "SIGINT\\n");
+        if (cleaning) return;
+        cleaning = true;
+        setTimeout(() => {
+          fs.writeFileSync(file("finished"), "done");
+          process.exit(0);
+        }, 2000);
+      });
+      fs.writeFileSync(file("pid-worker"), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
+    );
+    // Starts the worker in its own group, and exits 300 ms after its INT.
+    writeFileSync(
+      file("runner.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const { spawn } = require("node:child_process");
+      process.on("SIGINT", () => setTimeout(() => process.exit(130), 300));
+      spawn(process.execPath, [path.join(__dirname, "worker.cjs")], { stdio: "inherit" });
+      fs.writeFileSync(path.join(__dirname, "pid-runner"), String(process.pid));
+      setTimeout(() => process.exit(0), 60000);
+    `,
+    );
+    fixture.start(`${node("runner.cjs")}; echo later > ${quote(file("later"))}`);
+    await until(() => pidOf("runner") > 0 && pidOf("worker") > 0, "the runner and its worker");
+    const workerPid = pidOf("worker");
+    // Time for the wrapper to record the worker while its parent is still there.
+    await delay(1500);
+
+    fixture.press();
+    const code = await fixture.exit(6000);
+
+    assert.equal(code, 130, fixture.output());
+    assert.equal(read("finished"), "done", "the cleanup finishes before the exit");
+    assert.equal(read("signals"), "SIGINT\n", "one INT and no TERM during the cleanup");
+    assert.equal(existsSync(file("later")), false);
+    await until(() => !isRunning(workerPid), "worker exit");
+  },
+);
+
+test(
+  "a Ctrl-C at a terminal waits for a nested background job when ps cannot read the commands",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const realPs = rawSpawnSync("/bin/sh", ["-c", "command -v ps"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.ok(realPs, "the fixture needs a ps to stand behind");
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    const { file, read, pidOf, node } = fixture;
+    // Ignores INT, ends by itself 1500 ms after the Ctrl-C and logs any TERM it gets until then.
+    writeFileSync(
+      file("job.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const file = (name) => path.join(__dirname, name);
+      let terms = 0;
+      process.on("SIGTERM", () => fs.writeFileSync(file("terms"), String(++terms)));
+      process.once("SIGINT", () => {
+        process.on("SIGINT", () => {});
+        setTimeout(() => {
+          fs.writeFileSync(file("finished"), "done");
+          process.exit(0);
+        }, 1500);
+      });
+      fs.writeFileSync(file("pid-job"), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
+    );
+    writeFileSync(file("fg.cjs"), lingerScript("fg"));
+    writeFileSync(file("nested.sh"), `${node("job.cjs")} &\n${node("fg.cjs")}\n`);
+    // Only the wrapper gets this `ps`: it fails when asked for commands, and only then.
+    const bin = file("bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "ps"),
+      ["#!/bin/sh", 'case "$*" in *args=*) exit 1 ;; esac', `exec ${quote(realPs)} "$@"`, ""].join(
+        "\n",
+      ),
+      { mode: 0o755 },
+    );
+    fixture.start(`sh nested.sh; echo later > ${quote(file("later"))}`, {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    await until(() => pidOf("job") > 0 && pidOf("fg") > 0, "the job and the command after it");
+    const jobPid = pidOf("job");
+    const fgPid = pidOf("fg");
+    // Time for the wrapper to record the job while its parent is still there.
+    await delay(1500);
+
+    fixture.press();
+    const code = await fixture.exit(6000);
+
+    assert.equal(code, 130, fixture.output());
+    assert.equal(read("finished"), "done", "the wrapper waits for the job to end by itself");
+    assert.equal(read("terms"), null, "no TERM when nothing says that a shell started the job");
+    assert.equal(existsSync(file("later")), false);
+    await until(() => !isRunning(jobPid) && !isRunning(fgPid), "no process left running");
+  },
+);
+
+test(
+  "a Ctrl-C at a terminal stops a background program and its child that both ignore INT, with one TERM each",
+  { skip: process.platform === "win32", timeout: 12000 },
+  async (t) => {
+    const fixture = terminalFixture(t);
+    if (!fixture) return;
+    const { file, read, pidOf, node } = fixture;
+    // Run as `program`, it starts itself once more as `child`, in the same group. Each does nothing
+    // on INT, logs each TERM and ends 300 ms after the first, so a second TERM would show.
+    writeFileSync(
+      file("background.cjs"),
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const { spawn } = require("node:child_process");
+      const name = process.argv[2] || "program";
+      let ending = false;
+      process.on("SIGINT", () => {});
+      process.on("SIGTERM", () => {
+        fs.appendFileSync(path.join(__dirname, "signals-" + name), "SIGTERM\\n");
+        if (!ending) setTimeout(() => process.exit(0), 300);
+        ending = true;
+      });
+      if (name === "program") spawn(process.execPath, [__filename, "child"], { stdio: "inherit" });
+      fs.writeFileSync(path.join(__dirname, "pid-" + name), String(process.pid));
+      setTimeout(() => process.exit(0), 25000);
+    `,
+    );
+    writeFileSync(file("fg.cjs"), lingerScript("fg"));
+    fixture.start(
+      `${node("background.cjs")} & ${node("fg.cjs")}; echo later > ${quote(file("later"))}`,
+    );
+    await until(
+      () => ["program", "child", "fg"].every((name) => pidOf(name) > 0),
+      "the background program, its child and the command after it",
+    );
+    const pids = ["program", "child", "fg"].map(pidOf);
+    // Time for the wrapper to record the child while its parent is still there.
+    await delay(1500);
+
+    fixture.press();
+    const code = await fixture.exit(2000);
+
+    assert.equal(code, 130, fixture.output());
+    assert.equal(read("signals-program"), "SIGTERM\n", "one TERM for the background program");
+    assert.equal(read("signals-child"), "SIGTERM\n", "one TERM for its child");
+    assert.equal(existsSync(file("later")), false);
+    await until(() => pids.every((pid) => !isRunning(pid)), "no process left running");
+  },
+);
+
+test(
   "a Ctrl-C at a terminal sends a reused process number no signal",
   { skip: process.platform === "win32", timeout: 12000 },
   async (t) => {
