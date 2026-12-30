@@ -609,10 +609,16 @@ const LOCK_IDLE_MS = 1800 * 1000;
 
 /**
  * The IN_PROGRESS runs under `top` whose workflow lock in the main checkout `root` names
- * them and is live.
+ * them and is live, less each run whose `feat/{fid}` branch a worktree other than `top` holds.
  */
 function lockedRuns(top: string, root: string): ActiveRun[] {
   const found: ActiveRun[] = [];
+  let worktrees: string | undefined;
+  const heldElsewhere = (fid: string): boolean => {
+    worktrees ??= git(top, ["worktree", "list", "--porcelain"]) ?? "";
+    const holder = parseWorktreeHolding(worktrees, `feat/${fid}`);
+    return holder !== null && realPath(holder) !== realPath(top);
+  };
   for (const month of subdirs(path.join(root, "docs", "plans"))) {
     for (const fid of subdirs(path.join(root, "docs", "plans", month, "logs"))) {
       const lock = path.join(root, "docs", "plans", month, "logs", fid, ".lock");
@@ -627,7 +633,7 @@ function lockedRuns(top: string, root: string): ActiveRun[] {
       const active = [at, ...stepped].some(
         (t) => typeof t === "string" && Date.now() - Date.parse(t) < LOCK_IDLE_MS,
       );
-      if (active) found.push({ workflow, file, bookRoot: top });
+      if (active && !heldElsewhere(fid)) found.push({ workflow, file, bookRoot: top });
     }
   }
   return found;
@@ -660,7 +666,7 @@ function changedLogs(top: string): string[] {
  *
  * With neither, the first of these that applies decides:
  * 1. On a `feat/*` branch, only that feature's run; a suffix that is not a slug finds none.
- * 2. The run under a live workflow lock.
+ * 2. The run under a live workflow lock, unless another worktree holds its `feat/{fid}` branch.
  * 3. The IN_PROGRESS run this checkout changed.
  * 4. The only IN_PROGRESS run in the checkout.
  * Several matches at one level find none. From the main checkout a feature worktree's run
