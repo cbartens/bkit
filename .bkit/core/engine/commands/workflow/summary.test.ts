@@ -3204,7 +3204,7 @@ describe("buildSummary", () => {
       git("update-ref", "refs/remotes/origin/dev", "HEAD");
       git("switch", "-q", "-c", "feat/412-export-csv");
       commit({ [guard]: "// guard, fixed\n" });
-      const row = managerRow(guard);
+      const row = managerRow(guard, { guardFiles: [guard] });
       const { decText, statusText } = managerFix(guard, row);
       write(DEC, decText);
       write(`${LOG}/status.jsonl`, statusText);
@@ -3279,7 +3279,7 @@ describe("buildSummary", () => {
         git("update-ref", "refs/remotes/origin/dev", "HEAD");
         git("switch", "-q", "-c", "feat/412-export-csv");
         commit({ [hard]: hardCases(more), [tiers]: lines(more), [shell]: lines(more) });
-        const row = managerRow(target);
+        const row = managerRow(target, { guardFiles: [target] });
         const { decText, statusText } = managerFix(target, row);
         write(DEC, decText);
         write(`${LOG}/status.jsonl`, statusText);
@@ -3636,6 +3636,7 @@ describe("buildSummary", () => {
         question: "Q1 — Sensitive file: src/retry.ts",
         chose: "A) Approve",
         reason: `the retry is capped in ${guard}`,
+        guardFiles: [guard],
       });
       expect(recorded.markdown).toContain("no must-block cases");
       expect(recorded.verdict).toBe("FAIL");
