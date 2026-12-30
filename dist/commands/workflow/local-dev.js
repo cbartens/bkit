@@ -2,14 +2,13 @@
 // fast-forward can do it safely, and say in one line what happened. It moves `dev`
 // forward only: local commits, the index, the working tree, the active branch and
 // other worktrees stay as they are.
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { DEV, git, runGit } from "../lib.js";
 import { devRefRace, fetchDev, landBackoffMs, sleep } from "../land.js";
 import { COULD_NOT_RUN_EXIT_CODES, installCommand } from "../../shared/package-manager.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
-import { runToLog } from "./junit.js";
 import { branchTree } from "./worktrees.js";
 const UPSTREAM = `origin/${DEV}`;
 const LOCAL_REF = `refs/heads/${DEV}`;
@@ -29,35 +28,30 @@ async function fetched(root, log) {
 }
 /**
  * Frozen install in the main checkout: false (logged) when it failed, could not
- * run or outlived its time limit, which ends its process group; null when there
- * is nothing to install.
+ * run or outlived its time limit; null when there is nothing to install. It stays
+ * in the caller's process group, so a stop signal to that group reaches it. The
+ * time limit kills the package runner only, not the processes it started.
  */
 export function install(root, log) {
     if (!fs.existsSync(path.join(root, "package.json")))
         return null;
     const argv = installCommand({ frozen: true });
     const limit = TIMEOUTS.LOCAL_DEV_INSTALL_TIMEOUT_S;
-    let timedOut = false;
-    const sink = fs.openSync(os.devNull, "w");
-    let status;
-    try {
-        status = runToLog(argv, root, sink, undefined, process.env, {
-            timeoutMs: limit * 1000,
-            onTimeout: () => {
-                timedOut = true;
-            },
-        });
-    }
-    finally {
-        fs.closeSync(sink);
-    }
-    if (status === 0)
+    const res = spawnSync(argv[0], argv.slice(1), {
+        cwd: root,
+        stdio: "ignore",
+        timeout: limit * 1000,
+        killSignal: "SIGKILL",
+    });
+    if (res.status === 0)
         return true;
+    const timedOut = res.error?.code === "ETIMEDOUT";
+    const couldNotRun = res.error !== undefined || COULD_NOT_RUN_EXIT_CODES.has(res.status ?? -1);
     log(timedOut
         ? `${argv.join(" ")} did not finish in ${limit} s and was stopped — dependency install failed`
-        : COULD_NOT_RUN_EXIT_CODES.has(status)
+        : couldNotRun
             ? `${argv.join(" ")} could not run — dependencies not installed`
-            : `${argv.join(" ")} exited ${status} — dependency install failed`);
+            : `${argv.join(" ")} exited ${res.status ?? res.signal} — dependency install failed`);
     return false;
 }
 const short = (sha) => sha?.slice(0, 7) ?? "";

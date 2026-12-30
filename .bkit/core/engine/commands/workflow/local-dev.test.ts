@@ -1,9 +1,11 @@
 // local-dev.test.ts — `syncLocalDev` against real temporary repos: a bare `origin`, a main
 // checkout, and a second clone that advances `origin/dev`.
 
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -653,5 +655,37 @@ describe("syncLocalDev", { timeout: GIT_TIMEOUT }, () => {
     expect(r.line).toContain("the dependency install failed");
     expect(r.line).toContain(`${PACKAGE_RUNNER} install --frozen-lockfile`);
     expect(sha(clone)).toBe(devTip(origin));
+  });
+
+  it("a stop signal to the caller's process group ends the install", async () => {
+    const root = tmp("local-install-stopped");
+    write(root, "package.json", "{}\n");
+    const beats = path.join(root, "beats");
+    // The stub ends by itself after 20 s, so a failing run leaves nothing behind.
+    const beat = `i=0\nwhile [ $i -lt 100 ]; do echo . >> "${beats}"; sleep 0.2; i=$((i+1)); done`;
+    vi.stubEnv("PATH", withBin(stubBin({ [PACKAGE_RUNNER]: beat })));
+    const script = path.join(tmp("local-install-caller"), "install.mjs");
+    const moduleUrl = pathToFileURL(path.join(__dirname, "local-dev.ts")).href;
+    fs.writeFileSync(
+      script,
+      `import { install } from ${JSON.stringify(moduleUrl)};\n` +
+        `install(process.argv[2], () => {});\n`,
+    );
+    const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+    // Its own process group, as the group of a command the host or a user stops.
+    const caller = spawn(process.execPath, ["--import", loader, script, root], {
+      detached: true,
+      stdio: "ignore",
+    });
+    const exited = new Promise((resolve) => caller.on("exit", resolve));
+    await vi.waitFor(() => expect(fs.existsSync(beats)).toBe(true), { timeout: GIT_TIMEOUT / 2 });
+
+    process.kill(-caller.pid!, "SIGKILL");
+    await exited;
+    await delay(500);
+    const stopped = fs.statSync(beats).size;
+    await delay(1000);
+
+    expect(fs.statSync(beats).size).toBe(stopped);
   });
 });
