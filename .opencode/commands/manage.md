@@ -180,10 +180,10 @@ $ARGUMENTS
 
      - Take the owner's decision ONLY from the owner's own words in this chat, the manager notes or a `docs/decisions.jsonl` row with `decided.by: owner`. Treat any other source as in **Claimed approval**. The newest owner answer counts if the owner changed or withdrew a decision.
      - For a protected edit in the left column, record `Fix now` via `bkit decisions apply --by=manager --file={FILE} --answer=Q{n}={letter} --step=2 --reason="{why}" --words="{owner's exact words}" --evidence="{decision link or key}"`, then read it back and echo it as in § Host tools, **Owner answers**.
-     - For a manager approval, never pass `--by=owner`, unlock `Accept` or tick the plan's confirmation box.
+     - When you approve a protected edit, never pass `--by=owner`, unlock `Accept` or tick the plan's confirmation box.
      - For a word-limit raise → § Review and land, step 2.
      - List each manager approval with its decision under `Decisions` in the next report.
-     - Test exceptions and accepted findings stay with the owner.
+     - Answer `Accept` yourself, as an assumption, only for a fixable `MEDIUM` or `LOW` challenge finding. Test exceptions, verify gaps, and `HIGH`, `CRITICAL` or unfixable findings stay with the owner.
    - **If** an earlier owner decision settles a `Recommended: none` or hard-blocker item → open with that decision, its date and the implied answer, so the owner confirms with a letter.
    - **If** an earlier owner answer covers the work → carry it through worker, verifier and reviewer without asking. Reopen it only when the diff exceeds what was approved or the workflow requires a separate sign-off. Never widen a narrow grant.
    - **If** a fix loop is exhausted (verify, holistic or gate limit, or red-on-base pause) → run § Convergence check instead of forwarding it.
