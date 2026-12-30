@@ -1106,7 +1106,7 @@ Build order: the sync core (Group 1), then the two existing sync verbs and the r
 
 <!-- bkit:task 20 start -->
 
-- [ ] **TASK 20:** Ship's close is stopped while it runs the local `dev` install after `ship DONE` landed, a re-run exits 3 because the status file went with the worktree, and the Failure Path marks a shipped feature as failed
+- [x] **TASK 20:** Ship's close is stopped while it runs the local `dev` install after `ship DONE` landed, a re-run exits 3 because the status file went with the worktree, and the Failure Path marks a shipped feature as failed
       **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:4488` · **Round:** 3
   - **Decision:** the manager chose "A) Clean up last" on 2026-12-30 ([question](https://github.com/cbartens/bkit/issues/849#issuecomment-8237125586)). `landedCommit` and TASK 19 stay as they are.
   - **UPDATE:** `shipClose` in `.bkit/core/engine/commands/workflow/workflows.ts`: move the worktree removal and the lock release into the step that runs last
